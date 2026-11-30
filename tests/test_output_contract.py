@@ -222,6 +222,8 @@ class OrchContract(unittest.TestCase):
             Case(["plan-check", w.write("## Current state\n- a\n## " + "H" * 180 + "\n" + "brief " * 8000 + "\n", "q" * 200 + ".md")],
                  3, ORCH_FINAL, env=env, cwd=w.dir, shows=("bring the file under 40 KB",)),
             Case(["plan-check", os.path.join(w.dir, "m" * 200, "m" * 200 + ".md")], 2, ORCH_FINAL, rc=1, env=env, cwd=w.dir),
+            Case(["plan-check", w.write("## " + "N" * 180 + "\n" + "brief " * 8000 + "\n", "n" * 52 + ".md")],  # no state, longest log name
+                 4, ORCH_FINAL, env=env, cwd=w.dir, shows=('add a "## Current state" section', "n" * 52 + ".log.md")),
             Case(["plan-check", os.path.join(w.dir, "missing.md")], 2, ORCH_FINAL, rc=1, env=env, cwd=w.dir),
         ]
         return cases

@@ -6762,6 +6762,7 @@ def policy_cmd(a):
 # Durable state (references/supervision.md): a plan's "Current state" is rewritten in place; history goes to <slug>.log.md.
 PLAN_MAX_LINES = 150  # about 2K tokens: every resume and supervision tick rereads it
 PLAN_MAX_KB = 40  # about 10K tokens for the whole plan file
+PLAN_LINE_MAX = 350  # tests/test_output_contract.py LINE_CHARS
 _PLAN_HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 
 
@@ -6807,18 +6808,28 @@ def plan_check_cmd(a):
         fixes.append(f'rewrite "Current state" in place (at most {max_lines} lines)')
     if kb > max_kb:
         warns.append(f"file {kb} KB > {max_kb} KB" + (f" (largest section: {name}, {(sizes[bulk] + 1023) // 1024} KB)" if bulk else ""))
-        fixes.append(
-            f'bring the file under {max_kb} KB: summarize "Current state" fields and link bulky values from files (history: {log_name})'
-            if bulk_is_state
-            else f"bring the file under {max_kb} KB: move long briefs or history" + (f" out of {name}" if bulk else "")
-            + f" into files linked from the plan (history: {log_name})"
-        )
     elif fixes:
         fixes.append(f"move history to {log_name}")
     for w in warns:
         print(f"warn: {w}")
-    if fixes:
-        _action("; ".join(fixes) + ' (references/supervision.md "Durable orchestration state"), then rerun plan-check')
+
+    def decision(nm):
+        parts = list(fixes)
+        if kb > max_kb:
+            parts.append(
+                f'bring the file under {max_kb} KB: summarize "Current state" fields and link bulky values from files (history: {log_name})'
+                if bulk_is_state
+                else f"bring the file under {max_kb} KB: move long briefs or history" + (f" out of {nm}" if nm else "")
+                + f" into files linked from the plan (history: {log_name})"
+            )
+        return "; ".join(parts) + ' (references/supervision.md "Durable orchestration state"), then rerun plan-check'
+
+    if fixes or kb > max_kb:
+        text = decision(name)
+        over = len("action: ") + len(text) - PLAN_LINE_MAX
+        if over > 0 and name and not bulk_is_state:  # the whole line stays within the output contract
+            text = decision(bulk[: max(8, len(name) - over - 1)] + "…")
+        _action(text)
         return 0
     _action(f'ok; keep rewriting "Current state" in place and append history to {log_name}')
     return 0
