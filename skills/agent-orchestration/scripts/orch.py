@@ -14,13 +14,11 @@
                     --available ... [--implementer M] [--ui] [--prefer-family F] [--below-tier M]
                     [--pool-busy POOL=N[,...]] [--pool-cap N]
                     [--user-hold --needs N [--after ISO] [--on-recovery]] [--catalog F] [--assets F] [--now ISO]
-  orch.py followups [--due] [--add --kind K --ref R --needs N [--after ISO]] [--done R]
-                    [--available ...] [--catalog F] [--assets F] [--now ISO]
+  orch.py followups [--due] [--add --kind K --ref R --needs N [--after ISO]] [--done R] [--available ...] [--catalog F] [--assets F] [--now ISO]
   orch.py log       --event select --complexity C --risk R --provider P --model M --effort E  (a complete inherits these
                     from its select: --event complete --ref ITEM [--role R] --outcome O) [--role implementer|reviewer|orchestrator] [--rubric K=N,...] [--requested P:M@E] [--effective P:M@E]
-                    [--ui] [--reviewer R] [--surface subagent|conversation] [--event select|complete]
-                    [--outcome ok|failed|quota|stall|rework] [--findings N] [--unflagged N] [--repo NAME] [--provisional]
-                    [--ref ITEM] [--failure-class C] [--assets F] [--ledger F] [--now ISO]
+                    [--ui] [--reviewer R] [--surface subagent|conversation] [--outcome ok|failed|quota|stall|rework] [--findings N]
+                    [--unflagged N] [--repo NAME] [--provisional] [--ref ITEM] [--failure-class C] [--assets F] [--ledger F] [--now ISO]
                     --event friction|retro --repo NAME [--ref ITEM --category SLUG --severity P0-P3 --note TEXT]
   orch.py history   [--ref ITEM] [--last N] [--role implementer|reviewer|orchestrator [--by model,effort]] [--ledger F] [--assets F] [--catalog F]
   orch.py escalate  --role R --ref ITEM --current P:M@E --cause rework|findings|status --available ... [--findings N]
@@ -6924,10 +6922,36 @@ def _cells(line):
     return [c.strip() for c in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
 
 
+def _unfenced(lines):
+    """`lines` with fenced code blocks blanked (same length), so examples in a plan never read as plan data."""
+    out, fence = [], None
+    for ln in lines:
+        m = re.match(r"^\s{0,3}(`{3,}|~{3,})", ln)
+        if fence:
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not ln.strip()[len(m.group(1)):].strip():
+                fence = None
+            out.append("")
+        elif m:
+            fence = m.group(1)
+            out.append("")
+        else:
+            out.append(ln)
+    return out
+
+
+def _safe_path(p):
+    """A path for output: `~`-relative under the home folder, else its last segment; never an absolute local path."""
+    full, home = os.path.abspath(os.path.expanduser(p)), os.path.expanduser("~").rstrip(os.sep)
+    if full == home or full.startswith(home + os.sep):
+        return "~" + full[len(home):]
+    return os.path.basename(full.rstrip(os.sep)) or "?"
+
+
 def _items_table(lines):
     """Rows of the `| Item | State | PR / issue | Needs owner |` table in "Current state" (references/supervision.md), or None.
 
-    Each row: item, state, ref, owner (raw cell), needs (True, False, or None when the cell is neither `no` nor `yes: <decision>`), decision."""
+    Each row: item, state, ref, owner (raw cell), needs (True, False, or None when the row is not as wide as the header or the
+    cell is neither `no` nor `yes: <decision>`), decision, and problem (what makes `needs` None)."""
     for i, ln in enumerate(lines):
         head = [c.lower() for c in _cells(ln)] if ln.lstrip().startswith("|") else []
         if "needs owner" not in head:
@@ -6944,10 +6968,12 @@ def _items_table(lines):
             if all(re.fullmatch(r":?-+:?", c) for c in cells if c):
                 continue
             get = lambda k: cells[idx[k]] if idx[k] is not None and idx[k] < len(cells) else ""  # noqa: E731
-            m = _OWNER_RE.match(get("owner"))
+            wide = len(cells) == len(head)  # an unescaped `|` shifts cells: never read a shifted Needs owner
+            m = _OWNER_RE.match(get("owner")) if wide else None
             item = " ".join(x for x in (get("item") or (cells[0] if cells else ""), get("what")) if x)  # an ID column plus its What
             rows.append({"item": item, "state": get("state"), "ref": get("ref"), "owner": get("owner"),
-                         "needs": None if not m else not m.group(1), "decision": m.group(2).strip() if m and m.group(2) else None})
+                         "needs": None if not m else not m.group(1), "decision": m.group(2).strip() if m and m.group(2) else None,
+                         "problem": None if m else get("owner") if wide else f"row has {len(cells)} cells, header {len(head)}"})
         return rows
     return None
 
@@ -6960,12 +6986,14 @@ def plan_check_cmd(a):
         with open(path, "rb") as fh:
             data = fh.read()
     except OSError:
-        shown = a.plan if len(a.plan) <= 120 else "…" + a.plan[-119:]
+        sp = _safe_path(a.plan)
+        shown = sp if len(sp) <= 120 else "…" + sp[-119:]
         print(f"error: plan file {shown} is not readable")
         _action("rebuild the plan file from the orchestrator's state summary (self-healing rule), then rerun plan-check")
         return 1
     lines = data.decode("utf-8", "replace").splitlines()
-    span = _state_span(lines)
+    plain = _unfenced(lines)
+    span = _state_span(plain)
     section = span[1] - span[0] if span else None
     sizes, cur = {}, "(top)"  # bytes per level-1/2 section, to name the bulk when the whole file is over its bound
     for ln in lines:
@@ -6973,7 +7001,7 @@ def plan_check_cmd(a):
         if m and len(m.group(1)) <= 2:
             cur = m.group(2)
         sizes[cur] = sizes.get(cur, 0) + len(ln.encode("utf-8")) + 1
-    items = _items_table(lines[span[0]:span[1]]) if span else None
+    items = _items_table(plain[span[0]:span[1]]) if span else None
     kb = (len(data) + 1023) // 1024
     print(f"plan: {len(lines)} lines, {kb} KB; current state: " + (f"{section} lines" if section is not None else "missing"))
     bulk = max(sizes, key=lambda k: sizes[k], default=None)
@@ -6993,8 +7021,12 @@ def plan_check_cmd(a):
     elif fixes:
         fixes.append(f"move history to {log_name}")
     if items is not None:
-        bad = [r["item"] or "?" for r in items if r["needs"] is None]
+        shifted = [r["item"] or "?" for r in items if (r["problem"] or "").startswith("row has ")]
+        bad = [r["item"] or "?" for r in items if r["needs"] is None and not (r["problem"] or "").startswith("row has ")]
         print(f"items: {len(items)} row(s), {sum(1 for r in items if r['needs'])} need the owner")
+        if shifted:
+            warns.append(f"{len(shifted)} Items row(s) whose cell count differs from the header: " + ", ".join(_capped(_shown(b, 40) for b in shifted)))
+            fixes.append("give each Items row as many cells as its header (escape a literal | as \\|)")
         if bad:
             warns.append(f'{len(bad)} Items row(s) without "no" or "yes: <decision>" in Needs owner: '
                          + ", ".join(_capped(_shown(b, 40) for b in bad)))
@@ -7033,13 +7065,13 @@ def board_cmd(a):
         names = sorted(n for n in os.listdir(pdir) if n.endswith(".md") and not n.endswith(".log.md"))
     except OSError:
         names = None
-    plans, skipped = [], 0
+    plans, skipped, unreadable = [], 0, []
     for n in names or ():
         try:
             with open(os.path.join(pdir, n), encoding="utf-8", errors="replace") as fh:
-                lines = fh.read().splitlines()
-        except OSError:
-            skipped += 1
+                lines = _unfenced(fh.read().splitlines())
+        except OSError:  # never a silent skip: the board would be partial
+            unreadable.append(n[:-3])
             continue
         span = _state_span(lines)
         if span is None:  # briefs and notes share the folder; a plan has "Current state"
@@ -7051,28 +7083,29 @@ def board_cmd(a):
     no_table = [p["plan"] for p in plans if p["items"] is None]
     n_bad = sum(1 for _, r in rows if r["needs"] is None)
     fixes = ([f"add an Items table to {len(no_table)} plan(s)"] if no_table else []) + ([f"fix {n_bad} Needs owner cell(s)"] if n_bad else [])
-    fix = " and ".join(fixes) + ' (references/supervision.md "Durable orchestration state")' if fixes else ""
+    parts = ([f"bring the {n_owner} owner decision(s) to the owner, one line each (SKILL.md Step 7)"] if n_owner else []) + (
+        [f"restore read access to {len(unreadable)} plan file(s) (the board is partial), then rerun board"] if unreadable else []) + (
+        [" and ".join(fixes) + ' (references/supervision.md "Durable orchestration state")'] if fixes else [])
     if names is None:
-        decision = f"ok: no plans folder at {_shown(pdir, 120)}; pass --plans-dir"
-    elif n_owner:
-        decision = f"action: bring the {n_owner} owner decision(s) to the owner, one line each (SKILL.md Step 7)" + (f"; {fix}" if fix else "")
-    elif fix:
-        decision = f"action: {fix}"
+        decision = f"ok: no plans folder at {_shown(_safe_path(pdir), 120)}; pass --plans-dir"
+    elif parts:
+        decision = "action: " + "; ".join(parts)
     else:
         decision = f"ok: {len(rows)} item(s) across {len(plans)} plan(s); none needs the owner"
-    if _opt_bool(a, "json"):
-        print(json.dumps({"plans_dir": pdir, "skipped": skipped, "needs_owner": n_owner, "decision": decision, "plans": [
+    if _opt_bool(a, "json"):  # schema: README.md (`board --json`)
+        print(json.dumps({"plans_dir": _safe_path(pdir), "skipped": skipped, "unreadable": unreadable, "needs_owner": n_owner,
+                          "decision": decision, "plans": [
             {"plan": p["plan"], "has_items": p["items"] is not None, "items": [
                 {"item": r["item"], "state": r["state"], "ref": r["ref"], "needs_owner": r["needs"], "decision": r["decision"]}
                 for r in p["items"] or ()]} for p in plans]}, ensure_ascii=False, indent=1))
         return 0
     cell = (lambda t: t or "-") if _FULL else (lambda t: _shown(t, 50) if t else "-")  # noqa: E731
     print(f"board: {len(plans)} plan(s), {len(rows)} item(s), {n_owner} need the owner"
-          + (f"; skipped {skipped} file(s) without Current state" if skipped else ""))
-    owner = lambda r: "yes, " + cell(r["decision"]) if r["needs"] else "no" if r["needs"] is False else f"? ({cell(r['owner'])})"  # noqa: E731
+          + (f"; {len(unreadable)} unreadable" if unreadable else "") + (f"; skipped {skipped} file(s) without Current state" if skipped else ""))
+    owner = lambda r: "yes, " + cell(r["decision"]) if r["needs"] else "no" if r["needs"] is False else f"? ({cell(r['problem'])})"  # noqa: E731
     lines = [f"{cell(pl)}: {cell(r['item'])} | {cell(r['state'])} | {cell(r['ref'])} | needs owner: {owner(r)}"
              for pl, r in sorted(rows, key=lambda x: not x[1]["needs"])]
-    lines += [f"{cell(pl)}: no Items table in Current state" for pl in no_table]
+    lines += [f"{cell(pl)}: unreadable plan file" for pl in unreadable] + [f"{cell(pl)}: no Items table in Current state" for pl in no_table]
     for line in _capped(lines):
         print(line)
     print(decision)

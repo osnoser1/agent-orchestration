@@ -141,7 +141,8 @@ def run_case(argv):
                     text = fh.read()
                 text = text[text.find("followups:"):] if path.endswith(".yaml") and "followups:" in text else text
                 body += "--- %s\n%s\n" % (path, text.rstrip("\n"))
-        for src, dst in ((os.path.realpath(tmp), "<TMP>"), (tmp, "<TMP>"), (REPO_ROOT, "<REPO>")):
+        # the bare temp folder name too: commands that hide absolute paths print only a folder's last segment
+        for src, dst in ((os.path.realpath(tmp), "<TMP>"), (tmp, "<TMP>"), (REPO_ROOT, "<REPO>"), (os.path.basename(tmp), "<TMP>")):
             body = body.replace(src, dst)
         return body
 

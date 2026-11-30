@@ -7915,6 +7915,49 @@ class TestBoard(unittest.TestCase):
         self.assertTrue(out.strip().startswith("board: 0 plan(s)"), out)
         self.assertIn("ok: no plans folder at", out.strip().splitlines()[-1])
 
+    def test_a_row_wider_than_the_header_needs_attention(self):
+        # Review of #47: an extra cell moved a real decision out of the Needs owner column.
+        _write(os.path.join(self.plans, "cianz.md"), "## Current state\n| Item | State | PR / issue | Needs owner |\n|---|---|---|---|\n"
+               "| fix A | waiting | #47 | no | yes: approve release |\n")
+        rc, out = self.cli("--plans-dir", self.plans)
+        self.assertIn("cianz: fix A | waiting | #47 | needs owner: ? (row has 5 cells, header 4)", out)
+        rc, out = _run_orch(orch.plan_check_cmd, _Args(plan=os.path.join(self.plans, "cianz.md"), max_lines=150, max_kb=40, full=False))
+        self.assertIn("warn: 1 Items row(s) whose cell count differs from the header: fix A", out)
+        self.assertFalse(out.strip().splitlines()[-1].startswith("action: ok"), out)
+
+    def test_fenced_examples_are_not_plan_data(self):
+        # Review of #47: a fenced example table was published as a real decision.
+        _write(os.path.join(self.plans, "cianz.md"), "# C\n```markdown\n## Current state\n| Item | Needs owner |\n|---|---|\n"
+               "| sample | yes: SAMPLE_SENTINEL |\n```\n## Current state\n~~~\n| Item | Needs owner |\n|---|---|\n| s2 | yes: SENTINEL_2 |\n~~~\n- real\n")
+        rc, out = self.cli("--plans-dir", self.plans, "--json")
+        self.assertNotIn("SENTINEL", out)
+        self.assertFalse(next(p for p in json.loads(out)["plans"] if p["plan"] == "cianz")["has_items"])
+
+    def test_unreadable_plan_makes_the_board_partial(self):
+        # Review of #47: an unreadable plan counted as a brief and the board ended ok.
+        _write(os.path.join(self.plans, "shop.md"), self.PLAN.replace("| maybe |", "| no |").replace("yes: approve the merge", "no"))
+        os.remove(os.path.join(self.plans, "cianz.md"))
+        os.makedirs(os.path.join(self.plans, "locked.md"))  # a directory named like a plan cannot be read, even as root
+        rc, out = self.cli("--plans-dir", self.plans)
+        self.assertIn("locked: unreadable plan file", out)
+        self.assertIn("1 unreadable", out.splitlines()[0])
+        self.assertEqual(out.strip().splitlines()[-1], "action: restore read access to 1 plan file(s) (the board is partial), then rerun board")
+        doc = json.loads(self.cli("--plans-dir", self.plans, "--json")[1])
+        self.assertEqual(doc["unreadable"], ["locked"])
+
+    def test_json_and_messages_carry_no_absolute_path(self):
+        # Review of #47: plans_dir and the missing-folder message exposed the absolute local path.
+        rc, out = self.cli("--plans-dir", self.plans, "--json")
+        self.assertEqual(json.loads(out)["plans_dir"], "plans")
+        rc, out = self.cli("--plans-dir", os.path.join(self.tmp.name, "nope"))
+        self.assertNotIn(self.tmp.name, out)
+        self.assertIn("ok: no plans folder at nope", out)
+        home = os.path.expanduser("~")
+        self.assertEqual(orch._safe_path(os.path.join(home, ".config", "x")), "~/.config/x")
+        rc, out = _run_orch(orch.plan_check_cmd, _Args(plan=os.path.join(self.tmp.name, "gone.md"), max_lines=150, max_kb=40, full=False))
+        self.assertNotIn(self.tmp.name, out)
+        self.assertIn("error: plan file gone.md is not readable", out)
+
     def test_plan_check_reads_the_items_table(self):
         rc, out = _run_orch(orch.plan_check_cmd, _Args(plan=os.path.join(self.plans, "shop.md"), max_lines=150, max_kb=40, full=False))
         self.assertIn("items: 3 row(s), 1 need the owner", out)

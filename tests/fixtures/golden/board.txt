@@ -21,6 +21,7 @@ rc: 0
 {
  "plans_dir": "<TMP>",
  "skipped": 1,
+ "unreadable": [],
  "needs_owner": 1,
  "decision": "action: bring the 1 owner decision(s) to the owner, one line each (SKILL.md Step 7); add an Items table to 2 plan(s) and fix 1 Needs owner cell(s) (references/supervision.md \"Durable orchestration state\")",
  "plans": [
@@ -68,6 +69,7 @@ rc: 0
 {
  "plans_dir": "<TMP>",
  "skipped": 1,
+ "unreadable": [],
  "needs_owner": 1,
  "decision": "action: bring the 1 owner decision(s) to the owner, one line each (SKILL.md Step 7); add an Items table to 2 plan(s) and fix 1 Needs owner cell(s) (references/supervision.md \"Durable orchestration state\")",
  "plans": [
@@ -113,8 +115,8 @@ rc: 0
 === board --assets <TMP>/quota.yaml
 rc: 0
 board: 0 plan(s), 0 item(s), 0 need the owner
-ok: no plans folder at <TMP>/plans; pass --plans-dir
+ok: no plans folder at plans; pass --plans-dir
 === board --assets <TMP>/quota.yaml --full
 rc: 0
 board: 0 plan(s), 0 item(s), 0 need the owner
-ok: no plans folder at <TMP>/plans; pass --plans-dir
+ok: no plans folder at plans; pass --plans-dir
