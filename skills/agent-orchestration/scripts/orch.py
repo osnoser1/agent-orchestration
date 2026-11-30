@@ -37,6 +37,7 @@
   orch.py policy    [--repo DIR] [--check] [--catalog F] [--assets F]
   orch.py plan-check <plan.md> [--max-lines N] [--max-kb N]
   orch.py retro-check --repo NAME [--dispatch ITEM] [--ledger F] [--assets F] [--now ISO]
+  orch.py board     [--plans-dir DIR] [--json] [--assets F]
 
 Exit codes (only the final `action:` line carries the decision):
   0  ok;  1  validation or invocation error
@@ -46,8 +47,8 @@ Exit codes (only the final `action:` line carries the decision):
   4  quota hit (probe >= exhausted_threshold, or select / exhaust found only exhausted providers)
   5  defer refused: a usable model exists (dispatch or stage now)
 
-`probe`, `classify`, `select`, `launch`, `defer`, `escalate`, `exhaust`, `followups`, `failure`, `scope`, `land-check`, `plan-check` and `retro-check` end with one `action:` line naming the next step: follow it instead of reading exit codes.
-`check`, `policy`, `history` and a quiet `retro-check` end with `ok: …` or `error: N problem(s); action: …`.
+`probe`, `classify`, `select`, `launch`, `defer`, `escalate`, `exhaust`, `followups`, `failure`, `scope`, `land-check`, `plan-check`, `retro-check` and `board` end with one `action:` line naming the next step: follow it instead of reading exit codes.
+`check`, `policy`, `history`, and a quiet `retro-check` or `board` end with `ok: …` or `error: N problem(s); action: …`.
 Every command is compact by default: lists stop at 10 items (`… N more (rerun with --full)`), repeated notes group by
 reason, and `--full` prints every detail line. `<command> --help` shows one example. (tests/test_output_contract.py)
 """
@@ -6903,6 +6904,54 @@ PLAN_LINE_MAX = 350  # tests/test_output_contract.py LINE_CHARS
 _PLAN_HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 
 
+def _state_span(lines):
+    """(start, end) of the plan's "Current state" section, heading included and the next same-or-higher heading excluded; or None."""
+    for i, ln in enumerate(lines):
+        m = _PLAN_HEADING.match(ln)
+        if m and re.fullmatch(r"current state(?:\s*\(.*\))?:?", m.group(2).lower()):  # "## Current state (rewrite in place)" too
+            level = len(m.group(1))
+            end = next((j for j in range(i + 1, len(lines)) if (n := _PLAN_HEADING.match(lines[j])) and len(n.group(1)) <= level), len(lines))
+            return i, end
+    return None
+
+
+_ITEM_COLS = (("owner", r"needs owner"), ("item", r"item|program|work"), ("what", r"what|change"), ("state", r"state|status"),
+              ("ref", r"pr|issue|ref|link"))
+_OWNER_RE = re.compile(r"(?i)^(?:(no)|yes\s*:\s*(\S.*))$")
+
+
+def _cells(line):
+    return [c.strip() for c in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
+
+
+def _items_table(lines):
+    """Rows of the `| Item | State | PR / issue | Needs owner |` table in "Current state" (references/supervision.md), or None.
+
+    Each row: item, state, ref, owner (raw cell), needs (True, False, or None when the cell is neither `no` nor `yes: <decision>`), decision."""
+    for i, ln in enumerate(lines):
+        head = [c.lower() for c in _cells(ln)] if ln.lstrip().startswith("|") else []
+        if "needs owner" not in head:
+            continue
+        idx, used = {}, set()
+        for key, pat in _ITEM_COLS:
+            idx[key] = next((k for k, h in enumerate(head) if k not in used and re.search(rf"\b(?:{pat})\b", h)), None)
+            used.add(idx[key])
+        rows = []
+        for row in lines[i + 1:]:
+            if not row.lstrip().startswith("|"):
+                break
+            cells = _cells(row)
+            if all(re.fullmatch(r":?-+:?", c) for c in cells if c):
+                continue
+            get = lambda k: cells[idx[k]] if idx[k] is not None and idx[k] < len(cells) else ""  # noqa: E731
+            m = _OWNER_RE.match(get("owner"))
+            item = " ".join(x for x in (get("item") or (cells[0] if cells else ""), get("what")) if x)  # an ID column plus its What
+            rows.append({"item": item, "state": get("state"), "ref": get("ref"), "owner": get("owner"),
+                         "needs": None if not m else not m.group(1), "decision": m.group(2).strip() if m and m.group(2) else None})
+        return rows
+    return None
+
+
 def plan_check_cmd(a):
     _begin(a)
     path = os.path.expanduser(a.plan)
@@ -6916,19 +6965,15 @@ def plan_check_cmd(a):
         _action("rebuild the plan file from the orchestrator's state summary (self-healing rule), then rerun plan-check")
         return 1
     lines = data.decode("utf-8", "replace").splitlines()
-    section, level, counting = None, 0, False
+    span = _state_span(lines)
+    section = span[1] - span[0] if span else None
     sizes, cur = {}, "(top)"  # bytes per level-1/2 section, to name the bulk when the whole file is over its bound
     for ln in lines:
         m = _PLAN_HEADING.match(ln)
         if m and len(m.group(1)) <= 2:
             cur = m.group(2)
         sizes[cur] = sizes.get(cur, 0) + len(ln.encode("utf-8")) + 1
-        if section is None:
-            if m and m.group(2).lower().rstrip(":") == "current state":
-                section, level, counting = 1, len(m.group(1)), True
-        elif counting:
-            counting = not (m and len(m.group(1)) <= level)
-            section += counting
+    items = _items_table(lines[span[0]:span[1]]) if span else None
     kb = (len(data) + 1023) // 1024
     print(f"plan: {len(lines)} lines, {kb} KB; current state: " + (f"{section} lines" if section is not None else "missing"))
     bulk = max(sizes, key=lambda k: sizes[k], default=None)
@@ -6947,6 +6992,13 @@ def plan_check_cmd(a):
         warns.append(f"file {kb} KB > {max_kb} KB" + (f" (largest section: {name}, {(sizes[bulk] + 1023) // 1024} KB)" if bulk else ""))
     elif fixes:
         fixes.append(f"move history to {log_name}")
+    if items is not None:
+        bad = [r["item"] or "?" for r in items if r["needs"] is None]
+        print(f"items: {len(items)} row(s), {sum(1 for r in items if r['needs'])} need the owner")
+        if bad:
+            warns.append(f'{len(bad)} Items row(s) without "no" or "yes: <decision>" in Needs owner: '
+                         + ", ".join(_capped(_shown(b, 40) for b in bad)))
+            fixes.append('write each Needs owner cell as "no" or "yes: <decision>"')
     for w in warns:
         print(f"warn: {w}")
 
@@ -6972,6 +7024,61 @@ def plan_check_cmd(a):
     return 0
 
 
+def board_cmd(a):
+    """One row per item of every plan's Items table (or per plan without one); --json prints one JSON document for a dashboard."""
+    _begin(a)
+    ap = _opt_str(a, "assets") or def_assets()
+    pdir = os.path.expanduser(_opt_str(a, "plans_dir") or os.path.join(os.path.dirname(os.path.abspath(ap)), "plans"))
+    try:
+        names = sorted(n for n in os.listdir(pdir) if n.endswith(".md") and not n.endswith(".log.md"))
+    except OSError:
+        names = None
+    plans, skipped = [], 0
+    for n in names or ():
+        try:
+            with open(os.path.join(pdir, n), encoding="utf-8", errors="replace") as fh:
+                lines = fh.read().splitlines()
+        except OSError:
+            skipped += 1
+            continue
+        span = _state_span(lines)
+        if span is None:  # briefs and notes share the folder; a plan has "Current state"
+            skipped += 1
+            continue
+        plans.append({"plan": n[:-3], "items": _items_table(lines[span[0]:span[1]])})
+    rows = [(p["plan"], r) for p in plans for r in p["items"] or ()]
+    n_owner = sum(1 for _, r in rows if r["needs"])
+    no_table = [p["plan"] for p in plans if p["items"] is None]
+    n_bad = sum(1 for _, r in rows if r["needs"] is None)
+    fixes = ([f"add an Items table to {len(no_table)} plan(s)"] if no_table else []) + ([f"fix {n_bad} Needs owner cell(s)"] if n_bad else [])
+    fix = " and ".join(fixes) + ' (references/supervision.md "Durable orchestration state")' if fixes else ""
+    if names is None:
+        decision = f"ok: no plans folder at {_shown(pdir, 120)}; pass --plans-dir"
+    elif n_owner:
+        decision = f"action: bring the {n_owner} owner decision(s) to the owner, one line each (SKILL.md Step 7)" + (f"; {fix}" if fix else "")
+    elif fix:
+        decision = f"action: {fix}"
+    else:
+        decision = f"ok: {len(rows)} item(s) across {len(plans)} plan(s); none needs the owner"
+    if _opt_bool(a, "json"):
+        print(json.dumps({"plans_dir": pdir, "skipped": skipped, "needs_owner": n_owner, "decision": decision, "plans": [
+            {"plan": p["plan"], "has_items": p["items"] is not None, "items": [
+                {"item": r["item"], "state": r["state"], "ref": r["ref"], "needs_owner": r["needs"], "decision": r["decision"]}
+                for r in p["items"] or ()]} for p in plans]}, ensure_ascii=False, indent=1))
+        return 0
+    cell = (lambda t: t or "-") if _FULL else (lambda t: _shown(t, 50) if t else "-")  # noqa: E731
+    print(f"board: {len(plans)} plan(s), {len(rows)} item(s), {n_owner} need the owner"
+          + (f"; skipped {skipped} file(s) without Current state" if skipped else ""))
+    owner = lambda r: "yes, " + cell(r["decision"]) if r["needs"] else "no" if r["needs"] is False else f"? ({cell(r['owner'])})"  # noqa: E731
+    lines = [f"{cell(pl)}: {cell(r['item'])} | {cell(r['state'])} | {cell(r['ref'])} | needs owner: {owner(r)}"
+             for pl, r in sorted(rows, key=lambda x: not x[1]["needs"])]
+    lines += [f"{cell(pl)}: no Items table in Current state" for pl in no_table]
+    for line in _capped(lines):
+        print(line)
+    print(decision)
+    return 0
+
+
 EXAMPLES = {  # one example per subcommand, shown at the end of `<command> --help`
     "check": "check --available claude:claude-opus-5-5",
     "probe": "probe --available claude:claude-opus-5-5",
@@ -6991,6 +7098,7 @@ EXAMPLES = {  # one example per subcommand, shown at the end of `<command> --hel
     "policy": "policy --check",
     "plan-check": "plan-check ~/.config/agent-orchestration/plans/queue.md",
     "retro-check": "retro-check --repo shop-together",
+    "board": "board --plans-dir ~/.config/agent-orchestration/plans",
 }
 
 
@@ -7000,7 +7108,7 @@ def build_parser():
         formatter_class=lambda prog: argparse.RawDescriptionHelpFormatter(prog, max_help_position=50, width=154),
     )
     sub = ap.add_subparsers(dest="cmd", required=True, metavar="<command>")  # the docstring lists the commands
-    for n in ("check", "probe", "classify", "select", "launch", "defer", "followups", "log", "history", "escalate", "exhaust", "status", "failure", "scope", "land-check", "policy", "plan-check", "retro-check"):
+    for n in ("check", "probe", "classify", "select", "launch", "defer", "followups", "log", "history", "escalate", "exhaust", "status", "failure", "scope", "land-check", "policy", "plan-check", "retro-check", "board"):
         usage = (
             "orch.py log [options] [--event select|complete|friction|retro] [--category SLUG --severity P0-P3 --note TEXT] [--ui] [--surface subagent|conversation] [--repo NAME] [--assets F] [--ledger F] [--now ISO] [--full]"
             if n == "log"
@@ -7025,12 +7133,12 @@ def build_parser():
             action="store_true",
             help=argparse.SUPPRESS if n == "log" else "print every detail line and remove the list caps",
         )
-        if n not in ("scope", "policy", "classify", "plan-check"):
+        if n not in ("scope", "policy", "classify", "plan-check", "board"):
             p.add_argument("--assets", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust") else None)
             p.add_argument("--now", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust") else None)
-        elif n in ("policy", "classify"):
+        elif n in ("policy", "classify", "board"):
             p.add_argument("--assets")
-        if n not in ("log", "failure", "scope", "classify", "plan-check", "retro-check"):
+        if n not in ("log", "failure", "scope", "classify", "plan-check", "retro-check", "board"):
             p.add_argument("--catalog", help=argparse.SUPPRESS if n in ("defer", "exhaust") else None)
         if n == "check":
             p.add_argument("--lockfile")
@@ -7162,6 +7270,9 @@ def build_parser():
             p.add_argument("plan", help="user-local plan file (<slug>.md)")
             p.add_argument("--max-lines", type=int, default=PLAN_MAX_LINES, help=f"Current state section bound (default {PLAN_MAX_LINES})")
             p.add_argument("--max-kb", type=int, default=PLAN_MAX_KB, help=f"whole-file bound in KB (default {PLAN_MAX_KB})")
+        if n == "board":
+            p.add_argument("--plans-dir", metavar="DIR", help="plan files (default: plans/ next to assets.yaml)")
+            p.add_argument("--json", action="store_true", help="one JSON document for a dashboard, every row")
         if n == "retro-check":
             p.add_argument("--repo", required=True, help="repository name, as logged with --repo")
             p.add_argument("--dispatch", metavar="ITEM", help="count and record one retro group against the 24 h cap")
@@ -7259,6 +7370,7 @@ def main():
         "policy": policy_cmd,
         "plan-check": plan_check_cmd,
         "retro-check": retro_check_cmd,
+        "board": board_cmd,
     }[a.cmd](a)
 
 

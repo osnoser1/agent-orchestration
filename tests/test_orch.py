@@ -7858,5 +7858,70 @@ class TestRetroLoop(unittest.TestCase):
         self.assertEqual(p.stdout.strip(), "ok: 0 ref(s); 0 pending follow-up(s)")
 
 
+class TestBoard(unittest.TestCase):
+    """orch.py board: one row per Items-table row across every plan's "Current state" (references/supervision.md)."""
+
+    PLAN = ("# Q\n## Current state (rewrite in place)\n- quota ok\n### Items\n"
+            "| Item | What | State | PR / issue | Needs owner |\n|---|---|---|---|---|\n"
+            "| A | cart badge count fix | landed | #748 | no |\n"
+            "| B | checkout copy fixes | ready, held | #751 | yes: approve the merge |\n"
+            "| C | price rounding | review | #752 | maybe |\n## Remaining batches\n- b3\n")
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.plans = os.path.join(self.tmp.name, "plans")
+        os.makedirs(self.plans)
+        _write(os.path.join(self.plans, "shop.md"), self.PLAN)
+        _write(os.path.join(self.plans, "cianz.md"), "# C\n## Current state\n- open: deploy\n")
+        _write(os.path.join(self.plans, "shop-brief.md"), "GOAL: fix it\n")  # a brief, not a plan
+        _write(os.path.join(self.plans, "shop.log.md"), "## Current state\n| Item | Needs owner |\n|---|---|\n| old | yes: x |\n")
+
+    def cli(self, *args):
+        p = subprocess.run([sys.executable, os.path.join(SCRIPTS_DIR, "orch.py"), "board", *args],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, cwd=self.tmp.name)
+        return p.returncode, p.stdout
+
+    def test_rows_put_owner_decisions_first_and_flag_plans_without_a_table(self):
+        rc, out = self.cli("--plans-dir", self.plans)
+        self.assertEqual(rc, 0, out)
+        lines = out.strip().splitlines()
+        self.assertEqual(lines[0], "board: 2 plan(s), 3 item(s), 1 need the owner; skipped 1 file(s) without Current state")
+        self.assertEqual(lines[1], "shop: B checkout copy fixes | ready, held | #751 | needs owner: yes, approve the merge")
+        self.assertIn("shop: A cart badge count fix | landed | #748 | needs owner: no", lines)
+        self.assertIn("shop: C price rounding | review | #752 | needs owner: ? (maybe)", lines)
+        self.assertIn("cianz: no Items table in Current state", lines)
+        self.assertNotIn("old", out)
+        self.assertEqual(lines[-1], "action: bring the 1 owner decision(s) to the owner, one line each (SKILL.md Step 7); add an Items table "
+                                    'to 1 plan(s) and fix 1 Needs owner cell(s) (references/supervision.md "Durable orchestration state")')
+
+    def test_json_lists_every_row_with_the_decision(self):
+        rc, out = self.cli("--plans-dir", self.plans, "--json")
+        doc = json.loads(out)
+        self.assertEqual(doc["needs_owner"], 1)
+        self.assertTrue(doc["decision"].startswith("action: bring the 1 owner decision(s)"))
+        shop = next(p for p in doc["plans"] if p["plan"] == "shop")
+        self.assertEqual([(i["item"], i["needs_owner"], i["decision"]) for i in shop["items"]],
+                         [("A cart badge count fix", False, None), ("B checkout copy fixes", True, "approve the merge"),
+                          ("C price rounding", None, None)])
+        self.assertFalse(next(p for p in doc["plans"] if p["plan"] == "cianz")["has_items"])
+
+    def test_default_folder_sits_next_to_assets_and_a_clean_board_is_ok(self):
+        os.remove(os.path.join(self.plans, "cianz.md"))
+        _write(os.path.join(self.plans, "shop.md"), self.PLAN.replace("| maybe |", "| no |").replace("yes: approve the merge", "no"))
+        rc, out = self.cli("--assets", os.path.join(self.tmp.name, "assets.yaml"))
+        self.assertEqual(out.strip().splitlines()[-1], "ok: 3 item(s) across 1 plan(s); none needs the owner")
+        rc, out = self.cli("--plans-dir", os.path.join(self.tmp.name, "nope"))
+        self.assertTrue(out.strip().startswith("board: 0 plan(s)"), out)
+        self.assertIn("ok: no plans folder at", out.strip().splitlines()[-1])
+
+    def test_plan_check_reads_the_items_table(self):
+        rc, out = _run_orch(orch.plan_check_cmd, _Args(plan=os.path.join(self.plans, "shop.md"), max_lines=150, max_kb=40, full=False))
+        self.assertIn("items: 3 row(s), 1 need the owner", out)
+        self.assertIn('warn: 1 Items row(s) without "no" or "yes: <decision>" in Needs owner: C price rounding', out)
+        self.assertTrue(out.strip().splitlines()[-1].startswith('action: write each Needs owner cell as "no" or "yes: <decision>"'), out)
+        self.assertIn("current state: 8 lines", out)  # "## Current state (rewrite in place)" counts as the section
+
+
 if __name__ == "__main__":
     unittest.main()

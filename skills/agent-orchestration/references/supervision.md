@@ -40,10 +40,11 @@ Carry everything required to resume cold after context compaction or a new sessi
 5. **Remaining batches**: ordered pending batches with their conflict dependencies and briefs, or the user-local plan file path holding them.
 6. **Supervision handles**: the orchestrator's thread ID, the supervision schedule's ID, the orchestrator's `coordination` score and discovered `--available` pairs (or the capabilities file), and the latest quota-stopped orchestrator `runId` with its state (`pending` plus the `exhaust` decision, or `processed`), so a tick runs `exhaust --self` once per stop and survives `freshContext`.
 7. **Self-healing rule**: put the literal line *"If the plan file is missing, rebuild it from this summary before continuing."* at the top of the plan file and in the orchestrator's own state summary.
+8. **Items table**: a table inside `Current state` with one row per program or item, `| Item | State | PR / issue | Needs owner |`. Item says what the work changes (an ID column may sit beside a `What` column), and each Needs owner cell is `no` or `yes: <decision>`. `plan-check` validates the cells, and `scripts/orch.py board` reads every plan's table into one board for the owner (`--json` for a dashboard).
 
 Refresh durable state whenever a batch launches, a child switches models, completes, or lands, quota state changes, or a checkpoint is approved.
 
-*Done when*: the plan file's `Current state` and the state summary carry all seven items, refreshed at the latest launch, switch, completion, landing, quota change, or checkpoint approval, and `plan-check` prints `action: ok`.
+*Done when*: the plan file's `Current state` and the state summary carry all eight items, refreshed at the latest launch, switch, completion, landing, quota change, or checkpoint approval, and `plan-check` prints `action: ok`.
 
 ## Context refresh at batch boundaries
 

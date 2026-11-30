@@ -8,6 +8,7 @@ truncated by harnesses. Each command, run on a LARGE fixture, must:
 3. cap every list (10 items) with `… N more (rerun with --full)`, which `--full` removes.
 
 A new subcommand without a case below fails `test_every_subcommand_has_a_contract_case`.
+A `--json` flag (board) is for programs: it prints one JSON document whose `decision` field holds the decision line.
 """
 import importlib.util
 import json
@@ -225,6 +226,18 @@ class OrchContract(unittest.TestCase):
             Case(["plan-check", w.write("## " + "N" * 180 + "\n" + "brief " * 8000 + "\n", "n" * 53 + ".md")],  # no state, log name at the 60-char limit
                  4, ORCH_FINAL, env=env, cwd=w.dir, shows=('add a "## Current state" section', "n" * 53 + ".log.md")),
             Case(["plan-check", os.path.join(w.dir, "missing.md")], 2, ORCH_FINAL, rc=1, env=env, cwd=w.dir),
+        ]
+        plans = os.path.join(w.dir, "plans")
+        os.makedirs(plans, exist_ok=True)
+        for k in range(30):  # 30 plans x 5 items, long cells; briefs share the folder
+            rows = "".join("| %s-%d | %s | #%d%s | %s |\n" % ("item" * 30, j, "state " * 30, j, "ref" * 40,
+                                                                  "yes: " + "decide " * 40 if j == 0 else "no") for j in range(5))
+            w.write("# P\n## Current state\n| Item | State | PR / issue | Needs owner |\n|---|---|---|---|\n" + rows, os.path.join("plans", "p%02d.md" % k))
+            w.write("GOAL: brief %d\n" % k, os.path.join("plans", "p%02d-brief.md" % k))
+        cases["board"] = [
+            Case(["board", "--plans-dir", plans], 13, re.compile(r"^(action|ok): \S"), last="p29: item", env=env, cwd=w.dir,
+                 shows=("board: 30 plan(s), 150 item(s), 30 need the owner; skipped 30 file(s)", "action: bring the 30 owner decision(s)")),
+            Case(["board", "--plans-dir", os.path.join(w.dir, "x" * 300)], 2, re.compile(r"^(action|ok): \S"), env=env, cwd=w.dir),
         ]
         retro_ledger = os.path.join(w.dir, "retro-ledger.jsonl")
         with open(retro_ledger, "w", encoding="utf-8") as fh:  # a hand-edited ledger: more categories than the cap
