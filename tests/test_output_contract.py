@@ -219,8 +219,9 @@ class OrchContract(unittest.TestCase):
         cases["plan-check"] = [
             Case(["plan-check", big_plan], 4, ORCH_FINAL, env=env, cwd=w.dir, shows=('warn: no "Current state" section', "queue.log.md")),
             Case(["plan-check", ok_plan], 2, ORCH_FINAL, env=env, cwd=w.dir, shows=("action: ok",)),
-            Case(["plan-check", w.write("## Current state\n- a\n## " + "H" * 180 + "\n" + "brief " * 8000 + "\n", "long-heading.md")],
+            Case(["plan-check", w.write("## Current state\n- a\n## " + "H" * 180 + "\n" + "brief " * 8000 + "\n", "q" * 200 + ".md")],
                  3, ORCH_FINAL, env=env, cwd=w.dir, shows=("bring the file under 40 KB",)),
+            Case(["plan-check", os.path.join(w.dir, "m" * 200, "m" * 200 + ".md")], 2, ORCH_FINAL, rc=1, env=env, cwd=w.dir),
             Case(["plan-check", os.path.join(w.dir, "missing.md")], 2, ORCH_FINAL, rc=1, env=env, cwd=w.dir),
         ]
         return cases

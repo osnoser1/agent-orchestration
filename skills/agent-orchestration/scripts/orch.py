@@ -6773,7 +6773,8 @@ def plan_check_cmd(a):
         with open(path, "rb") as fh:
             data = fh.read()
     except OSError:
-        print(f"error: plan file {a.plan} is not readable")
+        shown = a.plan if len(a.plan) <= 120 else "…" + a.plan[-119:]
+        print(f"error: plan file {shown} is not readable")
         _action("rebuild the plan file from the orchestrator's state summary (self-healing rule), then rerun plan-check")
         return 1
     lines = data.decode("utf-8", "replace").splitlines()
@@ -6796,6 +6797,7 @@ def plan_check_cmd(a):
     bulk_is_state = bool(bulk) and bulk.lower().rstrip(":") == "current state"
     name = (bulk[:39] + "…") if bulk and len(bulk) > 40 else bulk  # a heading is free text: keep the line bounded
     log_name = re.sub(r"(\.md)?$", ".log.md", os.path.basename(path), count=1)
+    log_name = log_name if len(log_name) <= 60 else "<slug>.log.md"
     warns, fixes = [], []
     if section is None:
         warns.append('no "Current state" section')
@@ -6806,7 +6808,7 @@ def plan_check_cmd(a):
     if kb > max_kb:
         warns.append(f"file {kb} KB > {max_kb} KB" + (f" (largest section: {name}, {(sizes[bulk] + 1023) // 1024} KB)" if bulk else ""))
         fixes.append(
-            f'bring the file under {max_kb} KB: summarize "Current state" (move detail to {log_name})'
+            f'bring the file under {max_kb} KB: summarize "Current state" fields and link bulky values from files (history: {log_name})'
             if bulk_is_state
             else f"bring the file under {max_kb} KB: move long briefs or history" + (f" out of {name}" if bulk else "")
             + f" into files linked from the plan (history: {log_name})"

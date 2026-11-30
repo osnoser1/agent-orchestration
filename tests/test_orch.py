@@ -7655,7 +7655,7 @@ class TestPlanCheck(unittest.TestCase):
         rc, out = self._check(path, max_kb=5)
         self.assertRegex(out, r"warn: file 1\d KB > 5 KB \(largest section: Current state, 1\d KB\)")
         last = out.strip().splitlines()[-1]
-        self.assertIn('bring the file under 5 KB: summarize "Current state" (move detail to queue.log.md)', last)
+        self.assertIn('bring the file under 5 KB: summarize "Current state" fields and link bulky values from files', last)
         self.assertNotIn("briefs", last)
 
     def test_three_line_state_holding_the_bulk_is_told_to_summarize(self):
