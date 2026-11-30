@@ -4559,6 +4559,8 @@ def _probe(a, ap, cache_home=None, unsaved=False):
             tally["unverified"] = tally.get("unverified", 0) + 1
             continue
 
+        # Keep the sampled threshold for recovery checks, but cap threshold-only exhaustion on resettable pools.
+        manual_reset = p.get("manual_reset") is True
         if "groups" in result:
             all_groups = [eg for eg in (p.get("groups") or []) if isinstance(eg, dict)]
             existing_groups = [eg for eg in all_groups if not _is_lock_carrier(eg)]
@@ -4588,6 +4590,8 @@ def _probe(a, ap, cache_home=None, unsaved=False):
                 )
                 if keep_g_err:
                     gst = "exhausted"
+                elif manual_reset and gst == "exhausted":
+                    gst = "low"
                 entry = {
                     "name": g["name"],
                     "models": g["models"],
@@ -4637,7 +4641,8 @@ def _probe(a, ap, cache_home=None, unsaved=False):
                     )
                     def _group_recovered(g):
                         prev_g = prev_by_name.get(norm(g["name"]))
-                        if prev_g is None or g["status"] == "exhausted":
+                        if (prev_g is None or g["status"] == "exhausted"
+                                or (manual_reset and float(g.get("used_percent") or 0) >= exhausted_threshold)):
                             return False
                         if prev_g.get("used_percent") is None:
                             # A group locked without usage data that the probe now shows usable has recovered.
@@ -4700,6 +4705,8 @@ def _probe(a, ap, cache_home=None, unsaved=False):
         keep_err = _keep_error_exhaustion(p, st, pct, win, r_at, now)
         if keep_err:
             st = "exhausted"
+        elif manual_reset and st == "exhausted":
+            st = "low"
         if st == "exhausted":
             worst = max(worst, 4)
         elif st == "low":

@@ -1468,6 +1468,48 @@ class TestProbeMergeAndExhaustedThreshold(unittest.TestCase):
             by_name_custom = {g["name"]: g for g in orch.load_file(assets_path)["providers"][0]["groups"]}
             self.assertEqual(by_name_custom["Gemini Models"]["status"], "low")
 
+    def test_manual_reset_probe_keeps_99_percent_low_until_a_limit_error(self):
+        for provider, group in (("codex", None), ("antigravity", "Test models")):
+            with self.subTest(provider=provider), tempfile.TemporaryDirectory() as tmp:
+                assets_path = os.path.join(tmp, "assets.yaml")
+                _write(assets_path, f"version: 1\nproviders:\n  - id: {provider}\n    manual_reset: true\n")
+                usage = {"used_percent": 99, "window": "5h", "resets_at": "2026-11-21T02:00:00Z"}
+                result = {"groups": [{"name": group, "models": ["gemini-4-neon"], **usage}]} if group else usage
+                if group:
+                    usage = result["groups"][0]
+
+                def probe():
+                    with mock.patch.object(orch, f"probe_{provider}", return_value=(result, None)):
+                        return _run(orch.probe, _probe(assets_path, provider=provider))
+
+                def persisted():
+                    p = orch.load_file(assets_path)["providers"][0]
+                    return p, p["groups"][0] if group else p
+
+                rc, out = probe()
+                self.assertEqual(rc, 3, out)
+                self.assertIn(f"{provider}: low", out)
+                p, scope = persisted()
+                self.assertEqual(p["status"], "low")
+                self.assertEqual(scope["status"], "low")
+                self.assertEqual(scope["used_percent"], 99)
+                self.assertNotIn("exhausted_until", scope)
+
+                # Even a drop from a threshold-crossing reading keeps a real, active lock.
+                usage["used_percent"] = 100
+                rc, out = probe()
+                self.assertEqual(rc, 3, out)
+                rc, out = _run(orch.exhaust, _exh(assets_path, provider, "Limit reached. Resets in 2h.", group=group))
+                self.assertEqual(rc, 3, out)
+                self.assertIn(f"manual reset for {provider}", out)
+                usage["used_percent"] = 99
+                rc, out = probe()
+                self.assertEqual(rc, 4, out)
+                p, scope = persisted()
+                self.assertEqual(p["status"], "exhausted")
+                self.assertEqual(scope["status"], "exhausted")
+                self.assertIn("exhausted_until", scope)
+
     def test_scheduled_resume_when_no_candidate_left_deduplicates_and_excludes_emergency_and_pay_per_use(self):
         with tempfile.TemporaryDirectory() as tmp:
             assets_path = os.path.join(tmp, "assets.yaml")

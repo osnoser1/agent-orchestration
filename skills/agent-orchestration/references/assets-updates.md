@@ -6,7 +6,7 @@ Automatic probes (`scripts/orch.py probe`) maintain usage percentages and reset 
 |---|---|
 | "Claude reset" | `status: ok`; clear `exhausted_until`, `status_note`, `unparsed` (`orch.py status <provider> ok`) |
 | "I cancelled X" / "X ends on `<date>`" | `policy: ending`, `renews: <date>` |
-| "I have a reset for X" | `manual_reset: true` on provider X |
+| "I have a reset for X" | `manual_reset: true` on provider X (probe thresholds cap at `low` until `orch.py exhaust` records a limit error) |
 | "X is almost out" | `status: low` (`orch.py status <provider> low`) |
 | "X is use-it-or-lose-it" | `policy: spend-first` |
 | "I added provider Y" | add entry with discovery `id` and optional `probe:` config |
