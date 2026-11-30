@@ -26,7 +26,7 @@
                     [--complexity C --risk R | --coordination 0|1|2] [--implementer P:M] [--approved --to P:M@E] [--dry-run]
                     [--ledger F] [--assets F] [--catalog F] [--now ISO]
   orch.py exhaust   <provider> "<quota error message>" [--group G | --model M]
-                    [--self --coordination 0|1|2 --available ... | --role orchestrator --coordination 0|1|2 --available ...
+                    [--self --coordination 0|1|2 --available ... [--schedule ID] | --role orchestrator --coordination 0|1|2 --available ...
                      | --complexity C --risk R --available ... [--role implementer|reviewer] [--implementer M]]
                     [--catalog F] [--assets F] [--now ISO]
   orch.py status    <provider> ok|low [--assets F] [--now ISO]
@@ -34,6 +34,7 @@
   orch.py scope     --base REF [--max-files N] [--max-lines N] [--expect GLOB ...] [--repo DIR]
   orch.py land-check --ref R --risk low|medium|high [--available ...] [--assets F] [--catalog F] [--now ISO]
   orch.py policy    [--repo DIR] [--check] [--catalog F] [--assets F]
+  orch.py plan-check <plan.md> [--max-lines N] [--max-kb N]
 
 Exit codes (only the final `action:` line carries the decision):
   0  ok;  1  validation or invocation error
@@ -43,7 +44,7 @@ Exit codes (only the final `action:` line carries the decision):
   4  quota hit (probe >= exhausted_threshold, or select / exhaust found only exhausted providers)
   5  defer refused: a usable model exists (dispatch or stage now)
 
-`probe`, `classify`, `select`, `launch`, `defer`, `escalate`, `exhaust`, `followups`, `failure`, `scope` and `land-check` end with one `action:` line naming the next step: follow it instead of reading exit codes.
+`probe`, `classify`, `select`, `launch`, `defer`, `escalate`, `exhaust`, `followups`, `failure`, `scope`, `land-check` and `plan-check` end with one `action:` line naming the next step: follow it instead of reading exit codes.
 `check`, `policy` and `history` end with `ok: …` or `error: N problem(s); action: …`.
 Every command is compact by default: lists stop at 10 items (`… N more (rerun with --full)`), repeated notes group by
 reason, and `--full` prints every detail line. `<command> --help` shows one example. (tests/test_output_contract.py)
@@ -3576,7 +3577,13 @@ def _exhaust_next_action(a, ap):
             return 0
         if res["kind"] == "hold":
             when = res["resume_iso"] or "the earliest reset (time unknown)"
-            _action(f"hold until {when}; schedule this conversation's resume")
+            sched = _opt_str(a, "schedule")
+            _action(
+                f"hold until {when}; schedule this conversation's resume, then pause supervision schedule {sched} (enabled: false) "
+                f"once it is scheduled, and re-enable {sched} on resume"
+                if sched
+                else f"hold until {when}; schedule this conversation's resume and pause any supervision schedule until then"
+            )
             return res["rc"]
         _action(res["action"])
         return res["rc"]
@@ -3622,6 +3629,10 @@ def exhaust(a):
     impl = _opt_str(a, "implementer")
     extra_sel = any((_opt_bool(a, "ui"), _opt_str(a, "below_tier"), _opt_str(a, "ref")))
     has_sel = any((comp, risk, coord is not None, avail, role, impl)) or extra_sel
+    if _opt_str(a, "schedule") and not is_self:
+        print("error: --schedule only applies with --self (the orchestrator's own supervision schedule)")
+        _action("rerun exhaust with --self --coordination 0|1|2 --available ... --schedule <id>, or omit --schedule")
+        return 1
     if is_self:
         if any((comp, risk, role, impl, _opt_bool(a, "ui"), _opt_str(a, "below_tier"))):
             print("error: exhaust --self uses the orchestrator ladder (--coordination 0|1|2); omit worker flags")
@@ -6748,6 +6759,82 @@ def policy_cmd(a):
     return 0
 
 
+# Durable state (references/supervision.md): a plan's "Current state" is rewritten in place; history goes to <slug>.log.md.
+PLAN_MAX_LINES = 150  # about 2K tokens: every resume and supervision tick rereads it
+PLAN_MAX_KB = 40  # about 10K tokens for the whole plan file
+PLAN_LINE_MAX = 350  # tests/test_output_contract.py LINE_CHARS
+_PLAN_HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
+
+
+def plan_check_cmd(a):
+    _begin(a)
+    path = os.path.expanduser(a.plan)
+    max_lines, max_kb = _opt_int(a, "max_lines", PLAN_MAX_LINES), _opt_int(a, "max_kb", PLAN_MAX_KB)
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read()
+    except OSError:
+        shown = a.plan if len(a.plan) <= 120 else "…" + a.plan[-119:]
+        print(f"error: plan file {shown} is not readable")
+        _action("rebuild the plan file from the orchestrator's state summary (self-healing rule), then rerun plan-check")
+        return 1
+    lines = data.decode("utf-8", "replace").splitlines()
+    section, level, counting = None, 0, False
+    sizes, cur = {}, "(top)"  # bytes per level-1/2 section, to name the bulk when the whole file is over its bound
+    for ln in lines:
+        m = _PLAN_HEADING.match(ln)
+        if m and len(m.group(1)) <= 2:
+            cur = m.group(2)
+        sizes[cur] = sizes.get(cur, 0) + len(ln.encode("utf-8")) + 1
+        if section is None:
+            if m and m.group(2).lower().rstrip(":") == "current state":
+                section, level, counting = 1, len(m.group(1)), True
+        elif counting:
+            counting = not (m and len(m.group(1)) <= level)
+            section += counting
+    kb = (len(data) + 1023) // 1024
+    print(f"plan: {len(lines)} lines, {kb} KB; current state: " + (f"{section} lines" if section is not None else "missing"))
+    bulk = max(sizes, key=lambda k: sizes[k], default=None)
+    bulk_is_state = bool(bulk) and bulk.lower().rstrip(":") == "current state"
+    name = (bulk[:39] + "…") if bulk and len(bulk) > 40 else bulk  # a heading is free text: keep the line bounded
+    log_name = re.sub(r"(\.md)?$", ".log.md", os.path.basename(path), count=1)
+    log_name = log_name if len(log_name) <= 60 else "<slug>.log.md"
+    warns, fixes = [], []
+    if section is None:
+        warns.append('no "Current state" section')
+        fixes.append(f'add a "## Current state" section (at most {max_lines} lines) rewritten in place')
+    elif section > max_lines:
+        warns.append(f"current state {section} lines > {max_lines}")
+        fixes.append(f'rewrite "Current state" in place (at most {max_lines} lines)')
+    if kb > max_kb:
+        warns.append(f"file {kb} KB > {max_kb} KB" + (f" (largest section: {name}, {(sizes[bulk] + 1023) // 1024} KB)" if bulk else ""))
+    elif fixes:
+        fixes.append(f"move history to {log_name}")
+    for w in warns:
+        print(f"warn: {w}")
+
+    def decision(nm):
+        parts = list(fixes)
+        if kb > max_kb:
+            parts.append(
+                f'bring the file under {max_kb} KB: summarize "Current state" fields and link bulky values from files (history: {log_name})'
+                if bulk_is_state
+                else f"bring the file under {max_kb} KB: move long briefs or history" + (f" out of {nm}" if nm else "")
+                + f" into files linked from the plan (history: {log_name})"
+            )
+        return "; ".join(parts) + ' (references/supervision.md "Durable orchestration state"), then rerun plan-check'
+
+    if fixes or kb > max_kb:
+        text = decision(name)
+        over = len("action: ") + len(text) - PLAN_LINE_MAX
+        if over > 0 and name and not bulk_is_state:  # the whole line stays within the output contract
+            text = decision(bulk[: max(8, len(name) - over - 1)] + "…")
+        _action(text)
+        return 0
+    _action(f'ok; keep rewriting "Current state" in place and append history to {log_name}')
+    return 0
+
+
 EXAMPLES = {  # one example per subcommand, shown at the end of `<command> --help`
     "check": "check --available claude:claude-opus-5-5",
     "probe": "probe --available claude:claude-opus-5-5",
@@ -6765,6 +6852,7 @@ EXAMPLES = {  # one example per subcommand, shown at the end of `<command> --hel
     "scope": "scope --base origin/main --max-files 20 --expect 'src/**'",
     "land-check": "land-check --ref PR-42 --risk high --available claude:claude-opus-5-5,antigravity:gemini-4-neon",
     "policy": "policy --check",
+    "plan-check": "plan-check ~/.config/agent-orchestration/plans/queue.md",
 }
 
 
@@ -6774,7 +6862,7 @@ def build_parser():
         formatter_class=lambda prog: argparse.RawDescriptionHelpFormatter(prog, max_help_position=50, width=154),
     )
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for n in ("check", "probe", "classify", "select", "launch", "defer", "followups", "log", "history", "escalate", "exhaust", "status", "failure", "scope", "land-check", "policy"):
+    for n in ("check", "probe", "classify", "select", "launch", "defer", "followups", "log", "history", "escalate", "exhaust", "status", "failure", "scope", "land-check", "policy", "plan-check"):
         usage = (
             "orch.py log [options] [--event select|complete] [--ui] [--surface subagent|conversation] [--repo NAME] [--assets F] [--ledger F] [--now ISO] [--full]"
             if n == "log"
@@ -6784,6 +6872,8 @@ def build_parser():
             if n == "defer"
             else "orch.py exhaust [options] [--assets F] [--catalog F] [--now ISO]"
             if n == "exhaust"
+            else "orch.py plan-check <plan.md> [options]"
+            if n == "plan-check"
             else f"orch.py {n} [options]"
         )
         p = sub.add_parser(
@@ -6797,12 +6887,12 @@ def build_parser():
             action="store_true",
             help=argparse.SUPPRESS if n == "log" else "print every detail line and remove the list caps",
         )
-        if n not in ("scope", "policy", "classify"):
+        if n not in ("scope", "policy", "classify", "plan-check"):
             p.add_argument("--assets", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust") else None)
             p.add_argument("--now", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust") else None)
         elif n in ("policy", "classify"):
             p.add_argument("--assets")
-        if n not in ("log", "failure", "scope", "classify"):
+        if n not in ("log", "failure", "scope", "classify", "plan-check"):
             p.add_argument("--catalog", help=argparse.SUPPRESS if n in ("defer", "exhaust") else None)
         if n == "check":
             p.add_argument("--lockfile")
@@ -6928,6 +7018,10 @@ def build_parser():
             p.add_argument("--known", action="append", metavar="REGEX=>ACTION", help="repo `Known failures:` pattern, checked first")
             p.add_argument("--repo", help="repository directory to load Known failures from (default: cwd)")
             p.add_argument("--ledger")
+        if n == "plan-check":
+            p.add_argument("plan", help="user-local plan file (<slug>.md)")
+            p.add_argument("--max-lines", type=int, default=PLAN_MAX_LINES, help=f"Current state section bound (default {PLAN_MAX_LINES})")
+            p.add_argument("--max-kb", type=int, default=PLAN_MAX_KB, help=f"whole-file bound in KB (default {PLAN_MAX_KB})")
         if n == "policy":
             p.add_argument("--repo", help="repository directory (default: the current directory)")
             p.add_argument("--check", action="store_true", help="verify relative links and linked SKILL.md files exist")
@@ -6938,6 +7032,7 @@ def build_parser():
             p.add_argument("--group")
             p.add_argument("--model")
             p.add_argument("--self", dest="is_self", action="store_true", help="orchestrator's own conversation hit quota (uses --coordination)")
+            p.add_argument("--schedule", metavar="ID", help="with --self: the recurring supervision schedule to pause on a hold")
             p.add_argument("--coordination", type=int, choices=[0, 1, 2])
             p.add_argument("--complexity", choices=list(TIER))
             p.add_argument("--risk", choices=["low", "medium", "high"])
@@ -7018,6 +7113,7 @@ def main():
         "scope": scope_cmd,
         "land-check": land_check_cmd,
         "policy": policy_cmd,
+        "plan-check": plan_check_cmd,
     }[a.cmd](a)
 
 

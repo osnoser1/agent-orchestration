@@ -14,7 +14,7 @@ Scale verification effort and evidence collection to task risk and what the user
 
 ## Scope check before review
 
-When the implementer reports, and before the review pass, run `python3 scripts/orch.py scope --base <base-ref> --max-files <N> --max-lines <N> --expect <GLOB>...` (budget and globs from the brief) and follow its `action:` line. The line names manifest and lockfile changes, files outside the expected globs, and stray scratch files (first 10 files; `--full` lists all with the counts). When the diff outgrows the size budget or the acceptance criteria (`action: trim`), send the implementing child a trim request first: name what the acceptance criteria require and ask for a one-line justification per production file. Review the trimmed diff. For a non-notifying child, run the same check from the supervision loop (`references/supervision.md`) while it works. Without Python, compare `git diff --stat` and any manifest or lockfile changes against the brief's size budget and the acceptance criteria.
+When the implementer reports, and before the review pass, run `python3 scripts/orch.py scope --base <base-ref> --max-files <N> --max-lines <N> --expect <GLOB>...` (budget and globs from the brief) and follow its `action:` line. The line names manifest and lockfile changes, files outside the expected globs, and stray scratch files (first 10 files; `--full` lists all with the counts). When the diff outgrows the size budget or the acceptance criteria (`action: trim`), send the implementing child a trim request first: name what the acceptance criteria require and ask for a one-line justification per production file. Review the trimmed diff. For a non-notifying child, the supervision tick runs the same check with `--repo <child worktree>` while it works and wakes you on `action: trim` (`references/supervision.md`). Without Python, compare `git diff --stat` and any manifest or lockfile changes against the brief's size budget and the acceptance criteria, in the child's worktree.
 
 *Done when*: the diff fits the size budget, or each file over it carries an accepted justification, before review starts.
 
@@ -29,16 +29,22 @@ Agent-facing docs (`AGENTS.md`, `CLAUDE.md`, skills, references, or catalog text
 For user-visible changes whose look, layout, copy, or interaction behavior is a matter of taste (plus any surface matching `Checkpoints:` in repo policy, `references/repo-policy.md`), apply `preferences.design_checkpoints` from `assets.yaml` (Precedence 2):
 
 - **`ask` (default)**: pause once at the checkpoint (`SKILL.md` Step 7) with concrete evidence (screenshot, recording, rendered preview, or CLI transcript) for user approval before building dependent polish or landing.
-- **`delegate`**: evaluate the concrete evidence yourself against repo standards, proceed immediately, and report the decision in one line.
-- **Persist approval**: record every approved or delegated checkpoint (decision + evidence reference) under **Approved checkpoints** in the user-local durable state (`references/supervision.md`) so post-compaction turns and follow-up batches reuse the recorded decision.
+- **`delegate`**: send the concrete evidence with the repo standards and any product quality bar to a fresh reviewer (**Evidence review outside the orchestrator**), decide from its verdict, proceed immediately, and report the decision in one line.
+- **Persist approval**: record every approved or delegated checkpoint (decision + evidence reference, plus the reviewer's verdict for a delegated one) under **Approved checkpoints** in the user-local durable state (`references/supervision.md`) so post-compaction turns and follow-up batches reuse the recorded decision.
+
+## Evidence review outside the orchestrator
+
+Every child message and notification rereads the orchestrator's context, so screenshots, recordings, and `git show`/`git diff` output read there are paid again on every later turn. Send visual evidence and any diff beyond a glance to a fresh delegated reviewer (`references/review.md`) and keep only its verdict and numbered changes. When the repo or user defines a product quality bar (for example a wow bar for in-app features), pass it to that reviewer, and steer the implementer with the reviewer's numbered changes.
+
+*Done when*: each piece of visual evidence and each diff beyond a glance has a delegated reviewer's verdict, and the orchestrator's context holds that verdict and its numbered changes.
 
 ## Final check before landing (Step 5.4)
 
 After review findings are resolved and before landing, verify six items:
 
-1. **Diff and one key test**: read the diff and run one key verification command yourself. When a diff is too large to read cheaply in orchestrator context, delegate reading it to a `cheap` subagent (or reuse the reviewer **evidence pack** from `references/review.md`) and judge its `path:line` summary yourself.
+1. **Diff and one key test**: run one key verification command yourself, and read the diff only when it reads at a glance. Otherwise delegate reading it to a `cheap` subagent (or reuse the reviewer **evidence pack** from `references/review.md`) and judge its `path:line` summary yourself.
 2. **Dependency and tooling proportionality**: re-run `orch.py scope` (**Scope check before review**) on the diff after review fixes, and flag new dependencies, scripts, or abstractions that are disproportionately large for the problem solved.
-3. **User-visible evidence**: when the change is user-visible, verify concrete visual or behavioral evidence (screenshots, recordings, or transcripts) scaled to `preferences.evidence` and repo `Evidence:`.
+3. **User-visible evidence**: when the change is user-visible, get the delegated reviewer's verdict on concrete visual or behavioral evidence (screenshots, recordings, or transcripts) scaled to `preferences.evidence` and repo `Evidence:` (**Evidence review outside the orchestrator**).
 4. **Repo budgets and limits**: verify any size, bundle, performance, lint, or schema budgets the target repository defines.
 5. **Maintainability**: confirm clean module boundaries and proportionate tests; `orch.py scope` lists stray scratch files (check debug leftovers yourself).
 6. **Pending cross-family review (high risk)**: on `high` risk, run `scripts/orch.py land-check --ref <item> --risk high` (with `--available` when discovered) and follow its `action:` line (holding until renewal + 2 min, or landing while scheduling the post-merge cross-family review and fixing forward). Without Python, hold landing when a cross-family review is pending and a family other than the implementer's is usable now or renews within `preferences.land_hold_hours` (default 4 h, waking at renewal + 2 min); otherwise land, keep the follow-up queued, and schedule the review at renewal + 2 min (or on the next `probe`) to fix forward.
