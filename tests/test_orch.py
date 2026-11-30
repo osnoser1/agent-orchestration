@@ -4164,6 +4164,14 @@ class TestRepoPolicy(unittest.TestCase):
         self.assertIn("policy: .agents/orchestration.md", out)
         self.assertIn("ok: policy valid (7 fields)", out)
 
+    def test_retro_land_field_is_a_known_descriptive_key(self):
+        self.put(".agents/orchestration.md", "- Land: `bun run land <pr>`\n"
+                 "- Retro land: `bun run retro:verify --check-land --dry-run --lane <lane>` on the final HEAD\n")
+        rc, out = self.run_policy(check=True)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("Retro land: `bun run retro:verify --check-land --dry-run --lane <lane>`", out)
+        self.assertIn("ok: policy valid (2 fields)", out)
+
     def test_failure_partial_known_failures_explicit_repo_note_and_non_utf8(self):
         self.put(
             "AGENTS.md",

@@ -18,7 +18,7 @@ Start the section (recommended) with the prose intro line `Repository policy for
 
 ### Descriptive fields
 
-`Implement`, `Review`, `PR`, `Land`, `Conversations`, `Evidence`, and `Checkpoints` accept free text with markdown links (`[label](path#anchor)`). `orch.py policy --check` verifies that every relative link resolves inside the repo and any linked `SKILL.md` file exists. Unknown keys, duplicate keys, nested/`+` bullets, and non-bullet lines after bullets start fail validation.
+`Implement`, `Review`, `PR`, `Land`, `Conversations`, `Evidence`, `Checkpoints`, and `Retro land` accept free text with markdown links (`[label](path#anchor)`). `orch.py policy --check` verifies that every relative link resolves inside the repo and any linked `SKILL.md` file exists. Unknown keys, duplicate keys, nested/`+` bullets, and non-bullet lines after bullets start fail validation.
 
 | Field | Effect |
 |---|---|
@@ -29,6 +29,7 @@ Start the section (recommended) with the prose intro line `Repository policy for
 | `Conversations` | Repo guidance for opening new top-level conversations (`references/harnesses.md`). |
 | `Evidence` | Verification evidence expected by change type (`references/verification.md`), scaled by `preferences.evidence` in `assets.yaml` (Precedence 2). |
 | `Checkpoints` | User-visible surfaces or taste choices that trigger a design checkpoint (`references/verification.md`). |
+| `Retro land` | Command that re-checks a `retro` issue's PR against its label's `<lane>` on the final HEAD and returns the lane and verifier to apply (`references/improvement.md`). |
 
 ## Invalid policy
 
@@ -60,4 +61,5 @@ Repository policy for the agent-orchestration skill; it overrides the skill's de
 - Evidence: UI changes → screenshots; API changes → red→green integration tests
 - Checkpoints: new screens and public CLI flags
 - Known failures: /forge (?:502|503)|lost runner/ => rerun; /lockfile corrupt/ => `rm -rf node_modules && npm ci`
+- Retro land: `make retro-verify LANE=<lane>` on the PR's final HEAD
 ```

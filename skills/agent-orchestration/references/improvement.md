@@ -29,13 +29,16 @@ Reach this section when a child reports environment obstacles, a harness or tool
 
    | Lane | Landing |
    |---|---|
-   | `auto-land`, `review-land` | Land after a clean cross-family review. |
-   | `pr-only` | Leave a ready PR. |
-   | `confirm`, `upstream` | Hold for one owner approval. |
+   | `auto-land`, `review-land` | Land after a clean cross-family review and the lane re-check below. |
+   | `pr-only` | Leave a ready PR labelled `hold`, outside the landing queue. |
+   | `confirm` | Dispatch after one owner approval; its PR is labelled `hold` like `pr-only`. |
+   | `upstream` | Hold for one owner approval. |
+
+   **Lane re-check**: before landing, run the repo's `Retro land` command (`references/repo-policy.md`) with the label's lane on the PR's final HEAD and apply the lane and verifier it returns. The stricter lane wins (`auto-land` < `review-land` < `pr-only` < `confirm` < `upstream`); a result stricter than the label holds the PR for the owner. In a repo without a `Retro land` line, treat `auto-land` and `review-land` PRs as `pr-only`. A `hold` PR merges only on its own owner authorization; the dispatch approval does not cover the merge.
 
    Triage the out-of-scope issues children filed (`references/brief-template.md`) into the next batch.
 
-*Done when*: every environment obstacle, tool failure, and owner correction has a friction row; `retro-check` ran for each repo of the closed batch; any retro it called for ran in a fresh session and logged `event: retro`; each `retro` issue is dispatched within the daily cap or held by its lane; and children's out-of-scope issues sit in the next batch.
+*Done when*: every environment obstacle, tool failure, and owner correction has a friction row; `retro-check` ran for each repo of the closed batch; any retro it called for ran in a fresh session and logged `event: retro`; each `retro` issue is dispatched within the daily cap or held by its lane, and every landed one passed the lane re-check on its final HEAD; and children's out-of-scope issues sit in the next batch.
 
 ## Calibrating the default ladder
 

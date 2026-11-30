@@ -6224,6 +6224,7 @@ POLICY_KEYS = (
     "Evidence",
     "Checkpoints",
     "Known failures",
+    "Retro land",
 )
 POLICY_KEY_MAP = {k.lower(): k for k in POLICY_KEYS}
 POLICY_LINK_RE = re.compile(r"!?\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
