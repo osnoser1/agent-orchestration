@@ -4,7 +4,7 @@ description: Orchestrate coding work across subagents and models by complexity, 
 license: MIT
 compatibility: Any harness with subagents. Optional helper script requires Python 3.9+ (stdlib only).
 metadata:
-  version: "0.25.0"
+  version: "0.26.0"
 ---
 
 # Agent orchestration
@@ -62,7 +62,7 @@ Each gate's rules live in `references/verification.md` unless named otherwise.
 ## 7. Decide, ask, report
 Execute routine choices yourself: in-place model switches, staged Phase 1 launches and phase-boundary switches, same-conversation scheduled resumes, supervision checks, single reruns of known infrastructure failures, delegated design checkpoints (`design_checkpoints: delegate`), and a `select` candidate from a `low` or `preserve` pool. Waiting for a preferred model to renew is not by itself a reason to hold or to ask: dispatch what its `action:` line names now and choose the reviewer when its step starts. Before deferring an item, asking whether to wait, or announcing a stop over quota or reviewer family, run `scripts/orch.py defer` and follow its `action:` line. Ask the user once before destructive or irreversible actions, publishing, spending emergency models/efforts, spending pay-per-use APIs under `preferences.pay_per_use: ask` (under `never`, keep them excluded), opening a new top-level conversation when `preferences.new_conversations: ask`, proceeding when `preferences.ui_fallback: ask`, approving a taste checkpoint when `preferences.design_checkpoints: ask` (default), or resolving ambiguity that changes the outcome. Log every owner correction as a `friction` row (`references/improvement.md`).
 
-**Reporting to the user**: one line per event: what finished, what is next, what the user must decide. Name each PR, issue, or item by what it changes, then its number (`cart badge count fix (#748)`). Model, effort, quota, reviewer choice, and tables only when asked or when a decision depends on them; reviewer degradation and model details go in the PR body or report. Answer which-model, which-reviewer, and why questions from `orch.py history` and the plan file, not memory.
+**Reporting to the user**: one line per event: what finished, what is next, what the user must decide. Name each PR, issue, or item by what it changes, then its number (`cart badge count fix (#748)`). Model, effort, quota, reviewer choice, and tables only when asked or when a decision depends on them; reviewer degradation and model details go in the PR body or report. Answer which-model, which-reviewer, and why questions from `orch.py history` and the plan file, not memory. Answer what is open or what needs the owner across orchestrators from `scripts/orch.py board`.
 
 *Done when*: routine decisions are reported one line each and every listed high-impact or taste gate waits for one explicit approval.
 

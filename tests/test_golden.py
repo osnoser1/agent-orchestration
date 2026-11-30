@@ -113,13 +113,14 @@ def matrix():
         ["land-check", "--ref", "PR-37", "--risk", "high", *lc_base, "--now", NOW],
         ["land-check", "--ref", "PR-38", "--risk", "high", "--available", "claude:claude-opus-5-5", *lc_base, "--now", NOW],
     ]
-    plan_check = [["plan-check", "<TMP>/" + f, *x] for f in ("plan-bounded.md", "plan-log.md", "missing.md")
+    plan_check = [["plan-check", "<TMP>/" + f, *x] for f in ("plan-bounded.md", "plan-log.md", "missing.md", "plan-items.md")
                   for x in ([], ["--max-lines", "3", "--max-kb", "1"])]
     retro_check = [["retro-check", "--repo", r, "--ledger", "<TMP>/ledger.jsonl"] for r in ("demo", "shop", "cianz", "/src/none")]
     retro_check += [["retro-check", "--repo", r, "--dispatch", ref, "--ledger", "<TMP>/ledger.jsonl", "--now", NOW]
                     for r, ref in (("shop", "retro-5"), ("cianz", "retro-14"), ("cianz", "retro-12"))]
     return {"select": sel, "classify": classify, "history": history, "launch": launch, "escalate": escalate, "land-check": land_check,
-            "plan-check": plan_check, "retro-check": retro_check}
+            "plan-check": plan_check, "retro-check": retro_check,
+            "board": [["board", "--plans-dir", "<TMP>"], ["board", "--plans-dir", "<TMP>", "--json"], ["board", "--assets", "<TMP>/quota.yaml"]]}
 
 
 def run_case(argv):
@@ -140,7 +141,8 @@ def run_case(argv):
                     text = fh.read()
                 text = text[text.find("followups:"):] if path.endswith(".yaml") and "followups:" in text else text
                 body += "--- %s\n%s\n" % (path, text.rstrip("\n"))
-        for src, dst in ((os.path.realpath(tmp), "<TMP>"), (tmp, "<TMP>"), (REPO_ROOT, "<REPO>")):
+        # the bare temp folder name too: commands that hide absolute paths print only a folder's last segment
+        for src, dst in ((os.path.realpath(tmp), "<TMP>"), (tmp, "<TMP>"), (REPO_ROOT, "<REPO>"), (os.path.basename(tmp), "<TMP>")):
             body = body.replace(src, dst)
         return body
 
