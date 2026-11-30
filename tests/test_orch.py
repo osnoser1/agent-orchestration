@@ -7650,6 +7650,14 @@ class TestPlanCheck(unittest.TestCase):
         self.assertTrue(last.startswith('action: rewrite "Current state" in place (at most 150 lines); bring the file under 40 KB'), out)
         self.assertIn("move long briefs or history out of History into files linked from the plan", last)
 
+    def test_state_as_the_bulk_is_not_blamed_on_a_small_section(self):
+        path = self._plan("# Title\n## Current state\n" + "- %s\n" % ("s" * 60) * 200)
+        rc, out = self._check(path, max_kb=5)
+        self.assertRegex(out, r"warn: file 1\d KB > 5 KB \(largest section: Current state, 1\d KB\)")
+        last = out.strip().splitlines()[-1]
+        self.assertIn("bring the file under 5 KB: move long briefs or history into files linked from the plan", last)
+        self.assertNotIn("out of Title", last)
+
     def test_section_ends_at_next_heading_of_same_or_higher_level(self):
         path = self._plan("## Current state\n### Open children\n- a\n## Log\n" + "- old\n" * 300 + "## Later\n# Top\n- x\n")
         rc, out = self._check(path, max_lines=5)
