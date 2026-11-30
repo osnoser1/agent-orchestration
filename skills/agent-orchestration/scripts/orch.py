@@ -6792,7 +6792,9 @@ def plan_check_cmd(a):
             section += counting
     kb = (len(data) + 1023) // 1024
     print(f"plan: {len(lines)} lines, {kb} KB; current state: " + (f"{section} lines" if section is not None else "missing"))
-    bulk = max(sizes, key=lambda k: sizes[k], default=None)  # the state rewrite already covers a bulky Current state
+    bulk = max(sizes, key=lambda k: sizes[k], default=None)
+    bulk_is_state = bool(bulk) and bulk.lower().rstrip(":") == "current state"
+    name = (bulk[:39] + "…") if bulk and len(bulk) > 40 else bulk  # a heading is free text: keep the line bounded
     log_name = re.sub(r"(\.md)?$", ".log.md", os.path.basename(path), count=1)
     warns, fixes = [], []
     if section is None:
@@ -6802,9 +6804,13 @@ def plan_check_cmd(a):
         warns.append(f"current state {section} lines > {max_lines}")
         fixes.append(f'rewrite "Current state" in place (at most {max_lines} lines)')
     if kb > max_kb:
-        where = f" out of {bulk}" if bulk and bulk.lower().rstrip(":") != "current state" else ""
-        warns.append(f"file {kb} KB > {max_kb} KB" + (f" (largest section: {bulk}, {(sizes[bulk] + 1023) // 1024} KB)" if bulk else ""))
-        fixes.append(f"bring the file under {max_kb} KB: move long briefs or history{where} into files linked from the plan (history: {log_name})")
+        warns.append(f"file {kb} KB > {max_kb} KB" + (f" (largest section: {name}, {(sizes[bulk] + 1023) // 1024} KB)" if bulk else ""))
+        fixes.append(
+            f'bring the file under {max_kb} KB: summarize "Current state" (move detail to {log_name})'
+            if bulk_is_state
+            else f"bring the file under {max_kb} KB: move long briefs or history" + (f" out of {name}" if bulk else "")
+            + f" into files linked from the plan (history: {log_name})"
+        )
     elif fixes:
         fixes.append(f"move history to {log_name}")
     for w in warns:

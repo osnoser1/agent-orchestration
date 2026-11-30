@@ -29,13 +29,13 @@ rc: 0
 plan: 66 lines, 5 KB; current state: 64 lines
 warn: current state 64 lines > 3
 warn: file 5 KB > 1 KB (largest section: Current state, 5 KB)
-action: rewrite "Current state" in place (at most 3 lines); bring the file under 1 KB: move long briefs or history into files linked from the plan (history: plan-log.log.md) (references/supervision.md "Durable orchestration state"), then rerun plan-check
+action: rewrite "Current state" in place (at most 3 lines); bring the file under 1 KB: summarize "Current state" (move detail to plan-log.log.md) (references/supervision.md "Durable orchestration state"), then rerun plan-check
 === plan-check <TMP>/plan-log.md --max-lines 3 --max-kb 1 --full
 rc: 0
 plan: 66 lines, 5 KB; current state: 64 lines
 warn: current state 64 lines > 3
 warn: file 5 KB > 1 KB (largest section: Current state, 5 KB)
-action: rewrite "Current state" in place (at most 3 lines); bring the file under 1 KB: move long briefs or history into files linked from the plan (history: plan-log.log.md) (references/supervision.md "Durable orchestration state"), then rerun plan-check
+action: rewrite "Current state" in place (at most 3 lines); bring the file under 1 KB: summarize "Current state" (move detail to plan-log.log.md) (references/supervision.md "Durable orchestration state"), then rerun plan-check
 === plan-check <TMP>/missing.md
 rc: 1
 error: plan file <TMP>/missing.md is not readable

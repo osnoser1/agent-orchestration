@@ -7655,8 +7655,27 @@ class TestPlanCheck(unittest.TestCase):
         rc, out = self._check(path, max_kb=5)
         self.assertRegex(out, r"warn: file 1\d KB > 5 KB \(largest section: Current state, 1\d KB\)")
         last = out.strip().splitlines()[-1]
-        self.assertIn("bring the file under 5 KB: move long briefs or history into files linked from the plan", last)
-        self.assertNotIn("out of Title", last)
+        self.assertIn('bring the file under 5 KB: summarize "Current state" (move detail to queue.log.md)', last)
+        self.assertNotIn("briefs", last)
+
+    def test_three_line_state_holding_the_bulk_is_told_to_summarize(self):
+        # Delta review of #45: a 3-line, 44 KB plan whose bulk is Current state has no briefs or history to move.
+        path = self._plan("# Q\n## Current state\n- " + "x" * 45000 + "\n")
+        rc, out = self._check(path)
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("warn: current state", out)
+        last = out.strip().splitlines()[-1]
+        self.assertTrue(last.startswith('action: bring the file under 40 KB: summarize "Current state"'), out)
+        self.assertNotIn("briefs", last)
+
+    def test_long_heading_is_truncated_in_the_decision_line(self):
+        name = "B" * 180
+        path = self._plan("## Current state\n- a\n## " + name + "\n" + "brief " * 8000 + "\n")
+        rc, out = self._check(path)
+        for line in out.strip().splitlines():
+            self.assertLessEqual(len(line), 350, line)
+        self.assertNotIn(name, out)
+        self.assertIn("B" * 39 + "…", out.strip().splitlines()[-1])
 
     def test_section_ends_at_next_heading_of_same_or_higher_level(self):
         path = self._plan("## Current state\n### Open children\n- a\n## Log\n" + "- old\n" * 300 + "## Later\n# Top\n- x\n")
