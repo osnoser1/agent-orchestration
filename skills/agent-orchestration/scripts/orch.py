@@ -3579,8 +3579,8 @@ def _exhaust_next_action(a, ap):
             when = res["resume_iso"] or "the earliest reset (time unknown)"
             sched = _opt_str(a, "schedule")
             _action(
-                f"hold until {when}; pause supervision schedule {sched} (enabled: false), schedule this conversation's resume, "
-                f"and re-enable {sched} on resume"
+                f"hold until {when}; schedule this conversation's resume, then pause supervision schedule {sched} (enabled: false) "
+                f"once it is scheduled, and re-enable {sched} on resume"
                 if sched
                 else f"hold until {when}; schedule this conversation's resume and pause any supervision schedule until then"
             )

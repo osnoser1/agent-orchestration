@@ -5672,8 +5672,8 @@ class TestDeferGateAndExhaustNext(unittest.TestCase):
         self.assertEqual(rc, 4, out)
         self.assertEqual(
             out.strip().splitlines()[-1],
-            "action: hold until 2026-11-22T06:52:00+00:00; pause supervision schedule sched-42 (enabled: false), "
-            "schedule this conversation's resume, and re-enable sched-42 on resume",
+            "action: hold until 2026-11-22T06:52:00+00:00; schedule this conversation's resume, then pause supervision schedule "
+            "sched-42 (enabled: false) once it is scheduled, and re-enable sched-42 on resume",
         )
 
     def test_exhaust_schedule_requires_self(self):
