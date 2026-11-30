@@ -214,6 +214,13 @@ class OrchContract(unittest.TestCase):
         cases["probe"] = self.probe_cases(w)
         cases["policy"] = self.policy_cases(w)
         cases["land-check"] = self.land_check_cases(w)
+        big_plan = w.write("# Queue\n" + "".join("- 2026-11-%02d: appended note %d\n" % (i % 28 + 1, i) for i in range(5000)), "queue.md")
+        ok_plan = w.write("# Queue\n## Current state\n- PR 12 open\n## Remaining batches\n- b2\n", "ok.md")
+        cases["plan-check"] = [
+            Case(["plan-check", big_plan], 4, ORCH_FINAL, env=env, cwd=w.dir, shows=('warn: no "Current state" section', "queue.log.md")),
+            Case(["plan-check", ok_plan], 2, ORCH_FINAL, env=env, cwd=w.dir, shows=("action: ok",)),
+            Case(["plan-check", os.path.join(w.dir, "missing.md")], 2, ORCH_FINAL, rc=1, env=env, cwd=w.dir),
+        ]
         return cases
 
     def land_check_cases(self, w):

@@ -1,0 +1,66 @@
+# Merge speed (plan)
+
+## Current state
+- Last update: 2026-11-23
+- Skill is now v0.13.0
+
+- 2026-11-02: batch note 1 — child reported, PR opened, review queued, landed
+- 2026-11-03: batch note 2 — child reported, PR opened, review queued, landed
+- 2026-11-04: batch note 3 — child reported, PR opened, review queued, landed
+- 2026-11-05: batch note 4 — child reported, PR opened, review queued, landed
+- 2026-11-06: batch note 5 — child reported, PR opened, review queued, landed
+- 2026-11-07: batch note 6 — child reported, PR opened, review queued, landed
+- 2026-11-08: batch note 7 — child reported, PR opened, review queued, landed
+- 2026-11-09: batch note 8 — child reported, PR opened, review queued, landed
+- 2026-11-10: batch note 9 — child reported, PR opened, review queued, landed
+- 2026-11-11: batch note 10 — child reported, PR opened, review queued, landed
+- 2026-11-12: batch note 11 — child reported, PR opened, review queued, landed
+- 2026-11-13: batch note 12 — child reported, PR opened, review queued, landed
+- 2026-11-14: batch note 13 — child reported, PR opened, review queued, landed
+- 2026-11-15: batch note 14 — child reported, PR opened, review queued, landed
+- 2026-11-16: batch note 15 — child reported, PR opened, review queued, landed
+- 2026-11-17: batch note 16 — child reported, PR opened, review queued, landed
+- 2026-11-18: batch note 17 — child reported, PR opened, review queued, landed
+- 2026-11-19: batch note 18 — child reported, PR opened, review queued, landed
+- 2026-11-20: batch note 19 — child reported, PR opened, review queued, landed
+- 2026-11-21: batch note 20 — child reported, PR opened, review queued, landed
+- 2026-11-22: batch note 21 — child reported, PR opened, review queued, landed
+- 2026-11-23: batch note 22 — child reported, PR opened, review queued, landed
+- 2026-11-24: batch note 23 — child reported, PR opened, review queued, landed
+- 2026-11-25: batch note 24 — child reported, PR opened, review queued, landed
+- 2026-11-26: batch note 25 — child reported, PR opened, review queued, landed
+- 2026-11-27: batch note 26 — child reported, PR opened, review queued, landed
+- 2026-11-28: batch note 27 — child reported, PR opened, review queued, landed
+- 2026-11-01: batch note 28 — child reported, PR opened, review queued, landed
+- 2026-11-02: batch note 29 — child reported, PR opened, review queued, landed
+- 2026-11-03: batch note 30 — child reported, PR opened, review queued, landed
+- 2026-11-04: batch note 31 — child reported, PR opened, review queued, landed
+- 2026-11-05: batch note 32 — child reported, PR opened, review queued, landed
+- 2026-11-06: batch note 33 — child reported, PR opened, review queued, landed
+- 2026-11-07: batch note 34 — child reported, PR opened, review queued, landed
+- 2026-11-08: batch note 35 — child reported, PR opened, review queued, landed
+- 2026-11-09: batch note 36 — child reported, PR opened, review queued, landed
+- 2026-11-10: batch note 37 — child reported, PR opened, review queued, landed
+- 2026-11-11: batch note 38 — child reported, PR opened, review queued, landed
+- 2026-11-12: batch note 39 — child reported, PR opened, review queued, landed
+- 2026-11-13: batch note 40 — child reported, PR opened, review queued, landed
+- 2026-11-14: batch note 41 — child reported, PR opened, review queued, landed
+- 2026-11-15: batch note 42 — child reported, PR opened, review queued, landed
+- 2026-11-16: batch note 43 — child reported, PR opened, review queued, landed
+- 2026-11-17: batch note 44 — child reported, PR opened, review queued, landed
+- 2026-11-18: batch note 45 — child reported, PR opened, review queued, landed
+- 2026-11-19: batch note 46 — child reported, PR opened, review queued, landed
+- 2026-11-20: batch note 47 — child reported, PR opened, review queued, landed
+- 2026-11-21: batch note 48 — child reported, PR opened, review queued, landed
+- 2026-11-22: batch note 49 — child reported, PR opened, review queued, landed
+- 2026-11-23: batch note 50 — child reported, PR opened, review queued, landed
+- 2026-11-24: batch note 51 — child reported, PR opened, review queued, landed
+- 2026-11-25: batch note 52 — child reported, PR opened, review queued, landed
+- 2026-11-26: batch note 53 — child reported, PR opened, review queued, landed
+- 2026-11-27: batch note 54 — child reported, PR opened, review queued, landed
+- 2026-11-28: batch note 55 — child reported, PR opened, review queued, landed
+- 2026-11-01: batch note 56 — child reported, PR opened, review queued, landed
+- 2026-11-02: batch note 57 — child reported, PR opened, review queued, landed
+- 2026-11-03: batch note 58 — child reported, PR opened, review queued, landed
+- 2026-11-04: batch note 59 — child reported, PR opened, review queued, landed
+- 2026-11-05: batch note 60 — child reported, PR opened, review queued, landed

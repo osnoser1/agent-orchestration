@@ -113,7 +113,10 @@ def matrix():
         ["land-check", "--ref", "PR-37", "--risk", "high", *lc_base, "--now", NOW],
         ["land-check", "--ref", "PR-38", "--risk", "high", "--available", "claude:claude-opus-5-5", *lc_base, "--now", NOW],
     ]
-    return {"select": sel, "classify": classify, "history": history, "launch": launch, "escalate": escalate, "land-check": land_check}
+    plan_check = [["plan-check", "<TMP>/" + f, *x] for f in ("plan-bounded.md", "plan-log.md", "missing.md")
+                  for x in ([], ["--max-lines", "3", "--max-kb", "1"])]
+    return {"select": sel, "classify": classify, "history": history, "launch": launch, "escalate": escalate, "land-check": land_check,
+            "plan-check": plan_check}
 
 
 def run_case(argv):

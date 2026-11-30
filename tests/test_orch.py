@@ -4942,6 +4942,7 @@ class TestDeferGateAndExhaustNext(unittest.TestCase):
             ui=False,
             below_tier=None,
             ref=None,
+            schedule=None,
             catalog=CATALOG_PATH,
             assets=assets,
             now=self.NOW,
@@ -5640,7 +5641,7 @@ class TestDeferGateAndExhaustNext(unittest.TestCase):
         self.assertEqual(rc, 4, out)
         self.assertIn("followup recorded: [resume] orchestrator-self", out)
         last = out.strip().splitlines()[-1]
-        self.assertEqual(last, "action: hold until 2026-11-22T06:52:00+00:00; schedule this conversation's resume")
+        self.assertEqual(last, "action: hold until 2026-11-22T06:52:00+00:00; schedule this conversation's resume and pause any supervision schedule until then")
 
     def test_exhaust_with_orchestrator_role_dispatches_next_orchestrator_ladder(self):
         ap = self._write_assets(
@@ -5660,6 +5661,27 @@ class TestDeferGateAndExhaustNext(unittest.TestCase):
         self.assertIn("orchestrator tier T3", out)
         self.assertIn("ladder:", out)
         self.assertTrue(out.strip().splitlines()[-1].startswith("action: launch the orchestrator on codex/gpt-6-2-sol @ "), out)
+
+    def test_exhaust_self_hold_names_the_supervision_schedule_to_pause(self):
+        # Retro 2026-11-30: ~200 supervision ticks fired while the orchestrator's own account was out of quota.
+        ap = self._write_assets("version: 1\nproviders:\n  - id: claudeAgent\n    status: ok\n")
+        rc, out = self._exhaust(
+            ap, "claudeAgent", "You've hit your weekly limit · resets Nov 22, 6:50am (UTC)",
+            is_self=True, coordination=2, available="claudeAgent:claude-opus-5-5", schedule="sched-42",
+        )
+        self.assertEqual(rc, 4, out)
+        self.assertEqual(
+            out.strip().splitlines()[-1],
+            "action: hold until 2026-11-22T06:52:00+00:00; pause supervision schedule sched-42 (enabled: false), "
+            "schedule this conversation's resume, and re-enable sched-42 on resume",
+        )
+
+    def test_exhaust_schedule_requires_self(self):
+        ap = self._write_assets("version: 1\nproviders:\n  - id: claudeAgent\n    status: ok\n")
+        rc, out = self._exhaust(ap, "claudeAgent", "You've hit your weekly limit · resets Nov 22, 6:50am (UTC)", schedule="s1")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("--schedule only applies with --self", out)
+
 
     def test_pattern_d_exhaust_self_switches_conversation_or_holds_and_preserves_current_task(self):
         ap = self._write_assets(
@@ -5702,7 +5724,7 @@ class TestDeferGateAndExhaustNext(unittest.TestCase):
         self.assertIn("codex: exhausted until 2026-11-22T06:50:00+00:00", out2)
         self.assertIn("followup recorded: [resume] orchestrator-self", out2)
         last2 = out2.strip().splitlines()[-1]
-        self.assertEqual(last2, "action: hold until 2026-11-22T06:52:00+00:00; schedule this conversation's resume")
+        self.assertEqual(last2, "action: hold until 2026-11-22T06:52:00+00:00; schedule this conversation's resume and pause any supervision schedule until then")
         by_ref = {fu["ref"]: fu for fu in (orch.load_file(ap).get("followups") or [])}
         self.assertIn("current-task", by_ref)
         self.assertEqual(by_ref["current-task"]["after"], "2026-11-25T00:00:00+00:00")
@@ -7569,6 +7591,60 @@ class TestLogInheritWarningsAndCapabilities(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertIn("codex/gpt-6-2-sol", out)
         self.assertNotIn("claude-opus-5-5", out)
+
+
+
+class TestPlanCheck(unittest.TestCase):
+    """orch.py plan-check: a plan's "Current state" section stays bounded and history lives in <slug>.log.md."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def _plan(self, text, name="queue.md"):
+        path = os.path.join(self.tmp.name, name)
+        _write(path, text)
+        return path
+
+    def _check(self, path, **kw):
+        args = dict(plan=path, max_lines=150, max_kb=40, full=False)
+        args.update(kw)
+        return _run_orch(orch.plan_check_cmd, _Args(**args))
+
+    def test_bounded_plan_passes(self):
+        path = self._plan("# Queue\n\n## Current state\n- PR 12 open\n\n## Remaining batches\n- b2\n")
+        rc, out = self._check(path)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("current state: 3 lines", out)
+        self.assertTrue(out.strip().splitlines()[-1].startswith("action: ok"), out)
+
+    def test_append_only_log_without_current_state_is_flagged(self):
+        path = self._plan("# Queue\n" + "".join("- 2026-11-%02d: appended note\n" % (i % 28 + 1) for i in range(400)))
+        rc, out = self._check(path)
+        self.assertEqual(rc, 0, out)
+        self.assertIn('warn: no "Current state" section', out)
+        last = out.strip().splitlines()[-1]
+        self.assertTrue(last.startswith('action: rewrite "Current state" in place'), out)
+        self.assertIn("queue.log.md", last)
+
+    def test_oversized_section_and_file_are_flagged(self):
+        body = "## Current state\n" + "x" * 80 + "\n" + "".join("- item %d\n" % i for i in range(160)) + "## History\n" + "y" * 50000 + "\n"
+        rc, out = self._check(self._plan(body))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("warn: current state 162 lines > 150", out)
+        self.assertIn("warn: file 51 KB > 40 KB", out)
+        self.assertTrue(out.strip().splitlines()[-1].startswith('action: rewrite "Current state" in place'), out)
+
+    def test_section_ends_at_next_heading_of_same_or_higher_level(self):
+        path = self._plan("## Current state\n### Open children\n- a\n## Log\n" + "- old\n" * 300)
+        rc, out = self._check(path, max_lines=5)
+        self.assertIn("current state: 3 lines", out)
+        self.assertNotIn("warn: current state", out)
+
+    def test_missing_plan_is_an_error(self):
+        rc, out = self._check(os.path.join(self.tmp.name, "nope.md"))
+        self.assertEqual(rc, 1, out)
+        self.assertTrue(out.strip().splitlines()[-1].startswith("action: rebuild the plan file"), out)
 
 
 if __name__ == "__main__":
