@@ -3209,3 +3209,21 @@ followups:
     ref: PR-4
     needs: ui-ux-review
     after: 2026-11-23T08:00:00+00:00
+=== select --role implementer --complexity hard --risk medium --available codex:gpt-6-2-sol,claudeAgent:claude-opus-5-5 --assets <TMP>/quota-manual-reset.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
+rc: 0
+action: dispatch codex/gpt-6-2-sol @ medium now; choose the reviewer when its step starts
+=== select --role implementer --complexity hard --risk medium --available codex:gpt-6-2-sol,claudeAgent:claude-opus-5-5 --assets <TMP>/quota-manual-reset.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
+rc: 0
+tier T3 (>= 50)
+implementer: codex / gpt-6-2-sol @ medium (score 52.68, policy normal, status low)
+reviewer (T3, different family): claudeAgent / claude-opus-5-5 @ high (score 51.84, policy preserve)
+action: dispatch codex/gpt-6-2-sol @ medium now; choose the reviewer when its step starts
+=== select --role implementer --complexity frontier --risk medium --available codex:gpt-6-2-sol,claudeAgent:claude-opus-5-5 --assets <TMP>/quota-manual-reset.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
+rc: 0
+action: dispatch codex/gpt-6-2-sol @ max now; choose the reviewer when its step starts
+=== select --role implementer --complexity frontier --risk medium --available codex:gpt-6-2-sol,claudeAgent:claude-opus-5-5 --assets <TMP>/quota-manual-reset.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
+rc: 0
+tier T4 (>= 57)
+implementer: codex / gpt-6-2-sol @ max (score 57.26, policy normal, status low)
+reviewer (T4, different family): claudeAgent / claude-opus-5-5 @ xhigh (score 57.44, policy preserve)
+action: dispatch codex/gpt-6-2-sol @ max now; choose the reviewer when its step starts
