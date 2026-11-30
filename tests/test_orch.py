@@ -7689,5 +7689,90 @@ class TestPlanCheck(unittest.TestCase):
         self.assertTrue(out.strip().splitlines()[-1].startswith("action: rebuild the plan file"), out)
 
 
+class TestRetroLoop(unittest.TestCase):
+    """log --event friction|retro and retro-check: when to run a retro for a repo (references/improvement.md)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.ledger = os.path.join(self.tmp.name, "ledger.jsonl")
+
+    def cli(self, *args):
+        p = subprocess.run([sys.executable, os.path.join(SCRIPTS_DIR, "orch.py"), *args, "--ledger", self.ledger],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, cwd=self.tmp.name)
+        return p.returncode, p.stdout
+
+    def friction(self, sev="P2", repo="shop-together", cat="tool-economy", note="polled gh pr checks"):
+        return self.cli("log", "--event", "friction", "--repo", repo, "--ref", "PR-1", "--category", cat, "--severity", sev, "--note", note)
+
+    def rows(self):
+        with open(self.ledger, encoding="utf-8") as fh:
+            return [json.loads(x) for x in fh]
+
+    def last(self, out):
+        return out.strip().splitlines()[-1]
+
+    def test_friction_row_keeps_only_the_contract_fields(self):
+        rc, out = self.friction(repo="/home/u/src/shop-together", note="read /home/u/.cache/x/run.log\n token ghp_abcdefghijklmnopqr " + "z" * 200)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("note: --note shortened", out)
+        (row,) = self.rows()
+        self.assertEqual({k: row[k] for k in ("event", "repo", "ref", "category", "severity")},
+                         {"event": "friction", "repo": "shop-together", "ref": "PR-1", "category": "tool-economy", "severity": "P2"})
+        self.assertNotIn("/home", row["note"])
+        self.assertNotIn("ghp_", row["note"])
+        self.assertIn("run.log", row["note"])
+        self.assertLessEqual(len(row["note"]), orch.NOTE_MAX)
+
+    def test_friction_requires_every_field_and_a_known_category(self):
+        rc, out = self.cli("log", "--event", "friction", "--repo", "shop-together")
+        self.assertEqual(rc, 1, out)
+        self.assertEqual(self.last(out), "action: rerun log --event friction with --ref, --category, --severity, --note")
+        rc, out = self.friction(cat="vibes")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("error: invalid --category vibes", out)
+        rc, out = self.friction(sev="P4")
+        self.assertIn("error: invalid --severity P4", out)
+        self.assertFalse(os.path.exists(self.ledger))
+
+    def test_retro_check_counts_rows_since_the_last_retro_of_that_repo(self):
+        rc, out = self.cli("retro-check", "--repo", "shop-together")
+        self.assertEqual(self.last(out), "ok: no retro for shop-together yet (0 new friction row(s), no P0/P1; a retro starts at 3 or any P0/P1)")
+        for _ in range(2):
+            self.friction()
+        self.friction(repo="CIANZ-desktop-app", sev="P0")
+        rc, out = self.cli("retro-check", "--repo", "shop-together")
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(self.last(out).startswith("ok: no retro for shop-together yet (2 new"), out)
+        self.friction(cat="navigation", sev="P3")
+        rc, out = self.cli("retro-check", "--repo", "shop-together")
+        self.assertIn("severity: P2 2, P3 1", out)
+        self.assertIn("category: tool-economy 2, navigation 1", out)
+        self.assertTrue(self.last(out).startswith("action: run retro for shop-together (3 new friction row(s)) in a fresh session"), out)
+        self.assertIn("it ends with orch.py log --event retro --repo shop-together", self.last(out))
+        rc, out = self.cli("log", "--event", "retro", "--repo", "shop-together")
+        self.assertEqual(rc, 0, out)
+        rc, out = self.cli("retro-check", "--repo", "shop-together")
+        self.assertTrue(self.last(out).startswith("ok: no retro for shop-together yet (0 new"), out)
+        self.assertIn("since the retro of", out)
+        self.friction()
+        rc, out = self.cli("retro-check", "--repo", "shop-together")
+        self.assertIn("1 new row(s)", out)
+
+    def test_one_p0_or_p1_row_calls_for_a_retro(self):
+        for sev, want in (("P1", "1 P0/P1"), ("P0", "2 P0/P1")):
+            self.friction(repo="CIANZ-desktop-app", sev=sev)
+            rc, out = self.cli("retro-check", "--repo", "CIANZ-desktop-app")
+            self.assertTrue(self.last(out).startswith("action: run retro for CIANZ-desktop-app ("), out)
+            self.assertIn(want, self.last(out))
+
+    def test_friction_and_retro_rows_stay_out_of_history(self):
+        _write(self.ledger, '{"event":"friction","repo":"r","ref":"PR-1","category":"no-ops","severity":"P3","note":"n"}\n'
+                            '{"event":"retro","repo":"r"}\n')
+        p = subprocess.run([sys.executable, os.path.join(SCRIPTS_DIR, "orch.py"), "history", "--ledger", self.ledger,
+                            "--assets", os.path.join(self.tmp.name, "none.yaml")], stdout=subprocess.PIPE, universal_newlines=True)
+        self.assertEqual(p.stdout.strip(), "ok: 0 ref(s); 0 pending follow-up(s)")
+
+
 if __name__ == "__main__":
     unittest.main()

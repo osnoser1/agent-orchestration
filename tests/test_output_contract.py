@@ -226,6 +226,17 @@ class OrchContract(unittest.TestCase):
                  4, ORCH_FINAL, env=env, cwd=w.dir, shows=('add a "## Current state" section', "n" * 53 + ".log.md")),
             Case(["plan-check", os.path.join(w.dir, "missing.md")], 2, ORCH_FINAL, rc=1, env=env, cwd=w.dir),
         ]
+        retro_ledger = os.path.join(w.dir, "retro-ledger.jsonl")
+        with open(retro_ledger, "w", encoding="utf-8") as fh:  # a hand-edited ledger: more categories than the cap
+            for i in range(500):
+                fh.write(json.dumps({"event": "friction", "repo": "big", "ref": "PR-%d" % i, "category": "cat-%02d" % (i % 15),
+                                     "severity": "P%d" % (i % 4), "note": "note-%d" % i}) + "\n")
+        retro_final = re.compile(r"^(action|ok): \S")
+        cases["retro-check"] = [
+            Case(["retro-check", "--repo", "big", "--ledger", retro_ledger], 4, retro_final, last="cat-14", hides=("note-499",),
+                 env=env, cwd=w.dir, shows=("action: run retro for big (500 new friction row(s), 250 P0/P1)",)),
+            Case(["retro-check", "--repo", "x" * 300, "--ledger", retro_ledger], 2, retro_final, env=env, cwd=w.dir),
+        ]
         return cases
 
     def land_check_cases(self, w):

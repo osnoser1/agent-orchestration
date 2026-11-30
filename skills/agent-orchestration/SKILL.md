@@ -4,7 +4,7 @@ description: Orchestrate coding work across subagents and models by complexity, 
 license: MIT
 compatibility: Any harness with subagents. Optional helper script requires Python 3.9+ (stdlib only).
 metadata:
-  version: "0.24.0"
+  version: "0.25.0"
 ---
 
 # Agent orchestration
@@ -44,9 +44,10 @@ Each gate's rules live in `references/verification.md` unless named otherwise.
 3. **Cross-family review**: run `scripts/orch.py scope` first, then review with a different model family given the diff or a shared **evidence pack** (reviewer fallback order: `references/review.md`); agent-facing docs, including your own edits, get the doc review loop. Send fixes to the implementing child via the harness's continue mechanism (`references/harnesses.md`). On `rework`, important findings at the escalation threshold, or a child's `STATUS: ESCALATE`, run `scripts/orch.py escalate` and follow its `action:` line (`references/escalation.md`).
 4. **Final check before landing**: run the pre-landing checklist (including `scripts/orch.py land-check` on `high` risk).
 5. **Land**: follow repo policy `Land:` (`references/repo-policy.md`) or documented process (`AGENTS.md`/`CLAUDE.md`), advance any dependent batch waiting on these paths, and wind down the supervision loop when the batch finishes (`references/supervision.md`).
-6. **Log outcome**: append completion (`ok|failed|quota|stall|rework` + findings count) to the decision ledger (`scripts/orch.py log`, `references/improvement.md`).
+6. **Log outcome**: append completion (`ok|failed|quota|stall|rework` + findings count) to the decision ledger (`scripts/orch.py log`, `references/improvement.md`), plus one `friction` row per environment obstacle the child reported.
+7. **Retro check**: when a batch closes, run `scripts/orch.py retro-check --repo <name>` for each repo it touched and follow its `action:` line (`references/improvement.md`).
 
-*Done when*: proportional red→green evidence and any taste checkpoints are approved, review findings are resolved, the pre-landing checklist passes, the change lands, dependent batches or supervision wind-down run, and the outcome is logged.
+*Done when*: proportional red→green evidence and any taste checkpoints are approved, review findings are resolved, the pre-landing checklist passes, the change lands, dependent batches or supervision wind-down run, the outcome and friction are logged, and a closed batch's repos are retro-checked.
 
 ## 6. Quota and failure handling
 - **Quota error**: run `scripts/orch.py exhaust` with selection arguments (reset parsing and scope in `references/quota-errors.md`), log `--outcome quota`, and follow its `action:` line through the recovery order in `references/harnesses.md`. For this conversation's own quota, pass `--self --coordination <0|1|2>` instead of the worker arguments (`references/orchestrator.md`).
@@ -78,4 +79,4 @@ Execute routine choices yourself: in-place model switches, staged Phase 1 launch
 - `references/quota-errors.md` — quota error: probe thresholds, exit codes, reset parsing.
 - `references/assets-updates.md` — user-reported facts: plain-language `assets.yaml` edits.
 - `references/research-unrated.md` — unrated model: one-time scoring.
-- `references/improvement.md` — ledger and retros: logging, ladder calibration, upstream findings, updates.
+- `references/improvement.md` — ledger and retros: logging, friction and retro dispatch, ladder calibration, upstream findings, updates.

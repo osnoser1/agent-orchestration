@@ -7,3 +7,11 @@
 {"ts":"2026-11-20T22:00:00+00:00","event":"escalate","repo":"demo","role":"implementer","ref":"PR-1","from":"codex:gpt-6-2-sol@high","to":"codex:gpt-6-2-sol@xhigh","cause":"rework"}
 {"ts":"2026-11-20T21:00:00+00:00","event":"complete","repo":"demo","surface":"subagent","complexity":"trivial","risk":"low","ui":false,"provider":"codex","model":"gpt-6-luna","effort":"low","reviewer":null,"outcome":"failed","findings":null,"ref":"PR-3","failure_class":"tool","role":"implementer"}
 {"ts":"2026-11-21T09:00:00+00:00","event":"complete","repo":"demo","surface":"conversation","complexity":"standard","risk":"high","ui":true,"provider":"claudeAgent","model":"claude-sonnet-5-5","effort":"xhigh","reviewer":null,"outcome":"ok","findings":0,"ref":"PR-4","role":"reviewer"}
+{"ts":"2026-11-20T21:05:00+00:00","event":"friction","repo":"demo","ref":"PR-1","category":"tool-economy","severity":"P2","note":"child polled gh pr checks every 5 s"}
+{"ts":"2026-11-20T21:06:00+00:00","event":"friction","repo":"demo","ref":"PR-1","category":"information-access","severity":"P1","note":"CI logs unreadable from the child"}
+{"ts":"2026-11-20T21:07:00+00:00","event":"retro","repo":"demo"}
+{"ts":"2026-11-20T21:08:00+00:00","event":"friction","repo":"demo","ref":"PR-2","category":"navigation","severity":"P3","note":"policy file not linked from AGENTS.md"}
+{"ts":"2026-11-20T21:09:00+00:00","event":"friction","repo":"shop","ref":"PR-7","category":"automated-checks","severity":"P2","note":"lint not wired into pre-commit"}
+{"ts":"2026-11-20T21:10:00+00:00","event":"friction","repo":"shop","ref":"PR-8","category":"tool-economy","severity":"P3","note":"device screenshot read twice"}
+{"ts":"2026-11-20T21:11:00+00:00","event":"friction","repo":"shop","ref":"PR-8","category":"tool-economy","severity":"P3","note":"full test suite rerun for a doc change"}
+{"ts":"2026-11-20T21:12:00+00:00","event":"friction","repo":"cianz","ref":"CIA-9","category":"information-access","severity":"P1","note":"runner pool status not readable"}

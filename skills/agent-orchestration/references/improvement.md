@@ -16,6 +16,27 @@ Each line records `ts`, `event`, and the flags given: `repo` as a basename only 
 
 `orch.py escalate` adds one `event: escalate` row per escalation (`role`, `ref`, `from`, `to` as `provider:model-id@effort` with the provider id verbatim, compared ignoring case and `_`/`-`, `cause`, and `findings` when given; `references/escalation.md`); `history` lines skip these rows.
 
+## Friction and the retro loop
+
+Reach this section when a child reports environment obstacles, a harness or tool fails, the owner corrects you about the environment, a batch closes, or issues labelled `retro` arrive.
+
+1. **Log friction**: one row per environment obstacle in a child's `## Obstacles / not verified`, per harness or tool failure, and per owner correction about the environment:
+   `python3 scripts/orch.py log --event friction --repo <name> --ref <item> --category <slug> --severity P0|P1|P2|P3 --note "<one line>"`
+   `--category` takes the `retro` skill's seven categories: `navigation`, `automated-checks`, `coding-standards`, `agents-md`, `tool-economy`, `no-ops`, `information-access`. The note follows the ledger rules above.
+2. **Check at batch close**: when a batch closes, run `python3 scripts/orch.py retro-check --repo <name>` for each repo the batch touched and follow its `action:` line (without Python: a retro at 3 new friction rows since that repo's last `retro` row, or at any P0/P1).
+3. **Run the retro in a fresh session**: on a clean worktree of the repo at origin/main, scoped to threads and ledger rows since the last retro (T3 Code: start the repo's on-demand scheduled retro task with `run_scheduled_task_now`), so the orchestrator's own context stays out of it. The repo's `retro-dispatch` files one GitHub issue per verified group, labelled `retro` and `retro:<lane>`, with the probe, evidence, proposed fix, and group JSON; it drafts `upstream` groups and holds them for the owner. The run ends with `python3 scripts/orch.py log --event retro --repo <name>`.
+4. **Dispatch the issues**: take each `retro` issue through Steps 2–5 like any other work, at most 3 groups per repo per day, with its lane as the landing authority:
+
+   | Lane | Landing |
+   |---|---|
+   | `auto-land`, `review-land` | Land after a clean cross-family review. |
+   | `pr-only` | Leave a ready PR. |
+   | `confirm`, `upstream` | Hold for one owner approval. |
+
+   Triage the out-of-scope issues children filed (`references/brief-template.md`) into the next batch.
+
+*Done when*: every environment obstacle, tool failure, and owner correction has a friction row; `retro-check` ran for each repo of the closed batch; any retro it called for ran in a fresh session and logged `event: retro`; each `retro` issue is dispatched within the daily cap or held by its lane; and children's out-of-scope issues sit in the next batch.
+
 ## Calibrating the default ladder
 
 `scripts/orch.py history --role <role> --by model,effort` prints one line per `provider:model@effort` of that role: items, rework rate, average findings (plus unflagged findings for the orchestrator), escalations away from it, and cost class. After about 10 runs per combination and role:
@@ -27,7 +48,7 @@ Apply an orchestrator change in `preferences.orchestrator.defaults` or `ladder`;
 
 ## Filing retrospective findings upstream
 
-During a consumer repo's retrospective (`retro` / `retro-dispatch`), inspect recent `ledger.jsonl` lines for that repo and file an upstream issue on `osnoser1/agent-orchestration` using `.github/ISSUE_TEMPLATE/retro-finding.md` for any of these categories:
+During a consumer repo's retrospective (`retro` / `retro-dispatch`), inspect recent `ledger.jsonl` lines for that repo and draft an upstream issue on `osnoser1/agent-orchestration` using `.github/ISSUE_TEMPLATE/retro-finding.md` (the `upstream` lane: held for the owner) for any of these categories:
 
 - **Wrong model/effort choice**: tier floor, effort knee, or ranking picked an underpowered or wasteful worker.
 - **Quota surprise**: probe missed a limit, reset parsing failed, or threshold triggered too late.
