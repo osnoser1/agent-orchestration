@@ -7723,7 +7723,7 @@ class TestRetroLoop(unittest.TestCase):
     def test_friction_row_keeps_only_the_contract_fields(self):
         rc, out = self.friction(repo="/home/u/src/shop-together", note="read /home/u/.cache/x/run.log\n token ghp_abcdefghijklmnopqr " + "z" * 200)
         self.assertEqual(rc, 0, out)
-        self.assertIn("note: --note shortened", out)
+        self.assertIn("note: --note redacted", out)
         (row,) = self.rows()
         self.assertEqual({k: row[k] for k in ("event", "repo", "ref", "category", "severity")},
                          {"event": "friction", "repo": "shop-together", "ref": "PR-1", "category": "tool-economy", "severity": "P2"})
@@ -7731,6 +7731,54 @@ class TestRetroLoop(unittest.TestCase):
         self.assertNotIn("ghp_", row["note"])
         self.assertIn("run.log", row["note"])
         self.assertLessEqual(len(row["note"]), orch.NOTE_MAX)
+
+    def test_note_redacts_windows_paths_secret_values_and_prompt_text(self):
+        # Review of #46: these three survived into the ledger verbatim.
+        note = r"C:\Users\demo\report.log unreadable; DB_PASSWORD=demo-password set; P0/P1 rows; prompt: summarize the plan for user"
+        rc, out = self.friction(note=note)
+        self.assertEqual(rc, 0, out)
+        kept = self.rows()[0]["note"]
+        for leaked in ("Users", "demo-password", "summarize", "for user"):
+            self.assertNotIn(leaked, kept)
+        for shown in ("report.log unreadable", "DB_PASSWORD=<redacted>", "P0/P1 rows", "<prompt redacted>"):
+            self.assertIn(shown, kept)
+        for raw, want in ((r"see \\host\share\x.txt", "see x.txt"), (r"open .\logs\a.log", "open a.log"),
+                          ("ran ~/w/run.sh then /usr/bin/env", "ran run.sh then env"), ("user: do it now", "<prompt redacted>")):
+            self.assertEqual(orch._clean_note(raw)[0], want, raw)
+
+    def test_repos_sharing_a_long_prefix_count_separately(self):
+        # Review of #46: names cut at 40 chars shared one count, so a retro on -b hid the P1 of -a.
+        a, b = "forty-character-prefix-for-the-same-repository-a", "forty-character-prefix-for-the-same-repository-b"
+        self.friction(repo=a, sev="P1")
+        rc, out = self.cli("retro-check", "--repo", b)
+        self.assertTrue(self.last(out).startswith("ok: no retro"), out)
+        self.cli("log", "--event", "retro", "--repo", b)
+        rc, out = self.cli("retro-check", "--repo", a)
+        self.assertTrue(self.last(out).startswith(f"action: run retro for {a} (1 new"), out)
+        self.assertIn(f"log --event retro --repo {a} (", self.last(out))
+        self.assertEqual({r["repo"] for r in self.rows()}, {a, b})
+
+    def test_dispatch_cap_holds_the_fourth_group_across_batches(self):
+        # Review of #46: two batch closes on one day could dispatch three groups each.
+        def dispatch(ref, now="2026-11-30T10:00:00Z"):
+            return self.cli("retro-check", "--repo", "shop-together", "--dispatch", ref, "--now", now)
+        for ref in ("retro-1", "retro-2"):  # first batch
+            rc, out = dispatch(ref)
+            self.assertTrue(self.last(out).startswith(f"action: dispatch {ref} ("), out)
+        rc, out = dispatch("retro-3", "2026-11-30T15:00:00Z")  # second batch, same day
+        self.assertIn("(3/3 for shop-together in 24 h)", self.last(out))
+        rc, out = dispatch("retro-4", "2026-11-30T16:00:00Z")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.last(out), "action: hold retro-4 for the next batch; rerun retro-check --repo shop-together --dispatch retro-4 "
+                                         "after 2026-12-01T10:00+00:00")
+        rc, out = dispatch("retro-2", "2026-11-30T16:00:00Z")
+        self.assertTrue(self.last(out).startswith("action: continue retro-2: already counted on 2026-11-30T10:00:00+00:00"), out)
+        rc, out = dispatch("retro-1", "2026-11-30T16:00:00Z")  # a group from another repo never counts here
+        rc, out = self.cli("retro-check", "--repo", "CIANZ-desktop-app", "--dispatch", "retro-9", "--now", "2026-11-30T16:00:00Z")
+        self.assertTrue(self.last(out).startswith("action: dispatch retro-9 (1/3"), out)
+        rc, out = dispatch("retro-4", "2026-12-01T10:30:00Z")  # retro-1 and retro-2 left the 24 h window
+        self.assertTrue(self.last(out).startswith("action: dispatch retro-4 (2/3"), out)
+        self.assertEqual(sum(r["event"] == "dispatch" for r in self.rows()), 5)
 
     def test_friction_requires_every_field_and_a_known_category(self):
         rc, out = self.cli("log", "--event", "friction", "--repo", "shop-together")
@@ -7776,7 +7824,7 @@ class TestRetroLoop(unittest.TestCase):
 
     def test_friction_and_retro_rows_stay_out_of_history(self):
         _write(self.ledger, '{"event":"friction","repo":"r","ref":"PR-1","category":"no-ops","severity":"P3","note":"n"}\n'
-                            '{"event":"retro","repo":"r"}\n')
+                            '{"event":"retro","repo":"r"}\n{"event":"dispatch","repo":"r","ref":"retro-1"}\n')
         p = subprocess.run([sys.executable, os.path.join(SCRIPTS_DIR, "orch.py"), "history", "--ledger", self.ledger,
                             "--assets", os.path.join(self.tmp.name, "none.yaml")], stdout=subprocess.PIPE, universal_newlines=True)
         self.assertEqual(p.stdout.strip(), "ok: 0 ref(s); 0 pending follow-up(s)")

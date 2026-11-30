@@ -15,3 +15,6 @@
 {"ts":"2026-11-20T21:10:00+00:00","event":"friction","repo":"shop","ref":"PR-8","category":"tool-economy","severity":"P3","note":"device screenshot read twice"}
 {"ts":"2026-11-20T21:11:00+00:00","event":"friction","repo":"shop","ref":"PR-8","category":"tool-economy","severity":"P3","note":"full test suite rerun for a doc change"}
 {"ts":"2026-11-20T21:12:00+00:00","event":"friction","repo":"cianz","ref":"CIA-9","category":"information-access","severity":"P1","note":"runner pool status not readable"}
+{"ts":"2026-11-20T10:00:00+00:00","event":"dispatch","repo":"cianz","ref":"retro-11"}
+{"ts":"2026-11-20T11:00:00+00:00","event":"dispatch","repo":"cianz","ref":"retro-12"}
+{"ts":"2026-11-20T12:00:00+00:00","event":"dispatch","repo":"cianz","ref":"retro-13"}

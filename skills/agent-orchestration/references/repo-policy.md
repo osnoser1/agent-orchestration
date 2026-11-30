@@ -29,7 +29,9 @@ Start the section (recommended) with the prose intro line `Repository policy for
 | `Conversations` | Repo guidance for opening new top-level conversations (`references/harnesses.md`). |
 | `Evidence` | Verification evidence expected by change type (`references/verification.md`), scaled by `preferences.evidence` in `assets.yaml` (Precedence 2). |
 | `Checkpoints` | User-visible surfaces or taste choices that trigger a design checkpoint (`references/verification.md`). |
-| `Retro land` | Command that re-checks a `retro` issue's PR against its label's `<lane>` on the final HEAD and returns the lane and verifier to apply (`references/improvement.md`). |
+| `Retro land` | Command that re-checks a `retro` issue's PR against its label's `<lane>` on the SHA to be queued or merged and returns the lane and verifier to apply (`references/improvement.md`). |
+
+Add the `Retro land` line only after the repo's agents and CI run agent-orchestration v0.25.0 or later: earlier `orch.py policy --check` rejects it as an unknown key.
 
 ## Invalid policy
 

@@ -18,27 +18,29 @@ Each line records `ts`, `event`, and the flags given: `repo` as a basename only 
 
 ## Friction and the retro loop
 
-Reach this section when a child reports environment obstacles, a harness or tool fails, the owner corrects you about the environment, a batch closes, or issues labelled `retro` arrive.
+Reach this section when a child reports obstacles, a delegation or child fails (`SKILL.md` Step 6), the owner corrects you, a batch closes, or issues labelled `retro` arrive.
 
-1. **Log friction**: one row per environment obstacle in a child's `## Obstacles / not verified`, per harness or tool failure, and per owner correction about the environment:
+1. **Log friction**: one row per environment obstacle in a child's `## Obstacles / not verified`, per Step 6 failure (including a delegation call that fails before any child exists), and per owner correction of any kind (environment, process, or policy):
    `python3 scripts/orch.py log --event friction --repo <name> --ref <item> --category <slug> --severity P0|P1|P2|P3 --note "<one line>"`
-   `--category` takes the `retro` skill's seven categories: `navigation`, `automated-checks`, `coding-standards`, `agents-md`, `tool-economy`, `no-ops`, `information-access`. The note follows the ledger rules above.
+   `--category` takes the `retro` skill's seven categories: `navigation`, `automated-checks`, `coding-standards`, `agents-md`, `tool-economy`, `no-ops`, `information-access`. Write the note as a one-line summary of what went wrong, under the ledger rules above; `log` redacts paths, secret values, and prompt text only as a backstop.
 2. **Check at batch close**: when a batch closes, run `python3 scripts/orch.py retro-check --repo <name>` for each repo the batch touched and follow its `action:` line (without Python: a retro at 3 new friction rows since that repo's last `retro` row, or at any P0/P1).
-3. **Run the retro in a fresh session**: on a clean worktree of the repo at origin/main, scoped to threads and ledger rows since the last retro (T3 Code: start the repo's on-demand scheduled retro task with `run_scheduled_task_now`), so the orchestrator's own context stays out of it. The repo's `retro-dispatch` files one GitHub issue per verified group, labelled `retro` and `retro:<lane>`, with the probe, evidence, proposed fix, and group JSON; it drafts `upstream` groups and holds them for the owner. The run ends with `python3 scripts/orch.py log --event retro --repo <name>`.
-4. **Dispatch the issues**: take each `retro` issue through Steps 2–5 like any other work, at most 3 groups per repo per day, with its lane as the landing authority:
+3. **Run the retro in a fresh session**: on a clean worktree of the repo at origin/main, scoped to threads and ledger rows since the last retro (T3 Code: start the repo's on-demand scheduled retro task with `run_scheduled_task_now`), so the orchestrator's own context stays out of it. The repo's `retro-dispatch` files one GitHub issue per verified group, labelled `retro` and `retro:<lane>`, with the probe, evidence, proposed fix, and group JSON; an `upstream` group gets the same kind of tracking issue, labelled `retro:upstream`, and nothing is filed upstream before the owner approves it there. The run ends with `python3 scripts/orch.py log --event retro --repo <name>`.
+4. **Dispatch the issues**: before dispatching each `retro` issue, run `python3 scripts/orch.py retro-check --repo <name> --dispatch <issue>` and follow its `action:` line; it records the dispatch and holds past 3 groups per repo in any 24 h, across batches. Then take the issue through Steps 2–5 like any other work, with its lane as the landing authority:
 
-   | Lane | Landing |
+   | Lane | Publish and land |
    |---|---|
    | `auto-land`, `review-land` | Land after a clean cross-family review and the lane re-check below. |
-   | `pr-only` | Leave a ready PR labelled `hold`, outside the landing queue. |
-   | `confirm` | Dispatch after one owner approval; its PR is labelled `hold` like `pr-only`. |
-   | `upstream` | Hold for one owner approval. |
+   | `pr-only` | Label the PR `hold` as it is published, keep it out of the landing queue, and stop at a ready PR. |
+   | `confirm` | Dispatch after one owner approval; publish its PR like `pr-only`. |
+   | `upstream` | After one owner approval on the tracking issue, file upstream (below). |
 
-   **Lane re-check**: before landing, run the repo's `Retro land` command (`references/repo-policy.md`) with the label's lane on the PR's final HEAD and apply the lane and verifier it returns. The stricter lane wins (`auto-land` < `review-land` < `pr-only` < `confirm` < `upstream`); a result stricter than the label holds the PR for the owner. In a repo without a `Retro land` line, treat `auto-land` and `review-land` PRs as `pr-only`. A `hold` PR merges only on its own owner authorization; the dispatch approval does not cover the merge.
+   A `hold` PR merges only on its own owner authorization; the dispatch approval covers the work, and the merge needs a separate one.
+
+   **Lane re-check**: before queueing or merging an `auto-land` or `review-land` PR, run the repo's `Retro land` command (`references/repo-policy.md`) with the label's lane on the exact SHA you will queue or merge. A valid result names one of the five lanes and the verifier to apply; apply both. The stricter lane wins (`auto-land` < `review-land` < `pr-only` < `confirm` < `upstream`), and a result stricter than the label holds the PR for the owner. When the command fails, names no lane, or the SHA changes after it ran, stop the merge, label the PR `hold`, and re-run the check on the final SHA. In a repo without a `Retro land` line, treat these PRs as `pr-only`. The re-check is one more gate beside the pre-landing checklist and `orch.py land-check`.
 
    Triage the out-of-scope issues children filed (`references/brief-template.md`) into the next batch.
 
-*Done when*: every environment obstacle, tool failure, and owner correction has a friction row; `retro-check` ran for each repo of the closed batch; any retro it called for ran in a fresh session and logged `event: retro`; each `retro` issue is dispatched within the daily cap or held by its lane, and every landed one passed the lane re-check on its final HEAD; and children's out-of-scope issues sit in the next batch.
+*Done when*: every environment obstacle, Step 6 failure, and owner correction has a friction row; `retro-check` ran for each repo of the closed batch; any retro it called for ran in a fresh session and logged `event: retro`; each dispatched `retro` issue passed `retro-check --dispatch`; every landed one passed the lane re-check on its final SHA, and every `pr-only` or `confirm` PR stopped ready with `hold`; and children's out-of-scope issues sit in the next batch.
 
 ## Calibrating the default ladder
 
@@ -51,7 +53,7 @@ Apply an orchestrator change in `preferences.orchestrator.defaults` or `ladder`;
 
 ## Filing retrospective findings upstream
 
-During a consumer repo's retrospective (`retro` / `retro-dispatch`), inspect recent `ledger.jsonl` lines for that repo and draft an upstream issue on `osnoser1/agent-orchestration` using `.github/ISSUE_TEMPLATE/retro-finding.md` (the `upstream` lane: held for the owner) for any of these categories:
+During a consumer repo's retrospective (`retro` / `retro-dispatch`), inspect recent `ledger.jsonl` lines for that repo and draft an upstream issue on `osnoser1/agent-orchestration` using `.github/ISSUE_TEMPLATE/retro-finding.md` (the `upstream` lane: filed only after the owner approves its tracking issue) for any of these categories:
 
 - **Wrong model/effort choice**: tier floor, effort knee, or ranking picked an underpowered or wasteful worker.
 - **Quota surprise**: probe missed a limit, reset parsing failed, or threshold triggered too late.

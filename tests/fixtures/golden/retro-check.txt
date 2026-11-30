@@ -47,3 +47,27 @@ ok: no retro for none yet (0 new friction row(s), no P0/P1; a retro starts at 3 
 rc: 0
 friction: 0 new row(s) for none since the first row (no retro logged)
 ok: no retro for none yet (0 new friction row(s), no P0/P1; a retro starts at 3 or any P0/P1)
+=== retro-check --repo shop --dispatch retro-5 --ledger <TMP>/ledger.jsonl --now 2026-11-20T21:00:00Z
+rc: 0
+dispatched: 0 retro group(s) for shop in the last 24 h (cap 3)
+action: dispatch retro-5 (1/3 for shop in 24 h) through Steps 2-5 with its lane (references/improvement.md)
+=== retro-check --repo shop --dispatch retro-5 --ledger <TMP>/ledger.jsonl --now 2026-11-20T21:00:00Z --full
+rc: 0
+dispatched: 0 retro group(s) for shop in the last 24 h (cap 3)
+action: dispatch retro-5 (1/3 for shop in 24 h) through Steps 2-5 with its lane (references/improvement.md)
+=== retro-check --repo cianz --dispatch retro-14 --ledger <TMP>/ledger.jsonl --now 2026-11-20T21:00:00Z
+rc: 0
+dispatched: 3 retro group(s) for cianz in the last 24 h (cap 3)
+action: hold retro-14 for the next batch; rerun retro-check --repo cianz --dispatch retro-14 after 2026-11-21T10:00+00:00
+=== retro-check --repo cianz --dispatch retro-14 --ledger <TMP>/ledger.jsonl --now 2026-11-20T21:00:00Z --full
+rc: 0
+dispatched: 3 retro group(s) for cianz in the last 24 h (cap 3)
+action: hold retro-14 for the next batch; rerun retro-check --repo cianz --dispatch retro-14 after 2026-11-21T10:00+00:00
+=== retro-check --repo cianz --dispatch retro-12 --ledger <TMP>/ledger.jsonl --now 2026-11-20T21:00:00Z
+rc: 0
+dispatched: 3 retro group(s) for cianz in the last 24 h (cap 3)
+action: continue retro-12: already counted on 2026-11-20T11:00:00+00:00; take it through Steps 2-5 with its lane (references/improvement.md)
+=== retro-check --repo cianz --dispatch retro-12 --ledger <TMP>/ledger.jsonl --now 2026-11-20T21:00:00Z --full
+rc: 0
+dispatched: 3 retro group(s) for cianz in the last 24 h (cap 3)
+action: continue retro-12: already counted on 2026-11-20T11:00:00+00:00; take it through Steps 2-5 with its lane (references/improvement.md)
