@@ -35,14 +35,15 @@ Carry everything required to resume cold after context compaction or a new sessi
 
 1. **Provider quota snapshot**: current status, `used_percent`, and `resets_at` from `scripts/orch.py probe`.
 2. **Batch-relevant preferences**: active `assets.yaml` settings (`ui_fallback`, `below_tier`, `new_conversations`, `design_checkpoints`, `evidence`), repo policy lines (`references/repo-policy.md`), and user instructions for the batch.
-3. **Open children**: each active child's ID/link, role, `provider / model @ effort`, target paths/branch, latest status, and for children staged under `below_tier: stage` the current phase, the Phase 2 target model, and the scheduled double-check time (`references/fallbacks.md`).
+3. **Open children**: each active child's ID/link, role, `provider / model @ effort`, target paths, worktree path, branch, base ref, size budget and `--expect` globs from its brief (the tick's `scope` inputs), latest status, and for children staged under `below_tier: stage` the current phase, the Phase 2 target model, and the scheduled double-check time (`references/fallbacks.md`).
 4. **Approved checkpoints**: concrete design or scope decisions the user already approved (`references/verification.md`), so resumed sessions reuse the recorded approval directly.
 5. **Remaining batches**: ordered pending batches with their conflict dependencies and briefs, or the user-local plan file path holding them.
-6. **Self-healing rule**: put the literal line *"If the plan file is missing, rebuild it from this summary before continuing."* at the top of the plan file and in the orchestrator's own state summary.
+6. **Supervision handles**: the orchestrator's thread ID, the supervision schedule's ID, and the orchestrator's `coordination` score and discovered `--available` pairs (or the capabilities file), so a tick can run `exhaust --self` and survive `freshContext`.
+7. **Self-healing rule**: put the literal line *"If the plan file is missing, rebuild it from this summary before continuing."* at the top of the plan file and in the orchestrator's own state summary.
 
 Refresh durable state whenever a batch launches, a child switches models, completes, or lands, quota state changes, or a checkpoint is approved.
 
-*Done when*: the plan file's `Current state` and the state summary carry all six items, refreshed at the latest launch, switch, completion, landing, quota change, or checkpoint approval, and `plan-check` prints `action: ok`.
+*Done when*: the plan file's `Current state` and the state summary carry all seven items, refreshed at the latest launch, switch, completion, landing, quota change, or checkpoint approval, and `plan-check` prints `action: ok`.
 
 ## Context refresh at batch boundaries
 
@@ -64,19 +65,19 @@ When several non-notifying children run for long, schedule a recurring supervisi
 
 On each tick:
 
-1. **Read cheaply**: read the plan file's `Current state` and each open non-notifying child with a small read limit (T3 Code: `t3_thread_read` `limit: 1`).
+1. **Read cheaply**: read the plan file's `Current state`, then the orchestrator's latest run and each open non-notifying child by thread ID with a small read limit (T3 Code: `t3_thread_read` `limit: 1`). When a child's latest item is a command or tool call, or it posted nothing since the previous tick, read its recent activity with a bounded limit (T3 Code: `view: activity`, `limit: 20`) to classify **Polling**.
 2. **Classify, then wake the orchestrator only for action**: a tick outside the orchestrator sends it one message (T3 Code: `t3_thread_send`, `mode: queue`, idempotency key from the child and its last turn) naming each child that needs action and why, and the orchestrator acts as below. A healthy tick sends nothing.
-   - **Healthy**: active run in progress, or waiting on an awaited task/subagent → nothing to send.
+   - **Healthy**: active run in progress, or waiting on an awaited task/subagent → run the scope check (`references/verification.md`) with its inputs from durable state, and send only on `action: trim`.
    - **Staged Phase 1 done**: apply the phase-boundary switch in `references/fallbacks.md`.
    - **Stopped by quota**: run the quota-recovery decision order in `references/harnesses.md`.
    - **Idle with pending work**: diagnose why it stopped and send one continuation message. When a Gemini child exhibits the `"ended turn while waiting"` quirk (`catalog.yaml`, `references/harnesses.md`), resend and instruct it to block in one foreground command.
    - **Polling**: recent activity shows the same short command repeated (a loop of seconds, each a model turn) → steer it once to the harness wait (`WAITING` in `references/brief-template.md`) and, while an Antigravity Gemini child runs a long background command, check at least every 30 min (sized to the ~50 min drain reported in issue 14; *unverified* as a general figure).
    - **Completed**: act on it as a completion notice (above).
-   - **Orchestrator out of quota**: the tick itself pauses this schedule (`enabled: false`) until the reset (`references/orchestrator.md`, own quota); the orchestrator re-enables it on resume.
+   - **Orchestrator stopped by quota** (its latest run ended on a quota error and no turn is running): the tick itself runs `scripts/orch.py exhaust <provider> "<error>" --self --coordination <c> --available <pairs> --ref orchestrator-self --schedule <this schedule's ID>` with the supervision handles from durable state and follows its `action:` line. On a switch target, apply the idle-thread switch (`references/orchestrator.md`, own quota, step 3). On a hold, pause this schedule (`enabled: false`) and schedule one one-shot resume at the printed time (`clientRequestId` `resume-<orchestrator thread ID>-<time>`) that re-enables this schedule and sends the orchestrator one continue message when it is still idle.
 3. **Low-noise status**: when every open child is healthy and nothing needs attention, end the tick with one short `"all running"` line.
 4. **Wind down**: shrink the check list or widen the interval as children finish; disable or delete the recurring schedule as soon as the batch completes, and state in one line that supervision is off.
 
-*Done when*: each tick has classified every open non-notifying child and woken the orchestrator only for children needing action, the orchestrator has acted on each and refreshed durable state, and the recurring schedule is removed once no such child remains.
+*Done when*: each tick has classified every open non-notifying child and woken the orchestrator only for children needing action (applying the orchestrator's own quota decision itself), the orchestrator has acted on each and refreshed durable state, and the recurring schedule is removed once no such child remains.
 
 ## Failure-mode retries
 

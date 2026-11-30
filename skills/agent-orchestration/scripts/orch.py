@@ -6777,32 +6777,40 @@ def plan_check_cmd(a):
         _action("rebuild the plan file from the orchestrator's state summary (self-healing rule), then rerun plan-check")
         return 1
     lines = data.decode("utf-8", "replace").splitlines()
-    section, level = None, 0
+    section, level, counting = None, 0, False
+    sizes, cur = {}, "(top)"  # bytes per level-1/2 section, to name the bulk when the whole file is over its bound
     for ln in lines:
         m = _PLAN_HEADING.match(ln)
-        if section is not None and m and len(m.group(1)) <= level:
-            break
-        if section is not None:
-            section += 1
-        elif m and m.group(2).lower().rstrip(":") == "current state":
-            section, level = 1, len(m.group(1))
+        if m and len(m.group(1)) <= 2:
+            cur = m.group(2)
+        sizes[cur] = sizes.get(cur, 0) + len(ln.encode("utf-8")) + 1
+        if section is None:
+            if m and m.group(2).lower().rstrip(":") == "current state":
+                section, level, counting = 1, len(m.group(1)), True
+        elif counting:
+            counting = not (m and len(m.group(1)) <= level)
+            section += counting
     kb = (len(data) + 1023) // 1024
     print(f"plan: {len(lines)} lines, {kb} KB; current state: " + (f"{section} lines" if section is not None else "missing"))
-    warns = []
+    bulk = max((k for k in sizes if k.lower().rstrip(":") != "current state"), key=lambda k: sizes[k], default=None)
+    log_name = re.sub(r"(\.md)?$", ".log.md", os.path.basename(path), count=1)
+    warns, fixes = [], []
     if section is None:
         warns.append('no "Current state" section')
+        fixes.append(f'add a "## Current state" section (at most {max_lines} lines) rewritten in place')
     elif section > max_lines:
         warns.append(f"current state {section} lines > {max_lines}")
+        fixes.append(f'rewrite "Current state" in place (at most {max_lines} lines)')
     if kb > max_kb:
-        warns.append(f"file {kb} KB > {max_kb} KB")
+        where = f" out of {bulk}" if bulk else ""
+        warns.append(f"file {kb} KB > {max_kb} KB" + (f" (largest section: {bulk}, {(sizes[bulk] + 1023) // 1024} KB)" if bulk else ""))
+        fixes.append(f"bring the file under {max_kb} KB: move long briefs or history{where} into files linked from the plan (history: {log_name})")
+    elif fixes:
+        fixes.append(f"move history to {log_name}")
     for w in warns:
         print(f"warn: {w}")
-    log_name = re.sub(r"(\.md)?$", ".log.md", os.path.basename(path), count=1)
-    if warns:
-        _action(
-            f'rewrite "Current state" in place (at most {max_lines} lines) and move history to {log_name} '
-            '(references/supervision.md "Durable orchestration state"), then rerun plan-check'
-        )
+    if fixes:
+        _action("; ".join(fixes) + ' (references/supervision.md "Durable orchestration state"), then rerun plan-check')
         return 0
     _action(f'ok; keep rewriting "Current state" in place and append history to {log_name}')
     return 0

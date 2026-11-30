@@ -14,7 +14,7 @@ Scale verification effort and evidence collection to task risk and what the user
 
 ## Scope check before review
 
-When the implementer reports, and before the review pass, run `python3 scripts/orch.py scope --base <base-ref> --max-files <N> --max-lines <N> --expect <GLOB>...` (budget and globs from the brief) and follow its `action:` line. The line names manifest and lockfile changes, files outside the expected globs, and stray scratch files (first 10 files; `--full` lists all with the counts). When the diff outgrows the size budget or the acceptance criteria (`action: trim`), send the implementing child a trim request first: name what the acceptance criteria require and ask for a one-line justification per production file. Review the trimmed diff. For a non-notifying child, run the same check when the supervision tick flags it (`references/supervision.md`). Without Python, compare `git diff --stat` and any manifest or lockfile changes against the brief's size budget and the acceptance criteria.
+When the implementer reports, and before the review pass, run `python3 scripts/orch.py scope --base <base-ref> --max-files <N> --max-lines <N> --expect <GLOB>...` (budget and globs from the brief) and follow its `action:` line. The line names manifest and lockfile changes, files outside the expected globs, and stray scratch files (first 10 files; `--full` lists all with the counts). When the diff outgrows the size budget or the acceptance criteria (`action: trim`), send the implementing child a trim request first: name what the acceptance criteria require and ask for a one-line justification per production file. Review the trimmed diff. For a non-notifying child, the supervision tick runs the same check while it works and wakes you on `action: trim` (`references/supervision.md`). Without Python, compare `git diff --stat` and any manifest or lockfile changes against the brief's size budget and the acceptance criteria.
 
 *Done when*: the diff fits the size budget, or each file over it carries an accepted justification, before review starts.
 
@@ -29,8 +29,8 @@ Agent-facing docs (`AGENTS.md`, `CLAUDE.md`, skills, references, or catalog text
 For user-visible changes whose look, layout, copy, or interaction behavior is a matter of taste (plus any surface matching `Checkpoints:` in repo policy, `references/repo-policy.md`), apply `preferences.design_checkpoints` from `assets.yaml` (Precedence 2):
 
 - **`ask` (default)**: pause once at the checkpoint (`SKILL.md` Step 7) with concrete evidence (screenshot, recording, rendered preview, or CLI transcript) for user approval before building dependent polish or landing.
-- **`delegate`**: evaluate the concrete evidence yourself against repo standards, proceed immediately, and report the decision in one line.
-- **Persist approval**: record every approved or delegated checkpoint (decision + evidence reference) under **Approved checkpoints** in the user-local durable state (`references/supervision.md`) so post-compaction turns and follow-up batches reuse the recorded decision.
+- **`delegate`**: send the concrete evidence with the repo standards and any product quality bar to a fresh reviewer (**Evidence review outside the orchestrator**), decide from its verdict, proceed immediately, and report the decision in one line.
+- **Persist approval**: record every approved or delegated checkpoint (decision + evidence reference, plus the reviewer's verdict for a delegated one) under **Approved checkpoints** in the user-local durable state (`references/supervision.md`) so post-compaction turns and follow-up batches reuse the recorded decision.
 
 ## Evidence review outside the orchestrator
 

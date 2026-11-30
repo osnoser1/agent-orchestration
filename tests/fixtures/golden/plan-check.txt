@@ -10,12 +10,12 @@ action: ok; keep rewriting "Current state" in place and append history to plan-b
 rc: 0
 plan: 10 lines, 1 KB; current state: 4 lines
 warn: current state 4 lines > 3
-action: rewrite "Current state" in place (at most 3 lines) and move history to plan-bounded.log.md (references/supervision.md "Durable orchestration state"), then rerun plan-check
+action: rewrite "Current state" in place (at most 3 lines); move history to plan-bounded.log.md (references/supervision.md "Durable orchestration state"), then rerun plan-check
 === plan-check <TMP>/plan-bounded.md --max-lines 3 --max-kb 1 --full
 rc: 0
 plan: 10 lines, 1 KB; current state: 4 lines
 warn: current state 4 lines > 3
-action: rewrite "Current state" in place (at most 3 lines) and move history to plan-bounded.log.md (references/supervision.md "Durable orchestration state"), then rerun plan-check
+action: rewrite "Current state" in place (at most 3 lines); move history to plan-bounded.log.md (references/supervision.md "Durable orchestration state"), then rerun plan-check
 === plan-check <TMP>/plan-log.md
 rc: 0
 plan: 66 lines, 5 KB; current state: 64 lines
@@ -28,14 +28,14 @@ action: ok; keep rewriting "Current state" in place and append history to plan-l
 rc: 0
 plan: 66 lines, 5 KB; current state: 64 lines
 warn: current state 64 lines > 3
-warn: file 5 KB > 1 KB
-action: rewrite "Current state" in place (at most 3 lines) and move history to plan-log.log.md (references/supervision.md "Durable orchestration state"), then rerun plan-check
+warn: file 5 KB > 1 KB (largest section: Merge speed (plan), 1 KB)
+action: rewrite "Current state" in place (at most 3 lines); bring the file under 1 KB: move long briefs or history out of Merge speed (plan) into files linked from the plan (history: plan-log.log.md) (references/supervision.md "Durable orchestration state"), then rerun plan-check
 === plan-check <TMP>/plan-log.md --max-lines 3 --max-kb 1 --full
 rc: 0
 plan: 66 lines, 5 KB; current state: 64 lines
 warn: current state 64 lines > 3
-warn: file 5 KB > 1 KB
-action: rewrite "Current state" in place (at most 3 lines) and move history to plan-log.log.md (references/supervision.md "Durable orchestration state"), then rerun plan-check
+warn: file 5 KB > 1 KB (largest section: Merge speed (plan), 1 KB)
+action: rewrite "Current state" in place (at most 3 lines); bring the file under 1 KB: move long briefs or history out of Merge speed (plan) into files linked from the plan (history: plan-log.log.md) (references/supervision.md "Durable orchestration state"), then rerun plan-check
 === plan-check <TMP>/missing.md
 rc: 1
 error: plan file <TMP>/missing.md is not readable

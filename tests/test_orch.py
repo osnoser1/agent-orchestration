@@ -7624,19 +7624,34 @@ class TestPlanCheck(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertIn('warn: no "Current state" section', out)
         last = out.strip().splitlines()[-1]
-        self.assertTrue(last.startswith('action: rewrite "Current state" in place'), out)
-        self.assertIn("queue.log.md", last)
+        self.assertTrue(last.startswith('action: add a "## Current state" section (at most 150 lines)'), out)
+        self.assertIn("move history to queue.log.md", last)
+        self.assertNotIn("KB", last)
+
+    def test_file_bound_alone_points_at_the_largest_section(self):
+        # Review of #45: a 3-line state plus 44 KB of pending briefs and no history must not be told to trim state.
+        path = self._plan("# Queue\n## Current state\n- a\n- b\n## Remaining batches\n" + "brief text " * 4100 + "\n")
+        rc, out = self._check(path)
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("warn: current state", out)
+        self.assertRegex(out, r"warn: file 4\d KB > 40 KB \(largest section: Remaining batches, 4\d KB\)")
+        last = out.strip().splitlines()[-1]
+        self.assertTrue(last.startswith("action: bring the file under 40 KB: move long briefs or history out of Remaining batches "
+                                        "into files linked from the plan (history: queue.log.md)"), out)
+        self.assertNotIn('rewrite "Current state"', last)
 
     def test_oversized_section_and_file_are_flagged(self):
         body = "## Current state\n" + "x" * 80 + "\n" + "".join("- item %d\n" % i for i in range(160)) + "## History\n" + "y" * 50000 + "\n"
         rc, out = self._check(self._plan(body))
         self.assertEqual(rc, 0, out)
         self.assertIn("warn: current state 162 lines > 150", out)
-        self.assertIn("warn: file 51 KB > 40 KB", out)
-        self.assertTrue(out.strip().splitlines()[-1].startswith('action: rewrite "Current state" in place'), out)
+        self.assertIn("warn: file 51 KB > 40 KB (largest section: History, 49 KB)", out)
+        last = out.strip().splitlines()[-1]
+        self.assertTrue(last.startswith('action: rewrite "Current state" in place (at most 150 lines); bring the file under 40 KB'), out)
+        self.assertIn("move long briefs or history out of History into files linked from the plan", last)
 
     def test_section_ends_at_next_heading_of_same_or_higher_level(self):
-        path = self._plan("## Current state\n### Open children\n- a\n## Log\n" + "- old\n" * 300)
+        path = self._plan("## Current state\n### Open children\n- a\n## Log\n" + "- old\n" * 300 + "## Later\n# Top\n- x\n")
         rc, out = self._check(path, max_lines=5)
         self.assertIn("current state: 3 lines", out)
         self.assertNotIn("warn: current state", out)
