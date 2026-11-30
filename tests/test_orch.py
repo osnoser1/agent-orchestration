@@ -7948,15 +7948,17 @@ class TestBoard(unittest.TestCase):
     def test_json_and_messages_carry_no_absolute_path(self):
         # Review of #47: plans_dir and the missing-folder message exposed the absolute local path.
         rc, out = self.cli("--plans-dir", self.plans, "--json")
-        self.assertEqual(json.loads(out)["plans_dir"], "plans")
+        shown = json.loads(out)["plans_dir"]  # "plans", or "~/…/plans" when the temp folder sits under HOME
+        self.assertEqual(shown, orch._safe_path(self.plans))
+        self.assertTrue(shown == "plans" or shown.startswith("~/"), shown)
         rc, out = self.cli("--plans-dir", os.path.join(self.tmp.name, "nope"))
-        self.assertNotIn(self.tmp.name, out)
-        self.assertIn("ok: no plans folder at nope", out)
+        self.assertNotIn(os.path.realpath(self.tmp.name), out)
+        self.assertIn(f"ok: no plans folder at {orch._safe_path(os.path.join(self.tmp.name, 'nope'))};", out)
         home = os.path.expanduser("~")
         self.assertEqual(orch._safe_path(os.path.join(home, ".config", "x")), "~/.config/x")
         rc, out = _run_orch(orch.plan_check_cmd, _Args(plan=os.path.join(self.tmp.name, "gone.md"), max_lines=150, max_kb=40, full=False))
-        self.assertNotIn(self.tmp.name, out)
-        self.assertIn("error: plan file gone.md is not readable", out)
+        self.assertNotIn(os.path.realpath(self.tmp.name), out)
+        self.assertIn(f"error: plan file {orch._safe_path(os.path.join(self.tmp.name, 'gone.md'))} is not readable", out)
 
     def test_plan_check_reads_the_items_table(self):
         rc, out = _run_orch(orch.plan_check_cmd, _Args(plan=os.path.join(self.plans, "shop.md"), max_lines=150, max_kb=40, full=False))
