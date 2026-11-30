@@ -5073,7 +5073,7 @@ def log_cmd(a):
 
 # Backstop for friction notes (references/improvement.md): the orchestrator writes a one-line summary at capture time.
 _PROMPTISH = re.compile(r"(?i)\b(?:system |user |assistant )?prompt\s*[:=].*$|\b(?:system|user|assistant)\s*:\s.*$")
-_SECRET_KV = re.compile(r"(?i)\b([\w.-]*(?:pass(?:word|wd)?|pwd|secret|token|api[_-]?key|credential|auth|cookie|session)[\w.-]*)\s*[:=]\s*\S+")
+_SECRET_KV = re.compile(r"(?i)\b([\w.-]*(?:pass(?:word|wd)?|pwd|secret|token|api[_-]?key|credential|auth|cookie|session)[\w.-]*)\s*[:=]\s*(?:\"[^\"]*\"?|'[^']*'?|\S+)")  # a quoted value goes whole
 _SECRETISH = re.compile(r"\b(?:gh[pousr]_|github_pat_|sk-|xox[abpr]-|AKIA)[A-Za-z0-9_-]{8,}|\b[A-Za-z0-9+/_=-]{40,}")
 _PATHISH = re.compile(r"(?<![\w.-])(?:[A-Za-z]:[\\/]|\\\\|~[\\/]|\.\.?[\\/]|/)[^\s,;'\"()<>]*|[^\s,;'\"()<>]*\\[^\s,;'\"()<>]*")
 
@@ -5093,7 +5093,7 @@ def _clean_note(text):
 
 def _repo_key(raw):
     """A repo's ledger identity: its full basename (paths stripped), compared and stored untruncated."""
-    return os.path.basename(os.path.normpath(raw.strip().rstrip("/\\"))) or "unknown"
+    return re.split(r"[\\/]", os.path.normpath(raw.strip().rstrip("/\\")))[-1] or "unknown"  # either separator, on any OS
 
 
 def _shown(name, n=80):
@@ -5145,7 +5145,8 @@ def _retro_dispatch(a, repo, ledger_path, now):
     rows = [e for _, e in _ledger_entries(ledger_path) if e.get("event") == "dispatch" and e.get("repo") == repo]
     recent = sorted(t for t in (_ts(e) for e in rows) if t and t > since)
     name = _shown(repo)
-    prior = next((e for e in rows if e.get("ref") == ref), None)
+    # a row older than the window (a group that waited for approval, or never started) no longer counts: recheck the cap
+    prior = next((e for e in reversed(rows) if e.get("ref") == ref and (_ts(e) or since) > since), None)
     print(f"dispatched: {len(recent)} retro group(s) for {name} in the last 24 h (cap {RETRO_DAILY_CAP})")
     if prior:
         _action(f"continue {ref}: already counted on {prior.get('ts')}; take it through Steps 2-5 with its lane (references/improvement.md)")

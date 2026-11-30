@@ -7746,6 +7746,22 @@ class TestRetroLoop(unittest.TestCase):
                           ("ran ~/w/run.sh then /usr/bin/env", "ran run.sh then env"), ("user: do it now", "<prompt redacted>")):
             self.assertEqual(orch._clean_note(raw)[0], want, raw)
 
+    def test_quoted_secret_value_is_redacted_whole(self):
+        # Delta review of #46: only the first word of a quoted value was redacted.
+        self.friction(note='dotenv: DB_PASSWORD="demo password with spaces" ignored; API_KEY=\'two words\' and token: "unterminated value')
+        with open(self.ledger, encoding="utf-8") as fh:
+            raw = fh.read()
+        for leaked in ("demo", "with spaces", "two words", "unterminated"):
+            self.assertNotIn(leaked, raw)
+        self.assertIn("DB_PASSWORD=<redacted> ignored; API_KEY=<redacted> and token=<redacted>", self.rows()[0]["note"])
+
+    def test_windows_repo_path_is_keyed_by_its_last_segment(self):
+        # Delta review of #46: on Linux a Windows --repo path became the key, hiding a P1 from retro-check --repo example.
+        self.friction(repo="C:\\Users\\demo\\work\\example\\", sev="P1")
+        rc, out = self.cli("retro-check", "--repo", "example")
+        self.assertTrue(self.last(out).startswith("action: run retro for example (1 new friction row(s), 1 P0/P1)"), out)
+        self.assertEqual(self.rows()[0]["repo"], "example")
+
     def test_repos_sharing_a_long_prefix_count_separately(self):
         # Review of #46: names cut at 40 chars shared one count, so a retro on -b hid the P1 of -a.
         a, b = "forty-character-prefix-for-the-same-repository-a", "forty-character-prefix-for-the-same-repository-b"
@@ -7779,6 +7795,18 @@ class TestRetroLoop(unittest.TestCase):
         rc, out = dispatch("retro-4", "2026-12-01T10:30:00Z")  # retro-1 and retro-2 left the 24 h window
         self.assertTrue(self.last(out).startswith("action: dispatch retro-4 (2/3"), out)
         self.assertEqual(sum(r["event"] == "dispatch" for r in self.rows()), 5)
+
+    def test_a_reservation_outside_the_window_rechecks_the_cap(self):
+        # Delta review of #46: a group recorded yesterday (a `confirm` awaiting approval) came back as a 4th dispatch today.
+        def dispatch(ref, now):
+            return self.cli("retro-check", "--repo", "shop-together", "--dispatch", ref, "--now", now)
+        dispatch("retro-101", "2026-11-29T09:00:00Z")
+        for ref in ("retro-1", "retro-2", "retro-3"):
+            dispatch(ref, "2026-11-30T10:00:00Z")
+        rc, out = dispatch("retro-101", "2026-11-30T11:00:00Z")
+        self.assertTrue(self.last(out).startswith("action: hold retro-101 for the next batch"), out)
+        rc, out = dispatch("retro-101", "2026-12-01T10:30:00Z")
+        self.assertTrue(self.last(out).startswith("action: dispatch retro-101 (1/3"), out)
 
     def test_friction_requires_every_field_and_a_known_category(self):
         rc, out = self.cli("log", "--event", "friction", "--repo", "shop-together")
