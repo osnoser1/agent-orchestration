@@ -61,7 +61,7 @@ When `assets.yaml` is missing, default every discovered provider to `status: ok`
    6. **Lower cost class**: `cheap` < `normal` < `expensive`.
    7. **Lower effort** in the order above, then lower score.
 
-`status: low` and `policy: preserve` only rank a pool lower; neither holds work. Follow the `select` action line, including a manual-reset request when all tier-meeting offers on a provider with `manual_reset: true` are exhausted (`references/assets-updates.md`). Do not add `--fail-on-low` to avoid a `low` pool; it is a pre-flight check that blocks with exit `3` (`references/harnesses.md`, step 5).
+`status: low` and `policy: preserve` only rank a pool lower; neither holds work. Follow the `select` action line, including a manual-reset request when all tier-meeting offers on a provider with `manual_reset: true` are exhausted and restoring that provider would win the selection (`references/assets-updates.md`). Do not add `--fail-on-low` to avoid a `low` pool; it is a pre-flight check that blocks with exit `3` (`references/harnesses.md`, step 5).
 
 Manage quota by choosing, not pausing: the ranking, the effort knee, and the cheapest model meeting each phase's tier pick the least wasteful candidate; then spend less with delta re-reviews (`references/review.md`) and a per-pool cap on parallel children (`references/supervision.md`).
 

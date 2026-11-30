@@ -8028,6 +8028,29 @@ class TestManualResetAndApprovedEmergency(unittest.TestCase):
         self.assertIn("dispatch claudeAgent/", out)
         self.assertEqual(sum(line.startswith("action:") for line in out.splitlines()), 1)
 
+    def test_select_skips_reset_if_anthropic_wins_ui_or_family_preference(self):
+        self.config["providers"][0].update(status="exhausted", manual_reset=True)
+        available = f"{self.SOL},{self.OPUS},claudeAgent:claude-sonnet-5-5"
+        for preference in (("--ui",), ("--prefer-family", "anthropic")):
+            with self.subTest(preference=preference):
+                rc, out = self.cli("select", "--role", "implementer",
+                                   "--complexity", "standard", "--risk", "medium",
+                                   "--available", available, *preference)
+                self.assertEqual(rc, 0, out)
+                self.assertIn("dispatch claudeAgent/", out)
+                self.assertNotIn("manual reset", out)
+
+    def test_select_skips_reset_if_cross_family_reviewer_wins(self):
+        self.config["providers"][0].update(status="exhausted", manual_reset=True)
+        rc, out = self.cli(
+            "select", "--role", "reviewer", "--implementer", "gpt-6-2-sol",
+            "--complexity", "standard", "--risk", "medium",
+            "--available", f"{self.SOL},{self.OPUS},claudeAgent:claude-sonnet-5-5",
+        )
+        self.assertEqual(rc, 0, out)
+        self.assertIn("dispatch reviewer claudeAgent/", out)
+        self.assertNotIn("manual reset", out)
+
     def test_select_asks_only_if_reset_provider_has_no_usable_tier_model(self):
         self.config["providers"][0].update(status="ok", manual_reset=True, groups=[
             {"name": "sol", "models": ["gpt-6-2-sol"], "status": "exhausted"},
@@ -8045,7 +8068,7 @@ class TestManualResetAndApprovedEmergency(unittest.TestCase):
         rc, out = self.selection("hard", "codex", "limit reached", command="exhaust")
         self.assertEqual(rc, 3, out)
         self.assertIn("manual reset for codex", out)
-        self.assertIn("dispatch claudeAgent/", out)
+        self.assertIn("if the user declines or does not respond, dispatch claudeAgent/", out)
         self.assertEqual(orch.load_file(self.assets)["providers"][0]["status"], "exhausted")
         self.assertEqual(sum(line.startswith("action:") for line in out.splitlines()), 1)
 

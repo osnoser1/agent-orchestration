@@ -1976,32 +1976,55 @@ def select_reviewer_only(a, catalog, assets, avail, floors, tier, impl_id, now, 
     return res["rc"]
 
 
-def _select_manual_reset(catalog, assets, avail, tier, floors, now, max_effort=None, exclude_coordinator=False):
-    """Find an opted-in provider with tier-meeting models blocked by quota."""
-    for p in (assets or {}).get("providers") or []:
+def _select_manual_reset(a, catalog, assets, avail, tier, floors, now, max_effort=None, exclude_coordinator=False):
+    """Preview recovery with the normal selector and ask only if a restored offer wins."""
+    providers = (assets or {}).get("providers") or []
+    restored = {}
+    floor = floors[tier]
+    for p in providers:
         if p.get("manual_reset") is not True:
             continue
         pid = p["id"]
         offered = [pair for pair in avail if pair.partition(":")[0] == pid]
-        if not offered:
-            continue
-        saw, _, _, blocked = exhausted_tier_candidates(
-            catalog, assets, offered, tier, floors[tier], now,
+        saw, _, _, _ = exhausted_tier_candidates(
+            catalog, assets, offered, tier, floor, now,
             max_effort=max_effort, exclude_coordinator=exclude_coordinator,
         )
         if not saw:
             continue
         usable, _, _ = candidates(
-            catalog, assets, offered, floors[tier], floors, now,
+            catalog, assets, offered, floor, floors, now,
             max_effort=max_effort, exclude_coordinator=exclude_coordinator,
         )
-        if not usable:
-            model = blocked[0]["model"]
-            mid = blocked[0]["pair"].partition(":")[2]
-            group = model_group(p, mid, model)
-            scoped = group is not None and (group_state(group, now)[0] == "exhausted" or bool(_locked(group, mid, model, now)))
-            return pid, scoped
-    return None
+        if usable:
+            continue
+
+        pool = {**p, "status": "ok"}
+        if isinstance(p.get("groups"), list):
+            pool["groups"] = [
+                {**g, "status": "ok" if group_state(g, now)[0] == "exhausted" else g.get("status", "ok"),
+                 "exhausted_models": {}}
+                if isinstance(g, dict) else g for g in p["groups"]
+            ]
+        restored[pid] = pool
+
+    if not restored:
+        return None
+
+    simulated = {**assets, "providers": [restored.get(p.get("id"), p) for p in providers]}
+    preview = _eval_select(a, record_followups=False, assets_override=simulated)
+    winner = preview["candidate"]
+    if winner is None or winner["provider"] not in restored or winner["score"] < floor:
+        return None
+
+    pid = winner["provider"]
+    p, _, _ = provider_state(assets, pid, now)
+    mid = winner["pair"].partition(":")[2]
+    model = winner["model"]
+    group = model_group(p, mid, model)
+    scoped = group is not None and (group_state(group, now)[0] == "exhausted" or bool(_locked(group, mid, model, now)))
+    fallback = _eval_select(a, record_followups=False, assets_override=assets)
+    return _manual_reset_selection(fallback, pid, scoped=scoped)
 
 
 def _manual_reset_action(provider, fallback=None, scoped=False):
@@ -2012,7 +2035,7 @@ def _manual_reset_action(provider, fallback=None, scoped=False):
         fallback = "run select with the exhausted model removed to find a fallback"
     return (
         f"ask the user once to apply the manual reset for {provider}; "
-        f"after confirmation run {confirm} and rerun select. Otherwise, {fallback}"
+        f"after confirmation run {confirm} and rerun select; if the user declines or does not respond, {fallback}"
     )
 
 
@@ -2023,7 +2046,7 @@ def _manual_reset_selection(res, provider, scoped=False):
             "action": _manual_reset_action(provider, res["action"], scoped=scoped)}
 
 
-def _eval_select(a, record_followups=True, manual_reset=False):
+def _eval_select(a, record_followups=True, manual_reset=False, assets_override=None):
     """Run select's exact filtering, ranking, fallback, and reviewer logic without printing."""
     lines = []
     detail = lambda s: lines.append(s) if _FULL else None
@@ -2031,7 +2054,7 @@ def _eval_select(a, record_followups=True, manual_reset=False):
     ap = _opt_str(a, "assets") or def_assets()
     catalog = load_catalog_with_local(DEF_CATALOG if not _opt_str(a, "catalog") else _opt_str(a, "catalog"), ap)
     assets_exists = os.path.exists(ap)
-    assets = load_file(ap) if assets_exists else None
+    assets = assets_override if assets_override is not None else load_file(ap) if assets_exists else None
     if assets is None:
         detail(f"[note] no assets file at {ap}: defaults (all providers ok, policy normal)")
     prefs = (assets or {}).get("preferences") or {}
@@ -2057,11 +2080,10 @@ def _eval_select(a, record_followups=True, manual_reset=False):
         coord = _opt_int(a, "coordination")
         if manual_reset and coord in (0, 1, 2) and not _opt_str(a, "phase"):
             oprefs, _ = _orchestrator_prefs(assets)
-            reset = _select_manual_reset(catalog, assets, avail, oprefs["tiers"][coord], floors, now,
-                                       max_effort=oprefs["max_effort"], exclude_coordinator=True)
+            reset = _select_manual_reset(a, catalog, assets, avail, oprefs["tiers"][coord], floors, now,
+                                         max_effort=oprefs["max_effort"], exclude_coordinator=True)
             if reset:
-                pid, scoped = reset
-                return _manual_reset_selection(_eval_select(a, record_followups=False), pid, scoped=scoped)
+                return reset
         res = _eval_select_orchestrator(
             a, catalog, assets, avail, floors, now, ap=ap, assets_exists=assets_exists, record_followups=record_followups
         )
@@ -2112,10 +2134,9 @@ def _eval_select(a, record_followups=True, manual_reset=False):
     tier = TIER[complexity][risk]
     if manual_reset:
         reset_tier = reviewer_tier(tier, risk) if impl_id else tier
-        reset = _select_manual_reset(catalog, assets, avail, reset_tier, floors, now)
+        reset = _select_manual_reset(a, catalog, assets, avail, reset_tier, floors, now)
         if reset:
-            pid, scoped = reset
-            return _manual_reset_selection(_eval_select(a, record_followups=False), pid, scoped=scoped)
+            return reset
     prefer_family = _opt_str(a, "prefer_family")
     fallback_mode = _opt_str(a, "fallback") or prefs.get("ui_fallback") or "proceed"
     below_tier_mode = _opt_str(a, "below_tier") or prefs.get("below_tier") or "stage"

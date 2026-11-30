@@ -2,7 +2,7 @@
 rc: 3
 codex: exhausted until 2026-11-20T22:00:00+00:00 (unparsed, +1h default)
 note: provider exhausted: codex
-action: ask the user once to apply the manual reset for codex; after confirmation run orch.py status codex ok and rerun select. Otherwise, dispatch claudeAgent/claude-opus-5-5 @ xhigh now; choose the reviewer when its step starts
+action: ask the user once to apply the manual reset for codex; after confirmation run orch.py status codex ok and rerun select; if the user declines or does not respond, dispatch claudeAgent/claude-opus-5-5 @ xhigh now; choose the reviewer when its step starts
 === exhaust codex limit reached --role implementer --complexity frontier --risk medium --available codex:gpt-6-2-sol,claudeAgent:claude-opus-5-5 --assets <TMP>/quota-manual-reset.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 3
 codex: exhausted until 2026-11-20T22:00:00+00:00 (unparsed, +1h default)
@@ -11,4 +11,4 @@ implementer: claudeAgent / claude-opus-5-5 @ xhigh (score 57.44, policy preserve
 reviewer (T4, same model, fresh conversation): claudeAgent / claude-opus-5-5 @ xhigh (score 57.44, policy preserve)
 [note] reviewer degraded: no other model usable; using the implementer's model in a fresh conversation. State this in the report.
   note: codex:gpt-6-2-sol: provider exhausted
-action: ask the user once to apply the manual reset for codex; after confirmation run orch.py status codex ok and rerun select. Otherwise, dispatch claudeAgent/claude-opus-5-5 @ xhigh now; choose the reviewer when its step starts
+action: ask the user once to apply the manual reset for codex; after confirmation run orch.py status codex ok and rerun select; if the user declines or does not respond, dispatch claudeAgent/claude-opus-5-5 @ xhigh now; choose the reviewer when its step starts
