@@ -68,6 +68,12 @@ def matrix():
         for phase in ("plan", "review", "supervise"):
             sel.append(["select", "--role", "orchestrator", "--coordination", "1", "--phase", phase, "--current",
                         "claudeAgent:claude-opus-5-5@high", "--available", AVAIL["main"], *common(assets)])
+    reset_avail = "codex:gpt-6-2-sol,claudeAgent:claude-opus-5-5"
+    for cx in ("hard", "frontier"):
+        sel.append(["select", "--role", "implementer", "--complexity", cx, "--risk", "medium",
+                    "--available", reset_avail, *common("quota-manual-reset.yaml")])
+    exhaust = [["exhaust", "codex", "limit reached", "--role", "implementer", "--complexity", "frontier",
+                "--risk", "medium", "--available", reset_avail, *common("quota-manual-reset.yaml")]]
     rubric = ("--size", "--uncertainty", "--deps", "--consequences", "--verification", "--coordination")
     classify = [["classify", *[x for k, v in zip(rubric, r) for x in (k, v)], "--assets", "<TMP>/quota.yaml"]
                 for r in ("000000", "100000", "111111", "212112", "222222", "020201")]
@@ -119,7 +125,7 @@ def matrix():
     retro_check += [["retro-check", "--repo", r, "--dispatch", ref, "--ledger", "<TMP>/ledger.jsonl", "--now", NOW]
                     for r, ref in (("shop", "retro-5"), ("cianz", "retro-14"), ("cianz", "retro-12"))]
     return {"select": sel, "classify": classify, "history": history, "launch": launch, "escalate": escalate, "land-check": land_check,
-            "plan-check": plan_check, "retro-check": retro_check,
+            "plan-check": plan_check, "retro-check": retro_check, "exhaust": exhaust,
             "board": [["board", "--plans-dir", "<TMP>"], ["board", "--plans-dir", "<TMP>", "--json"], ["board", "--assets", "<TMP>/quota.yaml"]]}
 
 

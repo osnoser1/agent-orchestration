@@ -1,0 +1,12 @@
+version: 1
+preferences:
+  approved_emergency: [gpt-6-2-sol@max]
+providers:
+  - id: codex
+    status: low
+    used_percent: 93
+    manual_reset: true
+  - id: claudeAgent
+    policy: preserve
+    status: ok
+    used_percent: 25

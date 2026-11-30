@@ -35,7 +35,7 @@ Tiers are Artificial Analysis Intelligence Index floors (higher = smarter) from 
 Destructive or irreversible operations, security/auth/secrets, production data or infra, publishing/releases, or billing/money, plus any extra triggers listed under `High risk:` in repo policy (`references/repo-policy.md`). High risk raises the reviewer tier (`references/review.md`) and requires one user approval before the irreversible step (`SKILL.md` Step 7).
 
 ## Effort knee and missing efforts
-Evaluate rated non-emergency efforts in order (`none < low < medium < high < xhigh`), excluding `emergency_efforts` (`max`, `ultra`).
+Evaluate rated efforts in order (`none < low < medium < high < xhigh < max < ultra`). Exclude `emergency_efforts` unless the model and effort are listed as `model-id@effort` in `preferences.approved_emergency`. Apply the tier floor, effort knee, and role cap to each eligible effort.
 1. Pick the lowest rated effort whose score meets the tier floor.
 2. **Effort knee**: if stepping down to the immediately lower rated effort drops the score by `<3` points and the lower score still meets the tier floor, take that lower effort once.
 3. **Missing efforts**: evaluate only rated efforts during selection. When no rated effort meets the floor and higher non-emergency efforts are missing, skip the model and note those efforts for one-time research (`references/research-unrated.md`).
@@ -51,17 +51,17 @@ When `assets.yaml` is missing, default every discovered provider to `status: ok`
    3. Exclude models missing from the catalog (note for one-time research).
    4. Exclude models with `cost: emergency`.
    5. Exclude models with `rating: unrated` (note for one-time research).
-   6. Exclude models whose rated non-emergency efforts fall below the tier floor.
+   6. Exclude models whose eligible rated efforts fall below the tier floor.
 2. **Rank** remaining candidates by:
    1. **Preferred strength/family (primary worker only)**: `--ui` sorts models with `ui-ux-review` in `strengths` (Anthropic) first; `--prefer-family <family>` (from repo `Models:` in `references/repo-policy.md`) sorts that family first.
-   2. **Quota health**: on T3+ work, `status: ok` sorts ahead of `status: low` (evaluated per model group when `groups` are present, otherwise per provider; `used_percent >= 85` by default).
-   3. **Weak score**: on T3+ work, a model with `confidence: low` or a best rated score (non-emergency, within the role's max effort) less than 3 points above the tier floor sorts after the others; it stays a candidate.
+   2. **Quota health**: on T3+ work, `status: ok` sorts ahead of `status: low` (evaluated per model group when `groups` are present, otherwise per provider; `used_percent >= 85` by default). A provider with `manual_reset: true` skips this ranking penalty.
+   3. **Weak score**: on T3+ work, a model with `confidence: low` or a best eligible rated score within the role's max effort less than 3 points above the tier floor sorts after the others; it stays a candidate.
    4. **Policy**: `ending` > `spend-first` > `normal` > `preserve`.
    5. **Sooner reset/renewal**: earliest future timestamp from `renews` (when `policy: ending`) or the model group's `resets_at` (when present) / provider `resets_at` / `resets` / `renews` (ISO time, date-only as end of day, or cadence `5h`/`daily`/`weekly`/`monthly`).
    6. **Lower cost class**: `cheap` < `normal` < `expensive`.
-   7. **Lower effort** (`none` < `low` < `medium` < `high` < `xhigh`), then lower score.
+   7. **Lower effort** in the order above, then lower score.
 
-`status: low` and `policy: preserve` only rank a pool lower; neither holds work. When `select` returns a candidate from such a pool, dispatch it: work never waits for a reset and never waits on the user while a usable tier-meeting candidate exists. Only exhaustion of every tier-meeting candidate (exit `4`, or a `STAGE` plan, `references/fallbacks.md`) or a Step 7 gate in `SKILL.md` (emergency, pay-per-use, `ui_fallback: defer|ask`) holds work. Do not add `--fail-on-low` to avoid a `low` pool; it is a pre-flight check that blocks with exit `3` (`references/harnesses.md`, step 5).
+`status: low` and `policy: preserve` only rank a pool lower; neither holds work. Follow the `select` action line, including a manual-reset request when all tier-meeting offers on a provider with `manual_reset: true` are exhausted (`references/assets-updates.md`). Do not add `--fail-on-low` to avoid a `low` pool; it is a pre-flight check that blocks with exit `3` (`references/harnesses.md`, step 5).
 
 Manage quota by choosing, not pausing: the ranking, the effort knee, and the cheapest model meeting each phase's tier pick the least wasteful candidate; then spend less with delta re-reviews (`references/review.md`) and a per-pool cap on parallel children (`references/supervision.md`).
 

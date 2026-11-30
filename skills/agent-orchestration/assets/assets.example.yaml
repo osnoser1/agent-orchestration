@@ -10,6 +10,7 @@ preferences:
   below_tier: stage                               # stage | wait | proceed (when every tier-meeting model is out of quota)
   new_conversations: ask                          # ask | allow (authorization to open new top-level conversations)
   design_checkpoints: ask                         # ask | delegate (pause for user approval on taste/design checkpoints)
+  # approved_emergency: [gpt-6-2-sol@max]        # pre-approved model-id@effort pairs
   # usage_cache_ttl_seconds: 300                  # optional: seconds `probe` reuses a cached Claude usage reading
   # land_hold_hours: 4                            # optional: hours `land-check` holds a high-risk landing for a renewing cross-family review (0 disables)
   # evidence: "red-green tests; browser screenshots on UI changes"  # optional user evidence priorities / deprioritized checks
@@ -73,6 +74,7 @@ providers:
         resets_at: 2026-12-02T00:00:00+00:00
     resets: 2026-12-01
   - id: codex
+    # manual_reset: true     # user can reset this subscription when exhausted
     plan: ChatGPT subscription
     policy: ending            # plan ending: spend it first
     status: ok

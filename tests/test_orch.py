@@ -7968,5 +7968,134 @@ class TestBoard(unittest.TestCase):
         self.assertIn("current state: 8 lines", out)  # "## Current state (rewrite in place)" counts as the section
 
 
+class TestManualResetAndApprovedEmergency(unittest.TestCase):
+    SOL = "codex:gpt-6-2-sol"
+    OPUS = "claudeAgent:claude-opus-5-5"
+    NOW = "2026-11-20T21:00:00Z"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.assets = os.path.join(tmp.name, "assets.yaml")
+        self.catalog = orch.load_file(CATALOG_PATH)
+        self.config = {
+            "preferences": {},
+            "providers": [
+                {"id": "codex", "status": "low", "used_percent": 93},
+                {"id": "claudeAgent", "policy": "preserve", "used_percent": 25},
+            ],
+        }
+
+    def cli(self, command, *args):
+        lines = [f"preferences: {json.dumps(self.config['preferences'])}", "providers:"]
+        for provider in self.config["providers"]:
+            lines.append(f"  - id: {provider['id']}")
+            for key, value in provider.items():
+                if key != "id":
+                    lines.append(f"    {key}: {json.dumps(value)}")
+        _write(self.assets, "\n".join(lines) + "\n")
+        proc = subprocess.run(
+            [sys.executable, os.path.join(SCRIPTS_DIR, "orch.py"), command,
+             "--assets", self.assets, "--now", self.NOW, *args],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(proc.stderr, "")
+        return proc.returncode, proc.stdout
+
+    def selection(self, complexity, *args, command="select"):
+        return self.cli(command, "--role", "implementer", "--available", f"{self.SOL},{self.OPUS}",
+                        "--complexity", complexity, "--risk", "medium", *args)
+
+    def test_low_manual_reset_pool_ranks_as_normal_but_keeps_status(self):
+        rc, out = self.selection("hard")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("dispatch claudeAgent/", out)
+        self.config["providers"][0]["manual_reset"] = True
+        rc, out = self.selection("hard", "--full")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("dispatch codex/", out)
+        self.assertIn("status low", out)
+        rc, out = self.selection("hard", "--fail-on-low")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("dispatch claudeAgent/", out)
+
+    def test_manual_reset_select_names_fallback(self):
+        self.config["providers"][0].update(status="exhausted", manual_reset=True)
+        rc, out = self.selection("hard")
+        self.assertEqual(rc, 3, out)
+        self.assertIn("manual reset for codex", out)
+        self.assertIn("orch.py status codex ok", out)
+        self.assertIn("dispatch claudeAgent/", out)
+        self.assertEqual(sum(line.startswith("action:") for line in out.splitlines()), 1)
+
+    def test_select_asks_only_if_reset_provider_has_no_usable_tier_model(self):
+        self.config["providers"][0].update(status="ok", manual_reset=True, groups=[
+            {"name": "sol", "models": ["gpt-6-2-sol"], "status": "exhausted"},
+        ])
+        rc, out = self.selection("hard")
+        self.assertEqual(rc, 3, out)
+        self.assertIn("clear the reset group's or model's exhaustion", out)
+        rc, out = self.cli("select", "--complexity", "hard", "--risk", "medium",
+                           "--available", f"{self.SOL},codex:claude-opus-5-5,{self.OPUS}")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("dispatch codex/", out)
+
+    def test_exhaust_manual_reset_names_fallback(self):
+        self.config["providers"][0]["manual_reset"] = True
+        rc, out = self.selection("hard", "codex", "limit reached", command="exhaust")
+        self.assertEqual(rc, 3, out)
+        self.assertIn("manual reset for codex", out)
+        self.assertIn("dispatch claudeAgent/", out)
+        self.assertEqual(orch.load_file(self.assets)["providers"][0]["status"], "exhausted")
+        self.assertEqual(sum(line.startswith("action:") for line in out.splitlines()), 1)
+
+    def test_approved_effort_meets_t4_and_respects_caps_and_model_gate(self):
+        self.config["providers"][0]["manual_reset"] = True
+        rc, out = self.selection("frontier")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("dispatch claudeAgent/", out)
+        self.config["preferences"]["approved_emergency"] = ["gpt-6-2-sol@max", "gpt-6-2-astra@max"]
+        rc, out = self.selection("frontier")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("dispatch codex/gpt-6-2-sol @ max", out)
+        rows, _, _ = orch.candidates(self.catalog, self.config, [self.SOL, "codex:gpt-6-2-astra"],
+                                     57, orch.FLOORS, orch.get_now(self.NOW), max_effort="xhigh")
+        self.assertEqual(rows, [])
+        astra = next(m for m in self.catalog["models"] if m["id"] == "gpt-6-2-astra")
+        astra.update(rating="rated", scores={"max": 100})
+        rows, _, _ = orch.candidates(self.catalog, self.config, ["codex:gpt-6-2-astra"],
+                                     0, orch.FLOORS, orch.get_now(self.NOW))
+        self.assertEqual(rows, [])
+
+    def test_reviewer_uses_approved_tier_meeting_effort(self):
+        args = ("--role", "reviewer", "--complexity", "frontier", "--risk", "medium",
+                "--implementer", "claude-sonnet-5-5", "--available", f"{self.SOL},{self.OPUS}")
+        rc, out = self.cli("select", *args)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("dispatch reviewer claudeAgent/", out)
+        self.config["preferences"]["approved_emergency"] = ["gpt-6-2-sol@max"]
+        rc, out = self.cli("select", *args)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("dispatch reviewer codex/gpt-6-2-sol @ max", out)
+
+    def test_escalate_approved_effort_dispatches_without_asking(self):
+        args = ("--current", self.SOL + "@xhigh", "--cause", "rework", "--ref", "PR-1", "--dry-run")
+        rc, out = self.selection("frontier", *args, command="escalate")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("claudeAgent/claude-opus-5-5 @ xhigh", out)
+        self.config["preferences"]["approved_emergency"] = ["gpt-6-2-sol@max"]
+        rc, out = self.selection("frontier", *args, command="escalate")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("-> codex/gpt-6-2-sol @ max", out)
+        self.assertNotIn("ask the user once", out)
+
+    def test_check_rejects_unknown_model_and_non_emergency_effort(self):
+        self.config["preferences"]["approved_emergency"] = ["unknown@max", "gpt-6-2-sol@high"]
+        rc, out = self.cli("check")
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("unknown@max", out)
+        self.assertIn("gpt-6-2-sol@high", out)
+
+
 if __name__ == "__main__":
     unittest.main()

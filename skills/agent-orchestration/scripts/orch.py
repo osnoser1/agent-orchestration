@@ -325,7 +325,7 @@ COST = {"cheap": 0, "normal": 1, "expensive": 2, "emergency": 3}
 POLICY = {"ending": 0, "spend-first": 1, "normal": 2, "preserve": 3}
 STATUS_RANK = {"ok": 0, "low": 1, "exhausted": 2}
 FLOORS = {"T1": 20, "T2": 40, "T3": 50, "T4": 57}
-EFFORT_ORDER = {"none": 0, "low": 1, "medium": 2, "high": 3, "xhigh": 4}
+EFFORT_ORDER = {"none": 0, "low": 1, "medium": 2, "high": 3, "xhigh": 4, "max": 5, "ultra": 6}
 _WINDOW_ALIAS = {"weekly": "7d", "seven_day": "7d", "five_hour": "5h", "5h": "5h", "7d": "7d"}
 TIER = {
     "trivial": {"low": "T1", "medium": "T1", "high": "T2"},
@@ -546,6 +546,15 @@ def candidate_next_reset(p, g, now):
     return min(times) if times else None
 
 
+def _emergency_efforts(catalog, assets, model=None):
+    efforts = set((catalog or {}).get("emergency_efforts", ["max", "ultra"]))
+    if model is not None and model.get("cost") != "emergency":
+        approved = ((assets or {}).get("preferences") or {}).get("approved_emergency")
+        if isinstance(approved, list):
+            efforts = {e for e in efforts if f"{model['id']}@{e}" not in approved}
+    return efforts
+
+
 def _rated_efforts(m, emerg, max_effort=None):
     scores = m.get("scores") or {}
     cap = EFFORT_ORDER.get(max_effort, 99) if max_effort is not None else 99
@@ -651,7 +660,6 @@ def find_usable_in_available(catalog, assets, now, need, available, fail_on_low=
     if not need or not available:
         return []
     cat = {norm(m["id"]): m for m in (catalog or {}).get("models") or []}
-    emerg = set((catalog or {}).get("emergency_efforts", ["max", "ultra"]))
     prefs = ((assets or {}).get("preferences") or {}) if isinstance(assets, dict) else {}
     floors = {**FLOORS, **(prefs.get("tier_floors") or {})}
     usable = []
@@ -674,7 +682,7 @@ def find_usable_in_available(catalog, assets, now, need, available, fail_on_low=
         g = model_group(p, mid, m)
         real_g = g if isinstance(g, dict) and not _is_lock_carrier(g) else None
         gname = real_g.get("name") if real_g is not None else None
-        if not _model_matches_need(m, need, floors=floors, emerg=emerg, provider_id=prov, group_name=gname):
+        if not _model_matches_need(m, need, floors=floors, emerg=_emergency_efforts(catalog, assets, m), provider_id=prov, group_name=gname):
             continue
         if g is not None:
             gst, _ = group_state(g, now)
@@ -691,7 +699,6 @@ def find_usable_in_assets(catalog, assets, now, need, fail_on_low=False):
     if not need:
         return []
     cat = {norm(m["id"]): m for m in (catalog or {}).get("models") or []}
-    emerg = set((catalog or {}).get("emergency_efforts", ["max", "ultra"]))
     prefs = ((assets or {}).get("preferences") or {}) if isinstance(assets, dict) else {}
     floors = {**FLOORS, **(prefs.get("tier_floors") or {})}
     usable = []
@@ -727,7 +734,7 @@ def find_usable_in_assets(catalog, assets, now, need, fail_on_low=False):
                         and m.get("rating") != "unrated"
                         and not _locked(g, mid, m, now)
                         and _model_matches_need(
-                            m, need, floors=floors, emerg=emerg, provider_id=pid, group_name=g.get("name")
+                            m, need, floors=floors, emerg=_emergency_efforts(catalog, assets, m), provider_id=pid, group_name=g.get("name")
                         )
                     ):
                         _add(f"{pid} ({g.get('name') or 'group'})")
@@ -747,7 +754,7 @@ def find_usable_in_assets(catalog, assets, now, need, fail_on_low=False):
                             m,
                             need,
                             floors=floors,
-                            emerg=emerg,
+                            emerg=_emergency_efforts(catalog, assets, m),
                             provider_id=pid,
                             group_name=cap.get("name") if cap is not None and not _is_lock_carrier(cap) else None,
                         )
@@ -851,7 +858,6 @@ def classify_unmet_preference(catalog, assets, available, need, floor, now, fail
     if not need or not available:
         return "not-offered", None
     cat = {norm(m["id"]): m for m in (catalog or {}).get("models") or []}
-    emerg = set((catalog or {}).get("emergency_efforts", ["max", "ultra"]))
     offered_exhausted = False
     times = []
 
@@ -866,6 +872,7 @@ def classify_unmet_preference(catalog, assets, available, need, floor, now, fail
             continue
         if not _model_matches_need(m, need):
             continue
+        emerg = _emergency_efforts(catalog, assets, m)
         if best_effort(m, floor, emerg) is None:
             continue
         p, prov_st, _ = provider_state(assets, prov, now)
@@ -907,7 +914,6 @@ def exhausted_tier_candidates(
     if not available:
         return False, None, tier, []
     cat = {norm(m["id"]): m for m in (catalog or {}).get("models") or []}
-    emerg = set((catalog or {}).get("emergency_efforts", ["max", "ultra"]))
     pref_fam = prefer_family.strip().lower() if prefer_family else None
     ex_cands = []
 
@@ -916,6 +922,7 @@ def exhausted_tier_candidates(
         m = cat.get(norm(mid))
         if not m or m.get("cost") == "emergency" or (exclude_coordinator and m.get("coordinator") is True) or m.get("rating") == "unrated":
             continue
+        emerg = _emergency_efforts(catalog, assets, m)
         be = best_effort(m, floor, emerg, max_effort=max_effort)
         if be is None:
             continue
@@ -1006,7 +1013,6 @@ def candidates(
     exclude_coordinator=False,
 ):
     cat = {norm(m["id"]): m for m in catalog["models"]}
-    emerg = set(catalog.get("emergency_efforts", ["max", "ultra"]))
     out, notes = [], []
     reasons = {"exhausted": 0, "threshold": 0, "gated": 0, "askable": 0, "tier": 0}
     ppu_ask = ((assets or {}).get("preferences") or {}).get("pay_per_use") == "ask"
@@ -1080,6 +1086,7 @@ def candidates(
         if exclude_family and m["family"] == exclude_family:
             continue
 
+        emerg = _emergency_efforts(catalog, assets, m)
         be = top_effort(m, emerg, max_effort=max_effort) if pick_top else best_effort(m, floor, emerg, max_effort=max_effort)
         if not be:
             missing = unrated_higher_efforts(m, emerg, max_effort=max_effort)
@@ -1095,7 +1102,7 @@ def candidates(
 
         policy = p.get("policy", "normal")
         pol_rank = POLICY.get(policy, 2)
-        low_pen = 1 if (st == "low" and eff_floor >= t3_floor) else 0
+        low_pen = int(st == "low" and eff_floor >= t3_floor and p.get("manual_reset") is not True)
         # Weak on T3+ work: a low-confidence score, or a best rated score (<= max_effort) less than 3 points above the floor.
         top = top_effort(m, emerg, max_effort=max_effort) or be
         weak = 1 if eff_floor >= t3_floor and (m.get("confidence") == "low" or top[1] < eff_floor + 3) else 0
@@ -1404,7 +1411,7 @@ def _eval_select_reviewer(
     rt = reviewer_tier(tier, a.risk)
     fail_on_low = bool(a.fail_on_low)
     ref = _resume_ref(_opt_str(a, "ref"), assets_exists)
-    emerg = set(catalog.get("emergency_efforts", ["max", "ultra"]))
+    emerg = _emergency_efforts(catalog, assets, m)
     impl_below_tier = best_effort(m, floors[tier], emerg) is None
     detail(f"tier {tier} (>= {floors[tier]}); reviewer tier {rt} (>= {floors[rt]})")
     detail(f"implementer (given): {m['family']} / {m['id']}")
@@ -1542,8 +1549,7 @@ def _parse_pme(val, allow_slash=False):
     else:
         return None
     prov, mid, eff = prov.strip(), mid.strip(), eff.strip().lower()
-    all_efforts = set(EFFORT_ORDER) | {"max", "ultra"}
-    if not prov or not mid or not eff or any(c.isspace() for c in prov) or eff not in all_efforts:
+    if not prov or not mid or any(c.isspace() for c in prov) or eff not in EFFORT_ORDER:
         return None
     return prov, mid, eff
 
@@ -1670,7 +1676,6 @@ def classify_cmd(a):
 def _eval_explicit_ladder(ladder_items, catalog, assets, avail, tier, floor, floors, max_effort, now, fail_on_low=False):
     """Filter explicit `provider:model@effort` ladder entries via `candidates()` plus effort/floor checks."""
     names = _catalog_name_map(catalog)
-    emerg = set(catalog.get("emergency_efforts", ["max", "ultra"]))
     avail_map = {}
     for pair in avail:
         aprov, _, amid = pair.partition(":")
@@ -1703,6 +1708,7 @@ def _eval_explicit_ladder(ladder_items, catalog, assets, avail, tier, floor, flo
         if not c:
             notes.append(f"{item}: {reason_by_pair.get(pair, 'not usable')}")
             continue
+        emerg = _emergency_efforts(catalog, assets, c["model"])
         if eff in emerg or EFFORT_ORDER.get(eff, 99) > EFFORT_ORDER[max_effort]:
             notes.append(f"{item}: effort {eff} exceeds max_effort {max_effort}")
             continue
@@ -1728,7 +1734,6 @@ def _compute_orchestrator_ladder(
         oprefs = {**oprefs, "max_escalations": max_escalations_override}
     tier, max_effort = oprefs["tiers"][coord], oprefs["max_effort"]
     floor = floors[tier]
-    emerg = set(catalog.get("emergency_efforts", ["max", "ultra"]))
 
     same_rungs, switch_rung, extra_notes = [], None, list(pref_notes)
     if oprefs["ladder"] != "auto":
@@ -1764,7 +1769,7 @@ def _compute_orchestrator_ladder(
 
         start_c = cands[0]
         start_prov, start_e, start_sc = start_c["provider"], start_c["effort"], start_c["score"]
-        rated_start = _rated_efforts(start_c["model"], emerg, max_effort=max_effort)
+        rated_start = _rated_efforts(start_c["model"], _emergency_efforts(catalog, assets, start_c["model"]), max_effort=max_effort)
         rated_map = dict(rated_start)
         def_e = oprefs["defaults"].get(start_prov) or next((v for k, v in oprefs["defaults"].items() if norm(k) == norm(start_prov)), None)
         if def_e and def_e in rated_map and EFFORT_ORDER[def_e] > EFFORT_ORDER[start_e] and rated_map[def_e] >= floor:
@@ -1778,6 +1783,7 @@ def _compute_orchestrator_ladder(
         for c in cands[1:]:
             if c["provider"] != start_prov or c["pair"] == start_c["pair"]:
                 continue
+            emerg = _emergency_efforts(catalog, assets, c["model"])
             for e, sc in _rated_efforts(c["model"], emerg, max_effort=max_effort):
                 if sc > cur_max:
                     same_rungs.append({**c, "effort": e, "score": sc})
@@ -1787,12 +1793,17 @@ def _compute_orchestrator_ladder(
         ladder_top = max(r["score"] for r in same_rungs)
         others = [c for c in cands if c["provider"] != start_prov]
         for c in others:
+            emerg = _emergency_efforts(catalog, assets, c["model"])
             hit = next(((e, sc) for e, sc in _rated_efforts(c["model"], emerg, max_effort=max_effort) if sc > ladder_top), None)
             if hit:
                 switch_rung = {**c, "effort": hit[0], "score": hit[1]}
                 break
         if not switch_rung and others:
-            scored = [(te[1], -idx, c, te[0]) for idx, c in enumerate(others) for te in [top_effort(c["model"], emerg, max_effort=max_effort)] if te]
+            scored = [
+                (te[1], -idx, c, te[0]) for idx, c in enumerate(others)
+                for te in [top_effort(c["model"], _emergency_efforts(catalog, assets, c["model"]), max_effort=max_effort)]
+                if te
+            ]
             if scored:
                 sc, _, c, e = max(scored)
                 switch_rung = {**c, "effort": e, "score": sc}
@@ -1895,7 +1906,7 @@ def _eval_select_orchestrator(a, catalog, assets, avail, floors, now, ap=None, a
     lines.extend(_note_lines(extra_notes))
     phase_act = None
     if phase:
-        line, phase_act = _phase_effort(catalog, _orchestrator_prefs(assets)[0], phase, cur)
+        line, phase_act = _phase_effort(catalog, assets, _orchestrator_prefs(assets)[0], phase, cur)
         lines.append(line)
     act = phase_act or (
         f"launch the orchestrator on {_cand_ref(same_rungs[0])}; "
@@ -1924,7 +1935,7 @@ def _rung_model(catalog, mid):
     return next((m for m in catalog.get("models") or [] if norm(m.get("id") or "") == canon), None)
 
 
-def _phase_effort(catalog, oprefs, phase, cur):
+def _phase_effort(catalog, assets, oprefs, phase, cur):
     """`(line, action)` for the orchestrator's effort at a phase boundary: plan keeps the base rung `cur`, review takes the
     next higher rated effort (<= max_effort), supervise the next lower one (never below low); same model and provider.
     `action` is None while `preferences.orchestrator.phase_effort` is off (the line is then a note)."""
@@ -1933,7 +1944,7 @@ def _phase_effort(catalog, oprefs, phase, cur):
     here = f"{prov}/{m['id'] if m else mid} @ {eff}"
     if oprefs["phase_effort"] != "on":
         return f"note: phase effort is off (preferences.orchestrator.phase_effort); stay on {here}", None
-    emerg = set(catalog.get("emergency_efforts", ["max", "ultra"]))
+    emerg = _emergency_efforts(catalog, assets, m)
     rated = _rated_efforts(m, emerg, max_effort=oprefs["max_effort"]) if m else []
     rank, cur_sc = EFFORT_ORDER.get(eff, 99), _rung_score(m, eff)
     new = eff
@@ -1965,7 +1976,54 @@ def select_reviewer_only(a, catalog, assets, avail, floors, tier, impl_id, now, 
     return res["rc"]
 
 
-def _eval_select(a, record_followups=True):
+def _select_manual_reset(catalog, assets, avail, tier, floors, now, max_effort=None, exclude_coordinator=False):
+    """Find an opted-in provider with tier-meeting models blocked by quota."""
+    for p in (assets or {}).get("providers") or []:
+        if p.get("manual_reset") is not True:
+            continue
+        pid = p["id"]
+        offered = [pair for pair in avail if pair.partition(":")[0] == pid]
+        if not offered:
+            continue
+        saw, _, _, blocked = exhausted_tier_candidates(
+            catalog, assets, offered, tier, floors[tier], now,
+            max_effort=max_effort, exclude_coordinator=exclude_coordinator,
+        )
+        if not saw:
+            continue
+        usable, _, _ = candidates(
+            catalog, assets, offered, floors[tier], floors, now,
+            max_effort=max_effort, exclude_coordinator=exclude_coordinator,
+        )
+        if not usable:
+            model = blocked[0]["model"]
+            mid = blocked[0]["pair"].partition(":")[2]
+            group = model_group(p, mid, model)
+            scoped = group is not None and (group_state(group, now)[0] == "exhausted" or bool(_locked(group, mid, model, now)))
+            return pid, scoped
+    return None
+
+
+def _manual_reset_action(provider, fallback=None, scoped=False):
+    confirm = f"orch.py status {provider} ok"
+    if scoped:
+        confirm += " and clear the reset group's or model's exhaustion in assets.yaml"
+    if not fallback:
+        fallback = "run select with the exhausted model removed to find a fallback"
+    return (
+        f"ask the user once to apply the manual reset for {provider}; "
+        f"after confirmation run {confirm} and rerun select. Otherwise, {fallback}"
+    )
+
+
+def _manual_reset_selection(res, provider, scoped=False):
+    if res["kind"] == "error":
+        return res
+    return {**res, "rc": 3, "kind": "ask", "candidate": None, "provider": None, "resume_iso": None,
+            "action": _manual_reset_action(provider, res["action"], scoped=scoped)}
+
+
+def _eval_select(a, record_followups=True, manual_reset=False):
     """Run select's exact filtering, ranking, fallback, and reviewer logic without printing."""
     lines = []
     detail = lambda s: lines.append(s) if _FULL else None
@@ -1996,6 +2054,14 @@ def _eval_select(a, record_followups=True):
     raw_role = _opt_str(a, "role")
     impl_id = _opt_str(a, "implementer")
     if raw_role == "orchestrator":
+        coord = _opt_int(a, "coordination")
+        if manual_reset and coord in (0, 1, 2) and not _opt_str(a, "phase"):
+            oprefs, _ = _orchestrator_prefs(assets)
+            reset = _select_manual_reset(catalog, assets, avail, oprefs["tiers"][coord], floors, now,
+                                       max_effort=oprefs["max_effort"], exclude_coordinator=True)
+            if reset:
+                pid, scoped = reset
+                return _manual_reset_selection(_eval_select(a, record_followups=False), pid, scoped=scoped)
         res = _eval_select_orchestrator(
             a, catalog, assets, avail, floors, now, ap=ap, assets_exists=assets_exists, record_followups=record_followups
         )
@@ -2044,6 +2110,12 @@ def _eval_select(a, record_followups=True):
             "resume_iso": None,
         }
     tier = TIER[complexity][risk]
+    if manual_reset:
+        reset_tier = reviewer_tier(tier, risk) if impl_id else tier
+        reset = _select_manual_reset(catalog, assets, avail, reset_tier, floors, now)
+        if reset:
+            pid, scoped = reset
+            return _manual_reset_selection(_eval_select(a, record_followups=False), pid, scoped=scoped)
     prefer_family = _opt_str(a, "prefer_family")
     fallback_mode = _opt_str(a, "fallback") or prefs.get("ui_fallback") or "proceed"
     below_tier_mode = _opt_str(a, "below_tier") or prefs.get("below_tier") or "stage"
@@ -2388,7 +2460,7 @@ def _eval_select(a, record_followups=True):
 
 def select(a):
     _begin(a)
-    res = _eval_select(a, record_followups=True)
+    res = _eval_select(a, record_followups=True, manual_reset=True)
     for line in res["lines"]:
         print(line)
     _action(res["action"])
@@ -3115,7 +3187,7 @@ def launch_cmd(a):
     else:
         tier, rev_rt = TIER[complexity][risk], reviewer_tier(TIER[complexity][risk], risk)
         rev_impl = resolve_implementer(catalog, parsed["implementer"])
-        emerg = set(catalog.get("emergency_efforts", ["max", "ultra"]))
+        emerg = _emergency_efforts(catalog, assets, rev_impl)
         rev_pick, _ = choose_reviewer(
             catalog, assets, avail, floors, rev_rt, now, rev_impl, False, risk,
             prefs.get("below_tier") or "stage", impl_below_tier=best_effort(rev_impl, floors[tier], emerg) is None,
@@ -3537,7 +3609,7 @@ def _find_provider_group(p, group_arg=None, model_arg=None, catalog=None):
     return None
 
 
-def _exhaust_next_action(a, ap):
+def _exhaust_next_action(a, ap, scoped=False):
     """Print the follow-on action line for `exhaust` (selection args, `--self`, or default guidance)."""
     is_self = _opt_bool(a, "is_self") or _opt_bool(a, "self")
     comp = _opt_str(a, "complexity")
@@ -3547,6 +3619,10 @@ def _exhaust_next_action(a, ap):
     role = _opt_str(a, "role")
     impl = _opt_str(a, "implementer")
     has_sel = any((comp, risk, coord is not None, avail, role, impl, _opt_bool(a, "ui"), _opt_str(a, "below_tier"), _opt_str(a, "ref")))
+
+    assets = load_file(ap)
+    p, _, _ = provider_state(assets, a.provider, get_now(_opt_str(a, "now")))
+    reset = p.get("manual_reset") is True
 
     if is_self:
         self_ref = _opt_str(a, "ref") or "orchestrator-self"
@@ -3568,7 +3644,9 @@ def _exhaust_next_action(a, ap):
             now=_opt_str(a, "now"),
             full=_FULL,
         )
-        res = _eval_select(sel_a, record_followups=True)
+        res = _eval_select(sel_a, record_followups=not reset)
+        if reset:
+            res = _manual_reset_selection(res, a.provider, scoped=scoped)
         for line in res["lines"]:
             print(line)
         if res["kind"] == "error":
@@ -3613,12 +3691,17 @@ def _exhaust_next_action(a, ap):
             now=_opt_str(a, "now"),
             full=_FULL,
         )
-        res = _eval_select(sel_a, record_followups=True)
+        res = _eval_select(sel_a, record_followups=not reset)
+        if reset:
+            res = _manual_reset_selection(res, a.provider, scoped=scoped)
         for line in res["lines"]:
             print(line)
         _action(res["action"])
         return res["rc"]
 
+    if reset:
+        _action(_manual_reset_action(a.provider, scoped=scoped))
+        return 3
     _action("run select (or defer) with the exhausted model removed and follow its action: line")
     return 0
 
@@ -3735,7 +3818,7 @@ def exhaust(a):
                 target_g["exhausted_models"] = {**old, cid: until}
                 edit_provider(ap, a.provider, {"groups": groups}, now=now)
                 print(f"{a.provider} ({cid} in {target_g.get('name')}): individually exhausted until {until}{unparsed_txt}")
-                return _exhaust_next_action(a, ap)
+                return _exhaust_next_action(a, ap, scoped=True)
             target_g["status"] = "exhausted"
             target_g["exhausted_until"] = until
             target_g["status_note"] = raw_note
@@ -3760,7 +3843,7 @@ def exhaust(a):
                 f"{a.provider} ({target_g.get('name')}): exhausted until {until}"
                 + ("" if t else " (unparsed, +1h default)")
             )
-            return _exhaust_next_action(a, ap)
+            return _exhaust_next_action(a, ap, scoped=True)
 
         # Provider has no groups block yet; seed the targeted group entry so subsequent probe merges it.
         name_map = _catalog_name_map(catalog)
@@ -3781,7 +3864,7 @@ def exhaust(a):
         prov_st = (p or {}).get("status", "ok")
         edit_provider(ap, a.provider, {"status": prov_st, "groups": [seeded]}, now=now)
         print(f"{a.provider} ({gname}): {'individually ' if individual else ''}exhausted until {until}{unparsed_txt}")
-        return _exhaust_next_action(a, ap)
+        return _exhaust_next_action(a, ap, scoped=True)
 
     f = {"status": "exhausted", "exhausted_until": until, "status_note": quoted_note}
     clear = [] if not t else ["unparsed"]
@@ -4727,7 +4810,6 @@ def _earliest_need_reset(catalog, assets, now, need, available=None, fail_on_low
     """Return `(matched, earliest_dt)` for blocked models matching `need`."""
     models = (catalog or {}).get("models") or []
     cat = {norm(m["id"]): m for m in models}
-    emerg = set((catalog or {}).get("emergency_efforts", ["max", "ultra"]))
     prefs = ((assets or {}).get("preferences") or {}) if isinstance(assets, dict) else {}
     floors = {**FLOORS, **(prefs.get("tier_floors") or {})}
     matched, dts = False, []
@@ -4737,7 +4819,7 @@ def _earliest_need_reset(catalog, assets, now, need, available=None, fail_on_low
         gname = g.get("name") if isinstance(g, dict) and not _is_lock_carrier(g) else None
         if not m or m.get("cost") == "emergency" or m.get("rating") == "unrated":
             return
-        if not _model_matches_need(m, need, floors=floors, emerg=emerg, provider_id=pid, group_name=gname):
+        if not _model_matches_need(m, need, floors=floors, emerg=_emergency_efforts(catalog, assets, m), provider_id=pid, group_name=gname):
             return
         matched = True
         dt = _cand_reset_dt(p, prov_st, g, mid, m, now, fail_on_low=fail_on_low)
@@ -5384,12 +5466,12 @@ def _rung_score(m, eff):
     return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
 
-def _effort_step(catalog, usable, current, m_cur, cur_sc, max_effort=None, floor=0):
+def _effort_step(catalog, assets, usable, current, m_cur, cur_sc, max_effort=None, floor=0):
     """The next higher rated non-emergency effort (<= max_effort) of the current pair, when that pair is in `usable`, scoring
     above `cur_sc` (any rated score when `cur_sc` is unknown) and meeting `floor`; None otherwise."""
     prov, _, eff = current
     cur_c = next((c for c in usable if norm(c["provider"]) == norm(prov) and c["model"]["id"] == m_cur["id"]), None)
-    emerg = set(catalog.get("emergency_efforts", ["max", "ultra"]))
+    emerg = _emergency_efforts(catalog, assets, m_cur)
     hit = next(((e, v) for e, v in _rated_efforts(m_cur, emerg, max_effort=max_effort)
                 if EFFORT_ORDER.get(e, 99) > EFFORT_ORDER.get(eff, 99) and v >= floor and (cur_sc is None or v > cur_sc)), None) if cur_c else None
     return {**cur_c, "effort": hit[0], "score": hit[1], "from_score": cur_sc} if hit else None
@@ -5408,19 +5490,19 @@ def escalation_target(catalog, assets, avail, floors, tier, now, current, exclud
     usable, _, _ = candidates(catalog, assets, avail, 0, floors, now, pick_top=True, task_floor=floor)
     can_step = not (exclude_model and m_cur["id"] == exclude_model["id"])
     if can_step:
-        step = _effort_step(catalog, usable, current, m_cur, cur_sc, floor=floor)
+        step = _effort_step(catalog, assets, usable, current, m_cur, cur_sc, floor=floor)
         if step:
             return step
-    emerg = set(catalog.get("emergency_efforts", ["max", "ultra"]))
     keep = lambda c: not (norm(c["provider"]) == norm(current[0]) and c["model"]["id"] == m_cur["id"]) and not (  # noqa: E731
         exclude_model and c["model"]["id"] == exclude_model["id"])
     meet = [c for c in sorted(candidates(catalog, assets, avail, floor, floors, now)[0], key=lambda c: c["key"]) if keep(c)]
     if cur_sc is None:
         if exclude_model and can_step and not meet:
-            return _effort_step(catalog, usable, current, m_cur, None, floor=0)
+            return _effort_step(catalog, assets, usable, current, m_cur, None, floor=0)
         return None
 
     def up(c, start):
+        emerg = _emergency_efforts(catalog, assets, c["model"])
         hit = next(((e, v) for e, v in _rated_efforts(c["model"], emerg) if EFFORT_ORDER.get(e, 99) >= start and v > cur_sc), None)
         return {**c, "effort": hit[0], "score": hit[1], "from_score": cur_sc} if hit else None
 
@@ -5431,7 +5513,7 @@ def escalation_target(catalog, assets, avail, floors, tier, now, current, exclud
         if hit or meet:
             return hit
         if can_step:
-            step = _effort_step(catalog, usable, current, m_cur, cur_sc, floor=0)
+            step = _effort_step(catalog, assets, usable, current, m_cur, cur_sc, floor=0)
             if step:
                 return step
         below = [c for c in sorted(usable, key=lambda c: (-c["score"], c["key"])) if keep(c)]
@@ -5444,7 +5526,6 @@ def escalation_target(catalog, assets, avail, floors, tier, now, current, exclud
 def _emergency_higher(catalog, assets, avail, now, cur_sc, exclude_model=None):
     """`provider:model@effort` of an offered model in a usable pool that beats `cur_sc` only at an emergency effort, or of an
     emergency model (`@<effort>` when unrated); None when there is none."""
-    emerg = set(catalog.get("emergency_efforts", ["max", "ultra"]))
     for pair in avail:
         prov, _, mid = pair.partition(":")
         p, st, _ = provider_state(assets, prov, now)
@@ -5454,6 +5535,7 @@ def _emergency_higher(catalog, assets, avail, now, cur_sc, exclude_model=None):
         g = model_group(p, mid, m)
         if g is not None and (group_state(g, now)[0] == "exhausted" or _locked(g, mid, m, now)):
             continue
+        emerg = _emergency_efforts(catalog, assets, m)
         em_model = m.get("cost") == "emergency"
         nums = [(e, v) for e, v in (m.get("scores") or {}).items() if (em_model or e in emerg) and isinstance(v, (int, float)) and not isinstance(v, bool)]
         hit = next((e for e, v in nums if v > cur_sc), "<effort>" if em_model and not nums else None)
@@ -5472,7 +5554,7 @@ def _orchestrator_escalation(catalog, assets, avail, floors, coord, now, current
     floor, prov = floors[tier], current[0]
     if cur_sc is None:
         usable, notes, _ = candidates(catalog, assets, avail, 0, floors, now, pick_top=True, max_effort=max_effort, exclude_coordinator=True)
-        return _effort_step(catalog, usable, current, m_cur, None, max_effort=max_effort, floor=floor), False, notes
+        return _effort_step(catalog, assets, usable, current, m_cur, None, max_effort=max_effort, floor=floor), False, notes
     if oprefs["ladder"] != "auto":
         surviving, exp_notes = _eval_explicit_ladder(oprefs["ladder"], catalog, assets, avail, tier, floor, floors, max_effort, now)
         if surviving:
@@ -5483,14 +5565,14 @@ def _orchestrator_escalation(catalog, assets, avail, floors, coord, now, current
             hit = next((r for r in surviving if norm(r["provider"]) != norm(prov) and r["score"] > cur_sc), None)
             return hit, True, exp_notes
     usable, _, _ = candidates(catalog, assets, avail, 0, floors, now, pick_top=True, max_effort=max_effort, exclude_coordinator=True)
-    step = _effort_step(catalog, usable, current, m_cur, cur_sc, max_effort=max_effort, floor=floor)
+    step = _effort_step(catalog, assets, usable, current, m_cur, cur_sc, max_effort=max_effort, floor=floor)
     if step:
         return step, False, []
     cands, notes, _ = candidates(catalog, assets, avail, floor, floors, now, max_effort=max_effort, exclude_coordinator=True)
     cands.sort(key=lambda c: c["key"])
-    emerg = set(catalog.get("emergency_efforts", ["max", "ultra"]))
 
     def up(c):
+        emerg = _emergency_efforts(catalog, assets, c["model"])
         hit = next(((e, v) for e, v in _rated_efforts(c["model"], emerg, max_effort=max_effort) if v >= floor and v > cur_sc), None)
         return {**c, "effort": hit[0], "score": hit[1], "from_score": cur_sc} if hit else None
 
@@ -5560,9 +5642,7 @@ def escalate_cmd(a):
         to_sc = _rung_score(m_to, to[2])
         if cur_sc is not None and to_sc is not None and to_sc <= cur_sc:
             return fix(f"--to {_show_entry(to_raw)} scores {to_sc}, not above the current {cur_sc}", "--to (a rung scoring above --current)")
-        eff_rank = {**EFFORT_ORDER, **{e: len(EFFORT_ORDER) + i for i, e in enumerate(
-            dict.fromkeys(list(catalog.get("emergency_efforts") or []) + ["max", "ultra"]))}}
-        if m_to["id"] == m_cur["id"] and eff_rank.get(to[2], 99) <= eff_rank.get(cur[2], 99):
+        if m_to["id"] == m_cur["id"] and EFFORT_ORDER[to[2]] <= EFFORT_ORDER[cur[2]]:
             return fix(f"--to {_show_entry(to_raw)} is the current model at the same or a lower effort", "--to (a higher effort or another model)")
         offered = avail + [f"{cur[0]}:{m_cur['id']}"]
         if not any(norm(pr.partition(":")[0]) == norm(to[0]) and (_rung_model(catalog, pr.partition(":")[2]) or {}).get("id") == m_to["id"] for pr in offered):
@@ -6076,6 +6156,15 @@ def check(a):
         loaded_assets = load_file(ap) or {}
         prefs = loaded_assets.get("preferences") or {}
         if isinstance(prefs, dict):
+            approved_emergency = prefs.get("approved_emergency")
+            if "approved_emergency" in prefs and not isinstance(approved_emergency, list):
+                errs.append("assets preferences.approved_emergency: must be a list of model-id@effort")
+            elif isinstance(approved_emergency, list):
+                emergency = _emergency_efforts(c, None)
+                for entry in approved_emergency:
+                    mid, _, effort = entry.rpartition("@") if isinstance(entry, str) else ("", "", "")
+                    if mid not in ids or effort not in emergency:
+                        errs.append(f"assets preferences.approved_emergency: invalid {entry!r} (expected a catalog model-id and emergency effort)")
             uif = prefs.get("ui_fallback")
             if uif is not None and uif not in VALID_UI_FALLBACK:
                 errs.append(f"assets preferences.ui_fallback: bad value {uif} (expected {'|'.join(VALID_UI_FALLBACK)})")
@@ -6181,6 +6270,8 @@ def check(a):
                 errs.append(f"assets {p.get('id')}: bad policy")
             if p.get("status", "ok") not in ("ok", "low", "exhausted"):
                 errs.append(f"assets {p.get('id')}: bad status")
+            if "manual_reset" in p and not isinstance(p["manual_reset"], bool):
+                errs.append(f"assets {p.get('id')}: manual_reset must be true or false")
             if p.get("effort_key") is not None and (not isinstance(p.get("effort_key"), str) or not p.get("effort_key").strip()):
                 errs.append(f"assets {p.get('id')}: effort_key must be a non-empty string")
             groups = p.get("groups")
