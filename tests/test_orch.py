@@ -4164,6 +4164,14 @@ class TestRepoPolicy(unittest.TestCase):
         self.assertIn("policy: .agents/orchestration.md", out)
         self.assertIn("ok: policy valid (7 fields)", out)
 
+    def test_retro_land_field_is_a_known_descriptive_key(self):
+        self.put(".agents/orchestration.md", "- Land: `bun run land <pr>`\n"
+                 "- Retro land: `bun run retro:verify --check-land --dry-run --lane <lane>` on the final HEAD\n")
+        rc, out = self.run_policy(check=True)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("Retro land: `bun run retro:verify --check-land --dry-run --lane <lane>`", out)
+        self.assertIn("ok: policy valid (2 fields)", out)
+
     def test_failure_partial_known_failures_explicit_repo_note_and_non_utf8(self):
         self.put(
             "AGENTS.md",
@@ -7687,6 +7695,167 @@ class TestPlanCheck(unittest.TestCase):
         rc, out = self._check(os.path.join(self.tmp.name, "nope.md"))
         self.assertEqual(rc, 1, out)
         self.assertTrue(out.strip().splitlines()[-1].startswith("action: rebuild the plan file"), out)
+
+
+class TestRetroLoop(unittest.TestCase):
+    """log --event friction|retro and retro-check: when to run a retro for a repo (references/improvement.md)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.ledger = os.path.join(self.tmp.name, "ledger.jsonl")
+
+    def cli(self, *args):
+        p = subprocess.run([sys.executable, os.path.join(SCRIPTS_DIR, "orch.py"), *args, "--ledger", self.ledger],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, cwd=self.tmp.name)
+        return p.returncode, p.stdout
+
+    def friction(self, sev="P2", repo="shop-together", cat="tool-economy", note="polled gh pr checks"):
+        return self.cli("log", "--event", "friction", "--repo", repo, "--ref", "PR-1", "--category", cat, "--severity", sev, "--note", note)
+
+    def rows(self):
+        with open(self.ledger, encoding="utf-8") as fh:
+            return [json.loads(x) for x in fh]
+
+    def last(self, out):
+        return out.strip().splitlines()[-1]
+
+    def test_friction_row_keeps_only_the_contract_fields(self):
+        rc, out = self.friction(repo="/home/u/src/shop-together", note="read /home/u/.cache/x/run.log\n token ghp_abcdefghijklmnopqr " + "z" * 200)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("note: --note redacted", out)
+        (row,) = self.rows()
+        self.assertEqual({k: row[k] for k in ("event", "repo", "ref", "category", "severity")},
+                         {"event": "friction", "repo": "shop-together", "ref": "PR-1", "category": "tool-economy", "severity": "P2"})
+        self.assertNotIn("/home", row["note"])
+        self.assertNotIn("ghp_", row["note"])
+        self.assertIn("run.log", row["note"])
+        self.assertLessEqual(len(row["note"]), orch.NOTE_MAX)
+
+    def test_note_redacts_windows_paths_secret_values_and_prompt_text(self):
+        # Review of #46: these three survived into the ledger verbatim.
+        note = r"C:\Users\demo\report.log unreadable; DB_PASSWORD=demo-password set; P0/P1 rows; prompt: summarize the plan for user"
+        rc, out = self.friction(note=note)
+        self.assertEqual(rc, 0, out)
+        kept = self.rows()[0]["note"]
+        for leaked in ("Users", "demo-password", "summarize", "for user"):
+            self.assertNotIn(leaked, kept)
+        for shown in ("report.log unreadable", "DB_PASSWORD=<redacted>", "P0/P1 rows", "<prompt redacted>"):
+            self.assertIn(shown, kept)
+        for raw, want in ((r"see \\host\share\x.txt", "see x.txt"), (r"open .\logs\a.log", "open a.log"),
+                          ("ran ~/w/run.sh then /usr/bin/env", "ran run.sh then env"), ("user: do it now", "<prompt redacted>")):
+            self.assertEqual(orch._clean_note(raw)[0], want, raw)
+
+    def test_quoted_secret_value_is_redacted_whole(self):
+        # Delta review of #46: only the first word of a quoted value was redacted.
+        self.friction(note='dotenv: DB_PASSWORD="demo password with spaces" ignored; API_KEY=\'two words\' and token: "unterminated value')
+        with open(self.ledger, encoding="utf-8") as fh:
+            raw = fh.read()
+        for leaked in ("demo", "with spaces", "two words", "unterminated"):
+            self.assertNotIn(leaked, raw)
+        self.assertIn("DB_PASSWORD=<redacted> ignored; API_KEY=<redacted> and token=<redacted>", self.rows()[0]["note"])
+
+    def test_windows_repo_path_is_keyed_by_its_last_segment(self):
+        # Delta review of #46: on Linux a Windows --repo path became the key, hiding a P1 from retro-check --repo example.
+        self.friction(repo="C:\\Users\\demo\\work\\example\\", sev="P1")
+        rc, out = self.cli("retro-check", "--repo", "example")
+        self.assertTrue(self.last(out).startswith("action: run retro for example (1 new friction row(s), 1 P0/P1)"), out)
+        self.assertEqual(self.rows()[0]["repo"], "example")
+
+    def test_repos_sharing_a_long_prefix_count_separately(self):
+        # Review of #46: names cut at 40 chars shared one count, so a retro on -b hid the P1 of -a.
+        a, b = "forty-character-prefix-for-the-same-repository-a", "forty-character-prefix-for-the-same-repository-b"
+        self.friction(repo=a, sev="P1")
+        rc, out = self.cli("retro-check", "--repo", b)
+        self.assertTrue(self.last(out).startswith("ok: no retro"), out)
+        self.cli("log", "--event", "retro", "--repo", b)
+        rc, out = self.cli("retro-check", "--repo", a)
+        self.assertTrue(self.last(out).startswith(f"action: run retro for {a} (1 new"), out)
+        self.assertIn(f"log --event retro --repo {a} (", self.last(out))
+        self.assertEqual({r["repo"] for r in self.rows()}, {a, b})
+
+    def test_dispatch_cap_holds_the_fourth_group_across_batches(self):
+        # Review of #46: two batch closes on one day could dispatch three groups each.
+        def dispatch(ref, now="2026-11-30T10:00:00Z"):
+            return self.cli("retro-check", "--repo", "shop-together", "--dispatch", ref, "--now", now)
+        for ref in ("retro-1", "retro-2"):  # first batch
+            rc, out = dispatch(ref)
+            self.assertTrue(self.last(out).startswith(f"action: dispatch {ref} ("), out)
+        rc, out = dispatch("retro-3", "2026-11-30T15:00:00Z")  # second batch, same day
+        self.assertIn("(3/3 for shop-together in 24 h)", self.last(out))
+        rc, out = dispatch("retro-4", "2026-11-30T16:00:00Z")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.last(out), "action: hold retro-4 for the next batch; rerun retro-check --repo shop-together --dispatch retro-4 "
+                                         "after 2026-12-01T10:00+00:00")
+        rc, out = dispatch("retro-2", "2026-11-30T16:00:00Z")
+        self.assertTrue(self.last(out).startswith("action: continue retro-2: already counted on 2026-11-30T10:00:00+00:00"), out)
+        rc, out = dispatch("retro-1", "2026-11-30T16:00:00Z")  # a group from another repo never counts here
+        rc, out = self.cli("retro-check", "--repo", "CIANZ-desktop-app", "--dispatch", "retro-9", "--now", "2026-11-30T16:00:00Z")
+        self.assertTrue(self.last(out).startswith("action: dispatch retro-9 (1/3"), out)
+        rc, out = dispatch("retro-4", "2026-12-01T10:30:00Z")  # retro-1 and retro-2 left the 24 h window
+        self.assertTrue(self.last(out).startswith("action: dispatch retro-4 (2/3"), out)
+        self.assertEqual(sum(r["event"] == "dispatch" for r in self.rows()), 5)
+
+    def test_a_reservation_outside_the_window_rechecks_the_cap(self):
+        # Delta review of #46: a group recorded yesterday (a `confirm` awaiting approval) came back as a 4th dispatch today.
+        def dispatch(ref, now):
+            return self.cli("retro-check", "--repo", "shop-together", "--dispatch", ref, "--now", now)
+        dispatch("retro-101", "2026-11-29T09:00:00Z")
+        for ref in ("retro-1", "retro-2", "retro-3"):
+            dispatch(ref, "2026-11-30T10:00:00Z")
+        rc, out = dispatch("retro-101", "2026-11-30T11:00:00Z")
+        self.assertTrue(self.last(out).startswith("action: hold retro-101 for the next batch"), out)
+        rc, out = dispatch("retro-101", "2026-12-01T10:30:00Z")
+        self.assertTrue(self.last(out).startswith("action: dispatch retro-101 (1/3"), out)
+
+    def test_friction_requires_every_field_and_a_known_category(self):
+        rc, out = self.cli("log", "--event", "friction", "--repo", "shop-together")
+        self.assertEqual(rc, 1, out)
+        self.assertEqual(self.last(out), "action: rerun log --event friction with --ref, --category, --severity, --note")
+        rc, out = self.friction(cat="vibes")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("error: invalid --category vibes", out)
+        rc, out = self.friction(sev="P4")
+        self.assertIn("error: invalid --severity P4", out)
+        self.assertFalse(os.path.exists(self.ledger))
+
+    def test_retro_check_counts_rows_since_the_last_retro_of_that_repo(self):
+        rc, out = self.cli("retro-check", "--repo", "shop-together")
+        self.assertEqual(self.last(out), "ok: no retro for shop-together yet (0 new friction row(s), no P0/P1; a retro starts at 3 or any P0/P1)")
+        for _ in range(2):
+            self.friction()
+        self.friction(repo="CIANZ-desktop-app", sev="P0")
+        rc, out = self.cli("retro-check", "--repo", "shop-together")
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(self.last(out).startswith("ok: no retro for shop-together yet (2 new"), out)
+        self.friction(cat="navigation", sev="P3")
+        rc, out = self.cli("retro-check", "--repo", "shop-together")
+        self.assertIn("severity: P2 2, P3 1", out)
+        self.assertIn("category: tool-economy 2, navigation 1", out)
+        self.assertTrue(self.last(out).startswith("action: run retro for shop-together (3 new friction row(s)) in a fresh session"), out)
+        self.assertIn("it ends with orch.py log --event retro --repo shop-together", self.last(out))
+        rc, out = self.cli("log", "--event", "retro", "--repo", "shop-together")
+        self.assertEqual(rc, 0, out)
+        rc, out = self.cli("retro-check", "--repo", "shop-together")
+        self.assertTrue(self.last(out).startswith("ok: no retro for shop-together yet (0 new"), out)
+        self.assertIn("since the retro of", out)
+        self.friction()
+        rc, out = self.cli("retro-check", "--repo", "shop-together")
+        self.assertIn("1 new row(s)", out)
+
+    def test_one_p0_or_p1_row_calls_for_a_retro(self):
+        for sev, want in (("P1", "1 P0/P1"), ("P0", "2 P0/P1")):
+            self.friction(repo="CIANZ-desktop-app", sev=sev)
+            rc, out = self.cli("retro-check", "--repo", "CIANZ-desktop-app")
+            self.assertTrue(self.last(out).startswith("action: run retro for CIANZ-desktop-app ("), out)
+            self.assertIn(want, self.last(out))
+
+    def test_friction_and_retro_rows_stay_out_of_history(self):
+        _write(self.ledger, '{"event":"friction","repo":"r","ref":"PR-1","category":"no-ops","severity":"P3","note":"n"}\n'
+                            '{"event":"retro","repo":"r"}\n{"event":"dispatch","repo":"r","ref":"retro-1"}\n')
+        p = subprocess.run([sys.executable, os.path.join(SCRIPTS_DIR, "orch.py"), "history", "--ledger", self.ledger,
+                            "--assets", os.path.join(self.tmp.name, "none.yaml")], stdout=subprocess.PIPE, universal_newlines=True)
+        self.assertEqual(p.stdout.strip(), "ok: 0 ref(s); 0 pending follow-up(s)")
 
 
 if __name__ == "__main__":

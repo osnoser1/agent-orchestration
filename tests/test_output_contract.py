@@ -226,6 +226,22 @@ class OrchContract(unittest.TestCase):
                  4, ORCH_FINAL, env=env, cwd=w.dir, shows=('add a "## Current state" section', "n" * 53 + ".log.md")),
             Case(["plan-check", os.path.join(w.dir, "missing.md")], 2, ORCH_FINAL, rc=1, env=env, cwd=w.dir),
         ]
+        retro_ledger = os.path.join(w.dir, "retro-ledger.jsonl")
+        with open(retro_ledger, "w", encoding="utf-8") as fh:  # a hand-edited ledger: more categories than the cap
+            for i in range(500):
+                fh.write(json.dumps({"event": "friction", "repo": "big", "ref": "PR-%d" % i, "category": "cat-%02d" % (i % 15),
+                                     "severity": "P%d" % (i % 4), "note": "note-%d" % i}) + "\n")
+                fh.write(json.dumps({"event": "dispatch", "repo": "big", "ref": "retro-%d" % i, "ts": "2026-11-20T20:00:00+00:00"}) + "\n")
+        retro_final = re.compile(r"^(action|ok): \S")
+        cases["retro-check"] = [
+            Case(["retro-check", "--repo", "big", "--ledger", retro_ledger], 4, retro_final, last="cat-14", hides=("note-499",),
+                 env=env, cwd=w.dir, shows=("action: run retro for big (500 new friction row(s), 250 P0/P1)",)),
+            Case(["retro-check", "--repo", "big", "--dispatch", "retro-new", "--ledger", retro_ledger, "--now", NOW], 2, retro_final,
+                 env=env, cwd=w.dir, shows=("dispatched: 500 retro group(s)", "action: hold retro-new")),
+            Case(["retro-check", "--repo", "x" * 300, "--ledger", retro_ledger], 2, retro_final, env=env, cwd=w.dir),
+            Case(["retro-check", "--repo", "y" * 300, "--dispatch", "z" * 300, "--ledger", retro_ledger, "--now", NOW], 2, retro_final,
+                 env=env, cwd=w.dir, shows=("action: dispatch",)),
+        ]
         return cases
 
     def land_check_cases(self, w):
@@ -541,6 +557,8 @@ def assert_help(tc, script, subcommands, label):
     env = dict(os.environ, COLUMNS="80")
     top = subprocess.run([sys.executable, "-I", script, "--help"], stdout=subprocess.PIPE, universal_newlines=True, env=env).stdout
     tc.assertLessEqual(len(top.splitlines()), TOP_HELP_LINES, label)
+    # A wrapped usage line takes 2 lines on Python 3.14 and 3 on 3.12 (CI): keep it on one line so the count holds everywhere.
+    tc.assertEqual(top.splitlines()[1:2], [""], "%s --help usage must fit on one line" % label)
     tc.assertRegex(top, r"(?i)exit codes?", "%s --help must list the exit codes" % label)
     w60 = subprocess.run([sys.executable, "-I", script, "--help"], stdout=subprocess.PIPE, universal_newlines=True, env=dict(os.environ, COLUMNS="60")).stdout
     w200 = subprocess.run([sys.executable, "-I", script, "--help"], stdout=subprocess.PIPE, universal_newlines=True, env=dict(os.environ, COLUMNS="200")).stdout

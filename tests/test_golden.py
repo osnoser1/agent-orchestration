@@ -115,8 +115,11 @@ def matrix():
     ]
     plan_check = [["plan-check", "<TMP>/" + f, *x] for f in ("plan-bounded.md", "plan-log.md", "missing.md")
                   for x in ([], ["--max-lines", "3", "--max-kb", "1"])]
+    retro_check = [["retro-check", "--repo", r, "--ledger", "<TMP>/ledger.jsonl"] for r in ("demo", "shop", "cianz", "/src/none")]
+    retro_check += [["retro-check", "--repo", r, "--dispatch", ref, "--ledger", "<TMP>/ledger.jsonl", "--now", NOW]
+                    for r, ref in (("shop", "retro-5"), ("cianz", "retro-14"), ("cianz", "retro-12"))]
     return {"select": sel, "classify": classify, "history": history, "launch": launch, "escalate": escalate, "land-check": land_check,
-            "plan-check": plan_check}
+            "plan-check": plan_check, "retro-check": retro_check}
 
 
 def run_case(argv):

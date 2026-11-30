@@ -21,6 +21,7 @@
                     [--ui] [--reviewer R] [--surface subagent|conversation] [--event select|complete]
                     [--outcome ok|failed|quota|stall|rework] [--findings N] [--unflagged N] [--repo NAME] [--provisional]
                     [--ref ITEM] [--failure-class C] [--assets F] [--ledger F] [--now ISO]
+                    --event friction|retro --repo NAME [--ref ITEM --category SLUG --severity P0-P3 --note TEXT]
   orch.py history   [--ref ITEM] [--last N] [--role implementer|reviewer|orchestrator [--by model,effort]] [--ledger F] [--assets F] [--catalog F]
   orch.py escalate  --role R --ref ITEM --current P:M@E --cause rework|findings|status --available ... [--findings N]
                     [--complexity C --risk R | --coordination 0|1|2] [--implementer P:M] [--approved --to P:M@E] [--dry-run]
@@ -35,6 +36,7 @@
   orch.py land-check --ref R --risk low|medium|high [--available ...] [--assets F] [--catalog F] [--now ISO]
   orch.py policy    [--repo DIR] [--check] [--catalog F] [--assets F]
   orch.py plan-check <plan.md> [--max-lines N] [--max-kb N]
+  orch.py retro-check --repo NAME [--dispatch ITEM] [--ledger F] [--assets F] [--now ISO]
 
 Exit codes (only the final `action:` line carries the decision):
   0  ok;  1  validation or invocation error
@@ -44,12 +46,10 @@ Exit codes (only the final `action:` line carries the decision):
   4  quota hit (probe >= exhausted_threshold, or select / exhaust found only exhausted providers)
   5  defer refused: a usable model exists (dispatch or stage now)
 
-`probe`, `classify`, `select`, `launch`, `defer`, `escalate`, `exhaust`, `followups`, `failure`, `scope`, `land-check` and `plan-check` end with one `action:` line naming the next step: follow it instead of reading exit codes.
-`check`, `policy` and `history` end with `ok: …` or `error: N problem(s); action: …`.
+`probe`, `classify`, `select`, `launch`, `defer`, `escalate`, `exhaust`, `followups`, `failure`, `scope`, `land-check`, `plan-check` and `retro-check` end with one `action:` line naming the next step: follow it instead of reading exit codes.
+`check`, `policy`, `history` and a quiet `retro-check` end with `ok: …` or `error: N problem(s); action: …`.
 Every command is compact by default: lists stop at 10 items (`… N more (rerun with --full)`), repeated notes group by
 reason, and `--full` prints every detail line. `<command> --help` shows one example. (tests/test_output_contract.py)
-
-YAML support is a small subset: block maps, '- ' lists of maps, one-line {..} / [..], # comments.
 """
 import argparse, fnmatch, glob, hashlib, json, os, re, shutil, subprocess, sys, tempfile, urllib.error, urllib.request
 from datetime import datetime, timedelta, timezone, date
@@ -83,6 +83,12 @@ MAX_RETRIES = 2
 VALID_FOLLOWUP_KINDS = ("ui-review", "preferred-review", "resume")
 RESUME_MARGIN = timedelta(minutes=2)
 STALE_INSTALL_DAYS = 7
+RETRO_CATEGORIES = ("navigation", "automated-checks", "coding-standards", "agents-md", "tool-economy", "no-ops", "information-access")
+SEVERITIES = ("P0", "P1", "P2", "P3")
+RETRO_MIN_ROWS = 3  # new friction rows that call for a retro; any P0/P1 calls for one at once (references/improvement.md)
+RETRO_DAILY_CAP = 3  # retro groups dispatched per repo in any 24 h
+NOTE_MAX = 160
+NON_ATTEMPT_EVENTS = ("escalate", "friction", "retro", "dispatch")  # ledger rows that are not a select/complete attempt
 
 
 def def_assets():
@@ -185,7 +191,7 @@ def _due_line(fu, usable):
     )
 
 
-# ---------- mini YAML ----------
+# ---------- mini YAML: block maps, '- ' lists of maps, one-line {..} / [..], # comments ----------
 def _strip(line):
     out, q = [], None
     for i, c in enumerate(line):
@@ -4901,10 +4907,12 @@ def log_cmd(a):
 
     outcome = _opt_str(a, "outcome")
     event = _opt_str(a, "event") or ("complete" if outcome else "select")
-    if event not in ("select", "complete"):
+    if event not in ("select", "complete", "friction", "retro"):
         print(f"error: invalid event: {event}")
-        _action("rerun log with a valid --event select|complete")
+        _action("rerun log with a valid --event select|complete|friction|retro")
         return 1
+    if event in ("friction", "retro"):
+        return _log_retro_row(a, event, now, ledger_path)
     if outcome is not None and outcome not in VALID_OUTCOMES:
         print(f"error: invalid outcome: {outcome}")
         _action("rerun log with --outcome " + "|".join(VALID_OUTCOMES))
@@ -5063,6 +5071,134 @@ def log_cmd(a):
     return 0
 
 
+# Backstop for friction notes (references/improvement.md): the orchestrator writes a one-line summary at capture time.
+_PROMPTISH = re.compile(r"(?i)\b(?:system |user |assistant )?prompt\s*[:=].*$|\b(?:system|user|assistant)\s*:\s.*$")
+_SECRET_KV = re.compile(r"(?i)\b([\w.-]*(?:pass(?:word|wd)?|pwd|secret|token|api[_-]?key|credential|auth|cookie|session)[\w.-]*)\s*[:=]\s*(?:\"[^\"]*\"?|'[^']*'?|\S+)")  # a quoted value goes whole
+_SECRETISH = re.compile(r"\b(?:gh[pousr]_|github_pat_|sk-|xox[abpr]-|AKIA)[A-Za-z0-9_-]{8,}|\b[A-Za-z0-9+/_=-]{40,}")
+_PATHISH = re.compile(r"(?<![\w.-])(?:[A-Za-z]:[\\/]|\\\\|~[\\/]|\.\.?[\\/]|/)[^\s,;'\"()<>]*|[^\s,;'\"()<>]*\\[^\s,;'\"()<>]*")
+
+
+def _clean_note(text):
+    """A friction note as one short line: prompt text, secret values, and token-like strings redacted; paths of either
+    separator cut to their last segment. Returns (note, changed)."""
+    one = " ".join(text.split())
+    out = _PROMPTISH.sub("<prompt redacted>", one)
+    out = _SECRET_KV.sub(lambda m: m.group(1) + "=<redacted>", out)
+    out = _SECRETISH.sub("<redacted>", out)
+    out = _PATHISH.sub(lambda m: re.split(r"[\\/]", m.group(0).rstrip("/\\"))[-1] or "<path>", out)
+    if len(out) > NOTE_MAX:
+        out = out[: NOTE_MAX - 1] + "…"
+    return out, out != one
+
+
+def _repo_key(raw):
+    """A repo's ledger identity: its full basename (paths stripped), compared and stored untruncated."""
+    return re.split(r"[\\/]", os.path.normpath(raw.strip().rstrip("/\\")))[-1] or "unknown"  # either separator, on any OS
+
+
+def _shown(name, n=80):
+    """A name in a message; in a command an over-long name becomes a placeholder rather than a wrong, cut value."""
+    return name if len(name) <= n else name[: n - 1] + "…"
+
+
+def _cmd_repo(name):
+    return name if len(name) <= 80 else "<the same --repo>"
+
+
+def _log_retro_row(a, event, now, ledger_path):
+    """`log --event friction|retro`: one friction row, or the end of a retro run (references/improvement.md)."""
+    need = ("repo", "ref", "category", "severity", "note") if event == "friction" else ("repo",)
+    missing = [f"--{k}" for k in need if not (_opt_str(a, k) or "").strip()]
+    if missing:
+        print(f"error: {event} requires {', '.join(missing)}")
+        _action(f"rerun log --event {event} with {', '.join(missing)}")
+        return 1
+    repo = _repo_key(_opt_str(a, "repo"))
+    entry = {"ts": now.isoformat(timespec="seconds"), "event": event, "repo": repo}
+    if event == "friction":
+        cat, sev = _opt_str(a, "category"), _opt_str(a, "severity")
+        if cat not in RETRO_CATEGORIES or sev not in SEVERITIES:
+            print(f"error: invalid {'--category ' + _shown(cat) if cat not in RETRO_CATEGORIES else '--severity ' + _shown(sev)}")
+            _action("rerun log with --category " + "|".join(RETRO_CATEGORIES) + " --severity " + "|".join(SEVERITIES))
+            return 1
+        note, changed = _clean_note(_opt_str(a, "note"))
+        entry.update(ref=_clean_ref(_opt_str(a, "ref")), category=cat, severity=sev, note=note)
+        if changed:
+            print("note: --note redacted to one line without paths, secrets, or prompt text; write a one-line summary")
+    _append_ledger(ledger_path, entry)
+    print(f"logged {event} ({_shown(repo)}) -> {ledger_path}")
+    return 0
+
+
+def _ts(e):
+    try:
+        t = datetime.fromisoformat(str(e.get("ts")))
+    except ValueError:
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+
+
+def _retro_dispatch(a, repo, ledger_path, now):
+    """`retro-check --dispatch ITEM`: at most RETRO_DAILY_CAP retro groups per repo in any 24 h, counted from `dispatch` rows."""
+    ref = _clean_ref(a.dispatch)
+    since = now - timedelta(hours=24)
+    rows = [e for _, e in _ledger_entries(ledger_path) if e.get("event") == "dispatch" and e.get("repo") == repo]
+    recent = sorted(t for t in (_ts(e) for e in rows) if t and t > since)
+    name = _shown(repo)
+    # a row older than the window (a group that waited for approval, or never started) no longer counts: recheck the cap
+    prior = next((e for e in reversed(rows) if e.get("ref") == ref and (_ts(e) or since) > since), None)
+    print(f"dispatched: {len(recent)} retro group(s) for {name} in the last 24 h (cap {RETRO_DAILY_CAP})")
+    if prior:
+        _action(f"continue {ref}: already counted on {prior.get('ts')}; take it through Steps 2-5 with its lane (references/improvement.md)")
+        return 0
+    if len(recent) >= RETRO_DAILY_CAP:
+        until = (recent[-RETRO_DAILY_CAP] + timedelta(hours=24)).isoformat(timespec="minutes")
+        _action(f"hold {ref} for the next batch; rerun retro-check --repo {_cmd_repo(repo)} --dispatch {ref} after {until}")
+        return 0
+    _append_ledger(ledger_path, {"ts": now.isoformat(timespec="seconds"), "event": "dispatch", "repo": repo, "ref": ref})
+    _action(f"dispatch {ref} ({len(recent) + 1}/{RETRO_DAILY_CAP} for {name} in 24 h) through Steps 2-5 with its lane (references/improvement.md)")
+    return 0
+
+
+def retro_check_cmd(a):
+    """Friction rows for one repo since its last `retro` row: run a retro at RETRO_MIN_ROWS rows or any P0/P1."""
+    _begin(a)
+    ap = _opt_str(a, "assets") or def_assets()
+    ledger_path = _opt_str(a, "ledger") or def_ledger(ap)
+    repo = _repo_key(a.repo)
+    if _opt_str(a, "dispatch"):
+        return _retro_dispatch(a, repo, ledger_path, get_now(_opt_str(a, "now")))
+    name = _shown(repo)
+    since, rows = None, []
+    for _, e in _ledger_entries(ledger_path):
+        if e.get("repo") != repo:
+            continue
+        if e.get("event") == "retro":
+            since, rows = e.get("ts") or "?", []
+        elif e.get("event") == "friction":
+            rows.append(e)
+    print(f"friction: {len(rows)} new row(s) for {name} since " + (f"the retro of {since}" if since else "the first row (no retro logged)"))
+    sev = {s: sum(1 for r in rows if r.get("severity") == s) for s in SEVERITIES}
+    cats = {}
+    for r in rows:
+        cats[str(r.get("category"))] = cats.get(str(r.get("category")), 0) + 1
+    if rows:
+        print("severity: " + ", ".join(f"{s} {n}" for s, n in sev.items() if n))
+        print("category: " + ", ".join(_capped(f"{c} {n}" for c, n in sorted(cats.items(), key=lambda kv: (-kv[1], kv[0])))))
+    if _FULL:
+        for r in rows:
+            print(f"  {r.get('ts')} {r.get('severity')} {r.get('category')} {r.get('ref')}: {r.get('note')}")
+    urgent = sev["P0"] + sev["P1"]
+    if len(rows) >= RETRO_MIN_ROWS or urgent:
+        why = f"{len(rows)} new friction row(s)" + (f", {urgent} P0/P1" if urgent else "")
+        _action(f"run retro for {name} ({why}) in a fresh session on a clean worktree at origin/main (T3 Code: run_scheduled_task_now "
+                f"on the repo's retro task), scoped to threads and ledger rows since {since or 'the first row'}; "
+                f"it ends with orch.py log --event retro --repo {_cmd_repo(repo)} (references/improvement.md)")
+        return 0
+    print(f"ok: no retro for {name} yet ({len(rows)} new friction row(s), no P0/P1; a retro starts at {RETRO_MIN_ROWS} or any P0/P1)")
+    return 0
+
+
 def read_ledger_refs(ledger_path):
     """`(runs, unreferenced)` from the ledger: per `(ref, role)` the latest attempt and its file position.
 
@@ -5072,11 +5208,11 @@ def read_ledger_refs(ledger_path):
     """
     runs, unreferenced = {}, 0
     for pos, e in _ledger_entries(ledger_path):
+        if e.get("event") in NON_ATTEMPT_EVENTS:  # escalations, friction, and retros are not attempts
+            continue
         ref = e.get("ref")
         if not isinstance(ref, str) or not ref.strip():
             unreferenced += 1
-            continue
-        if e.get("event") == "escalate":  # counted by `escalate` and `history --by`, not an attempt
             continue
         r = runs.setdefault((_clean_ref(ref), _entry_role(e)), {})
         r["pos"] = pos
@@ -6138,6 +6274,7 @@ POLICY_KEYS = (
     "Evidence",
     "Checkpoints",
     "Known failures",
+    "Retro land",
 )
 POLICY_KEY_MAP = {k.lower(): k for k in POLICY_KEYS}
 POLICY_LINK_RE = re.compile(r"!?\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
@@ -6853,6 +6990,7 @@ EXAMPLES = {  # one example per subcommand, shown at the end of `<command> --hel
     "land-check": "land-check --ref PR-42 --risk high --available claude:claude-opus-5-5,antigravity:gemini-4-neon",
     "policy": "policy --check",
     "plan-check": "plan-check ~/.config/agent-orchestration/plans/queue.md",
+    "retro-check": "retro-check --repo shop-together",
 }
 
 
@@ -6861,10 +6999,10 @@ def build_parser():
         description=__doc__,
         formatter_class=lambda prog: argparse.RawDescriptionHelpFormatter(prog, max_help_position=50, width=154),
     )
-    sub = ap.add_subparsers(dest="cmd", required=True)
-    for n in ("check", "probe", "classify", "select", "launch", "defer", "followups", "log", "history", "escalate", "exhaust", "status", "failure", "scope", "land-check", "policy", "plan-check"):
+    sub = ap.add_subparsers(dest="cmd", required=True, metavar="<command>")  # the docstring lists the commands
+    for n in ("check", "probe", "classify", "select", "launch", "defer", "followups", "log", "history", "escalate", "exhaust", "status", "failure", "scope", "land-check", "policy", "plan-check", "retro-check"):
         usage = (
-            "orch.py log [options] [--event select|complete] [--ui] [--surface subagent|conversation] [--repo NAME] [--assets F] [--ledger F] [--now ISO] [--full]"
+            "orch.py log [options] [--event select|complete|friction|retro] [--category SLUG --severity P0-P3 --note TEXT] [--ui] [--surface subagent|conversation] [--repo NAME] [--assets F] [--ledger F] [--now ISO] [--full]"
             if n == "log"
             else "orch.py launch <spec> [options]"
             if n == "launch"
@@ -6892,7 +7030,7 @@ def build_parser():
             p.add_argument("--now", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust") else None)
         elif n in ("policy", "classify"):
             p.add_argument("--assets")
-        if n not in ("log", "failure", "scope", "classify", "plan-check"):
+        if n not in ("log", "failure", "scope", "classify", "plan-check", "retro-check"):
             p.add_argument("--catalog", help=argparse.SUPPRESS if n in ("defer", "exhaust") else None)
         if n == "check":
             p.add_argument("--lockfile")
@@ -6960,7 +7098,7 @@ def build_parser():
             p.add_argument("--available")
         if n == "log":
             p.add_argument("--ledger", help=argparse.SUPPRESS)
-            p.add_argument("--event", choices=["select", "complete"], help=argparse.SUPPRESS)
+            p.add_argument("--event", choices=["select", "complete", "friction", "retro"], help=argparse.SUPPRESS)
             p.add_argument("--complexity", choices=list(TIER), help="select: required with --risk/--provider/--model/--effort; complete: inherited from its select")
             p.add_argument("--risk", choices=["low", "medium", "high"])
             p.add_argument("--ui", action="store_true", help=argparse.SUPPRESS)
@@ -6981,6 +7119,8 @@ def build_parser():
             p.add_argument("--rubric", metavar="K=N,...")
             p.add_argument("--requested", metavar="P:M@E")
             p.add_argument("--effective", metavar="P:M@E")
+            for k in ("category", "severity", "note"):  # friction only: listed in the usage line (references/improvement.md)
+                p.add_argument(f"--{k}", help=argparse.SUPPRESS)
         if n == "history":
             p.add_argument("--ledger")
             p.add_argument("--ref", help="one item label (no paths)")
@@ -7022,6 +7162,10 @@ def build_parser():
             p.add_argument("plan", help="user-local plan file (<slug>.md)")
             p.add_argument("--max-lines", type=int, default=PLAN_MAX_LINES, help=f"Current state section bound (default {PLAN_MAX_LINES})")
             p.add_argument("--max-kb", type=int, default=PLAN_MAX_KB, help=f"whole-file bound in KB (default {PLAN_MAX_KB})")
+        if n == "retro-check":
+            p.add_argument("--repo", required=True, help="repository name, as logged with --repo")
+            p.add_argument("--dispatch", metavar="ITEM", help="count and record one retro group against the 24 h cap")
+            p.add_argument("--ledger")
         if n == "policy":
             p.add_argument("--repo", help="repository directory (default: the current directory)")
             p.add_argument("--check", action="store_true", help="verify relative links and linked SKILL.md files exist")
@@ -7114,6 +7258,7 @@ def main():
         "land-check": land_check_cmd,
         "policy": policy_cmd,
         "plan-check": plan_check_cmd,
+        "retro-check": retro_check_cmd,
     }[a.cmd](a)
 
 
