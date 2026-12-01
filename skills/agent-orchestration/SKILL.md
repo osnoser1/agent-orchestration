@@ -4,7 +4,7 @@ description: Orchestrate coding work across subagents and models by complexity, 
 license: MIT
 compatibility: Any harness with subagents. Optional helper script requires Python 3.9+ (stdlib only).
 metadata:
-  version: "0.27.0"
+  version: "0.28.0"
 ---
 
 # Agent orchestration
@@ -28,7 +28,7 @@ Score the rubric in `references/selection.md` and run `scripts/orch.py classify`
 *Done when*: rubric (plus coordination score when an orchestrator conversation is planned), complexity, risk, tier, strength/family, tools, surface, and batch order are stated before model selection.
 
 ## 3. Choose model + effort
-Run `scripts/orch.py select` (`--role implementer|reviewer|orchestrator`) and follow its final `action:` line; without Python, apply `references/selection.md`. Models a plan names ahead are tentative: run this step for each role when its step starts, after a fresh `probe`. Branches: unavailable preferred or tier-meeting model → `references/fallbacks.md`; a user, `select`, or `defer` hold → `references/supervision.md` (Deferred launch); reviewer → `references/review.md`; orchestrator → `references/orchestrator.md`. Apply model `quirks` (`catalog.yaml`, `references/harnesses.md`) and clear any Step 7 gate before dispatch. Log each selection with its `--role` (`scripts/orch.py log --event select`, `references/improvement.md`).
+Run `scripts/orch.py select` (`--role implementer|reviewer|orchestrator`) and follow its final `action:` line; without Python, apply `references/selection.md`. Models a plan names ahead are tentative: run this step for each role when its step starts, after a fresh `probe`. Branches: unavailable preferred or tier-meeting model → `references/fallbacks.md`; a user hold or `select`/`defer` hold or step queue → `references/supervision.md` (Deferred launch); reviewer → `references/review.md`; orchestrator → `references/orchestrator.md`. Apply model `quirks` (`catalog.yaml`, `references/harnesses.md`) and clear any Step 7 gate before dispatch. Log each selection with its `--role` (`scripts/orch.py log --event select`, `references/improvement.md`).
 
 *Done when*: a primary `provider / model @ effort` (or staged Phase 1 + Phase 2 target), delegation surface, and (for reviewed work) a reviewer from `references/review.md` are selected at step start (held only when `select` says hold or ask, or the user holds work) with quirks noted and logged.
 

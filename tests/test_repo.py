@@ -6,6 +6,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from unittest.mock import patch
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _spec = importlib.util.spec_from_file_location("repo_tool", os.path.join(REPO_ROOT, "tools", "repo.py"))
@@ -16,6 +17,9 @@ _spec.loader.exec_module(repo)
 def fixture_dir(test):
     tmp = tempfile.mkdtemp(prefix="test-repo-")
     test.addCleanup(shutil.rmtree, tmp, True)
+    terms = patch.dict(os.environ, {"AO_PRIVATE_TERMS": os.path.join(tmp, "missing-terms.txt")})
+    terms.start()
+    test.addCleanup(terms.stop)
     repo.write_fixture(tmp)
     return tmp
 
@@ -72,7 +76,7 @@ class TestRealRepo(unittest.TestCase):
         with contextlib.redirect_stdout(buf):
             rc = repo.main(["check", "--self-test", "--full"])
         self.assertEqual(rc, 0, buf.getvalue())
-        for rule in ("version", "harness", "links", "budget", "leak", "model", "pinned", "skills"):
+        for rule in ("version", "harness", "links", "budget", "leak", "private-terms", "model", "pinned", "skills"):
             self.assertIn("%s fired" % rule, buf.getvalue())
 
     def test_harness_registry_is_alphabetical(self):
@@ -87,7 +91,7 @@ class TestCheckRules(unittest.TestCase):
 
     def test_word_budget_counts_exactly_the_body(self):
         report = repo.run_checks(fixture_dir(self))
-        notes = [t for k, t in report.lines if k == "note"]
+        notes = [t for k, t in report.lines if k == "note" and " body:" in t]
         self.assertEqual(notes, ["skills/agent-orchestration/SKILL.md body: 13/%d words" % repo.SKILL_WORD_BUDGET])
 
     def test_anchor_resolves_against_github_slugs(self):
@@ -407,6 +411,8 @@ class TestRelease(unittest.TestCase):
         rc, lines = self.release(run, publish=False)
         self.assertEqual(rc, 0)
         self.assertTrue(any("dry run" in l for l in lines))
+        self.assertIn("show the steps above to the user", lines[-1])
+        self.assertIn("a recorded standing authorization that names releases", lines[-1])
         for cmd in self.ALL:
             self.assertIn("  " + " ".join(cmd), lines)
             self.assertNotIn(cmd, run.calls)
@@ -548,6 +554,48 @@ class TestBaseGuard(unittest.TestCase):
         root = git_fixture(self)
         errors = repo.run_checks(root, base="no-such-ref").errors
         self.assertTrue(any(e.startswith("version-git:") and "merge-base" in e for e in errors), errors)
+
+
+class TestPrivateTerms(unittest.TestCase):
+    def test_check_reports_tracked_locations_without_repeating_the_terms(self):
+        root = git_fixture(self)
+        term = "example-private.account"
+        terms_file = os.path.join(root, "synthetic-terms.txt")
+        write(root, "synthetic-terms.txt", f"\n# ignored comment\n{term}\n")
+        write(root, "skills/agent-orchestration/assets.txt", f"prefix\n{term.upper()}\n")
+        write(root, "tools/data.txt", f"{term}\n")
+        extra = (".agents/note.txt", ".github/workflows/settings.txt", "tests/test_guard.py", "tools/test_rule.py")
+        for rel in extra:
+            write(root, rel, f"{term}\n")
+        rc, out = repo.sh(["git", "add", "skills/agent-orchestration/assets.txt", "tools/data.txt", *extra], root)
+        self.assertEqual(rc, 0, out)
+        repo._append(root, "tools/repo.py", f"\n# {term}\n")
+        write(root, "skills/agent-orchestration/untracked.txt", term)
+        repo._append(root, "AGENTS.md", f"\nA note about {term}.\n")
+        repo._append(root, "README.md", "\nThis ignored comment stays.\n")
+        with patch.dict(os.environ, {"AO_PRIVATE_TERMS": terms_file}):
+            lines = []
+            self.assertEqual(repo.cmd_check(root, None, out=lines.append), 1)
+        self.assertEqual([line for line in lines if line.startswith("error: private-terms:")], [
+            "error: private-terms: .agents/note.txt:1: private term",
+            "error: private-terms: .github/workflows/settings.txt:1: private term",
+            "error: private-terms: AGENTS.md:5: private term",
+            "error: private-terms: skills/agent-orchestration/assets.txt:2: private term",
+            "error: private-terms: tests/test_guard.py:1: private term",
+            "error: private-terms: tools/data.txt:1: private term",
+            "error: private-terms: tools/test_rule.py:1: private term",
+        ])
+        self.assertNotIn(term, "\n".join(lines).casefold())
+        self.assertIn("action:", lines[-1])
+
+    def test_missing_file_prints_one_note_and_a_success_decision(self):
+        root = git_fixture(self)
+        for full in (False, True):
+            with self.subTest(full=full):
+                lines = []
+                self.assertEqual(repo.cmd_check(root, None, out=lines.append, full=full), 0)
+                self.assertEqual(sum(line.startswith("note: private-terms:") for line in lines), 1)
+                self.assertTrue(lines[-1].startswith("ok: "), lines)
 
 
 class TestMarkdownRules(unittest.TestCase):

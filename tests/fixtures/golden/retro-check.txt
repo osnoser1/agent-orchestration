@@ -16,7 +16,7 @@ rc: 0
 friction: 3 new row(s) for shop since the first row (no retro logged)
 severity: P2 1, P3 2
 category: tool-economy 2, automated-checks 1
-action: run retro for shop (3 new friction row(s)) in a fresh session on a clean worktree at origin/main (T3 Code: run_scheduled_task_now on the repo's retro task), scoped to threads and ledger rows since the first row; it ends with orch.py log --event retro --repo shop (references/improvement.md)
+action: run retro for shop (3 new friction row(s)) in a fresh session on a clean worktree at origin/main (T3 Code: run_scheduled_task_now on the repo's retro task), scoped to threads and ledger rows since the first row (references/improvement.md)
 === retro-check --repo shop --ledger <TMP>/ledger.jsonl --full
 rc: 0
 friction: 3 new row(s) for shop since the first row (no retro logged)
@@ -25,20 +25,20 @@ category: tool-economy 2, automated-checks 1
   2026-11-20T21:09:00+00:00 P2 automated-checks PR-7: lint not wired into pre-commit
   2026-11-20T21:10:00+00:00 P3 tool-economy PR-8: device screenshot read twice
   2026-11-20T21:11:00+00:00 P3 tool-economy PR-8: full test suite rerun for a doc change
-action: run retro for shop (3 new friction row(s)) in a fresh session on a clean worktree at origin/main (T3 Code: run_scheduled_task_now on the repo's retro task), scoped to threads and ledger rows since the first row; it ends with orch.py log --event retro --repo shop (references/improvement.md)
-=== retro-check --repo cianz --ledger <TMP>/ledger.jsonl
+action: run retro for shop (3 new friction row(s)) in a fresh session on a clean worktree at origin/main (T3 Code: run_scheduled_task_now on the repo's retro task), scoped to threads and ledger rows since the first row (references/improvement.md)
+=== retro-check --repo project-c --ledger <TMP>/ledger.jsonl
 rc: 0
-friction: 1 new row(s) for cianz since the first row (no retro logged)
+friction: 1 new row(s) for project-c since the first row (no retro logged)
 severity: P1 1
 category: information-access 1
-action: run retro for cianz (1 new friction row(s), 1 P0/P1) in a fresh session on a clean worktree at origin/main (T3 Code: run_scheduled_task_now on the repo's retro task), scoped to threads and ledger rows since the first row; it ends with orch.py log --event retro --repo cianz (references/improvement.md)
-=== retro-check --repo cianz --ledger <TMP>/ledger.jsonl --full
+action: run retro for project-c (1 new friction row(s), 1 P0/P1) in a fresh session on a clean worktree at origin/main (T3 Code: run_scheduled_task_now on the repo's retro task), scoped to threads and ledger rows since the first row (references/improvement.md)
+=== retro-check --repo project-c --ledger <TMP>/ledger.jsonl --full
 rc: 0
-friction: 1 new row(s) for cianz since the first row (no retro logged)
+friction: 1 new row(s) for project-c since the first row (no retro logged)
 severity: P1 1
 category: information-access 1
   2026-11-20T21:12:00+00:00 P1 information-access CIA-9: runner pool status not readable
-action: run retro for cianz (1 new friction row(s), 1 P0/P1) in a fresh session on a clean worktree at origin/main (T3 Code: run_scheduled_task_now on the repo's retro task), scoped to threads and ledger rows since the first row; it ends with orch.py log --event retro --repo cianz (references/improvement.md)
+action: run retro for project-c (1 new friction row(s), 1 P0/P1) in a fresh session on a clean worktree at origin/main (T3 Code: run_scheduled_task_now on the repo's retro task), scoped to threads and ledger rows since the first row (references/improvement.md)
 === retro-check --repo /src/none --ledger <TMP>/ledger.jsonl
 rc: 0
 friction: 0 new row(s) for none since the first row (no retro logged)
@@ -55,19 +55,38 @@ action: dispatch retro-5 (1/3 for shop in 24 h) through Steps 2-5 with its lane 
 rc: 0
 dispatched: 0 retro group(s) for shop in the last 24 h (cap 3)
 action: dispatch retro-5 (1/3 for shop in 24 h) through Steps 2-5 with its lane (references/improvement.md)
-=== retro-check --repo cianz --dispatch retro-14 --ledger <TMP>/ledger.jsonl --now 2026-11-20T21:00:00Z
+=== retro-check --repo project-c --dispatch retro-14 --ledger <TMP>/ledger.jsonl --now 2026-11-20T21:00:00Z
 rc: 0
-dispatched: 3 retro group(s) for cianz in the last 24 h (cap 3)
-action: hold retro-14 for the next batch; rerun retro-check --repo cianz --dispatch retro-14 after 2026-11-21T10:00+00:00
-=== retro-check --repo cianz --dispatch retro-14 --ledger <TMP>/ledger.jsonl --now 2026-11-20T21:00:00Z --full
+dispatched: 3 retro group(s) for project-c in the last 24 h (cap 3)
+action: hold retro-14 for the next batch; rerun retro-check --repo project-c --dispatch retro-14 after 2026-11-21T10:00+00:00
+=== retro-check --repo project-c --dispatch retro-14 --ledger <TMP>/ledger.jsonl --now 2026-11-20T21:00:00Z --full
 rc: 0
-dispatched: 3 retro group(s) for cianz in the last 24 h (cap 3)
-action: hold retro-14 for the next batch; rerun retro-check --repo cianz --dispatch retro-14 after 2026-11-21T10:00+00:00
-=== retro-check --repo cianz --dispatch retro-12 --ledger <TMP>/ledger.jsonl --now 2026-11-20T21:00:00Z
+dispatched: 3 retro group(s) for project-c in the last 24 h (cap 3)
+action: hold retro-14 for the next batch; rerun retro-check --repo project-c --dispatch retro-14 after 2026-11-21T10:00+00:00
+=== retro-check --repo project-c --dispatch retro-12 --ledger <TMP>/ledger.jsonl --now 2026-11-20T21:00:00Z
 rc: 0
-dispatched: 3 retro group(s) for cianz in the last 24 h (cap 3)
+dispatched: 3 retro group(s) for project-c in the last 24 h (cap 3)
 action: continue retro-12: already counted on 2026-11-20T11:00:00+00:00; take it through Steps 2-5 with its lane (references/improvement.md)
-=== retro-check --repo cianz --dispatch retro-12 --ledger <TMP>/ledger.jsonl --now 2026-11-20T21:00:00Z --full
+=== retro-check --repo project-c --dispatch retro-12 --ledger <TMP>/ledger.jsonl --now 2026-11-20T21:00:00Z --full
 rc: 0
-dispatched: 3 retro group(s) for cianz in the last 24 h (cap 3)
+dispatched: 3 retro group(s) for project-c in the last 24 h (cap 3)
 action: continue retro-12: already counted on 2026-11-20T11:00:00+00:00; take it through Steps 2-5 with its lane (references/improvement.md)
+=== retro-check --repo running --ledger <TMP>/ledger.jsonl --now 2026-11-20T21:00:00Z
+rc: 0
+action: retro already running (started 2026-11-20T20:30:00+00:00)
+=== retro-check --repo running --ledger <TMP>/ledger.jsonl --now 2026-11-20T21:00:00Z --full
+rc: 0
+action: retro already running (started 2026-11-20T20:30:00+00:00)
+=== retro-check --repo running --ledger <TMP>/ledger.jsonl --now 2026-11-21T02:30:00Z
+rc: 0
+friction: 1 new row(s) for running since the first row (no retro logged)
+severity: P1 1
+category: tool-economy 1
+action: run retro for running (1 new friction row(s), 1 P0/P1) in a fresh session on a clean worktree at origin/main (T3 Code: run_scheduled_task_now on the repo's retro task), scoped to threads and ledger rows since the first row (references/improvement.md)
+=== retro-check --repo running --ledger <TMP>/ledger.jsonl --now 2026-11-21T02:30:00Z --full
+rc: 0
+friction: 1 new row(s) for running since the first row (no retro logged)
+severity: P1 1
+category: tool-economy 1
+  2026-11-20T20:00:00+00:00 P1 tool-economy task-1: duplicate retro
+action: run retro for running (1 new friction row(s), 1 P0/P1) in a fresh session on a clean worktree at origin/main (T3 Code: run_scheduled_task_now on the repo's retro task), scoped to threads and ledger rows since the first row (references/improvement.md)

@@ -23,8 +23,8 @@ Reach this section when a child reports obstacles, a delegation or child fails (
 1. **Log friction**: one row per environment obstacle in a child's `## Obstacles / not verified`, per Step 6 failure (including a delegation call that fails before any child exists), and per owner correction of any kind (environment, process, or policy):
    `python3 scripts/orch.py log --event friction --repo <name> --ref <item> --category <slug> --severity P0|P1|P2|P3 --note "<one line>"`
    `--category` takes the `retro` skill's seven categories: `navigation`, `automated-checks`, `coding-standards`, `agents-md`, `tool-economy`, `no-ops`, `information-access`. Write the note as a one-line summary of what went wrong, under the ledger rules above; `log` redacts paths, secret values, and prompt text only as a backstop.
-2. **Check at batch close**: when a batch closes, run `python3 scripts/orch.py retro-check --repo <name>` for each repo the batch touched and follow its `action:` line (without Python: a retro at 3 new friction rows since that repo's last `retro` row, or at any P0/P1).
-3. **Run the retro in a fresh session**: on a clean worktree of the repo at origin/main, scoped to threads and ledger rows since the last retro (T3 Code: start the repo's on-demand scheduled retro task with `run_scheduled_task_now`), so the orchestrator's own context stays out of it. The repo's `retro-dispatch` files one GitHub issue per verified group, labelled `retro` and `retro:<lane>`, with the probe, evidence, proposed fix, and group JSON; an `upstream` group gets the same kind of tracking issue, labelled `retro:upstream`, and nothing is filed upstream before the owner approves it there. The run ends with `python3 scripts/orch.py log --event retro --repo <name>`.
+2. **Check at batch close**: run `python3 scripts/orch.py retro-check --repo <name>` for each touched repo and follow its `action:` line. Without Python, skip a retro with an unfinished start under 6 h old. Run at 3 new friction rows or any P0/P1 after the last completed retro's start (legacy rows use the finish).
+3. **Run the retro in a fresh session**: use the repo's on-demand T3 Code task (`run_scheduled_task_now`) or a clean worktree at `origin/main`. The retro first runs `python3 scripts/orch.py log --event retro --phase start --if-due --repo <name>`. On `retro already running` or `no retro remains due`, end the invocation. On `run retro`, retain its claim ID and review threads and rows since the cutoff above. `retro-dispatch` files one issue per verified group with probe, evidence, proposed fix, group JSON, and labels `retro` and `retro:<lane>`. An `upstream` tracking issue needs owner approval before filing upstream. Finish with `python3 scripts/orch.py log --event retro --repo <name> --claim <ID>`.
 4. **Dispatch the issues**: right before each `retro` issue starts (after its owner approval, for `confirm` and `upstream`), run `python3 scripts/orch.py retro-check --repo <name> --dispatch <issue>` and follow its `action:` line; it records the dispatch and holds past 3 groups per repo in any 24 h, across batches, rechecking a group whose earlier record fell out of that window. Then take the issue through Steps 2–5 like any other work, with its lane as the landing authority:
 
    | Lane | Publish and land |
@@ -40,7 +40,7 @@ Reach this section when a child reports obstacles, a delegation or child fails (
 
    Triage the out-of-scope issues children filed (`references/brief-template.md`) into the next batch.
 
-*Done when*: every environment obstacle, Step 6 failure, and owner correction has a friction row; `retro-check` ran for each repo of the closed batch; any retro it called for ran in a fresh session and logged `event: retro`; each dispatched `retro` issue passed `retro-check --dispatch`; every landed one passed the lane re-check on its final SHA, and every `pr-only` or `confirm` PR stopped ready with `hold`; and children's out-of-scope issues sit in the next batch.
+*Done when*: every environment obstacle, Step 6 failure, and owner correction has a friction row. Each repo got a `retro-check` at batch close. Each fresh retro logged its start and finish, and duplicate invocations exited on `retro already running`. Each dispatched issue passed `retro-check --dispatch`. Landed issues passed the lane re-check on their final SHA, `pr-only` and `confirm` PRs stopped ready with `hold`, and out-of-scope issues sit in the next batch.
 
 ## Calibrating the default ladder
 
@@ -63,6 +63,8 @@ During a consumer repo's retrospective (`retro` / `retro-dispatch`), inspect rec
 - **Unrated model**: model missing scores or outdated benchmark data — open a PR updating `skills/agent-orchestration/catalog.yaml` with `python3 skills/agent-orchestration/scripts/orch.py check` passing.
 
 Include the relevant `ledger.jsonl` lines as evidence (still free of secrets, prompts, or private code).
+
+Answer the template's **Generality** question with the rule for other provider and subscription mixes. Use placeholders for accounts and plans.
 
 When filing an upstream finding, propose an enforceable fix (an `orch.py check` rule, a test, CI, or a pinned rule in `osnoser1/agent-orchestration`) before a wording change.
 

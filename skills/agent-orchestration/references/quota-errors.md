@@ -12,7 +12,8 @@ Run `python3 scripts/orch.py probe` during discovery to refresh `used_percent`, 
 - **Exit codes (`orch.py`)** (the final `action:` line carries the decision; follow it instead of reading exit codes): `0` ok (including a `STAGE` plan, provisional selection, or an allowed `defer` hold/queue/ask) · `1` validation/usage error · `2` no tier match (`select` / `exhaust` with selection args) · `3` blocked by pre-flight threshold or policy gate (`low` ≥`low_threshold`, gated, or `ui_fallback: defer|ask`) · `4` quota hit (`exhausted` / ≥`exhausted_threshold`, or `select` / `exhaust` waiting on an exhausted tier-meeting model or reviewer) · `5` `defer` refused (a usable model exists; dispatch or stage now). `escalate` exits `2` when no higher rung exists and `3` at its cap or when it asks the user (`references/escalation.md`).
 
 ## Reactive error parsing (`scripts/orch.py exhaust`)
-Trigger on messages containing `"hit your (weekly|usage) limit"`, `"quota reached"`, `"rate limit"`, `"try again at"`, or `"resets"`:
+
+Trigger on messages containing `"hit your (weekly|usage) limit"`, `"quota reached"`, `"rate limit"`, `"try again at"`, or `"resets"`. A parsed reset close to a recorded window's reset marks that window exhausted and preserves its usage reading.
 
 | Message | Parse | Write |
 |---|---|---|

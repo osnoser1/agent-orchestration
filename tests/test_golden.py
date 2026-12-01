@@ -34,7 +34,7 @@ import orch  # noqa: E402
 AVAIL = {  # --available sets: healthy, low/instance ids, emergency/coordinator, tier-meeting models exhausted
     "main": "claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,"
             "antigravity:gemini-4-neon,antigravity:claude-opus-5-5",
-    "low": "claudeAgent_claude_extra:claude-opus-5-5,claudeAgent_claude_extra:claude-haiku-5-5,spent:gpt-6-2-sol,"
+    "low": "claudeAgent_secondary_01:claude-opus-5-5,claudeAgent_secondary_01:claude-haiku-5-5,spent:gpt-6-2-sol,"
            "antigravity:gemini-4-hydrogen,antigravity:claude-sonnet-5-5,openai-api:gpt-6-2-sol",
     "edge": "codex:gpt-6-2-astra,codex:gpt-6-1-terra,antigravity:gemini-pro-orchestrator-neon,claudeAgent:claude-fable-5-2",
     "spent": "spent:claude-opus-5-5,spent:gpt-6-2-sol,antigravity:claude-opus-5-5,codex:gpt-6-1-terra,codex:gpt-6-luna",
@@ -72,6 +72,9 @@ def matrix():
     for cx in ("hard", "frontier"):
         sel.append(["select", "--role", "implementer", "--complexity", cx, "--risk", "medium",
                     "--available", reset_avail, *common("quota-manual-reset.yaml")])
+    pace = ["select", "--complexity", "hard", "--risk", "medium", "--ref", "worker-1",
+            "--available", "provider-a:claude-opus-5-5,subscription-b:claude-opus-5-5", *common("quota-pace.yaml")]
+    sel += [pace, [*pace[:-1], "2026-11-20T22:02:00Z"]]
     exhaust = [["exhaust", "codex", "limit reached", "--role", "implementer", "--complexity", "frontier",
                 "--risk", "medium", "--available", reset_avail, *common("quota-manual-reset.yaml")]]
     rubric = ("--size", "--uncertainty", "--deps", "--consequences", "--verification", "--coordination")
@@ -121,9 +124,11 @@ def matrix():
     ]
     plan_check = [["plan-check", "<TMP>/" + f, *x] for f in ("plan-bounded.md", "plan-log.md", "missing.md", "plan-items.md")
                   for x in ([], ["--max-lines", "3", "--max-kb", "1"])]
-    retro_check = [["retro-check", "--repo", r, "--ledger", "<TMP>/ledger.jsonl"] for r in ("demo", "shop", "cianz", "/src/none")]
+    retro_check = [["retro-check", "--repo", r, "--ledger", "<TMP>/ledger.jsonl"] for r in ("demo", "shop", "project-c", "/src/none")]
     retro_check += [["retro-check", "--repo", r, "--dispatch", ref, "--ledger", "<TMP>/ledger.jsonl", "--now", NOW]
-                    for r, ref in (("shop", "retro-5"), ("cianz", "retro-14"), ("cianz", "retro-12"))]
+                    for r, ref in (("shop", "retro-5"), ("project-c", "retro-14"), ("project-c", "retro-12"))]
+    retro_check += [["retro-check", "--repo", "running", "--ledger", "<TMP>/ledger.jsonl", "--now", when]
+                    for when in (NOW, "2026-11-21T02:30:00Z")]
     return {"select": sel, "classify": classify, "history": history, "launch": launch, "escalate": escalate, "land-check": land_check,
             "plan-check": plan_check, "retro-check": retro_check, "exhaust": exhaust,
             "board": [["board", "--plans-dir", "<TMP>"], ["board", "--plans-dir", "<TMP>", "--json"], ["board", "--assets", "<TMP>/quota.yaml"]]}
@@ -141,7 +146,7 @@ def run_case(argv):
         p = subprocess.run([sys.executable, "-I", ORCH, *real], cwd=tmp, env=env, stdout=subprocess.PIPE,
                            stderr=subprocess.STDOUT, universal_newlines=True, encoding="utf-8", timeout=60)
         body = "rc: %d\n%s" % (p.returncode, p.stdout)
-        for extra, path in (("select", "quota.yaml"), ("select", "quota-orch.yaml"), ("launch", "payload.json")):
+        for extra, path in (("select", "quota.yaml"), ("select", "quota-orch.yaml"), ("select", "quota-pace.yaml"), ("launch", "payload.json")):
             if argv[0] == extra and "<TMP>/" + path in argv and os.path.exists(os.path.join(tmp, path)):
                 with open(os.path.join(tmp, path), encoding="utf-8") as fh:
                     text = fh.read()

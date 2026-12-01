@@ -25,6 +25,7 @@ REPO_ROOT = os.path.dirname(HERE)
 ORCH = os.path.join(REPO_ROOT, "skills", "agent-orchestration", "scripts", "orch.py")
 REPO = os.path.join(REPO_ROOT, "tools", "repo.py")
 AGY_SAMPLE = os.path.join(HERE, "fixtures", "agy-usage-sample.json")
+PACE_FIXTURE = os.path.join(HERE, "fixtures", "golden", "input", "quota-pace.yaml")
 NOW = "2026-11-20T21:00:00Z"
 MORE = "more (rerun with --full)"
 ESC = "\x1b"
@@ -166,6 +167,9 @@ class OrchContract(unittest.TestCase):
             Case(["log", "--event", "complete", "--ref", "NO-SELECT", "--outcome", "ok",
                   "--ledger", os.path.join(w.dir, "ledger.jsonl"), *w.common()],
                  3, ORCH_FINAL, rc=1, env=env, cwd=w.dir),
+            Case(lambda: ["log", "--event", "retro", "--phase", "start", "--repo", "my-app",
+                          "--ledger", w.write("", "new-retro.jsonl"), *w.common()],
+                 1, ORCH_FINAL, env=env, cwd=w.dir, shows=("action: run retro for my-app",)),
         ]
         hist = os.path.join(w.dir, "history-ledger.jsonl")
         with open(hist, "w", encoding="utf-8") as fh:
@@ -246,6 +250,7 @@ class OrchContract(unittest.TestCase):
                                      "severity": "P%d" % (i % 4), "note": "note-%d" % i}) + "\n")
                 fh.write(json.dumps({"event": "dispatch", "repo": "big", "ref": "retro-%d" % i, "ts": "2026-11-20T20:00:00+00:00"}) + "\n")
         retro_final = re.compile(r"^(action|ok): \S")
+        started = w.write('{"event":"retro","phase":"start","repo":"running","ts":"2026-11-20T20:00:00+00:00"}\n', "active-retro.jsonl")
         cases["retro-check"] = [
             Case(["retro-check", "--repo", "big", "--ledger", retro_ledger], 4, retro_final, last="cat-14", hides=("note-499",),
                  env=env, cwd=w.dir, shows=("action: run retro for big (500 new friction row(s), 250 P0/P1)",)),
@@ -254,6 +259,8 @@ class OrchContract(unittest.TestCase):
             Case(["retro-check", "--repo", "x" * 300, "--ledger", retro_ledger], 2, retro_final, env=env, cwd=w.dir),
             Case(["retro-check", "--repo", "y" * 300, "--dispatch", "z" * 300, "--ledger", retro_ledger, "--now", NOW], 2, retro_final,
                  env=env, cwd=w.dir, shows=("action: dispatch",)),
+            Case(["retro-check", "--repo", "running", "--ledger", started, "--now", NOW], 1, ORCH_FINAL,
+                 env=env, cwd=w.dir, shows=("action: retro already running (started 2026-11-20T20:00:00+00:00)",)),
         ]
         return cases
 
@@ -367,12 +374,17 @@ class OrchContract(unittest.TestCase):
                 "  - id: codex\n    status: ok\n" % mode, "ui-%s-assets.yaml" % mode)
         both = "claude:claude-opus-5-5,codex:gpt-6-2-sol"
         ui_avail = "claude:claude-sonnet-5-5,antigravity:claude-sonnet-5-5,antigravity:gemini-4-neon,codex:gpt-6-2-sol"
+        with open(PACE_FIXTURE, encoding="utf-8") as fh:
+            pace = w.write(fh.read(), "quota-pace.yaml")
         base = lambda assets, avail, *more: ["select", "--available", avail, *more, *w.common(assets)]  # noqa: E731
 
         def case(argv, rc, final, *shows):
             return Case(argv, 4, re.compile(final), rc=rc, shows=shows, env=w.env, cwd=w.dir)
 
         return [
+            case(base(pace, "provider-a:claude-opus-5-5,subscription-b:claude-opus-5-5", "--complexity", "hard", "--risk", "medium", "--ref", "pace-step"), 0,
+                 r"^action: queue only this step until 2026-11-20T22:02:00\+00:00 .*schedule a retry and continue other work$",
+                 "over pace: 43% used, 11% of 7d elapsed", "followup recorded: [resume] pace-step"),
             case(base(exhausted, both, "--complexity", "hard", "--risk", "high", "--ref", "a-stage"), 0,
                  r"^action: stage: dispatch Phase 1 \S+ @ \S+ now; switch to \S+ @ \S+ at the Phase 1 boundary \(earliest reset 2026-11-23T08:00:00\+00:00\)",
                  "followup recorded: [resume] a-stage"),
@@ -427,7 +439,7 @@ class OrchContract(unittest.TestCase):
                 "brief: brief.md\nrubric: {size: 1, uncertainty: 1, deps: 0, consequences: 0, verification: 0, coordination: 0}\n"
             )
         launch_avail = "claudeAgent:claude-opus-5-5," + avail.partition(",")[2]
-        long_avail = "claudeAgent_claude_extra:claude-opus-5-5," + avail.partition(",")[2]
+        long_avail = "claudeAgent_secondary_01:claude-opus-5-5," + avail.partition(",")[2]
         return [
             Case(
                 ["launch", ok_spec, "--no-probe", "--available", launch_avail, *w.common(assets)],
@@ -437,12 +449,12 @@ class OrchContract(unittest.TestCase):
             Case(
                 ["launch", long_spec, "--no-probe", "--available", long_avail, *w.common(assets)],
                 9, ORCH_FINAL, last="ex39", env=w.env, cwd=w.dir,
-                shows=("requested: claudeAgent_claude_extra:claude-opus-5-5@high", "log: orch.py log"),
+                shows=("requested: claudeAgent_secondary_01:claude-opus-5-5@high", "log: orch.py log"),
             ),
             Case(  # medium effort + long instance id + long repo: the log: line still fits (optional flags dropped, noted)
-                ["launch", long_repo_spec, "--no-probe", "--available", "claudeAgent_claude_extra:claude-opus-5-5", *w.common(assets)],
+                ["launch", long_repo_spec, "--no-probe", "--available", "claudeAgent_secondary_01:claude-opus-5-5", *w.common(assets)],
                 9, ORCH_FINAL, env=w.env, cwd=w.dir,
-                shows=("requested: claudeAgent_claude_extra:claude-opus-5-5@medium", "log: orch.py log"),
+                shows=("requested: claudeAgent_secondary_01:claude-opus-5-5@medium", "log: orch.py log"),
             ),
             Case(["launch", bad_spec, "--no-probe", *w.common(assets)], 13, CHECK_FINAL, rc=1, last="extra14", env=w.env, cwd=w.dir),
         ]
@@ -604,11 +616,19 @@ class RepoContract(unittest.TestCase):
         broken = self.fixture(self.broken)
         clean = self.fixture()
         no_base = self.fixture()
+        missing_terms = {"AO_PRIVATE_TERMS": os.path.join(clean, "absent.txt")}
+        private = self.fixture(self.repo._git_repo)
+        term_path = os.path.join(private, "synthetic-terms.txt")
+        self.repo._write(private, "synthetic-terms.txt", "example-private.account\n")
+        self.repo._append(private, "README.md", "\n" + "example-private.account\n" * 40)
         return {
             "check": [
-                Case(["check", "--root", broken], 25, CHECK_FINAL, rc=1, last="missing099"),
-                Case(["check", "--root", clean], 2, CHECK_FINAL),
-                Case(["check", "--root", no_base, "--base", "origin/no-such-ref"], 4, CHECK_FINAL, rc=1),
+                Case(["check", "--root", broken], 25, CHECK_FINAL, rc=1, last="missing099", env=missing_terms),
+                Case(["check", "--root", clean], 2, CHECK_FINAL, env=missing_terms,
+                     shows=("note: private-terms: skipped (terms file missing)",)),
+                Case(["check", "--root", no_base, "--base", "origin/no-such-ref"], 4, CHECK_FINAL, rc=1, env=missing_terms),
+                Case(["check", "--root", private], 12, CHECK_FINAL, rc=1, last="README.md:40:",
+                     env={"AO_PRIVATE_TERMS": term_path}, shows=("error: private-terms: README.md:",)),
                 Case(["check", "--self-test"], 1, CHECK_FINAL),
             ],
             "bump": [

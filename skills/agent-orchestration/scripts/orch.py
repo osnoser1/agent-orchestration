@@ -19,7 +19,7 @@
                     from its select: --event complete --ref ITEM [--role R] --outcome O) [--role implementer|reviewer|orchestrator] [--rubric K=N,...] [--requested P:M@E] [--effective P:M@E]
                     [--ui] [--reviewer R] [--surface subagent|conversation] [--outcome ok|failed|quota|stall|rework] [--findings N]
                     [--unflagged N] [--repo NAME] [--provisional] [--ref ITEM] [--failure-class C] [--assets F] [--ledger F] [--now ISO]
-                    --event friction|retro --repo NAME [--ref ITEM --category SLUG --severity P0-P3 --note TEXT]
+                    --event friction|retro --repo NAME [--ref ITEM --category SLUG --severity P0-P3 --note TEXT | --phase start [--if-due] | --claim ID]
   orch.py history   [--ref ITEM] [--last N] [--role implementer|reviewer|orchestrator [--by model,effort]] [--ledger F] [--assets F] [--catalog F]
   orch.py escalate  --role R --ref ITEM --current P:M@E --cause rework|findings|status --available ... [--findings N]
                     [--complexity C --risk R | --coordination 0|1|2] [--implementer P:M] [--approved --to P:M@E] [--dry-run]
@@ -51,6 +51,7 @@ Every command is compact by default: lists stop at 10 items (`… N more (rerun 
 reason, and `--full` prints every detail line. `<command> --help` shows one example. (tests/test_output_contract.py)
 """
 import argparse, fnmatch, glob, hashlib, json, os, re, shutil, subprocess, sys, tempfile, urllib.error, urllib.request
+import uuid
 from datetime import datetime, timedelta, timezone, date
 from email.utils import parsedate_to_datetime
 from urllib.parse import unquote
@@ -61,6 +62,10 @@ ANTHROPIC_USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 DEFAULT_LOW_THRESHOLD = 85
 DEFAULT_EXHAUSTED_THRESHOLD = 98
 DEFAULT_LAND_HOLD_HOURS = 4
+PACE_MIN_USED = 25
+PACE_MARGIN = 1.5
+SHORT_RESET_WAIT = timedelta(minutes=90)
+WINDOW_RESET_TOLERANCE = timedelta(minutes=2)
 VALID_UI_FALLBACK = ("proceed", "defer", "ask")
 VALID_BELOW_TIER = ("stage", "wait", "proceed")
 VALID_PAY_PER_USE = ("never", "ask")
@@ -86,6 +91,7 @@ RETRO_CATEGORIES = ("navigation", "automated-checks", "coding-standards", "agent
 SEVERITIES = ("P0", "P1", "P2", "P3")
 RETRO_MIN_ROWS = 3  # new friction rows that call for a retro; any P0/P1 calls for one at once (references/improvement.md)
 RETRO_DAILY_CAP = 3  # retro groups dispatched per repo in any 24 h
+RETRO_START_TIMEOUT = timedelta(hours=6)
 NOTE_MAX = 160
 NON_ATTEMPT_EVENTS = ("escalate", "friction", "retro", "dispatch")  # ledger rows that are not a select/complete attempt
 
@@ -327,6 +333,7 @@ STATUS_RANK = {"ok": 0, "low": 1, "exhausted": 2}
 FLOORS = {"T1": 20, "T2": 40, "T3": 50, "T4": 57}
 EFFORT_ORDER = {"none": 0, "low": 1, "medium": 2, "high": 3, "xhigh": 4, "max": 5, "ultra": 6}
 _WINDOW_ALIAS = {"weekly": "7d", "seven_day": "7d", "five_hour": "5h", "5h": "5h", "7d": "7d"}
+WINDOW_DURATIONS = {"session": "5h", "daily": "1d"}
 TIER = {
     "trivial": {"low": "T1", "medium": "T1", "high": "T2"},
     "standard": {"low": "T2", "medium": "T2", "high": "T3"},
@@ -392,6 +399,70 @@ def parse_cadence_or_time(val, now):
     return None
 
 
+def _window_seconds(label, reset):
+    label = str(label or "").strip().lower()
+    if label == "monthly":
+        if reset is None or (reset.year == 1 and reset.month == 1):
+            return None
+        previous = reset.replace(day=1) - timedelta(days=1)
+        start = previous.replace(day=min(reset.day, previous.day))
+        return reset.timestamp() - start.timestamp()
+    label = _WINDOW_ALIAS.get(label, WINDOW_DURATIONS.get(label, label))
+    match = re.fullmatch(r"([1-9][0-9]{0,5})([mhdw])", label)
+    if not match:
+        return None
+    count, unit = match.groups()
+    return int(count) * {"m": 60, "h": 3600, "d": 86400, "w": 604800}[unit]
+
+
+def _sampled_windows(scope):
+    windows = scope.get("windows")
+    return [w for w in windows if isinstance(w, dict)] if isinstance(windows, list) else []
+
+
+def _window_active(window, now):
+    reset = parse_time(window.get("resets_at"), now)
+    return reset is None or reset > now
+
+
+def _window_usage(window):
+    used = window.get("used_percent")
+    return used if isinstance(used, (float, int)) and not isinstance(used, bool) and 0 <= used <= 100 else None
+
+
+def _window_at_reset(windows, reset, now):
+    if reset is None or reset <= now:
+        return None
+    closest, closest_gap = None, WINDOW_RESET_TOLERANCE
+    for window in windows:
+        recorded = parse_time(window.get("resets_at"), now)
+        if recorded is None or recorded <= now:
+            continue
+        gap = abs(recorded - reset)
+        if gap < closest_gap or (closest is None and gap == closest_gap):
+            closest, closest_gap = window, gap
+    return closest
+
+
+def _scope_exhausted_until(scope, now):
+    windows = [w for w in _sampled_windows(scope) if w.get("status") == "exhausted"]
+    resets = [parse_time(w.get("resets_at"), now) for w in windows]
+    if None in resets:
+        return None
+    lock = parse_time(scope.get("exhausted_until") or (None if windows else scope.get("resets_at")), now)
+    return max(resets + ([lock] if lock else []), default=None)
+
+
+def _scope_state(scope, now):
+    st = scope.get("status", "ok")
+    if st == "exhausted":
+        until = _scope_exhausted_until(scope, now)
+        if until and until <= now:
+            low = any(w.get("status") == "low" and _window_active(w, now) for w in _sampled_windows(scope))
+            return ("low" if low else "ok"), True
+    return st, False
+
+
 def provider_next_reset(p, now):
     if not p:
         return None
@@ -445,12 +516,7 @@ def load_catalog_with_local(catalog_path, assets_path):
 
 def provider_state(assets, pid, now):
     p = next((x for x in (assets or {}).get("providers", []) or [] if x.get("id") == pid), {})
-    st = p.get("status", "ok")
-    expired = False
-    until = parse_time(p.get("exhausted_until") or p.get("resets_at"), now)
-    if st == "exhausted" and until and until <= now:
-        st = "ok"
-        expired = True
+    st, expired = _scope_state(p, now)
     return p, st, expired
 
 
@@ -463,7 +529,7 @@ def partitions_quota(p):
     p = p or {}
     if ((_infer_probe(p) or {}).get("kind")) == "antigravity":
         return True
-    return any(isinstance(g, dict) and g.get("window") for g in (p.get("groups") or []))
+    return any(isinstance(g, dict) and (g.get("window") or _sampled_windows(g)) for g in (p.get("groups") or []))
 
 
 def _model_keys(mid, model_obj=None):
@@ -494,13 +560,7 @@ def model_group(p, mid, model_obj=None):
 
 
 def group_state(g, now):
-    st = g.get("status", "ok")
-    expired = False
-    until = parse_time(g.get("exhausted_until") or g.get("resets_at"), now)
-    if st == "exhausted" and until and until <= now:
-        st = "ok"
-        expired = True
-    return st, expired
+    return _scope_state(g, now)
 
 
 def model_lock(g, mid, model_obj, now):
@@ -520,7 +580,7 @@ def model_lock(g, mid, model_obj, now):
 def _is_lock_carrier(g):
     """A group entry holding only individual-quota locks (no pool data): seeded by `exhaust`, kept by `probe`, never a pool."""
     return isinstance(g, dict) and bool(g.get("exhausted_models")) and not any(
-        k in g for k in ("status", "used_percent", "window", "exhausted_until", "resets_at"))
+        k in g for k in ("status", "used_percent", "window", "windows", "exhausted_until", "resets_at"))
 
 
 def _locked(g, mid, model_obj, now):
@@ -886,9 +946,9 @@ def classify_unmet_preference(catalog, assets, available, need, floor, now, fail
         if st == "exhausted" or (fail_on_low and st == "low"):
             offered_exhausted = True
             if g is not None and group_state(g, now)[0] == "exhausted":
-                _collect(parse_time(g.get("exhausted_until") or g.get("resets_at"), now) or candidate_next_reset(p, g, now))
+                _collect(_scope_exhausted_until(g, now) or (None if _sampled_windows(g) else candidate_next_reset(p, g, now)))
             elif prov_st == "exhausted":
-                _collect(parse_time(p.get("exhausted_until") or p.get("resets_at"), now) or provider_next_reset(p, now))
+                _collect(_scope_exhausted_until(p, now) or (None if _sampled_windows(p) else provider_next_reset(p, now)))
             elif lock_until:
                 _collect(lock_until)
             else:
@@ -935,16 +995,7 @@ def exhausted_tier_candidates(
         if prov_st != "exhausted" and gst != "exhausted" and not lock_until:
             continue
 
-        dts = [lock_until] if lock_until else []
-        if g is not None and gst == "exhausted":
-            dt = parse_time(g.get("exhausted_until") or g.get("resets_at"), now) or candidate_next_reset(p, g, now)
-            if dt and dt > now:
-                dts.append(dt)
-        if prov_st == "exhausted":
-            dt = parse_time(p.get("exhausted_until") or p.get("resets_at"), now) or provider_next_reset(p, now)
-            if dt and dt > now:
-                dts.append(dt)
-        reset_dt = max(dts) if dts else None
+        reset_dt = _cand_reset_dt(p, prov_st, g, mid, m, now, allow_cadence=True)
         reset_ts = reset_dt.timestamp() if reset_dt else float("inf")
 
         policy = p.get("policy", "normal")
@@ -996,6 +1047,37 @@ def earliest_exhausted_tier_reset(catalog, assets, available, floor, now):
     return saw, dt
 
 
+def _quota_pace(p, g, now):
+    if p.get("manual_reset") is True:
+        return None, None
+    scopes = (g,) if g and partitions_quota(p) and not _sampled_windows(p) else (p, g)
+    over_pace = []
+    complete = False
+    for scope in filter(None, scopes):
+        for w in _sampled_windows(scope) or [scope]:
+            used = _window_usage(w)
+            label = w.get("window")
+            reset = parse_time(w.get("resets_at"), now)
+            duration = _window_seconds(label, reset)
+            observed = parse_time(w.get("observed_at", scope.get("observed_at")), now)
+            if not duration or not reset or not observed or used is None:
+                continue
+            remaining = reset.timestamp() - now.timestamp()
+            window_start = reset.timestamp() - duration
+            if remaining <= 0 or not window_start <= observed.timestamp() <= now.timestamp():
+                continue
+            complete = True
+            elapsed = 100 * (duration - remaining) / duration
+            excess = used - PACE_MARGIN * elapsed
+            if used >= PACE_MIN_USED and excess > 0:
+                over_pace.append((excess, f"over pace: {_fmt_pct(used)}% used, {elapsed:.0f}% of {label} elapsed"))
+    if over_pace:
+        return max(over_pace)[1], None
+    if not complete and (p or g):
+        return None, "pace unavailable"
+    return None, None
+
+
 def candidates(
     catalog,
     assets,
@@ -1024,7 +1106,7 @@ def candidates(
         prov, _, mid = pair.partition(":")
         p, prov_st, prov_expired = provider_state(assets, prov, now)
         if prov_expired:
-            notes.append(f"{pair}: previous exhaustion expired -> treating provider as ok")
+            notes.append(f"{pair}: previous exhaustion expired -> treating provider as {prov_st}")
 
         # Filter provider and quota-group gates BEFORE catalog/unrated checks.
         if p.get("pay_per_use") or p.get("policy") == "avoid":
@@ -1043,7 +1125,7 @@ def candidates(
             st, g_expired = group_state(g, now)
             gname = g.get("name") or "group"
             if g_expired:
-                notes.append(f"{pair}: previous exhaustion in group {gname} expired -> treating as ok")
+                notes.append(f"{pair}: previous exhaustion in group {gname} expired -> treating as {st}")
             if st == "exhausted":
                 notes.append(f"{pair}: group {gname} exhausted")
                 reasons["exhausted"] += 1
@@ -1102,7 +1184,12 @@ def candidates(
 
         policy = p.get("policy", "normal")
         pol_rank = POLICY.get(policy, 2)
-        low_pen = int(st == "low" and eff_floor >= t3_floor and p.get("manual_reset") is not True)
+        pace, pace_missing = _quota_pace(p, g, now)
+        pace_note = pace or pace_missing
+        if (pace and eff_floor >= t3_floor) or (pace_missing and _FULL):
+            notes.append(f"{pair}: {pace_note}")
+        pace_penalty = pace is not None and policy in ("normal", "preserve")
+        low_pen = int((st == "low" or pace_penalty) and eff_floor >= t3_floor and p.get("manual_reset") is not True)
         # Weak on T3+ work: a low-confidence score, or a best rated score (<= max_effort) less than 3 points above the floor.
         top = top_effort(m, emerg, max_effort=max_effort) or be
         weak = 1 if eff_floor >= t3_floor and (m.get("confidence") == "low" or top[1] < eff_floor + 3) else 0
@@ -1131,11 +1218,19 @@ def candidates(
                 "score": be[1],
                 "policy": policy,
                 "status": st,
+                "over_pace": bool(pace),
+                "pace_note": pace_note,
                 "resets": nxt.isoformat(timespec="seconds") if nxt else None,
                 "key": key,
             }
         )
     return out, notes, reasons
+
+
+def _picked_pace_notes(candidate):
+    if not _FULL and candidate["policy"] == "preserve" and not candidate["over_pace"] and candidate["pace_note"]:
+        return [f"note: {candidate['pace_note']}: {candidate['pair']}"]
+    return []
 
 
 def _fmt_cand(c):
@@ -1204,27 +1299,13 @@ def reviewer_tier(tier, risk):
     return tier if risk != "high" else "T" + str(min(4, int(tier[1]) + 1))
 
 
-def pick_reviewer(catalog, assets, avail, floors, rt, now, impl_model, fail_on_low, tier_only=False):
+def _pick_reviewer(meet, anyc, impl_model, floor):
     """Return `(stage, candidate, below_tier)` for the first usable reviewer, or None.
 
-    Capability before independence (references/review.md): different family meeting `rt` ->
-    same family, different model, meeting `rt` -> different family below `rt` (best score) ->
-    same family, different model, below `rt` (best score) -> same model.
+    Capability before independence (references/review.md): different family meeting the floor ->
+    same family, different model, meeting the floor -> different family below the floor (best score) ->
+    same family, different model, below the floor (best score) -> same model.
     """
-    meet, _, _ = candidates(catalog, assets, avail, floors[rt], floors, now, fail_on_low=fail_on_low)
-    anyc, _, _ = candidates(
-        catalog,
-        assets,
-        avail,
-        0,
-        floors,
-        now,
-        fail_on_low=fail_on_low,
-        pick_top=True,
-        task_floor=floors[rt],
-    )
-    meet.sort(key=lambda c: c["key"])
-    anyc.sort(key=lambda c: (-c["score"], c["key"]))
     fam, mid = impl_model["family"], impl_model["id"]
     diff = lambda c: c["model"]["family"] != fam
     same_fam = lambda c: c["model"]["family"] == fam and c["model"]["id"] != mid
@@ -1237,12 +1318,10 @@ def pick_reviewer(catalog, assets, avail, floors, rt, now, impl_model, fail_on_l
         (5, meet, same_model),
         (5, anyc, same_model),
     )
-    if tier_only:
-        order = tuple(step for step in order if step[1] is meet)
     for stage, pool, pred in order:
-        hit = [c for c in pool if pred(c)]
-        if hit:
-            return stage, hit[0], hit[0]["score"] < floors[rt]
+        hit = next((c for c in pool if pred(c)), None)
+        if hit is not None:
+            return stage, hit, hit["score"] < floor
     return None
 
 
@@ -1342,16 +1421,89 @@ def _schedule_resume(label, earliest_dt):
     return resume_iso
 
 
+def _known_window_blocker(scope, now):
+    windows = _sampled_windows(scope) or [scope]
+    blocking = [w for w in windows if w.get("status") == "exhausted" and _window_active(w, now)]
+    until = parse_time(scope.get("exhausted_until"), now)
+    if until and until > now and _is_error_exhaustion(scope):
+        matched = _window_at_reset(windows, until, now)
+        if scope.get("unparsed") or matched is None:
+            return False
+        if matched not in blocking:
+            blocking.append(matched)
+    for window in blocking:
+        reset = parse_time(window.get("resets_at"), now)
+        if not reset or not _window_seconds(window.get("window"), reset) or _window_usage(window) is None:
+            return False
+    return bool(blocking)
+
+
+def _short_reset_target(catalog, assets, avail, meet, pick, tier, floor, now, *, ui=False, prefer_family=None, implementer=None):
+    """An equivalent tier-meeting spend-first offer whose current window limits clear soon."""
+    family = pick["model"]["family"]
+    if not meet or any(c["policy"] != "preserve" or not c["over_pace"] or c["model"]["family"] != family for c in meet):
+        return None
+    if (ui and not _model_matches_need(pick["model"], "ui-ux-review")) or (prefer_family and not _model_matches_need(pick["model"], prefer_family)):
+        return None
+    _, _, _, blocked = exhausted_tier_candidates(catalog, assets, avail, tier, floor, now)
+    for c in blocked:
+        reset, model = c["reset_dt"], c["model"]
+        if c["policy"] != "spend-first" or model["family"] != family or not reset or reset - now > SHORT_RESET_WAIT:
+            continue
+        if ui and not _model_matches_need(model, "ui-ux-review"):
+            continue
+        if implementer and model["id"] == implementer["id"] != pick["model"]["id"]:
+            continue
+        p, st, _ = provider_state(assets, c["provider"], now)
+        g = model_group(p, model["id"], model)
+        if p.get("manual_reset") is True or _locked(g, model["id"], model, now):
+            continue
+        scopes = []
+        if g is not None and group_state(g, now)[0] == "exhausted":
+            scopes.append(g)
+        mirrors_group = scopes and partitions_quota(p) and not _sampled_windows(p) and not _is_error_exhaustion(p)
+        if st == "exhausted" and not mirrors_group:
+            scopes.append(p)
+        if scopes and all(_known_window_blocker(scope, now) for scope in scopes):
+            return c
+    return None
+
+
+def _queue_short_reset(target, lines, ap, ref, now, record):
+    when = (target["reset_dt"] + RESUME_MARGIN).isoformat(timespec="seconds")
+    provider = target["provider"]
+    if record:
+        _, line = _record_resume_lines(ap, ref, f"provider:{provider}/{target['model']['id']}", when, now)
+        lines.append(line)
+    return {
+        "rc": 0,
+        "kind": "queue_step",
+        "lines": lines,
+        "action": f"queue only this step until {when} (short quota reset for {provider}); schedule a retry and continue other work",
+        "candidate": None,
+        "provider": None,
+        "reviewer_stage": None,
+        "provisional": False,
+        "resume_iso": when,
+    }
+
+
 def choose_reviewer(catalog, assets, avail, floors, rt, now, impl_model, fail_on_low, risk, below_tier_mode, impl_below_tier=False):
-    """Return `(pick, wait)`; `wait` is `(earliest_reset, needs)` when a high-risk `stage` or provisional `proceed` review waits for `rt`."""
+    """Return `(pick, wait, meet, notes, reasons)` from the reviewer candidate scans."""
+    floor = floors[rt]
+    meet, _, _ = candidates(catalog, assets, avail, floor, floors, now, fail_on_low=fail_on_low)
+    anyc, notes, reasons = candidates(catalog, assets, avail, 0, floors, now, fail_on_low=fail_on_low,
+                                      pick_top=True, task_floor=floor)
+    ranked = sorted(meet, key=lambda c: c["key"])
+    anyc.sort(key=lambda c: (-c["score"], c["key"]))
     if risk == "high" and (below_tier_mode == "stage" or (below_tier_mode == "proceed" and impl_below_tier)):
-        pick = pick_reviewer(catalog, assets, avail, floors, rt, now, impl_model, fail_on_low, tier_only=True)
+        pick = _pick_reviewer(ranked, (), impl_model, floor)
         if pick:
-            return pick, None
-        saw, earliest_dt, needs, _ = exhausted_tier_candidates(catalog, assets, avail, rt, floors[rt], now)
+            return pick, None, meet, notes, reasons
+        saw, earliest_dt, needs, _ = exhausted_tier_candidates(catalog, assets, avail, rt, floor, now)
         if saw:
-            return None, (earliest_dt, needs)
-    return pick_reviewer(catalog, assets, avail, floors, rt, now, impl_model, fail_on_low), None
+            return None, (earliest_dt, needs), meet, notes, reasons
+    return _pick_reviewer(ranked, anyc, impl_model, floor), None, meet, notes, reasons
 
 
 def _show_entry(pair):
@@ -1415,10 +1567,20 @@ def _eval_select_reviewer(
     impl_below_tier = best_effort(m, floors[tier], emerg) is None
     detail(f"tier {tier} (>= {floors[tier]}); reviewer tier {rt} (>= {floors[rt]})")
     detail(f"implementer (given): {m['family']} / {m['id']}")
-    pick, wait = choose_reviewer(
+    pick, wait, meet, notes, reasons = choose_reviewer(
         catalog, assets, avail, floors, rt, now, m, fail_on_low, a.risk, below_tier_mode, impl_below_tier=impl_below_tier
     )
     if pick:
+        if not pick[2]:
+            lines.extend(_note_lines(
+                f"{c['pair']}: {c['pace_note']}" for c in meet
+                if c["pace_note"] and (floors[rt] >= floors["T3"] if c["over_pace"] else _FULL)
+            ))
+            if not fail_on_low:
+                target = _short_reset_target(catalog, assets, avail, meet, pick[1], rt, floors[rt], now, implementer=m)
+                if target:
+                    return _queue_short_reset(target, lines, ap, ref, now, record_followups)
+        lines.extend(_picked_pace_notes(pick[1]))
         lines.extend(_reviewer_lines(rt, pick, m, floors[rt], always=True))
         act = (
             f"dispatch reviewer {_cand_ref(pick[1])} now"
@@ -1471,17 +1633,6 @@ def _eval_select_reviewer(
             "provisional": False,
             "resume_iso": resume_iso,
         }
-    _, notes, reasons = candidates(
-        catalog,
-        assets,
-        avail,
-        0,
-        floors,
-        now,
-        fail_on_low=fail_on_low,
-        pick_top=True,
-        task_floor=floors[rt],
-    )
     detail("NO REVIEWER: no non-excluded model remains (quota recovery order in references/harnesses.md)")
     lines.extend(_note_lines(notes))
     if reasons["threshold"] > 0 or (reasons["gated"] > 0 and reasons["exhausted"] == 0):
@@ -1903,6 +2054,8 @@ def _eval_select_orchestrator(a, catalog, assets, avail, floors, now, ap=None, a
             detail(f"  switch: {_fmt_cand(switch_rung)}")
     if ignored_line:
         lines.append(ignored_line)
+    if not phase:
+        lines.extend(_picked_pace_notes(same_rungs[0]))
     lines.extend(_note_lines(extra_notes))
     phase_act = None
     if phase:
@@ -2245,6 +2398,7 @@ def _eval_select(a, record_followups=True, manual_reset=False, assets_override=N
                 detail(f"reviewer ({rt}): high-risk work under stage takes a reviewer meeting {rt} (>= {floors[rt]}); select it when the review step starts in phase 2")
             else:
                 detail(f"reviewer ({rt}): select when the review step starts in phase 2 (fallback order)")
+            lines.extend(_picked_pace_notes(impl))
             lines.extend(_note_lines(notes))
             lines.extend(_due_lines(due_followups(catalog, assets, now, available=avail)))
             act = (
@@ -2280,7 +2434,7 @@ def _eval_select(a, record_followups=True, manual_reset=False, assets_override=N
                 if ref_val:
                     assets = load_file(ap)
             detail(f"implementer: {fmt(impl)}")
-            pick, wait = choose_reviewer(
+            pick, wait, *_ = choose_reviewer(
                 catalog, assets, avail, floors, rt, now, impl["model"], bool(a.fail_on_low), a.risk, below_tier_mode, impl_below_tier=True
             )
             if pick:
@@ -2290,6 +2444,7 @@ def _eval_select(a, record_followups=True, manual_reset=False, assets_override=N
                     f"reviewer ({rt}): high-risk work under {below_tier_mode} takes a reviewer meeting {rt} (>= {floors[rt]}); "
                     f"wait for one to renew (needs {wait[1]})"
                 )
+            lines.extend(_picked_pace_notes(impl))
             lines.extend(_note_lines(notes))
             lines.extend(_due_lines(due_followups(catalog, assets, now, available=avail)))
             act = (
@@ -2358,6 +2513,11 @@ def _eval_select(a, record_followups=True, manual_reset=False, assets_override=N
 
     impl = cands[0]
     fmt = _fmt_cand
+    if not a.fail_on_low:
+        target = _short_reset_target(catalog, assets, avail, cands, impl, tier, floors[tier], now, ui=a.ui, prefer_family=prefer_family)
+        if target:
+            lines.extend(_note_lines(notes))
+            return _queue_short_reset(target, lines, ap, _resume_ref(ref_arg, assets_exists), now, record_followups)
 
     pref_need = None
     pref_kind = None
@@ -2448,7 +2608,7 @@ def _eval_select(a, record_followups=True, manual_reset=False, assets_override=N
     detail(f"implementer: {fmt(impl)}")
 
     rt = reviewer_tier(tier, a.risk)
-    pick, wait = choose_reviewer(
+    pick, wait, *_ = choose_reviewer(
         catalog, assets, avail, floors, rt, now, impl["model"], bool(a.fail_on_low), a.risk, below_tier_mode
     )
     if pick:
@@ -2458,6 +2618,7 @@ def _eval_select(a, record_followups=True, manual_reset=False, assets_override=N
             f"reviewer ({rt}): high-risk work under {below_tier_mode} takes a reviewer meeting {rt} (>= {floors[rt]}); "
             f"wait for one to renew (needs {wait[1]})"
         )
+    lines.extend(_picked_pace_notes(impl))
     lines.extend(_note_lines(notes))
     lines.extend(_due_lines(due_followups(catalog, assets, now, available=avail)))
     act = (
@@ -3202,19 +3363,19 @@ def launch_cmd(a):
         tier = TIER[complexity][risk]
         cands, notes, _ = candidates(catalog, assets, avail, floors[tier], floors, now)
         cands.sort(key=lambda c: c["key"])
-        if not cands:
+        if not cands or _short_reset_target(catalog, assets, avail, cands, cands[0], tier, floors[tier], now):
             return _fail_non_dispatch(notes, f"select --complexity {complexity} --risk {risk} --available {avail_arg}")
         cand, role_head = cands[0], f"role: implementer · {complexity}/{risk} · tier {tier}"
     else:
         tier, rev_rt = TIER[complexity][risk], reviewer_tier(TIER[complexity][risk], risk)
         rev_impl = resolve_implementer(catalog, parsed["implementer"])
         emerg = _emergency_efforts(catalog, assets, rev_impl)
-        rev_pick, _ = choose_reviewer(
+        rev_pick, _, meet, notes, _ = choose_reviewer(
             catalog, assets, avail, floors, rev_rt, now, rev_impl, False, risk,
             prefs.get("below_tier") or "stage", impl_below_tier=best_effort(rev_impl, floors[tier], emerg) is None,
         )
-        _, notes, _ = candidates(catalog, assets, avail, 0, floors, now, pick_top=True, task_floor=floors[rev_rt])
-        if not rev_pick:
+        if not rev_pick or (not rev_pick[2] and _short_reset_target(catalog, assets, avail, meet, rev_pick[1],
+                                                                   rev_rt, floors[rev_rt], now, implementer=rev_impl)):
             return _fail_non_dispatch(notes, f"select --role reviewer --complexity {complexity} --risk {risk} --implementer {parsed['implementer']} --available {avail_arg}")
         cand, role_head = rev_pick[1], f"role: reviewer · {complexity}/{risk} · tier {rev_rt} (implementer {rev_impl['id']})"
 
@@ -3454,13 +3615,18 @@ def _format_yaml_field(ind, k, v):
                 for ik, iv in item.items():
                     if iv is None:
                         continue
+                    prefix = f"{pad}  - " if first else f"{pad}    "
+                    if isinstance(iv, list) and iv and all(isinstance(x, dict) for x in iv):
+                        out.append(f"{prefix}{ik}:")
+                        out.extend(_format_yaml_field(ind + 4, ik, iv)[1:])
+                        first = False
+                        continue
                     if isinstance(iv, list):
                         rendered = "[" + ", ".join(_yaml_scalar(x) for x in iv) + "]"
                     elif isinstance(iv, dict):
                         rendered = "{" + ", ".join(f'"{str(dk).replace(chr(34), chr(39))}": {_yaml_scalar(dv)}' for dk, dv in iv.items()) + "}"
                     else:
                         rendered = _yaml_scalar(iv)
-                    prefix = f"{pad}  - " if first else f"{pad}    "
                     out.append(f"{prefix}{ik}: {rendered}")
                     first = False
             return out
@@ -3800,11 +3966,12 @@ def exhaust(a):
     individual = bool(model_arg and not group_arg and re.search(r"individual quota", a.message, re.IGNORECASE))
     unparsed_txt = "" if t else " (unparsed, +1h default)"
 
+    p = None
     if not group_arg and not model_arg and os.path.exists(ap):
         cur = load_file(ap) or {}
-        cur_p = next((x for x in (cur.get("providers") or []) if isinstance(x, dict) and x.get("id") == a.provider), None)
-        cur_groups = [g for g in ((cur_p or {}).get("groups") or []) if isinstance(g, dict)]
-        if cur_groups and partitions_quota(cur_p):
+        p = next((x for x in (cur.get("providers") or []) if isinstance(x, dict) and x.get("id") == a.provider), None)
+        cur_groups = [g for g in ((p or {}).get("groups") or []) if isinstance(g, dict)]
+        if cur_groups and partitions_quota(p):
             names = ", ".join(str(g.get("name")) for g in cur_groups)
             print(
                 f"error: {a.provider}: quota is split into groups ({names}); pass --model <id> for the model that hit "
@@ -3843,6 +4010,8 @@ def exhaust(a):
             target_g["status"] = "exhausted"
             target_g["exhausted_until"] = until
             target_g["status_note"] = raw_note
+            if window := _window_at_reset(_sampled_windows(target_g), t, now):
+                window["status"] = "exhausted"
             if not t:
                 target_g["unparsed"] = True
             else:
@@ -3853,7 +4022,8 @@ def exhaust(a):
                 fields = {"status": st, "groups": groups}
                 clear = []
                 if st == "exhausted":
-                    fields["exhausted_until"] = best.get("exhausted_until") or best.get("resets_at") or until
+                    reset = best.get("exhausted_until") or best.get("resets_at") or until
+                    fields.update(exhausted_until=reset, resets_at=reset)
                     clear.extend(["status_note", "unparsed"])
                 else:
                     clear.extend(["exhausted_until", "status_note", "unparsed"])
@@ -3888,6 +4058,10 @@ def exhaust(a):
         return _exhaust_next_action(a, ap, scoped=True)
 
     f = {"status": "exhausted", "exhausted_until": until, "status_note": quoted_note}
+    windows = _sampled_windows(p or {})
+    if window := _window_at_reset(windows, t, now):
+        window["status"] = "exhausted"
+        f["windows"] = windows
     clear = [] if not t else ["unparsed"]
     if not t:
         f["unparsed"] = "true"
@@ -3981,7 +4155,6 @@ def probe_codex(cfg, now):
                                 "used_percent": float(w["used_percent"]),
                                 "window": _fmt_window_minutes(w.get("window_minutes")),
                                 "resets_at": r_dt.astimezone(timezone.utc).isoformat(timespec="seconds") if r_dt else None,
-                                "resets_ts": r_dt.timestamp() if r_dt else 0.0,
                             }
                         )
                     if active and (best_ev_ts is None or ev_ts > best_ev_ts):
@@ -3995,12 +4168,8 @@ def probe_codex(cfg, now):
             return {"used_percent": 0, "window": "reset", "resets_at": None}, None
         return None, "unverified (no active rate-limit window in today/yesterday logs)"
 
-    chosen = max(best_windows, key=lambda w: (w["used_percent"], w["resets_ts"]))
-    return {
-        "used_percent": _fmt_pct(chosen["used_percent"]),
-        "window": chosen["window"],
-        "resets_at": chosen["resets_at"],
-    }, None
+    observed_at = datetime.fromtimestamp(best_ev_ts, timezone.utc).isoformat(timespec="seconds")
+    return _usage_sample(best_windows, observed_at), None
 
 
 def _read_claude_token(config_dir):
@@ -4070,6 +4239,15 @@ def _hhmmz(ts):
     return datetime.fromtimestamp(ts, timezone.utc).strftime("%H:%MZ")
 
 
+def _usage_sample(active, observed_at):
+    windows = [
+        {"used_percent": _fmt_pct(w["used_percent"]), "window": w["window"], "resets_at": w["resets_at"], "observed_at": observed_at}
+        for w in active
+    ]
+    summary = max(windows, key=lambda w: (w["used_percent"], w["resets_at"] or ""))
+    return {**summary, "windows": windows}
+
+
 def probe_claude(cfg, now):
     """Return (result, note). Reuses a shared cache so concurrent sessions do not hammer the usage endpoint.
 
@@ -4090,7 +4268,7 @@ def probe_claude(cfg, now):
     res, fetched = entry.get("result"), entry.get("fetched_at")
     if not (isinstance(res, dict) and isinstance(fetched, (int, float))):
         res = fetched = None
-    reset = parse_time(res.get("resets_at"), now) if res else None
+    windows = _sampled_windows(res) if res else []
     backoff = entry.get("backoff_until")
     backoff = backoff if isinstance(backoff, (int, float)) else 0
 
@@ -4103,7 +4281,7 @@ def probe_claude(cfg, now):
         )
 
     ttl = cfg.get("_cache_ttl", USAGE_CACHE_TTL)
-    if res is not None and not cfg.get("_fresh") and 0 <= ts - fetched < ttl and not (reset and reset <= now):
+    if windows and not cfg.get("_fresh") and 0 <= ts - fetched < ttl and all(_window_active(w, now) for w in windows):
         return dict(res), None
     if ts < backoff:
         return stale(f"HTTP 429, backing off until {_hhmmz(backoff)}")
@@ -4143,19 +4321,13 @@ def probe_claude(cfg, now):
                 "used_percent": float(w["utilization"]),
                 "window": win_name,
                 "resets_at": r_dt.astimezone(timezone.utc).isoformat(timespec="seconds") if r_dt else None,
-                "resets_ts": r_dt.timestamp() if r_dt else 0.0,
             }
         )
 
     if not active:
         return None, "unverified (no active usage windows returned)"
 
-    chosen = max(active, key=lambda w: (w["used_percent"], w["resets_ts"]))
-    result = {
-        "used_percent": _fmt_pct(chosen["used_percent"]),
-        "window": chosen["window"],
-        "resets_at": chosen["resets_at"],
-    }
+    result = _usage_sample(active, now.astimezone(timezone.utc).isoformat(timespec="seconds"))
     if cpath:
         _usage_cache_write(cpath, {"result": result, "fetched_at": ts, "backoff_until": 0})
     return result, None
@@ -4210,6 +4382,17 @@ def _quota_status(used_percent, threshold, exhausted_threshold=DEFAULT_EXHAUSTED
     if used_percent >= threshold:
         return "low"
     return "ok"
+
+
+def _probe_window_statuses(sample, low, exhausted, manual_reset):
+    windows = [{**w, "status": _quota_status(w["used_percent"], low, exhausted)} for w in _sampled_windows(sample)]
+    blocking = [w for w in windows if w["status"] == "exhausted"]
+    # The last binding reset determines when the pool can resume. An unknown reset takes precedence.
+    summary = max(blocking, key=lambda w: (not w.get("resets_at"), w.get("resets_at") or ""), default=sample)
+    if manual_reset:
+        for w in blocking:
+            w["status"] = "low"
+    return summary, windows
 
 
 def _summarize_groups(groups, now):
@@ -4314,19 +4497,13 @@ def parse_antigravity_usage(data, now, catalog=None, group_filter=""):
                     "used_percent": used_pct,
                     "window": win,
                     "resets_at": r_dt.astimezone(timezone.utc).isoformat(timespec="seconds") if r_dt else None,
-                    "resets_ts": r_dt.timestamp() if r_dt else 0.0,
                 }
             )
 
         if active:
-            chosen = max(active, key=lambda w: (w["used_percent"], w["resets_ts"]))
-            g_used = _fmt_pct(chosen["used_percent"])
-            g_win = chosen["window"]
-            g_reset = chosen["resets_at"]
+            sample = _usage_sample(active, now.astimezone(timezone.utc).isoformat(timespec="seconds"))
         elif saw_expired:
-            g_used = 0
-            g_win = "reset"
-            g_reset = None
+            sample = {"used_percent": 0, "window": "reset", "resets_at": None}
         else:
             continue
 
@@ -4339,9 +4516,7 @@ def parse_antigravity_usage(data, now, catalog=None, group_filter=""):
             {
                 "name": gname or "default",
                 "models": models,
-                "used_percent": g_used,
-                "window": g_win,
-                "resets_at": g_reset,
+                **sample,
             }
         )
 
@@ -4448,9 +4623,9 @@ def _probe(a, ap, cache_home=None, unsaved=False):
         for g in (groups if has_groups else []):
             if not isinstance(g, dict) or g.get("status") != "exhausted":
                 continue
-            g_until = parse_time(g.get("exhausted_until") or g.get("resets_at"), now)
-            if g_until and g_until <= now:
-                g["status"] = "ok"
+            g_status, g_expired = group_state(g, now)
+            if g_expired:
+                g["status"] = g_status
                 g.pop("exhausted_until", None)
                 g.pop("status_note", None)
                 g.pop("unparsed", None)
@@ -4477,8 +4652,7 @@ def _probe(a, ap, cache_home=None, unsaved=False):
             for mid in cleared_locks:
                 emit(f"{pid} ({mid}): expired individual lockout cleared -> ok")
 
-        p_until = parse_time(p.get("exhausted_until") or p.get("resets_at"), now)
-        p_expired = p.get("status") == "exhausted" and p_until is not None and p_until <= now
+        p_status, p_expired = _scope_state(p, now)
         # A provider lock that only mirrored an expiring group needs no separate recovery line.
         report_p = p_expired and (bool(p.get("status_note") or p.get("unparsed")) or not cleared_names)
         if has_groups and partitions_quota(p):
@@ -4523,12 +4697,12 @@ def _probe(a, ap, cache_home=None, unsaved=False):
             p_reset = parse_time(p.get("resets_at"), now)
             if p_reset and p_reset <= now:
                 clear.append("resets_at")
-            edit_provider(ap, pid, {"status": "ok"}, now=now, clear_keys=clear)
-            p["status"] = "ok"
+            edit_provider(ap, pid, {"status": p_status}, now=now, clear_keys=clear)
+            p["status"] = p_status
             for ck in clear:
                 p.pop(ck, None)
             if report_p:
-                emit(f"{pid}: expired lockout cleared -> ok")
+                emit(f"{pid}: expired lockout cleared -> {p_status}")
 
     # 2. Run probes.
     targets = [p for p in providers if (not a.provider or p.get("id") == a.provider)]
@@ -4584,9 +4758,11 @@ def _probe(a, ap, cache_home=None, unsaved=False):
                 if prev_g is not None:
                     matched_ids.add(id(prev_g))
 
-                gst = _quota_status(g["used_percent"], threshold, exhausted_threshold)
+                sample, windows = _probe_window_statuses(g, threshold, exhausted_threshold, manual_reset)
+                pct, win, reset = sample["used_percent"], sample["window"], sample.get("resets_at")
+                gst = _quota_status(pct, threshold, exhausted_threshold)
                 keep_g_err = prev_g is not None and _keep_error_exhaustion(
-                    prev_g, gst, g["used_percent"], g["window"], g.get("resets_at"), now
+                    prev_g, gst, pct, win, reset, now
                 )
                 if keep_g_err:
                     gst = "exhausted"
@@ -4596,11 +4772,13 @@ def _probe(a, ap, cache_home=None, unsaved=False):
                     "name": g["name"],
                     "models": g["models"],
                     "status": gst,
-                    "used_percent": g["used_percent"],
-                    "window": g["window"],
+                    "used_percent": pct,
+                    "window": win,
                 }
-                if g.get("resets_at"):
-                    entry["resets_at"] = g["resets_at"]
+                if windows:
+                    entry["windows"] = windows
+                if reset:
+                    entry["resets_at"] = reset
                 if keep_g_err:
                     entry["exhausted_until"] = prev_g["exhausted_until"]
                     if prev_g.get("status_note"):
@@ -4698,9 +4876,8 @@ def _probe(a, ap, cache_home=None, unsaved=False):
                 emit(f"  note: unmatched model names kept as-is: {', '.join(unmatched)}", False)
             continue
 
-        pct = result["used_percent"]
-        win = result["window"]
-        r_at = result.get("resets_at")
+        sample, windows = _probe_window_statuses(result, threshold, exhausted_threshold, manual_reset)
+        pct, win, r_at = sample["used_percent"], sample["window"], sample.get("resets_at")
         st = _quota_status(pct, threshold, exhausted_threshold)
         keep_err = _keep_error_exhaustion(p, st, pct, win, r_at, now)
         if keep_err:
@@ -4714,6 +4891,10 @@ def _probe(a, ap, cache_home=None, unsaved=False):
 
         fields = {"status": st, "used_percent": pct, "window": win}
         clear = []
+        if windows:
+            fields["windows"] = windows
+        else:
+            clear.extend(("windows", "observed_at"))
         if r_at:
             fields["resets_at"] = r_at
         else:
@@ -4730,6 +4911,10 @@ def _probe(a, ap, cache_home=None, unsaved=False):
         eff_reset = p["exhausted_until"] if keep_err else r_at
         reset_msg = f", resets {eff_reset}" if eff_reset else ""
         emit(f"{pid}: {st} ({pct}% of {win}{reset_msg})", st != "ok")
+        if len(windows) > 1:
+            for w in windows:
+                reset = f", resets {w['resets_at']}" if w.get("resets_at") else ""
+                emit(f"  window {w['window']}: {w['status']} ({w['used_percent']}% used{reset})", False)
         tally[st] = tally.get(st, 0) + 1
 
     for text in _capped([t if _FULL or not short else short for t, compact, short in lines if _FULL or compact]):
@@ -4811,21 +4996,26 @@ def _concrete_reset(now, *vals):
     return min(dts) if dts else None
 
 
-def _cand_reset_dt(p, prov_st, g, mid, m, now, fail_on_low=False):
-    """Earliest concrete time a blocked candidate becomes usable again, or None when unknown/cadence-only."""
+def _cand_reset_dt(p, prov_st, g, mid, m, now, fail_on_low=False, allow_cadence=False):
+    """When every binding limit on a candidate clears, or None when a reset is unknown."""
     gst = group_state(g, now)[0] if g is not None else "ok"
     dts = [u] if (u := _locked(g, mid, m, now)) else []
     p_vals = (p.get("exhausted_until"), p.get("resets_at"), p.get("resets"), p.get("renews"))
     if g is not None and gst == "exhausted":
-        dt = parse_time(g.get("exhausted_until") or g.get("resets_at"), now) or _concrete_reset(now, g.get("resets_at"), p.get("resets"), p.get("renews"))
-        if not (dt and dt > now):
-            return None
-        dts.append(dt)
-    if prov_st == "exhausted":
-        dt = parse_time(p.get("exhausted_until") or p.get("resets_at"), now) or _concrete_reset(now, *p_vals)
+        dt = _scope_exhausted_until(g, now)
+        if not dt and not _sampled_windows(g):
+            dt = candidate_next_reset(p, g, now) if allow_cadence else _concrete_reset(now, g.get("resets_at"), p.get("resets"), p.get("renews"))
         if dt and dt > now:
             dts.append(dt)
-        elif not (g is not None and gst == "exhausted" and partitions_quota(p)):
+        elif not allow_cadence or _sampled_windows(g):
+            return None
+    if prov_st == "exhausted":
+        dt = _scope_exhausted_until(p, now)
+        if not dt and not _sampled_windows(p):
+            dt = provider_next_reset(p, now) if allow_cadence else _concrete_reset(now, *p_vals)
+        if dt and dt > now:
+            dts.append(dt)
+        elif _sampled_windows(p) or (not allow_cadence and not (g is not None and gst == "exhausted" and partitions_quota(p))):
             return None
     if not dts and fail_on_low and (prov_st == "low" or gst == "low"):
         dt = _concrete_reset(now, *([g.get("resets_at")] if g is not None else []), *p_vals)
@@ -5019,6 +5209,11 @@ def log_cmd(a):
     if event not in ("select", "complete", "friction", "retro"):
         print(f"error: invalid event: {event}")
         _action("rerun log with a valid --event select|complete|friction|retro")
+        return 1
+    retro_start = _opt_str(a, "phase") == "start"
+    claim = _opt_str(a, "claim")
+    if ((retro_start or claim) and event != "retro") or (retro_start and claim) or (_opt_bool(a, "if_due") and not retro_start):
+        _action("use --phase start [--if-due] or --claim ID with log --event retro")
         return 1
     if event in ("friction", "retro"):
         return _log_retro_row(a, event, now, ledger_path)
@@ -5215,7 +5410,7 @@ def _cmd_repo(name):
 
 
 def _log_retro_row(a, event, now, ledger_path):
-    """`log --event friction|retro`: one friction row, or the end of a retro run (references/improvement.md)."""
+    """`log --event friction|retro`: one friction row, or a retro start/finish marker."""
     need = ("repo", "ref", "category", "severity", "note") if event == "friction" else ("repo",)
     missing = [f"--{k}" for k in need if not (_opt_str(a, k) or "").strip()]
     if missing:
@@ -5224,16 +5419,17 @@ def _log_retro_row(a, event, now, ledger_path):
         return 1
     repo = _repo_key(_opt_str(a, "repo"))
     entry = {"ts": now.isoformat(timespec="seconds"), "event": event, "repo": repo}
-    if event == "friction":
-        cat, sev = _opt_str(a, "category"), _opt_str(a, "severity")
-        if cat not in RETRO_CATEGORIES or sev not in SEVERITIES:
-            print(f"error: invalid {'--category ' + _shown(cat) if cat not in RETRO_CATEGORIES else '--severity ' + _shown(sev)}")
-            _action("rerun log with --category " + "|".join(RETRO_CATEGORIES) + " --severity " + "|".join(SEVERITIES))
-            return 1
-        note, changed = _clean_note(_opt_str(a, "note"))
-        entry.update(ref=_clean_ref(_opt_str(a, "ref")), category=cat, severity=sev, note=note)
-        if changed:
-            print("note: --note redacted to one line without paths, secrets, or prompt text; write a one-line summary")
+    if event == "retro":
+        return _log_retro_marker(ledger_path, entry, now, _opt_str(a, "phase") == "start", _opt_str(a, "claim"), _opt_bool(a, "if_due"))
+    cat, sev = _opt_str(a, "category"), _opt_str(a, "severity")
+    if cat not in RETRO_CATEGORIES or sev not in SEVERITIES:
+        print(f"error: invalid {'--category ' + _shown(cat) if cat not in RETRO_CATEGORIES else '--severity ' + _shown(sev)}")
+        _action("rerun log with --category " + "|".join(RETRO_CATEGORIES) + " --severity " + "|".join(SEVERITIES))
+        return 1
+    note, changed = _clean_note(_opt_str(a, "note"))
+    entry.update(ref=_clean_ref(_opt_str(a, "ref")), category=cat, severity=sev, note=note)
+    if changed:
+        print("note: --note redacted to one line without paths, secrets, or prompt text; write a one-line summary")
     _append_ledger(ledger_path, entry)
     print(f"logged {event} ({_shown(repo)}) -> {ledger_path}")
     return 0
@@ -5245,6 +5441,80 @@ def _ts(e):
     except ValueError:
         return None
     return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+
+
+def _retro_state(ledger_path, repo):
+    marker, since, friction = None, None, []
+    rows_at_start = 0
+    for _, e in _ledger_entries(ledger_path):
+        if e.get("repo") != repo:
+            continue
+        if e.get("event") == "retro":
+            if e.get("phase") == "start":
+                marker = e
+                rows_at_start = len(friction)
+            elif (marker or {}).get("claim") == e.get("claim"):
+                since = (marker or {}).get("ts") or e.get("ts") or "?"
+                friction = friction[rows_at_start:] if marker else []
+                marker = None
+        elif e.get("event") == "friction":
+            friction.append(e)
+    return marker, since, friction
+
+
+def _live_retro_start(marker, now):
+    started = _ts(marker) if marker else None
+    return started if started and now - started < RETRO_START_TIMEOUT else None
+
+
+def _retro_due(rows):
+    return len(rows) >= RETRO_MIN_ROWS or any(r.get("severity") in ("P0", "P1") for r in rows)
+
+
+def _retro_running(started):
+    _action(f"retro already running (started {started.isoformat(timespec='seconds')})")
+
+
+def _log_retro_marker(ledger_path, entry, now, starting, claim, if_due):
+    repo = entry["repo"]
+    os.makedirs(os.path.dirname(os.path.abspath(ledger_path)), exist_ok=True)
+    # Serialize retro markers across invocations. A process exit releases the OS lock.
+    with open(os.path.realpath(ledger_path) + ".retro.lock", "a+b") as lock:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock, fcntl.LOCK_EX)
+        except OSError as exc:
+            print(f"error: cannot lock retro ledger ({exc.strerror or exc})")
+            print("error: 1 problem(s); action: check ledger access, then retry log --event retro")
+            return 1
+        marker, _, rows = _retro_state(ledger_path, repo)
+        if starting:
+            if started := _live_retro_start(marker, now):
+                _retro_running(started)
+                return 0
+            if if_due and not _retro_due(rows):
+                print(f"ok: no retro remains due for {_shown(repo)}")
+                return 0
+            entry.update(phase="start", claim=uuid.uuid4().hex)
+        elif (marker or {}).get("claim") != claim:
+            if claim:
+                print("ok: retro claim already closed or replaced")
+                return 0
+            _action("rerun log --event retro with the --claim from this run's start action")
+            return 1
+        elif claim:
+            entry["claim"] = claim
+        _append_ledger(ledger_path, entry)
+    if starting:
+        _action(f"run retro for {_shown(repo)}; finish with --claim {entry['claim']}")
+    else:
+        print(f"ok: logged retro for {_shown(repo)}")
+    return 0
 
 
 def _retro_dispatch(a, repo, ledger_path, now):
@@ -5270,22 +5540,19 @@ def _retro_dispatch(a, repo, ledger_path, now):
 
 
 def retro_check_cmd(a):
-    """Friction rows for one repo since its last `retro` row: run a retro at RETRO_MIN_ROWS rows or any P0/P1."""
+    """Run at RETRO_MIN_ROWS friction rows or any P0/P1, unless the repo has a live retro start."""
     _begin(a)
     ap = _opt_str(a, "assets") or def_assets()
     ledger_path = _opt_str(a, "ledger") or def_ledger(ap)
     repo = _repo_key(a.repo)
+    now = get_now(_opt_str(a, "now"))
     if _opt_str(a, "dispatch"):
-        return _retro_dispatch(a, repo, ledger_path, get_now(_opt_str(a, "now")))
+        return _retro_dispatch(a, repo, ledger_path, now)
     name = _shown(repo)
-    since, rows = None, []
-    for _, e in _ledger_entries(ledger_path):
-        if e.get("repo") != repo:
-            continue
-        if e.get("event") == "retro":
-            since, rows = e.get("ts") or "?", []
-        elif e.get("event") == "friction":
-            rows.append(e)
+    marker, since, rows = _retro_state(ledger_path, repo)
+    if started := _live_retro_start(marker, now):
+        _retro_running(started)
+        return 0
     print(f"friction: {len(rows)} new row(s) for {name} since " + (f"the retro of {since}" if since else "the first row (no retro logged)"))
     sev = {s: sum(1 for r in rows if r.get("severity") == s) for s in SEVERITIES}
     cats = {}
@@ -5298,11 +5565,10 @@ def retro_check_cmd(a):
         for r in rows:
             print(f"  {r.get('ts')} {r.get('severity')} {r.get('category')} {r.get('ref')}: {r.get('note')}")
     urgent = sev["P0"] + sev["P1"]
-    if len(rows) >= RETRO_MIN_ROWS or urgent:
+    if _retro_due(rows):
         why = f"{len(rows)} new friction row(s)" + (f", {urgent} P0/P1" if urgent else "")
         _action(f"run retro for {name} ({why}) in a fresh session on a clean worktree at origin/main (T3 Code: run_scheduled_task_now "
-                f"on the repo's retro task), scoped to threads and ledger rows since {since or 'the first row'}; "
-                f"it ends with orch.py log --event retro --repo {_cmd_repo(repo)} (references/improvement.md)")
+                f"on the repo's retro task), scoped to threads and ledger rows since {since or 'the first row'} (references/improvement.md)")
         return 0
     print(f"ok: no retro for {name} yet ({len(rows)} new friction row(s), no P0/P1; a retro starts at {RETRO_MIN_ROWS} or any P0/P1)")
     return 0
@@ -7249,7 +7515,7 @@ EXAMPLES = {  # one example per subcommand, shown at the end of `<command> --hel
     "land-check": "land-check --ref PR-42 --risk high --available claude:claude-opus-5-5,antigravity:gemini-4-neon",
     "policy": "policy --check",
     "plan-check": "plan-check ~/.config/agent-orchestration/plans/queue.md",
-    "retro-check": "retro-check --repo shop-together",
+    "retro-check": "retro-check --repo my-app",
     "board": "board --plans-dir ~/.config/agent-orchestration/plans",
 }
 
@@ -7262,7 +7528,7 @@ def build_parser():
     sub = ap.add_subparsers(dest="cmd", required=True, metavar="<command>")  # the docstring lists the commands
     for n in ("check", "probe", "classify", "select", "launch", "defer", "followups", "log", "history", "escalate", "exhaust", "status", "failure", "scope", "land-check", "policy", "plan-check", "retro-check", "board"):
         usage = (
-            "orch.py log [options] [--event select|complete|friction|retro] [--category SLUG --severity P0-P3 --note TEXT] [--ui] [--surface subagent|conversation] [--repo NAME] [--assets F] [--ledger F] [--now ISO] [--full]"
+            "orch.py log [options] [--event select|complete|friction|retro] [--category SLUG --severity P0-P3 --note TEXT] [--phase start [--if-due] | --claim ID] [--ui] [--surface subagent|conversation] [--repo NAME] [--assets F] [--ledger F] [--now ISO] [--full]"
             if n == "log"
             else "orch.py launch <spec> [options]"
             if n == "launch"
@@ -7359,6 +7625,9 @@ def build_parser():
         if n == "log":
             p.add_argument("--ledger", help=argparse.SUPPRESS)
             p.add_argument("--event", choices=["select", "complete", "friction", "retro"], help=argparse.SUPPRESS)
+            p.add_argument("--phase", choices=["start"], help=argparse.SUPPRESS)
+            p.add_argument("--if-due", action="store_true", help=argparse.SUPPRESS)
+            p.add_argument("--claim", help=argparse.SUPPRESS)
             p.add_argument("--complexity", choices=list(TIER), help="select: required with --risk/--provider/--model/--effort; complete: inherited from its select")
             p.add_argument("--risk", choices=["low", "medium", "high"])
             p.add_argument("--ui", action="store_true", help=argparse.SUPPRESS)
