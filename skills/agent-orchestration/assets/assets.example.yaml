@@ -27,10 +27,9 @@ preferences:
 providers:
   # id = provider id your harness uses for delegation.
   # policy: ending | spend-first | normal | preserve | avoid
-  # status: ok | low | exhausted (expired exhausted_until / resets_at clears to ok automatically).
+  # status: ok | low | exhausted (exhaustion clears after all binding windows reset).
   # probe: optional automatic quota source for `orch.py probe`.
-  - id: claude
-    plan: Claude subscription
+  - id: provider-a
     policy: preserve
     status: ok
     probe: {kind: claude, config_dir: ~/.claude}
@@ -39,14 +38,14 @@ providers:
     #   used_percent: 100
     #   window: 7d
     #   resets_at: 2026-11-23T08:00:00+00:00
+    #   windows: one entry per reading with used_percent, window, resets_at, observed_at, and status
     #   exhausted_until: 2026-11-23T08:00:00+00:00
     #   status_note: "You've hit your weekly limit · resets Nov 23, 3am (America/New_York)"
     resets: weekly
-  - id: claude-extra
-    plan: Claude subscription (secondary account)
+  - id: subscription-b
     policy: normal
     status: ok
-    probe: {kind: claude, config_dir: ~/.claude_extra}
+    probe: {kind: claude, config_dir: ~/.claude_secondary}
     resets: weekly
   - id: antigravity
     plan: Antigravity subscription

@@ -25,8 +25,9 @@ token `claude-opus` (trailing `-` and `.` are stripped), so allow `claude-opus`;
 an effort suffix (`-high`, ...) on a catalog id needs no entry.
 
 Output: one line per problem, `error: <rule>: <message>` (fails the run);
-`note:` lines (information only) appear with --full. Rules: version, version-git
-(git could not answer for --base), harness, links, pointers, budget, leak, model, pinned, skills, cli, done-when.
+`note:` lines appear with --full, except when a check needs to report that it skipped optional input.
+Rules: version, version-git (git could not answer for --base), harness, links, pointers, budget,
+leak, private-terms, model, pinned, skills, cli, done-when.
 
 Rule `pointers`: in skills/**/*.md, README.md and AGENTS.md, a section pointer ``(`references/x.md`, **Heading**``
 (any `, step N` tail is ignored) must name a heading of that file, ignoring case, backticks, emphasis and a trailing
@@ -72,6 +73,7 @@ RULE_FIX = {  # one fix hint per rule, joined into the closing `error: N problem
     "links": "fix or remove the broken link or anchor",
     "budget": "shorten the file to its budget",
     "leak": "replace the path or email with a placeholder",
+    "private-terms": "replace private terms with placeholders or fix the check input named above",
     "model": "use a catalog id or alias, or add the token to tools/model-id-allowlist.json",
     "pinned": "restore the pinned phrase, or change it together with its tools/pinned-rules.json entry",
     "skills": "restore skills/*/SKILL.md",
@@ -124,14 +126,17 @@ class Report:
     def __init__(self):
         self.lines = []  # (kind, text)
         self.briefs = []  # short facts for the closing `ok:` line
+        self.compact_notes = []
 
     def error(self, rule, msg):
         self.lines.append(("error", "%s: %s" % (rule, msg)))
 
-    def note(self, msg, brief=False):
+    def note(self, msg, brief=False, compact=False):
         self.lines.append(("note", msg))
         if brief:
             self.briefs.append(msg)
+        if compact:
+            self.compact_notes.append("note: " + msg)
 
     @property
     def errors(self):
@@ -141,13 +146,13 @@ class Report:
         return ["%s: %s" % (k, t) for k, t in self.lines]
 
     def render_compact(self, full=False):
-        """Error lines grouped by rule and capped per rule; notes only with --full."""
+        """Error lines grouped and capped per rule, plus notes selected for compact output."""
         if full:
             return self.render()
         groups = {}
         for t in self.errors:
             groups.setdefault(t.split(":", 1)[0], []).append("error: " + t)
-        return [line for lines in groups.values() for line in capped(lines, False)]
+        return [line for lines in groups.values() for line in capped(lines, False)] + self.compact_notes
 
     def closing(self):
         """The last line: `ok: …` or `error: N problem(s); action: …`."""
@@ -549,6 +554,47 @@ def check_leaks(report, md_files, texts):
                 report.error("leak", "%s:%d: email address %s@%s" % (rel, lineno, local, domain))
 
 
+def check_private_terms(root, report, run, terms_file=None):
+    if terms_file is None:
+        terms_file = os.path.expanduser(os.environ.get("AO_PRIVATE_TERMS") or "~/.config/agent-orchestration/private-terms.txt")
+    try:
+        with open(terms_file, encoding="utf-8-sig") as fh:
+            terms = {line.casefold() for line in map(str.strip, fh) if line and not line.startswith("#")}
+    except FileNotFoundError:
+        report.note("private-terms: skipped (terms file missing)", compact=True)
+        return
+    except (OSError, UnicodeError):
+        report.error("private-terms", "cannot read the terms file (AO_PRIVATE_TERMS)")
+        return
+    if not terms:
+        return
+
+    rc, paths = run(["git", "ls-files", "--cached", "-z", "--", "skills/", "tools/", "AGENTS.md", "README.md"], root)
+    if rc:
+        report.error("private-terms", "cannot list tracked files in this checkout")
+        return
+    for rel in sorted(set(paths.rstrip("\0").split("\0")) - {"", "tools/repo.py"}):
+        if "tests" in rel.split("/") or os.path.basename(rel).startswith("test_"):
+            continue
+        path = os.path.join(root, rel)
+        try:
+            if os.path.islink(path):
+                lines = os.readlink(path).splitlines()
+            elif os.path.isdir(path):
+                continue
+            else:
+                with open(path, encoding="utf-8", errors="replace") as fh:
+                    lines = fh.readlines()
+            for number, line in enumerate(lines, 1):
+                folded = line.casefold()
+                if any(term in folded for term in terms):
+                    report.error("private-terms", "%s:%d: private term" % (rel, number))
+        except FileNotFoundError:
+            continue
+        except OSError:
+            report.error("private-terms", "%s: could not read tracked file" % rel)
+
+
 def check_models(root, report, md_files, texts):
     """Every model-id-looking token must be a catalog id or alias, or an exact allowlist token (see the module docstring)."""
     known = catalog_ids(root, report)
@@ -720,7 +766,7 @@ def check_done_when(root, report, texts):
 
 
 # ---------- check ----------
-def run_checks(root, base=None, run=sh):
+def run_checks(root, base=None, run=sh, terms_file=None):
     report = Report()
     md_files = list_md(root)
     texts = {}
@@ -735,6 +781,7 @@ def run_checks(root, base=None, run=sh):
     check_pointers(root, report, md_files, texts)
     check_budgets(root, report, texts)
     check_leaks(report, md_files, texts)
+    check_private_terms(root, report, run, terms_file)
     check_models(root, report, md_files, texts)
     check_pinned(root, report)
     check_cli(root, report, md_files, texts)
@@ -775,6 +822,7 @@ def build_parser():
     return ap
 """
 FIX_REPO = FIX_ORCH.replace('("check", "select")', '("check",)')
+FIX_TERMS_PATH = "private-terms-fixture.txt"
 FIX_FILES = {
     "README.md": "# Readme\n\nRun `orch.py check`, `orch.py select --full` and `repo.py check`.\n\n| Harness | Path |\n|---|---|\n| Alpha | a |\n| Beta | b |\n| Others via `skills` | x |\n",
     "AGENTS.md": "# AGENTS.md\n\n- Be brief.\n",
@@ -883,6 +931,9 @@ def self_test_cases():
         ("absolute home path", "leak", lambda r: _append(r, "README.md", "\nSee /home/alice/notes.\n"), None),
         ("macOS home path", "leak", lambda r: _append(r, "README.md", "\nSee /Users/alice/notes.\n"), None),
         ("email address", "leak", lambda r: _append(r, "README.md", "\nMail alice@corp.com.\n"), None),
+        ("private term in a tracked file", "private-terms",
+         lambda r: (_git_repo(r), _append(r, "README.md", "\nexample-private.account\n"),
+                    _write(r, FIX_TERMS_PATH, "example-private.account\n")), None),
         ("noreply and example emails pass", None,
          lambda r: _append(r, "README.md", "\nnoreply@anthropic.com bob@example.com\n"), None),
         ("unknown model id", "model", lambda r: _append(r, "README.md", "\nUse claude-opus-9-9.\n"), None),
@@ -923,7 +974,7 @@ def cmd_self_test(out=print, full=False):
         try:
             write_fixture(tmp)
             mutate(tmp)
-            errors = run_checks(tmp, base).errors
+            errors = run_checks(tmp, base, terms_file=os.path.join(tmp, FIX_TERMS_PATH)).errors
             fired = sorted({e.split(":", 1)[0] for e in errors})
             if rule is None:
                 good = not errors
@@ -1220,7 +1271,7 @@ def cmd_release(root, publish, run=sh, check_fn=run_checks, out=print, full=Fals
     for argv in steps:  # at most three commands: the approval payload, so shown in full
         out("  " + " ".join(argv))
     if not publish:
-        out("ok: dry run v%s (%d step(s)); action: show the steps above to the user, then rerun with --publish after approval" % (version, len(steps)))
+        out("ok: dry run v%s (%d step(s)); action: rerun with --publish under the owner's request or standing authorization" % (version, len(steps)))
         return 0
     for argv in steps:
         rc, text = run(argv, root)
@@ -1264,7 +1315,7 @@ def build_parser():
                    help="one step above the higher of the version files and the latest local vX.Y.Z tag")
     g = add("golden-diff", "summarise golden snapshot changes against a git ref", "golden-diff --base v0.20.0")
     g.add_argument("--base", default="origin/main", help="git ref to compare tests/fixtures/golden against (default: origin/main)")
-    r = add("release", "verify preconditions, then tag and publish a release", "release  # dry run; add --publish after approval")
+    r = add("release", "verify preconditions, then tag and publish a release", "release  # dry run before authorized --publish")
     r.add_argument("--publish", action="store_true", help="run the tag, push and gh release commands (default: dry run)")
     return ap
 

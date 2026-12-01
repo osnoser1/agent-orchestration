@@ -1,4 +1,5 @@
 import contextlib
+import concurrent.futures
 import copy
 import io
 import json
@@ -195,7 +196,7 @@ class TestAntigravityGroupQuota(unittest.TestCase):
             probe_args = _Args(
                 assets=assets_path,
                 catalog=CATALOG_PATH,
-                now="2026-11-20T21:00:00Z",
+                now="2026-11-23T21:00:00Z",
                 provider="antigravity",
                 low_threshold=None,
             )
@@ -208,7 +209,7 @@ class TestAntigravityGroupQuota(unittest.TestCase):
             sel_args = _Args(
                 assets=assets_path,
                 catalog=CATALOG_PATH,
-                now="2026-11-20T21:00:00Z",
+                now="2026-11-23T21:00:00Z",
                 complexity="hard",
                 risk="high",
                 available="antigravity:claude-opus-5-5,antigravity:gemini-4-neon,antigravity:gemini-4-argon,claude:claude-opus-5-5",
@@ -2925,6 +2926,36 @@ class TestClaudeUsageCache(unittest.TestCase):
         (res2, note), n2 = self.probe(299, [])
         self.assertEqual((res2, note, n2), (res, None, 0))
 
+    def test_probe_writes_each_window_and_keeps_the_last_blocking_reset(self):
+        self.BODY = {
+            "five_hour": {"utilization": 100, "resets_at": "2026-11-21T05:30:00Z"},
+            "seven_day": {"utilization": 99, "resets_at": "2026-11-25T15:00:00Z"},
+        }
+        ap = os.path.join(self.tmp, "assets.yaml")
+        orch.edit_provider(ap, "provider-a", {"status": "ok"}, now=self.T0)
+        cfg = {"kind": "claude", "config_dir": self.cdir}
+        with mock.patch.object(orch, "_infer_probe", return_value=cfg), mock.patch(
+            "orch.urllib.request.urlopen", return_value=self.ok()
+        ):
+            rc, out = _run(orch.probe, _probe(ap, now=self.T0.isoformat(), provider="provider-a"))
+        self.assertEqual(rc, 4, out)
+        data = orch.load_file(ap)
+        pool = data["providers"][0]
+        self.assertEqual({w["window"]: w["used_percent"] for w in pool["windows"]}, {"5h": 100, "7d": 99})
+        self.assertEqual(pool["exhausted_until"], "2026-11-25T15:00:00+00:00")
+        self.assertEqual(orch.provider_state(data, "provider-a", self.at(3600))[1], "exhausted")
+        self.assertEqual(orch.provider_state(data, "provider-a", self.at(7 * 86400))[1], "ok")
+
+    def test_non_summary_window_reset_invalidates_the_cache(self):
+        self.BODY = {
+            "five_hour": {"utilization": 12, "resets_at": "2026-11-21T05:00:00Z"},
+            "seven_day": {"utilization": 43, "resets_at": "2026-11-28T00:00:00Z"},
+        }
+        self.probe(0, [self.ok()])
+        (res, note), n = self.probe(301, [self.ok()], _cache_ttl=3600)
+        self.assertEqual((note, n), (None, 1))
+        self.assertEqual([w["window"] for w in res["windows"]], ["7d"])
+
     def test_ttl_expiry_requests_again(self):
         self.probe(0, [self.ok()])
         (res, _), n = self.probe(301, [self.ok()])
@@ -3033,6 +3064,149 @@ class TestClaudeUsageCache(unittest.TestCase):
         for path in self.cache_files():
             with open(path) as fh:
                 self.assertNotIn("sk-secret-token", fh.read())
+
+
+class TestQuotaPace(unittest.TestCase):
+    NOW = "2026-11-20T21:00:00Z"
+    MODEL = "claude-opus-5-5"
+    RESERVE = {"id": "provider-a", "policy": "preserve", "status": "ok",
+               "window": "7d", "used_percent": 43, "resets_at": "2026-11-27T02:31:00Z", "observed_at": NOW}
+    EXTRA = {"id": "subscription-b", "policy": "spend-first", "status": "exhausted",
+             "window": "daily", "used_percent": 100, "resets_at": "2026-11-20T22:00:00Z", "observed_at": NOW}
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.assets = os.path.join(tmp.name, "assets.yaml")
+
+    def select(self, *pools, reviewer=False, fail_on_low=False, command="select", pairs=None):
+        _write(self.assets, "version: 1\nproviders:\n")
+        for pool in pools:
+            fields = {k: str(v).lower() if isinstance(v, bool) else v for k, v in pool.items() if k != "id"}
+            orch.edit_provider(self.assets, pool["id"], fields, now=orch.get_now(self.NOW))
+        args = [command, "--complexity", "hard", "--risk", "medium", "--ref", "step-1",
+                "--assets", self.assets, "--now", self.NOW, "--available",
+                ",".join(pairs or [f"{p['id']}:{self.MODEL}" for p in pools])]
+        if reviewer:
+            args += ["--role", "reviewer", "--implementer", "gpt-6.2-sol"]
+        if fail_on_low:
+            args.append("--fail-on-low")
+        a = orch.build_parser().parse_args(args)
+        return _run(orch.defer_cmd if command == "defer" else orch.select, a)
+
+    def test_one_over_pace_pool_stays_usable_with_a_note(self):
+        rc, out = self.select(self.RESERVE, fail_on_low=True)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("over pace: 43% used, 11% of 7d elapsed", out)
+        self.assertIn("action: dispatch provider-a/", out)
+
+    def test_lower_usage_over_pace_pool_ranks_below_healthy_pool(self):
+        fast = {**self.RESERVE, "policy": "spend-first"}
+        healthy = {**self.EXTRA, "policy": "normal", "status": "ok", "used_percent": 50}
+        for reviewer in (False, True):
+            with self.subTest(reviewer=reviewer):
+                rc, out = self.select(fast, healthy, reviewer=reviewer)
+                self.assertEqual(rc, 0, out)
+                self.assertIn("over pace", out)
+                self.assertRegex(out, r"action: dispatch (reviewer )?subscription-b/")
+
+    def test_missing_window_data_has_a_note_and_keeps_the_pool_usable(self):
+        for omit in ("window", "resets_at", "used_percent", "observed_at"):
+            with self.subTest(omit=omit):
+                rc, out = self.select({k: v for k, v in self.RESERVE.items() if k != omit})
+                self.assertEqual(rc, 0, out)
+                self.assertIn("pace unavailable", out)
+                self.assertIn("action: dispatch provider-a/", out)
+
+    def test_stale_and_unknown_windows_do_not_rank_or_queue(self):
+        changes = ({"observed_at": "2026-11-20T20:44:59Z"}, {"window": "rolling"})
+        for change in changes:
+            with self.subTest(change=change):
+                rc, out = self.select({**self.RESERVE, **change}, self.EXTRA)
+                self.assertEqual(rc, 0, out)
+                self.assertIn("pace unavailable", out)
+                self.assertNotIn("over pace", out)
+                self.assertIn("action: dispatch provider-a/", out)
+        rc, out = self.select(self.RESERVE, {**self.EXTRA, "observed_at": "2026-11-20T20:44:59Z"})
+        self.assertEqual(rc, 0, out)
+        self.assertIn("action: dispatch provider-a/", out)
+
+    def test_fresh_weekly_sample_affects_pace_when_short_window_is_stale(self):
+        reserve = {**self.RESERVE, "policy": "spend-first", "windows": [
+            {"window": "5h", "used_percent": 90, "resets_at": "2026-11-20T22:00:00Z", "observed_at": "2026-11-20T20:30:00Z"},
+            {k: self.RESERVE[k] for k in ("window", "used_percent", "resets_at", "observed_at")},
+        ]}
+        rc, out = self.select(reserve)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("over pace: 43% used, 11% of 7d elapsed", out)
+
+    def test_token_and_cost_estimates_are_not_quota_samples(self):
+        session = os.path.join(os.path.dirname(self.assets), "sessions", "2026", "11", "20")
+        os.makedirs(session)
+        _write(os.path.join(session, "rollout-demo.jsonl"), json.dumps({
+            "timestamp": self.NOW, "payload": {"type": "token_count", "tokens": 25000, "estimated_cost": 43},
+        }) + "\n")
+        usage, note = orch.probe_codex({"codex_home": os.path.dirname(self.assets)}, orch.get_now(self.NOW))
+        self.assertIsNone(usage)
+        self.assertIn("no active rate-limit window", note)
+
+    def test_manual_reset_pool_skips_both_ranking_penalties(self):
+        reset = {**self.RESERVE, "policy": "spend-first", "status": "low", "used_percent": 85, "manual_reset": True}
+        healthy = {**self.EXTRA, "policy": "normal", "status": "ok", "used_percent": 50}
+        rc, out = self.select(reset, healthy)
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("over pace", out)
+        self.assertIn("action: dispatch provider-a/", out)
+
+    def test_exactly_on_pace_and_exactly_at_the_margin_are_healthy(self):
+        for used in (50, 75):
+            with self.subTest(used=used):
+                on_pace = {**self.RESERVE, "policy": "spend-first", "used_percent": used, "window": "monthly",
+                           "resets_at": "2026-12-05T21:00:00Z"}
+                healthy = {**self.EXTRA, "policy": "normal", "status": "ok", "used_percent": 50}
+                rc, out = self.select(on_pace, healthy)
+                self.assertEqual(rc, 0, out)
+                self.assertNotIn("over pace", out)
+                self.assertIn("action: dispatch provider-a/", out)
+
+    def test_short_reset_queues_only_this_step_and_records_its_target(self):
+        for reviewer, command in ((False, "select"), (True, "select"), (False, "defer")):
+            with self.subTest(reviewer=reviewer, command=command):
+                rc, out = self.select(self.RESERVE, self.EXTRA, reviewer=reviewer, command=command)
+                self.assertEqual(rc, 0, out)
+                self.assertIn("action: queue only this step until 2026-11-20T22:02:00+00:00", out)
+                self.assertIn("schedule a retry and continue other work", out)
+                (resume,) = orch.load_file(self.assets)["followups"]
+                self.assertEqual((resume["ref"], resume["needs"], resume["after"]),
+                                 ("step-1", f"provider:subscription-b/{self.MODEL}", "2026-11-20T22:02:00+00:00"))
+
+    def test_a_later_binding_window_keeps_the_reserve_available_now(self):
+        extra = {**self.EXTRA, "windows": [
+            {k: self.EXTRA[k] for k in ("status", "window", "used_percent", "resets_at")},
+            {"status": "exhausted", "window": "7d", "used_percent": 99, "resets_at": "2026-11-25T15:00:00Z"},
+        ]}
+        rc, out = self.select(self.RESERVE, extra)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("action: dispatch provider-a/", out)
+        self.assertNotIn("followups", orch.load_file(self.assets))
+
+    def test_other_tier_meeting_offers_keep_the_step_running(self):
+        healthy = {"id": "provider-c", "status": "ok"}
+        offers = [f"provider-a:{self.MODEL}", f"subscription-b:{self.MODEL}", "provider-c:gpt-6.2-sol"]
+        rc, out = self.select(self.RESERVE, self.EXTRA, healthy, pairs=offers)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("action: dispatch provider-c/", out)
+
+    def test_earliest_short_reset_works_for_more_than_two_pools_and_group_windows(self):
+        group = {"name": "Team", "models": [self.MODEL], "status": "exhausted", "windows": [
+            {"status": "ok", "window": "7d", "used_percent": 12, "resets_at": "2026-11-25T15:00:00Z", "observed_at": self.NOW},
+            {"status": "exhausted", "window": "2h", "used_percent": 100, "resets_at": "2026-11-20T21:30:00Z", "observed_at": self.NOW},
+        ]}
+        sooner = {"id": "provider-c", "policy": "spend-first", "status": "ok", "groups": [group]}
+        rc, out = self.select(self.RESERVE, self.EXTRA, sooner)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("action: queue only this step until 2026-11-20T21:32:00+00:00 (short quota reset for provider-c)", out)
+        self.assertEqual(orch.load_file(self.assets)["providers"][2]["groups"], [group])
 
 
 CLAUDE_EXHAUSTED = (
@@ -4400,7 +4574,7 @@ class TestSelectIdFormats(unittest.TestCase):
         self.assertNotIn("fable", last)
 
     def test_bad_available_entries(self):
-        good = ["codex:gpt-6.2-sol", "codex: gpt-6.2-sol", "claudeAgent_claude_extra:claude-sonnet-5-5",
+        good = ["codex:gpt-6.2-sol", "codex: gpt-6.2-sol", "claudeAgent_secondary_01:claude-sonnet-5-5",
                 "codex_opencodex_api:openai-apikey/gpt-6-luna", "ollama:llama3:8b", "antigravity:Orchestrator (Neon)"]
         bad = ["claude-sonnet-5-5", "a:b c:d", ":x", "p:", "claudeAgent:claude-opus-5-5 claude-sonnet-5-5",
                "claudeAgent:claude-opus-5-5;codex:gpt-6.2-sol", "claudeAgent:claude-opus-5-5\ncodex:gpt-6.2-sol"]
@@ -6174,7 +6348,7 @@ class TestLaunchSpec(unittest.TestCase):
         for forbidden in ("ladder:", "provider switch", "escalate on:", "caps:"):
             self.assertFalse(any(l.startswith(forbidden) for l in h_impl), h_impl)
 
-        # Reviewer on claudeAgent_claude_extra -> effort, existing_worktree
+        # Reviewer on claudeAgent_secondary_01 -> effort, existing_worktree
         rev_spec = (
             "version: 1\n"
             "role: reviewer\n"
@@ -6182,7 +6356,7 @@ class TestLaunchSpec(unittest.TestCase):
             "brief: brief.md\n"
             "rubric: {size: 2, uncertainty: 1, deps: 1, consequences: 1, verification: 1, coordination: 1}\n"
             "implementer: antigravity:gemini-4-neon\n"
-            "available: [antigravity:gemini-4-neon, claudeAgent_claude_extra:claude-opus-5-5]\n"
+            "available: [antigravity:gemini-4-neon, claudeAgent_secondary_01:claude-opus-5-5]\n"
             "workspace: {strategy: existing_worktree, worktree_path: /tmp/wt}\n"
         )
         rc_r, out_r = self._launch(rev_spec, name="rev.launch.yaml")
@@ -6191,7 +6365,7 @@ class TestLaunchSpec(unittest.TestCase):
             p_rev = json.load(fh)
         self.assertEqual(
             p_rev["modelSelection"],
-            {"instanceId": "claudeAgent_claude_extra", "model": "claude-opus-5-5", "options": [{"id": "effort", "value": "high"}]},
+            {"instanceId": "claudeAgent_secondary_01", "model": "claude-opus-5-5", "options": [{"id": "effort", "value": "high"}]},
         )
         self.assertEqual(p_rev["workspaceStrategy"], {"type": "existing_worktree", "worktreePath": "/tmp/wt"})
         h_rev = p_rev["message"].partition("\n\n")[0].splitlines()
@@ -6793,7 +6967,7 @@ class TestLedgerProviderIdsDuplicatesAndAvailableFile(unittest.TestCase):
     """Verbatim provider ids in the ledger, the duplicate-`complete` warning, and `--available @file`."""
 
     LOG = dict(now="2026-11-20T21:00:00Z", event="select", complexity="hard", risk="low", ui=False, surface="subagent",
-               provider="claudeAgent_claude_extra", model="claude-opus-5-5", effort="high", reviewer=None, outcome=None,
+               provider="claudeAgent_secondary_01", model="claude-opus-5-5", effort="high", reviewer=None, outcome=None,
                findings=None, repo="demo", provisional=False, ref=None, failure_class=None, role=None, rubric=None,
                requested=None, effective=None)
 
@@ -6803,7 +6977,7 @@ class TestLedgerProviderIdsDuplicatesAndAvailableFile(unittest.TestCase):
         self.dir = tmp.name
         self.assets = os.path.join(self.dir, "assets.yaml")
         self.ledger = os.path.join(self.dir, "ledger.jsonl")
-        _write(self.assets, "version: 1\nproviders:\n  - id: claudeAgent_claude_extra\n    status: ok\n  - id: codex\n    status: ok\n")
+        _write(self.assets, "version: 1\nproviders:\n  - id: claudeAgent_secondary_01\n    status: ok\n  - id: codex\n    status: ok\n")
 
     def log(self, **kw):
         return _run(orch.log_cmd, _Args(**{**self.LOG, "assets": self.assets, "ledger": self.ledger, "catalog": CATALOG_PATH, **kw}))
@@ -6824,19 +6998,19 @@ class TestLedgerProviderIdsDuplicatesAndAvailableFile(unittest.TestCase):
 
     # ---------- verbatim provider ids ----------
     def test_requested_effective_keep_the_provider_id_verbatim(self):
-        rc, out = self.log(requested="  claudeAgent_claude_extra:Claude Opus 5.5@HIGH ", effective="claudeAgent_claude_extra/claude-opus-5-5 @ high")
+        rc, out = self.log(requested="  claudeAgent_secondary_01:Claude Opus 5.5@HIGH ", effective="claudeAgent_secondary_01/claude-opus-5-5 @ high")
         self.assertEqual(rc, 0, out)
         self.assertEqual(out.strip().splitlines(), [f"logged select (demo) -> {self.ledger}"])
         row = self.rows()[0]
-        self.assertEqual(row["requested"], "claudeAgent_claude_extra:claude-opus-5-5@high")
-        self.assertEqual(row["effective"], "claudeAgent_claude_extra:claude-opus-5-5@high")
+        self.assertEqual(row["requested"], "claudeAgent_secondary_01:claude-opus-5-5@high")
+        self.assertEqual(row["effective"], "claudeAgent_secondary_01:claude-opus-5-5@high")
         self.assertNotIn("mismatch", row)
 
     def test_mismatch_compares_normalised_providers(self):
-        rc, out = self.log(requested="claudeAgent_claude_extra:claude-opus-5-5@high", effective="claudeagent-claude-extra:claude-opus-5-5@high")
+        rc, out = self.log(requested="claudeAgent_secondary_01:claude-opus-5-5@high", effective="claudeagent-secondary-01:claude-opus-5-5@high")
         self.assertEqual((rc, "warning:" in out), (0, False), out)
-        rc, out = self.log(requested="claudeAgent_claude_extra:claude-opus-5-5@high", effective="claudeAgent:claude-opus-5-5@high")
-        self.assertIn("warning: effective claudeAgent:claude-opus-5-5@high differs from requested claudeAgent_claude_extra:claude-opus-5-5@high", out)
+        rc, out = self.log(requested="claudeAgent_secondary_01:claude-opus-5-5@high", effective="claudeAgent:claude-opus-5-5@high")
+        self.assertIn("warning: effective claudeAgent:claude-opus-5-5@high differs from requested claudeAgent_secondary_01:claude-opus-5-5@high", out)
         self.assertTrue(self.rows()[-1]["mismatch"])
 
     def test_escalate_rows_keep_the_provider_id_verbatim(self):
@@ -6851,19 +7025,19 @@ class TestLedgerProviderIdsDuplicatesAndAvailableFile(unittest.TestCase):
     def test_history_by_groups_old_lowercase_and_new_verbatim_rows(self):
         sol = {"model": "gpt-6-2-sol", "effort": "medium"}
         with open(self.ledger, "w", encoding="utf-8") as fh:
-            for e in ({"event": "select", "ref": "A", "provider": "claudeagent-claude-extra", "model": "claude-opus-5-5", "effort": "high"},
-                      {"event": "complete", "ref": "A", "provider": "claudeagent-claude-extra", "model": "claude-opus-5-5", "effort": "high", "outcome": "ok", "findings": 1},
-                      {"event": "select", "ref": "B", "provider": "claudeAgent_claude_extra", "model": "claude-opus-5-5", "effort": "high"},
-                      {"event": "complete", "ref": "B", "provider": "claudeAgent_claude_extra", "model": "claude-opus-5-5", "effort": "high", "outcome": "rework", "findings": 3},
-                      {"event": "escalate", "ref": "B", "role": "implementer", "from": "claudeAgent_claude_extra:claude-opus-5-5@high",
-                       "to": "claudeAgent_claude_extra:claude-opus-5-5@xhigh", "cause": "rework"},
+            for e in ({"event": "select", "ref": "A", "provider": "claudeagent-secondary-01", "model": "claude-opus-5-5", "effort": "high"},
+                      {"event": "complete", "ref": "A", "provider": "claudeagent-secondary-01", "model": "claude-opus-5-5", "effort": "high", "outcome": "ok", "findings": 1},
+                      {"event": "select", "ref": "B", "provider": "claudeAgent_secondary_01", "model": "claude-opus-5-5", "effort": "high"},
+                      {"event": "complete", "ref": "B", "provider": "claudeAgent_secondary_01", "model": "claude-opus-5-5", "effort": "high", "outcome": "rework", "findings": 3},
+                      {"event": "escalate", "ref": "B", "role": "implementer", "from": "claudeAgent_secondary_01:claude-opus-5-5@high",
+                       "to": "claudeAgent_secondary_01:claude-opus-5-5@xhigh", "cause": "rework"},
                       {"event": "select", "ref": "C", "provider": "codex", **sol}):
                 fh.write(json.dumps(e) + "\n")
         rc, out = _run(orch.history_cmd, _Args(ledger=self.ledger, assets=self.assets, catalog=CATALOG_PATH, ref=None, last=None,
                                                full=True, role="implementer", by="model,effort"))
         self.assertEqual(rc, 0, out)
         self.assertEqual(out.splitlines(), [
-            "claudeAgent_claude_extra:claude-opus-5-5@high: 2 item(s); rework 50%; findings avg 2.0; escalations 1; cost expensive",
+            "claudeAgent_secondary_01:claude-opus-5-5@high: 2 item(s); rework 50%; findings avg 2.0; escalations 1; cost expensive",
             "codex:gpt-6-2-sol@medium: 1 item(s); rework n/a; findings avg n/a; escalations 0; cost normal",
             "ok: 2 combination(s) for role implementer",
         ])
@@ -7752,7 +7926,7 @@ class TestRetroLoop(unittest.TestCase):
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, cwd=self.tmp.name)
         return p.returncode, p.stdout
 
-    def friction(self, sev="P2", repo="shop-together", cat="tool-economy", note="polled gh pr checks"):
+    def friction(self, sev="P2", repo="my-app", cat="tool-economy", note="polled gh pr checks"):
         return self.cli("log", "--event", "friction", "--repo", repo, "--ref", "PR-1", "--category", cat, "--severity", sev, "--note", note)
 
     def rows(self):
@@ -7763,12 +7937,12 @@ class TestRetroLoop(unittest.TestCase):
         return out.strip().splitlines()[-1]
 
     def test_friction_row_keeps_only_the_contract_fields(self):
-        rc, out = self.friction(repo="/home/u/src/shop-together", note="read /home/u/.cache/x/run.log\n token ghp_abcdefghijklmnopqr " + "z" * 200)
+        rc, out = self.friction(repo="/home/u/src/my-app", note="read /home/u/.cache/x/run.log\n token ghp_abcdefghijklmnopqr " + "z" * 200)
         self.assertEqual(rc, 0, out)
         self.assertIn("note: --note redacted", out)
         (row,) = self.rows()
         self.assertEqual({k: row[k] for k in ("event", "repo", "ref", "category", "severity")},
-                         {"event": "friction", "repo": "shop-together", "ref": "PR-1", "category": "tool-economy", "severity": "P2"})
+                         {"event": "friction", "repo": "my-app", "ref": "PR-1", "category": "tool-economy", "severity": "P2"})
         self.assertNotIn("/home", row["note"])
         self.assertNotIn("ghp_", row["note"])
         self.assertIn("run.log", row["note"])
@@ -7813,21 +7987,21 @@ class TestRetroLoop(unittest.TestCase):
         self.cli("log", "--event", "retro", "--repo", b)
         rc, out = self.cli("retro-check", "--repo", a)
         self.assertTrue(self.last(out).startswith(f"action: run retro for {a} (1 new"), out)
-        self.assertIn(f"log --event retro --repo {a} (", self.last(out))
+        self.assertIn(f"log --event retro --repo {a} --claim <ID>", self.last(out))
         self.assertEqual({r["repo"] for r in self.rows()}, {a, b})
 
     def test_dispatch_cap_holds_the_fourth_group_across_batches(self):
         # Review of #46: two batch closes on one day could dispatch three groups each.
         def dispatch(ref, now="2026-11-30T10:00:00Z"):
-            return self.cli("retro-check", "--repo", "shop-together", "--dispatch", ref, "--now", now)
+            return self.cli("retro-check", "--repo", "my-app", "--dispatch", ref, "--now", now)
         for ref in ("retro-1", "retro-2"):  # first batch
             rc, out = dispatch(ref)
             self.assertTrue(self.last(out).startswith(f"action: dispatch {ref} ("), out)
         rc, out = dispatch("retro-3", "2026-11-30T15:00:00Z")  # second batch, same day
-        self.assertIn("(3/3 for shop-together in 24 h)", self.last(out))
+        self.assertIn("(3/3 for my-app in 24 h)", self.last(out))
         rc, out = dispatch("retro-4", "2026-11-30T16:00:00Z")
         self.assertEqual(rc, 0, out)
-        self.assertEqual(self.last(out), "action: hold retro-4 for the next batch; rerun retro-check --repo shop-together --dispatch retro-4 "
+        self.assertEqual(self.last(out), "action: hold retro-4 for the next batch; rerun retro-check --repo my-app --dispatch retro-4 "
                                          "after 2026-12-01T10:00+00:00")
         rc, out = dispatch("retro-2", "2026-11-30T16:00:00Z")
         self.assertTrue(self.last(out).startswith("action: continue retro-2: already counted on 2026-11-30T10:00:00+00:00"), out)
@@ -7841,7 +8015,7 @@ class TestRetroLoop(unittest.TestCase):
     def test_a_reservation_outside_the_window_rechecks_the_cap(self):
         # Delta review of #46: a group recorded yesterday (a `confirm` awaiting approval) came back as a 4th dispatch today.
         def dispatch(ref, now):
-            return self.cli("retro-check", "--repo", "shop-together", "--dispatch", ref, "--now", now)
+            return self.cli("retro-check", "--repo", "my-app", "--dispatch", ref, "--now", now)
         dispatch("retro-101", "2026-11-29T09:00:00Z")
         for ref in ("retro-1", "retro-2", "retro-3"):
             dispatch(ref, "2026-11-30T10:00:00Z")
@@ -7851,7 +8025,7 @@ class TestRetroLoop(unittest.TestCase):
         self.assertTrue(self.last(out).startswith("action: dispatch retro-101 (1/3"), out)
 
     def test_friction_requires_every_field_and_a_known_category(self):
-        rc, out = self.cli("log", "--event", "friction", "--repo", "shop-together")
+        rc, out = self.cli("log", "--event", "friction", "--repo", "my-app")
         self.assertEqual(rc, 1, out)
         self.assertEqual(self.last(out), "action: rerun log --event friction with --ref, --category, --severity, --note")
         rc, out = self.friction(cat="vibes")
@@ -7862,27 +8036,27 @@ class TestRetroLoop(unittest.TestCase):
         self.assertFalse(os.path.exists(self.ledger))
 
     def test_retro_check_counts_rows_since_the_last_retro_of_that_repo(self):
-        rc, out = self.cli("retro-check", "--repo", "shop-together")
-        self.assertEqual(self.last(out), "ok: no retro for shop-together yet (0 new friction row(s), no P0/P1; a retro starts at 3 or any P0/P1)")
+        rc, out = self.cli("retro-check", "--repo", "my-app")
+        self.assertEqual(self.last(out), "ok: no retro for my-app yet (0 new friction row(s), no P0/P1; a retro starts at 3 or any P0/P1)")
         for _ in range(2):
             self.friction()
         self.friction(repo="CIANZ-desktop-app", sev="P0")
-        rc, out = self.cli("retro-check", "--repo", "shop-together")
+        rc, out = self.cli("retro-check", "--repo", "my-app")
         self.assertEqual(rc, 0, out)
-        self.assertTrue(self.last(out).startswith("ok: no retro for shop-together yet (2 new"), out)
+        self.assertTrue(self.last(out).startswith("ok: no retro for my-app yet (2 new"), out)
         self.friction(cat="navigation", sev="P3")
-        rc, out = self.cli("retro-check", "--repo", "shop-together")
+        rc, out = self.cli("retro-check", "--repo", "my-app")
         self.assertIn("severity: P2 2, P3 1", out)
         self.assertIn("category: tool-economy 2, navigation 1", out)
-        self.assertTrue(self.last(out).startswith("action: run retro for shop-together (3 new friction row(s)) in a fresh session"), out)
-        self.assertIn("it ends with orch.py log --event retro --repo shop-together", self.last(out))
-        rc, out = self.cli("log", "--event", "retro", "--repo", "shop-together")
+        self.assertTrue(self.last(out).startswith("action: run retro for my-app (3 new friction row(s)) in a fresh session"), out)
+        self.assertIn("it ends with orch.py log --event retro --repo my-app", self.last(out))
+        rc, out = self.cli("log", "--event", "retro", "--repo", "my-app")
         self.assertEqual(rc, 0, out)
-        rc, out = self.cli("retro-check", "--repo", "shop-together")
-        self.assertTrue(self.last(out).startswith("ok: no retro for shop-together yet (0 new"), out)
+        rc, out = self.cli("retro-check", "--repo", "my-app")
+        self.assertTrue(self.last(out).startswith("ok: no retro for my-app yet (0 new"), out)
         self.assertIn("since the retro of", out)
         self.friction()
-        rc, out = self.cli("retro-check", "--repo", "shop-together")
+        rc, out = self.cli("retro-check", "--repo", "my-app")
         self.assertIn("1 new row(s)", out)
 
     def test_one_p0_or_p1_row_calls_for_a_retro(self):
@@ -7891,6 +8065,68 @@ class TestRetroLoop(unittest.TestCase):
             rc, out = self.cli("retro-check", "--repo", "CIANZ-desktop-app")
             self.assertTrue(self.last(out).startswith("action: run retro for CIANZ-desktop-app ("), out)
             self.assertIn(want, self.last(out))
+
+    def test_retro_start_is_scoped_to_the_repo_and_a_finish_closes_it(self):
+        self.friction(sev="P1")
+        self.friction(sev="P1", repo="another")
+        start = ("log", "--event", "retro", "--phase", "start", "--repo", "my-app",
+                 "--now", "2026-11-30T10:00:00Z")
+        rc, out = self.cli(*start)
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(self.last(out).startswith("action: run retro"), out)
+        for repo, expected in (("my-app", "action: retro already running (started 2026-11-30T10:00:00+00:00)"),
+                               ("another", "action: run retro for another")):
+            _, out = self.cli("retro-check", "--repo", repo, "--now", "2026-11-30T10:05:00Z")
+            self.assertTrue(self.last(out).startswith(expected), out)
+        claim = self.rows()[-1]["claim"]
+        self.cli("log", "--event", "retro", "--repo", "my-app", "--claim", claim, "--now", "2026-11-30T10:10:00Z")
+        _, out = self.cli("retro-check", "--repo", "my-app", "--now", "2026-11-30T10:15:00Z")
+        self.assertTrue(self.last(out).startswith("ok: no retro for my-app yet (0 new"), out)
+
+    def test_retro_start_times_out_without_consuming_the_friction(self):
+        self.friction(sev="P1")
+        self.cli("log", "--event", "retro", "--phase", "start", "--repo", "my-app", "--now", "2026-11-30T10:00:00Z")
+        for now, expected in (("15:59:59", "action: retro already running"), ("16:00:00", "action: run retro for my-app (1 new")):
+            _, out = self.cli("retro-check", "--repo", "my-app", "--now", f"2026-11-30T{now}Z")
+            self.assertTrue(self.last(out).startswith(expected), out)
+
+    def test_concurrent_retro_starts_claim_the_repo_once(self):
+        args = ("log", "--event", "retro", "--phase", "start", "--repo", "my-app", "--now", "2026-11-30T10:00:00Z")
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+            outcomes = list(pool.map(lambda _: self.cli(*args), range(4)))
+        self.assertTrue(all(rc == 0 for rc, _ in outcomes), outcomes)
+        self.assertEqual(sum(self.last(out).startswith("action: run retro") for _, out in outcomes), 1, outcomes)
+        self.assertEqual(sum(self.last(out).startswith("action: retro already running") for _, out in outcomes), 3, outcomes)
+        (entry,) = self.rows()
+        self.assertEqual(entry["phase"], "start")
+
+    def test_late_finish_cannot_close_a_replacement_claim(self):
+        intro = ("log", "--event", "retro", "--repo", "example")
+        self.cli(*intro, "--phase", "start", "--now", "2026-11-30T10:00:00Z")
+        old = self.rows()[-1]["claim"]
+        self.cli(*intro, "--phase", "start", "--now", "2026-11-30T16:00:00Z")
+        new = self.rows()[-1]["claim"]
+        self.assertNotEqual(old, new)
+        late = ("--now", "2026-11-30T16:01:00Z")
+        rc, out = self.cli(*intro, "--claim", old, *late)
+        self.assertEqual((rc, self.last(out)), (0, "ok: retro claim already closed or replaced"))
+        rc, _ = self.cli(*intro, *late)
+        self.assertEqual(rc, 1)
+        self.assertEqual(len(self.rows()), 2)
+        _, out = self.cli("retro-check", "--repo", "example", *late)
+        self.assertEqual(self.last(out), "action: retro already running (started 2026-11-30T16:00:00+00:00)")
+        self.cli(*intro, "--claim", new, *late)
+        self.assertEqual(self.rows()[-1]["claim"], new)
+
+    def test_due_claim_rechecks_friction_after_the_winner_finishes(self):
+        self.friction(sev="P1", repo="example")
+        intro = ("log", "--event", "retro", "--repo", "example", "--now", "2026-11-30T10:00:00Z")
+        self.cli(*intro, "--phase", "start", "--if-due")
+        claim = self.rows()[-1]["claim"]
+        self.cli(*intro, "--claim", claim)
+        _, out = self.cli(*intro, "--phase", "start", "--if-due")
+        self.assertEqual(self.last(out), "ok: no retro remains due for example")
+        self.assertEqual(len(self.rows()), 3)
 
     def test_friction_and_retro_rows_stay_out_of_history(self):
         _write(self.ledger, '{"event":"friction","repo":"r","ref":"PR-1","category":"no-ops","severity":"P3","note":"n"}\n'

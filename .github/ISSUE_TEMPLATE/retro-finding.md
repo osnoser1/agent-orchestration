@@ -32,6 +32,10 @@ Paste relevant lines from `~/.config/agent-orchestration/ledger.jsonl` (keep pro
 
 Describe the rule, script, template, or catalog adjustment that would prevent this next time.
 
+## Generality
+
+**Required.** How does this apply to a user with a different set of providers and subscriptions?
+
 ## Affected file(s)
 
 - e.g. `skills/agent-orchestration/references/selection.md`

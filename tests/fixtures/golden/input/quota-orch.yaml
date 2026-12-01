@@ -12,7 +12,7 @@ providers:
   - id: claudeAgent
     policy: preserve
     status: ok
-  - id: claudeAgent_claude_extra
+  - id: claudeAgent_secondary_01
     policy: normal
     status: low
     used_percent: 90

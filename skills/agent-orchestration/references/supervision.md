@@ -13,9 +13,9 @@ Before launching items in parallel, compare each item's expected target paths, m
 
 *Done when*: every item sits in a batch, overlapping items are ordered across batches, each batch's independent items stay within the pool cap, and items whose `select` pool is at cap with no equally good free pool are queued for the next batch via `defer --pool-busy`.
 
-## Deferred launch (user hold or `defer`/`select` hold only)
+## Deferred launch
 
-Apply this flow only when the user explicitly holds work for a renewing provider, or when `scripts/orch.py defer` / `scripts/orch.py select` prints `hold until` (dispatch what `select` or `defer` names whenever a usable model exists):
+Apply this flow on a user hold or a `scripts/orch.py defer` / `scripts/orch.py select` action of `hold until` or `queue only this step`:
 
 1. **User hold**: record the `resume` follow-up through `defer`:
    `python3 scripts/orch.py defer --ref "<batch-or-task-ref>" --user-hold --needs "provider:<provider-id>/<tier-or-model>" --after <reset_or_renews + 2m>`
@@ -23,7 +23,9 @@ Apply this flow only when the user explicitly holds work for a renewing provider
 2. When the harness supports delayed scheduling (`Scheduled resume` in `references/harnesses.md`), schedule one wakeup at `reset_or_renews + 2m` to launch the batch; otherwise report the renewal timestamp to the user.
 3. Clear the entry with `python3 scripts/orch.py followups --done "<batch-or-task-ref>"` once the batch launches.
 
-*Done when*: the `resume` follow-up exists (from `defer --user-hold` or a `defer`/`select` hold) and its wakeup is scheduled (or the renewal time is reported), and the follow-up is cleared once the batch launches.
+**Short quota reset (`queue only this step`)**: use the printed retry time and the recorded `resume` entry for this step's `--ref`. Keep the other work running. At wakeup, probe again and rerun selection for the step with the same inputs. Without a scheduler, keep it queued for the next supervision tick or report the retry time. Clear the entry when the step starts.
+
+*Done when*: the held item or queued step has a `resume` entry and a retry is scheduled, tracked by the tick, or reported. Clear the entry once the item or step starts.
 
 ## Durable orchestration state
 
@@ -38,7 +40,7 @@ Carry everything required to resume cold after context compaction or a new sessi
 3. **Open children**: each active child's ID/link, role, `provider / model @ effort`, target paths, worktree path, branch, base ref, size budget and `--expect` globs from its brief (the tick's `scope` inputs), latest status, and for children staged under `below_tier: stage` the current phase, the Phase 2 target model, and the scheduled double-check time (`references/fallbacks.md`).
 4. **Approved checkpoints**: concrete design or scope decisions the user already approved (`references/verification.md`), so resumed sessions reuse the recorded approval directly.
 5. **Remaining batches**: ordered pending batches with their conflict dependencies and briefs, or the user-local plan file path holding them.
-6. **Supervision handles**: the orchestrator's thread ID, the supervision schedule's ID, the orchestrator's `coordination` score and discovered `--available` pairs (or the capabilities file), and the latest quota-stopped orchestrator `runId` with its state (`pending` plus the `exhaust` decision, or `processed`), so a tick runs `exhaust --self` once per stop and survives `freshContext`.
+6. **Supervision handles**: the orchestrator's thread ID, the supervision schedule's ID, the orchestrator's `coordination` score and discovered `--available` pairs (or the capabilities file), and the latest quota-stopped orchestrator `runId` with its state (`pending` plus the `exhaust` decision, or `processed`), so a tick runs `exhaust --self` once per stop and survives `freshContext`. Keep the recovered input IDs and outcomes from [quota recovery](orchestrator.md#orchestrators-own-quota) in the plan.
 7. **Self-healing rule**: put the literal line *"If the plan file is missing, rebuild it from this summary before continuing."* at the top of the plan file and in the orchestrator's own state summary.
 8. **Items table**: a table inside `Current state` with one row per program or item, `| Item | State | PR / issue | Needs owner |`. Item says what the work changes (an ID column may sit beside a `What` column), and each Needs owner cell is `no` or `yes: <decision>`. `plan-check` validates the cells, and `scripts/orch.py board` reads every plan's table into one board for the owner (`--json` for a dashboard).
 
@@ -58,6 +60,8 @@ When a child reports completion (a harness task notification, or its final or `f
 
 Before relaying a child's environment or "cannot" blocker to the user (a device reserved, a tool missing, no capacity, access denied), check it against the tool or evidence: run the tool's own status or list command, or read the error. When capacity exists or the tool is at fault, steer the child onto the working path instead of relaying the claim.
 
+Apply the **Peer stopped by quota** branch below as soon as a child reports `BLOCKED-ON-PEER`, including in a completion notice.
+
 ## Supervision loop
 
 Scope the supervision loop strictly to children that do **not** send automatic completion wakeups to the orchestrator (top-level conversations, detached CLI runs, or harnesses without completion notices). Brief such children to message the orchestrator at each milestone where the harness lets them (`references/brief-template.md`), so the loop is a fallback for silence, not the main signal. Children that notify the orchestrator on completion rely on their completion wakeup alone (`references/harnesses.md`).
@@ -71,10 +75,11 @@ On each tick:
    - **Healthy**: active run in progress, or waiting on an awaited task/subagent → run the scope check (`references/verification.md`) with `--repo <child worktree>` and the base, budget, and globs from durable state, and send only on `action: trim`.
    - **Staged Phase 1 done**: apply the phase-boundary switch in `references/fallbacks.md`.
    - **Stopped by quota**: run the quota-recovery decision order in `references/harnesses.md`.
+   - **Peer stopped by quota (`BLOCKED-ON-PEER`)**: the coordinator reads the peer named in the report, confirms its quota stop, and applies [peer quota recovery](harnesses.md#peer-quota-recovery) to that thread. Keep the dependent item queued until the peer provides the result it needs.
    - **Idle with pending work**: diagnose why it stopped and send one continuation message. When a Gemini child exhibits the `"ended turn while waiting"` quirk (`catalog.yaml`, `references/harnesses.md`), resend and instruct it to block in one foreground command.
    - **Polling**: recent activity shows the same short command repeated (a loop of seconds, each a model turn) → steer it once to the harness wait (`WAITING` in `references/brief-template.md`) and, while an Antigravity Gemini child runs a long background command, check at least every 30 min (sized to the ~50 min drain reported in issue 14; *unverified* as a general figure).
    - **Completed**: act on it as a completion notice (above).
-   - **Orchestrator stopped by quota** (its latest run ended on a quota error and no turn is running): when that `runId` is `processed` in the supervision handles, do nothing; when it is `pending`, retry the recorded decision with the same keys. Otherwise the tick itself runs `scripts/orch.py exhaust <provider> "<error>" --self --coordination <c> --available <pairs> --ref orchestrator-self --schedule <this schedule's ID>`, records the `runId` as `pending` with its `action:` line, and follows it. On a switch target, apply the idle-thread switch (`references/orchestrator.md`, own quota, step 3). On a hold, schedule one one-shot resume at the printed time (`clientRequestId` `resume-<runId>`), and once it is confirmed scheduled, pause this schedule (`enabled: false`). Mark the `runId` `processed` only after the switch or the scheduled resume is confirmed. The resume sends the orchestrator one continue message when it is still idle, and re-enables this schedule once that message is queued or a turn is running.
+   - **Orchestrator stopped by quota** (its latest run ended on a quota error and no turn is running): when that `runId` is `processed` in the supervision handles, do nothing; when it is `pending`, retry the recorded decision with the same keys. Otherwise the tick itself runs `scripts/orch.py exhaust <provider> "<error>" --self --coordination <c> --available <pairs> --ref orchestrator-self --schedule <this schedule's ID>`, records the `runId` as `pending` with its `action:` line, and follows it. On a switch target, apply the idle-thread switch (`references/orchestrator.md`, own quota, step 3). On a hold, schedule one one-shot resume at the printed time (`clientRequestId` `resume-<runId>`), and once it is confirmed scheduled, pause this schedule (`enabled: false`). Mark the `runId` `processed` only after the switch or the scheduled resume is confirmed. The resume sends the orchestrator one continue message when it is still idle, and re-enables this schedule once that message is queued or a turn is running. Include [input replay](orchestrator.md#orchestrators-own-quota) in the continue message after a switch or a scheduled resume. The first usable turn also applies that step on automatic renewal.
 3. **Low-noise status**: when every open child is healthy and nothing needs attention, end the tick with one short `"all running"` line.
 4. **Wind down**: shrink the check list or widen the interval as children finish; disable or delete the recurring schedule as soon as the batch completes, and state in one line that supervision is off.
 
