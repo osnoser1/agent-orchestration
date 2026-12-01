@@ -10,8 +10,7 @@ CONSTRAINTS: <read target repo AGENTS.md/CLAUDE.md first; name this phase's repo
 WAITING: one wait, one turn. For any wait over a minute, use <the orchestrator pastes the wait from the Wait column of `references/harnesses.md` for this child's harness, e.g. `t3_background_wait` in T3 Code> or one blocking command with a long timeout; done when the awaited command has exited and you have read its output. Every poll is a full model turn that carries the whole conversation and spends quota; when you must re-check, sleep at least 30 s between checks.
 VERIFICATION: <red→green: failing test/repro before the fix, passing after; exact commands + expected evidence scaled to user `preferences.evidence` and repo `Evidence:` (`references/verification.md`)>
 REPORT (short): STATUS: DONE | BLOCKED | ESCALATE — on ESCALATE stop and report ASSESSMENT (your re-score: size, uncertainty, deps, consequences, verification), Goal, Findings, Attempts (what you tried and why it failed) · what changed · exact command + output/visual evidence · doc review-loop passes when agent-facing docs changed · commit/PR (link back to originating conversation if launched as a new top-level conversation) · closing `## Obstacles / not verified` section
-IF BLOCKED: reply STATUS: BLOCKED with the blocker and stop before destructive or irreversible actions. When the task proves harder or riskier than briefed, stop and reply STATUS: ESCALATE.
-PEER QUOTA: when a separate thread you depend on stops on quota, report BLOCKED-ON-PEER <thread> <reset time or unknown> immediately to the coordinator. Include the quota error and what the peer needs to finish.
+IF BLOCKED: stop before irreversible work and report STATUS: BLOCKED. For a quota-blocked peer, immediately tell the coordinator BLOCKED-ON-PEER <thread> <reset time or unknown>, with the error and remaining work. Stop with STATUS: ESCALATE if the task proves harder or riskier than briefed.
 ```
 
 The `ESCALATE` handover format comes from [claude-code-multi-agent-orchestrator](https://github.com/mdharastani-pixel/claude-code-multi-agent-orchestrator); answer it with `orch.py escalate --cause status` (`references/escalation.md`).
@@ -21,5 +20,3 @@ A child's report is for the orchestrator: relay to the user only the one-line su
 Require a child that creates or edits agent-facing docs (`AGENTS.md`, `CLAUDE.md`, skills, or references) to run the target repo's writing guide (or `writing-for-agents` when none exists) as review → fix → re-review, capped at 3 passes, with the rounds reported; the independent review repeats it (`references/verification.md`). `## Obstacles / not verified` lists skipped checks, missing tools, unverified branches, residual doc-review findings, or `"None"`.
 
 Give reviewers the same out-of-scope rule as implementers: one issue per finding, linked from the PR body (triage: `references/improvement.md`).
-
-For a change to this skill, brief the general rule and representative provider mixes. Use placeholders for individual accounts and plans.

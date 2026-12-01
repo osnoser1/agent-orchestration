@@ -64,8 +64,8 @@ DEFAULT_EXHAUSTED_THRESHOLD = 98
 DEFAULT_LAND_HOLD_HOURS = 4
 PACE_MIN_USED = 25
 PACE_MARGIN = 1.5
-PACE_MAX_AGE = timedelta(minutes=15)
 SHORT_RESET_WAIT = timedelta(minutes=90)
+WINDOW_RESET_TOLERANCE = timedelta(minutes=2)
 VALID_UI_FALLBACK = ("proceed", "defer", "ask")
 VALID_BELOW_TIER = ("stage", "wait", "proceed")
 VALID_PAY_PER_USE = ("never", "ask")
@@ -333,7 +333,7 @@ STATUS_RANK = {"ok": 0, "low": 1, "exhausted": 2}
 FLOORS = {"T1": 20, "T2": 40, "T3": 50, "T4": 57}
 EFFORT_ORDER = {"none": 0, "low": 1, "medium": 2, "high": 3, "xhigh": 4, "max": 5, "ultra": 6}
 _WINDOW_ALIAS = {"weekly": "7d", "seven_day": "7d", "five_hour": "5h", "5h": "5h", "7d": "7d"}
-WINDOW_DURATIONS = {"session": "5h", "daily": "1d", "monthly": "30d"}
+WINDOW_DURATIONS = {"session": "5h", "daily": "1d"}
 TIER = {
     "trivial": {"low": "T1", "medium": "T1", "high": "T2"},
     "standard": {"low": "T2", "medium": "T2", "high": "T3"},
@@ -399,8 +399,14 @@ def parse_cadence_or_time(val, now):
     return None
 
 
-def _window_seconds(label):
+def _window_seconds(label, reset):
     label = str(label or "").strip().lower()
+    if label == "monthly":
+        if reset is None or (reset.year == 1 and reset.month == 1):
+            return None
+        previous = reset.replace(day=1) - timedelta(days=1)
+        start = previous.replace(day=min(reset.day, previous.day))
+        return reset.timestamp() - start.timestamp()
     label = _WINDOW_ALIAS.get(label, WINDOW_DURATIONS.get(label, label))
     match = re.fullmatch(r"([1-9][0-9]{0,5})([mhdw])", label)
     if not match:
@@ -419,14 +425,23 @@ def _window_active(window, now):
     return reset is None or reset > now
 
 
-def _fresh_window_observation(scope, window, now):
-    observed = parse_time(window.get("observed_at", scope.get("observed_at")), now)
-    return observed is not None and timedelta(0) <= now - observed <= PACE_MAX_AGE
-
-
 def _window_usage(window):
     used = window.get("used_percent")
     return used if isinstance(used, (float, int)) and not isinstance(used, bool) and 0 <= used <= 100 else None
+
+
+def _window_at_reset(windows, reset, now):
+    if reset is None or reset <= now:
+        return None
+    closest, closest_gap = None, WINDOW_RESET_TOLERANCE
+    for window in windows:
+        recorded = parse_time(window.get("resets_at"), now)
+        if recorded is None or recorded <= now:
+            continue
+        gap = abs(recorded - reset)
+        if gap < closest_gap or (closest is None and gap == closest_gap):
+            closest, closest_gap = window, gap
+    return closest
 
 
 def _scope_exhausted_until(scope, now):
@@ -1040,16 +1055,16 @@ def _quota_pace(p, g, now):
     complete = False
     for scope in filter(None, scopes):
         for w in _sampled_windows(scope) or [scope]:
-            if not _fresh_window_observation(scope, w, now):
-                continue
             used = _window_usage(w)
             label = w.get("window")
-            duration = _window_seconds(label)
             reset = parse_time(w.get("resets_at"), now)
-            if not duration or not reset or used is None:
+            duration = _window_seconds(label, reset)
+            observed = parse_time(w.get("observed_at", scope.get("observed_at")), now)
+            if not duration or not reset or not observed or used is None:
                 continue
             remaining = reset.timestamp() - now.timestamp()
-            if not 0 < remaining <= duration:
+            window_start = reset.timestamp() - duration
+            if remaining <= 0 or not window_start <= observed.timestamp() <= now.timestamp():
                 continue
             complete = True
             elapsed = 100 * (duration - remaining) / duration
@@ -1059,7 +1074,7 @@ def _quota_pace(p, g, now):
     if over_pace:
         return max(over_pace)[1], None
     if not complete and (p or g):
-        return None, "pace unavailable (needs fresh usage, window, and future reset)"
+        return None, "pace unavailable"
     return None, None
 
 
@@ -1171,9 +1186,10 @@ def candidates(
         pol_rank = POLICY.get(policy, 2)
         pace, pace_missing = _quota_pace(p, g, now)
         pace_note = pace or pace_missing
-        if pace or (pace_note and (eff_floor >= t3_floor or _FULL)):
+        if (pace and eff_floor >= t3_floor) or (pace_missing and _FULL):
             notes.append(f"{pair}: {pace_note}")
-        low_pen = int((st == "low" or pace is not None) and eff_floor >= t3_floor and p.get("manual_reset") is not True)
+        pace_penalty = pace is not None and policy in ("normal", "preserve")
+        low_pen = int((st == "low" or pace_penalty) and eff_floor >= t3_floor and p.get("manual_reset") is not True)
         # Weak on T3+ work: a low-confidence score, or a best rated score (<= max_effort) less than 3 points above the floor.
         top = top_effort(m, emerg, max_effort=max_effort) or be
         weak = 1 if eff_floor >= t3_floor and (m.get("confidence") == "low" or top[1] < eff_floor + 3) else 0
@@ -1209,6 +1225,12 @@ def candidates(
             }
         )
     return out, notes, reasons
+
+
+def _picked_pace_notes(candidate):
+    if not _FULL and candidate["policy"] == "preserve" and not candidate["over_pace"] and candidate["pace_note"]:
+        return [f"note: {candidate['pace_note']}: {candidate['pair']}"]
+    return []
 
 
 def _fmt_cand(c):
@@ -1277,27 +1299,13 @@ def reviewer_tier(tier, risk):
     return tier if risk != "high" else "T" + str(min(4, int(tier[1]) + 1))
 
 
-def pick_reviewer(catalog, assets, avail, floors, rt, now, impl_model, fail_on_low, tier_only=False):
+def _pick_reviewer(meet, anyc, impl_model, floor):
     """Return `(stage, candidate, below_tier)` for the first usable reviewer, or None.
 
-    Capability before independence (references/review.md): different family meeting `rt` ->
-    same family, different model, meeting `rt` -> different family below `rt` (best score) ->
-    same family, different model, below `rt` (best score) -> same model.
+    Capability before independence (references/review.md): different family meeting the floor ->
+    same family, different model, meeting the floor -> different family below the floor (best score) ->
+    same family, different model, below the floor (best score) -> same model.
     """
-    meet, _, _ = candidates(catalog, assets, avail, floors[rt], floors, now, fail_on_low=fail_on_low)
-    anyc, _, _ = candidates(
-        catalog,
-        assets,
-        avail,
-        0,
-        floors,
-        now,
-        fail_on_low=fail_on_low,
-        pick_top=True,
-        task_floor=floors[rt],
-    )
-    meet.sort(key=lambda c: c["key"])
-    anyc.sort(key=lambda c: (-c["score"], c["key"]))
     fam, mid = impl_model["family"], impl_model["id"]
     diff = lambda c: c["model"]["family"] != fam
     same_fam = lambda c: c["model"]["family"] == fam and c["model"]["id"] != mid
@@ -1310,12 +1318,10 @@ def pick_reviewer(catalog, assets, avail, floors, rt, now, impl_model, fail_on_l
         (5, meet, same_model),
         (5, anyc, same_model),
     )
-    if tier_only:
-        order = tuple(step for step in order if step[1] is meet)
     for stage, pool, pred in order:
-        hit = [c for c in pool if pred(c)]
-        if hit:
-            return stage, hit[0], hit[0]["score"] < floors[rt]
+        hit = next((c for c in pool if pred(c)), None)
+        if hit is not None:
+            return stage, hit, hit["score"] < floor
     return None
 
 
@@ -1416,13 +1422,20 @@ def _schedule_resume(label, earliest_dt):
 
 
 def _known_window_blocker(scope, now):
-    blocking = [w for w in (_sampled_windows(scope) or [scope])
-                if w.get("status") == "exhausted" and _window_active(w, now)]
-    return bool(blocking) and all(
-        _window_seconds(w.get("window")) and parse_time(w.get("resets_at"), now)
-        and _window_usage(w) is not None and _fresh_window_observation(scope, w, now)
-        for w in blocking
-    )
+    windows = _sampled_windows(scope) or [scope]
+    blocking = [w for w in windows if w.get("status") == "exhausted" and _window_active(w, now)]
+    until = parse_time(scope.get("exhausted_until"), now)
+    if until and until > now and _is_error_exhaustion(scope):
+        matched = _window_at_reset(windows, until, now)
+        if scope.get("unparsed") or matched is None:
+            return False
+        if matched not in blocking:
+            blocking.append(matched)
+    for window in blocking:
+        reset = parse_time(window.get("resets_at"), now)
+        if not reset or not _window_seconds(window.get("window"), reset) or _window_usage(window) is None:
+            return False
+    return bool(blocking)
 
 
 def _short_reset_target(catalog, assets, avail, meet, pick, tier, floor, now, *, ui=False, prefer_family=None, implementer=None):
@@ -1476,15 +1489,21 @@ def _queue_short_reset(target, lines, ap, ref, now, record):
 
 
 def choose_reviewer(catalog, assets, avail, floors, rt, now, impl_model, fail_on_low, risk, below_tier_mode, impl_below_tier=False):
-    """Return `(pick, wait)`; `wait` is `(earliest_reset, needs)` when a high-risk `stage` or provisional `proceed` review waits for `rt`."""
+    """Return `(pick, wait, meet, notes, reasons)` from the reviewer candidate scans."""
+    floor = floors[rt]
+    meet, _, _ = candidates(catalog, assets, avail, floor, floors, now, fail_on_low=fail_on_low)
+    anyc, notes, reasons = candidates(catalog, assets, avail, 0, floors, now, fail_on_low=fail_on_low,
+                                      pick_top=True, task_floor=floor)
+    ranked = sorted(meet, key=lambda c: c["key"])
+    anyc.sort(key=lambda c: (-c["score"], c["key"]))
     if risk == "high" and (below_tier_mode == "stage" or (below_tier_mode == "proceed" and impl_below_tier)):
-        pick = pick_reviewer(catalog, assets, avail, floors, rt, now, impl_model, fail_on_low, tier_only=True)
+        pick = _pick_reviewer(ranked, (), impl_model, floor)
         if pick:
-            return pick, None
-        saw, earliest_dt, needs, _ = exhausted_tier_candidates(catalog, assets, avail, rt, floors[rt], now)
+            return pick, None, meet, notes, reasons
+        saw, earliest_dt, needs, _ = exhausted_tier_candidates(catalog, assets, avail, rt, floor, now)
         if saw:
-            return None, (earliest_dt, needs)
-    return pick_reviewer(catalog, assets, avail, floors, rt, now, impl_model, fail_on_low), None
+            return None, (earliest_dt, needs), meet, notes, reasons
+    return _pick_reviewer(ranked, anyc, impl_model, floor), None, meet, notes, reasons
 
 
 def _show_entry(pair):
@@ -1548,20 +1567,20 @@ def _eval_select_reviewer(
     impl_below_tier = best_effort(m, floors[tier], emerg) is None
     detail(f"tier {tier} (>= {floors[tier]}); reviewer tier {rt} (>= {floors[rt]})")
     detail(f"implementer (given): {m['family']} / {m['id']}")
-    pick, wait = choose_reviewer(
+    pick, wait, meet, notes, reasons = choose_reviewer(
         catalog, assets, avail, floors, rt, now, m, fail_on_low, a.risk, below_tier_mode, impl_below_tier=impl_below_tier
     )
     if pick:
         if not pick[2]:
-            meet, _, _ = candidates(catalog, assets, avail, floors[rt], floors, now, fail_on_low=fail_on_low)
             lines.extend(_note_lines(
                 f"{c['pair']}: {c['pace_note']}" for c in meet
-                if c["pace_note"] and (c["over_pace"] or floors[rt] >= floors["T3"] or _FULL)
+                if c["pace_note"] and (floors[rt] >= floors["T3"] if c["over_pace"] else _FULL)
             ))
             if not fail_on_low:
                 target = _short_reset_target(catalog, assets, avail, meet, pick[1], rt, floors[rt], now, implementer=m)
                 if target:
                     return _queue_short_reset(target, lines, ap, ref, now, record_followups)
+        lines.extend(_picked_pace_notes(pick[1]))
         lines.extend(_reviewer_lines(rt, pick, m, floors[rt], always=True))
         act = (
             f"dispatch reviewer {_cand_ref(pick[1])} now"
@@ -1614,17 +1633,6 @@ def _eval_select_reviewer(
             "provisional": False,
             "resume_iso": resume_iso,
         }
-    _, notes, reasons = candidates(
-        catalog,
-        assets,
-        avail,
-        0,
-        floors,
-        now,
-        fail_on_low=fail_on_low,
-        pick_top=True,
-        task_floor=floors[rt],
-    )
     detail("NO REVIEWER: no non-excluded model remains (quota recovery order in references/harnesses.md)")
     lines.extend(_note_lines(notes))
     if reasons["threshold"] > 0 or (reasons["gated"] > 0 and reasons["exhausted"] == 0):
@@ -2046,6 +2054,8 @@ def _eval_select_orchestrator(a, catalog, assets, avail, floors, now, ap=None, a
             detail(f"  switch: {_fmt_cand(switch_rung)}")
     if ignored_line:
         lines.append(ignored_line)
+    if not phase:
+        lines.extend(_picked_pace_notes(same_rungs[0]))
     lines.extend(_note_lines(extra_notes))
     phase_act = None
     if phase:
@@ -2388,6 +2398,7 @@ def _eval_select(a, record_followups=True, manual_reset=False, assets_override=N
                 detail(f"reviewer ({rt}): high-risk work under stage takes a reviewer meeting {rt} (>= {floors[rt]}); select it when the review step starts in phase 2")
             else:
                 detail(f"reviewer ({rt}): select when the review step starts in phase 2 (fallback order)")
+            lines.extend(_picked_pace_notes(impl))
             lines.extend(_note_lines(notes))
             lines.extend(_due_lines(due_followups(catalog, assets, now, available=avail)))
             act = (
@@ -2423,7 +2434,7 @@ def _eval_select(a, record_followups=True, manual_reset=False, assets_override=N
                 if ref_val:
                     assets = load_file(ap)
             detail(f"implementer: {fmt(impl)}")
-            pick, wait = choose_reviewer(
+            pick, wait, *_ = choose_reviewer(
                 catalog, assets, avail, floors, rt, now, impl["model"], bool(a.fail_on_low), a.risk, below_tier_mode, impl_below_tier=True
             )
             if pick:
@@ -2433,6 +2444,7 @@ def _eval_select(a, record_followups=True, manual_reset=False, assets_override=N
                     f"reviewer ({rt}): high-risk work under {below_tier_mode} takes a reviewer meeting {rt} (>= {floors[rt]}); "
                     f"wait for one to renew (needs {wait[1]})"
                 )
+            lines.extend(_picked_pace_notes(impl))
             lines.extend(_note_lines(notes))
             lines.extend(_due_lines(due_followups(catalog, assets, now, available=avail)))
             act = (
@@ -2596,7 +2608,7 @@ def _eval_select(a, record_followups=True, manual_reset=False, assets_override=N
     detail(f"implementer: {fmt(impl)}")
 
     rt = reviewer_tier(tier, a.risk)
-    pick, wait = choose_reviewer(
+    pick, wait, *_ = choose_reviewer(
         catalog, assets, avail, floors, rt, now, impl["model"], bool(a.fail_on_low), a.risk, below_tier_mode
     )
     if pick:
@@ -2606,6 +2618,7 @@ def _eval_select(a, record_followups=True, manual_reset=False, assets_override=N
             f"reviewer ({rt}): high-risk work under {below_tier_mode} takes a reviewer meeting {rt} (>= {floors[rt]}); "
             f"wait for one to renew (needs {wait[1]})"
         )
+    lines.extend(_picked_pace_notes(impl))
     lines.extend(_note_lines(notes))
     lines.extend(_due_lines(due_followups(catalog, assets, now, available=avail)))
     act = (
@@ -3357,12 +3370,10 @@ def launch_cmd(a):
         tier, rev_rt = TIER[complexity][risk], reviewer_tier(TIER[complexity][risk], risk)
         rev_impl = resolve_implementer(catalog, parsed["implementer"])
         emerg = _emergency_efforts(catalog, assets, rev_impl)
-        rev_pick, _ = choose_reviewer(
+        rev_pick, _, meet, notes, _ = choose_reviewer(
             catalog, assets, avail, floors, rev_rt, now, rev_impl, False, risk,
             prefs.get("below_tier") or "stage", impl_below_tier=best_effort(rev_impl, floors[tier], emerg) is None,
         )
-        usable, notes, _ = candidates(catalog, assets, avail, 0, floors, now, pick_top=True, task_floor=floors[rev_rt])
-        meet = [c for c in usable if c["score"] >= floors[rev_rt]]
         if not rev_pick or (not rev_pick[2] and _short_reset_target(catalog, assets, avail, meet, rev_pick[1],
                                                                    rev_rt, floors[rev_rt], now, implementer=rev_impl)):
             return _fail_non_dispatch(notes, f"select --role reviewer --complexity {complexity} --risk {risk} --implementer {parsed['implementer']} --available {avail_arg}")
@@ -3955,11 +3966,12 @@ def exhaust(a):
     individual = bool(model_arg and not group_arg and re.search(r"individual quota", a.message, re.IGNORECASE))
     unparsed_txt = "" if t else " (unparsed, +1h default)"
 
+    p = None
     if not group_arg and not model_arg and os.path.exists(ap):
         cur = load_file(ap) or {}
-        cur_p = next((x for x in (cur.get("providers") or []) if isinstance(x, dict) and x.get("id") == a.provider), None)
-        cur_groups = [g for g in ((cur_p or {}).get("groups") or []) if isinstance(g, dict)]
-        if cur_groups and partitions_quota(cur_p):
+        p = next((x for x in (cur.get("providers") or []) if isinstance(x, dict) and x.get("id") == a.provider), None)
+        cur_groups = [g for g in ((p or {}).get("groups") or []) if isinstance(g, dict)]
+        if cur_groups and partitions_quota(p):
             names = ", ".join(str(g.get("name")) for g in cur_groups)
             print(
                 f"error: {a.provider}: quota is split into groups ({names}); pass --model <id> for the model that hit "
@@ -3998,6 +4010,8 @@ def exhaust(a):
             target_g["status"] = "exhausted"
             target_g["exhausted_until"] = until
             target_g["status_note"] = raw_note
+            if window := _window_at_reset(_sampled_windows(target_g), t, now):
+                window["status"] = "exhausted"
             if not t:
                 target_g["unparsed"] = True
             else:
@@ -4008,7 +4022,8 @@ def exhaust(a):
                 fields = {"status": st, "groups": groups}
                 clear = []
                 if st == "exhausted":
-                    fields["exhausted_until"] = best.get("exhausted_until") or best.get("resets_at") or until
+                    reset = best.get("exhausted_until") or best.get("resets_at") or until
+                    fields.update(exhausted_until=reset, resets_at=reset)
                     clear.extend(["status_note", "unparsed"])
                 else:
                     clear.extend(["exhausted_until", "status_note", "unparsed"])
@@ -4043,6 +4058,10 @@ def exhaust(a):
         return _exhaust_next_action(a, ap, scoped=True)
 
     f = {"status": "exhausted", "exhausted_until": until, "status_note": quoted_note}
+    windows = _sampled_windows(p or {})
+    if window := _window_at_reset(windows, t, now):
+        window["status"] = "exhausted"
+        f["windows"] = windows
     clear = [] if not t else ["unparsed"]
     if not t:
         f["unparsed"] = "true"
@@ -5426,14 +5445,18 @@ def _ts(e):
 
 def _retro_state(ledger_path, repo):
     marker, since, friction = None, None, []
+    rows_at_start = 0
     for _, e in _ledger_entries(ledger_path):
         if e.get("repo") != repo:
             continue
         if e.get("event") == "retro":
             if e.get("phase") == "start":
                 marker = e
+                rows_at_start = len(friction)
             elif (marker or {}).get("claim") == e.get("claim"):
-                marker, since, friction = None, e.get("ts") or "?", []
+                since = (marker or {}).get("ts") or e.get("ts") or "?"
+                friction = friction[rows_at_start:] if marker else []
+                marker = None
         elif e.get("event") == "friction":
             friction.append(e)
     return marker, since, friction
@@ -5457,13 +5480,18 @@ def _log_retro_marker(ledger_path, entry, now, starting, claim, if_due):
     os.makedirs(os.path.dirname(os.path.abspath(ledger_path)), exist_ok=True)
     # Serialize retro markers across invocations. A process exit releases the OS lock.
     with open(os.path.realpath(ledger_path) + ".retro.lock", "a+b") as lock:
-        if os.name == "nt":
-            import msvcrt
-            lock.seek(0)
-            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            if os.name == "nt":
+                import msvcrt
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock, fcntl.LOCK_EX)
+        except OSError as exc:
+            print(f"error: cannot lock retro ledger ({exc.strerror or exc})")
+            print("error: 1 problem(s); action: check ledger access, then retry log --event retro")
+            return 1
         marker, _, rows = _retro_state(ledger_path, repo)
         if starting:
             if started := _live_retro_start(marker, now):
@@ -5540,8 +5568,7 @@ def retro_check_cmd(a):
     if _retro_due(rows):
         why = f"{len(rows)} new friction row(s)" + (f", {urgent} P0/P1" if urgent else "")
         _action(f"run retro for {name} ({why}) in a fresh session on a clean worktree at origin/main (T3 Code: run_scheduled_task_now "
-                f"on the repo's retro task), scoped to threads and ledger rows since {since or 'the first row'}; "
-                f"it ends with orch.py log --event retro --repo {_cmd_repo(repo)} --claim <ID> (references/improvement.md)")
+                f"on the repo's retro task), scoped to threads and ledger rows since {since or 'the first row'} (references/improvement.md)")
         return 0
     print(f"ok: no retro for {name} yet ({len(rows)} new friction row(s), no P0/P1; a retro starts at {RETRO_MIN_ROWS} or any P0/P1)")
     return 0

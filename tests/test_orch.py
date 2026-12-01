@@ -3079,20 +3079,24 @@ class TestQuotaPace(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.assets = os.path.join(tmp.name, "assets.yaml")
 
-    def select(self, *pools, reviewer=False, fail_on_low=False, command="select", pairs=None):
+    def select(self, *pools, reviewer=False, fail_on_low=False, command="select", command_args=(), pairs=None,
+               now=None, complexity="hard", full=False):
+        now = now or self.NOW
         _write(self.assets, "version: 1\nproviders:\n")
         for pool in pools:
             fields = {k: str(v).lower() if isinstance(v, bool) else v for k, v in pool.items() if k != "id"}
-            orch.edit_provider(self.assets, pool["id"], fields, now=orch.get_now(self.NOW))
-        args = [command, "--complexity", "hard", "--risk", "medium", "--ref", "step-1",
-                "--assets", self.assets, "--now", self.NOW, "--available",
+            orch.edit_provider(self.assets, pool["id"], fields, now=orch.get_now(now))
+        args = [command, *command_args, "--complexity", complexity, "--risk", "medium", "--ref", "step-1",
+                "--assets", self.assets, "--now", now, "--available",
                 ",".join(pairs or [f"{p['id']}:{self.MODEL}" for p in pools])]
         if reviewer:
             args += ["--role", "reviewer", "--implementer", "gpt-6.2-sol"]
         if fail_on_low:
             args.append("--fail-on-low")
+        if full:
+            args.append("--full")
         a = orch.build_parser().parse_args(args)
-        return _run(orch.defer_cmd if command == "defer" else orch.select, a)
+        return _run({"select": orch.select, "defer": orch.defer_cmd, "exhaust": orch.exhaust}[command], a)
 
     def test_one_over_pace_pool_stays_usable_with_a_note(self):
         rc, out = self.select(self.RESERVE, fail_on_low=True)
@@ -3101,14 +3105,31 @@ class TestQuotaPace(unittest.TestCase):
         self.assertIn("action: dispatch provider-a/", out)
 
     def test_lower_usage_over_pace_pool_ranks_below_healthy_pool(self):
-        fast = {**self.RESERVE, "policy": "spend-first"}
-        healthy = {**self.EXTRA, "policy": "normal", "status": "ok", "used_percent": 50}
+        fast = {**self.RESERVE, "policy": "normal"}
+        healthy = {**self.EXTRA, "policy": "preserve", "status": "ok", "used_percent": 50}
         for reviewer in (False, True):
             with self.subTest(reviewer=reviewer):
                 rc, out = self.select(fast, healthy, reviewer=reviewer)
                 self.assertEqual(rc, 0, out)
                 self.assertIn("over pace", out)
                 self.assertRegex(out, r"action: dispatch (reviewer )?subscription-b/")
+
+    def test_over_pace_spend_first_and_ending_pools_precede_healthy_reserve(self):
+        reserve = {**self.RESERVE, "used_percent": 10}
+        windows = [
+            {"window": "5h", "used_percent": 40, "resets_at": "2026-11-21T01:00:00Z", "observed_at": self.NOW},
+            {"window": "7d", "used_percent": 10, "resets_at": reserve["resets_at"], "observed_at": self.NOW},
+        ]
+        for policy in ("spend-first", "ending"):
+            for reviewer in (False, True):
+                with self.subTest(policy=policy, reviewer=reviewer):
+                    spend = {"id": "subscription-b", "policy": policy, "status": "ok", "windows": windows}
+                    rc, out = self.select(reserve, spend, reviewer=reviewer)
+                    self.assertEqual(rc, 0, out)
+                    self.assertRegex(out, r"action: dispatch (reviewer )?subscription-b/")
+        rc, out = self.select(reserve, {**spend, "policy": "spend-first", "status": "low"})
+        self.assertEqual(rc, 0, out)
+        self.assertIn("action: dispatch provider-a/", out)
 
     def test_missing_window_data_has_a_note_and_keeps_the_pool_usable(self):
         for omit in ("window", "resets_at", "used_percent", "observed_at"):
@@ -3118,8 +3139,35 @@ class TestQuotaPace(unittest.TestCase):
                 self.assertIn("pace unavailable", out)
                 self.assertIn("action: dispatch provider-a/", out)
 
-    def test_stale_and_unknown_windows_do_not_rank_or_queue(self):
-        changes = ({"observed_at": "2026-11-20T20:44:59Z"}, {"window": "rolling"})
+    def test_missing_pace_is_visible_only_for_the_pick_or_with_full_detail(self):
+        reserve = {"id": "provider-a", "policy": "preserve"}
+        normal = {"id": "provider-c", "policy": "normal"}
+        for reviewer in (False, True):
+            with self.subTest(reviewer=reviewer):
+                rc, out = self.select(reserve, normal, reviewer=reviewer)
+                self.assertEqual(rc, 0, out)
+                self.assertNotIn("pace unavailable", out)
+                rc, out = self.select(reserve, normal, reviewer=reviewer, full=True)
+                self.assertEqual(rc, 0, out)
+                self.assertEqual(out.count("pace unavailable"), 2, out)
+                rc, out = self.select(reserve, reviewer=reviewer)
+                self.assertEqual(rc, 0, out)
+                self.assertEqual(out.count("pace unavailable"), 1, out)
+
+    def test_below_t3_omits_over_pace_notes_even_with_full_detail(self):
+        for reviewer in (False, True):
+            with self.subTest(reviewer=reviewer):
+                rc, out = self.select(self.RESERVE, reviewer=reviewer, complexity="standard", full=True)
+                self.assertEqual(rc, 0, out)
+                self.assertNotIn("over pace", out)
+
+    def test_samples_outside_a_current_window_do_not_rank_or_queue(self):
+        changes = (
+            {"observed_at": "2026-11-20T02:30:59Z"},
+            {"observed_at": "2026-11-20T21:00:01Z"},
+            {"resets_at": self.NOW},
+            {"window": "rolling"},
+        )
         for change in changes:
             with self.subTest(change=change):
                 rc, out = self.select({**self.RESERVE, **change}, self.EXTRA)
@@ -3127,16 +3175,30 @@ class TestQuotaPace(unittest.TestCase):
                 self.assertIn("pace unavailable", out)
                 self.assertNotIn("over pace", out)
                 self.assertIn("action: dispatch provider-a/", out)
-        rc, out = self.select(self.RESERVE, {**self.EXTRA, "observed_at": "2026-11-20T20:44:59Z"})
-        self.assertEqual(rc, 0, out)
-        self.assertIn("action: dispatch provider-a/", out)
-
-    def test_fresh_weekly_sample_affects_pace_when_short_window_is_stale(self):
-        reserve = {**self.RESERVE, "policy": "spend-first", "windows": [
-            {"window": "5h", "used_percent": 90, "resets_at": "2026-11-20T22:00:00Z", "observed_at": "2026-11-20T20:30:00Z"},
-            {k: self.RESERVE[k] for k in ("window", "used_percent", "resets_at", "observed_at")},
+    def test_weekly_sample_affects_pace_when_short_sample_predates_its_window(self):
+        reserve = {**self.RESERVE, "windows": [
+            {"window": "5h", "used_percent": 90, "resets_at": "2026-11-21T01:00:00Z", "observed_at": "2026-11-20T19:59:59Z"},
+            {k: self.RESERVE[k] for k in ("window", "used_percent", "resets_at", "observed_at")}
+            | {"observed_at": "2026-11-20T03:00:00Z"},
         ]}
         rc, out = self.select(reserve)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("over pace: 43% used, 11% of 7d elapsed", out)
+        self.assertNotIn("90% used", out)
+
+    def test_idle_codex_rollout_retains_its_current_window_pace(self):
+        session = os.path.join(os.path.dirname(self.assets), "sessions", "2026", "11", "20")
+        os.makedirs(session)
+        observed = "2026-11-20T08:00:00+00:00"
+        _write(os.path.join(session, "rollout-demo.jsonl"), json.dumps({
+            "timestamp": observed, "payload": {"type": "token_count", "rate_limits": {"primary": {
+                "window_minutes": 10080, "used_percent": 43, "resets_at": self.RESERVE["resets_at"],
+            }}},
+        }) + "\n")
+        usage, note = orch.probe_codex({"codex_home": os.path.dirname(self.assets)}, orch.get_now(self.NOW))
+        self.assertIsNone(note)
+        self.assertEqual(usage["windows"][0]["observed_at"], observed)
+        rc, out = self.select({"id": "provider-a", "policy": "normal", **usage})
         self.assertEqual(rc, 0, out)
         self.assertIn("over pace: 43% used, 11% of 7d elapsed", out)
 
@@ -3169,16 +3231,47 @@ class TestQuotaPace(unittest.TestCase):
                 self.assertNotIn("over pace", out)
                 self.assertIn("action: dispatch provider-a/", out)
 
+    def test_monthly_pace_uses_the_length_of_the_calendar_month(self):
+        now = "2026-07-01T12:00:00Z"
+        monthly = {**self.RESERVE, "window": "monthly", "used_percent": 35,
+                   "resets_at": "2026-08-01T00:00:00Z", "observed_at": now}
+        rc, out = self.select(monthly, now=now)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("over pace: 35% used, 2% of monthly elapsed", out)
+
     def test_short_reset_queues_only_this_step_and_records_its_target(self):
         for reviewer, command in ((False, "select"), (True, "select"), (False, "defer")):
             with self.subTest(reviewer=reviewer, command=command):
-                rc, out = self.select(self.RESERVE, self.EXTRA, reviewer=reviewer, command=command)
+                rc, out = self.select(self.RESERVE, self.EXTRA, reviewer=reviewer, command=command, now="2026-11-20T21:16:00Z")
                 self.assertEqual(rc, 0, out)
                 self.assertIn("action: queue only this step until 2026-11-20T22:02:00+00:00", out)
                 self.assertIn("schedule a retry and continue other work", out)
                 (resume,) = orch.load_file(self.assets)["followups"]
                 self.assertEqual((resume["ref"], resume["needs"], resume["after"]),
                                  ("step-1", f"provider:subscription-b/{self.MODEL}", "2026-11-20T22:02:00+00:00"))
+
+    def test_confirmed_limit_matches_a_window_and_queues_this_step(self):
+        first = {"window": "5h", "status": "ok", "used_percent": 70, "resets_at": "2026-11-20T22:00:37Z",
+                 "observed_at": "2026-11-20T20:35:00Z"}
+        second = {"window": "7d", "status": "ok", "used_percent": 30, "resets_at": "2026-11-24T21:00:00Z",
+                  "observed_at": "2026-11-20T20:35:00Z"}
+        reserve = {**self.RESERVE, "observed_at": "2026-11-20T08:00:00Z"}
+        spend = {"id": "subscription-b", "policy": "spend-first", "status": "ok", "windows": [first, second]}
+        for grouped in (False, True):
+            with self.subTest(grouped=grouped):
+                pool = spend if not grouped else {
+                    "id": spend["id"], "policy": spend["policy"], "groups": [{"name": "Team", "models": [self.MODEL],
+                                                                              "windows": spend["windows"]}],
+                }
+                args = (spend["id"], "Quota reached · resets Nov 20, 10pm (UTC)")
+                if grouped:
+                    args += ("--group", "Team")
+                rc, out = self.select(reserve, pool, command="exhaust", command_args=args, now="2026-11-20T20:40:00Z")
+                self.assertEqual(rc, 0, out)
+                self.assertIn("action: queue only this step until 2026-11-20T22:02:37+00:00", out)
+                saved_pool = orch.load_file(self.assets)["providers"][1]
+                scope = saved_pool["groups"][0] if grouped else saved_pool
+                self.assertEqual(scope["windows"], [{**first, "status": "exhausted"}, second])
 
     def test_a_later_binding_window_keeps_the_reserve_available_now(self):
         extra = {**self.EXTRA, "windows": [
@@ -4562,7 +4655,7 @@ class TestSelectIdFormats(unittest.TestCase):
             self.assertIsNotNone(m, given)
             self.assertEqual(m["id"], "gpt-6-2-sol", given)
         self.assertIsNone(orch.resolve_implementer(self.catalog, "no-such-model"))
-        for given in ("codex_opencodex_api/openai-apikey/gpt-6-luna", "codex_opencodex_api:openai-apikey/gpt-6-luna"):
+        for given in ("codex_provider_b/openai-apikey/gpt-6-luna", "codex_provider_b:openai-apikey/gpt-6-luna"):
             self.assertEqual(orch.resolve_implementer(self.catalog, given)["id"], "gpt-6-luna", given)
         self.assertEqual(orch.resolve_implementer(self.catalog, "antigravity:Orchestrator (Neon) @ high")["id"], "gemini-pro-orchestrator-neon")
 
@@ -4575,7 +4668,7 @@ class TestSelectIdFormats(unittest.TestCase):
 
     def test_bad_available_entries(self):
         good = ["codex:gpt-6.2-sol", "codex: gpt-6.2-sol", "claudeAgent_secondary_01:claude-sonnet-5-5",
-                "codex_opencodex_api:openai-apikey/gpt-6-luna", "ollama:llama3:8b", "antigravity:Orchestrator (Neon)"]
+                "codex_provider_b:openai-apikey/gpt-6-luna", "ollama:llama3:8b", "antigravity:Orchestrator (Neon)"]
         bad = ["claude-sonnet-5-5", "a:b c:d", ":x", "p:", "claudeAgent:claude-opus-5-5 claude-sonnet-5-5",
                "claudeAgent:claude-opus-5-5;codex:gpt-6.2-sol", "claudeAgent:claude-opus-5-5\ncodex:gpt-6.2-sol"]
         self.assertEqual(orch.bad_available_entries(good + bad, self.catalog), bad)
@@ -7987,7 +8080,7 @@ class TestRetroLoop(unittest.TestCase):
         self.cli("log", "--event", "retro", "--repo", b)
         rc, out = self.cli("retro-check", "--repo", a)
         self.assertTrue(self.last(out).startswith(f"action: run retro for {a} (1 new"), out)
-        self.assertIn(f"log --event retro --repo {a} --claim <ID>", self.last(out))
+        self.assertTrue(self.last(out).endswith("(references/improvement.md)"), out)
         self.assertEqual({r["repo"] for r in self.rows()}, {a, b})
 
     def test_dispatch_cap_holds_the_fourth_group_across_batches(self):
@@ -8006,7 +8099,7 @@ class TestRetroLoop(unittest.TestCase):
         rc, out = dispatch("retro-2", "2026-11-30T16:00:00Z")
         self.assertTrue(self.last(out).startswith("action: continue retro-2: already counted on 2026-11-30T10:00:00+00:00"), out)
         rc, out = dispatch("retro-1", "2026-11-30T16:00:00Z")  # a group from another repo never counts here
-        rc, out = self.cli("retro-check", "--repo", "CIANZ-desktop-app", "--dispatch", "retro-9", "--now", "2026-11-30T16:00:00Z")
+        rc, out = self.cli("retro-check", "--repo", "project-c", "--dispatch", "retro-9", "--now", "2026-11-30T16:00:00Z")
         self.assertTrue(self.last(out).startswith("action: dispatch retro-9 (1/3"), out)
         rc, out = dispatch("retro-4", "2026-12-01T10:30:00Z")  # retro-1 and retro-2 left the 24 h window
         self.assertTrue(self.last(out).startswith("action: dispatch retro-4 (2/3"), out)
@@ -8040,7 +8133,7 @@ class TestRetroLoop(unittest.TestCase):
         self.assertEqual(self.last(out), "ok: no retro for my-app yet (0 new friction row(s), no P0/P1; a retro starts at 3 or any P0/P1)")
         for _ in range(2):
             self.friction()
-        self.friction(repo="CIANZ-desktop-app", sev="P0")
+        self.friction(repo="project-c", sev="P0")
         rc, out = self.cli("retro-check", "--repo", "my-app")
         self.assertEqual(rc, 0, out)
         self.assertTrue(self.last(out).startswith("ok: no retro for my-app yet (2 new"), out)
@@ -8049,7 +8142,7 @@ class TestRetroLoop(unittest.TestCase):
         self.assertIn("severity: P2 2, P3 1", out)
         self.assertIn("category: tool-economy 2, navigation 1", out)
         self.assertTrue(self.last(out).startswith("action: run retro for my-app (3 new friction row(s)) in a fresh session"), out)
-        self.assertIn("it ends with orch.py log --event retro --repo my-app", self.last(out))
+        self.assertTrue(self.last(out).endswith("(references/improvement.md)"), out)
         rc, out = self.cli("log", "--event", "retro", "--repo", "my-app")
         self.assertEqual(rc, 0, out)
         rc, out = self.cli("retro-check", "--repo", "my-app")
@@ -8061,9 +8154,9 @@ class TestRetroLoop(unittest.TestCase):
 
     def test_one_p0_or_p1_row_calls_for_a_retro(self):
         for sev, want in (("P1", "1 P0/P1"), ("P0", "2 P0/P1")):
-            self.friction(repo="CIANZ-desktop-app", sev=sev)
-            rc, out = self.cli("retro-check", "--repo", "CIANZ-desktop-app")
-            self.assertTrue(self.last(out).startswith("action: run retro for CIANZ-desktop-app ("), out)
+            self.friction(repo="project-c", sev=sev)
+            rc, out = self.cli("retro-check", "--repo", "project-c")
+            self.assertTrue(self.last(out).startswith("action: run retro for project-c ("), out)
             self.assertIn(want, self.last(out))
 
     def test_retro_start_is_scoped_to_the_repo_and_a_finish_closes_it(self):
@@ -8128,6 +8221,34 @@ class TestRetroLoop(unittest.TestCase):
         self.assertEqual(self.last(out), "ok: no retro remains due for example")
         self.assertEqual(len(self.rows()), 3)
 
+    def test_finish_keeps_friction_appended_since_the_claim(self):
+        ledger_time = ("--repo", "example", "--now", "2026-11-30T10:00:00Z")
+        friction = ("log", "--event", "friction", "--category", "tool-economy", *ledger_time)
+        retro = ("log", "--event", "retro", *ledger_time)
+        self.cli(*friction, "--ref", "before", "--severity", "P1", "--note", "before claim")
+        self.cli(*retro, "--phase", "start", "--if-due")
+        claim = self.rows()[-1]["claim"]
+        self.cli(*friction, "--ref", "during", "--severity", "P0", "--note", "during retro")
+        self.cli("log", "--event", "retro", "--repo", "example", "--claim", claim, "--now", "2026-11-30T10:15:00Z")
+        rc, out = self.cli("retro-check", "--repo", "example", "--now", "2026-11-30T10:16:00Z", "--full")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("since the retro of 2026-11-30T10:00:00+00:00", out)
+        self.assertIn("during retro", out)
+        self.assertNotIn("before claim", out)
+        self.assertTrue(self.last(out).startswith("action: run retro for example (1 new friction row(s), 1 P0/P1)"), out)
+
+    def test_windows_lock_failure_reports_one_decision_and_keeps_the_ledger(self):
+        args = orch.build_parser().parse_args(["log", "--event", "retro", "--repo", "example", "--phase", "start",
+                                               "--ledger", self.ledger])
+        msvcrt = mock.Mock(LK_LOCK=1)
+        msvcrt.locking.side_effect = OSError("lock unavailable")
+        with mock.patch.object(orch.os, "name", "nt"), mock.patch.dict(sys.modules, {"msvcrt": msvcrt}):
+            rc, out = _run(orch.log_cmd, args)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("lock unavailable", out)
+        self.assertTrue(self.last(out).startswith("error: 1 problem(s); action: "), out)
+        self.assertFalse(os.path.exists(self.ledger))
+
     def test_friction_and_retro_rows_stay_out_of_history(self):
         _write(self.ledger, '{"event":"friction","repo":"r","ref":"PR-1","category":"no-ops","severity":"P3","note":"n"}\n'
                             '{"event":"retro","repo":"r"}\n{"event":"dispatch","repo":"r","ref":"retro-1"}\n')
@@ -8151,7 +8272,7 @@ class TestBoard(unittest.TestCase):
         self.plans = os.path.join(self.tmp.name, "plans")
         os.makedirs(self.plans)
         _write(os.path.join(self.plans, "shop.md"), self.PLAN)
-        _write(os.path.join(self.plans, "cianz.md"), "# C\n## Current state\n- open: deploy\n")
+        _write(os.path.join(self.plans, "project-c.md"), "# C\n## Current state\n- open: deploy\n")
         _write(os.path.join(self.plans, "shop-brief.md"), "GOAL: fix it\n")  # a brief, not a plan
         _write(os.path.join(self.plans, "shop.log.md"), "## Current state\n| Item | Needs owner |\n|---|---|\n| old | yes: x |\n")
 
@@ -8168,7 +8289,7 @@ class TestBoard(unittest.TestCase):
         self.assertEqual(lines[1], "shop: B checkout copy fixes | ready, held | #751 | needs owner: yes, approve the merge")
         self.assertIn("shop: A cart badge count fix | landed | #748 | needs owner: no", lines)
         self.assertIn("shop: C price rounding | review | #752 | needs owner: ? (maybe)", lines)
-        self.assertIn("cianz: no Items table in Current state", lines)
+        self.assertIn("project-c: no Items table in Current state", lines)
         self.assertNotIn("old", out)
         self.assertEqual(lines[-1], "action: bring the 1 owner decision(s) to the owner, one line each (SKILL.md Step 7); add an Items table "
                                     'to 1 plan(s) and fix 1 Needs owner cell(s) (references/supervision.md "Durable orchestration state")')
@@ -8182,10 +8303,10 @@ class TestBoard(unittest.TestCase):
         self.assertEqual([(i["item"], i["needs_owner"], i["decision"]) for i in shop["items"]],
                          [("A cart badge count fix", False, None), ("B checkout copy fixes", True, "approve the merge"),
                           ("C price rounding", None, None)])
-        self.assertFalse(next(p for p in doc["plans"] if p["plan"] == "cianz")["has_items"])
+        self.assertFalse(next(p for p in doc["plans"] if p["plan"] == "project-c")["has_items"])
 
     def test_default_folder_sits_next_to_assets_and_a_clean_board_is_ok(self):
-        os.remove(os.path.join(self.plans, "cianz.md"))
+        os.remove(os.path.join(self.plans, "project-c.md"))
         _write(os.path.join(self.plans, "shop.md"), self.PLAN.replace("| maybe |", "| no |").replace("yes: approve the merge", "no"))
         rc, out = self.cli("--assets", os.path.join(self.tmp.name, "assets.yaml"))
         self.assertEqual(out.strip().splitlines()[-1], "ok: 3 item(s) across 1 plan(s); none needs the owner")
@@ -8195,26 +8316,26 @@ class TestBoard(unittest.TestCase):
 
     def test_a_row_wider_than_the_header_needs_attention(self):
         # Review of #47: an extra cell moved a real decision out of the Needs owner column.
-        _write(os.path.join(self.plans, "cianz.md"), "## Current state\n| Item | State | PR / issue | Needs owner |\n|---|---|---|---|\n"
+        _write(os.path.join(self.plans, "project-c.md"), "## Current state\n| Item | State | PR / issue | Needs owner |\n|---|---|---|---|\n"
                "| fix A | waiting | #47 | no | yes: approve release |\n")
         rc, out = self.cli("--plans-dir", self.plans)
-        self.assertIn("cianz: fix A | waiting | #47 | needs owner: ? (row has 5 cells, header 4)", out)
-        rc, out = _run_orch(orch.plan_check_cmd, _Args(plan=os.path.join(self.plans, "cianz.md"), max_lines=150, max_kb=40, full=False))
+        self.assertIn("project-c: fix A | waiting | #47 | needs owner: ? (row has 5 cells, header 4)", out)
+        rc, out = _run_orch(orch.plan_check_cmd, _Args(plan=os.path.join(self.plans, "project-c.md"), max_lines=150, max_kb=40, full=False))
         self.assertIn("warn: 1 Items row(s) whose cell count differs from the header: fix A", out)
         self.assertFalse(out.strip().splitlines()[-1].startswith("action: ok"), out)
 
     def test_fenced_examples_are_not_plan_data(self):
         # Review of #47: a fenced example table was published as a real decision.
-        _write(os.path.join(self.plans, "cianz.md"), "# C\n```markdown\n## Current state\n| Item | Needs owner |\n|---|---|\n"
+        _write(os.path.join(self.plans, "project-c.md"), "# C\n```markdown\n## Current state\n| Item | Needs owner |\n|---|---|\n"
                "| sample | yes: SAMPLE_SENTINEL |\n```\n## Current state\n~~~\n| Item | Needs owner |\n|---|---|\n| s2 | yes: SENTINEL_2 |\n~~~\n- real\n")
         rc, out = self.cli("--plans-dir", self.plans, "--json")
         self.assertNotIn("SENTINEL", out)
-        self.assertFalse(next(p for p in json.loads(out)["plans"] if p["plan"] == "cianz")["has_items"])
+        self.assertFalse(next(p for p in json.loads(out)["plans"] if p["plan"] == "project-c")["has_items"])
 
     def test_unreadable_plan_makes_the_board_partial(self):
         # Review of #47: an unreadable plan counted as a brief and the board ended ok.
         _write(os.path.join(self.plans, "shop.md"), self.PLAN.replace("| maybe |", "| no |").replace("yes: approve the merge", "no"))
-        os.remove(os.path.join(self.plans, "cianz.md"))
+        os.remove(os.path.join(self.plans, "project-c.md"))
         os.makedirs(os.path.join(self.plans, "locked.md"))  # a directory named like a plan cannot be read, even as root
         rc, out = self.cli("--plans-dir", self.plans)
         self.assertIn("locked: unreadable plan file", out)

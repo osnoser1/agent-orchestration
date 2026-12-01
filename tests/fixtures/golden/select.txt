@@ -14,11 +14,11 @@ rc: 0
 tier T1 (>= 20)
 implementer: codex / gpt-6-luna @ high (score 21.43, policy ending)
 reviewer (T1, different family): antigravity / gemini-4-neon @ low (score 44, policy spend-first)
-  note: claudeAgent:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: claudeAgent:claude-sonnet-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: codex:gpt-6.2-sol: pace unavailable (needs fresh usage, window, and future reset)
-  note: codex:gpt-6-luna: pace unavailable (needs fresh usage, window, and future reset)
-  note: antigravity:gemini-4-neon: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent:claude-opus-5-5: pace unavailable
+  note: claudeAgent:claude-sonnet-5-5: pace unavailable
+  note: codex:gpt-6.2-sol: pace unavailable
+  note: codex:gpt-6-luna: pace unavailable
+  note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
 followup due: [ui-review] PR-4 (needs ui-ux-review; usable via claudeAgent)
 action: dispatch codex/gpt-6-luna @ high now; choose the reviewer when its step starts
@@ -44,11 +44,11 @@ rc: 0
 tier T1 (>= 20)
 implementer: codex / gpt-6-luna @ high (score 21.43, policy ending)
 reviewer (T1, different family): antigravity / gemini-4-neon @ low (score 44, policy spend-first)
-  note: claudeAgent:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: claudeAgent:claude-sonnet-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: codex:gpt-6.2-sol: pace unavailable (needs fresh usage, window, and future reset)
-  note: codex:gpt-6-luna: pace unavailable (needs fresh usage, window, and future reset)
-  note: antigravity:gemini-4-neon: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent:claude-opus-5-5: pace unavailable
+  note: claudeAgent:claude-sonnet-5-5: pace unavailable
+  note: codex:gpt-6.2-sol: pace unavailable
+  note: codex:gpt-6-luna: pace unavailable
+  note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
 followup due: [ui-review] PR-4 (needs ui-ux-review; usable via claudeAgent)
 action: dispatch codex/gpt-6-luna @ high now; choose the reviewer when its step starts
@@ -75,11 +75,11 @@ rc: 0
 tier T2 (>= 40)
 implementer: codex / gpt-6-2-sol @ low (score 40.55, policy ending)
 reviewer (T3, different family): antigravity / gemini-4-neon @ medium (score 55, policy spend-first)
-  note: claudeAgent:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: claudeAgent:claude-sonnet-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: codex:gpt-6.2-sol: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent:claude-opus-5-5: pace unavailable
+  note: claudeAgent:claude-sonnet-5-5: pace unavailable
+  note: codex:gpt-6.2-sol: pace unavailable
   note: codex:gpt-6-luna: no non-emergency effort reaches 40
-  note: antigravity:gemini-4-neon: pace unavailable (needs fresh usage, window, and future reset)
+  note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
 followup due: [ui-review] PR-4 (needs ui-ux-review; usable via claudeAgent)
 action: dispatch codex/gpt-6-2-sol @ low now; choose the reviewer when its step starts
@@ -106,11 +106,11 @@ rc: 0
 tier T2 (>= 40)
 implementer: codex / gpt-6-2-sol @ low (score 40.55, policy ending)
 reviewer (T2, different family): antigravity / gemini-4-neon @ low (score 44, policy spend-first)
-  note: claudeAgent:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: claudeAgent:claude-sonnet-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: codex:gpt-6.2-sol: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent:claude-opus-5-5: pace unavailable
+  note: claudeAgent:claude-sonnet-5-5: pace unavailable
+  note: codex:gpt-6.2-sol: pace unavailable
   note: codex:gpt-6-luna: no non-emergency effort reaches 40
-  note: antigravity:gemini-4-neon: pace unavailable (needs fresh usage, window, and future reset)
+  note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
 followup due: [ui-review] PR-4 (needs ui-ux-review; usable via claudeAgent)
 action: dispatch codex/gpt-6-2-sol @ low now; choose the reviewer when its step starts
@@ -137,11 +137,11 @@ rc: 0
 tier T2 (>= 40)
 implementer: codex / gpt-6-2-sol @ low (score 40.55, policy ending)
 reviewer (T2, different family): antigravity / gemini-4-neon @ low (score 44, policy spend-first)
-  note: claudeAgent:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: claudeAgent:claude-sonnet-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: codex:gpt-6.2-sol: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent:claude-opus-5-5: pace unavailable
+  note: claudeAgent:claude-sonnet-5-5: pace unavailable
+  note: codex:gpt-6.2-sol: pace unavailable
   note: codex:gpt-6-luna: no non-emergency effort reaches 40
-  note: antigravity:gemini-4-neon: pace unavailable (needs fresh usage, window, and future reset)
+  note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
 followup due: [ui-review] PR-4 (needs ui-ux-review; usable via claudeAgent)
 action: dispatch codex/gpt-6-2-sol @ low now; choose the reviewer when its step starts
@@ -153,7 +153,6 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --complexity standard --risk high --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-note: pace unavailable (needs fresh usage, window, and future reset): claudeAgent:claude-opus-5-5, codex:gpt-6.2-sol, antigravity:gemini-4-neon
 note: no non-emergency effort reaches 50: claudeAgent:claude-sonnet-5-5, codex:gpt-6-luna
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 followup due: [ui-review] via claudeAgent: PR-4
@@ -169,11 +168,11 @@ rc: 0
 tier T3 (>= 50)
 implementer: codex / gpt-6-2-sol @ medium (score 52.68, policy ending)
 reviewer (T4, different family): antigravity / gemini-4-neon @ high (score 60, policy spend-first)
-  note: claudeAgent:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent:claude-opus-5-5: pace unavailable
   note: claudeAgent:claude-sonnet-5-5: no non-emergency effort reaches 50
-  note: codex:gpt-6.2-sol: pace unavailable (needs fresh usage, window, and future reset)
+  note: codex:gpt-6.2-sol: pace unavailable
   note: codex:gpt-6-luna: no non-emergency effort reaches 50
-  note: antigravity:gemini-4-neon: pace unavailable (needs fresh usage, window, and future reset)
+  note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
 followup due: [ui-review] PR-4 (needs ui-ux-review; usable via claudeAgent)
 action: dispatch codex/gpt-6-2-sol @ medium now; choose the reviewer when its step starts
@@ -185,7 +184,6 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --complexity hard --risk low --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-note: pace unavailable (needs fresh usage, window, and future reset): claudeAgent:claude-opus-5-5, codex:gpt-6.2-sol, antigravity:gemini-4-neon
 note: no non-emergency effort reaches 50: claudeAgent:claude-sonnet-5-5, codex:gpt-6-luna
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 followup due: [ui-review] via claudeAgent: PR-4
@@ -201,11 +199,11 @@ rc: 0
 tier T3 (>= 50)
 implementer: codex / gpt-6-2-sol @ medium (score 52.68, policy ending)
 reviewer (T3, different family): antigravity / gemini-4-neon @ medium (score 55, policy spend-first)
-  note: claudeAgent:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent:claude-opus-5-5: pace unavailable
   note: claudeAgent:claude-sonnet-5-5: no non-emergency effort reaches 50
-  note: codex:gpt-6.2-sol: pace unavailable (needs fresh usage, window, and future reset)
+  note: codex:gpt-6.2-sol: pace unavailable
   note: codex:gpt-6-luna: no non-emergency effort reaches 50
-  note: antigravity:gemini-4-neon: pace unavailable (needs fresh usage, window, and future reset)
+  note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
 followup due: [ui-review] PR-4 (needs ui-ux-review; usable via claudeAgent)
 action: dispatch codex/gpt-6-2-sol @ medium now; choose the reviewer when its step starts
@@ -217,7 +215,6 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --complexity hard --risk medium --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-note: pace unavailable (needs fresh usage, window, and future reset): claudeAgent:claude-opus-5-5, codex:gpt-6.2-sol, antigravity:gemini-4-neon
 note: no non-emergency effort reaches 50: claudeAgent:claude-sonnet-5-5, codex:gpt-6-luna
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 followup due: [ui-review] via claudeAgent: PR-4
@@ -233,11 +230,11 @@ rc: 0
 tier T3 (>= 50)
 implementer: codex / gpt-6-2-sol @ medium (score 52.68, policy ending)
 reviewer (T3, different family): antigravity / gemini-4-neon @ medium (score 55, policy spend-first)
-  note: claudeAgent:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent:claude-opus-5-5: pace unavailable
   note: claudeAgent:claude-sonnet-5-5: no non-emergency effort reaches 50
-  note: codex:gpt-6.2-sol: pace unavailable (needs fresh usage, window, and future reset)
+  note: codex:gpt-6.2-sol: pace unavailable
   note: codex:gpt-6-luna: no non-emergency effort reaches 50
-  note: antigravity:gemini-4-neon: pace unavailable (needs fresh usage, window, and future reset)
+  note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
 followup due: [ui-review] PR-4 (needs ui-ux-review; usable via claudeAgent)
 action: dispatch codex/gpt-6-2-sol @ medium now; choose the reviewer when its step starts
@@ -249,7 +246,6 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --complexity hard --risk high --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-note: pace unavailable (needs fresh usage, window, and future reset): claudeAgent:claude-opus-5-5, antigravity:gemini-4-neon
 note: no non-emergency effort reaches 57: claudeAgent:claude-sonnet-5-5, codex:gpt-6.2-sol, codex:gpt-6-luna
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 followup due: [ui-review] via claudeAgent: PR-4
@@ -265,11 +261,11 @@ rc: 0
 tier T4 (>= 57)
 implementer: antigravity / gemini-4-neon @ high (score 60, policy spend-first)
 reviewer (T4, different family): claudeAgent / claude-opus-5-5 @ xhigh (score 57.44, policy preserve)
-  note: claudeAgent:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent:claude-opus-5-5: pace unavailable
   note: claudeAgent:claude-sonnet-5-5: no non-emergency effort reaches 57
   note: codex:gpt-6.2-sol: no non-emergency effort reaches 57
   note: codex:gpt-6-luna: no non-emergency effort reaches 57
-  note: antigravity:gemini-4-neon: pace unavailable (needs fresh usage, window, and future reset)
+  note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
 followup due: [ui-review] PR-4 (needs ui-ux-review; usable via claudeAgent)
 action: dispatch antigravity/gemini-4-neon @ high now; choose the reviewer when its step starts
@@ -281,7 +277,6 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --complexity frontier --risk low --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-note: pace unavailable (needs fresh usage, window, and future reset): claudeAgent:claude-opus-5-5, antigravity:gemini-4-neon
 note: no non-emergency effort reaches 57: claudeAgent:claude-sonnet-5-5, codex:gpt-6.2-sol, codex:gpt-6-luna
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 followup due: [ui-review] via claudeAgent: PR-4
@@ -297,11 +292,11 @@ rc: 0
 tier T4 (>= 57)
 implementer: antigravity / gemini-4-neon @ high (score 60, policy spend-first)
 reviewer (T4, different family): claudeAgent / claude-opus-5-5 @ xhigh (score 57.44, policy preserve)
-  note: claudeAgent:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent:claude-opus-5-5: pace unavailable
   note: claudeAgent:claude-sonnet-5-5: no non-emergency effort reaches 57
   note: codex:gpt-6.2-sol: no non-emergency effort reaches 57
   note: codex:gpt-6-luna: no non-emergency effort reaches 57
-  note: antigravity:gemini-4-neon: pace unavailable (needs fresh usage, window, and future reset)
+  note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
 followup due: [ui-review] PR-4 (needs ui-ux-review; usable via claudeAgent)
 action: dispatch antigravity/gemini-4-neon @ high now; choose the reviewer when its step starts
@@ -313,7 +308,6 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --complexity frontier --risk medium --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-note: pace unavailable (needs fresh usage, window, and future reset): claudeAgent:claude-opus-5-5, antigravity:gemini-4-neon
 note: no non-emergency effort reaches 57: claudeAgent:claude-sonnet-5-5, codex:gpt-6.2-sol, codex:gpt-6-luna
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 followup due: [ui-review] via claudeAgent: PR-4
@@ -329,11 +323,11 @@ rc: 0
 tier T4 (>= 57)
 implementer: antigravity / gemini-4-neon @ high (score 60, policy spend-first)
 reviewer (T4, different family): claudeAgent / claude-opus-5-5 @ xhigh (score 57.44, policy preserve)
-  note: claudeAgent:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent:claude-opus-5-5: pace unavailable
   note: claudeAgent:claude-sonnet-5-5: no non-emergency effort reaches 57
   note: codex:gpt-6.2-sol: no non-emergency effort reaches 57
   note: codex:gpt-6-luna: no non-emergency effort reaches 57
-  note: antigravity:gemini-4-neon: pace unavailable (needs fresh usage, window, and future reset)
+  note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
 followup due: [ui-review] PR-4 (needs ui-ux-review; usable via claudeAgent)
 action: dispatch antigravity/gemini-4-neon @ high now; choose the reviewer when its step starts
@@ -345,7 +339,6 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --complexity frontier --risk high --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-note: pace unavailable (needs fresh usage, window, and future reset): claudeAgent:claude-opus-5-5, antigravity:gemini-4-neon
 note: no non-emergency effort reaches 57: claudeAgent:claude-sonnet-5-5, codex:gpt-6.2-sol, codex:gpt-6-luna
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 followup due: [ui-review] via claudeAgent: PR-4
@@ -361,11 +354,11 @@ rc: 0
 tier T4 (>= 57)
 implementer: antigravity / gemini-4-neon @ high (score 60, policy spend-first)
 reviewer (T4, different family): claudeAgent / claude-opus-5-5 @ xhigh (score 57.44, policy preserve)
-  note: claudeAgent:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent:claude-opus-5-5: pace unavailable
   note: claudeAgent:claude-sonnet-5-5: no non-emergency effort reaches 57
   note: codex:gpt-6.2-sol: no non-emergency effort reaches 57
   note: codex:gpt-6-luna: no non-emergency effort reaches 57
-  note: antigravity:gemini-4-neon: pace unavailable (needs fresh usage, window, and future reset)
+  note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
 followup due: [ui-review] PR-4 (needs ui-ux-review; usable via claudeAgent)
 action: dispatch antigravity/gemini-4-neon @ high now; choose the reviewer when its step starts
@@ -393,10 +386,10 @@ rc: 0
 tier T1 (>= 20)
 implementer: antigravity / gemini-4-hydrogen @ low (score 27, policy spend-first)
 reviewer (T1, different family): claudeAgent_secondary_01 / claude-haiku-5-5 @ medium (score 24.6, policy normal, status low)
-  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: claudeAgent_secondary_01:claude-haiku-5-5: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
+  note: claudeAgent_secondary_01:claude-haiku-5-5: pace unavailable
   note: spent:gpt-6-2-sol: provider exhausted
-  note: antigravity:gemini-4-hydrogen: pace unavailable (needs fresh usage, window, and future reset)
+  note: antigravity:gemini-4-hydrogen: pace unavailable
   note: antigravity:claude-sonnet-5-5: group Claude and GPT models exhausted
   note: openai-api:gpt-6-2-sol: pay-per-use/avoid, skipped
 followup due: [ui-review] PR-4 (needs ui-ux-review; usable via claudeAgent_secondary_01)
@@ -425,10 +418,10 @@ rc: 0
 tier T1 (>= 20)
 implementer: antigravity / gemini-4-hydrogen @ low (score 27, policy spend-first)
 reviewer (T1, different family): claudeAgent_secondary_01 / claude-haiku-5-5 @ medium (score 24.6, policy normal, status low)
-  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: claudeAgent_secondary_01:claude-haiku-5-5: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
+  note: claudeAgent_secondary_01:claude-haiku-5-5: pace unavailable
   note: spent:gpt-6-2-sol: provider exhausted
-  note: antigravity:gemini-4-hydrogen: pace unavailable (needs fresh usage, window, and future reset)
+  note: antigravity:gemini-4-hydrogen: pace unavailable
   note: antigravity:claude-sonnet-5-5: group Claude and GPT models exhausted
   note: openai-api:gpt-6-2-sol: pay-per-use/avoid, skipped
 followup due: [ui-review] PR-4 (needs ui-ux-review; usable via claudeAgent_secondary_01)
@@ -458,10 +451,10 @@ rc: 0
 tier T2 (>= 40)
 implementer: antigravity / gemini-4-hydrogen @ medium (score 41, policy spend-first)
 reviewer (T3, different family): claudeAgent_secondary_01 / claude-opus-5-5 @ high (score 51.84, policy normal, status low)
-  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
   note: claudeAgent_secondary_01:claude-haiku-5-5: no non-emergency effort reaches 40
   note: spent:gpt-6-2-sol: provider exhausted
-  note: antigravity:gemini-4-hydrogen: pace unavailable (needs fresh usage, window, and future reset)
+  note: antigravity:gemini-4-hydrogen: pace unavailable
   note: antigravity:claude-sonnet-5-5: group Claude and GPT models exhausted
   note: openai-api:gpt-6-2-sol: pay-per-use/avoid, skipped
 followup due: [ui-review] PR-4 (needs ui-ux-review; usable via claudeAgent_secondary_01)
@@ -491,10 +484,10 @@ rc: 0
 tier T2 (>= 40)
 implementer: antigravity / gemini-4-hydrogen @ medium (score 41, policy spend-first)
 reviewer (T2, different family): claudeAgent_secondary_01 / claude-opus-5-5 @ medium (score 48.21, policy normal, status low)
-  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
   note: claudeAgent_secondary_01:claude-haiku-5-5: no non-emergency effort reaches 40
   note: spent:gpt-6-2-sol: provider exhausted
-  note: antigravity:gemini-4-hydrogen: pace unavailable (needs fresh usage, window, and future reset)
+  note: antigravity:gemini-4-hydrogen: pace unavailable
   note: antigravity:claude-sonnet-5-5: group Claude and GPT models exhausted
   note: openai-api:gpt-6-2-sol: pay-per-use/avoid, skipped
 followup due: [ui-review] PR-4 (needs ui-ux-review; usable via claudeAgent_secondary_01)
@@ -524,10 +517,10 @@ rc: 0
 tier T2 (>= 40)
 implementer: antigravity / gemini-4-hydrogen @ medium (score 41, policy spend-first)
 reviewer (T2, different family): claudeAgent_secondary_01 / claude-opus-5-5 @ medium (score 48.21, policy normal, status low)
-  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
   note: claudeAgent_secondary_01:claude-haiku-5-5: no non-emergency effort reaches 40
   note: spent:gpt-6-2-sol: provider exhausted
-  note: antigravity:gemini-4-hydrogen: pace unavailable (needs fresh usage, window, and future reset)
+  note: antigravity:gemini-4-hydrogen: pace unavailable
   note: antigravity:claude-sonnet-5-5: group Claude and GPT models exhausted
   note: openai-api:gpt-6-2-sol: pay-per-use/avoid, skipped
 followup due: [ui-review] PR-4 (needs ui-ux-review; usable via claudeAgent_secondary_01)
@@ -540,7 +533,6 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --complexity standard --risk high --available claudeAgent_secondary_01:claude-opus-5-5,claudeAgent_secondary_01:claude-haiku-5-5,spent:gpt-6-2-sol,antigravity:gemini-4-hydrogen,antigravity:claude-sonnet-5-5,openai-api:gpt-6-2-sol --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-note: pace unavailable (needs fresh usage, window, and future reset): claudeAgent_secondary_01:claude-opus-5-5, antigravity:gemini-4-hydrogen
 note: no non-emergency effort reaches 50: claudeAgent_secondary_01:claude-haiku-5-5
 note: provider exhausted: spent
 note: group Claude and GPT models exhausted: antigravity:claude-sonnet-5-5
@@ -558,10 +550,10 @@ rc: 0
 tier T3 (>= 50)
 implementer: antigravity / gemini-4-hydrogen @ high (score 51, policy spend-first)
 reviewer (T4, different family): claudeAgent_secondary_01 / claude-opus-5-5 @ xhigh (score 57.44, policy normal, status low)
-  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
   note: claudeAgent_secondary_01:claude-haiku-5-5: no non-emergency effort reaches 50
   note: spent:gpt-6-2-sol: provider exhausted
-  note: antigravity:gemini-4-hydrogen: pace unavailable (needs fresh usage, window, and future reset)
+  note: antigravity:gemini-4-hydrogen: pace unavailable
   note: antigravity:claude-sonnet-5-5: group Claude and GPT models exhausted
   note: openai-api:gpt-6-2-sol: pay-per-use/avoid, skipped
 followup due: [ui-review] PR-4 (needs ui-ux-review; usable via claudeAgent_secondary_01)
@@ -574,7 +566,6 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --complexity hard --risk low --available claudeAgent_secondary_01:claude-opus-5-5,claudeAgent_secondary_01:claude-haiku-5-5,spent:gpt-6-2-sol,antigravity:gemini-4-hydrogen,antigravity:claude-sonnet-5-5,openai-api:gpt-6-2-sol --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-note: pace unavailable (needs fresh usage, window, and future reset): claudeAgent_secondary_01:claude-opus-5-5, antigravity:gemini-4-hydrogen
 note: no non-emergency effort reaches 50: claudeAgent_secondary_01:claude-haiku-5-5
 note: provider exhausted: spent
 note: group Claude and GPT models exhausted: antigravity:claude-sonnet-5-5
@@ -592,10 +583,10 @@ rc: 0
 tier T3 (>= 50)
 implementer: antigravity / gemini-4-hydrogen @ high (score 51, policy spend-first)
 reviewer (T3, different family): claudeAgent_secondary_01 / claude-opus-5-5 @ high (score 51.84, policy normal, status low)
-  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
   note: claudeAgent_secondary_01:claude-haiku-5-5: no non-emergency effort reaches 50
   note: spent:gpt-6-2-sol: provider exhausted
-  note: antigravity:gemini-4-hydrogen: pace unavailable (needs fresh usage, window, and future reset)
+  note: antigravity:gemini-4-hydrogen: pace unavailable
   note: antigravity:claude-sonnet-5-5: group Claude and GPT models exhausted
   note: openai-api:gpt-6-2-sol: pay-per-use/avoid, skipped
 followup due: [ui-review] PR-4 (needs ui-ux-review; usable via claudeAgent_secondary_01)
@@ -608,7 +599,6 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --complexity hard --risk medium --available claudeAgent_secondary_01:claude-opus-5-5,claudeAgent_secondary_01:claude-haiku-5-5,spent:gpt-6-2-sol,antigravity:gemini-4-hydrogen,antigravity:claude-sonnet-5-5,openai-api:gpt-6-2-sol --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-note: pace unavailable (needs fresh usage, window, and future reset): claudeAgent_secondary_01:claude-opus-5-5, antigravity:gemini-4-hydrogen
 note: no non-emergency effort reaches 50: claudeAgent_secondary_01:claude-haiku-5-5
 note: provider exhausted: spent
 note: group Claude and GPT models exhausted: antigravity:claude-sonnet-5-5
@@ -626,10 +616,10 @@ rc: 0
 tier T3 (>= 50)
 implementer: antigravity / gemini-4-hydrogen @ high (score 51, policy spend-first)
 reviewer (T3, different family): claudeAgent_secondary_01 / claude-opus-5-5 @ high (score 51.84, policy normal, status low)
-  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
   note: claudeAgent_secondary_01:claude-haiku-5-5: no non-emergency effort reaches 50
   note: spent:gpt-6-2-sol: provider exhausted
-  note: antigravity:gemini-4-hydrogen: pace unavailable (needs fresh usage, window, and future reset)
+  note: antigravity:gemini-4-hydrogen: pace unavailable
   note: antigravity:claude-sonnet-5-5: group Claude and GPT models exhausted
   note: openai-api:gpt-6-2-sol: pay-per-use/avoid, skipped
 followup due: [ui-review] PR-4 (needs ui-ux-review; usable via claudeAgent_secondary_01)
@@ -642,7 +632,6 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --complexity hard --risk high --available claudeAgent_secondary_01:claude-opus-5-5,claudeAgent_secondary_01:claude-haiku-5-5,spent:gpt-6-2-sol,antigravity:gemini-4-hydrogen,antigravity:claude-sonnet-5-5,openai-api:gpt-6-2-sol --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-note: pace unavailable (needs fresh usage, window, and future reset): claudeAgent_secondary_01:claude-opus-5-5
 note: no non-emergency effort reaches 57: claudeAgent_secondary_01:claude-haiku-5-5, antigravity:gemini-4-hydrogen
 note: provider exhausted: spent
 note: group Claude and GPT models exhausted: antigravity:claude-sonnet-5-5
@@ -661,7 +650,7 @@ tier T4 (>= 57)
 implementer: claudeAgent_secondary_01 / claude-opus-5-5 @ xhigh (score 57.44, policy normal, status low)
 reviewer (T4, same model, fresh conversation): claudeAgent_secondary_01 / claude-opus-5-5 @ xhigh (score 57.44, policy normal, status low)
 [note] reviewer degraded: no other model usable; using the implementer's model in a fresh conversation. State this in the report.
-  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
   note: claudeAgent_secondary_01:claude-haiku-5-5: no non-emergency effort reaches 57
   note: spent:gpt-6-2-sol: provider exhausted
   note: antigravity:gemini-4-hydrogen: no non-emergency effort reaches 57
@@ -677,7 +666,6 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --complexity frontier --risk low --available claudeAgent_secondary_01:claude-opus-5-5,claudeAgent_secondary_01:claude-haiku-5-5,spent:gpt-6-2-sol,antigravity:gemini-4-hydrogen,antigravity:claude-sonnet-5-5,openai-api:gpt-6-2-sol --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-note: pace unavailable (needs fresh usage, window, and future reset): claudeAgent_secondary_01:claude-opus-5-5
 note: no non-emergency effort reaches 57: claudeAgent_secondary_01:claude-haiku-5-5, antigravity:gemini-4-hydrogen
 note: provider exhausted: spent
 note: group Claude and GPT models exhausted: antigravity:claude-sonnet-5-5
@@ -696,7 +684,7 @@ tier T4 (>= 57)
 implementer: claudeAgent_secondary_01 / claude-opus-5-5 @ xhigh (score 57.44, policy normal, status low)
 reviewer (T4, different family, below tier): antigravity / gemini-4-hydrogen @ xhigh (score 54, policy spend-first)
 [note] reviewer degraded: no different-family or same-family candidate meets T4; using the best different-family score (below T4: score 54 < 57). State this in the report.
-  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
   note: claudeAgent_secondary_01:claude-haiku-5-5: no non-emergency effort reaches 57
   note: spent:gpt-6-2-sol: provider exhausted
   note: antigravity:gemini-4-hydrogen: no non-emergency effort reaches 57
@@ -712,7 +700,6 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --complexity frontier --risk medium --available claudeAgent_secondary_01:claude-opus-5-5,claudeAgent_secondary_01:claude-haiku-5-5,spent:gpt-6-2-sol,antigravity:gemini-4-hydrogen,antigravity:claude-sonnet-5-5,openai-api:gpt-6-2-sol --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-note: pace unavailable (needs fresh usage, window, and future reset): claudeAgent_secondary_01:claude-opus-5-5
 note: no non-emergency effort reaches 57: claudeAgent_secondary_01:claude-haiku-5-5, antigravity:gemini-4-hydrogen
 note: provider exhausted: spent
 note: group Claude and GPT models exhausted: antigravity:claude-sonnet-5-5
@@ -731,7 +718,7 @@ tier T4 (>= 57)
 implementer: claudeAgent_secondary_01 / claude-opus-5-5 @ xhigh (score 57.44, policy normal, status low)
 reviewer (T4, different family, below tier): antigravity / gemini-4-hydrogen @ xhigh (score 54, policy spend-first)
 [note] reviewer degraded: no different-family or same-family candidate meets T4; using the best different-family score (below T4: score 54 < 57). State this in the report.
-  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
   note: claudeAgent_secondary_01:claude-haiku-5-5: no non-emergency effort reaches 57
   note: spent:gpt-6-2-sol: provider exhausted
   note: antigravity:gemini-4-hydrogen: no non-emergency effort reaches 57
@@ -747,7 +734,6 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --complexity frontier --risk high --available claudeAgent_secondary_01:claude-opus-5-5,claudeAgent_secondary_01:claude-haiku-5-5,spent:gpt-6-2-sol,antigravity:gemini-4-hydrogen,antigravity:claude-sonnet-5-5,openai-api:gpt-6-2-sol --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-note: pace unavailable (needs fresh usage, window, and future reset): claudeAgent_secondary_01:claude-opus-5-5
 note: no non-emergency effort reaches 57: claudeAgent_secondary_01:claude-haiku-5-5, antigravity:gemini-4-hydrogen
 note: provider exhausted: spent
 note: group Claude and GPT models exhausted: antigravity:claude-sonnet-5-5
@@ -766,7 +752,7 @@ tier T4 (>= 57)
 implementer: claudeAgent_secondary_01 / claude-opus-5-5 @ xhigh (score 57.44, policy normal, status low)
 reviewer (T4, same model, fresh conversation): claudeAgent_secondary_01 / claude-opus-5-5 @ xhigh (score 57.44, policy normal, status low)
 [note] reviewer degraded: no other model usable; using the implementer's model in a fresh conversation. State this in the report.
-  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
   note: claudeAgent_secondary_01:claude-haiku-5-5: no non-emergency effort reaches 57
   note: spent:gpt-6-2-sol: provider exhausted
   note: antigravity:gemini-4-hydrogen: no non-emergency effort reaches 57
@@ -798,7 +784,7 @@ implementer: codex / gpt-6-1-terra @ none (score 30.52, policy ending)
 reviewer (T1, same model, fresh conversation): codex / gpt-6-1-terra @ none (score 30.52, policy ending)
 [note] reviewer degraded: no other model usable; using the implementer's model in a fresh conversation. State this in the report.
   note: codex:gpt-6-2-astra: emergency, skipped
-  note: codex:gpt-6-1-terra: pace unavailable (needs fresh usage, window, and future reset)
+  note: codex:gpt-6-1-terra: pace unavailable
   note: antigravity:gemini-pro-orchestrator-neon: unrated -> research once (references/research-unrated.md)
   note: claudeAgent:claude-fable-5-2: emergency, skipped
 action: dispatch codex/gpt-6-1-terra @ none now; choose the reviewer when its step starts
@@ -826,7 +812,7 @@ implementer: codex / gpt-6-1-terra @ none (score 30.52, policy ending)
 reviewer (T1, same model, fresh conversation): codex / gpt-6-1-terra @ none (score 30.52, policy ending)
 [note] reviewer degraded: no other model usable; using the implementer's model in a fresh conversation. State this in the report.
   note: codex:gpt-6-2-astra: emergency, skipped
-  note: codex:gpt-6-1-terra: pace unavailable (needs fresh usage, window, and future reset)
+  note: codex:gpt-6-1-terra: pace unavailable
   note: antigravity:gemini-pro-orchestrator-neon: unrated -> research once (references/research-unrated.md)
   note: claudeAgent:claude-fable-5-2: emergency, skipped
 action: dispatch codex/gpt-6-1-terra @ none now; choose the reviewer when its step starts
@@ -854,7 +840,7 @@ implementer: codex / gpt-6-1-terra @ high (score 42.43, policy ending)
 reviewer (T3, same model, fresh conversation, below tier): codex / gpt-6-1-terra @ xhigh (score 45.25, policy ending)
 [note] reviewer degraded: no other model usable; using the implementer's model in a fresh conversation (below T3: score 45.25 < 50). State this in the report.
   note: codex:gpt-6-2-astra: emergency, skipped
-  note: codex:gpt-6-1-terra: pace unavailable (needs fresh usage, window, and future reset)
+  note: codex:gpt-6-1-terra: pace unavailable
   note: antigravity:gemini-pro-orchestrator-neon: unrated -> research once (references/research-unrated.md)
   note: claudeAgent:claude-fable-5-2: emergency, skipped
 action: dispatch codex/gpt-6-1-terra @ high now; choose the reviewer when its step starts
@@ -882,7 +868,7 @@ implementer: codex / gpt-6-1-terra @ high (score 42.43, policy ending)
 reviewer (T2, same model, fresh conversation): codex / gpt-6-1-terra @ high (score 42.43, policy ending)
 [note] reviewer degraded: no other model usable; using the implementer's model in a fresh conversation. State this in the report.
   note: codex:gpt-6-2-astra: emergency, skipped
-  note: codex:gpt-6-1-terra: pace unavailable (needs fresh usage, window, and future reset)
+  note: codex:gpt-6-1-terra: pace unavailable
   note: antigravity:gemini-pro-orchestrator-neon: unrated -> research once (references/research-unrated.md)
   note: claudeAgent:claude-fable-5-2: emergency, skipped
 action: dispatch codex/gpt-6-1-terra @ high now; choose the reviewer when its step starts
@@ -910,7 +896,7 @@ implementer: codex / gpt-6-1-terra @ high (score 42.43, policy ending)
 reviewer (T2, same model, fresh conversation): codex / gpt-6-1-terra @ high (score 42.43, policy ending)
 [note] reviewer degraded: no other model usable; using the implementer's model in a fresh conversation. State this in the report.
   note: codex:gpt-6-2-astra: emergency, skipped
-  note: codex:gpt-6-1-terra: pace unavailable (needs fresh usage, window, and future reset)
+  note: codex:gpt-6-1-terra: pace unavailable
   note: antigravity:gemini-pro-orchestrator-neon: unrated -> research once (references/research-unrated.md)
   note: claudeAgent:claude-fable-5-2: emergency, skipped
 action: dispatch codex/gpt-6-1-terra @ high now; choose the reviewer when its step starts
@@ -1129,8 +1115,8 @@ reviewer (T1, same family, different model, fresh context): codex / gpt-6-1-terr
   note: spent:claude-opus-5-5: provider exhausted
   note: spent:gpt-6-2-sol: provider exhausted
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
-  note: codex:gpt-6-1-terra: pace unavailable (needs fresh usage, window, and future reset)
-  note: codex:gpt-6-luna: pace unavailable (needs fresh usage, window, and future reset)
+  note: codex:gpt-6-1-terra: pace unavailable
+  note: codex:gpt-6-luna: pace unavailable
 action: dispatch codex/gpt-6-luna @ high now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
@@ -1158,8 +1144,8 @@ reviewer (T1, same family, different model, fresh context): codex / gpt-6-1-terr
   note: spent:claude-opus-5-5: provider exhausted
   note: spent:gpt-6-2-sol: provider exhausted
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
-  note: codex:gpt-6-1-terra: pace unavailable (needs fresh usage, window, and future reset)
-  note: codex:gpt-6-luna: pace unavailable (needs fresh usage, window, and future reset)
+  note: codex:gpt-6-1-terra: pace unavailable
+  note: codex:gpt-6-luna: pace unavailable
 action: dispatch codex/gpt-6-luna @ high now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
@@ -1187,7 +1173,7 @@ reviewer (T3): high-risk work under stage takes a reviewer meeting T3 (>= 50); w
   note: spent:claude-opus-5-5: provider exhausted
   note: spent:gpt-6-2-sol: provider exhausted
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
-  note: codex:gpt-6-1-terra: pace unavailable (needs fresh usage, window, and future reset)
+  note: codex:gpt-6-1-terra: pace unavailable
   note: codex:gpt-6-luna: no non-emergency effort reaches 40
 action: dispatch codex/gpt-6-1-terra @ high now; choose the reviewer when its step starts
 --- quota.yaml
@@ -1217,7 +1203,7 @@ reviewer (T2, same family, different model, fresh context, below tier): codex / 
   note: spent:claude-opus-5-5: provider exhausted
   note: spent:gpt-6-2-sol: provider exhausted
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
-  note: codex:gpt-6-1-terra: pace unavailable (needs fresh usage, window, and future reset)
+  note: codex:gpt-6-1-terra: pace unavailable
   note: codex:gpt-6-luna: no non-emergency effort reaches 40
 action: dispatch codex/gpt-6-1-terra @ high now; choose the reviewer when its step starts
 --- quota.yaml
@@ -1247,7 +1233,7 @@ reviewer (T2, same family, different model, fresh context, below tier): codex / 
   note: spent:claude-opus-5-5: provider exhausted
   note: spent:gpt-6-2-sol: provider exhausted
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
-  note: codex:gpt-6-1-terra: pace unavailable (needs fresh usage, window, and future reset)
+  note: codex:gpt-6-1-terra: pace unavailable
   note: codex:gpt-6-luna: no non-emergency effort reaches 40
 action: dispatch codex/gpt-6-1-terra @ high now; choose the reviewer when its step starts
 --- quota.yaml
@@ -1827,10 +1813,10 @@ followups:
 rc: 0
 tier T2 (>= 40); reviewer tier T2 (>= 40)
 implementer (given): openai / gpt-6-2-sol
-  note: claudeAgent:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: claudeAgent:claude-sonnet-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: codex:gpt-6.2-sol: pace unavailable (needs fresh usage, window, and future reset)
-  note: antigravity:gemini-4-neon: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent:claude-opus-5-5: pace unavailable
+  note: claudeAgent:claude-sonnet-5-5: pace unavailable
+  note: codex:gpt-6.2-sol: pace unavailable
+  note: antigravity:gemini-4-neon: pace unavailable
 reviewer (T2, different family): antigravity / gemini-4-neon @ low (score 44, policy spend-first)
 action: dispatch reviewer antigravity/gemini-4-neon @ low now
 --- quota.yaml
@@ -1841,7 +1827,6 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --role reviewer --complexity standard --risk high --implementer gpt-6-2-sol --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-note: pace unavailable (needs fresh usage, window, and future reset): claudeAgent:claude-opus-5-5, antigravity:gemini-4-neon
 action: dispatch reviewer antigravity/gemini-4-neon @ high now
 --- quota.yaml
 followups:
@@ -1853,8 +1838,8 @@ followups:
 rc: 0
 tier T3 (>= 50); reviewer tier T4 (>= 57)
 implementer (given): openai / gpt-6-2-sol
-  note: claudeAgent:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: antigravity:gemini-4-neon: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent:claude-opus-5-5: pace unavailable
+  note: antigravity:gemini-4-neon: pace unavailable
 reviewer (T4, different family): antigravity / gemini-4-neon @ high (score 60, policy spend-first)
 action: dispatch reviewer antigravity/gemini-4-neon @ high now
 --- quota.yaml
@@ -1865,7 +1850,6 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --role reviewer --complexity hard --risk medium --implementer gpt-6-2-sol --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-note: pace unavailable (needs fresh usage, window, and future reset): claudeAgent:claude-opus-5-5, codex:gpt-6.2-sol, antigravity:gemini-4-neon
 action: dispatch reviewer antigravity/gemini-4-neon @ medium now
 --- quota.yaml
 followups:
@@ -1877,9 +1861,9 @@ followups:
 rc: 0
 tier T3 (>= 50); reviewer tier T3 (>= 50)
 implementer (given): openai / gpt-6-2-sol
-  note: claudeAgent:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: codex:gpt-6.2-sol: pace unavailable (needs fresh usage, window, and future reset)
-  note: antigravity:gemini-4-neon: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent:claude-opus-5-5: pace unavailable
+  note: codex:gpt-6.2-sol: pace unavailable
+  note: antigravity:gemini-4-neon: pace unavailable
 reviewer (T3, different family): antigravity / gemini-4-neon @ medium (score 55, policy spend-first)
 action: dispatch reviewer antigravity/gemini-4-neon @ medium now
 --- quota.yaml
@@ -1890,7 +1874,6 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --role reviewer --complexity frontier --risk high --implementer gpt-6-2-sol --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-note: pace unavailable (needs fresh usage, window, and future reset): claudeAgent:claude-opus-5-5, antigravity:gemini-4-neon
 action: dispatch reviewer antigravity/gemini-4-neon @ high now
 --- quota.yaml
 followups:
@@ -1902,8 +1885,8 @@ followups:
 rc: 0
 tier T4 (>= 57); reviewer tier T4 (>= 57)
 implementer (given): openai / gpt-6-2-sol
-  note: claudeAgent:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: antigravity:gemini-4-neon: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent:claude-opus-5-5: pace unavailable
+  note: antigravity:gemini-4-neon: pace unavailable
 reviewer (T4, different family): antigravity / gemini-4-neon @ high (score 60, policy spend-first)
 action: dispatch reviewer antigravity/gemini-4-neon @ high now
 --- quota.yaml
@@ -1925,8 +1908,8 @@ followups:
 rc: 0
 tier T2 (>= 40); reviewer tier T2 (>= 40)
 implementer (given): openai / gpt-6-2-sol
-  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: antigravity:gemini-4-hydrogen: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
+  note: antigravity:gemini-4-hydrogen: pace unavailable
 reviewer (T2, different family): antigravity / gemini-4-hydrogen @ medium (score 41, policy spend-first)
 action: dispatch reviewer antigravity/gemini-4-hydrogen @ medium now
 --- quota.yaml
@@ -1937,7 +1920,6 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --role reviewer --complexity standard --risk high --implementer gpt-6-2-sol --available claudeAgent_secondary_01:claude-opus-5-5,claudeAgent_secondary_01:claude-haiku-5-5,spent:gpt-6-2-sol,antigravity:gemini-4-hydrogen,antigravity:claude-sonnet-5-5,openai-api:gpt-6-2-sol --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-note: pace unavailable (needs fresh usage, window, and future reset): claudeAgent_secondary_01:claude-opus-5-5
 action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh now
 --- quota.yaml
 followups:
@@ -1949,7 +1931,7 @@ followups:
 rc: 0
 tier T3 (>= 50); reviewer tier T4 (>= 57)
 implementer (given): openai / gpt-6-2-sol
-  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
 reviewer (T4, different family): claudeAgent_secondary_01 / claude-opus-5-5 @ xhigh (score 57.44, policy normal, status low)
 action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh now
 --- quota.yaml
@@ -1960,7 +1942,6 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --role reviewer --complexity hard --risk medium --implementer gpt-6-2-sol --available claudeAgent_secondary_01:claude-opus-5-5,claudeAgent_secondary_01:claude-haiku-5-5,spent:gpt-6-2-sol,antigravity:gemini-4-hydrogen,antigravity:claude-sonnet-5-5,openai-api:gpt-6-2-sol --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-note: pace unavailable (needs fresh usage, window, and future reset): claudeAgent_secondary_01:claude-opus-5-5, antigravity:gemini-4-hydrogen
 action: dispatch reviewer antigravity/gemini-4-hydrogen @ high now
 --- quota.yaml
 followups:
@@ -1972,8 +1953,8 @@ followups:
 rc: 0
 tier T3 (>= 50); reviewer tier T3 (>= 50)
 implementer (given): openai / gpt-6-2-sol
-  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: antigravity:gemini-4-hydrogen: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
+  note: antigravity:gemini-4-hydrogen: pace unavailable
 reviewer (T3, different family): antigravity / gemini-4-hydrogen @ high (score 51, policy spend-first)
 action: dispatch reviewer antigravity/gemini-4-hydrogen @ high now
 --- quota.yaml
@@ -1984,7 +1965,6 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --role reviewer --complexity frontier --risk high --implementer gpt-6-2-sol --available claudeAgent_secondary_01:claude-opus-5-5,claudeAgent_secondary_01:claude-haiku-5-5,spent:gpt-6-2-sol,antigravity:gemini-4-hydrogen,antigravity:claude-sonnet-5-5,openai-api:gpt-6-2-sol --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-note: pace unavailable (needs fresh usage, window, and future reset): claudeAgent_secondary_01:claude-opus-5-5
 action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh now
 --- quota.yaml
 followups:
@@ -1996,7 +1976,7 @@ followups:
 rc: 0
 tier T4 (>= 57); reviewer tier T4 (>= 57)
 implementer (given): openai / gpt-6-2-sol
-  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
 reviewer (T4, different family): claudeAgent_secondary_01 / claude-opus-5-5 @ xhigh (score 57.44, policy normal, status low)
 action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh now
 --- quota.yaml
@@ -2018,10 +1998,10 @@ followups:
 rc: 0
 tier T2 (>= 40); reviewer tier T2 (>= 40)
 implementer (given): anthropic / claude-opus-5-5
-  note: claudeAgent:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: claudeAgent:claude-sonnet-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: codex:gpt-6.2-sol: pace unavailable (needs fresh usage, window, and future reset)
-  note: antigravity:gemini-4-neon: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent:claude-opus-5-5: pace unavailable
+  note: claudeAgent:claude-sonnet-5-5: pace unavailable
+  note: codex:gpt-6.2-sol: pace unavailable
+  note: antigravity:gemini-4-neon: pace unavailable
 reviewer (T2, different family): codex / gpt-6-2-sol @ low (score 40.55, policy ending)
 action: dispatch reviewer codex/gpt-6-2-sol @ low now
 --- quota.yaml
@@ -2032,7 +2012,6 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --role reviewer --complexity standard --risk high --implementer claude-opus-5-5 --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-note: pace unavailable (needs fresh usage, window, and future reset): claudeAgent:claude-opus-5-5, antigravity:gemini-4-neon
 action: dispatch reviewer antigravity/gemini-4-neon @ high now
 --- quota.yaml
 followups:
@@ -2044,8 +2023,8 @@ followups:
 rc: 0
 tier T3 (>= 50); reviewer tier T4 (>= 57)
 implementer (given): anthropic / claude-opus-5-5
-  note: claudeAgent:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: antigravity:gemini-4-neon: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent:claude-opus-5-5: pace unavailable
+  note: antigravity:gemini-4-neon: pace unavailable
 reviewer (T4, different family): antigravity / gemini-4-neon @ high (score 60, policy spend-first)
 action: dispatch reviewer antigravity/gemini-4-neon @ high now
 --- quota.yaml
@@ -2056,7 +2035,6 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --role reviewer --complexity hard --risk medium --implementer claude-opus-5-5 --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-note: pace unavailable (needs fresh usage, window, and future reset): claudeAgent:claude-opus-5-5, codex:gpt-6.2-sol, antigravity:gemini-4-neon
 action: dispatch reviewer codex/gpt-6-2-sol @ medium now
 --- quota.yaml
 followups:
@@ -2068,9 +2046,9 @@ followups:
 rc: 0
 tier T3 (>= 50); reviewer tier T3 (>= 50)
 implementer (given): anthropic / claude-opus-5-5
-  note: claudeAgent:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: codex:gpt-6.2-sol: pace unavailable (needs fresh usage, window, and future reset)
-  note: antigravity:gemini-4-neon: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent:claude-opus-5-5: pace unavailable
+  note: codex:gpt-6.2-sol: pace unavailable
+  note: antigravity:gemini-4-neon: pace unavailable
 reviewer (T3, different family): codex / gpt-6-2-sol @ medium (score 52.68, policy ending)
 action: dispatch reviewer codex/gpt-6-2-sol @ medium now
 --- quota.yaml
@@ -2081,7 +2059,6 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --role reviewer --complexity frontier --risk high --implementer claude-opus-5-5 --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-note: pace unavailable (needs fresh usage, window, and future reset): claudeAgent:claude-opus-5-5, antigravity:gemini-4-neon
 action: dispatch reviewer antigravity/gemini-4-neon @ high now
 --- quota.yaml
 followups:
@@ -2093,8 +2070,8 @@ followups:
 rc: 0
 tier T4 (>= 57); reviewer tier T4 (>= 57)
 implementer (given): anthropic / claude-opus-5-5
-  note: claudeAgent:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: antigravity:gemini-4-neon: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent:claude-opus-5-5: pace unavailable
+  note: antigravity:gemini-4-neon: pace unavailable
 reviewer (T4, different family): antigravity / gemini-4-neon @ high (score 60, policy spend-first)
 action: dispatch reviewer antigravity/gemini-4-neon @ high now
 --- quota.yaml
@@ -2116,8 +2093,8 @@ followups:
 rc: 0
 tier T2 (>= 40); reviewer tier T2 (>= 40)
 implementer (given): anthropic / claude-opus-5-5
-  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: antigravity:gemini-4-hydrogen: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
+  note: antigravity:gemini-4-hydrogen: pace unavailable
 reviewer (T2, different family): antigravity / gemini-4-hydrogen @ medium (score 41, policy spend-first)
 action: dispatch reviewer antigravity/gemini-4-hydrogen @ medium now
 --- quota.yaml
@@ -2128,7 +2105,6 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --role reviewer --complexity standard --risk high --implementer claude-opus-5-5 --available claudeAgent_secondary_01:claude-opus-5-5,claudeAgent_secondary_01:claude-haiku-5-5,spent:gpt-6-2-sol,antigravity:gemini-4-hydrogen,antigravity:claude-sonnet-5-5,openai-api:gpt-6-2-sol --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-note: pace unavailable (needs fresh usage, window, and future reset): claudeAgent_secondary_01:claude-opus-5-5
 [note] reviewer degraded: no other model usable; using the implementer's model in a fresh conversation. State this in the report.
 followup recorded: [preferred-review] current-task (needs !anthropic/T4)
 action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh now; state the reviewer degradation in the report; a cross-family re-review follow-up was recorded
@@ -2145,7 +2121,7 @@ followups:
 rc: 0
 tier T3 (>= 50); reviewer tier T4 (>= 57)
 implementer (given): anthropic / claude-opus-5-5
-  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
 reviewer (T4, same model, fresh conversation): claudeAgent_secondary_01 / claude-opus-5-5 @ xhigh (score 57.44, policy normal, status low)
 [note] reviewer degraded: no other model usable; using the implementer's model in a fresh conversation. State this in the report.
 followup recorded: [preferred-review] current-task (needs !anthropic/T4)
@@ -2161,7 +2137,6 @@ followups:
     needs: "!anthropic/T4"
 === select --role reviewer --complexity hard --risk medium --implementer claude-opus-5-5 --available claudeAgent_secondary_01:claude-opus-5-5,claudeAgent_secondary_01:claude-haiku-5-5,spent:gpt-6-2-sol,antigravity:gemini-4-hydrogen,antigravity:claude-sonnet-5-5,openai-api:gpt-6-2-sol --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-note: pace unavailable (needs fresh usage, window, and future reset): claudeAgent_secondary_01:claude-opus-5-5, antigravity:gemini-4-hydrogen
 action: dispatch reviewer antigravity/gemini-4-hydrogen @ high now
 --- quota.yaml
 followups:
@@ -2173,8 +2148,8 @@ followups:
 rc: 0
 tier T3 (>= 50); reviewer tier T3 (>= 50)
 implementer (given): anthropic / claude-opus-5-5
-  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: antigravity:gemini-4-hydrogen: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
+  note: antigravity:gemini-4-hydrogen: pace unavailable
 reviewer (T3, different family): antigravity / gemini-4-hydrogen @ high (score 51, policy spend-first)
 action: dispatch reviewer antigravity/gemini-4-hydrogen @ high now
 --- quota.yaml
@@ -2185,7 +2160,6 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --role reviewer --complexity frontier --risk high --implementer claude-opus-5-5 --available claudeAgent_secondary_01:claude-opus-5-5,claudeAgent_secondary_01:claude-haiku-5-5,spent:gpt-6-2-sol,antigravity:gemini-4-hydrogen,antigravity:claude-sonnet-5-5,openai-api:gpt-6-2-sol --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-note: pace unavailable (needs fresh usage, window, and future reset): claudeAgent_secondary_01:claude-opus-5-5
 [note] reviewer degraded: no other model usable; using the implementer's model in a fresh conversation. State this in the report.
 followup recorded: [preferred-review] current-task (needs !anthropic/T4)
 action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh now; state the reviewer degradation in the report; a cross-family re-review follow-up was recorded
@@ -2202,7 +2176,7 @@ followups:
 rc: 0
 tier T4 (>= 57); reviewer tier T4 (>= 57)
 implementer (given): anthropic / claude-opus-5-5
-  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
 reviewer (T4, same model, fresh conversation): claudeAgent_secondary_01 / claude-opus-5-5 @ xhigh (score 57.44, policy normal, status low)
 [note] reviewer degraded: no other model usable; using the implementer's model in a fresh conversation. State this in the report.
 followup recorded: [preferred-review] current-task (needs !anthropic/T4)
@@ -2229,10 +2203,10 @@ followups:
 rc: 0
 tier T2 (>= 40); reviewer tier T2 (>= 40)
 implementer (given): google / gemini-4-neon
-  note: claudeAgent:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: claudeAgent:claude-sonnet-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: codex:gpt-6.2-sol: pace unavailable (needs fresh usage, window, and future reset)
-  note: antigravity:gemini-4-neon: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent:claude-opus-5-5: pace unavailable
+  note: claudeAgent:claude-sonnet-5-5: pace unavailable
+  note: codex:gpt-6.2-sol: pace unavailable
+  note: antigravity:gemini-4-neon: pace unavailable
 reviewer (T2, different family): codex / gpt-6-2-sol @ low (score 40.55, policy ending)
 action: dispatch reviewer codex/gpt-6-2-sol @ low now
 --- quota.yaml
@@ -2243,7 +2217,7 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --role reviewer --complexity standard --risk high --implementer gemini-4-neon --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-note: pace unavailable (needs fresh usage, window, and future reset): claudeAgent:claude-opus-5-5, antigravity:gemini-4-neon
+note: pace unavailable: claudeAgent:claude-opus-5-5
 action: dispatch reviewer claudeAgent/claude-opus-5-5 @ xhigh now
 --- quota.yaml
 followups:
@@ -2255,8 +2229,8 @@ followups:
 rc: 0
 tier T3 (>= 50); reviewer tier T4 (>= 57)
 implementer (given): google / gemini-4-neon
-  note: claudeAgent:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: antigravity:gemini-4-neon: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent:claude-opus-5-5: pace unavailable
+  note: antigravity:gemini-4-neon: pace unavailable
 reviewer (T4, different family): claudeAgent / claude-opus-5-5 @ xhigh (score 57.44, policy preserve)
 action: dispatch reviewer claudeAgent/claude-opus-5-5 @ xhigh now
 --- quota.yaml
@@ -2267,7 +2241,6 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --role reviewer --complexity hard --risk medium --implementer gemini-4-neon --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-note: pace unavailable (needs fresh usage, window, and future reset): claudeAgent:claude-opus-5-5, codex:gpt-6.2-sol, antigravity:gemini-4-neon
 action: dispatch reviewer codex/gpt-6-2-sol @ medium now
 --- quota.yaml
 followups:
@@ -2279,9 +2252,9 @@ followups:
 rc: 0
 tier T3 (>= 50); reviewer tier T3 (>= 50)
 implementer (given): google / gemini-4-neon
-  note: claudeAgent:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: codex:gpt-6.2-sol: pace unavailable (needs fresh usage, window, and future reset)
-  note: antigravity:gemini-4-neon: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent:claude-opus-5-5: pace unavailable
+  note: codex:gpt-6.2-sol: pace unavailable
+  note: antigravity:gemini-4-neon: pace unavailable
 reviewer (T3, different family): codex / gpt-6-2-sol @ medium (score 52.68, policy ending)
 action: dispatch reviewer codex/gpt-6-2-sol @ medium now
 --- quota.yaml
@@ -2292,7 +2265,7 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --role reviewer --complexity frontier --risk high --implementer gemini-4-neon --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-note: pace unavailable (needs fresh usage, window, and future reset): claudeAgent:claude-opus-5-5, antigravity:gemini-4-neon
+note: pace unavailable: claudeAgent:claude-opus-5-5
 action: dispatch reviewer claudeAgent/claude-opus-5-5 @ xhigh now
 --- quota.yaml
 followups:
@@ -2304,8 +2277,8 @@ followups:
 rc: 0
 tier T4 (>= 57); reviewer tier T4 (>= 57)
 implementer (given): google / gemini-4-neon
-  note: claudeAgent:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: antigravity:gemini-4-neon: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent:claude-opus-5-5: pace unavailable
+  note: antigravity:gemini-4-neon: pace unavailable
 reviewer (T4, different family): claudeAgent / claude-opus-5-5 @ xhigh (score 57.44, policy preserve)
 action: dispatch reviewer claudeAgent/claude-opus-5-5 @ xhigh now
 --- quota.yaml
@@ -2327,8 +2300,8 @@ followups:
 rc: 0
 tier T2 (>= 40); reviewer tier T2 (>= 40)
 implementer (given): google / gemini-4-neon
-  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: antigravity:gemini-4-hydrogen: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
+  note: antigravity:gemini-4-hydrogen: pace unavailable
 reviewer (T2, different family): claudeAgent_secondary_01 / claude-opus-5-5 @ medium (score 48.21, policy normal, status low)
 action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ medium now
 --- quota.yaml
@@ -2339,7 +2312,6 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --role reviewer --complexity standard --risk high --implementer gemini-4-neon --available claudeAgent_secondary_01:claude-opus-5-5,claudeAgent_secondary_01:claude-haiku-5-5,spent:gpt-6-2-sol,antigravity:gemini-4-hydrogen,antigravity:claude-sonnet-5-5,openai-api:gpt-6-2-sol --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-note: pace unavailable (needs fresh usage, window, and future reset): claudeAgent_secondary_01:claude-opus-5-5
 action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh now
 --- quota.yaml
 followups:
@@ -2351,7 +2323,7 @@ followups:
 rc: 0
 tier T3 (>= 50); reviewer tier T4 (>= 57)
 implementer (given): google / gemini-4-neon
-  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
 reviewer (T4, different family): claudeAgent_secondary_01 / claude-opus-5-5 @ xhigh (score 57.44, policy normal, status low)
 action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh now
 --- quota.yaml
@@ -2362,7 +2334,6 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --role reviewer --complexity hard --risk medium --implementer gemini-4-neon --available claudeAgent_secondary_01:claude-opus-5-5,claudeAgent_secondary_01:claude-haiku-5-5,spent:gpt-6-2-sol,antigravity:gemini-4-hydrogen,antigravity:claude-sonnet-5-5,openai-api:gpt-6-2-sol --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-note: pace unavailable (needs fresh usage, window, and future reset): claudeAgent_secondary_01:claude-opus-5-5, antigravity:gemini-4-hydrogen
 action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ high now
 --- quota.yaml
 followups:
@@ -2374,8 +2345,8 @@ followups:
 rc: 0
 tier T3 (>= 50); reviewer tier T3 (>= 50)
 implementer (given): google / gemini-4-neon
-  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: antigravity:gemini-4-hydrogen: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
+  note: antigravity:gemini-4-hydrogen: pace unavailable
 reviewer (T3, different family): claudeAgent_secondary_01 / claude-opus-5-5 @ high (score 51.84, policy normal, status low)
 action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ high now
 --- quota.yaml
@@ -2386,7 +2357,6 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --role reviewer --complexity frontier --risk high --implementer gemini-4-neon --available claudeAgent_secondary_01:claude-opus-5-5,claudeAgent_secondary_01:claude-haiku-5-5,spent:gpt-6-2-sol,antigravity:gemini-4-hydrogen,antigravity:claude-sonnet-5-5,openai-api:gpt-6-2-sol --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-note: pace unavailable (needs fresh usage, window, and future reset): claudeAgent_secondary_01:claude-opus-5-5
 action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh now
 --- quota.yaml
 followups:
@@ -2398,7 +2368,7 @@ followups:
 rc: 0
 tier T4 (>= 57); reviewer tier T4 (>= 57)
 implementer (given): google / gemini-4-neon
-  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
 reviewer (T4, different family): claudeAgent_secondary_01 / claude-opus-5-5 @ xhigh (score 57.44, policy normal, status low)
 action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh now
 --- quota.yaml
@@ -2429,11 +2399,11 @@ provider switch (phase boundary, ask the user first): antigravity/gemini-4-neon 
   rung: codex / gpt-6-2-sol @ low (score 40.55, policy ending)
   rung: codex / gpt-6-2-sol @ medium (score 52.68, policy ending)
   switch: antigravity / gemini-4-neon @ medium (score 55, policy spend-first)
-  note: claudeAgent:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: claudeAgent:claude-sonnet-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: codex:gpt-6.2-sol: pace unavailable (needs fresh usage, window, and future reset)
-  note: codex:gpt-6-luna: pace unavailable (needs fresh usage, window, and future reset)
-  note: antigravity:gemini-4-neon: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent:claude-opus-5-5: pace unavailable
+  note: claudeAgent:claude-sonnet-5-5: pace unavailable
+  note: codex:gpt-6.2-sol: pace unavailable
+  note: codex:gpt-6-luna: pace unavailable
+  note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
 action: launch the orchestrator on codex/gpt-6-luna @ high; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
 --- quota.yaml
@@ -2465,11 +2435,11 @@ provider switch (phase boundary, ask the user first): antigravity/gemini-4-neon 
   rung: codex / gpt-6-2-sol @ medium (score 52.68, policy ending)
   rung: codex / gpt-6-2-sol @ high (score 54.89, policy ending)
   switch: antigravity / gemini-4-neon @ medium (score 55, policy spend-first)
-  note: claudeAgent:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: claudeAgent:claude-sonnet-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: codex:gpt-6.2-sol: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent:claude-opus-5-5: pace unavailable
+  note: claudeAgent:claude-sonnet-5-5: pace unavailable
+  note: codex:gpt-6.2-sol: pace unavailable
   note: codex:gpt-6-luna: no non-emergency effort (<= high) reaches 40
-  note: antigravity:gemini-4-neon: pace unavailable (needs fresh usage, window, and future reset)
+  note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
 action: launch the orchestrator on codex/gpt-6-2-sol @ low; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
 --- quota.yaml
@@ -2483,7 +2453,6 @@ rc: 0
 orchestrator tier T3 (>= 50; coordination 2)
 ladder: codex/gpt-6-2-sol @ medium -> codex/gpt-6-2-sol @ high
 provider switch (phase boundary, ask the user first): antigravity/gemini-4-neon @ medium
-note: pace unavailable (needs fresh usage, window, and future reset): claudeAgent:claude-opus-5-5, codex:gpt-6.2-sol, antigravity:gemini-4-neon
 note: no non-emergency effort (<= high) reaches 50: claudeAgent:claude-sonnet-5-5, codex:gpt-6-luna
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 action: launch the orchestrator on codex/gpt-6-2-sol @ medium; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
@@ -2501,11 +2470,11 @@ provider switch (phase boundary, ask the user first): antigravity/gemini-4-neon 
   rung: codex / gpt-6-2-sol @ medium (score 52.68, policy ending)
   rung: codex / gpt-6-2-sol @ high (score 54.89, policy ending)
   switch: antigravity / gemini-4-neon @ medium (score 55, policy spend-first)
-  note: claudeAgent:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent:claude-opus-5-5: pace unavailable
   note: claudeAgent:claude-sonnet-5-5: no non-emergency effort (<= high) reaches 50
-  note: codex:gpt-6.2-sol: pace unavailable (needs fresh usage, window, and future reset)
+  note: codex:gpt-6.2-sol: pace unavailable
   note: codex:gpt-6-luna: no non-emergency effort (<= high) reaches 50
-  note: antigravity:gemini-4-neon: pace unavailable (needs fresh usage, window, and future reset)
+  note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
 action: launch the orchestrator on codex/gpt-6-2-sol @ medium; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
 --- quota.yaml
@@ -2538,10 +2507,10 @@ provider switch (phase boundary, ask the user first): claudeAgent_secondary_01/c
   rung: antigravity / gemini-4-hydrogen @ medium (score 41, policy spend-first)
   rung: antigravity / gemini-4-hydrogen @ high (score 51, policy spend-first)
   switch: claudeAgent_secondary_01 / claude-opus-5-5 @ high (score 51.84, policy normal, status low)
-  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: claudeAgent_secondary_01:claude-haiku-5-5: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
+  note: claudeAgent_secondary_01:claude-haiku-5-5: pace unavailable
   note: spent:gpt-6-2-sol: provider exhausted
-  note: antigravity:gemini-4-hydrogen: pace unavailable (needs fresh usage, window, and future reset)
+  note: antigravity:gemini-4-hydrogen: pace unavailable
   note: antigravity:claude-sonnet-5-5: group Claude and GPT models exhausted
   note: openai-api:gpt-6-2-sol: pay-per-use/avoid, skipped
 action: launch the orchestrator on antigravity/gemini-4-hydrogen @ low; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
@@ -2575,10 +2544,10 @@ provider switch (phase boundary, ask the user first): claudeAgent_secondary_01/c
   rung: antigravity / gemini-4-hydrogen @ medium (score 41, policy spend-first)
   rung: antigravity / gemini-4-hydrogen @ high (score 51, policy spend-first)
   switch: claudeAgent_secondary_01 / claude-opus-5-5 @ high (score 51.84, policy normal, status low)
-  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
   note: claudeAgent_secondary_01:claude-haiku-5-5: no non-emergency effort (<= high) reaches 40
   note: spent:gpt-6-2-sol: provider exhausted
-  note: antigravity:gemini-4-hydrogen: pace unavailable (needs fresh usage, window, and future reset)
+  note: antigravity:gemini-4-hydrogen: pace unavailable
   note: antigravity:claude-sonnet-5-5: group Claude and GPT models exhausted
   note: openai-api:gpt-6-2-sol: pay-per-use/avoid, skipped
 action: launch the orchestrator on antigravity/gemini-4-hydrogen @ medium; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
@@ -2593,7 +2562,6 @@ rc: 0
 orchestrator tier T3 (>= 50; coordination 2)
 ladder: antigravity/gemini-4-hydrogen @ high
 provider switch (phase boundary, ask the user first): claudeAgent_secondary_01/claude-opus-5-5 @ high
-note: pace unavailable (needs fresh usage, window, and future reset): claudeAgent_secondary_01:claude-opus-5-5, antigravity:gemini-4-hydrogen
 note: no non-emergency effort (<= high) reaches 50: claudeAgent_secondary_01:claude-haiku-5-5
 note: provider exhausted: spent
 note: group Claude and GPT models exhausted: antigravity:claude-sonnet-5-5
@@ -2612,10 +2580,10 @@ ladder: antigravity/gemini-4-hydrogen @ high
 provider switch (phase boundary, ask the user first): claudeAgent_secondary_01/claude-opus-5-5 @ high
   rung: antigravity / gemini-4-hydrogen @ high (score 51, policy spend-first)
   switch: claudeAgent_secondary_01 / claude-opus-5-5 @ high (score 51.84, policy normal, status low)
-  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
   note: claudeAgent_secondary_01:claude-haiku-5-5: no non-emergency effort (<= high) reaches 50
   note: spent:gpt-6-2-sol: provider exhausted
-  note: antigravity:gemini-4-hydrogen: pace unavailable (needs fresh usage, window, and future reset)
+  note: antigravity:gemini-4-hydrogen: pace unavailable
   note: antigravity:claude-sonnet-5-5: group Claude and GPT models exhausted
   note: openai-api:gpt-6-2-sol: pay-per-use/avoid, skipped
 action: launch the orchestrator on antigravity/gemini-4-hydrogen @ high; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
@@ -2646,7 +2614,7 @@ ladder: codex/gpt-6-1-terra @ none -> codex/gpt-6-1-terra @ medium -> codex/gpt-
   rung: codex / gpt-6-1-terra @ medium (score 38.17, policy ending)
   rung: codex / gpt-6-1-terra @ high (score 42.43, policy ending)
   note: codex:gpt-6-2-astra: emergency, skipped
-  note: codex:gpt-6-1-terra: pace unavailable (needs fresh usage, window, and future reset)
+  note: codex:gpt-6-1-terra: pace unavailable
   note: antigravity:gemini-pro-orchestrator-neon: coordinator mode excluded: adds a second coordinator under yours
   note: claudeAgent:claude-fable-5-2: emergency, skipped
 action: launch the orchestrator on codex/gpt-6-1-terra @ none; climb the ladder only on an escalation trigger (references/escalation.md); log it with --role orchestrator --rubric <rubric>
@@ -2675,7 +2643,7 @@ orchestrator tier T2 (>= 40; coordination 1)
 ladder: codex/gpt-6-1-terra @ high
   rung: codex / gpt-6-1-terra @ high (score 42.43, policy ending)
   note: codex:gpt-6-2-astra: emergency, skipped
-  note: codex:gpt-6-1-terra: pace unavailable (needs fresh usage, window, and future reset)
+  note: codex:gpt-6-1-terra: pace unavailable
   note: antigravity:gemini-pro-orchestrator-neon: coordinator mode excluded: adds a second coordinator under yours
   note: claudeAgent:claude-fable-5-2: emergency, skipped
 action: launch the orchestrator on codex/gpt-6-1-terra @ high; climb the ladder only on an escalation trigger (references/escalation.md); log it with --role orchestrator --rubric <rubric>
@@ -2734,8 +2702,8 @@ ladder: codex/gpt-6-luna @ high -> codex/gpt-6-1-terra @ none -> codex/gpt-6-1-t
   note: spent:claude-opus-5-5: provider exhausted
   note: spent:gpt-6-2-sol: provider exhausted
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
-  note: codex:gpt-6-1-terra: pace unavailable (needs fresh usage, window, and future reset)
-  note: codex:gpt-6-luna: pace unavailable (needs fresh usage, window, and future reset)
+  note: codex:gpt-6-1-terra: pace unavailable
+  note: codex:gpt-6-luna: pace unavailable
 action: launch the orchestrator on codex/gpt-6-luna @ high; climb the ladder only on an escalation trigger (references/escalation.md); log it with --role orchestrator --rubric <rubric>
 --- quota.yaml
 followups:
@@ -2765,7 +2733,7 @@ ladder: codex/gpt-6-1-terra @ high
   note: spent:claude-opus-5-5: provider exhausted
   note: spent:gpt-6-2-sol: provider exhausted
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
-  note: codex:gpt-6-1-terra: pace unavailable (needs fresh usage, window, and future reset)
+  note: codex:gpt-6-1-terra: pace unavailable
   note: codex:gpt-6-luna: no non-emergency effort (<= high) reaches 40
 action: launch the orchestrator on codex/gpt-6-1-terra @ high; climb the ladder only on an escalation trigger (references/escalation.md); log it with --role orchestrator --rubric <rubric>
 --- quota.yaml
@@ -2838,11 +2806,11 @@ provider switch (phase boundary, ask the user first): antigravity/gemini-4-neon 
   rung: codex / gpt-6-2-sol @ medium (score 52.68, policy ending)
   rung: codex / gpt-6-2-sol @ high (score 54.89, policy ending)
   switch: antigravity / gemini-4-neon @ medium (score 55, policy spend-first)
-  note: claudeAgent:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: claudeAgent:claude-sonnet-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: codex:gpt-6.2-sol: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent:claude-opus-5-5: pace unavailable
+  note: claudeAgent:claude-sonnet-5-5: pace unavailable
+  note: codex:gpt-6.2-sol: pace unavailable
   note: codex:gpt-6-luna: no non-emergency effort (<= high) reaches 40
-  note: antigravity:gemini-4-neon: pace unavailable (needs fresh usage, window, and future reset)
+  note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
 note: phase effort is off (preferences.orchestrator.phase_effort); stay on claudeAgent/claude-opus-5-5 @ high
 action: launch the orchestrator on codex/gpt-6-2-sol @ low; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
@@ -2876,11 +2844,11 @@ provider switch (phase boundary, ask the user first): antigravity/gemini-4-neon 
   rung: codex / gpt-6-2-sol @ medium (score 52.68, policy ending)
   rung: codex / gpt-6-2-sol @ high (score 54.89, policy ending)
   switch: antigravity / gemini-4-neon @ medium (score 55, policy spend-first)
-  note: claudeAgent:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: claudeAgent:claude-sonnet-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: codex:gpt-6.2-sol: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent:claude-opus-5-5: pace unavailable
+  note: claudeAgent:claude-sonnet-5-5: pace unavailable
+  note: codex:gpt-6.2-sol: pace unavailable
   note: codex:gpt-6-luna: no non-emergency effort (<= high) reaches 40
-  note: antigravity:gemini-4-neon: pace unavailable (needs fresh usage, window, and future reset)
+  note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
 note: phase effort is off (preferences.orchestrator.phase_effort); stay on claudeAgent/claude-opus-5-5 @ high
 action: launch the orchestrator on codex/gpt-6-2-sol @ low; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
@@ -2914,11 +2882,11 @@ provider switch (phase boundary, ask the user first): antigravity/gemini-4-neon 
   rung: codex / gpt-6-2-sol @ medium (score 52.68, policy ending)
   rung: codex / gpt-6-2-sol @ high (score 54.89, policy ending)
   switch: antigravity / gemini-4-neon @ medium (score 55, policy spend-first)
-  note: claudeAgent:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: claudeAgent:claude-sonnet-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: codex:gpt-6.2-sol: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent:claude-opus-5-5: pace unavailable
+  note: claudeAgent:claude-sonnet-5-5: pace unavailable
+  note: codex:gpt-6.2-sol: pace unavailable
   note: codex:gpt-6-luna: no non-emergency effort (<= high) reaches 40
-  note: antigravity:gemini-4-neon: pace unavailable (needs fresh usage, window, and future reset)
+  note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
 note: phase effort is off (preferences.orchestrator.phase_effort); stay on claudeAgent/claude-opus-5-5 @ high
 action: launch the orchestrator on codex/gpt-6-2-sol @ low; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
@@ -2949,11 +2917,11 @@ provider switch (phase boundary, ask the user first): antigravity/gemini-4-neon 
   rung: codex / gpt-6-luna @ high (score 21.43, policy ending)
   rung: codex / gpt-6-2-sol @ low (score 40.55, policy ending)
   switch: antigravity / gemini-4-neon @ low (score 44, policy spend-first)
-  note: claudeAgent:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: claudeAgent:claude-sonnet-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: codex:gpt-6.2-sol: pace unavailable (needs fresh usage, window, and future reset)
-  note: codex:gpt-6-luna: pace unavailable (needs fresh usage, window, and future reset)
-  note: antigravity:gemini-4-neon: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent:claude-opus-5-5: pace unavailable
+  note: claudeAgent:claude-sonnet-5-5: pace unavailable
+  note: codex:gpt-6.2-sol: pace unavailable
+  note: codex:gpt-6-luna: pace unavailable
+  note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
 action: launch the orchestrator on codex/gpt-6-luna @ high; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
 --- quota-orch.yaml
@@ -2984,11 +2952,11 @@ provider switch (phase boundary, ask the user first): antigravity/gemini-4-neon 
   rung: codex / gpt-6-2-sol @ medium (score 52.68, policy ending)
   rung: codex / gpt-6-2-sol @ high (score 54.89, policy ending)
   switch: antigravity / gemini-4-neon @ medium (score 55, policy spend-first)
-  note: claudeAgent:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: claudeAgent:claude-sonnet-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: codex:gpt-6.2-sol: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent:claude-opus-5-5: pace unavailable
+  note: claudeAgent:claude-sonnet-5-5: pace unavailable
+  note: codex:gpt-6.2-sol: pace unavailable
   note: codex:gpt-6-luna: no non-emergency effort (<= high) reaches 40
-  note: antigravity:gemini-4-neon: pace unavailable (needs fresh usage, window, and future reset)
+  note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
 action: launch the orchestrator on codex/gpt-6-2-sol @ medium; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
 --- quota-orch.yaml
@@ -3002,7 +2970,6 @@ rc: 0
 orchestrator tier T3 (>= 50; coordination 2)
 ladder: codex/gpt-6-2-sol @ medium -> codex/gpt-6-2-sol @ high
 provider switch (phase boundary, ask the user first): antigravity/gemini-4-neon @ medium
-note: pace unavailable (needs fresh usage, window, and future reset): claudeAgent:claude-opus-5-5, codex:gpt-6.2-sol, antigravity:gemini-4-neon
 note: no non-emergency effort (<= high) reaches 50: claudeAgent:claude-sonnet-5-5, codex:gpt-6-luna
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 action: launch the orchestrator on codex/gpt-6-2-sol @ medium; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
@@ -3020,11 +2987,11 @@ provider switch (phase boundary, ask the user first): antigravity/gemini-4-neon 
   rung: codex / gpt-6-2-sol @ medium (score 52.68, policy ending)
   rung: codex / gpt-6-2-sol @ high (score 54.89, policy ending)
   switch: antigravity / gemini-4-neon @ medium (score 55, policy spend-first)
-  note: claudeAgent:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent:claude-opus-5-5: pace unavailable
   note: claudeAgent:claude-sonnet-5-5: no non-emergency effort (<= high) reaches 50
-  note: codex:gpt-6.2-sol: pace unavailable (needs fresh usage, window, and future reset)
+  note: codex:gpt-6.2-sol: pace unavailable
   note: codex:gpt-6-luna: no non-emergency effort (<= high) reaches 50
-  note: antigravity:gemini-4-neon: pace unavailable (needs fresh usage, window, and future reset)
+  note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
 action: launch the orchestrator on codex/gpt-6-2-sol @ medium; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
 --- quota-orch.yaml
@@ -3056,10 +3023,10 @@ provider switch (phase boundary, ask the user first): claudeAgent_secondary_01/c
   rung: antigravity / gemini-4-hydrogen @ low (score 27, policy spend-first)
   rung: antigravity / gemini-4-hydrogen @ medium (score 41, policy spend-first)
   switch: claudeAgent_secondary_01 / claude-opus-5-5 @ medium (score 48.21, policy normal, status low)
-  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: claudeAgent_secondary_01:claude-haiku-5-5: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
+  note: claudeAgent_secondary_01:claude-haiku-5-5: pace unavailable
   note: spent:gpt-6-2-sol: provider exhausted
-  note: antigravity:gemini-4-hydrogen: pace unavailable (needs fresh usage, window, and future reset)
+  note: antigravity:gemini-4-hydrogen: pace unavailable
   note: antigravity:claude-sonnet-5-5: group Claude and GPT models exhausted
   note: openai-api:gpt-6-2-sol: pay-per-use/avoid, skipped
 action: launch the orchestrator on antigravity/gemini-4-hydrogen @ low; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
@@ -3093,10 +3060,10 @@ provider switch (phase boundary, ask the user first): claudeAgent_secondary_01/c
   rung: antigravity / gemini-4-hydrogen @ medium (score 41, policy spend-first)
   rung: antigravity / gemini-4-hydrogen @ high (score 51, policy spend-first)
   switch: claudeAgent_secondary_01 / claude-opus-5-5 @ high (score 51.84, policy normal, status low)
-  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
   note: claudeAgent_secondary_01:claude-haiku-5-5: no non-emergency effort (<= high) reaches 40
   note: spent:gpt-6-2-sol: provider exhausted
-  note: antigravity:gemini-4-hydrogen: pace unavailable (needs fresh usage, window, and future reset)
+  note: antigravity:gemini-4-hydrogen: pace unavailable
   note: antigravity:claude-sonnet-5-5: group Claude and GPT models exhausted
   note: openai-api:gpt-6-2-sol: pay-per-use/avoid, skipped
 action: launch the orchestrator on antigravity/gemini-4-hydrogen @ medium; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
@@ -3111,7 +3078,6 @@ rc: 0
 orchestrator tier T3 (>= 50; coordination 2)
 ladder: antigravity/gemini-4-hydrogen @ high
 provider switch (phase boundary, ask the user first): claudeAgent_secondary_01/claude-opus-5-5 @ high
-note: pace unavailable (needs fresh usage, window, and future reset): claudeAgent_secondary_01:claude-opus-5-5, antigravity:gemini-4-hydrogen
 note: no non-emergency effort (<= high) reaches 50: claudeAgent_secondary_01:claude-haiku-5-5
 note: provider exhausted: spent
 note: group Claude and GPT models exhausted: antigravity:claude-sonnet-5-5
@@ -3130,10 +3096,10 @@ ladder: antigravity/gemini-4-hydrogen @ high
 provider switch (phase boundary, ask the user first): claudeAgent_secondary_01/claude-opus-5-5 @ high
   rung: antigravity / gemini-4-hydrogen @ high (score 51, policy spend-first)
   switch: claudeAgent_secondary_01 / claude-opus-5-5 @ high (score 51.84, policy normal, status low)
-  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
   note: claudeAgent_secondary_01:claude-haiku-5-5: no non-emergency effort (<= high) reaches 50
   note: spent:gpt-6-2-sol: provider exhausted
-  note: antigravity:gemini-4-hydrogen: pace unavailable (needs fresh usage, window, and future reset)
+  note: antigravity:gemini-4-hydrogen: pace unavailable
   note: antigravity:claude-sonnet-5-5: group Claude and GPT models exhausted
   note: openai-api:gpt-6-2-sol: pay-per-use/avoid, skipped
 action: launch the orchestrator on antigravity/gemini-4-hydrogen @ high; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
@@ -3163,7 +3129,7 @@ ladder: codex/gpt-6-1-terra @ medium -> codex/gpt-6-1-terra @ high
   rung: codex / gpt-6-1-terra @ medium (score 38.17, policy ending)
   rung: codex / gpt-6-1-terra @ high (score 42.43, policy ending)
   note: codex:gpt-6-2-astra: emergency, skipped
-  note: codex:gpt-6-1-terra: pace unavailable (needs fresh usage, window, and future reset)
+  note: codex:gpt-6-1-terra: pace unavailable
   note: antigravity:gemini-pro-orchestrator-neon: coordinator mode excluded: adds a second coordinator under yours
   note: claudeAgent:claude-fable-5-2: emergency, skipped
 action: launch the orchestrator on codex/gpt-6-1-terra @ medium; climb the ladder only on an escalation trigger (references/escalation.md); log it with --role orchestrator --rubric <rubric>
@@ -3192,7 +3158,7 @@ orchestrator tier T2 (>= 40; coordination 1)
 ladder: codex/gpt-6-1-terra @ high
   rung: codex / gpt-6-1-terra @ high (score 42.43, policy ending)
   note: codex:gpt-6-2-astra: emergency, skipped
-  note: codex:gpt-6-1-terra: pace unavailable (needs fresh usage, window, and future reset)
+  note: codex:gpt-6-1-terra: pace unavailable
   note: antigravity:gemini-pro-orchestrator-neon: coordinator mode excluded: adds a second coordinator under yours
   note: claudeAgent:claude-fable-5-2: emergency, skipped
 action: launch the orchestrator on codex/gpt-6-1-terra @ high; climb the ladder only on an escalation trigger (references/escalation.md); log it with --role orchestrator --rubric <rubric>
@@ -3250,8 +3216,8 @@ ladder: codex/gpt-6-luna @ high -> codex/gpt-6-1-terra @ none
   note: spent:claude-opus-5-5: provider exhausted
   note: spent:gpt-6-2-sol: provider exhausted
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
-  note: codex:gpt-6-1-terra: pace unavailable (needs fresh usage, window, and future reset)
-  note: codex:gpt-6-luna: pace unavailable (needs fresh usage, window, and future reset)
+  note: codex:gpt-6-1-terra: pace unavailable
+  note: codex:gpt-6-luna: pace unavailable
 action: launch the orchestrator on codex/gpt-6-luna @ high; climb the ladder only on an escalation trigger (references/escalation.md); log it with --role orchestrator --rubric <rubric>
 --- quota-orch.yaml
 followups:
@@ -3281,7 +3247,7 @@ ladder: codex/gpt-6-1-terra @ high
   note: spent:claude-opus-5-5: provider exhausted
   note: spent:gpt-6-2-sol: provider exhausted
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
-  note: codex:gpt-6-1-terra: pace unavailable (needs fresh usage, window, and future reset)
+  note: codex:gpt-6-1-terra: pace unavailable
   note: codex:gpt-6-luna: no non-emergency effort (<= high) reaches 40
 action: launch the orchestrator on codex/gpt-6-1-terra @ high; climb the ladder only on an escalation trigger (references/escalation.md); log it with --role orchestrator --rubric <rubric>
 --- quota-orch.yaml
@@ -3353,11 +3319,11 @@ provider switch (phase boundary, ask the user first): antigravity/gemini-4-neon 
   rung: codex / gpt-6-2-sol @ medium (score 52.68, policy ending)
   rung: codex / gpt-6-2-sol @ high (score 54.89, policy ending)
   switch: antigravity / gemini-4-neon @ medium (score 55, policy spend-first)
-  note: claudeAgent:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: claudeAgent:claude-sonnet-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: codex:gpt-6.2-sol: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent:claude-opus-5-5: pace unavailable
+  note: claudeAgent:claude-sonnet-5-5: pace unavailable
+  note: codex:gpt-6.2-sol: pace unavailable
   note: codex:gpt-6-luna: no non-emergency effort (<= high) reaches 40
-  note: antigravity:gemini-4-neon: pace unavailable (needs fresh usage, window, and future reset)
+  note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
 note: phase effort is off (preferences.orchestrator.phase_effort); stay on claudeAgent/claude-opus-5-5 @ high
 action: launch the orchestrator on codex/gpt-6-2-sol @ medium; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
@@ -3390,11 +3356,11 @@ provider switch (phase boundary, ask the user first): antigravity/gemini-4-neon 
   rung: codex / gpt-6-2-sol @ medium (score 52.68, policy ending)
   rung: codex / gpt-6-2-sol @ high (score 54.89, policy ending)
   switch: antigravity / gemini-4-neon @ medium (score 55, policy spend-first)
-  note: claudeAgent:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: claudeAgent:claude-sonnet-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: codex:gpt-6.2-sol: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent:claude-opus-5-5: pace unavailable
+  note: claudeAgent:claude-sonnet-5-5: pace unavailable
+  note: codex:gpt-6.2-sol: pace unavailable
   note: codex:gpt-6-luna: no non-emergency effort (<= high) reaches 40
-  note: antigravity:gemini-4-neon: pace unavailable (needs fresh usage, window, and future reset)
+  note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
 note: phase effort is off (preferences.orchestrator.phase_effort); stay on claudeAgent/claude-opus-5-5 @ high
 action: launch the orchestrator on codex/gpt-6-2-sol @ medium; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
@@ -3427,11 +3393,11 @@ provider switch (phase boundary, ask the user first): antigravity/gemini-4-neon 
   rung: codex / gpt-6-2-sol @ medium (score 52.68, policy ending)
   rung: codex / gpt-6-2-sol @ high (score 54.89, policy ending)
   switch: antigravity / gemini-4-neon @ medium (score 55, policy spend-first)
-  note: claudeAgent:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: claudeAgent:claude-sonnet-5-5: pace unavailable (needs fresh usage, window, and future reset)
-  note: codex:gpt-6.2-sol: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent:claude-opus-5-5: pace unavailable
+  note: claudeAgent:claude-sonnet-5-5: pace unavailable
+  note: codex:gpt-6.2-sol: pace unavailable
   note: codex:gpt-6-luna: no non-emergency effort (<= high) reaches 40
-  note: antigravity:gemini-4-neon: pace unavailable (needs fresh usage, window, and future reset)
+  note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
 note: phase effort is off (preferences.orchestrator.phase_effort); stay on claudeAgent/claude-opus-5-5 @ high
 action: launch the orchestrator on codex/gpt-6-2-sol @ medium; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
@@ -3443,25 +3409,23 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --role implementer --complexity hard --risk medium --available codex:gpt-6-2-sol,claudeAgent:claude-opus-5-5 --assets <TMP>/quota-manual-reset.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-note: pace unavailable (needs fresh usage, window, and future reset): claudeAgent:claude-opus-5-5
 action: dispatch codex/gpt-6-2-sol @ medium now; choose the reviewer when its step starts
 === select --role implementer --complexity hard --risk medium --available codex:gpt-6-2-sol,claudeAgent:claude-opus-5-5 --assets <TMP>/quota-manual-reset.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
 tier T3 (>= 50)
 implementer: codex / gpt-6-2-sol @ medium (score 52.68, policy normal, status low)
 reviewer (T3, different family): claudeAgent / claude-opus-5-5 @ high (score 51.84, policy preserve)
-  note: claudeAgent:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent:claude-opus-5-5: pace unavailable
 action: dispatch codex/gpt-6-2-sol @ medium now; choose the reviewer when its step starts
 === select --role implementer --complexity frontier --risk medium --available codex:gpt-6-2-sol,claudeAgent:claude-opus-5-5 --assets <TMP>/quota-manual-reset.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-note: pace unavailable (needs fresh usage, window, and future reset): claudeAgent:claude-opus-5-5
 action: dispatch codex/gpt-6-2-sol @ max now; choose the reviewer when its step starts
 === select --role implementer --complexity frontier --risk medium --available codex:gpt-6-2-sol,claudeAgent:claude-opus-5-5 --assets <TMP>/quota-manual-reset.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
 tier T4 (>= 57)
 implementer: codex / gpt-6-2-sol @ max (score 57.26, policy normal, status low)
 reviewer (T4, different family): claudeAgent / claude-opus-5-5 @ xhigh (score 57.44, policy preserve)
-  note: claudeAgent:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
+  note: claudeAgent:claude-opus-5-5: pace unavailable
 action: dispatch codex/gpt-6-2-sol @ max now; choose the reviewer when its step starts
 === select --complexity hard --risk medium --ref worker-1 --available provider-a:claude-opus-5-5,subscription-b:claude-opus-5-5 --assets <TMP>/quota-pace.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
@@ -3492,7 +3456,7 @@ followups:
     on_recovery: true
 === select --complexity hard --risk medium --ref worker-1 --available provider-a:claude-opus-5-5,subscription-b:claude-opus-5-5 --assets <TMP>/quota-pace.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T22:02:00Z
 rc: 0
-note: pace unavailable (needs fresh usage, window, and future reset): provider-a:claude-opus-5-5, subscription-b:claude-opus-5-5
+note: over pace: 43% used, 12% of 7d elapsed: provider-a:claude-opus-5-5
 note: previous exhaustion expired -> treating provider as ok: subscription-b
 action: dispatch subscription-b/claude-opus-5-5 @ high now; choose the reviewer when its step starts
 --- quota-pace.yaml
@@ -3529,9 +3493,8 @@ tier T3 (>= 50)
 implementer: subscription-b / claude-opus-5-5 @ high (score 51.84, policy spend-first)
 reviewer (T3, same model, fresh conversation): subscription-b / claude-opus-5-5 @ high (score 51.84, policy spend-first)
 [note] reviewer degraded: no other model usable; using the implementer's model in a fresh conversation. State this in the report.
-  note: provider-a:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
+  note: provider-a:claude-opus-5-5: over pace: 43% used, 12% of 7d elapsed
   note: subscription-b:claude-opus-5-5: previous exhaustion expired -> treating provider as ok
-  note: subscription-b:claude-opus-5-5: pace unavailable (needs fresh usage, window, and future reset)
 action: dispatch subscription-b/claude-opus-5-5 @ high now; choose the reviewer when its step starts
 --- quota-pace.yaml
 version: 1

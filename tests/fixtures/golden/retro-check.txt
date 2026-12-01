@@ -16,7 +16,7 @@ rc: 0
 friction: 3 new row(s) for shop since the first row (no retro logged)
 severity: P2 1, P3 2
 category: tool-economy 2, automated-checks 1
-action: run retro for shop (3 new friction row(s)) in a fresh session on a clean worktree at origin/main (T3 Code: run_scheduled_task_now on the repo's retro task), scoped to threads and ledger rows since the first row; it ends with orch.py log --event retro --repo shop --claim <ID> (references/improvement.md)
+action: run retro for shop (3 new friction row(s)) in a fresh session on a clean worktree at origin/main (T3 Code: run_scheduled_task_now on the repo's retro task), scoped to threads and ledger rows since the first row (references/improvement.md)
 === retro-check --repo shop --ledger <TMP>/ledger.jsonl --full
 rc: 0
 friction: 3 new row(s) for shop since the first row (no retro logged)
@@ -25,20 +25,20 @@ category: tool-economy 2, automated-checks 1
   2026-11-20T21:09:00+00:00 P2 automated-checks PR-7: lint not wired into pre-commit
   2026-11-20T21:10:00+00:00 P3 tool-economy PR-8: device screenshot read twice
   2026-11-20T21:11:00+00:00 P3 tool-economy PR-8: full test suite rerun for a doc change
-action: run retro for shop (3 new friction row(s)) in a fresh session on a clean worktree at origin/main (T3 Code: run_scheduled_task_now on the repo's retro task), scoped to threads and ledger rows since the first row; it ends with orch.py log --event retro --repo shop --claim <ID> (references/improvement.md)
+action: run retro for shop (3 new friction row(s)) in a fresh session on a clean worktree at origin/main (T3 Code: run_scheduled_task_now on the repo's retro task), scoped to threads and ledger rows since the first row (references/improvement.md)
 === retro-check --repo project-c --ledger <TMP>/ledger.jsonl
 rc: 0
 friction: 1 new row(s) for project-c since the first row (no retro logged)
 severity: P1 1
 category: information-access 1
-action: run retro for project-c (1 new friction row(s), 1 P0/P1) in a fresh session on a clean worktree at origin/main (T3 Code: run_scheduled_task_now on the repo's retro task), scoped to threads and ledger rows since the first row; it ends with orch.py log --event retro --repo project-c --claim <ID> (references/improvement.md)
+action: run retro for project-c (1 new friction row(s), 1 P0/P1) in a fresh session on a clean worktree at origin/main (T3 Code: run_scheduled_task_now on the repo's retro task), scoped to threads and ledger rows since the first row (references/improvement.md)
 === retro-check --repo project-c --ledger <TMP>/ledger.jsonl --full
 rc: 0
 friction: 1 new row(s) for project-c since the first row (no retro logged)
 severity: P1 1
 category: information-access 1
   2026-11-20T21:12:00+00:00 P1 information-access CIA-9: runner pool status not readable
-action: run retro for project-c (1 new friction row(s), 1 P0/P1) in a fresh session on a clean worktree at origin/main (T3 Code: run_scheduled_task_now on the repo's retro task), scoped to threads and ledger rows since the first row; it ends with orch.py log --event retro --repo project-c --claim <ID> (references/improvement.md)
+action: run retro for project-c (1 new friction row(s), 1 P0/P1) in a fresh session on a clean worktree at origin/main (T3 Code: run_scheduled_task_now on the repo's retro task), scoped to threads and ledger rows since the first row (references/improvement.md)
 === retro-check --repo /src/none --ledger <TMP>/ledger.jsonl
 rc: 0
 friction: 0 new row(s) for none since the first row (no retro logged)
@@ -82,11 +82,11 @@ rc: 0
 friction: 1 new row(s) for running since the first row (no retro logged)
 severity: P1 1
 category: tool-economy 1
-action: run retro for running (1 new friction row(s), 1 P0/P1) in a fresh session on a clean worktree at origin/main (T3 Code: run_scheduled_task_now on the repo's retro task), scoped to threads and ledger rows since the first row; it ends with orch.py log --event retro --repo running --claim <ID> (references/improvement.md)
+action: run retro for running (1 new friction row(s), 1 P0/P1) in a fresh session on a clean worktree at origin/main (T3 Code: run_scheduled_task_now on the repo's retro task), scoped to threads and ledger rows since the first row (references/improvement.md)
 === retro-check --repo running --ledger <TMP>/ledger.jsonl --now 2026-11-21T02:30:00Z --full
 rc: 0
 friction: 1 new row(s) for running since the first row (no retro logged)
 severity: P1 1
 category: tool-economy 1
   2026-11-20T20:00:00+00:00 P1 tool-economy task-1: duplicate retro
-action: run retro for running (1 new friction row(s), 1 P0/P1) in a fresh session on a clean worktree at origin/main (T3 Code: run_scheduled_task_now on the repo's retro task), scoped to threads and ledger rows since the first row; it ends with orch.py log --event retro --repo running --claim <ID> (references/improvement.md)
+action: run retro for running (1 new friction row(s), 1 P0/P1) in a fresh session on a clean worktree at origin/main (T3 Code: run_scheduled_task_now on the repo's retro task), scoped to threads and ledger rows since the first row (references/improvement.md)

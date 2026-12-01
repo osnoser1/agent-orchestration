@@ -60,8 +60,6 @@ When a child reports completion (a harness task notification, or its final or `f
 
 Before relaying a child's environment or "cannot" blocker to the user (a device reserved, a tool missing, no capacity, access denied), check it against the tool or evidence: run the tool's own status or list command, or read the error. When capacity exists or the tool is at fault, steer the child onto the working path instead of relaying the claim.
 
-Apply the **Peer stopped by quota** branch below as soon as a child reports `BLOCKED-ON-PEER`, including in a completion notice.
-
 ## Supervision loop
 
 Scope the supervision loop strictly to children that do **not** send automatic completion wakeups to the orchestrator (top-level conversations, detached CLI runs, or harnesses without completion notices). Brief such children to message the orchestrator at each milestone where the harness lets them (`references/brief-template.md`), so the loop is a fallback for silence, not the main signal. Children that notify the orchestrator on completion rely on their completion wakeup alone (`references/harnesses.md`).
@@ -75,7 +73,7 @@ On each tick:
    - **Healthy**: active run in progress, or waiting on an awaited task/subagent → run the scope check (`references/verification.md`) with `--repo <child worktree>` and the base, budget, and globs from durable state, and send only on `action: trim`.
    - **Staged Phase 1 done**: apply the phase-boundary switch in `references/fallbacks.md`.
    - **Stopped by quota**: run the quota-recovery decision order in `references/harnesses.md`.
-   - **Peer stopped by quota (`BLOCKED-ON-PEER`)**: the coordinator reads the peer named in the report, confirms its quota stop, and applies [peer quota recovery](harnesses.md#peer-quota-recovery) to that thread. Keep the dependent item queued until the peer provides the result it needs.
+   - **Peer stopped by quota (`BLOCKED-ON-PEER`, including in completion notices)**: follow [peer quota recovery](harnesses.md#peer-quota-recovery).
    - **Idle with pending work**: diagnose why it stopped and send one continuation message. When a Gemini child exhibits the `"ended turn while waiting"` quirk (`catalog.yaml`, `references/harnesses.md`), resend and instruct it to block in one foreground command.
    - **Polling**: recent activity shows the same short command repeated (a loop of seconds, each a model turn) → steer it once to the harness wait (`WAITING` in `references/brief-template.md`) and, while an Antigravity Gemini child runs a long background command, check at least every 30 min (sized to the ~50 min drain reported in issue 14; *unverified* as a general figure).
    - **Completed**: act on it as a completion notice (above).

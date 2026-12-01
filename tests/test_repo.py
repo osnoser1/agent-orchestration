@@ -411,6 +411,8 @@ class TestRelease(unittest.TestCase):
         rc, lines = self.release(run, publish=False)
         self.assertEqual(rc, 0)
         self.assertTrue(any("dry run" in l for l in lines))
+        self.assertIn("show the steps above to the user", lines[-1])
+        self.assertIn("a recorded standing authorization that names releases", lines[-1])
         for cmd in self.ALL:
             self.assertIn("  " + " ".join(cmd), lines)
             self.assertNotIn(cmd, run.calls)
@@ -562,8 +564,10 @@ class TestPrivateTerms(unittest.TestCase):
         write(root, "synthetic-terms.txt", f"\n# ignored comment\n{term}\n")
         write(root, "skills/agent-orchestration/assets.txt", f"prefix\n{term.upper()}\n")
         write(root, "tools/data.txt", f"{term}\n")
-        write(root, "tools/test_guard.py", f"# {term}\n")
-        rc, out = repo.sh(["git", "add", "skills/agent-orchestration/assets.txt", "tools/data.txt", "tools/test_guard.py"], root)
+        extra = (".agents/note.txt", ".github/workflows/settings.txt", "tests/test_guard.py", "tools/test_rule.py")
+        for rel in extra:
+            write(root, rel, f"{term}\n")
+        rc, out = repo.sh(["git", "add", "skills/agent-orchestration/assets.txt", "tools/data.txt", *extra], root)
         self.assertEqual(rc, 0, out)
         repo._append(root, "tools/repo.py", f"\n# {term}\n")
         write(root, "skills/agent-orchestration/untracked.txt", term)
@@ -573,9 +577,13 @@ class TestPrivateTerms(unittest.TestCase):
             lines = []
             self.assertEqual(repo.cmd_check(root, None, out=lines.append), 1)
         self.assertEqual([line for line in lines if line.startswith("error: private-terms:")], [
+            "error: private-terms: .agents/note.txt:1: private term",
+            "error: private-terms: .github/workflows/settings.txt:1: private term",
             "error: private-terms: AGENTS.md:5: private term",
             "error: private-terms: skills/agent-orchestration/assets.txt:2: private term",
+            "error: private-terms: tests/test_guard.py:1: private term",
             "error: private-terms: tools/data.txt:1: private term",
+            "error: private-terms: tools/test_rule.py:1: private term",
         ])
         self.assertNotIn(term, "\n".join(lines).casefold())
         self.assertIn("action:", lines[-1])

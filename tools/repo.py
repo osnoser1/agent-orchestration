@@ -569,13 +569,12 @@ def check_private_terms(root, report, run, terms_file=None):
     if not terms:
         return
 
-    rc, paths = run(["git", "ls-files", "--cached", "-z", "--", "skills/", "tools/", "AGENTS.md", "README.md"], root)
+    rc, paths = run(["git", "ls-files", "--cached", "-z", "--", "skills/", "tools/", "tests/", ".github/", ".agents/",
+                     "AGENTS.md", "README.md"], root)
     if rc:
         report.error("private-terms", "cannot list tracked files in this checkout")
         return
     for rel in sorted(set(paths.rstrip("\0").split("\0")) - {"", "tools/repo.py"}):
-        if "tests" in rel.split("/") or os.path.basename(rel).startswith("test_"):
-            continue
         path = os.path.join(root, rel)
         try:
             if os.path.islink(path):
@@ -1271,7 +1270,8 @@ def cmd_release(root, publish, run=sh, check_fn=run_checks, out=print, full=Fals
     for argv in steps:  # at most three commands: the approval payload, so shown in full
         out("  " + " ".join(argv))
     if not publish:
-        out("ok: dry run v%s (%d step(s)); action: rerun with --publish under the owner's request or standing authorization" % (version, len(steps)))
+        out("ok: dry run v%s (%d step(s)); action: show the steps above to the user, then rerun with --publish only under "
+            "the owner's request or a recorded standing authorization that names releases" % (version, len(steps)))
         return 0
     for argv in steps:
         rc, text = run(argv, root)

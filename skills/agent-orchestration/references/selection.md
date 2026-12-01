@@ -54,7 +54,7 @@ When `assets.yaml` is missing, default every discovered provider to `status: ok`
    6. Exclude models whose eligible rated efforts fall below the tier floor.
 2. **Rank** remaining candidates by:
    1. **Preferred strength/family (primary worker only)**: `--ui` sorts models with `ui-ux-review` in `strengths` (Anthropic) first; `--prefer-family <family>` (from repo `Models:` in `references/repo-policy.md`) sorts that family first.
-   2. **Quota health**: on T3+ work, a pool at `low` or over pace ranks below a healthy pool. `select` reports which window is over pace or which configured pool lacks usable [window data](assets-updates.md). A provider with `manual_reset: true` skips both ranking penalties.
+   2. **Quota health**: on T3+ work, `low` lowers rank. Over pace also lowers rank for `normal` and `preserve` pools. `manual_reset: true` skips both ranking penalties.
    3. **Weak score**: on T3+ work, a model with `confidence: low` or a best eligible rated score within the role's max effort less than 3 points above the tier floor sorts after the others; it stays a candidate.
    4. **Policy**: `ending` > `spend-first` > `normal` > `preserve`.
    5. **Sooner reset/renewal**: earliest future timestamp from `renews` (when `policy: ending`) or the model group's `resets_at` (when present) / provider `resets_at` / `resets` / `renews` (ISO time, date-only as end of day, or cadence `5h`/`daily`/`weekly`/`monthly`).
@@ -67,7 +67,7 @@ Use the ranking, the effort knee, and each phase's tier to choose a model. Limit
 
 **Short quota reset**: `select` can queue one implementer or reviewer step when it is down to over-pace `preserve` offers in one family and a same-family `spend-first` offer will recover soon. Follow `queue only this step` through [Deferred launch](supervision.md#deferred-launch) and keep the rest of the run active.
 
-**Pace without Python**: use subscription utilization reported by the quota source within the last 15 minutes, a known window duration, and a future reset. Compute the percentage elapsed from the duration and time to reset. Over pace means at least 25% used and usage greater than 1.5 times the percentage elapsed. For a short quota reset, the renewing offer must meet the same tier and step constraints, and its observed binding window limits must clear within 90 minutes. Queue the step for the latest such reset plus two minutes.
+**Pace without Python**: use a [quota reading](assets-updates.md) from the current window with its reset still ahead. Count a `monthly` window from the same date in the previous month, capped at its last day. Over pace means at least 25% used and usage greater than 1.5 times the percentage elapsed. For a short quota reset, the renewing offer must meet the same tier and constraints. Queue only if all confirmed limits clear within 90 minutes. Retry two minutes after the last blocking reset.
 
 **`select` output**: ends with one `action:` line (`dispatch`, `stage:`, `queue only this step`, `hold until <time>`, `ask the user once`, `rerun select without --fail-on-low`, `fix <argument>`, `no usable model`, or `no tier match`) that maps the outcome to the next step. Skipped candidates print as `note:` lines grouped by reason; `--full` adds the detail lines.
 
