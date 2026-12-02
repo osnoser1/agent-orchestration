@@ -1,5 +1,8 @@
 name: validate
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+    types: [opened, reopened, synchronize, edited, ready_for_review]
 
 permissions:
   contents: read
@@ -20,6 +23,22 @@ jobs:
       - run: pip install skills-ref==0.1.1 && agentskills validate skills/agent-orchestration
       - run: python3 -I skills/agent-orchestration/scripts/orch.py check --assets skills/agent-orchestration/assets/assets.example.yaml
       - run: python3 -I tools/repo.py check --self-test
+      - name: Check required sections in skill PR bodies
+        if: github.event_name == 'pull_request'
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          body_file=$(mktemp)
+          python3 -I - "$body_file" <<'PY'
+          import json
+          import os
+          import sys
+          from pathlib import Path
+
+          event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+          Path(sys.argv[1]).write_text(event["pull_request"]["body"] or "", encoding="utf-8")
+          PY
+          python3 -I tools/repo.py check-pr --base "$PR_BASE" --body-file "$body_file"
       - name: Check repo rules (PRs also require a version bump for shipped changes)
         env:
           BASE_REF: ${{ github.base_ref }}

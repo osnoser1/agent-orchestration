@@ -44,6 +44,8 @@ Only the typed format is accepted; free-text `Models`, `High risk`, and `Known f
 3. **Repository policy (`.agents/orchestration.md` or `AGENTS.md` `## Orchestration`)** — overrides skill defaults for process (phase skills/commands), extra high-risk triggers, task-type model preferences (`Models:`), repo evidence expectations (`Evidence:`), checkpoint triggers (`Checkpoints:`), and known infrastructure remedies (`Known failures:`).
 4. **Skill defaults** — apply for any omitted line or when no policy is present.
 
+Document new `preferences` keys in `assets/assets.example.yaml` with their defaults and new policy keys in the field tables above. Use an indented block for named preference subkeys. Run `tools/repo.py check` in the skill repo to verify the documented keys against `orch.py`.
+
 ## Applying policy in briefs
 
 Load repo policy via `python3 scripts/orch.py policy` during Step 1 (Discover) — or read `.agents/orchestration.md` / `AGENTS.md` directly when Python is unavailable. In Step 4 (Brief), name the active phase's skills, commands, evidence requirements, and checkpoint triggers explicitly in `CONSTRAINTS` and `VERIFICATION` (`references/brief-template.md`) in addition to the general `AGENTS.md` read.
