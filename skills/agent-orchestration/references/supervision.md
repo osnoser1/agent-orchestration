@@ -37,10 +37,10 @@ Carry everything required to resume cold after context compaction or a new sessi
 
 1. **Provider quota snapshot**: current status, `used_percent`, and `resets_at` from `scripts/orch.py probe`.
 2. **Batch-relevant preferences**: active `assets.yaml` settings (`ui_fallback`, `below_tier`, `new_conversations`, `design_checkpoints`, `evidence`), repo policy lines (`references/repo-policy.md`), and user instructions for the batch.
-3. **Open children**: each active child's ID/link, role, `provider / model @ effort`, target paths, worktree path, branch, base ref, size budget and `--expect` globs from its brief (the tick's `scope` inputs), latest status, and for children staged under `below_tier: stage` the current phase, the Phase 2 target model, and the scheduled double-check time (`references/fallbacks.md`).
+3. **Open children**: each active child's ID/link, role, `provider / model @ effort`, target paths, worktree, branch, `scope` inputs (base ref, size budget, `--expect` globs), status, and Phase 2 model and check time when staged (`references/fallbacks.md`).
 4. **Approved checkpoints**: concrete design or scope decisions the user already approved (`references/verification.md`), so resumed sessions reuse the recorded approval directly.
 5. **Remaining batches**: ordered pending batches with their conflict dependencies and briefs, or the user-local plan file path holding them.
-6. **Supervision handles**: the orchestrator's thread ID, the supervision schedule's ID, the orchestrator's `coordination` score and discovered `--available` pairs (or the capabilities file), and the latest quota-stopped orchestrator `runId` with its state (`pending` plus the `exhaust` decision, or `processed`), so a tick runs `exhaust --self` once per stop and survives `freshContext`. Keep the recovered input IDs and outcomes from [quota recovery](orchestrator.md#orchestrators-own-quota) in the plan.
+6. **Supervision handles**: orchestrator thread ID, schedule ID, `coordination` score, `--available` pairs or capabilities file, and the run decisions and replay outcomes in [quota recovery](orchestrator.md#quota-recovery-from-a-tick).
 7. **Self-healing rule**: put the literal line *"If the plan file is missing, rebuild it from this summary before continuing."* at the top of the plan file and in the orchestrator's own state summary.
 8. **Items table**: a table inside `Current state` with one row per program or item, `| Item | State | PR / issue | Needs owner |`. Item says what the work changes (an ID column may sit beside a `What` column), and each Needs owner cell is `no` or `yes: <decision>`. `plan-check` validates the cells, and `scripts/orch.py board` reads every plan's table into one board for the owner (`--json` for a dashboard).
 
@@ -62,18 +62,20 @@ Before relaying a child's environment or "cannot" blocker to the user (a device 
 
 ## Supervision loop
 
-Scope the supervision loop strictly to children that do **not** send automatic completion wakeups to the orchestrator (top-level conversations, detached CLI runs, or harnesses without completion notices). Brief such children to message the orchestrator at each milestone where the harness lets them (`references/brief-template.md`), so the loop is a fallback for silence, not the main signal. Children that notify the orchestrator on completion rely on their completion wakeup alone (`references/harnesses.md`).
+Use supervision for orchestrator quota recovery and children without automatic wakeups (top-level conversations, detached CLI runs, or harnesses without completion notices). Ask children to report milestones as their harness allows (`references/brief-template.md`).
 
 Schedule `scripts/orch.py tick <slug>.threads.json` as a command at `preferences.tick.interval_minutes` (default 30). Refresh the snapshot from the harness on each observation. If the harness has no command scheduler, run the tick on the next eligible user turn.
 
-Snapshot format: an object with the canonical `repo`, ISO `updated_at`, optional `signals` (names), and `threads`. Each thread has `id`, `ref` (the ledger item), `role`, and `state`. Use `quota` plus `run_id` for a quota stop and `closed` for a finished item. When available, include ISO `progress_at`, integer `review_rounds`, and ISO `held_at` while a PR is held. Keep provider messages and secrets out of the snapshot.
+Snapshot keys are canonical `repo`, ISO `updated_at`, optional `signals` (names), and `threads`. Each thread has `id`, `ref` (ledger item), `role` (`implementer`, `reviewer`, `orchestrator`), and `state`. Open states are `queued`, `running`, `waiting`, `idle`, `held`, and `quota`. Use `closed` for finished items (`complete`, `completed`, `done`, `landed`, `merged`, `cancelled`, `canceled`, and `aborted` also close them). Include `run_id` on quota stops and ISO `progress_at`, integer `review_rounds`, or ISO `held_at` when available. Keep errors and secrets out of the snapshot.
 
-- `action: none`: leave the run quiet. On `wake orchestrator`, send one message with the crossings and an idempotency key for the observation. Act on quota stops using `references/harnesses.md` or the orchestrator's own recovery in `references/orchestrator.md`. Use completion notices for stage transitions and completions.
+- `action: none`: leave the run quiet. On `wake orchestrator`, send one idempotent message with the crossings. Use the harness's completion or verification flow for stage transitions and completions, including `scripts/orch.py scope` with the saved inputs when required.
+- `action: recover orchestrator quota`: use [quota recovery](orchestrator.md#quota-recovery-from-a-tick) in the tick itself. Retry pending recoveries from the plan on later ticks.
 - `action: stop supervision`: remove the schedule. The command stops on closure or the quiet limit. It tracks crossings in the sibling `<slug>.tick.json`.
-- **Signals**: the plan and repo policy name checks from `preferences.tick.signals`. Configure each in user assets as a local command's argv. The command returns 0 when clear, 1 when tripped, or another exit code when the check failed.
+- **Timing**: `preferences.tick` defaults are `jitter_seconds: 5` (early tolerance for quiet credit, at most half the interval), `stall_minutes: 60` (`running`, `waiting`, `idle`), `max_quiet_ticks: 12`, `pr_hold_hours: 24`, and `signal_timeout_seconds: 5` (repo may lower it). `preferences.review.max_rounds` defaults to `3`. New crossings are evaluated at every tick.
+- **Signals**: `preferences.tick.signals` defaults to `{}`. Define each local check as a string argv list with numeric arguments quoted. The snapshot and `Tick.signals` name checks by key. Exit `0` means clear, `1` tripped, other codes failed.
 - **Board**: run `scripts/orch.py board --publish <file>` to atomically publish JSON from Items tables and snapshots. Set `preferences.board.stale_hours` (default 8) for the active-data age marker, and `preferences.board.language` (default `en`) for the dashboard language tag.
 
-*Done when*: each crossing wakes the orchestrator once, and closure or the quiet limit removes the schedule.
+*Done when*: each crossing wakes or recovers the orchestrator once. Closure or the quiet limit removes the schedule.
 
 ## Failure-mode retries
 

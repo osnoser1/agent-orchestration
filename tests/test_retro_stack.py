@@ -22,8 +22,7 @@ class RetroWorkspace(unittest.TestCase):
         self.plans.mkdir()
 
     def orch(self, *args, cwd=None, now=NOW):
-        clock = [] if args[0] == "ledger-check" else ["--now", now]
-        p = subprocess.run([sys.executable, str(ORCH), *map(str, args), "--assets", str(self.assets), *clock],
+        p = subprocess.run([sys.executable, str(ORCH), *map(str, args), "--assets", str(self.assets), "--now", now],
                            cwd=cwd or self.root, capture_output=True, text=True, check=False)
         return p.returncode, p.stdout + p.stderr
 
@@ -68,7 +67,7 @@ class LedgerAndSupervisionTests(RetroWorkspace):
         self.assertEqual(self.rows()[-1]["repo"], "shared-app")
 
     def test_suspicious_checkout_requires_explicit_name(self):
-        tree = self.root / "t3-example"
+        tree = self.root / "t3-abc123"
         tree.mkdir()
         self.git("init", "-q", cwd=tree)
         rc, out = self.orch(*self.SELECT, cwd=tree)
@@ -76,20 +75,114 @@ class LedgerAndSupervisionTests(RetroWorkspace):
         self.assertFalse(self.ledger.exists())
         self.assertEqual(self.orch(*self.SELECT, "--repo", "example", cwd=tree)[0], 0)
 
+    def test_top_level_identity_accepts_t3_names_and_hidden_git_directories(self):
+        self.git("init", "-q")
+        self.git("remote", "add", "origin", "https://example.invalid/team/t3-widget.git")
+        rc, out = self.orch(*self.SELECT)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.rows()[-1]["repo"], "t3-widget")
+        linked = self.root / "bare-app"
+        linked.mkdir()
+        self.git("init", "--bare", "-q", ".bare", cwd=linked)
+        (linked / ".git").write_text("gitdir: .bare\n")
+        self.assertEqual(self.orch(*self.SELECT, cwd=linked)[0], 0)
+        self.assertEqual(self.rows()[-1]["repo"], "bare-app")
+
     def test_ledger_audit_and_alias_migration_are_idempotent(self):
         self.assets.write_text("preferences:\n  ledger:\n    repo_aliases: {wt-demo: example}\n", encoding="utf-8")
         self.snapshot([dict(id="worker", ref="PR-8", role="reviewer", state="completed")])
         self.ledger.write_text('{"event":"select","repo":"wt-demo","ref":"PR-4"}\ninvalid line\n', encoding="utf-8")
         rc, out = self.orch("ledger-check")
         self.assertEqual(rc, 0, out)
-        self.assertIn("suspicious repo wt-demo", out)
-        self.assertIn("select without complete for example/PR-4", out)
-        self.assertIn("delegation PR-8 (reviewer) has no select", out)
+        self.assertIn("1 row(s) with suspicious repo", out)
+        self.assertIn("1 select(s) without complete\n  row 1: example/PR-4", out)
+        self.assertIn("1 delegation(s) without a select\n  work: PR-8 (reviewer)", out)
         self.assertIn("action: backfill 3 ledger gap(s)", out)
-        self.assertIn("action: backfill", self.orch("retro-check", "--repo", "example")[1])
+        self.assertIn("ok: no retro", self.orch("retro-check", "--repo", "example")[1])
         self.assertIn("migrated: 1 row(s)", self.orch("ledger-check", "--migrate")[1])
         self.assertIn("migrated: 0 row(s)", self.orch("ledger-check", "--migrate")[1])
         self.assertTrue(self.ledger.read_text().endswith("invalid line\n"))
+
+    def test_daily_drop_compares_the_same_local_cutoff_and_validates_thresholds(self):
+        def rows(day, count, hour, event):
+            return [dict(ts=f"{day}T{hour}:00:00-05:00", repo="example", event=event)] * count
+
+        entries = rows("2026-11-19", 20, "15", "friction") + rows("2026-11-19", 40, "22", "friction")
+        entries += rows("2026-11-20", 5, "15", "friction") + rows("2026-11-20", 8, "15", "dispatch")
+        self.ledger.write_text("".join(json.dumps(e) + "\n" for e in entries))
+        self.assets.write_text("preferences: {ledger: {daily_timezone: America/Bogota}}\n")
+        rc, out = self.orch("ledger-check", "--repo", "example")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("daily friction drop for example: 20 -> 5", out)
+        self.assertNotIn("daily total drop", out)
+        (self.root / ".agents").mkdir()
+        (self.root / ".agents/orchestration.md").write_text('- Ledger: {"daily_min_ratio":0.2}\n')
+        self.assertNotIn("daily friction drop", self.orch("ledger-check", "--repo-dir", self.root)[1])
+        self.assertIn("daily total drop for example: 60 -> 13", self.orch("ledger-check", now="2026-11-21T04:00:00Z")[1])
+
+    def test_retro_reports_current_ledger_gaps_and_preserves_due_decision(self):
+        self.snapshot([dict(id="active", ref="PR-5", role="implementer", state="running")])
+        (self.plans / "foreign.threads.json").write_text('{"repo":"other","threads":null}')
+        (self.plans / "unknown.threads.json").write_text("{broken")
+        (self.plans / "matching.threads.json").write_text('{"repo":"example","threads":null}')
+        entries = [
+            dict(event="select", repo="example"),
+            dict(event="retro", repo="example", ts="2026-11-20T19:00:00Z"),
+            dict(event="select", repo="example", ref="PR-5"),
+            dict(event="select", repo="example"), dict(event="select", repo="example"),
+            dict(event="select", repo="wt-unknown", ref="PR-5"),
+            dict(event="friction", repo="example", ref="PR-7", severity="P0", category="no-ops"),
+        ]
+        self.ledger.write_text("".join(json.dumps(e) + "\n" for e in entries))
+        rc, out = self.orch("retro-check", "--repo", "example")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("2 select(s) without item ref", out)
+        self.assertIn("1 row(s) with unaliased suspicious repo", out)
+        self.assertNotIn("PR-5", out)
+        self.assertNotIn("foreign", out)
+        self.assertNotIn("\n  unknown\n", out)
+        self.assertIn("1 unreadable thread snapshot(s)\n  matching", out)
+        self.assertIn("friction: 1 new row(s)", out)
+        self.assertTrue(out.splitlines()[-1].startswith("action: run retro"), out)
+
+    def test_friction_infers_repo_and_defaults_for_missing_fields(self):
+        self.git("init", "-q")
+        self.git("remote", "add", "origin", "https://example.invalid/team/example.git")
+        args = ("log", "--event", "friction", "--ref", "PR-3", "--note", "dispatch failed")
+        rc, out = self.orch(*args)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("note: used friction defaults", out)
+        self.assertEqual([(r["repo"], r["category"], r["severity"]) for r in self.rows()], [("example", "unknown", "P3")])
+        self.assets.write_text("preferences: {ledger: {friction_default_category: no-ops, friction_default_severity: P2}}\n")
+        (self.root / ".agents").mkdir()
+        (self.root / ".agents/orchestration.md").write_text('- Ledger: {"friction_default_severity":"P1"}\n')
+        rc, out = self.orch(*args)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual((self.rows()[-1]["category"], self.rows()[-1]["severity"]), ("no-ops", "P1"))
+        rc, out = self.orch(*args, "--repo", "other")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual((self.rows()[-1]["repo"], self.rows()[-1]["severity"]), ("other", "P2"))
+
+    def test_failure_records_one_friction_per_item_and_error(self):
+        self.git("init", "-q")
+        self.git("remote", "add", "origin", "https://example.invalid/team/example.git")
+        error = "unknown error with unlogged token"
+        for ref, problem in (("PR-7", error), ("PR-7", error), ("PR-8", error), ("PR-7", "different error")):
+            rc, out = self.orch("failure", problem, "--ref", ref)
+            self.assertEqual(rc, 0, out)
+            self.assertTrue(out.endswith("action: retry once\n"), out)
+        self.assertNotIn(error, self.ledger.read_text())
+        self.assertEqual([(r["repo"], r["ref"], r["event"]) for r in self.rows()],
+                         [("example", "PR-7", "friction"), ("example", "PR-8", "friction"), ("example", "PR-7", "friction")])
+        self.assertEqual(self.rows()[0]["error_hash"], self.rows()[1]["error_hash"])
+        self.assertNotEqual(self.rows()[0]["error_hash"], self.rows()[2]["error_hash"])
+
+    def test_complete_without_select_is_auditable_for_each_role(self):
+        for role in ((), ("--role", "reviewer")):
+            rc, out = self.orch("log", "--event", "complete", "--outcome", "failed", "--ref", "PR-3", "--repo", "example", *role)
+            self.assertEqual(rc, 0, out)
+        self.assertEqual([(r["role"], r["select_missing"]) for r in self.rows()], [("unknown", True), ("reviewer", True)])
+        self.assertIn("ledger: 2 complete(s) without a select", self.orch("ledger-check", "--repo", "example")[1])
 
     def test_tick_wakes_on_crossing_and_board_publishes_thread_without_markdown(self):
         snapshot = self.plans / "work.threads.json"
@@ -119,11 +212,51 @@ class LedgerAndSupervisionTests(RetroWorkspace):
         path = self.snapshot([thread])
         rc, out = self.orch("tick", path)
         self.assertEqual(rc, 0, out)
-        self.assertIn("action: wake orchestrator for 4", out)
+        self.assertEqual(out.count("crossing: "), 4, out)
+        self.assertIn("action: recover orchestrator quota", out)
         self.assertTrue(self.orch("tick", path, now="2026-11-20T21:05:00Z")[1].endswith("action: none\n"))
         self.assertIn("quiet tick limit reached", self.orch("tick", path, now="2026-11-20T21:10:00Z")[1])
         self.snapshot([{**thread, "state": "closed"}])
         self.assertIn("all items closed", self.orch("tick", path, now="2026-11-20T21:11:00Z")[1])
+        self.assertFalse((self.plans / "work.tick.json.lock").exists())
+
+    def test_tick_reacts_inside_the_interval_and_deduplicates_quiet_credit(self):
+        self.assets.write_text("preferences: {tick: {max_quiet_ticks: 2}}\n")
+        thread = dict(id="lead", ref="PR-4", role="orchestrator", state="running")
+        snapshot = self.snapshot([thread])
+        self.assertIn("action: none", self.orch("tick", snapshot, now="2026-11-20T21:00:02Z")[1])
+        self.assertIn("action: none", self.orch("tick", snapshot, now="2026-11-20T21:10:00Z")[1])
+        self.assertIn("quiet tick limit reached", self.orch("tick", snapshot, now="2026-11-20T21:29:59Z")[1])
+        self.snapshot([dict(thread, state="quota", run_id="stop-1")])
+        rc, out = self.orch("tick", snapshot, now="2026-11-20T21:30:02Z")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("action: recover orchestrator quota", out)
+        self.assertIn("exhaust --self", out)
+        self.snapshot([thread])
+        self.assertIn("action: none", self.orch("tick", snapshot, now="2026-11-20T21:30:05Z")[1])
+        self.snapshot([dict(thread, role="reviewer", state="quota", run_id="stop-2")])
+        self.assertIn("action: wake orchestrator for 1", self.orch("tick", snapshot, now="2026-11-20T21:30:08Z")[1])
+        missing = self.plans / "missing.threads.json"
+        self.assertEqual(self.orch("tick", missing)[0], 1)
+        self.assertFalse((self.plans / "missing.tick.json.lock").exists())
+
+    def test_check_validates_all_supervision_settings(self):
+        self.assets.write_text('''preferences:
+  ledger: {repo_aliases: invalid, daily_timezone: invalid, daily_min_ratio: 1.5, daily_min_baseline_rows: 0}
+  tick: {interval_minutes: -5, stall_minutes: zero, max_quiet_ticks: 0, pr_hold_hours: -1, jitter_seconds: -1, signal_timeout_seconds: false, signals: {ram: [check-ram, --max-gb, 32]}}
+  board: {stale_hours: -3, language: '123 bad!'}
+  review: {max_rounds: 0}
+''')
+        rc, out = self.orch("check", "--full")
+        self.assertEqual(rc, 1, out)
+        for key in ("ledger.repo_aliases", "ledger.daily_timezone", "ledger.daily_min_ratio", "ledger.daily_min_baseline_rows",
+                    "tick.interval_minutes", "tick.jitter_seconds", "tick.stall_minutes", "tick.max_quiet_ticks",
+                    "tick.pr_hold_hours", "tick.signal_timeout_seconds", "tick.signals", "board.stale_hours", "board.language", "review.max_rounds"):
+            self.assertIn("preferences." + key, out)
+        self.assets.write_bytes(b"\xff")
+        rc, out = self.orch("board")
+        self.assertEqual(rc, 1, out)
+        self.assertTrue(out.splitlines()[-1].startswith("error: 1 problem(s); action:"), out)
 
     def test_board_publish_failure_preserves_previous_document(self):
         target = self.root / "board.json"
@@ -132,3 +265,16 @@ class LedgerAndSupervisionTests(RetroWorkspace):
         rc, out = self.orch("board", "--publish", target)
         self.assertEqual(rc, 1, out)
         self.assertEqual(json.loads(target.read_text()), {"previous": True})
+
+    def test_board_policy_requires_explicit_repo_and_text_identifies_stale_plans(self):
+        self.assets.write_text("preferences: {board: {language: es}}\n")
+        (self.root / ".agents").mkdir()
+        (self.root / ".agents/orchestration.md").write_text('- Board: {"language":"pt","stale_hours":1}\n')
+        snapshot = self.snapshot([dict(id="lead", ref="PR-4", role="orchestrator", state="running")], updated_at="2026-11-20T18:00:00Z")
+        self.assertEqual(json.loads(self.orch("board", "--json")[1])["language"], "es")
+        out = self.orch("board", "--repo", self.root)[1]
+        self.assertIn("stale: work ", out)
+        alias = self.plans / "latest.json"
+        alias.symlink_to(snapshot)
+        self.assertEqual(self.orch("board", "--publish", alias)[0], 1)
+        self.assertTrue(alias.is_symlink())

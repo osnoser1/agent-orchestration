@@ -130,8 +130,9 @@ def matrix():
     retro_check += [["retro-check", "--repo", "running", "--ledger", "<TMP>/ledger.jsonl", "--now", when]
                     for when in (NOW, "2026-11-21T02:30:00Z")]
     tick = [["tick", "<TMP>/worker.threads.json", "--now", when] for when in (NOW, "2026-11-21T02:30:00Z")]
-    ledger_check = [["ledger-check", "--ledger", "<TMP>/ledger.jsonl", "--plans-dir", "<TMP>", "--repo", repo]
+    ledger_check = [["ledger-check", "--ledger", "<TMP>/ledger.jsonl", "--plans-dir", "<TMP>", "--repo", repo, "--now", NOW]
                     for repo in ("shop", "demo", "workers")]
+    ledger_check += [["ledger-check", "--ledger", "<TMP>/ledger-daily.jsonl", "--assets", "<TMP>/ledger-daily.yaml", "--now", NOW]]
     return {"select": sel, "classify": classify, "history": history, "launch": launch, "escalate": escalate, "land-check": land_check,
             "plan-check": plan_check, "retro-check": retro_check, "exhaust": exhaust, "tick": tick, "ledger-check": ledger_check,
             "board": [["board", "--plans-dir", "<TMP>", *flags, "--now", NOW] for flags in ([], ["--json"], ["--publish", "<TMP>/board.json"])]

@@ -7847,11 +7847,7 @@ class TestLogInheritWarningsAndCapabilities(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertIn("note: inherited complexity, risk, provider, model, effort, surface from the select of PR-11 (implementer)", out)
 
-    def test_missing_select_or_flags_errors_and_logs_nothing(self):
-        rc, out = self.cli("log", "--ledger", self.ledger, "--event", "complete", "--ref", "NOPE", "--outcome", "ok")
-        self.assertEqual(rc, 1, out)
-        self.assertIn("action: fix ", out)
-        self.assertFalse(os.path.exists(self.ledger))
+    def test_select_missing_flags_errors_and_logs_nothing(self):
         rc, out = self.cli("log", "--ledger", self.ledger, "--event", "select", "--complexity", "standard")
         self.assertEqual(rc, 1, out)
         self.assertIn("action: rerun log with ", out)
@@ -7877,7 +7873,7 @@ class TestLogInheritWarningsAndCapabilities(unittest.TestCase):
         rc, out = self.cli("log", "--ledger", self.ledger, "--event", "complete", "--ref", "W-2", "--outcome", "ok",
                            "--complexity", "standard", "--risk", "low", "--provider", "codex", "--model", "gpt-6-2-sol", "--effort", "medium")
         self.assertEqual(rc, 0, out)
-        self.assertIn("warning: complete for W-2 (implementer) has no earlier select", out)
+        self.assertIn("warning: complete for W-2 (unknown) has no earlier select", out)
 
     def test_history_reviewer_unlogged_when_findings_without_reviewer_attempt(self):
         with open(self.ledger, "w", encoding="utf-8") as fh:
@@ -8117,16 +8113,18 @@ class TestRetroLoop(unittest.TestCase):
         rc, out = dispatch("retro-101", "2026-12-01T10:30:00Z")
         self.assertTrue(self.last(out).startswith("action: dispatch retro-101 (1/3"), out)
 
-    def test_friction_requires_every_field_and_a_known_category(self):
+    def test_friction_requires_ref_and_note_and_defaults_invalid_values(self):
         rc, out = self.cli("log", "--event", "friction", "--repo", "my-app")
         self.assertEqual(rc, 1, out)
-        self.assertEqual(self.last(out), "action: rerun log --event friction with --ref, --category, --severity, --note")
-        rc, out = self.friction(cat="vibes")
-        self.assertEqual(rc, 1, out)
-        self.assertIn("error: invalid --category vibes", out)
-        rc, out = self.friction(sev="P4")
-        self.assertIn("error: invalid --severity P4", out)
+        self.assertEqual(self.last(out), "action: rerun log --event friction with --ref, --note")
         self.assertFalse(os.path.exists(self.ledger))
+        rc, out = self.friction(cat="vibes")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("--category unknown", out)
+        rc, out = self.friction(sev="P4")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("--severity P3", out)
+        self.assertEqual([(row["category"], row["severity"]) for row in self.rows()], [("unknown", "P2"), ("tool-economy", "P3")])
 
     def test_retro_check_counts_rows_since_the_last_retro_of_that_repo(self):
         rc, out = self.cli("retro-check", "--repo", "my-app")
