@@ -592,11 +592,13 @@ class ProductionReportingRetroTests(RetroWorkspace):
 
     def test_production_classification_fails_closed_on_bad_inputs(self):
         self.set_policy("- Prod: deploy/live/**; production.example.invalid\n- Prod-changes: direct-on-incident\n")
-        for target in ("./deploy/live/app", r".\deploy\live\app", "PRODUCTION.EXAMPLE.INVALID"):
-            cmd = ("prod-check", "--target", target)
-            rc, out = self.orch(*cmd)
-            self.assertEqual(rc, 3, out)
-            self.assertIn("wait for the carrying PR", out)
+        for target in ("./deploy/live/app", r".\deploy\live\app", r"deploy\./tmp/../live//app",
+                       "PRODUCTION.EXAMPLE.INVALID", "PRODUCTION.EXAMPLE.INVALID."):
+            with self.subTest(target=target):
+                rc, out = self.orch("prod-check", "--target", target)
+                self.assertEqual(rc, 3, out)
+                self.assertIn("wait for the carrying PR", out)
+        self.set_policy("- Prod: production.example.invalid.\n- Prod-changes: direct-on-incident\n")
         cmd = ("prod-check", "--target", "production.example.invalid")
         self.assertEqual(self.orch(*cmd, "--repo", self.root / "missing")[0], 3)
         self.assertEqual(self.orch(*cmd, "--active-incident", "   ")[0], 1)
@@ -749,6 +751,12 @@ class ProductionReportingRetroTests(RetroWorkspace):
         claim = self.orch("log", "--event", "retro", "--repo", "app", "--phase", "start")[1].strip().split("--claim ")[-1]
         base = ("retro-check", "--repo", "app", "--claim", claim)
         self.assertIn("action: file group-one", self.orch(*base, "--file", "group-one", "--rows", "1")[1])
+        reservation = self.ledger.read_bytes()
+        for issue in ("", "   "):
+            with self.subTest(issue=issue):
+                rc, out = self.orch(*base, "--file", "group-one", "--issue", issue)
+                self.assertEqual(rc, 1, out)
+                self.assertEqual(self.ledger.read_bytes(), reservation)
         self.assertIn("ok: linked", self.orch(*base, "--file", "group-one", "--issue", "#11")[1])
         self.assertIn("already linked", self.orch(*base, "--file", "group-two", "--rows", "1")[1])
         self.assertIn("action: hold", self.orch(*base, "--file", "group-two", "--rows", "2")[1])

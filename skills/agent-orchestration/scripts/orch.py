@@ -52,6 +52,7 @@ Every command is compact by default: lists stop at 10 items (`… N more (rerun 
 reason, and `--full` prints every detail line. `<command> --help` shows one example. (tests/test_output_contract.py)
 """
 import argparse, fnmatch, glob, hashlib, json, os, re, shutil, subprocess, sys, tempfile, urllib.error, urllib.request
+import posixpath
 import uuid
 from contextlib import contextmanager, suppress
 from datetime import datetime, timedelta, timezone, date
@@ -6196,6 +6197,10 @@ def _retro_file(a, repo, path, now, cfg, events, recent):
 def retro_check_cmd(a):
     """Check eligibility, or atomically count and link a filing or dispatch for the repo."""
     _begin(a)
+    issue = _opt_str(a, "issue")
+    if issue is not None and not issue.strip():
+        _action("pass an issue reference with --issue")
+        return 1
     ap = _opt_str(a, "assets") or def_assets()
     ledger_path = _opt_str(a, "ledger") or def_ledger(ap)
     assets = _assets_at(ap)
@@ -6207,7 +6212,7 @@ def retro_check_cmd(a):
     if cfg is None:
         return 1
     dispatch, filing, claim = _opt_str(a, "dispatch"), _opt_str(a, "file"), _opt_str(a, "claim")
-    if (_opt_str(a, "issue") or _opt_str(a, "rows") or a.release) and not filing:
+    if (issue or _opt_str(a, "rows") or a.release) and not filing:
         _action("use --file GROUP for --rows, --issue, or --release")
         return 1
     try:
@@ -6905,13 +6910,14 @@ def report_cmd(a):
 
 
 def _is_production_target(target, patterns):
-    target = target.replace("\\", "/").removeprefix("./")
+    target = posixpath.normpath(target.replace("\\", "/"))
     for raw in patterns:
-        pattern = raw.replace("\\", "/").removeprefix("./")
+        pattern = posixpath.normpath(raw.replace("\\", "/"))
         if "/" in pattern and fnmatch.fnmatchcase(target, pattern):
             return True
-        if "/" not in pattern and "/" not in target and fnmatch.fnmatchcase(target.lower(), pattern.lower()):
-            return True
+        if "/" not in pattern and "/" not in target:
+            if fnmatch.fnmatchcase(target.rstrip(".").lower(), pattern.rstrip(".").lower()):
+                return True
     return False
 
 
