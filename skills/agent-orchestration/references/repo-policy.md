@@ -54,6 +54,8 @@ Add the `Retro land` line only after the repo's agents and CI run agent-orchestr
 
 Only the typed format is accepted; free-text `Models`, `High risk`, and `Known failures` values are errors. On an `error:` from `orch.py policy`, the orchestrator proceeds with skill defaults for the invalid field(s) and tells the user once (converting the repo policy is the user's call). `orch.py failure` ignores invalid `Known failures` entries and notes that `orch.py policy` explains them.
 
+`orch.py land-check` holds landing on an unreadable repo policy or an invalid review-gate field. Follow its `action:` line to repair the policy.
+
 ## Precedence
 
 1. **User's explicit instruction** — overrides everything for the current request.

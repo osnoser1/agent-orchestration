@@ -41,7 +41,7 @@ Evaluate rated efforts in order (`none < low < medium < high < xhigh < max < ult
 3. **Missing efforts**: evaluate only rated efforts during selection. When no rated effort meets the floor and higher non-emergency efforts are missing, skip the model and note those efforts for one-time research (`references/research-unrated.md`).
 
 ## Filter and ranking order
-When `assets.yaml` is missing, default every discovered provider to `status: ok` and `policy: normal`. Expired `exhausted_until` / `resets_at` timestamps (provider or group) clear to `ok` automatically. `--available` takes the discovery pairs inline or as `@<file>` (commas or newlines; `#` comments ignored).
+When `assets.yaml` is missing, default every discovered provider to `status: ok` and `policy: normal`. Expired `exhausted_until` / `resets_at` timestamps (provider or group) clear to `ok` automatically. `--available` takes the discovery pairs inline or as `@<file>` (commas or newlines; `#` comments ignored). It accepts catalog IDs, names, aliases, and vendor-qualified IDs. Use the provider and model spelling from the dispatch action. For an ambiguous spelling, rerun with an unambiguous discovery ID or alias.
 
 **Quota pools**: a pool is one provider entry in `assets.yaml` (an account or subscription shared by all its models and by every conversation on that account), or one `groups[]` entry when the provider declares quota groups (e.g. Antigravity reports one group for its Gemini models including `Orchestrator (Neon)`, one for Claude/GPT, and one for Argon). A per-model cap that a subscription enforces apart from the shared pool (e.g. a top model's weekly limit) locks only that model (`orch.py exhaust` scope rules in `references/quota-errors.md`). On exhaustion, pick a fallback whose pool still has quota for that model; when the whole pool is exhausted, the fallback comes from another pool. Same-pool upgrades at a `stage` phase boundary are not fallbacks and stay valid.
 
@@ -53,7 +53,7 @@ When `assets.yaml` is missing, default every discovered provider to `status: ok`
    5. Exclude models with `rating: unrated` (note for one-time research).
    6. Exclude models whose eligible rated efforts fall below the tier floor.
 2. **Rank** remaining candidates by:
-   1. **Preferred strength/family (primary worker only)**: `--ui` sorts models with `ui-ux-review` in `strengths` (Anthropic) first; `--prefer-family <family>` (from repo `Models:` in `references/repo-policy.md`) sorts that family first.
+   1. **Preferred strength/family (implementer)**. `--ui` ranks `ui-ux-review` strengths first. `--prefer-family <family>` sets a task-specific family, including repo `Models:` preferences. For non-UI work without that flag, `preferences.implementer_family` ranks a catalog family first among usable, tier-meeting offers. It defaults to `null` (pool ranking). When the configured family has no eligible offer, proceed with the best eligible offer.
    2. **Quota health**: on T3+ work, `low` lowers rank. Over pace also lowers rank for `normal` and `preserve` pools. `manual_reset: true` skips both ranking penalties.
    3. **Weak score**: on T3+ work, a model with `confidence: low` or a best eligible rated score within the role's max effort less than 3 points above the tier floor sorts after the others; it stays a candidate.
    4. **Policy**: `ending` > `spend-first` > `normal` > `preserve`.

@@ -3086,9 +3086,9 @@ class TestQuotaPace(unittest.TestCase):
         self.assets = os.path.join(tmp.name, "assets.yaml")
 
     def select(self, *pools, reviewer=False, fail_on_low=False, command="select", command_args=(), pairs=None,
-               now=None, complexity="hard", full=False):
+               now=None, complexity="hard", full=False, preferences=None):
         now = now or self.NOW
-        _write(self.assets, "version: 1\nproviders:\n")
+        _write(self.assets, f"version: 1\npreferences: {json.dumps(preferences or {})}\nproviders:\n")
         for pool in pools:
             fields = {k: str(v).lower() if isinstance(v, bool) else v for k, v in pool.items() if k != "id"}
             orch.edit_provider(self.assets, pool["id"], fields, now=orch.get_now(now))
@@ -3133,16 +3133,17 @@ class TestQuotaPace(unittest.TestCase):
                     rc, out = self.select(reserve, spend, reviewer=reviewer)
                     self.assertEqual(rc, 0, out)
                     self.assertRegex(out, r"action: dispatch (reviewer )?subscription-b/")
+                    self.assertNotIn("over pace", out)
         rc, out = self.select(reserve, {**spend, "policy": "spend-first", "status": "low"})
         self.assertEqual(rc, 0, out)
         self.assertIn("action: dispatch provider-a/", out)
 
-    def test_missing_window_data_has_a_note_and_keeps_the_pool_usable(self):
+    def test_missing_window_data_keeps_the_sole_reserve_usable_without_a_note(self):
         for omit in ("window", "resets_at", "used_percent", "observed_at"):
             with self.subTest(omit=omit):
                 rc, out = self.select({k: v for k, v in self.RESERVE.items() if k != omit})
                 self.assertEqual(rc, 0, out)
-                self.assertIn("pace unavailable", out)
+                self.assertNotIn("pace unavailable", out)
                 self.assertIn("action: dispatch provider-a/", out)
 
     def test_missing_pace_is_visible_only_for_the_pick_or_with_full_detail(self):
@@ -3156,9 +3157,14 @@ class TestQuotaPace(unittest.TestCase):
                 rc, out = self.select(reserve, normal, reviewer=reviewer, full=True)
                 self.assertEqual(rc, 0, out)
                 self.assertEqual(out.count("pace unavailable"), 2, out)
-                rc, out = self.select(reserve, reviewer=reviewer)
-                self.assertEqual(rc, 0, out)
-                self.assertEqual(out.count("pace unavailable"), 1, out)
+                for full in (False, True):
+                    rc, out = self.select(reserve, reviewer=reviewer, full=full)
+                    self.assertEqual(rc, 0, out)
+                    self.assertNotIn("pace unavailable", out)
+                for full in (False, True):
+                    rc, out = self.select(reserve, self.EXTRA, reviewer=reviewer, full=full)
+                    self.assertEqual(rc, 0, out)
+                    self.assertEqual(out.count("pace unavailable"), 1, out)
 
     def test_below_t3_omits_over_pace_notes_even_with_full_detail(self):
         for reviewer in (False, True):
@@ -3278,6 +3284,50 @@ class TestQuotaPace(unittest.TestCase):
                 saved_pool = orch.load_file(self.assets)["providers"][1]
                 scope = saved_pool["groups"][0] if grouped else saved_pool
                 self.assertEqual(scope["windows"], [{**first, "status": "exhausted"}, second])
+
+    def test_late_relative_limit_uses_only_an_unambiguous_active_reset(self):
+        first = {"window": "5h", "status": "ok", "used_percent": 70, "resets_at": "2026-11-20T22:00:00Z"}
+        other = {"window": "1d", "status": "ok", "used_percent": 30, "resets_at": "2026-11-20T22:09:00Z"}
+        reserve = {**self.RESERVE, "observed_at": "2026-11-20T08:00:00Z"}
+        for grouped in (False, True):
+            for read_at, message, samples, match in (
+                ("20:40", "Try again in 1 hour 20 minutes.", [first], True),
+                ("20:50", "Try again in 1 hour 20 minutes.", [first], True),
+                ("20:50", "Try again in 1 hour 20 minutes.", [first, other], False),
+                ("20:50", "Resets at 2026-11-20T22:10:00Z.", [first], False),
+                ("20:50", "Try again in 2 hours 11 minutes.", [first], False),
+            ):
+                with self.subTest(grouped=grouped, read_at=read_at, message=message, samples=samples):
+                    pool = {"id": "subscription-b", "policy": "spend-first"}
+                    pool.update({"groups": [{"name": "Team", "models": [self.MODEL], "windows": samples}]}
+                                if grouped else {"windows": samples})
+                    args = (pool["id"], message, *(("--group", "Team") if grouped else ()))
+                    now = f"2026-11-20T{read_at}:00Z"
+                    rc, out = self.select(reserve, pool, command="exhaust", command_args=args, now=now)
+                    self.assertEqual(rc, 0, out)
+                    saved = orch.load_file(self.assets)
+                    scope = saved["providers"][1]
+                    if grouped:
+                        scope = scope["groups"][0]
+                    if match:
+                        self.assertEqual(scope["exhausted_until"], "2026-11-20T22:00:00+00:00")
+                        self.assertEqual(scope["windows"][0]["status"], "exhausted")
+                        self.assertIn("action: queue only this step until 2026-11-20T22:02:00+00:00", out)
+                    else:
+                        reset = orch.parse_reset(message, orch.get_now(now))
+                        self.assertEqual(scope["exhausted_until"], reset.isoformat())
+                        self.assertEqual(scope["windows"], samples)
+                        self.assertIn("action: dispatch provider-a/", out)
+
+    def test_relative_reset_lag_is_configurable(self):
+        pool = {**self.EXTRA, "status": "ok", "used_percent": 70}
+        for lag, deadline in ((0, "22:10:00"), (9, "22:10:00"), (10, "22:00:00")):
+            with self.subTest(lag=lag):
+                rc, out = self.select(pool, command="exhaust",
+                                      command_args=(pool["id"], "Try again in 1 hour 20 minutes."),
+                                      now="2026-11-20T20:50:00Z", preferences={"relative_reset_lag_minutes": lag})
+                self.assertEqual(rc, 4, out)
+                self.assertIn(f"exhausted until 2026-11-20T{deadline}+00:00", out)
 
     def test_a_later_binding_window_keeps_the_reserve_available_now(self):
         extra = {**self.EXTRA, "windows": [
@@ -4648,9 +4698,9 @@ class TestSelectIdFormats(unittest.TestCase):
         with open(self.assets, "w", encoding="utf-8") as fh:
             fh.write("providers:\n  - id: codex\n    status: exhausted\n    exhausted_until: 2026-11-24T10:00:00Z\n")
 
-    def select(self, available, implementer=None):
-        args = _Args(complexity="standard", risk="medium", available=available, implementer=implementer, assets=self.assets,
-                     now="2026-11-23T14:00:00Z", catalog=None, ui=False, prefer_family=None, fallback=None, below_tier=None,
+    def select(self, available, implementer=None, catalog=None, complexity="standard", ui=False, prefer_family=None):
+        args = _Args(complexity=complexity, risk="medium", available=available, implementer=implementer, assets=self.assets,
+                     now="2026-11-23T14:00:00Z", catalog=catalog, ui=ui, prefer_family=prefer_family, fallback=None, below_tier=None,
                      ref=None, fail_on_low=False, full=False)
         return _run_orch(orch.select, args)
 
@@ -4672,11 +4722,119 @@ class TestSelectIdFormats(unittest.TestCase):
         self.assertEqual(last, "action: dispatch reviewer claudeAgent/claude-sonnet-5-5 @ high (service_tier=default) now")
         self.assertNotIn("fable", last)
 
+    def test_select_dispatches_the_raw_offer_for_each_catalog_spelling(self):
+        catalog = os.path.join(self.tmp.name, "catalog.yaml")
+        with open(CATALOG_PATH, encoding="utf-8") as source:
+            _write(catalog, source.read().replace("name: GPT-6.2 Sol\n", "name: GPT-6.2 Sol\n    aliases: [sample-model]\n"))
+        for raw in ("gpt-6-2-sol", "GPT-6.2 Sol", "sample-model", "vendor/gpt-6-2-sol", "vendor/GPT-6.2 Sol",
+                    "vendor:gpt-6-2-sol"):
+            with self.subTest(raw=raw):
+                rc, out = self.select(f"pool-a:{raw}", catalog=catalog)
+                self.assertEqual(rc, 0, out)
+                separator = ":" if ":" in raw else "/"
+                self.assertIn(f"action: dispatch pool-a{separator}{raw} @ ", out)
+
+    def test_ambiguous_model_alias_stays_unresolved_at_each_suffix(self):
+        for m in self.catalog["models"]:
+            if m["id"] in ("gpt-6-2-sol", "gemini-4-neon"):
+                m["aliases"] = ["shared-model"]
+        now = orch.get_now("2026-11-23T14:00:00Z")
+        for raw in ("shared-model", "vendor/shared-model"):
+            with self.subTest(raw=raw):
+                pair = f"pool-a:{raw}"
+                self.assertIsNone(orch.resolve_implementer(self.catalog, raw))
+                rows, notes, _ = orch.candidates(self.catalog, {}, [pair], 40, orch.FLOORS, now)
+                self.assertEqual(rows, [])
+                self.assertEqual(notes, [f"{pair}: ambiguous catalog model; use an unambiguous catalog id or alias"])
+        self.assertEqual(orch.resolve_implementer(self.catalog, "gpt-6-2-sol")["id"], "gpt-6-2-sol")
+
+    def test_catalog_prefers_the_exact_qualified_id_to_its_suffix(self):
+        base = next(m for m in self.catalog["models"] if m["id"] == "gpt-6-2-sol")
+        self.catalog["models"].append({**base, "id": "vendor/gpt-6-2-sol", "family": "example", "name": "Vendor model"})
+        rc = orch.resolve_implementer(self.catalog, "pool-a:vendor/gpt-6-2-sol")
+        self.assertEqual(rc["family"], "example")
+
+    def test_ledger_preserves_vendor_routes_and_resolves_effective_identity(self):
+        requested = "pool-a:vendor-a/gpt-6-2-sol@low"
+        effective = "pool-a:vendor-b/gpt-6-2-sol@low"
+        for route in (requested, effective):
+            canon = orch._canon_pme(route, self.catalog)
+            self.assertEqual(canon, route)
+            provider, model = orch._review_effective({"select": {"effective": canon}}, self.catalog)
+            self.assertEqual((provider, model["id"]), ("pool-a", "gpt-6-2-sol"))
+
+    def test_shared_effective_model_keeps_each_offer_and_uses_its_own_eligibility(self):
+        first, second = "pool-a:vendor/gpt-6-2-sol", "pool-b:GPT-6.2 Sol"
+        pools = [{"id": "pool-a", "policy": "spend-first"}, {"id": "pool-b"}]
+        now = orch.get_now("2026-11-23T14:00:00Z")
+        assets = {"providers": pools}
+        rows, _, _ = orch.candidates(self.catalog, assets, [first, second], 40, orch.FLOORS, now)
+        self.assertEqual([(r["pair"], r["provider"], r["model"]["id"]) for r in rows],
+                         [(first, "pool-a", "gpt-6-2-sol"), (second, "pool-b", "gpt-6-2-sol")])
+        future = "2026-11-23T15:00:00+00:00"
+        pools[0]["groups"] = [{"name": "Example", "models": ["gpt-6-2-sol"], "window": "5h",
+                               "status": "exhausted", "resets_at": future}]
+        rows, _, _ = orch.candidates(self.catalog, assets, [first, second], 40, orch.FLOORS, now)
+        self.assertEqual([r["pair"] for r in rows], [second])
+        self.assertEqual(orch.find_usable_in_available(self.catalog, assets, now, "openai", [first, second]), ["pool-b"])
+        self.assertEqual(orch.classify_unmet_preference(self.catalog, assets, [first], "openai", 40, now),
+                         ("exhausted", future))
+        self.assertEqual(orch.earliest_exhausted_tier_reset(self.catalog, assets, [first, second], 40, now),
+                         (True, orch.get_now(future)))
+        pools[0].update(pay_per_use=True, groups=[])
+        rows, _, _ = orch.candidates(self.catalog, assets, [first, second], 40, orch.FLOORS, now)
+        self.assertEqual([r["pair"] for r in rows], [second])
+
+    def test_configured_implementer_family_ranks_before_spend_policy_except_ui(self):
+        good = "pool-a:gpt-6-2-sol,pool-b:claude-opus-5-5"
+        below = "pool-a:gpt-6-luna,pool-b:claude-opus-5-5"
+        pools = "providers:\n  - id: pool-a\n  - id: pool-b\n    policy: spend-first\n"
+        _write(self.assets, pools)
+        rc, out = self.select(good)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("action: dispatch pool-b/", out)
+
+        pref = "preferences: {implementer_family: openai, ui_fallback: ask}\n"
+        _write(self.assets, pref + pools)
+        for available, options, winner in (
+            (good, {}, "pool-a"),
+            (good, {"ui": True}, "pool-b"),
+            ("pool-a:gpt-6-2-sol,pool-b:gemini-4-neon", {"ui": True}, "pool-b"),
+            (good, {"prefer_family": "anthropic"}, "pool-b"),
+            (below, {}, "pool-b"),
+        ):
+            with self.subTest(available=available, options=options):
+                rc, out = self.select(available, **options)
+                self.assertEqual(rc, 0, out)
+                self.assertIn(f"action: dispatch {winner}/", out)
+        _write(self.assets, pref + pools.replace("  - id: pool-a\n", "  - id: pool-a\n    status: exhausted\n"))
+        rc, out = self.select(good)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("action: dispatch pool-b/", out)
+        self.assertNotIn("provisional", out)
+
+    def test_implementer_family_does_not_override_reviewer_independence(self):
+        _write(self.assets, "preferences: {implementer_family: openai}\nproviders: []\n")
+        rc, out = self.select("pool-a:gpt-6-2-sol,pool-b:claude-opus-5-5", implementer="gpt-6-2-sol")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("action: dispatch reviewer pool-b/", out)
+
+    def test_check_validates_the_configured_implementer_family(self):
+        args = _Args(assets=self.assets, catalog=CATALOG_PATH, now="2026-11-23T14:00:00Z", lockfile="", full=False)
+        for value, expected in (("null", 0), ("OpenAI", 0), ("absent-family", 1), ("true", 1)):
+            with self.subTest(value=value):
+                _write(self.assets, f"preferences: {{implementer_family: {value}}}\nproviders: []\n")
+                rc, out = _run_orch(orch.check, args)
+                self.assertEqual(rc, expected, out)
+                if expected:
+                    self.assertIn("preferences.implementer_family", out)
+
     def test_bad_available_entries(self):
         good = ["codex:gpt-6.2-sol", "codex: gpt-6.2-sol", "claudeAgent_secondary_01:claude-sonnet-5-5",
                 "codex_provider_b:openai-apikey/gpt-6-luna", "ollama:llama3:8b", "antigravity:Orchestrator (Neon)"]
         bad = ["claude-sonnet-5-5", "a:b c:d", ":x", "p:", "claudeAgent:claude-opus-5-5 claude-sonnet-5-5",
-               "claudeAgent:claude-opus-5-5;codex:gpt-6.2-sol", "claudeAgent:claude-opus-5-5\ncodex:gpt-6.2-sol"]
+               "claudeAgent:claude-opus-5-5;codex:gpt-6.2-sol", "claudeAgent:claude-opus-5-5\ncodex:gpt-6.2-sol",
+               "pool-a :vendor/gpt-6-2-sol"]
         self.assertEqual(orch.bad_available_entries(good + bad, self.catalog), bad)
 
     def test_check_flags_the_same_entries_as_select(self):
@@ -4740,6 +4898,15 @@ class TestClassifyAndOrchestratorRole(unittest.TestCase):
                 **kw,
             ),
         )
+
+    def test_explicit_ladder_matches_an_offer_in_its_own_pool(self):
+        _write(self.assets, "preferences: {orchestrator: {ladder: [pool-a:gpt-6-2-sol@medium]}}\nproviders: []\n")
+        rc, out = self._orch_sel("pool-b:gpt-6-2-sol,pool-a:vendor/gpt-6-2-sol")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("ladder: pool-a/vendor/gpt-6-2-sol @ medium", out)
+        rc, out = self._orch_sel("pool-a:vendor/gpt-6-2-sol,pool-a:alternate/gpt-6-2-sol")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("ambiguous offer; use the exact model id from --available", out)
 
     def test_classify_exact_output_and_bands(self):
         rc, out = self._classify(2, 1, 2, 1, 1, 2)
@@ -6281,6 +6448,22 @@ class TestLaunchSpec(unittest.TestCase):
         args.spec = spec_path
         return _run(orch.launch_cmd, args)
 
+    def test_implementer_launch_uses_family_preference_and_preserves_the_raw_model(self):
+        with open(self.assets, encoding="utf-8") as fh:
+            existing = fh.read()
+        _write(self.assets, existing + "preferences: {implementer_family: anthropic}\n")
+        payload = os.path.join(self.tmp.name, "payload.json")
+        rc, out = self._launch(
+            "role: implementer\nbrief: brief.md\n"
+            "rubric: {size: 1, uncertainty: 1, deps: 1, consequences: 0, verification: 1, coordination: 0}\n"
+            "available: [codex:gpt-6.2-sol, claudeAgent:vendor/claude-opus-5-5]\n",
+            out=payload,
+        )
+        self.assertEqual(rc, 0, out)
+        with open(payload, encoding="utf-8") as fh:
+            pick = json.load(fh)["modelSelection"]
+        self.assertEqual((pick["instanceId"], pick["model"]), ("claudeAgent", "vendor/claude-opus-5-5"))
+
     def test_validation_collects_multiple_errors_in_one_run(self):
         bad_spec = (
             "version: 1\n"
@@ -6688,6 +6871,18 @@ class TestQualityEscalation(unittest.TestCase):
             "ts": "2026-11-20T21:00:00+00:00", "event": "escalate", "repo": "demo-app", "role": "implementer", "ref": "PR-7",
             "from": "codex:gpt-6-2-sol@medium", "to": "codex:gpt-6-2-sol@high", "cause": "rework",
         }])
+
+    def test_escalation_keeps_the_actual_offer_and_rejects_an_unoffered_route(self):
+        current = "pool-a:vendor-b/gpt-6-2-sol@medium"
+        offers = "pool-a:vendor-a/gpt-6-2-sol,pool-a:vendor-b/gpt-6-2-sol"
+        rc, lines = self.esc(current, offers)
+        self.assertEqual(rc, 0, lines)
+        self.assertIn("switch the implementer in place to pool-a/vendor-b/gpt-6-2-sol @ high", lines[-1])
+        self.assertEqual(self.rows()[-1]["to"], "pool-a:vendor-b/gpt-6-2-sol@high")
+
+        rc, lines = self.esc(current, offers, approved=True, to="pool-a:unlisted/gpt-6-2-sol@high")
+        self.assertEqual(rc, 1, lines)
+        self.assertIn("is not in --available", lines[0])
 
     def test_model_step_prefers_the_same_provider_then_crosses_providers(self):
         # sonnet@xhigh has no higher non-emergency effort: the same-provider opus@high (51.84 > 49.92) beats the better-ranked neon
@@ -7659,11 +7854,46 @@ class TestLandCheck(unittest.TestCase):
 
     def run_lc(self, ref="PR-37", risk="high", available=AVAIL, now=NOW, assets=None):
         return _run(orch.land_check_cmd, _Args(ref=ref, risk=risk, available=available, assets=assets or self.assets,
-                                               catalog=CATALOG_PATH, now=now, full=False))
+                                               catalog=CATALOG_PATH, now=now, full=False, repo=self.tmp.name))
 
     def write_assets(self, providers, followups=FU, prefs=""):
         _write(self.assets, "version: 1\n" + (f"preferences:\n{prefs}" if prefs else "")
                + f"providers:\n{providers}" + (f"followups:\n{followups}" if followups else ""))
+
+    def test_invalid_repo_gate_fields_hold_even_with_permissive_assets(self):
+        self.write_assets("  - id: pool\n", followups="", prefs="  review: {signal: none}\n")
+        policy = os.path.join(self.tmp.name, "AGENTS.md")
+        for key, fields in (
+            ("Review-options", '- Review-options:\n  {"max_rounds": 3}\n'),
+            ("Review-options", '- Review-options: {"max_rounds": "three"}\n'),
+            ("Review-signal", "- Review-signal: none\n- review-signal: status:cross-review\n"),
+            ("Review-attest", "- Review-attest: reviewer\n- Review-attest: reviewer\n"),
+            ("Review-signal", "- **Review-signal** status:cross-review\n"),
+            ("Review-signal", "+ Review-signal: status:cross-review\n"),
+            ("Review-signal", "- Land: apply policy\n  Review-signal: status:cross-review\n"),
+            ("Review-attest", "Review-attest: reviewer\n"),
+            ("Review-attest", "- Land: apply policy\n  - Review-attest: reviewer\n"),
+        ):
+            with self.subTest(fields=fields):
+                _write(policy, f"## Orchestration\n{fields}")
+                self.assertEqual(self.run_lc(risk="low"),
+                                 (3, f"action: hold landing; repair {key} in repo policy\n"))
+
+    def test_unreadable_repo_policy_holds_even_with_permissive_assets(self):
+        self.write_assets("  - id: pool\n", followups="")
+        policy = os.path.join(self.tmp.name, ".agents", "orchestration.md")
+        os.makedirs(os.path.dirname(policy))
+        with open(policy, "wb") as fh:
+            fh.write(b"- Review-signal: status:cross-review\xff\n")
+        expected = (3, "action: hold landing; make repo policy readable\n")
+        self.assertEqual(self.run_lc(risk="low"), expected)
+        os.unlink(policy)
+        os.mkdir(policy)
+        self.assertEqual(self.run_lc(risk="low"), expected)
+
+    def test_unrelated_policy_error_does_not_change_the_gate(self):
+        _write(os.path.join(self.tmp.name, "AGENTS.md"), "## Orchestration\n- Land:\n- Review-signal: none\n")
+        self.assertEqual(self.run_lc(risk="low"), (0, "action: land now\n"))
 
     def test_low_medium_risk_and_ref_filtering(self):
         self.write_assets("  - id: antigravity\n    status: ok\n", self.FU
@@ -8553,6 +8783,7 @@ class TestManualResetAndApprovedEmergency(unittest.TestCase):
         args = ("--complexity", "frontier", "--risk", "medium", "--available", self.SOL)
         rc, out = self.cli("select", *args)
         self.assertNotIn(" @ max ", out)
+        self.assertIn("note: approved_emergency codex:* (reset) is pending; run probe", out)
         first = "2026-11-20T22:00:00+00:00"
         second = "2026-11-21T03:00:00+00:00"
 
@@ -8572,6 +8803,7 @@ class TestManualResetAndApprovedEmergency(unittest.TestCase):
         rc, out = self.cli("select", *args)
         self.assertEqual(rc, 0, out)
         self.assertIn(" @ max ", out)
+        self.assertNotIn("is pending", out)
         self.assertIn("expired approval: approved_emergency codex:*", run_probe(second, first))
         self.assertEqual(orch.load_file(self.assets)["preferences"]["approved_emergency"], [])
 
@@ -8640,6 +8872,52 @@ class TestManualResetAndApprovedEmergency(unittest.TestCase):
         self.assertIn("missing", out)
         self.assertNotIn("codex", out)
         self.assertTrue(out.splitlines()[-1].startswith("ok:"))
+
+    def test_check_warns_only_about_unknown_windows_for_the_grants_scope(self):
+        self.config["providers"] = [
+            {"id": "pool-a", "groups": [
+                {"name": "one", "models": ["gpt-6-2-sol"], "windows": [{"window": "2h"}]},
+                {"name": "two", "models": ["claude-opus-5-5"], "windows": [{"window": "3h"}]},
+            ]},
+            {"id": "pool-b", "windows": [{"window": "4h"}]},
+        ]
+        self.config["preferences"].update(
+            approved_emergency=[{"target": "gpt-6-2-sol@max", "until": until}
+                                for until in ("reset:weekly", "reset:120m", "reset:3h")],
+            approved_fast=[{"target": "pool-a", "until": until}
+                           for until in ("reset:3h", "reset:4h", "reset:7days")],
+        )
+        rc, out = self.cli("check")
+        self.assertEqual(rc, 0, out)
+        warnings = [line for line in out.splitlines() if line.startswith("warning: unknown approval reset")]
+        self.assertEqual(len(warnings), 1, out)
+        for label in ("approved_emergency gpt-6-2-sol@max (reset:3h)",
+                      "approved_fast pool-a (reset:4h)", "approved_fast pool-a (reset:7days)"):
+            self.assertIn(label, warnings[0])
+        self.assertEqual(warnings[0].count("(reset:"), 3, out)
+
+    def test_select_reports_only_pending_grants_that_change_its_decision(self):
+        catalog = os.path.join(os.path.dirname(self.assets), "catalog.yaml")
+        with open(CATALOG_PATH, encoding="utf-8") as original:
+            _write(catalog, original.read().replace("codex: {fast_quota_multiplier: 2.5}",
+                                                   "pool-a: {fast_quota_multiplier: 2.5}\n  pool-b: {fast_quota_multiplier: 2.5}"))
+        self.config["providers"] = [
+            {"id": "pool-a", "service_tier": "fast-when-approved", "policy": "normal"},
+            {"id": "pool-b", "service_tier": "fast-when-approved", "policy": "preserve"},
+            {"id": "pool-c", "pay_per_use": True},
+        ]
+        self.config["preferences"].update(
+            approved_fast=[{"target": pool, "until": "reset:5h"} for pool in ("pool-a", "pool-b")],
+            approved_emergency=[{"target": "pool-c:*", "until": "reset"}],
+        )
+        rc, out = self.cli("select", "--catalog", catalog, "--complexity", "standard", "--risk", "low",
+                           "--available", "pool-a:gpt-6-2-sol,pool-b:gpt-6-2-sol,pool-c:gpt-6-2-astra")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out.count("is pending; run probe"), 1, out)
+        self.assertIn("note: approved_fast pool-a (reset:5h) is pending", out)
+        self.assertIn("dispatch pool-a/gpt-6-2-sol", out.splitlines()[-1])
+        self.assertIn("service_tier=default", out.splitlines()[-1])
+        self.assertEqual(orch.load_file(self.assets)["preferences"], self.config["preferences"])
 
     def test_custom_pool_multiplier_is_used_by_select_and_log(self):
         catalog = os.path.join(os.path.dirname(self.assets), "catalog.yaml")

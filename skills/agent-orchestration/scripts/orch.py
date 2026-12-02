@@ -54,6 +54,7 @@ reason, and `--full` prints every detail line. `<command> --help` shows one exam
 """
 import argparse, fnmatch, glob, hashlib, json, os, re, shutil, subprocess, sys, tempfile, urllib.error, urllib.request
 import posixpath
+import stat
 import uuid
 from contextlib import contextmanager, suppress
 from datetime import datetime, timedelta, timezone, date
@@ -71,6 +72,7 @@ PACE_MIN_USED = 25
 PACE_MARGIN = 1.5
 SHORT_RESET_WAIT = timedelta(minutes=90)
 WINDOW_RESET_TOLERANCE = timedelta(minutes=2)
+DEFAULT_RELATIVE_RESET_LAG_MINUTES = 60
 VALID_UI_FALLBACK = ("proceed", "defer", "ask")
 VALID_BELOW_TIER = ("stage", "wait", "proceed")
 VALID_PAY_PER_USE = ("never", "ask")
@@ -102,7 +104,7 @@ RETRO_START_TIMEOUT = timedelta(hours=6)
 NOTE_MAX = 160
 PREFERENCE_KEYS = (
     "approved_emergency", "approved_fast", "below_tier", "design_checkpoints", "escalation.findings", "escalation.max",
-    "evidence", "exhausted_threshold", "land_hold_hours", "low_threshold", "new_conversations",
+    "evidence", "exhausted_threshold", "implementer_family", "land_hold_hours", "low_threshold", "new_conversations",
     "orchestrator.defaults", "orchestrator.ladder", "orchestrator.max_effort", "orchestrator.max_escalations",
     "orchestrator.phase_effort", "orchestrator.tiers", "orchestrator.unflagged_findings", "pay_per_use", "tier_floors",
     "ui_fallback", "usage_cache_ttl_seconds",
@@ -115,6 +117,7 @@ PREFERENCE_KEYS = (
     "review.after_cap_blocking", "review.after_cap_nonblocking", "review.max_self_passes",
     "owner_language", "prod_changes", "prod_window_override", "report_acks",
     "retro.bypass_severity", "retro.max_groups_per_day", "retro.min_gap_hours",
+    "relative_reset_lag_minutes",
 )
 NON_ATTEMPT_EVENTS = ("escalate", "friction", "retro", "dispatch", "filing", "review-round", "self-review", "report")
 REVIEW_RESULTS = ("clean", "findings", "regression", "design-gap")
@@ -511,15 +514,19 @@ def parse_cadence_or_time(val, now):
     return None
 
 
-def _window_seconds(label, reset):
+def _window_label(label):
     label = str(label or "").strip().lower()
+    return _WINDOW_ALIAS.get(label, WINDOW_DURATIONS.get(label, label))
+
+
+def _window_seconds(label, reset):
+    label = _window_label(label)
     if label == "monthly":
         if reset is None or (reset.year == 1 and reset.month == 1):
             return None
         previous = reset.replace(day=1) - timedelta(days=1)
         start = previous.replace(day=min(reset.day, previous.day))
         return reset.timestamp() - start.timestamp()
-    label = _WINDOW_ALIAS.get(label, WINDOW_DURATIONS.get(label, label))
     match = re.fullmatch(r"([1-9][0-9]{0,5})([mhdw])", label)
     if not match:
         return None
@@ -542,9 +549,16 @@ def _window_usage(window):
     return used if isinstance(used, (float, int)) and not isinstance(used, bool) and 0 <= used <= 100 else None
 
 
-def _window_at_reset(windows, reset, now):
+def _window_at_reset(windows, reset, now, relative_lag_minutes=None):
     if reset is None or reset <= now:
         return None
+    if relative_lag_minutes:
+        matches = [
+            window for window in windows
+            if (recorded := parse_time(window.get("resets_at"), now)) is not None and recorded > now
+            and -relative_lag_minutes * 60 <= (recorded - reset).total_seconds() <= WINDOW_RESET_TOLERANCE.total_seconds()
+        ]
+        return matches[0] if len(matches) == 1 else None
     closest, closest_gap = None, WINDOW_RESET_TOLERANCE
     for window in windows:
         recorded = parse_time(window.get("resets_at"), now)
@@ -554,6 +568,18 @@ def _window_at_reset(windows, reset, now):
         if gap < closest_gap or (closest is None and gap == closest_gap):
             closest, closest_gap = window, gap
     return closest
+
+
+def _confirm_exhausted_window(scope, reset, now, relative_lag_minutes):
+    windows = _sampled_windows(scope)
+    recorded = windows or ([scope] if scope.get("window") else [])
+    matched = _window_at_reset(recorded, reset, now, relative_lag_minutes)
+    if matched is None:
+        return None, reset
+    matched["status"] = "exhausted"
+    if relative_lag_minutes is not None:
+        reset = parse_time(matched["resets_at"], now)
+    return windows, reset
 
 
 def _scope_exhausted_until(scope, now):
@@ -666,6 +692,48 @@ def _model_keys(mid, model_obj=None):
             if k:
                 keys.add(norm(k))
     return keys
+
+
+def _catalog_model_resolver(catalog):
+    """Resolve each spelling from longest to shortest, returning the model and whether the match was ambiguous."""
+    exact = {m["id"]: m for m in (catalog or {}).get("models") or [] if m.get("id")}
+    spellings = {}
+    for mid, model in exact.items():
+        for key in _model_keys(mid, model):
+            spellings.setdefault(key, {})[mid] = model
+
+    def resolve(raw, *, allow_prefixes=True):
+        raw = raw.strip()
+        head = raw.split(maxsplit=1)[0] if raw else ""
+        suffixes = (raw[i + 1:] for i, ch in enumerate(head) if ch in ":/") if allow_prefixes else ()
+        for spelling in (raw, *suffixes):
+            if spelling in exact:
+                return exact[spelling], False
+            matches = spellings.get(norm(spelling))
+            if matches:
+                return (next(iter(matches.values())), False) if len(matches) == 1 else (None, True)
+        return None, False
+
+    return resolve
+
+
+def _catalog_family(catalog, value):
+    if not isinstance(value, str) or not (family := value.strip().lower()):
+        return None
+    families = {str(model.get("family") or "").lower() for model in catalog.get("models") or []}
+    return family if family in families else None
+
+
+def _match_catalog_offer(available, resolve, provider, mid):
+    """An exact route, or the single offer of the requested catalog model in this provider."""
+    offers = {raw.strip(): pair for pair in available for p, _, raw in [pair.partition(":")] if p == provider}
+    if mid in offers:
+        return offers[mid], False
+    model, ambiguous = resolve(mid, allow_prefixes=False)
+    if not model:
+        return None, ambiguous
+    matches = [pair for raw, pair in offers.items() if resolve(raw)[0] == model]
+    return (matches[0], False) if len(matches) == 1 else (None, len(matches) > 1)
 
 
 def model_group(p, mid, model_obj=None):
@@ -790,30 +858,48 @@ def _approval_entries(catalog, key, entries):
         yield entry, target, until, model
 
 
-def _approval_reset(assets, target, model, window, now):
-    """Find the next observed reset of a grant that probe has yet to bind."""
-    scopes = []
+def _approval_scopes(assets, target, model):
     for pool in (assets or {}).get("providers") or []:
+        if not isinstance(pool, dict):
+            continue
         groups = [g for g in pool.get("groups") or [] if isinstance(g, dict) and not _is_lock_carrier(g)]
         if model is None:
             if pool.get("id") == target.removesuffix(":*"):
-                scopes.extend([pool, *groups])
+                yield pool
+                yield from groups
             continue
         group = model_group(pool, model["id"], model)
         if group is not None and not _is_lock_carrier(group):
-            scopes.append(group)
+            yield group
             if not partitions_quota(pool):
-                scopes.append(pool)
+                yield pool
         elif not partitions_quota(pool) and _provider_inferred_family(pool) in (None, model.get("family")):
-            scopes.append(pool)
-    def window_label(value):
-        label = str(value or "").strip().lower()
-        return _WINDOW_ALIAS.get(label, WINDOW_DURATIONS.get(label, label))
+            yield pool
 
-    label = window_label(window)
+
+def _approval_window_key(window):
+    return _window_seconds(window, None) or _window_label(window)
+
+
+def _approval_samples(assets, target, model):
+    for scope in _approval_scopes(assets, target, model):
+        yield scope
+        yield from _sampled_windows(scope)
+
+
+def _known_approval_window(assets, target, model, window):
+    if _window_label(window) in {*_WINDOW_ALIAS.values(), *WINDOW_DURATIONS.values(), "monthly"}:
+        return True
+    key = _approval_window_key(window)
+    return any(_approval_window_key(sample.get("window")) == key for sample in _approval_samples(assets, target, model))
+
+
+def _approval_reset(assets, target, model, window, now):
+    """Find the next observed reset of a grant that probe has yet to bind."""
+    label = _approval_window_key(window)
     return min(
-        (dt for scope in scopes for sample in (scope, *_sampled_windows(scope))
-         if (not label or window_label(sample.get("window")) == label)
+        (dt for sample in _approval_samples(assets, target, model)
+         if (not label or _approval_window_key(sample.get("window")) == label)
          and (dt := parse_time(sample.get("resets_at"), now)) is not None and dt > now),
         default=None,
     )
@@ -971,7 +1057,7 @@ def _provider_inferred_family(p):
 def find_usable_in_available(catalog, assets, now, need, available, fail_on_low=False):
     if not need or not available:
         return []
-    cat = {norm(m["id"]): m for m in (catalog or {}).get("models") or []}
+    resolve = _catalog_model_resolver(catalog)
     floors = {**FLOORS, **(_preference(assets, "tier_floors") or {})}
     usable = []
     seen = set()
@@ -983,7 +1069,7 @@ def find_usable_in_available(catalog, assets, now, need, available, fail_on_low=
 
     for pair in available:
         prov, _, mid = pair.partition(":")
-        m = cat.get(norm(mid))
+        m, _ = resolve(mid)
         allowed, emerg = _emergency_access(catalog, assets, m, prov, now)
         if not allowed or m.get("rating") == "unrated":
             continue
@@ -1169,7 +1255,7 @@ def print_followups_status(catalog, assets, now, available=None, due_only=True):
 def classify_unmet_preference(catalog, assets, available, need, floor, now, fail_on_low=False):
     if not need or not available:
         return "not-offered", None
-    cat = {norm(m["id"]): m for m in (catalog or {}).get("models") or []}
+    resolve = _catalog_model_resolver(catalog)
     offered_exhausted = False
     times = []
 
@@ -1179,7 +1265,7 @@ def classify_unmet_preference(catalog, assets, available, need, floor, now, fail
 
     for pair in available:
         prov, _, mid = pair.partition(":")
-        m = cat.get(norm(mid))
+        m, _ = resolve(mid)
         allowed, emerg = _emergency_access(catalog, assets, m, prov, now)
         if not allowed or m.get("rating") == "unrated":
             continue
@@ -1225,13 +1311,13 @@ def exhausted_tier_candidates(
 ):
     if not available:
         return False, None, tier, []
-    cat = {norm(m["id"]): m for m in (catalog or {}).get("models") or []}
+    resolve = _catalog_model_resolver(catalog)
     pref_fam = prefer_family.strip().lower() if prefer_family else None
     ex_cands = []
 
     for pair in available:
         prov, _, mid = pair.partition(":")
-        m = cat.get(norm(mid))
+        m, _ = resolve(mid)
         allowed, emerg = _emergency_access(catalog, assets, m, prov, now)
         if not allowed or (exclude_coordinator and m.get("coordinator") is True) or m.get("rating") == "unrated":
             continue
@@ -1346,7 +1432,7 @@ def candidates(
     max_effort=None,
     exclude_coordinator=False,
 ):
-    cat = {norm(m["id"]): m for m in catalog["models"]}
+    resolve = _catalog_model_resolver(catalog)
     out, notes = [], []
     reasons = {"exhausted": 0, "threshold": 0, "gated": 0, "askable": 0, "tier": 0}
     ppu_ask = _preference(assets, "pay_per_use") == "ask"
@@ -1371,7 +1457,7 @@ def candidates(
             reasons["exhausted"] += 1
             continue
 
-        m = cat.get(norm(mid))
+        m, ambiguous = resolve(mid)
         g = model_group(p, mid, m)
         if g is not None:
             st, g_expired = group_state(g, now)
@@ -1401,7 +1487,9 @@ def candidates(
                 continue
 
         if not m:
-            notes.append(f"{pair}: not in catalog -> research once (references/research-unrated.md)")
+            reason = ("ambiguous catalog model; use an unambiguous catalog id or alias" if ambiguous else
+                      "not in catalog -> research once (references/research-unrated.md)")
+            notes.append(f"{pair}: {reason}")
             reasons["tier"] += 1
             continue
         allowed, emerg = _emergency_access(catalog, assets, m, prov, now)
@@ -1437,10 +1525,10 @@ def candidates(
         policy = p.get("policy", "normal")
         pol_rank = POLICY.get(policy, 2)
         pace, pace_missing = _quota_pace(p, g, now)
-        pace_note = pace or pace_missing
-        if (pace and eff_floor >= t3_floor) or (pace_missing and _FULL):
-            notes.append(f"{pair}: {pace_note}")
-        pace_penalty = pace is not None and policy in ("normal", "preserve")
+        pace_penalty = pace is not None and eff_floor >= t3_floor and policy in ("normal", "preserve")
+        pace_note = pace if pace_penalty and st != "low" else None
+        if note := pace_note or (pace_missing if _FULL else None):
+            notes.append(f"{pair}: {note}")
         low_pen = int((st == "low" or pace_penalty) and eff_floor >= t3_floor and p.get("manual_reset") is not True)
         # Weak on T3+ work: a low-confidence score, or a best rated score (<= max_effort) less than 3 points above the floor.
         top = top_effort(m, emerg, max_effort=max_effort) or be
@@ -1476,16 +1564,28 @@ def candidates(
                 "quota_multiplier": multiplier,
                 "over_pace": bool(pace),
                 "pace_note": pace_note,
+                "pace_missing": pace_missing,
                 "resets": nxt.isoformat(timespec="seconds") if nxt else None,
                 "key": key,
             }
         )
+    if _FULL and len(out) == 1 and out[0]["policy"] == "preserve" and (missing := out[0]["pace_missing"]):
+        notes.remove(f"{out[0]['pair']}: {missing}")
     return out, notes, reasons
 
 
-def _picked_pace_notes(candidate):
-    if not _FULL and candidate["policy"] == "preserve" and not candidate["over_pace"] and candidate["pace_note"]:
-        return [f"note: {candidate['pace_note']}: {candidate['pair']}"]
+def _candidate_pace_notes(cands):
+    sole_reserve = len(cands) == 1 and cands[0]["policy"] == "preserve"
+    return [
+        f"{c['pair']}: {note}" for c in cands
+        if (note := c["pace_note"] or (c["pace_missing"] if _FULL and not sole_reserve else None))
+    ]
+
+
+def _picked_pace_notes(candidate, competitors, short_reset=False):
+    if candidate["policy"] == "preserve" and candidate["pace_missing"]:
+        if (competitors > 1 and not _FULL) or (competitors == 1 and short_reset):
+            return [f"note: {candidate['pace_missing']}: {candidate['pair']}"]
     return []
 
 
@@ -1498,8 +1598,17 @@ def _fmt_cand(c):
     )
 
 
+def _harness_mid(c):
+    return c["pair"].partition(":")[2].strip()
+
+
+def _offer_ref(provider, model, effort):
+    separator = ":" if "/" in provider or ":" in model else "/"
+    return f"{provider}{separator}{model} @ {effort}"
+
+
 def _cand_ref(c):
-    return f"{c['provider']}/{c['model']['id']} @ {c['effort']}"
+    return _offer_ref(c["provider"], _harness_mid(c), c["effort"])
 
 
 def _dispatch_ref(c):
@@ -1689,10 +1798,8 @@ def _known_window_blocker(scope, now):
     until = parse_time(scope.get("exhausted_until"), now)
     if until and until > now and _is_error_exhaustion(scope):
         matched = _window_at_reset(windows, until, now)
-        if scope.get("unparsed") or matched is None:
+        if scope.get("unparsed") or matched is None or matched not in blocking:
             return False
-        if matched not in blocking:
-            blocking.append(matched)
     for window in blocking:
         reset = parse_time(window.get("resets_at"), now)
         if not reset or not _window_seconds(window.get("window"), reset) or _window_usage(window) is None:
@@ -1700,10 +1807,13 @@ def _known_window_blocker(scope, now):
     return bool(blocking)
 
 
-def _short_reset_target(catalog, assets, avail, meet, pick, tier, floor, now, *, ui=False, prefer_family=None, implementer=None):
+def _short_reset_target(catalog, assets, avail, meet, pick, tier, floor, now, *, ui=False, prefer_family=None,
+                        implementer=None, allow_unknown_pace=False):
     """An equivalent tier-meeting spend-first offer whose current window limits clear soon."""
     family = pick["model"]["family"]
-    if not meet or any(c["policy"] != "preserve" or not c["over_pace"] or c["model"]["family"] != family for c in meet):
+    unknown = allow_unknown_pace and len(meet) == 1 and pick["pace_missing"]
+    if not meet or any(c["policy"] != "preserve" or c["model"]["family"] != family or not (c["over_pace"] or unknown)
+                       for c in meet):
         return None
     if (ui and not _model_matches_need(pick["model"], "ui-ux-review")) or (prefer_family and not _model_matches_need(pick["model"], prefer_family)):
         return None
@@ -1774,16 +1884,16 @@ def _show_entry(pair):
 
 
 def bad_available_entries(pairs, catalog=None):
-    """`--available` entries that are not one `provider:model` pair: no provider, an empty part, a `;` or control character,
-    or a second pair or catalog model joined by spaces. Display names with spaces (`antigravity:Orchestrator (Neon)`) pass."""
+    """Reject malformed `provider:model` pairs. Allow whitespace inside a model's display name."""
     known = set(_catalog_name_map(catalog)) if catalog else set()
+    resolve = _catalog_model_resolver(catalog)
     bad = []
     for pair in pairs:
         prov, sep, mid = pair.partition(":")
         mid = mid.strip()
         extra = mid.split()[1:]
-        joined = any(":" in t or norm(t) in known for t in extra)
-        if not sep or not prov.strip() or not mid or ";" in pair or not pair.isprintable() or joined:
+        joined = any(":" in t or norm(t) in known for t in extra) and not any(resolve(mid))
+        if not sep or not prov or any(ch.isspace() for ch in prov) or not mid or ";" in pair or not pair.isprintable() or joined:
             bad.append(pair)
     return bad
 
@@ -1791,26 +1901,27 @@ def bad_available_entries(pairs, catalog=None):
 def resolve_implementer(catalog, impl_id):
     """Catalog model for `--implementer`: a model id, name, or alias, optionally prefixed `provider:` or `provider/`
     and suffixed `@ effort` as select prints it. Longer candidates win, so a slash model id beats its last segment."""
-    names = _catalog_name_map(catalog)
-    by_id = {norm(x["id"]): x for x in catalog["models"]}
     base = re.sub(r"\s*@\s*\S+$", "", impl_id.strip())
-    tries = [base] + [base[i + 1:] for i, ch in enumerate(base) if ch in ":/"]
-    for t in tries:
-        mid = names.get(norm(t))
-        if mid and norm(mid) in by_id:
-            return by_id[norm(mid)]
-    return None
+    return _catalog_model_resolver(catalog)(base)[0]
 
 
-def _implementer_provider(impl_id, available, model):
+def _implementer_provider(catalog, impl_id, available, model):
     base = re.sub(r"\s*@\s*\S+$", "", impl_id.strip())
+    resolve = _catalog_model_resolver(catalog)
+    offered = [(prov, mid.strip()) for pair in available for prov, _, mid in [pair.partition(":")]
+               if resolve(mid)[0] == model]
+    explicit = {p for p, mid in offered if base in (f"{p}:{mid}", f"{p}/{mid}")}
+    if explicit:
+        return next(iter(explicit)) if len(explicit) == 1 else None
+    matching = {p for p, mid in offered if base == mid}
+    if matching:
+        return next(iter(matching)) if len(matching) == 1 else None
     keys = _model_keys(model["id"], model)
     if norm(base) not in keys:
         prov, _, mid = base.partition(":" if ":" in base else "/")
-        if norm(mid) in keys:
+        if resolve(mid)[0] == model:
             return prov
-    providers = {prov for pair in available for prov, _, mid in [pair.partition(":")]
-                 if norm(mid) in keys}
+    providers = {p for p, _ in offered}
     return next(iter(providers)) if len(providers) == 1 else None
 
 
@@ -1837,7 +1948,7 @@ def _eval_select_reviewer(
     rt = reviewer_tier(tier, a.risk)
     fail_on_low = bool(a.fail_on_low)
     ref = _resume_ref(_opt_str(a, "ref"), assets_exists)
-    impl_provider = _implementer_provider(impl_id, avail, m)
+    impl_provider = _implementer_provider(catalog, impl_id, avail, m)
     _, emerg = _emergency_access(catalog, assets, m, impl_provider, now)
     impl_below_tier = best_effort(m, floors[tier], emerg) is None
     detail(f"tier {tier} (>= {floors[tier]}); reviewer tier {rt} (>= {floors[rt]})")
@@ -1847,16 +1958,15 @@ def _eval_select_reviewer(
         catalog, assets, avail, floors, rt, now, m, fail_on_low, a.risk, below_tier_mode, impl_below_tier=impl_below_tier
     )
     if pick:
+        target = None
         if not pick[2]:
-            lines.extend(_note_lines(
-                f"{c['pair']}: {c['pace_note']}" for c in meet
-                if c["pace_note"] and (floors[rt] >= floors["T3"] if c["over_pace"] else _FULL)
-            ))
+            lines.extend(_note_lines(_candidate_pace_notes(meet)))
             if not fail_on_low:
-                target = _short_reset_target(catalog, assets, avail, meet, pick[1], rt, floors[rt], now, implementer=m)
-                if target:
+                target = _short_reset_target(catalog, assets, avail, meet, pick[1], rt, floors[rt], now,
+                                             implementer=m, allow_unknown_pace=True)
+                if target and all(c["over_pace"] for c in meet):
                     return _queue_short_reset(target, lines, ap, ref, now, record_followups)
-        lines.extend(_picked_pace_notes(pick[1]))
+        lines.extend(_picked_pace_notes(pick[1], len(meet), short_reset=bool(target)))
         lines.extend(_reviewer_lines(rt, pick, m, floors[rt], always=True))
         act = (
             f"dispatch reviewer {_dispatch_ref(pick[1])} now"
@@ -1988,8 +2098,14 @@ def _canon_pme(val, catalog, key=False):
     if not parsed:
         return None
     prov, mid, eff = parsed
-    names = _catalog_name_map(catalog)
-    canon_mid = norm(names.get(norm(mid), mid))
+    resolve = _catalog_model_resolver(catalog)
+    model, _ = resolve(mid, allow_prefixes=False)
+    if model:
+        canon_mid = norm(model["id"])
+    elif resolve(mid)[0]:
+        canon_mid = mid  # Preserve the vendor route in dispatch and attestation records.
+    else:
+        canon_mid = norm(mid)
     return f"{norm(prov) if key else prov}:{canon_mid}@{eff}"
 
 
@@ -2100,12 +2216,7 @@ def classify_cmd(a):
 
 def _eval_explicit_ladder(ladder_items, catalog, assets, avail, tier, floor, floors, max_effort, now, fail_on_low=False):
     """Filter explicit `provider:model@effort` ladder entries via `candidates()` plus effort/floor checks."""
-    names = _catalog_name_map(catalog)
-    avail_map = {}
-    for pair in avail:
-        aprov, _, amid = pair.partition(":")
-        canon = names.get(norm(amid), amid)
-        avail_map[(aprov, norm(amid))] = avail_map[(aprov, norm(canon))] = pair
+    resolve = _catalog_model_resolver(catalog)
 
     usable, cnotes, _ = candidates(
         catalog, assets, avail, 0, floors, now,
@@ -2125,9 +2236,10 @@ def _eval_explicit_ladder(ladder_items, catalog, assets, avail, tier, floor, flo
             notes.append(f"{item}: invalid provider:model@effort entry")
             continue
         prov, mid, eff = parsed
-        pair = avail_map.get((prov, norm(mid))) or avail_map.get((prov, norm(names.get(norm(mid), mid))))
+        pair, ambiguous = _match_catalog_offer(avail, resolve, prov, mid)
         if not pair:
-            notes.append(f"{item}: not in --available")
+            reason = "ambiguous offer; use the exact model id from --available" if ambiguous else "not in --available"
+            notes.append(f"{item}: {reason}")
             continue
         c = by_pair.get(pair)
         if not c:
@@ -2329,7 +2441,7 @@ def _eval_select_orchestrator(a, catalog, assets, avail, floors, now, ap=None, a
     if ignored_line:
         lines.append(ignored_line)
     if not phase:
-        lines.extend(_picked_pace_notes(same_rungs[0]))
+        lines.extend(_picked_pace_notes(same_rungs[0], len(same_rungs) + bool(switch_rung)))
     lines.extend(_note_lines(extra_notes))
     phase_act = None
     if phase:
@@ -2358,8 +2470,7 @@ def _eval_select_orchestrator(a, catalog, assets, avail, floors, now, ap=None, a
 
 def _rung_model(catalog, mid):
     """Catalog model for a model id, name, or alias, or None."""
-    canon = norm(_catalog_name_map(catalog).get(norm(mid), mid))
-    return next((m for m in catalog.get("models") or [] if norm(m.get("id") or "") == canon), None)
+    return _catalog_model_resolver(catalog)(mid)[0]
 
 
 def _phase_effort(catalog, assets, oprefs, phase, cur, now):
@@ -2368,7 +2479,7 @@ def _phase_effort(catalog, assets, oprefs, phase, cur, now):
     `action` is None while `preferences.orchestrator.phase_effort` is off (the line is then a note)."""
     prov, mid, eff = cur
     m = _rung_model(catalog, mid)
-    here = f"{prov}/{m['id'] if m else mid} @ {eff}"
+    here = _offer_ref(prov, mid, eff)
     if oprefs["phase_effort"] != "on":
         return f"note: phase effort is off (preferences.orchestrator.phase_effort); stay on {here}", None
     allowed, emerg = _emergency_access(catalog, assets, m, prov, now)
@@ -2379,7 +2490,7 @@ def _phase_effort(catalog, assets, oprefs, phase, cur, now):
         new = next((e for e, v in rated if EFFORT_ORDER.get(e, 99) > rank and (cur_sc is None or v > cur_sc)), eff)
     elif phase == "supervise":
         new = next((e for e, _ in reversed(rated) if EFFORT_ORDER["low"] <= EFFORT_ORDER.get(e, 99) < rank), eff)
-    to = f"{prov}/{m['id'] if m else mid} @ {new}"
+    to = _offer_ref(prov, mid, new)
     return f"phase effort: {phase} -> {to}", (f"at this phase boundary switch the orchestrator in place to {to}" if new != eff else f"stay on {here}")
 
 
@@ -2473,15 +2584,51 @@ def _manual_reset_selection(res, provider, scoped=False):
             "action": _manual_reset_action(provider, res["action"], scoped=scoped)}
 
 
-def _eval_select(a, record_followups=True, manual_reset=False, assets_override=None):
+def _eval_select(a, record_followups=True, manual_reset=False, assets_override=None, note_pending=False):
     """Run select's exact filtering, ranking, fallback, and reviewer logic without printing."""
-    lines = []
-    detail = lambda s: lines.append(s) if _FULL else None
     now = get_now(_opt_str(a, "now"))
     ap = _opt_str(a, "assets") or def_assets()
     catalog = load_catalog_with_local(DEF_CATALOG if not _opt_str(a, "catalog") else _opt_str(a, "catalog"), ap)
     assets_exists = os.path.exists(ap)
     assets = assets_override if assets_override is not None else load_file(ap) if assets_exists else None
+
+    def evaluate(snapshot, record):
+        return _eval_selection(a, catalog, snapshot, now, ap, assets_exists, record, manual_reset)
+
+    result = evaluate(assets, record_followups)
+    if note_pending and result["kind"] != "error":
+        result["lines"].extend(_pending_approval_notes(catalog, assets, evaluate))
+    return result
+
+
+def _pending_approval_notes(catalog, assets, evaluate):
+    approvals = _approval_lists(assets)
+    pending = dict.fromkeys(
+        (key, target, until) for key, entries in approvals.items()
+        for _, target, until, _ in _approval_entries(catalog, key, entries)
+        if target is not None and isinstance(until, str)
+    )
+    if not pending:
+        return []
+
+    baseline = evaluate(assets, False)
+    effects, notes = {}, []
+    for key, target, until in pending:
+        if (key, target) not in effects:
+            snapshot = {
+                name: ({**value, key: [*approvals[key], target]} if name == "preferences" else value)
+                for name, value in assets.items()
+            }
+            alternative = evaluate(snapshot, False)
+            effects[key, target] = (alternative["rc"], alternative["action"]) != (baseline["rc"], baseline["action"])
+        if effects[key, target]:
+            notes.append(f"note: {key} {target} ({until}) is pending; run probe to pin its reset, then rerun select")
+    return _capped(notes)
+
+
+def _eval_selection(a, catalog, assets, now, ap, assets_exists, record_followups, manual_reset):
+    lines = []
+    detail = lambda s: lines.append(s) if _FULL else None
     if assets is None:
         detail(f"[note] no assets file at {ap}: defaults (all providers ok, policy normal)")
     floors = {**FLOORS, **(_preference(assets, "tier_floors") or {})}
@@ -2592,6 +2739,7 @@ def _eval_select(a, record_followups=True, manual_reset=False, assets_override=N
         res["lines"] = lines + res["lines"]
         return res
 
+    rank_family = prefer_family or (None if a.ui else _catalog_family(catalog, _preference(assets, "implementer_family")))
     cands, notes, reasons = candidates(
         catalog,
         assets,
@@ -2600,7 +2748,7 @@ def _eval_select(a, record_followups=True, manual_reset=False, assets_override=N
         floors,
         now,
         ui_primary=bool(a.ui),
-        prefer_family=prefer_family,
+        prefer_family=rank_family,
         fail_on_low=bool(a.fail_on_low),
     )
     cands.sort(key=lambda c: c["key"])
@@ -2673,7 +2821,7 @@ def _eval_select(a, record_followups=True, manual_reset=False, assets_override=N
                 detail(f"reviewer ({rt}): high-risk work under stage takes a reviewer meeting {rt} (>= {floors[rt]}); select it when the review step starts in phase 2")
             else:
                 detail(f"reviewer ({rt}): select when the review step starts in phase 2 (fallback order)")
-            lines.extend(_picked_pace_notes(impl))
+            lines.extend(_picked_pace_notes(impl, len(below_cands)))
             lines.extend(_note_lines(notes))
             lines.extend(_due_lines(due_followups(catalog, assets, now, available=avail)))
             act = (
@@ -2719,7 +2867,7 @@ def _eval_select(a, record_followups=True, manual_reset=False, assets_override=N
                     f"reviewer ({rt}): high-risk work under {below_tier_mode} takes a reviewer meeting {rt} (>= {floors[rt]}); "
                     f"wait for one to renew (needs {wait[1]})"
                 )
-            lines.extend(_picked_pace_notes(impl))
+            lines.extend(_picked_pace_notes(impl, len(below_cands)))
             lines.extend(_note_lines(notes))
             lines.extend(_due_lines(due_followups(catalog, assets, now, available=avail)))
             act = (
@@ -2788,9 +2936,11 @@ def _eval_select(a, record_followups=True, manual_reset=False, assets_override=N
 
     impl = cands[0]
     fmt = _fmt_cand
+    target = None
     if not a.fail_on_low:
-        target = _short_reset_target(catalog, assets, avail, cands, impl, tier, floors[tier], now, ui=a.ui, prefer_family=prefer_family)
-        if target:
+        target = _short_reset_target(catalog, assets, avail, cands, impl, tier, floors[tier], now, ui=a.ui,
+                                     prefer_family=prefer_family, allow_unknown_pace=True)
+        if target and all(c["over_pace"] for c in cands):
             lines.extend(_note_lines(notes))
             return _queue_short_reset(target, lines, ap, _resume_ref(ref_arg, assets_exists), now, record_followups)
 
@@ -2893,7 +3043,7 @@ def _eval_select(a, record_followups=True, manual_reset=False, assets_override=N
             f"reviewer ({rt}): high-risk work under {below_tier_mode} takes a reviewer meeting {rt} (>= {floors[rt]}); "
             f"wait for one to renew (needs {wait[1]})"
         )
-    lines.extend(_picked_pace_notes(impl))
+    lines.extend(_picked_pace_notes(impl, len(cands), short_reset=bool(target)))
     lines.extend(_note_lines(notes))
     lines.extend(_due_lines(due_followups(catalog, assets, now, available=avail)))
     act = (
@@ -2917,7 +3067,7 @@ def _eval_select(a, record_followups=True, manual_reset=False, assets_override=N
 
 def select(a):
     _begin(a)
-    res = _eval_select(a, record_followups=True, manual_reset=True)
+    res = _eval_select(a, record_followups=True, manual_reset=True, note_pending=True)
     for line in res["lines"]:
         print(line)
     _action(res["action"])
@@ -3053,7 +3203,7 @@ def _pool_cap_filter(avail, busy_entries, pool_cap, catalog, assets):
     providers_by_norm = {
         norm(p["id"]): p for p in ((assets or {}).get("providers") or []) if isinstance(p, dict) and p.get("id")
     }
-    cat = {norm(m["id"]): m for m in (catalog or {}).get("models") or []}
+    resolve = _catalog_model_resolver(catalog)
     capped_lookup = {}
     capped_labels = {}
     for prov_r, grp_r, cnt in busy_entries:
@@ -3082,7 +3232,7 @@ def _pool_cap_filter(avail, busy_entries, pool_cap, catalog, assets):
         prov, _, mid = pair.partition(":")
         np = norm(prov)
         p = providers_by_norm.get(np)
-        m = cat.get(norm(mid))
+        m, _ = resolve(mid)
         g = model_group(p, mid, m) if p else None
         gn = norm(g["name"]) if (isinstance(g, dict) and g.get("name")) else None
         if (np, None) in capped_lookup or (gn is not None and (np, gn) in capped_lookup):
@@ -3358,10 +3508,6 @@ def defer_cmd(a):
 
 
 # ---------- launch spec & T3 payload ----------
-_harness_mid = lambda c: c["pair"].partition(":")[2].strip()
-_launch_ref = lambda c: f"{c['provider']}/{_harness_mid(c)} @ {c['effort']}"
-
-
 def _default_payload_path(spec_path):
     base = os.path.abspath(spec_path)
     for ext in (".launch.yaml", ".launch.yml", ".yaml", ".yml"):
@@ -3543,10 +3689,10 @@ def _cleanup_stale_payload(out_path):
 def _build_launch_header(role, cand, same_rungs, switch_rung, max_esc, caps, ws, rubric_str, complexity, risk, deg_line=None, thresholds=(3, 3)):
     lines = [f"{role.upper()} — repeat this block, updated, at every phase boundary"]
     if role == "orchestrator":
-        lines.append(f"model: {_launch_ref(cand)} (rung 1 of {len(same_rungs)})")
-        lines.append("ladder: " + " -> ".join(_launch_ref(r) for r in same_rungs))
+        lines.append(f"model: {_cand_ref(cand)} (rung 1 of {len(same_rungs)})")
+        lines.append("ladder: " + " -> ".join(_cand_ref(r) for r in same_rungs))
         if switch_rung:
-            lines.append(f"provider switch (phase boundary, ask the user first): {_launch_ref(switch_rung)}")
+            lines.append(f"provider switch (phase boundary, ask the user first): {_cand_ref(switch_rung)}")
         esc_noun = "escalation" if max_esc == 1 else "escalations"
         lines.append(
             f"escalate on (orch.py escalate): outcome rework | {thresholds[1]}+ findings exposing a gap in your brief or plan "
@@ -3554,7 +3700,7 @@ def _build_launch_header(role, cand, same_rungs, switch_rung, max_esc, caps, ws,
         )
         lines.append(f"escalation cap: at most {max_esc} {esc_noun}; never step down mid-phase")
     else:
-        lines.append(f"model: {_launch_ref(cand)}")
+        lines.append(f"model: {_cand_ref(cand)}")
         if deg_line:
             lines.append(deg_line)
     cap_parts = ([f"children per pool {caps['max_children_per_pool']}"] if caps.get("max_children_per_pool") is not None else []) + (
@@ -3650,7 +3796,8 @@ def launch_cmd(a):
         role_head = f"role: orchestrator · {complexity}/{risk} · tier {orch_tier} (coordination {rubric['coordination']})"
     elif role == "implementer":
         tier = TIER[complexity][risk]
-        cands, notes, _ = candidates(catalog, assets, avail, floors[tier], floors, now)
+        family = _catalog_family(catalog, _preference(assets, "implementer_family"))
+        cands, notes, _ = candidates(catalog, assets, avail, floors[tier], floors, now, prefer_family=family)
         cands.sort(key=lambda c: c["key"])
         if not cands or _short_reset_target(catalog, assets, avail, cands, cands[0], tier, floors[tier], now):
             return _fail_non_dispatch(notes, f"select --complexity {complexity} --risk {risk} --available {avail_arg}")
@@ -3658,7 +3805,7 @@ def launch_cmd(a):
     else:
         tier, rev_rt = TIER[complexity][risk], reviewer_tier(TIER[complexity][risk], risk)
         rev_impl = resolve_implementer(catalog, parsed["implementer"])
-        impl_provider = _implementer_provider(parsed["implementer"], avail, rev_impl)
+        impl_provider = _implementer_provider(catalog, parsed["implementer"], avail, rev_impl)
         _, emerg = _emergency_access(catalog, assets, rev_impl, impl_provider, now)
         rev_pick, _, meet, notes, _ = choose_reviewer(
             catalog, assets, avail, floors, rev_rt, now, rev_impl, False, risk,
@@ -3725,7 +3872,7 @@ def launch_cmd(a):
     print(role_head)
     print(f"requested: {req_str}")
     if role == "orchestrator":
-        print("ladder: " + " -> ".join(_launch_ref(r) for r in same_rungs) + (f" ; provider switch: {_launch_ref(switch_rung)}" if switch_rung else ""))
+        print("ladder: " + " -> ".join(_cand_ref(r) for r in same_rungs) + (f" ; provider switch: {_cand_ref(switch_rung)}" if switch_rung else ""))
         for r in (same_rungs if _FULL else ()):
             _detail(f"  rung: {_fmt_cand(r)}")
         if _FULL and switch_rung:
@@ -3765,15 +3912,7 @@ def launch_cmd(a):
 
 
 # ---------- assets edits & reset parsing ----------
-def parse_reset(msg, now):
-    tzm = re.search(r"\((UTC|GMT|[A-Za-z_][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+)+)\)", msg)
-    try:
-        from zoneinfo import ZoneInfo
-        tz = ZoneInfo(tzm.group(1)) if tzm else now.tzinfo
-    except Exception:
-        tz = now.tzinfo
-
-    # 1. Relative durations: "Resets in 4h29m1s", "resets in 2 hours 30 minutes", "try again in 1 day, 2 hrs and 15 mins"
+def _relative_reset(msg, now):
     rel = re.search(
         r"(?:resets?|try again)\s+in\s+((?:\d+\s*(?:days?|d|hours?|hrs?|hr|h|minutes?|mins?|min|m|seconds?|secs?|sec|s)(?![A-Za-z])(?:[\s,]+(?:and\s+)?)?)+)",
         msg,
@@ -3790,6 +3929,16 @@ def parse_reset(msg, now):
             kw[unit_map[unit[0].lower()]] += int(num)
         if any(kw.values()):
             return now + timedelta(**kw)
+    return None
+
+
+def _absolute_reset(msg, now):
+    tzm = re.search(r"\((UTC|GMT|[A-Za-z_][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+)+)\)", msg)
+    try:
+        from zoneinfo import ZoneInfo
+        tz = ZoneInfo(tzm.group(1)) if tzm else now.tzinfo
+    except Exception:
+        tz = now.tzinfo
 
     # 2. ISO date or datetime: "2026-12-01" or "2026-12-01 08:30" or "2026-12-01T08:30:00+00:00"
     m = re.search(r"(\d{4}-\d{2}-\d{2})(?:[T\s](\d{1,2}):(\d{2})(?::(\d{2}))?(Z|[+-]\d{2}:?\d{2})?)?", msg)
@@ -3846,6 +3995,10 @@ def parse_reset(msg, now):
         return t
 
     return None
+
+
+def parse_reset(msg, now):
+    return _relative_reset(msg, now) or _absolute_reset(msg, now)
 
 
 @contextmanager
@@ -4133,9 +4286,7 @@ def _find_provider_group(p, group_arg=None, model_arg=None, catalog=None):
     groups = [g for g in ((p or {}).get("groups") or []) if isinstance(g, dict)]
     if not groups:
         return None
-    cat_models = (catalog or {}).get("models") or []
-    cat_by_id = {norm(m["id"]): m for m in cat_models if isinstance(m, dict) and m.get("id")}
-    name_map = _catalog_name_map(catalog)
+    resolve = _catalog_model_resolver(catalog)
     if group_arg:
         gn = norm(group_arg)
         exact = next((g for g in groups if norm(g.get("name")) == gn), None)
@@ -4145,13 +4296,13 @@ def _find_provider_group(p, group_arg=None, model_arg=None, catalog=None):
         sub = next((g for g in groups if low in str(g.get("name") or "").lower()), None)
         if sub is not None:
             return sub
-        cid = name_map.get(gn) or group_arg
-        return model_group(p, cid, cat_by_id.get(norm(cid)))
+        model, _ = resolve(group_arg)
+        return model_group(p, group_arg, model)
     if model_arg:
         pid = (p or {}).get("id") or ""
         raw_mid = model_arg.partition(":")[2] if ":" in model_arg and norm(model_arg.partition(":")[0]) == norm(pid) else model_arg
-        cid = name_map.get(norm(raw_mid)) or raw_mid
-        return model_group(p, cid, cat_by_id.get(norm(cid)))
+        model, _ = resolve(raw_mid)
+        return model_group(p, raw_mid, model)
     return None
 
 
@@ -4314,7 +4465,8 @@ def exhaust(a):
             return 1
 
     now = get_now(_opt_str(a, "now"))
-    t = parse_reset(a.message, now)
+    relative = _relative_reset(a.message, now)
+    t = relative or _absolute_reset(a.message, now)
     raw_note = a.message.replace('"', "'")[:200]
     quoted_note = '"' + raw_note + '"'
     until = (t or now + timedelta(hours=1)).isoformat(timespec="seconds")
@@ -4325,10 +4477,12 @@ def exhaust(a):
     individual = bool(model_arg and not group_arg and re.search(r"individual quota", a.message, re.IGNORECASE))
     unparsed_txt = "" if t else " (unparsed, +1h default)"
 
+    assets = (load_file(ap) or {}) if os.path.exists(ap) else {}
+    lag = _preference(assets, "relative_reset_lag_minutes")
+    relative_lag = (lag if _NONNEGATIVE_INT(lag) else DEFAULT_RELATIVE_RESET_LAG_MINUTES) if relative else None
     p = None
-    if not group_arg and not model_arg and os.path.exists(ap):
-        cur = load_file(ap) or {}
-        p = next((x for x in (cur.get("providers") or []) if isinstance(x, dict) and x.get("id") == a.provider), None)
+    if not group_arg and not model_arg:
+        p = next((x for x in (assets.get("providers") or []) if isinstance(x, dict) and x.get("id") == a.provider), None)
         cur_groups = [g for g in ((p or {}).get("groups") or []) if isinstance(g, dict)]
         if cur_groups and partitions_quota(p):
             names = ", ".join(str(g.get("name")) for g in cur_groups)
@@ -4340,18 +4494,22 @@ def exhaust(a):
             return 1
 
     if group_arg or model_arg:
+        catalog_path = _opt_str(a, "catalog") or DEF_CATALOG
+        catalog = load_catalog_with_local(catalog_path, ap) if os.path.exists(catalog_path) else {"models": []}
+        raw_mid = (model_arg.partition(":")[2] if ":" in model_arg and norm(model_arg.partition(":")[0]) == norm(a.provider) else model_arg) if model_arg else None
+        model, ambiguous = _catalog_model_resolver(catalog)(raw_mid or "")
+        if ambiguous and not group_arg:
+            _action("fix --model (ambiguous catalog model); pass an unambiguous model id or --group and rerun exhaust")
+            return 1
+        cid = model["id"] if model else raw_mid
         ensure_assets(ap, now)
         assets = load_file(ap) or {}
         p = next((x for x in (assets.get("providers") or []) if isinstance(x, dict) and x.get("id") == a.provider), None)
-        catalog_path = _opt_str(a, "catalog") or DEF_CATALOG
-        catalog = load_catalog_with_local(catalog_path, ap) if os.path.exists(catalog_path) else {"models": []}
         groups = [g for g in ((p or {}).get("groups") or []) if isinstance(g, dict)]
-        raw_mid = (model_arg.partition(":")[2] if ":" in model_arg and norm(model_arg.partition(":")[0]) == norm(a.provider) else model_arg) if model_arg else None
         if groups:
             target_g = _find_provider_group(p, group_arg=group_arg, model_arg=model_arg, catalog=catalog)
             if target_g is None and model_arg and not group_arg and (individual or not partitions_quota(p)):
                 # Another per-model cap on an ungrouped account, or an individual-quota carrier for a model not in any group yet.
-                cid = _catalog_name_map(catalog).get(norm(raw_mid)) or raw_mid
                 target_g = {"name": cid, "models": [cid]}
                 groups.append(target_g)
             if target_g is None:
@@ -4359,18 +4517,18 @@ def exhaust(a):
                 _action("rerun exhaust with a --group name or --model id listed in the provider's groups in assets.yaml")
                 return 1
             if individual:
-                cid = _catalog_name_map(catalog).get(norm(raw_mid)) or raw_mid
-                same = _model_keys(cid, _rung_model(catalog, cid))
+                same = _model_keys(raw_mid, model)
                 old = {k: v for k, v in (target_g.get("exhausted_models") or {}).items() if norm(k) not in same}
                 target_g["exhausted_models"] = {**old, cid: until}
                 edit_provider(ap, a.provider, {"groups": groups}, now=now)
                 print(f"{a.provider} ({cid} in {target_g.get('name')}): individually exhausted until {until}{unparsed_txt}")
                 return _exhaust_next_action(a, ap, scoped=True)
+            _, confirmed = _confirm_exhausted_window(target_g, t, now, relative_lag)
+            if confirmed:
+                until = confirmed.isoformat(timespec="seconds")
             target_g["status"] = "exhausted"
             target_g["exhausted_until"] = until
             target_g["status_note"] = raw_note
-            if window := _window_at_reset(_sampled_windows(target_g), t, now):
-                window["status"] = "exhausted"
             if not t:
                 target_g["unparsed"] = True
             else:
@@ -4396,8 +4554,6 @@ def exhaust(a):
             return _exhaust_next_action(a, ap, scoped=True)
 
         # Provider has no groups block yet; seed the targeted group entry so subsequent probe merges it.
-        name_map = _catalog_name_map(catalog)
-        cid = (name_map.get(norm(raw_mid)) or raw_mid) if raw_mid else None
         gname = group_arg or cid or "default"
         if individual:  # the first probe moves this lock into the pool that lists the model
             seeded = {"name": gname, "models": [cid], "exhausted_models": {cid: until}}
@@ -4416,10 +4572,11 @@ def exhaust(a):
         print(f"{a.provider} ({gname}): {'individually ' if individual else ''}exhausted until {until}{unparsed_txt}")
         return _exhaust_next_action(a, ap, scoped=True)
 
+    windows, confirmed = _confirm_exhausted_window(p or {}, t, now, relative_lag)
+    if confirmed:
+        until = confirmed.isoformat(timespec="seconds")
     f = {"status": "exhausted", "exhausted_until": until, "status_note": quoted_note}
-    windows = _sampled_windows(p or {})
-    if window := _window_at_reset(windows, t, now):
-        window["status"] = "exhausted"
+    if windows:
         f["windows"] = windows
     clear = [] if not t else ["unparsed"]
     if not t:
@@ -5408,9 +5565,10 @@ def _earliest_need_reset(catalog, assets, now, need, available=None, fail_on_low
             dts.append(dt)
 
     if available is not None:
+        resolve = _catalog_model_resolver(catalog)
         for pair in available:
             prov, _, mid = pair.partition(":")
-            m = cat.get(norm(mid))
+            m, _ = resolve(mid)
             p, prov_st, _ = provider_state(assets, prov, now)
             if not p.get("pay_per_use") and p.get("policy") != "avoid":
                 _check(p, prov_st, model_group(p, mid, m), prov, mid, m)
@@ -5470,11 +5628,15 @@ def land_check_cmd(a):
         _action("hold landing; pass a readable checkout with --repo")
         return 3
     repo_dir = _default_repo_dir(repo_dir)
-    loaded = _load_repo_policy(repo_dir, check_fs=False)
-    policy = loaded["parsed"]
-    if any(key in loaded["fields"] and policy.get(key) is None for key in ("Review-signal", "Review-attest")):
-        _action("hold landing; repair Review-signal or Review-attest in repo policy")
+    loaded = _load_repo_policy(repo_dir, check_fs=False, decode_errors="strict")
+    if loaded.get("read_error"):
+        _action("hold landing; make repo policy readable")
         return 3
+    invalid = [key for key in REVIEW_GATE_FIELDS if key in loaded["invalid_fields"]]
+    if invalid:
+        _action(f"hold landing; repair {', '.join(invalid)} in repo policy")
+        return 3
+    policy = loaded["parsed"]
     assets = _assets_at(ap)
     preference_signal = _review_signal(_preference(assets, "review.signal", "none"))
     if preference_signal is None:
@@ -5493,9 +5655,6 @@ def land_check_cmd(a):
         return 3
     except ValueError as exc:
         _action(f"hold landing; {exc}")
-        return 3
-    if (signal != "none" or review.get("base")) and "Review-options" in loaded["fields"] and policy.get("Review-options") is None:
-        _action("hold landing; repair Review-options in repo policy")
         return 3
     outcome = _review_outcome(review, rounds, _review_options(assets, policy))
     if review.get("base") and outcome not in ("clean", "nonblocking"):
@@ -6894,8 +7053,11 @@ def _rung_score(m, eff):
 def _effort_step(usable, current, m_cur, cur_sc, max_effort=None, floor=0):
     """The next higher rated non-emergency effort (<= max_effort) of the current pair, when that pair is in `usable`, scoring
     above `cur_sc` (any rated score when `cur_sc` is unknown) and meeting `floor`; None otherwise."""
-    prov, _, eff = current
-    cur_c = next((c for c in usable if norm(c["provider"]) == norm(prov) and c["model"]["id"] == m_cur["id"]), None)
+    prov, mid, eff = current
+    offers = [c for c in usable if c["provider"] == prov and c["model"]["id"] == m_cur["id"]]
+    cur_c = next((c for c in offers if _harness_mid(c) == mid), None)
+    if cur_c is None and len(offers) == 1 and "/" not in mid and ":" not in mid:
+        cur_c = offers[0]
     hit = next(((e, v) for e, v in _rated_efforts(m_cur, cur_c["blocked_efforts"], max_effort=max_effort)
                 if EFFORT_ORDER.get(e, 99) > EFFORT_ORDER.get(eff, 99) and v >= floor and (cur_sc is None or v > cur_sc)), None) if cur_c else None
     return {**cur_c, "effort": hit[0], "score": hit[1], "from_score": cur_sc} if hit else None
@@ -6950,10 +7112,11 @@ def escalation_target(catalog, assets, avail, floors, tier, now, current, exclud
 def _emergency_higher(catalog, assets, avail, now, cur_sc, exclude_model=None):
     """`provider:model@effort` of an offered model in a usable pool that beats `cur_sc` only at an emergency effort, or of an
     emergency model (`@<effort>` when unrated); None when there is none."""
+    resolve = _catalog_model_resolver(catalog)
     for pair in avail:
         prov, _, mid = pair.partition(":")
         p, st, _ = provider_state(assets, prov, now)
-        m = _rung_model(catalog, mid)
+        m, _ = resolve(mid)
         if not m or st == "exhausted" or p.get("pay_per_use") or p.get("policy") == "avoid" or (exclude_model and m["id"] == exclude_model["id"]):
             continue
         g = model_group(p, mid, m)
@@ -6964,7 +7127,7 @@ def _emergency_higher(catalog, assets, avail, now, cur_sc, exclude_model=None):
         nums = [(e, v) for e, v in (m.get("scores") or {}).items() if (em_model or e in emerg) and isinstance(v, (int, float)) and not isinstance(v, bool)]
         hit = next((e for e, v in nums if v > cur_sc), "<effort>" if em_model and not nums else None)
         if hit:
-            return f"{prov}:{m['id']}@{hit}"
+            return f"{prov}:{mid.strip()}@{hit}"
     return None
 
 
@@ -7032,7 +7195,8 @@ def escalate_cmd(a):
                    "--available (comma-separated <provider>:<model-id> pairs as discovery lists them)")
     cur_raw = _opt_str(a, "current") or ""
     cur = _parse_pme(cur_raw, allow_slash=True)
-    m_cur = _rung_model(catalog, cur[1]) if cur else None
+    resolve = _catalog_model_resolver(catalog)
+    m_cur = resolve(cur[1])[0] if cur else None
     if not m_cur:
         return fix(f"--current {_show_entry(cur_raw)} is not a catalog provider:model@effort", "--current (provider:model@effort, as log --requested takes it)")
     ref = _opt_str(a, "ref")
@@ -7041,7 +7205,7 @@ def escalate_cmd(a):
     if cause == "findings" and findings is None:
         return fix("--findings N is required for --cause findings", "--findings (required for --cause findings)")
     to = _parse_pme(to_raw, allow_slash=True) if to_raw else None
-    m_to = _rung_model(catalog, to[1]) if to else None
+    m_to = resolve(to[1])[0] if to else None
     if approved != bool(to_raw) or (to_raw and not m_to):
         return fix("--approved and --to (a catalog provider:model@effort) go together", "--approved --to <provider:model@effort> (the rung the user approved)")
     impl = None
@@ -7061,26 +7225,34 @@ def escalate_cmd(a):
                 return fix("--implementer (the implementing model) is required for --role reviewer and must be in the catalog",
                            "--implementer (required for --role reviewer; the implementing <model-id>)")
     cur_sc = _rung_score(m_cur, cur[2])
+    to_offer = None
     if m_to:
         to_sc = _rung_score(m_to, to[2])
         if cur_sc is not None and to_sc is not None and to_sc <= cur_sc:
             return fix(f"--to {_show_entry(to_raw)} scores {to_sc}, not above the current {cur_sc}", "--to (a rung scoring above --current)")
         if m_to["id"] == m_cur["id"] and EFFORT_ORDER[to[2]] <= EFFORT_ORDER[cur[2]]:
             return fix(f"--to {_show_entry(to_raw)} is the current model at the same or a lower effort", "--to (a higher effort or another model)")
-        offered = avail + [f"{cur[0]}:{m_cur['id']}"]
-        if not any(norm(pr.partition(":")[0]) == norm(to[0]) and (_rung_model(catalog, pr.partition(":")[2]) or {}).get("id") == m_to["id"] for pr in offered):
-            return fix(f"--to pair {to[0]}:{m_to['id']} is not in --available", "--to (a provider:model@effort from --available)")
+        offered = avail + [f"{cur[0]}:{cur[1]}"]
+        to_offer, ambiguous = _match_catalog_offer(offered, resolve, to[0], to[1])
+        if not to_offer:
+            reason = "is ambiguous" if ambiguous else "is not in --available"
+            return fix(f"--to pair {to[0]}:{to[1]} {reason}", "--to (an exact provider:model@effort from --available)")
         if impl and m_to["id"] == impl["id"]:
             return fix("--to is the implementer's model", "--to (a model other than the implementer's)")
     cross_role = {"implementer": ("coordination", "implementer"), "reviewer": ("coordination",), "orchestrator": ("complexity", "risk", "implementer")}
     ignored = [f"--{k}" for k in cross_role[role] if (_opt_int(a, k) is not None if k == "coordination" else _opt_str(a, k))]
     if ignored:
         print(f"note: ignored for --role {role}: {', '.join(ignored)}")
-    if not any(norm(p.partition(":")[0]) == norm(cur[0]) and (_rung_model(catalog, p.partition(":")[2]) or {}).get("id") == m_cur["id"] for p in avail):
-        avail.append(f"{cur[0]}:{m_cur['id']}")
+    cur_offer, ambiguous = _match_catalog_offer(avail, resolve, cur[0], cur[1])
+    if ambiguous:
+        return fix(f"--current pair {cur[0]}:{cur[1]} is ambiguous", "--current (an exact provider:model@effort from --available)")
+    if not cur_offer:
+        cur_offer = f"{cur[0]}:{cur[1]}"
+        avail.append(cur_offer)
         print("note: --current pair added to --available")
+    here = _offer_ref(cur[0], cur[1], cur[2])
+    cur = (cur[0], cur_offer.partition(":")[2].strip(), cur[2])
 
-    here = f"{cur[0]}/{m_cur['id']} @ {cur[2]}"
     oprefs, eprefs = _orchestrator_prefs(assets)[0], _escalation_prefs(assets)
     threshold = oprefs["unflagged_findings"] if role == "orchestrator" else eprefs["findings"]
     if cause == "findings" and findings < threshold:
@@ -7096,8 +7268,10 @@ def escalate_cmd(a):
         return 3
 
     rerun = "; once approved, rerun this escalate with --approved --to "
-    if m_to:
-        target_ref, target_canon = f"{to[0]}/{m_to['id']} @ {to[2]}", _canon_pme(to_raw, catalog)
+    if to_offer:
+        target_mid = to_offer.partition(":")[2].strip()
+        target_ref = _offer_ref(to[0], target_mid, to[2])
+        target_canon = _canon_pme(f"{to_offer}@{to[2]}", catalog)
         cross = role == "orchestrator" and norm(to[0]) != norm(cur[0])
     else:
         if role == "orchestrator":
@@ -7113,7 +7287,7 @@ def escalate_cmd(a):
             ask = None if target or cur_sc is None else _emergency_higher(catalog, assets, avail, now, cur_sc, exclude_model=impl)
         if target:
             target_ref = _cand_ref(target)
-            target_canon = _canon_pme(f"{target['provider']}:{target['model']['id']}@{target['effort']}", catalog)
+            target_canon = _canon_pme(f"{target['pair']}@{target['effort']}", catalog)
             to_sc = _rung_score(target["model"], target["effort"])
             assert to_sc is not None and (to_sc > cur_sc if cur_sc is not None else target["model"]["id"] == m_cur["id"]
                                           and EFFORT_ORDER.get(target["effort"], 99) > EFFORT_ORDER.get(cur[2], 99)), "escalate never steps down"
@@ -7664,9 +7838,11 @@ def check_install_staleness(now, lockfile_override=None):
 def check_available_notes(catalog, assets_path, loaded_assets, available):
     """`(reason, item, "[note] ...")` for assets, local-catalog, and followup entries the harness's discovery does not offer."""
     names = _catalog_name_map(catalog)
+    resolve = _catalog_model_resolver(catalog)
 
     def canon(x):
-        return norm(names.get(norm(x), x))
+        model, _ = resolve(x)
+        return norm(model["id"] if model else x)
 
     notes = []
     avail_models = {}
@@ -7724,7 +7900,7 @@ def _check_note_lines(items):
 def check(a):
     _begin(a)
     now = get_now(_opt_str(a, "now"))
-    errs, unlisted_approvals = [], set()
+    errs, unlisted_approvals, unknown_windows = [], set(), set()
     ap = _opt_str(a, "assets") or def_assets()
     c = load_catalog_with_local(_opt_str(a, "catalog") or DEF_CATALOG, ap)
     if "quirks" in c:
@@ -7780,13 +7956,17 @@ def check(a):
                 if isinstance(p, dict) and isinstance(p.get("id"), str)
             }
             for key, entries in _approval_lists(loaded_assets).items():
-                for _, target, _, detail in _approval_entries(c, key, entries):
+                for _, target, until, detail in _approval_entries(c, key, entries):
                     if target is None:
                         errs.append(f"assets preferences.{key}: {detail}")
-                    elif key == "approved_fast" or target.endswith(":*"):
+                        continue
+                    if key == "approved_fast" or target.endswith(":*"):
                         provider = target.removesuffix(":*")
                         if provider not in provider_ids:
                             unlisted_approvals.add(provider)
+                    if isinstance(until, str) and (window := until.partition(":")[2]):
+                        if not _known_approval_window(loaded_assets, target, detail, window):
+                            unknown_windows.add(f"{key} {target} ({until})")
             uif = _preference(loaded_assets, "ui_fallback")
             if uif is not None and uif not in VALID_UI_FALLBACK:
                 errs.append(f"assets preferences.ui_fallback: bad value {uif} (expected {'|'.join(VALID_UI_FALLBACK)})")
@@ -7807,6 +7987,9 @@ def check(a):
                     f"assets preferences.design_checkpoints: bad value {dc} "
                     f"(expected {'|'.join(VALID_DESIGN_CHECKPOINTS)})"
                 )
+            family = _preference(loaded_assets, "implementer_family")
+            if family is not None and not _catalog_family(c, family):
+                errs.append("assets preferences.implementer_family: expected a catalog family or null")
             ev = _preference(loaded_assets, "evidence")
             if ev is not None and (
                 isinstance(ev, bool)
@@ -7966,6 +8149,9 @@ def check(a):
         print(line)
     if unlisted_approvals:
         print("warning: approvals reference providers absent from assets: " + ", ".join(_capped(sorted(unlisted_approvals))))
+    if unknown_windows:
+        label = "warning: unknown approval reset windows"
+        print(f"{label}: " + ", ".join(sorted(unknown_windows)) if _FULL else _cap_inline_list(label, sorted(unknown_windows)))
     print("ok: catalog and assets valid" + (" (no assets file: defaults apply)" if no_assets else ""))
     return 0
 
@@ -8012,6 +8198,10 @@ POLICY_KEYS = (
     "Retro",
 )
 POLICY_KEY_MAP = {k.lower(): k for k in POLICY_KEYS}
+REVIEW_GATE_FIELDS = ("Review-signal", "Review-attest", "Review-options")
+_POLICY_GATE_DECLARATION = re.compile(
+    r"^\s*(?:[-*+]\s+)?(?:\*\*|__|`)?(" + "|".join(REVIEW_GATE_FIELDS) + r")(?:\*\*|__|`)?(?=\s|:|$)", re.I
+)
 POLICY_LINK_RE = re.compile(r"!?\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
 POLICY_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 _NONNEGATIVE_INT = lambda v: _is_int(v) and 0 <= v <= 2**31 - 1  # noqa: E731 (bounded for timedelta conversions)
@@ -8129,6 +8319,7 @@ def _process_preference_errors(assets):
         ("review.max_self_passes", _preference(assets, "review.max_self_passes"), _RETRY_COUNT, "non-negative integer"),
         ("review.signal", _preference(assets, "review.signal", "none"), _review_signal, "status:<context>, label:<name>, or none"),
         ("review.attest", _preference(assets, "review.attest"), _PROCESS_CHOICES["Review-attest"].__contains__, "reviewer or orchestrator-with-run-id"),
+        ("relative_reset_lag_minutes", _preference(assets, "relative_reset_lag_minutes"), _NONNEGATIVE_INT, "non-negative integer"),
         ("refusal.retries", _preference(assets, "refusal.retries"), _RETRY_COUNT, "non-negative integer"),
         ("rebalance", _preference(assets, "rebalance"), _PROCESS_CHOICES["Rebalance"].__contains__, "auto, suggest, or off"),
         ("worker_self_review", _preference(assets, "worker_self_review"), _PROCESS_CHOICES["Worker-self-review"].__contains__, "none, cheap, or full"),
@@ -8155,21 +8346,29 @@ def _default_repo_dir(directory=None):
     return top if top and os.path.isdir(top) else cwd
 
 
-def _read_text_lossy(path):
+def _read_policy_file(path, decode_errors):
     try:
-        with open(path, encoding="utf-8", errors="replace") as fh:
-            return fh.read().splitlines(), None
+        mode = os.stat(path).st_mode
+    except FileNotFoundError as exc:
+        return None, str(exc) if os.path.lexists(path) else None
     except OSError as exc:
+        return None, str(exc)
+    if not stat.S_ISREG(mode):
+        return None, "expected a regular file"
+    try:
+        with open(path, encoding="utf-8-sig", errors=decode_errors) as fh:
+            return fh.read().splitlines(), None
+    except (OSError, UnicodeError) as exc:
         return None, str(exc)
 
 
-def _extract_agents_orchestration(agents_path):
+def _extract_agents_orchestration(agents_path, decode_errors):
     """Return `(found, sec_lines, read_err)` for `AGENTS.md` `## Orchestration`."""
-    if not os.path.isfile(agents_path):
-        return False, [], None
-    all_lines, err = _read_text_lossy(agents_path)
+    all_lines, err = _read_policy_file(agents_path, decode_errors)
     if err is not None:
         return True, [], f"cannot read {agents_path}: {err}"
+    if all_lines is None:
+        return False, [], None
     fence = None
     in_sec = False
     sec_lines = []
@@ -8201,20 +8400,20 @@ def _has_policy_bullets(lines):
     return any(re.match(r"^[-*]\s+[^:\n]+?:", l) for l in lines)
 
 
-def _locate_repo_policy(repo_dir):
+def _locate_repo_policy(repo_dir, decode_errors="replace"):
     """Return `(rel_label, file_path, lines, warnings, read_err)` or None."""
     dot_path = os.path.join(repo_dir, ".agents", "orchestration.md")
     agents_path = os.path.join(repo_dir, "AGENTS.md")
-    if os.path.isfile(dot_path):
-        lines, err = _read_text_lossy(dot_path)
-        if err is not None:
-            return ".agents/orchestration.md", dot_path, [], [], f"cannot read .agents/orchestration.md: {err}"
+    lines, err = _read_policy_file(dot_path, decode_errors)
+    if err is not None:
+        return ".agents/orchestration.md", dot_path, [], [], f"cannot read .agents/orchestration.md: {err}"
+    if lines is not None:
         warnings = []
-        ag_found, ag_lines, _ = _extract_agents_orchestration(agents_path)
+        ag_found, ag_lines, _ = _extract_agents_orchestration(agents_path, decode_errors)
         if ag_found and _has_policy_bullets(ag_lines):
             warnings.append("both .agents/orchestration.md and AGENTS.md ## Orchestration exist; ignoring AGENTS.md section")
         return ".agents/orchestration.md", dot_path, lines, warnings, None
-    ag_found, ag_lines, ag_err = _extract_agents_orchestration(agents_path)
+    ag_found, ag_lines, ag_err = _extract_agents_orchestration(agents_path, decode_errors)
     if ag_err is not None:
         return "AGENTS.md", agents_path, [], [], ag_err
     return ("AGENTS.md", agents_path, ag_lines, [], None) if ag_found else None
@@ -8229,13 +8428,20 @@ def _strip_key_markup(raw_key):
 
 
 def _parse_policy_bullets(lines):
-    """Extract ordered `{key: value}` pairs, warnings, and structural errors from policy lines."""
+    """Extract fields, diagnostics, and recognized gate keys affected by structural errors."""
     fields = {}
     warnings = []
     errors = []
+    invalid_fields = set()
     fence = None
     last_key = None
     seen_bullet = False
+
+    def reject(line, message):
+        errors.append(message)
+        if match := _POLICY_GATE_DECLARATION.match(line):
+            invalid_fields.add(POLICY_KEY_MAP[match[1].lower()])
+
     for line in lines:
         if fence:
             m = re.match(r"^\s{0,3}(`{3,}|~{3,})\s*$", line)
@@ -8255,45 +8461,50 @@ def _parse_policy_bullets(lines):
             continue
         if re.match(r"^[ \t]+[-*+]\s+", line):
             last_key = None
-            errors.append(f"nested bullets are not supported in policy: {line.strip()}")
+            reject(line, f"nested bullets are not supported in policy: {line.strip()}")
             continue
         if re.match(r"^\+\s+", line):
             last_key = None
-            errors.append(f"unsupported '+' bullet (use '- Key: value'): {line.strip()}")
+            reject(line, f"unsupported '+' bullet (use '- Key: value'): {line.strip()}")
             continue
         if re.match(r"^[ \t]+\S", line):
-            if last_key is not None:
-                fields[last_key] = fields[last_key] + " " + line.strip()
+            gate = _POLICY_GATE_DECLARATION.match(line)
+            if last_key is None or (gate and line[gate.end():].lstrip().startswith(":")):
+                reject(line, f"unexpected indented line in policy: {line.strip()}")
+                last_key = None
             else:
-                errors.append(f"unexpected indented line in policy: {line.strip()}")
+                fields[last_key] = fields[last_key] + " " + line.strip()
             continue
         if re.match(r"^[-*]\s+", line):
             seen_bullet = True
             last_key = None
             m = re.match(r"^[-*]\s+([^:\n]+?):\s*(.*)$", line)
             if not m:
-                errors.append(f"malformed policy line (expected '- Key: value'): {line.strip()}")
+                reject(line, f"malformed policy line (expected '- Key: value'): {line.strip()}")
                 continue
             raw_key = _strip_key_markup(m.group(1))
             val = m.group(2).strip()
             key = POLICY_KEY_MAP.get(raw_key.lower())
             if not key:
-                errors.append(f"unknown policy key {raw_key!r} (expected one of: {', '.join(_capped(POLICY_KEYS))})")
+                reject(line, f"unknown policy key {raw_key!r} (expected one of: {', '.join(_capped(POLICY_KEYS))})")
                 continue
             if key in fields:
                 errors.append(f"duplicate policy key {key!r}")
+                invalid_fields.add(key)
                 continue
             if not val:
                 errors.append(f"{key}: empty value")
+                invalid_fields.add(key)
                 continue
             fields[key] = val
             last_key = key
             continue
         last_key = None
-        if not seen_bullet:
+        gate = _POLICY_GATE_DECLARATION.match(line)
+        if not seen_bullet and (not gate or not line[gate.end():].lstrip().startswith(":")):
             continue
-        errors.append(f"non-bullet line in policy section (expected '- Key: value'): {line.strip()}")
-    return fields, warnings, errors
+        reject(line, f"non-bullet line in policy section (expected '- Key: value'): {line.strip()}")
+    return fields, warnings, errors, invalid_fields
 
 
 def _split_policy_items(text, regex_mode=False):
@@ -8687,10 +8898,10 @@ def _review_availability(a, available, policy=None):
     return [pair for pair in available if pair.partition(":")[0] not in excludes]
 
 
-def _load_repo_policy(repo_dir, catalog=None, check_links=False, check_fs=True):
-    located = _locate_repo_policy(repo_dir)
+def _load_repo_policy(repo_dir, catalog=None, check_links=False, check_fs=True, decode_errors="replace"):
+    located = _locate_repo_policy(repo_dir, decode_errors=decode_errors)
     if located is None:
-        return {"found": False, "fields": {}, "parsed": {}, "warnings": [], "errors": []}
+        return {"found": False, "fields": {}, "parsed": {}, "warnings": [], "errors": [], "invalid_fields": set()}
     source_rel, source_path, sec_lines, loc_warnings, read_err = located
     if read_err is not None:
         return {
@@ -8701,8 +8912,10 @@ def _load_repo_policy(repo_dir, catalog=None, check_links=False, check_fs=True):
             "parsed": {},
             "warnings": loc_warnings,
             "errors": [read_err],
+            "invalid_fields": set(),
+            "read_error": read_err,
         }
-    fields, bullet_warns, errors = _parse_policy_bullets(sec_lines)
+    fields, bullet_warns, errors, invalid_fields = _parse_policy_bullets(sec_lines)
     families = {str(m.get("family")).lower() for m in (catalog or {}).get("models", []) if m.get("family")}
     parsed, warnings = {}, list(loc_warnings) + bullet_warns
 
@@ -8730,6 +8943,7 @@ def _load_repo_policy(repo_dir, catalog=None, check_links=False, check_fs=True):
             parsed[key] = _typed_process_field(key, val)
             if parsed[key] is None:
                 errors.append(f"{key}: invalid value (see references/repo-policy.md)")
+                invalid_fields.add(key)
         else:
             parsed[key] = val
             if check_links:
@@ -8743,6 +8957,7 @@ def _load_repo_policy(repo_dir, catalog=None, check_links=False, check_fs=True):
         "parsed": parsed,
         "warnings": warnings,
         "errors": errors,
+        "invalid_fields": invalid_fields,
     }
 
 
@@ -8763,7 +8978,7 @@ def _load_repo_known_failures(repo_dir, explicit_repo=False):
         if explicit_repo:
             notes.append(read_err)
         return [], notes
-    fields, _, _ = _parse_policy_bullets(sec_lines)
+    fields, _, _, _ = _parse_policy_bullets(sec_lines)
     val = fields.get("Known failures")
     if not val:
         return [], notes

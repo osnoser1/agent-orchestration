@@ -952,6 +952,10 @@ class ReviewConvergenceTests(RetroWorkspace):
         self.assertEqual(rc, 3, out)
         self.assertIn("action: hold landing; repair Review-options in repo policy", out)
         policy.write_text("- Review-signal: none\n" + invalid)
+        rc, out = self.orch(*land)
+        self.assertEqual(rc, 3, out)
+        self.assertIn("action: hold landing; repair Review-options in repo policy", out)
+        policy.write_text("- Review-signal: none\n")
         self.assertEqual(self.orch(*land)[0], 0)
 
     def test_review_signal_relay_requires_policy_and_recorded_report(self):
