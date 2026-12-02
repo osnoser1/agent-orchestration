@@ -5688,8 +5688,7 @@ def _ledger_gaps(path, pdir, repo, aliases, cutoff=(-1, None)):
         for thread in snap["threads"]:
             key = (name, _clean_ref(thread["ref"]), thread["role"])
             if thread["state"] in _OPEN_STATES:
-                if thread["state"] != "queued":
-                    active[key] = active.get(key, 0) + 1
+                active[key] = active.get(key, 0) + 1
                 continue
             observed = _ts({"ts": thread.get("progress_at") or snap.get("updated_at")})
             if key not in selections and (last_row < 0 or (observed and finished_at and observed > finished_at)):
@@ -7853,7 +7852,9 @@ def _observe_tick(now, options, snapshot, threads, state_path):
     if new_state != state:
         _atomic_text(state_path, json.dumps(new_state) + "\n")
     if any(key.startswith("orchestrator-quota:") for key in crossings):
-        return list(crossings.values()), "recover orchestrator quota with exhaust --self (references/orchestrator.md#orchestrators-own-quota)"
+        return list(crossings.values()), (
+            "recover orchestrator quota with exhaust --self (references/orchestrator.md#quota-recovery-from-a-tick)"
+        )
     if crossings:
         return list(crossings.values()), f"wake orchestrator for {len(crossings)} threshold crossing(s)"
     return [], "stop supervision; quiet tick limit reached" if quiet >= options["quiet"] else "none"
@@ -8125,9 +8126,8 @@ def board_cmd(a):
     lines += [f"{cell(pl)}: unreadable plan file" for pl in unreadable] + [f"{cell(pl)}: no Items table in Current state" for pl in no_table]
     lines += [f"{cell(p['plan'])}: {cell(t['id'])} | {t['role']} | {cell(t['state'])} | {cell(t['ref'])}"
               for p in plans for t in p["threads"]]
-    if stale:
-        for plan in _capped(stale):
-            print(f"stale: {cell(plan)} (active data at least {stale_hours} hours old)")
+    for line in _capped(f"stale: {cell(plan)} (active data at least {stale_hours} hours old)" for plan in stale):
+        print(line)
     for line in _capped(lines):
         print(line)
     print(decision)

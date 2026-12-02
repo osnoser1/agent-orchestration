@@ -2,16 +2,17 @@
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
-if __package__:
-    from ._isolation import isolate_module as setUpModule, run_cli
-else:
-    from _isolation import isolate_module as setUpModule, run_cli
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+from tests._isolation import isolate_module as setUpModule, run_cli  # noqa: E402
 
 
-ORCH = Path(__file__).resolve().parents[1] / "skills/agent-orchestration/scripts/orch.py"
+ORCH = REPO_ROOT / "skills/agent-orchestration/scripts/orch.py"
 NOW = "2026-11-20T21:00:00Z"
 
 
@@ -106,6 +107,16 @@ class LedgerAndSupervisionTests(RetroWorkspace):
         self.assertIn("migrated: 1 row(s)", self.orch("ledger-check", "--migrate")[1])
         self.assertIn("migrated: 0 row(s)", self.orch("ledger-check", "--migrate")[1])
         self.assertTrue(self.ledger.read_text().endswith("invalid line\n"))
+
+    def test_ledger_audit_treats_queued_threads_as_active(self):
+        self.ledger.write_text('{"event":"select","repo":"example","ref":"PR-4"}\n', encoding="utf-8")
+        thread = dict(id="worker", ref="PR-4", role="implementer", state="queued")
+        self.snapshot([thread])
+        rc, out = self.orch("ledger-check", "--repo", "example")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out.splitlines()[-1], "ok: no ledger gaps found")
+        self.snapshot([{**thread, "state": "completed"}])
+        self.assertIn("1 select(s) without complete", self.orch("ledger-check", "--repo", "example")[1])
 
     def test_daily_drop_compares_the_same_local_cutoff_and_validates_thresholds(self):
         def rows(day, count, hour, event):
@@ -235,7 +246,7 @@ class LedgerAndSupervisionTests(RetroWorkspace):
         rc, out = self.orch("tick", snapshot, now="2026-11-20T21:30:02Z")
         self.assertEqual(rc, 0, out)
         self.assertIn("action: recover orchestrator quota", out)
-        self.assertIn("exhaust --self", out)
+        self.assertIn("exhaust --self (references/orchestrator.md#quota-recovery-from-a-tick)", out)
         self.snapshot([thread])
         self.assertIn("action: none", self.orch("tick", snapshot, now="2026-11-20T21:30:05Z")[1])
         self.snapshot([dict(thread, role="reviewer", state="quota", run_id="stop-2")])
@@ -282,3 +293,20 @@ class LedgerAndSupervisionTests(RetroWorkspace):
         alias.symlink_to(snapshot)
         self.assertEqual(self.orch("board", "--publish", alias)[0], 1)
         self.assertTrue(alias.is_symlink())
+
+    def test_board_caps_stale_plan_lines_with_a_plain_overflow_marker(self):
+        for i in range(12):
+            path = self.plans / f"work-{i:02d}.threads.json"
+            thread = dict(id=f"worker-{i}", ref=f"PR-{i}", role="implementer", state="running")
+            path.write_text(json.dumps(dict(repo="example", threads=[thread], updated_at="2026-11-19T10:00:00Z")),
+                            encoding="utf-8")
+        rc, out = self.orch("board")
+        self.assertEqual(rc, 0, out)
+        lines = out.splitlines()
+        stale_lines = [i for i, line in enumerate(lines) if line.startswith("stale: ")]
+        self.assertEqual(len(stale_lines), 10, out)
+        self.assertEqual(lines[stale_lines[-1] + 1], "… 2 more (rerun with --full)")
+        rc, out = self.orch("board", "--full")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(sum(line.startswith("stale: ") for line in out.splitlines()), 12, out)
+        self.assertNotIn("rerun with --full", out)

@@ -18,13 +18,12 @@ import sys
 import tempfile
 import unittest
 
-if __package__:
-    from ._isolation import isolate_module as setUpModule, run_cli
-else:
-    from _isolation import isolate_module as setUpModule, run_cli
-
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(HERE)
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
+from tests._isolation import isolate_module as setUpModule, run_cli  # noqa: E402
+
 SCRIPTS = os.path.join(REPO_ROOT, "skills", "agent-orchestration", "scripts")
 ORCH = os.path.join(SCRIPTS, "orch.py")
 CATALOG = os.path.join(REPO_ROOT, "skills", "agent-orchestration", "catalog.yaml")

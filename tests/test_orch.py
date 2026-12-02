@@ -13,12 +13,11 @@ import urllib.error
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
-if __package__:
-    from ._isolation import isolate_module as setUpModule, run_cli
-else:
-    from _isolation import isolate_module as setUpModule, run_cli
-
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
+from tests._isolation import isolate_module as setUpModule, run_cli  # noqa: E402
+
 SCRIPTS_DIR = os.path.join(REPO_ROOT, "skills", "agent-orchestration", "scripts")
 ORCH = os.path.join(SCRIPTS_DIR, "orch.py")
 CATALOG_PATH = os.path.join(REPO_ROOT, "skills", "agent-orchestration", "catalog.yaml")

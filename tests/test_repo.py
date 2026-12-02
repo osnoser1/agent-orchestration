@@ -11,18 +11,35 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-if __package__:
-    from ._isolation import UserStateAccess, isolate_module as setUpModule, protect_paths, run_cli
-else:
-    from _isolation import UserStateAccess, isolate_module as setUpModule, protect_paths, run_cli
-
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
+from tests._isolation import UserStateAccess, isolate_module as setUpModule, protect_paths, run_cli  # noqa: E402
+
 _spec = importlib.util.spec_from_file_location("repo_tool", os.path.join(REPO_ROOT, "tools", "repo.py"))
 repo = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(repo)
 
 
 class TestStateIsolation(unittest.TestCase):
+    def test_discovery_uses_the_canonical_isolation_module(self):
+        self.assertEqual(setUpModule.__module__, "tests._isolation")
+        self.assertNotIn("_isolation", sys.modules)
+
+    def test_guard_expands_home_relative_assets_paths(self):
+        with contextlib.ExitStack() as stack:
+            home = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+            profile = home / "profile"
+            profile.mkdir()
+            ledger = profile / "ledger.jsonl"
+            ledger.write_text("original\n", encoding="utf-8")
+            stack.enter_context(patch.dict(os.environ, HOME=str(home), USERPROFILE=str(home),
+                                           AGENT_ORCHESTRATION_ASSETS="~/profile/assets.yaml"))
+            with patch.object(unittest, "addModuleCleanup", side_effect=stack.callback):
+                setUpModule()
+            with self.assertRaisesRegex(UserStateAccess, "user orchestration state"):
+                ledger.read_text(encoding="utf-8")
+
     def test_guard_blocks_user_state_in_process_and_in_the_cli(self):
         with tempfile.TemporaryDirectory() as tmp:
             state = Path(tmp) / "user-config"

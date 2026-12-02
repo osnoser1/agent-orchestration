@@ -75,7 +75,7 @@ def isolate_module():
     state_names = ("ledger.jsonl", "catalog.local.yaml", "plans", "usage-cache")
     protected = [*config_dirs, *(folder / name for folder in config_dirs for name in ("assets.yaml", *state_names))]
     if configured := os.environ.get("AGENT_ORCHESTRATION_ASSETS"):
-        assets = Path(configured).absolute()
+        assets = Path(configured).expanduser().absolute()
         protected.extend(assets.with_name(name) for name in state_names)
         protected.append(assets)
     if terms := os.environ.get("AO_PRIVATE_TERMS"):

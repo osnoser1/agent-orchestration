@@ -20,13 +20,12 @@ import sys
 import tempfile
 import unittest
 
-if __package__:
-    from ._isolation import isolate_module as setUpModule, run_cli
-else:
-    from _isolation import isolate_module as setUpModule, run_cli
-
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(HERE)
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
+from tests._isolation import isolate_module as setUpModule, run_cli  # noqa: E402
+
 ORCH = os.path.join(REPO_ROOT, "skills", "agent-orchestration", "scripts", "orch.py")
 REPO = os.path.join(REPO_ROOT, "tools", "repo.py")
 AGY_SAMPLE = os.path.join(HERE, "fixtures", "agy-usage-sample.json")
