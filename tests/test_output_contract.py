@@ -272,6 +272,8 @@ class OrchContract(unittest.TestCase):
                           "--ledger", next(review_paths), *w.common()], 2, ORCH_FINAL, env=env, cwd=w.dir,
                  shows=("action: stop-and-redesign",)),
             Case(["review-round", "--ref", "PR-7", "--text-only", *w.common()], 1, ORCH_FINAL, env=env, cwd=w.dir),
+            Case(["review-round", "--ref", "PR-7", "--text-only", "--result", "findings", *w.common()],
+                 1, ORCH_FINAL, rc=1, env=env, cwd=w.dir),
         ]
         pool_assets = w.write("providers:\n  - id: reserve\n    policy: preserve\n  - id: first\n    policy: spend-first\n", "pools.yaml")
         workers = w.write(json.dumps({"repo": "app", "threads": [
@@ -281,6 +283,7 @@ class OrchContract(unittest.TestCase):
         cases["rebalance"] = [
             Case(["rebalance", workers, "--available", "reserve:claude-sonnet-5-5,first:claude-sonnet-5-5", *w.common(pool_assets)],
                  12, ORCH_FINAL, last="worker-29", env=env, cwd=w.dir),
+            Case(["rebalance", workers, "--available", "invalid-pair", *w.common(pool_assets)], 1, CHECK_FINAL, rc=1, env=env, cwd=w.dir),
         ]
         retro_ledger = os.path.join(w.dir, "retro-ledger.jsonl")
         with open(retro_ledger, "w", encoding="utf-8") as fh:  # a hand-edited ledger: more categories than the cap

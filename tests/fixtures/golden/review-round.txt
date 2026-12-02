@@ -36,3 +36,9 @@ action: diff-check the text and record the result in the PR
 === review-round --ref PR-2 --text-only --ledger <TMP>/ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
 action: diff-check the text and record the result in the PR
+=== review-round --ref PR-2 --text-only --result findings --ledger <TMP>/ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
+rc: 1
+action: use --text-only by itself or record a review run with its result and evidence
+=== review-round --ref PR-2 --text-only --result findings --ledger <TMP>/ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
+rc: 1
+action: use --text-only by itself or record a review run with its result and evidence

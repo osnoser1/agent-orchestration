@@ -140,8 +140,9 @@ def matrix():
     review_round = [["review-round", "--repo", "workers", "--ref", "PR-2", "--run-id", "review-1", "--result", result, *led]
                     for result in ("clean", "findings", "regression", "design-gap")]
     review_round.append(["review-round", "--ref", "PR-2", "--text-only", *led])
+    review_round.append(["review-round", "--ref", "PR-2", "--text-only", "--result", "findings", *led])
     rebalance = [["rebalance", "<TMP>/rebalance.json", "--available", pairs, *common("rebalance.yaml")]
-                 for pairs in ("reserve:claude-sonnet-5-5", "reserve:claude-sonnet-5-5,first:claude-sonnet-5-5")]
+                 for pairs in ("reserve:claude-sonnet-5-5", "reserve:claude-sonnet-5-5,first:claude-sonnet-5-5", "invalid-pair")]
     return {"select": sel, "classify": classify, "history": history, "launch": launch, "escalate": escalate, "land-check": land_check,
             "plan-check": plan_check, "retro-check": retro_check, "exhaust": exhaust, "tick": tick, "ledger-check": ledger_check,
             "review-round": review_round, "rebalance": rebalance,

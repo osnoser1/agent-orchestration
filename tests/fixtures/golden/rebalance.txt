@@ -12,3 +12,9 @@ action: suggest the listed instance changes; preserve model and effort
 rc: 0
 suggest: worker-1 -> first:claude-sonnet-5-5@high
 action: suggest the listed instance changes; preserve model and effort
+=== rebalance <TMP>/rebalance.json --available invalid-pair --assets <TMP>/rebalance.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
+rc: 1
+error: 1 problem(s); action: pass valid --available provider:model pairs
+=== rebalance <TMP>/rebalance.json --available invalid-pair --assets <TMP>/rebalance.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
+rc: 1
+error: 1 problem(s); action: pass valid --available provider:model pairs
