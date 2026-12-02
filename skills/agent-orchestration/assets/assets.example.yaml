@@ -10,7 +10,8 @@ preferences:
   below_tier: stage                               # stage | wait | proceed (when every tier-meeting model is out of quota)
   new_conversations: ask                          # ask | allow (authorization to open new top-level conversations)
   design_checkpoints: ask                         # ask | delegate (pause for user approval on taste/design checkpoints)
-  approved_emergency: []                           # pre-approved model-id@effort pairs, e.g. [gpt-6-2-sol@max]
+  approved_emergency: []                           # model-id@effort, model-id, provider-id:*, or {target: ..., until: reset}
+  approved_fast: []                                # provider IDs or {target: ..., until: "2030-01-01T22:00:00-05:00"}
   usage_cache_ttl_seconds: 300                     # seconds `probe` reuses a cached Claude usage reading
   land_hold_hours: 4                               # hours `land-check` holds a high-risk landing for a renewing cross-family review (0 disables)
   evidence: null                                  # optional user evidence priorities, e.g. "red-green tests; browser screenshots on UI changes"
@@ -117,6 +118,7 @@ providers:
     plan: ChatGPT subscription
     policy: ending            # plan ending: spend it first
     status: ok
+    service_tier: default    # default | fast | fast-when-approved (uses preferences.approved_fast)
     probe: {kind: codex, codex_home: ~/.codex}
     renews: 2026-11-30
   - id: openai-api

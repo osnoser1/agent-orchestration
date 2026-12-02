@@ -2,7 +2,7 @@
 rc: 0
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 followup due: [ui-review] via claudeAgent: PR-4
-action: dispatch codex/gpt-6-luna @ high now; choose the reviewer when its step starts
+action: dispatch codex/gpt-6-luna @ high (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -21,7 +21,7 @@ reviewer (T1, different family): antigravity / gemini-4-neon @ low (score 44, po
   note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
 followup due: [ui-review] PR-4 (needs ui-ux-review; usable via claudeAgent)
-action: dispatch codex/gpt-6-luna @ high now; choose the reviewer when its step starts
+action: dispatch codex/gpt-6-luna @ high (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -32,7 +32,7 @@ followups:
 rc: 0
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 followup due: [ui-review] via claudeAgent: PR-4
-action: dispatch codex/gpt-6-luna @ high now; choose the reviewer when its step starts
+action: dispatch codex/gpt-6-luna @ high (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -51,7 +51,7 @@ reviewer (T1, different family): antigravity / gemini-4-neon @ low (score 44, po
   note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
 followup due: [ui-review] PR-4 (needs ui-ux-review; usable via claudeAgent)
-action: dispatch codex/gpt-6-luna @ high now; choose the reviewer when its step starts
+action: dispatch codex/gpt-6-luna @ high (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -63,7 +63,7 @@ rc: 0
 note: no non-emergency effort reaches 40: codex:gpt-6-luna
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 followup due: [ui-review] via claudeAgent: PR-4
-action: dispatch codex/gpt-6-2-sol @ low now; choose the reviewer when its step starts
+action: dispatch codex/gpt-6-2-sol @ low (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -82,7 +82,7 @@ reviewer (T3, different family): antigravity / gemini-4-neon @ medium (score 55,
   note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
 followup due: [ui-review] PR-4 (needs ui-ux-review; usable via claudeAgent)
-action: dispatch codex/gpt-6-2-sol @ low now; choose the reviewer when its step starts
+action: dispatch codex/gpt-6-2-sol @ low (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -94,7 +94,7 @@ rc: 0
 note: no non-emergency effort reaches 40: codex:gpt-6-luna
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 followup due: [ui-review] via claudeAgent: PR-4
-action: dispatch codex/gpt-6-2-sol @ low now; choose the reviewer when its step starts
+action: dispatch codex/gpt-6-2-sol @ low (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -113,7 +113,7 @@ reviewer (T2, different family): antigravity / gemini-4-neon @ low (score 44, po
   note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
 followup due: [ui-review] PR-4 (needs ui-ux-review; usable via claudeAgent)
-action: dispatch codex/gpt-6-2-sol @ low now; choose the reviewer when its step starts
+action: dispatch codex/gpt-6-2-sol @ low (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -125,7 +125,7 @@ rc: 0
 note: no non-emergency effort reaches 40: codex:gpt-6-luna
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 followup due: [ui-review] via claudeAgent: PR-4
-action: dispatch codex/gpt-6-2-sol @ low now; choose the reviewer when its step starts
+action: dispatch codex/gpt-6-2-sol @ low (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -144,7 +144,7 @@ reviewer (T2, different family): antigravity / gemini-4-neon @ low (score 44, po
   note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
 followup due: [ui-review] PR-4 (needs ui-ux-review; usable via claudeAgent)
-action: dispatch codex/gpt-6-2-sol @ low now; choose the reviewer when its step starts
+action: dispatch codex/gpt-6-2-sol @ low (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -156,7 +156,7 @@ rc: 0
 note: no non-emergency effort reaches 50: claudeAgent:claude-sonnet-5-5, codex:gpt-6-luna
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 followup due: [ui-review] via claudeAgent: PR-4
-action: dispatch codex/gpt-6-2-sol @ medium now; choose the reviewer when its step starts
+action: dispatch codex/gpt-6-2-sol @ medium (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -175,7 +175,7 @@ reviewer (T4, different family): antigravity / gemini-4-neon @ high (score 60, p
   note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
 followup due: [ui-review] PR-4 (needs ui-ux-review; usable via claudeAgent)
-action: dispatch codex/gpt-6-2-sol @ medium now; choose the reviewer when its step starts
+action: dispatch codex/gpt-6-2-sol @ medium (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -187,7 +187,7 @@ rc: 0
 note: no non-emergency effort reaches 50: claudeAgent:claude-sonnet-5-5, codex:gpt-6-luna
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 followup due: [ui-review] via claudeAgent: PR-4
-action: dispatch codex/gpt-6-2-sol @ medium now; choose the reviewer when its step starts
+action: dispatch codex/gpt-6-2-sol @ medium (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -206,7 +206,7 @@ reviewer (T3, different family): antigravity / gemini-4-neon @ medium (score 55,
   note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
 followup due: [ui-review] PR-4 (needs ui-ux-review; usable via claudeAgent)
-action: dispatch codex/gpt-6-2-sol @ medium now; choose the reviewer when its step starts
+action: dispatch codex/gpt-6-2-sol @ medium (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -218,7 +218,7 @@ rc: 0
 note: no non-emergency effort reaches 50: claudeAgent:claude-sonnet-5-5, codex:gpt-6-luna
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 followup due: [ui-review] via claudeAgent: PR-4
-action: dispatch codex/gpt-6-2-sol @ medium now; choose the reviewer when its step starts
+action: dispatch codex/gpt-6-2-sol @ medium (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -237,7 +237,7 @@ reviewer (T3, different family): antigravity / gemini-4-neon @ medium (score 55,
   note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
 followup due: [ui-review] PR-4 (needs ui-ux-review; usable via claudeAgent)
-action: dispatch codex/gpt-6-2-sol @ medium now; choose the reviewer when its step starts
+action: dispatch codex/gpt-6-2-sol @ medium (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -249,7 +249,7 @@ rc: 0
 note: no non-emergency effort reaches 57: claudeAgent:claude-sonnet-5-5, codex:gpt-6.2-sol, codex:gpt-6-luna
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 followup due: [ui-review] via claudeAgent: PR-4
-action: dispatch antigravity/gemini-4-neon @ high now; choose the reviewer when its step starts
+action: dispatch antigravity/gemini-4-neon @ high (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -268,7 +268,7 @@ reviewer (T4, different family): claudeAgent / claude-opus-5-5 @ xhigh (score 57
   note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
 followup due: [ui-review] PR-4 (needs ui-ux-review; usable via claudeAgent)
-action: dispatch antigravity/gemini-4-neon @ high now; choose the reviewer when its step starts
+action: dispatch antigravity/gemini-4-neon @ high (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -280,7 +280,7 @@ rc: 0
 note: no non-emergency effort reaches 57: claudeAgent:claude-sonnet-5-5, codex:gpt-6.2-sol, codex:gpt-6-luna
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 followup due: [ui-review] via claudeAgent: PR-4
-action: dispatch antigravity/gemini-4-neon @ high now; choose the reviewer when its step starts
+action: dispatch antigravity/gemini-4-neon @ high (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -299,7 +299,7 @@ reviewer (T4, different family): claudeAgent / claude-opus-5-5 @ xhigh (score 57
   note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
 followup due: [ui-review] PR-4 (needs ui-ux-review; usable via claudeAgent)
-action: dispatch antigravity/gemini-4-neon @ high now; choose the reviewer when its step starts
+action: dispatch antigravity/gemini-4-neon @ high (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -311,7 +311,7 @@ rc: 0
 note: no non-emergency effort reaches 57: claudeAgent:claude-sonnet-5-5, codex:gpt-6.2-sol, codex:gpt-6-luna
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 followup due: [ui-review] via claudeAgent: PR-4
-action: dispatch antigravity/gemini-4-neon @ high now; choose the reviewer when its step starts
+action: dispatch antigravity/gemini-4-neon @ high (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -330,7 +330,7 @@ reviewer (T4, different family): claudeAgent / claude-opus-5-5 @ xhigh (score 57
   note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
 followup due: [ui-review] PR-4 (needs ui-ux-review; usable via claudeAgent)
-action: dispatch antigravity/gemini-4-neon @ high now; choose the reviewer when its step starts
+action: dispatch antigravity/gemini-4-neon @ high (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -342,7 +342,7 @@ rc: 0
 note: no non-emergency effort reaches 57: claudeAgent:claude-sonnet-5-5, codex:gpt-6.2-sol, codex:gpt-6-luna
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 followup due: [ui-review] via claudeAgent: PR-4
-action: dispatch antigravity/gemini-4-neon @ high now; choose the reviewer when its step starts
+action: dispatch antigravity/gemini-4-neon @ high (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -361,7 +361,7 @@ reviewer (T4, different family): claudeAgent / claude-opus-5-5 @ xhigh (score 57
   note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
 followup due: [ui-review] PR-4 (needs ui-ux-review; usable via claudeAgent)
-action: dispatch antigravity/gemini-4-neon @ high now; choose the reviewer when its step starts
+action: dispatch antigravity/gemini-4-neon @ high (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -374,7 +374,7 @@ note: provider exhausted: spent
 note: group Claude and GPT models exhausted: antigravity:claude-sonnet-5-5
 note: pay-per-use/avoid, skipped: openai-api
 followup due: [ui-review] via claudeAgent_secondary_01: PR-4
-action: dispatch antigravity/gemini-4-hydrogen @ low now; choose the reviewer when its step starts
+action: dispatch antigravity/gemini-4-hydrogen @ low (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -393,7 +393,7 @@ reviewer (T1, different family): claudeAgent_secondary_01 / claude-haiku-5-5 @ m
   note: antigravity:claude-sonnet-5-5: group Claude and GPT models exhausted
   note: openai-api:gpt-6-2-sol: pay-per-use/avoid, skipped
 followup due: [ui-review] PR-4 (needs ui-ux-review; usable via claudeAgent_secondary_01)
-action: dispatch antigravity/gemini-4-hydrogen @ low now; choose the reviewer when its step starts
+action: dispatch antigravity/gemini-4-hydrogen @ low (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -406,7 +406,7 @@ note: provider exhausted: spent
 note: group Claude and GPT models exhausted: antigravity:claude-sonnet-5-5
 note: pay-per-use/avoid, skipped: openai-api
 followup due: [ui-review] via claudeAgent_secondary_01: PR-4
-action: dispatch antigravity/gemini-4-hydrogen @ low now; choose the reviewer when its step starts
+action: dispatch antigravity/gemini-4-hydrogen @ low (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -425,7 +425,7 @@ reviewer (T1, different family): claudeAgent_secondary_01 / claude-haiku-5-5 @ m
   note: antigravity:claude-sonnet-5-5: group Claude and GPT models exhausted
   note: openai-api:gpt-6-2-sol: pay-per-use/avoid, skipped
 followup due: [ui-review] PR-4 (needs ui-ux-review; usable via claudeAgent_secondary_01)
-action: dispatch antigravity/gemini-4-hydrogen @ low now; choose the reviewer when its step starts
+action: dispatch antigravity/gemini-4-hydrogen @ low (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -439,7 +439,7 @@ note: provider exhausted: spent
 note: group Claude and GPT models exhausted: antigravity:claude-sonnet-5-5
 note: pay-per-use/avoid, skipped: openai-api
 followup due: [ui-review] via claudeAgent_secondary_01: PR-4
-action: dispatch antigravity/gemini-4-hydrogen @ medium now; choose the reviewer when its step starts
+action: dispatch antigravity/gemini-4-hydrogen @ medium (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -458,7 +458,7 @@ reviewer (T3, different family): claudeAgent_secondary_01 / claude-opus-5-5 @ hi
   note: antigravity:claude-sonnet-5-5: group Claude and GPT models exhausted
   note: openai-api:gpt-6-2-sol: pay-per-use/avoid, skipped
 followup due: [ui-review] PR-4 (needs ui-ux-review; usable via claudeAgent_secondary_01)
-action: dispatch antigravity/gemini-4-hydrogen @ medium now; choose the reviewer when its step starts
+action: dispatch antigravity/gemini-4-hydrogen @ medium (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -472,7 +472,7 @@ note: provider exhausted: spent
 note: group Claude and GPT models exhausted: antigravity:claude-sonnet-5-5
 note: pay-per-use/avoid, skipped: openai-api
 followup due: [ui-review] via claudeAgent_secondary_01: PR-4
-action: dispatch antigravity/gemini-4-hydrogen @ medium now; choose the reviewer when its step starts
+action: dispatch antigravity/gemini-4-hydrogen @ medium (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -491,7 +491,7 @@ reviewer (T2, different family): claudeAgent_secondary_01 / claude-opus-5-5 @ me
   note: antigravity:claude-sonnet-5-5: group Claude and GPT models exhausted
   note: openai-api:gpt-6-2-sol: pay-per-use/avoid, skipped
 followup due: [ui-review] PR-4 (needs ui-ux-review; usable via claudeAgent_secondary_01)
-action: dispatch antigravity/gemini-4-hydrogen @ medium now; choose the reviewer when its step starts
+action: dispatch antigravity/gemini-4-hydrogen @ medium (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -505,7 +505,7 @@ note: provider exhausted: spent
 note: group Claude and GPT models exhausted: antigravity:claude-sonnet-5-5
 note: pay-per-use/avoid, skipped: openai-api
 followup due: [ui-review] via claudeAgent_secondary_01: PR-4
-action: dispatch antigravity/gemini-4-hydrogen @ medium now; choose the reviewer when its step starts
+action: dispatch antigravity/gemini-4-hydrogen @ medium (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -524,7 +524,7 @@ reviewer (T2, different family): claudeAgent_secondary_01 / claude-opus-5-5 @ me
   note: antigravity:claude-sonnet-5-5: group Claude and GPT models exhausted
   note: openai-api:gpt-6-2-sol: pay-per-use/avoid, skipped
 followup due: [ui-review] PR-4 (needs ui-ux-review; usable via claudeAgent_secondary_01)
-action: dispatch antigravity/gemini-4-hydrogen @ medium now; choose the reviewer when its step starts
+action: dispatch antigravity/gemini-4-hydrogen @ medium (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -538,7 +538,7 @@ note: provider exhausted: spent
 note: group Claude and GPT models exhausted: antigravity:claude-sonnet-5-5
 note: pay-per-use/avoid, skipped: openai-api
 followup due: [ui-review] via claudeAgent_secondary_01: PR-4
-action: dispatch antigravity/gemini-4-hydrogen @ high now; choose the reviewer when its step starts
+action: dispatch antigravity/gemini-4-hydrogen @ high (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -557,7 +557,7 @@ reviewer (T4, different family): claudeAgent_secondary_01 / claude-opus-5-5 @ xh
   note: antigravity:claude-sonnet-5-5: group Claude and GPT models exhausted
   note: openai-api:gpt-6-2-sol: pay-per-use/avoid, skipped
 followup due: [ui-review] PR-4 (needs ui-ux-review; usable via claudeAgent_secondary_01)
-action: dispatch antigravity/gemini-4-hydrogen @ high now; choose the reviewer when its step starts
+action: dispatch antigravity/gemini-4-hydrogen @ high (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -571,7 +571,7 @@ note: provider exhausted: spent
 note: group Claude and GPT models exhausted: antigravity:claude-sonnet-5-5
 note: pay-per-use/avoid, skipped: openai-api
 followup due: [ui-review] via claudeAgent_secondary_01: PR-4
-action: dispatch antigravity/gemini-4-hydrogen @ high now; choose the reviewer when its step starts
+action: dispatch antigravity/gemini-4-hydrogen @ high (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -590,7 +590,7 @@ reviewer (T3, different family): claudeAgent_secondary_01 / claude-opus-5-5 @ hi
   note: antigravity:claude-sonnet-5-5: group Claude and GPT models exhausted
   note: openai-api:gpt-6-2-sol: pay-per-use/avoid, skipped
 followup due: [ui-review] PR-4 (needs ui-ux-review; usable via claudeAgent_secondary_01)
-action: dispatch antigravity/gemini-4-hydrogen @ high now; choose the reviewer when its step starts
+action: dispatch antigravity/gemini-4-hydrogen @ high (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -604,7 +604,7 @@ note: provider exhausted: spent
 note: group Claude and GPT models exhausted: antigravity:claude-sonnet-5-5
 note: pay-per-use/avoid, skipped: openai-api
 followup due: [ui-review] via claudeAgent_secondary_01: PR-4
-action: dispatch antigravity/gemini-4-hydrogen @ high now; choose the reviewer when its step starts
+action: dispatch antigravity/gemini-4-hydrogen @ high (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -623,7 +623,7 @@ reviewer (T3, different family): claudeAgent_secondary_01 / claude-opus-5-5 @ hi
   note: antigravity:claude-sonnet-5-5: group Claude and GPT models exhausted
   note: openai-api:gpt-6-2-sol: pay-per-use/avoid, skipped
 followup due: [ui-review] PR-4 (needs ui-ux-review; usable via claudeAgent_secondary_01)
-action: dispatch antigravity/gemini-4-hydrogen @ high now; choose the reviewer when its step starts
+action: dispatch antigravity/gemini-4-hydrogen @ high (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -637,7 +637,7 @@ note: provider exhausted: spent
 note: group Claude and GPT models exhausted: antigravity:claude-sonnet-5-5
 note: pay-per-use/avoid, skipped: openai-api
 followup due: [ui-review] via claudeAgent_secondary_01: PR-4
-action: dispatch claudeAgent_secondary_01/claude-opus-5-5 @ xhigh now; choose the reviewer when its step starts
+action: dispatch claudeAgent_secondary_01/claude-opus-5-5 @ xhigh (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -657,7 +657,7 @@ reviewer (T4, same model, fresh conversation): claudeAgent_secondary_01 / claude
   note: antigravity:claude-sonnet-5-5: group Claude and GPT models exhausted
   note: openai-api:gpt-6-2-sol: pay-per-use/avoid, skipped
 followup due: [ui-review] PR-4 (needs ui-ux-review; usable via claudeAgent_secondary_01)
-action: dispatch claudeAgent_secondary_01/claude-opus-5-5 @ xhigh now; choose the reviewer when its step starts
+action: dispatch claudeAgent_secondary_01/claude-opus-5-5 @ xhigh (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -671,7 +671,7 @@ note: provider exhausted: spent
 note: group Claude and GPT models exhausted: antigravity:claude-sonnet-5-5
 note: pay-per-use/avoid, skipped: openai-api
 followup due: [ui-review] via claudeAgent_secondary_01: PR-4
-action: dispatch claudeAgent_secondary_01/claude-opus-5-5 @ xhigh now; choose the reviewer when its step starts
+action: dispatch claudeAgent_secondary_01/claude-opus-5-5 @ xhigh (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -691,7 +691,7 @@ reviewer (T4, different family, below tier): antigravity / gemini-4-hydrogen @ x
   note: antigravity:claude-sonnet-5-5: group Claude and GPT models exhausted
   note: openai-api:gpt-6-2-sol: pay-per-use/avoid, skipped
 followup due: [ui-review] PR-4 (needs ui-ux-review; usable via claudeAgent_secondary_01)
-action: dispatch claudeAgent_secondary_01/claude-opus-5-5 @ xhigh now; choose the reviewer when its step starts
+action: dispatch claudeAgent_secondary_01/claude-opus-5-5 @ xhigh (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -705,7 +705,7 @@ note: provider exhausted: spent
 note: group Claude and GPT models exhausted: antigravity:claude-sonnet-5-5
 note: pay-per-use/avoid, skipped: openai-api
 followup due: [ui-review] via claudeAgent_secondary_01: PR-4
-action: dispatch claudeAgent_secondary_01/claude-opus-5-5 @ xhigh now; choose the reviewer when its step starts
+action: dispatch claudeAgent_secondary_01/claude-opus-5-5 @ xhigh (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -725,7 +725,7 @@ reviewer (T4, different family, below tier): antigravity / gemini-4-hydrogen @ x
   note: antigravity:claude-sonnet-5-5: group Claude and GPT models exhausted
   note: openai-api:gpt-6-2-sol: pay-per-use/avoid, skipped
 followup due: [ui-review] PR-4 (needs ui-ux-review; usable via claudeAgent_secondary_01)
-action: dispatch claudeAgent_secondary_01/claude-opus-5-5 @ xhigh now; choose the reviewer when its step starts
+action: dispatch claudeAgent_secondary_01/claude-opus-5-5 @ xhigh (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -739,7 +739,7 @@ note: provider exhausted: spent
 note: group Claude and GPT models exhausted: antigravity:claude-sonnet-5-5
 note: pay-per-use/avoid, skipped: openai-api
 followup due: [ui-review] via claudeAgent_secondary_01: PR-4
-action: dispatch claudeAgent_secondary_01/claude-opus-5-5 @ xhigh now; choose the reviewer when its step starts
+action: dispatch claudeAgent_secondary_01/claude-opus-5-5 @ xhigh (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -759,7 +759,7 @@ reviewer (T4, same model, fresh conversation): claudeAgent_secondary_01 / claude
   note: antigravity:claude-sonnet-5-5: group Claude and GPT models exhausted
   note: openai-api:gpt-6-2-sol: pay-per-use/avoid, skipped
 followup due: [ui-review] PR-4 (needs ui-ux-review; usable via claudeAgent_secondary_01)
-action: dispatch claudeAgent_secondary_01/claude-opus-5-5 @ xhigh now; choose the reviewer when its step starts
+action: dispatch claudeAgent_secondary_01/claude-opus-5-5 @ xhigh (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -770,7 +770,7 @@ followups:
 rc: 0
 note: emergency, skipped: codex:gpt-6-2-astra, claudeAgent:claude-fable-5-2
 note: unrated -> research once (references/research-unrated.md): antigravity:gemini-pro-orchestrator-neon
-action: dispatch codex/gpt-6-1-terra @ none now; choose the reviewer when its step starts
+action: dispatch codex/gpt-6-1-terra @ none (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -787,7 +787,7 @@ reviewer (T1, same model, fresh conversation): codex / gpt-6-1-terra @ none (sco
   note: codex:gpt-6-1-terra: pace unavailable
   note: antigravity:gemini-pro-orchestrator-neon: unrated -> research once (references/research-unrated.md)
   note: claudeAgent:claude-fable-5-2: emergency, skipped
-action: dispatch codex/gpt-6-1-terra @ none now; choose the reviewer when its step starts
+action: dispatch codex/gpt-6-1-terra @ none (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -798,7 +798,7 @@ followups:
 rc: 0
 note: emergency, skipped: codex:gpt-6-2-astra, claudeAgent:claude-fable-5-2
 note: unrated -> research once (references/research-unrated.md): antigravity:gemini-pro-orchestrator-neon
-action: dispatch codex/gpt-6-1-terra @ none now; choose the reviewer when its step starts
+action: dispatch codex/gpt-6-1-terra @ none (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -815,7 +815,7 @@ reviewer (T1, same model, fresh conversation): codex / gpt-6-1-terra @ none (sco
   note: codex:gpt-6-1-terra: pace unavailable
   note: antigravity:gemini-pro-orchestrator-neon: unrated -> research once (references/research-unrated.md)
   note: claudeAgent:claude-fable-5-2: emergency, skipped
-action: dispatch codex/gpt-6-1-terra @ none now; choose the reviewer when its step starts
+action: dispatch codex/gpt-6-1-terra @ none (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -826,7 +826,7 @@ followups:
 rc: 0
 note: emergency, skipped: codex:gpt-6-2-astra, claudeAgent:claude-fable-5-2
 note: unrated -> research once (references/research-unrated.md): antigravity:gemini-pro-orchestrator-neon
-action: dispatch codex/gpt-6-1-terra @ high now; choose the reviewer when its step starts
+action: dispatch codex/gpt-6-1-terra @ high (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -843,7 +843,7 @@ reviewer (T3, same model, fresh conversation, below tier): codex / gpt-6-1-terra
   note: codex:gpt-6-1-terra: pace unavailable
   note: antigravity:gemini-pro-orchestrator-neon: unrated -> research once (references/research-unrated.md)
   note: claudeAgent:claude-fable-5-2: emergency, skipped
-action: dispatch codex/gpt-6-1-terra @ high now; choose the reviewer when its step starts
+action: dispatch codex/gpt-6-1-terra @ high (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -854,7 +854,7 @@ followups:
 rc: 0
 note: emergency, skipped: codex:gpt-6-2-astra, claudeAgent:claude-fable-5-2
 note: unrated -> research once (references/research-unrated.md): antigravity:gemini-pro-orchestrator-neon
-action: dispatch codex/gpt-6-1-terra @ high now; choose the reviewer when its step starts
+action: dispatch codex/gpt-6-1-terra @ high (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -871,7 +871,7 @@ reviewer (T2, same model, fresh conversation): codex / gpt-6-1-terra @ high (sco
   note: codex:gpt-6-1-terra: pace unavailable
   note: antigravity:gemini-pro-orchestrator-neon: unrated -> research once (references/research-unrated.md)
   note: claudeAgent:claude-fable-5-2: emergency, skipped
-action: dispatch codex/gpt-6-1-terra @ high now; choose the reviewer when its step starts
+action: dispatch codex/gpt-6-1-terra @ high (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -882,7 +882,7 @@ followups:
 rc: 0
 note: emergency, skipped: codex:gpt-6-2-astra, claudeAgent:claude-fable-5-2
 note: unrated -> research once (references/research-unrated.md): antigravity:gemini-pro-orchestrator-neon
-action: dispatch codex/gpt-6-1-terra @ high now; choose the reviewer when its step starts
+action: dispatch codex/gpt-6-1-terra @ high (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -899,7 +899,7 @@ reviewer (T2, same model, fresh conversation): codex / gpt-6-1-terra @ high (sco
   note: codex:gpt-6-1-terra: pace unavailable
   note: antigravity:gemini-pro-orchestrator-neon: unrated -> research once (references/research-unrated.md)
   note: claudeAgent:claude-fable-5-2: emergency, skipped
-action: dispatch codex/gpt-6-1-terra @ high now; choose the reviewer when its step starts
+action: dispatch codex/gpt-6-1-terra @ high (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1099,7 +1099,7 @@ followups:
 rc: 0
 note: provider exhausted: spent (2)
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
-action: dispatch codex/gpt-6-luna @ high now; choose the reviewer when its step starts
+action: dispatch codex/gpt-6-luna @ high (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1117,7 +1117,7 @@ reviewer (T1, same family, different model, fresh context): codex / gpt-6-1-terr
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
   note: codex:gpt-6-1-terra: pace unavailable
   note: codex:gpt-6-luna: pace unavailable
-action: dispatch codex/gpt-6-luna @ high now; choose the reviewer when its step starts
+action: dispatch codex/gpt-6-luna @ high (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1128,7 +1128,7 @@ followups:
 rc: 0
 note: provider exhausted: spent (2)
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
-action: dispatch codex/gpt-6-luna @ high now; choose the reviewer when its step starts
+action: dispatch codex/gpt-6-luna @ high (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1146,7 +1146,7 @@ reviewer (T1, same family, different model, fresh context): codex / gpt-6-1-terr
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
   note: codex:gpt-6-1-terra: pace unavailable
   note: codex:gpt-6-luna: pace unavailable
-action: dispatch codex/gpt-6-luna @ high now; choose the reviewer when its step starts
+action: dispatch codex/gpt-6-luna @ high (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1158,7 +1158,7 @@ rc: 0
 note: provider exhausted: spent (2)
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 note: no non-emergency effort reaches 40: codex:gpt-6-luna
-action: dispatch codex/gpt-6-1-terra @ high now; choose the reviewer when its step starts
+action: dispatch codex/gpt-6-1-terra @ high (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1175,7 +1175,7 @@ reviewer (T3): high-risk work under stage takes a reviewer meeting T3 (>= 50); w
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
   note: codex:gpt-6-1-terra: pace unavailable
   note: codex:gpt-6-luna: no non-emergency effort reaches 40
-action: dispatch codex/gpt-6-1-terra @ high now; choose the reviewer when its step starts
+action: dispatch codex/gpt-6-1-terra @ high (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1187,7 +1187,7 @@ rc: 0
 note: provider exhausted: spent (2)
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 note: no non-emergency effort reaches 40: codex:gpt-6-luna
-action: dispatch codex/gpt-6-1-terra @ high now; choose the reviewer when its step starts
+action: dispatch codex/gpt-6-1-terra @ high (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1205,7 +1205,7 @@ reviewer (T2, same family, different model, fresh context, below tier): codex / 
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
   note: codex:gpt-6-1-terra: pace unavailable
   note: codex:gpt-6-luna: no non-emergency effort reaches 40
-action: dispatch codex/gpt-6-1-terra @ high now; choose the reviewer when its step starts
+action: dispatch codex/gpt-6-1-terra @ high (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1217,7 +1217,7 @@ rc: 0
 note: provider exhausted: spent (2)
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 note: no non-emergency effort reaches 40: codex:gpt-6-luna
-action: dispatch codex/gpt-6-1-terra @ high now; choose the reviewer when its step starts
+action: dispatch codex/gpt-6-1-terra @ high (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1235,7 +1235,7 @@ reviewer (T2, same family, different model, fresh context, below tier): codex / 
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
   note: codex:gpt-6-1-terra: pace unavailable
   note: codex:gpt-6-luna: no non-emergency effort reaches 40
-action: dispatch codex/gpt-6-1-terra @ high now; choose the reviewer when its step starts
+action: dispatch codex/gpt-6-1-terra @ high (service_tier=default) now; choose the reviewer when its step starts
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1248,7 +1248,7 @@ followup recorded: [resume] item-standard-high (needs T3, after 2026-11-25T00:02
 note: provider exhausted: spent (2)
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 note: no non-emergency effort reaches 50: codex:gpt-6-1-terra, codex:gpt-6-luna
-action: stage: dispatch Phase 1 codex/gpt-6-1-terra @ xhigh now; switch to spent/gpt-6-2-sol @ medium at the Phase 1 boundary (earliest reset 2026-11-25T00:00:00+00:00), with a resume double check at 2026-11-25T00:02:00+00:00
+action: stage: dispatch Phase 1 codex/gpt-6-1-terra @ xhigh (service_tier=default) now; switch to spent/gpt-6-2-sol @ medium at the Phase 1 boundary (earliest reset 2026-11-25T00:00:00+00:00), with a resume double check at 2026-11-25T00:02:00+00:00
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1273,7 +1273,7 @@ reviewer (T4): high-risk work under stage takes a reviewer meeting T4 (>= 57); s
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
   note: codex:gpt-6-1-terra: no non-emergency effort reaches 50
   note: codex:gpt-6-luna: no non-emergency effort reaches 50
-action: stage: dispatch Phase 1 codex/gpt-6-1-terra @ xhigh now; switch to spent/gpt-6-2-sol @ medium at the Phase 1 boundary (earliest reset 2026-11-25T00:00:00+00:00), with a resume double check at 2026-11-25T00:02:00+00:00
+action: stage: dispatch Phase 1 codex/gpt-6-1-terra @ xhigh (service_tier=default) now; switch to spent/gpt-6-2-sol @ medium at the Phase 1 boundary (earliest reset 2026-11-25T00:00:00+00:00), with a resume double check at 2026-11-25T00:02:00+00:00
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1291,7 +1291,7 @@ followup recorded: [resume] item-hard-low (needs T3, after 2026-11-25T00:02:00+0
 note: provider exhausted: spent (2)
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 note: no non-emergency effort reaches 50: codex:gpt-6-1-terra, codex:gpt-6-luna
-action: stage: dispatch Phase 1 codex/gpt-6-1-terra @ xhigh now; switch to spent/gpt-6-2-sol @ medium at the Phase 1 boundary (earliest reset 2026-11-25T00:00:00+00:00), with a resume double check at 2026-11-25T00:02:00+00:00
+action: stage: dispatch Phase 1 codex/gpt-6-1-terra @ xhigh (service_tier=default) now; switch to spent/gpt-6-2-sol @ medium at the Phase 1 boundary (earliest reset 2026-11-25T00:00:00+00:00), with a resume double check at 2026-11-25T00:02:00+00:00
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1316,7 +1316,7 @@ reviewer (T3): select when the review step starts in phase 2 (fallback order)
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
   note: codex:gpt-6-1-terra: no non-emergency effort reaches 50
   note: codex:gpt-6-luna: no non-emergency effort reaches 50
-action: stage: dispatch Phase 1 codex/gpt-6-1-terra @ xhigh now; switch to spent/gpt-6-2-sol @ medium at the Phase 1 boundary (earliest reset 2026-11-25T00:00:00+00:00), with a resume double check at 2026-11-25T00:02:00+00:00
+action: stage: dispatch Phase 1 codex/gpt-6-1-terra @ xhigh (service_tier=default) now; switch to spent/gpt-6-2-sol @ medium at the Phase 1 boundary (earliest reset 2026-11-25T00:00:00+00:00), with a resume double check at 2026-11-25T00:02:00+00:00
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1334,7 +1334,7 @@ followup recorded: [resume] item-hard-medium (needs T3, after 2026-11-25T00:02:0
 note: provider exhausted: spent (2)
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 note: no non-emergency effort reaches 50: codex:gpt-6-1-terra, codex:gpt-6-luna
-action: stage: dispatch Phase 1 codex/gpt-6-1-terra @ xhigh now; switch to spent/gpt-6-2-sol @ medium at the Phase 1 boundary (earliest reset 2026-11-25T00:00:00+00:00), with a resume double check at 2026-11-25T00:02:00+00:00
+action: stage: dispatch Phase 1 codex/gpt-6-1-terra @ xhigh (service_tier=default) now; switch to spent/gpt-6-2-sol @ medium at the Phase 1 boundary (earliest reset 2026-11-25T00:00:00+00:00), with a resume double check at 2026-11-25T00:02:00+00:00
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1359,7 +1359,7 @@ reviewer (T3): select when the review step starts in phase 2 (fallback order)
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
   note: codex:gpt-6-1-terra: no non-emergency effort reaches 50
   note: codex:gpt-6-luna: no non-emergency effort reaches 50
-action: stage: dispatch Phase 1 codex/gpt-6-1-terra @ xhigh now; switch to spent/gpt-6-2-sol @ medium at the Phase 1 boundary (earliest reset 2026-11-25T00:00:00+00:00), with a resume double check at 2026-11-25T00:02:00+00:00
+action: stage: dispatch Phase 1 codex/gpt-6-1-terra @ xhigh (service_tier=default) now; switch to spent/gpt-6-2-sol @ medium at the Phase 1 boundary (earliest reset 2026-11-25T00:00:00+00:00), with a resume double check at 2026-11-25T00:02:00+00:00
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1377,7 +1377,7 @@ followup recorded: [resume] item-hard-high (needs T4, after 2026-11-25T00:02:00+
 note: provider exhausted: spent (2)
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 note: no non-emergency effort reaches 57: codex:gpt-6-1-terra, codex:gpt-6-luna
-action: stage: dispatch Phase 1 codex/gpt-6-1-terra @ xhigh now; switch to spent/claude-opus-5-5 @ xhigh at the Phase 1 boundary (earliest reset 2026-11-25T00:00:00+00:00), with a resume double check at 2026-11-25T00:02:00+00:00
+action: stage: dispatch Phase 1 codex/gpt-6-1-terra @ xhigh (service_tier=default) now; switch to spent/claude-opus-5-5 @ xhigh at the Phase 1 boundary (earliest reset 2026-11-25T00:00:00+00:00), with a resume double check at 2026-11-25T00:02:00+00:00
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1402,7 +1402,7 @@ reviewer (T4): high-risk work under stage takes a reviewer meeting T4 (>= 57); s
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
   note: codex:gpt-6-1-terra: no non-emergency effort reaches 57
   note: codex:gpt-6-luna: no non-emergency effort reaches 57
-action: stage: dispatch Phase 1 codex/gpt-6-1-terra @ xhigh now; switch to spent/claude-opus-5-5 @ xhigh at the Phase 1 boundary (earliest reset 2026-11-25T00:00:00+00:00), with a resume double check at 2026-11-25T00:02:00+00:00
+action: stage: dispatch Phase 1 codex/gpt-6-1-terra @ xhigh (service_tier=default) now; switch to spent/claude-opus-5-5 @ xhigh at the Phase 1 boundary (earliest reset 2026-11-25T00:00:00+00:00), with a resume double check at 2026-11-25T00:02:00+00:00
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1420,7 +1420,7 @@ followup recorded: [resume] item-frontier-low (needs T4, after 2026-11-25T00:02:
 note: provider exhausted: spent (2)
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 note: no non-emergency effort reaches 57: codex:gpt-6-1-terra, codex:gpt-6-luna
-action: stage: dispatch Phase 1 codex/gpt-6-1-terra @ xhigh now; switch to spent/claude-opus-5-5 @ xhigh at the Phase 1 boundary (earliest reset 2026-11-25T00:00:00+00:00), with a resume double check at 2026-11-25T00:02:00+00:00
+action: stage: dispatch Phase 1 codex/gpt-6-1-terra @ xhigh (service_tier=default) now; switch to spent/claude-opus-5-5 @ xhigh at the Phase 1 boundary (earliest reset 2026-11-25T00:00:00+00:00), with a resume double check at 2026-11-25T00:02:00+00:00
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1445,7 +1445,7 @@ reviewer (T4): select when the review step starts in phase 2 (fallback order)
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
   note: codex:gpt-6-1-terra: no non-emergency effort reaches 57
   note: codex:gpt-6-luna: no non-emergency effort reaches 57
-action: stage: dispatch Phase 1 codex/gpt-6-1-terra @ xhigh now; switch to spent/claude-opus-5-5 @ xhigh at the Phase 1 boundary (earliest reset 2026-11-25T00:00:00+00:00), with a resume double check at 2026-11-25T00:02:00+00:00
+action: stage: dispatch Phase 1 codex/gpt-6-1-terra @ xhigh (service_tier=default) now; switch to spent/claude-opus-5-5 @ xhigh at the Phase 1 boundary (earliest reset 2026-11-25T00:00:00+00:00), with a resume double check at 2026-11-25T00:02:00+00:00
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1463,7 +1463,7 @@ followup recorded: [resume] item-frontier-medium (needs T4, after 2026-11-25T00:
 note: provider exhausted: spent (2)
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 note: no non-emergency effort reaches 57: codex:gpt-6-1-terra, codex:gpt-6-luna
-action: stage: dispatch Phase 1 codex/gpt-6-1-terra @ xhigh now; switch to spent/claude-opus-5-5 @ xhigh at the Phase 1 boundary (earliest reset 2026-11-25T00:00:00+00:00), with a resume double check at 2026-11-25T00:02:00+00:00
+action: stage: dispatch Phase 1 codex/gpt-6-1-terra @ xhigh (service_tier=default) now; switch to spent/claude-opus-5-5 @ xhigh at the Phase 1 boundary (earliest reset 2026-11-25T00:00:00+00:00), with a resume double check at 2026-11-25T00:02:00+00:00
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1488,7 +1488,7 @@ reviewer (T4): select when the review step starts in phase 2 (fallback order)
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
   note: codex:gpt-6-1-terra: no non-emergency effort reaches 57
   note: codex:gpt-6-luna: no non-emergency effort reaches 57
-action: stage: dispatch Phase 1 codex/gpt-6-1-terra @ xhigh now; switch to spent/claude-opus-5-5 @ xhigh at the Phase 1 boundary (earliest reset 2026-11-25T00:00:00+00:00), with a resume double check at 2026-11-25T00:02:00+00:00
+action: stage: dispatch Phase 1 codex/gpt-6-1-terra @ xhigh (service_tier=default) now; switch to spent/claude-opus-5-5 @ xhigh at the Phase 1 boundary (earliest reset 2026-11-25T00:00:00+00:00), with a resume double check at 2026-11-25T00:02:00+00:00
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1506,7 +1506,7 @@ followup recorded: [resume] item-frontier-high (needs T4, after 2026-11-25T00:02
 note: provider exhausted: spent (2)
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 note: no non-emergency effort reaches 57: codex:gpt-6-1-terra, codex:gpt-6-luna
-action: stage: dispatch Phase 1 codex/gpt-6-1-terra @ xhigh now; switch to spent/claude-opus-5-5 @ xhigh at the Phase 1 boundary (earliest reset 2026-11-25T00:00:00+00:00), with a resume double check at 2026-11-25T00:02:00+00:00
+action: stage: dispatch Phase 1 codex/gpt-6-1-terra @ xhigh (service_tier=default) now; switch to spent/claude-opus-5-5 @ xhigh at the Phase 1 boundary (earliest reset 2026-11-25T00:00:00+00:00), with a resume double check at 2026-11-25T00:02:00+00:00
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1531,7 +1531,7 @@ reviewer (T4): high-risk work under stage takes a reviewer meeting T4 (>= 57); s
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
   note: codex:gpt-6-1-terra: no non-emergency effort reaches 57
   note: codex:gpt-6-luna: no non-emergency effort reaches 57
-action: stage: dispatch Phase 1 codex/gpt-6-1-terra @ xhigh now; switch to spent/claude-opus-5-5 @ xhigh at the Phase 1 boundary (earliest reset 2026-11-25T00:00:00+00:00), with a resume double check at 2026-11-25T00:02:00+00:00
+action: stage: dispatch Phase 1 codex/gpt-6-1-terra @ xhigh (service_tier=default) now; switch to spent/claude-opus-5-5 @ xhigh at the Phase 1 boundary (earliest reset 2026-11-25T00:00:00+00:00), with a resume double check at 2026-11-25T00:02:00+00:00
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1549,7 +1549,7 @@ followup recorded: [resume] current-task (needs T4, after 2026-11-25T00:02:00+00
 note: provider exhausted: spent (2)
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 note: no non-emergency effort reaches 57: codex:gpt-6-1-terra, codex:gpt-6-luna
-action: stage: dispatch Phase 1 codex/gpt-6-1-terra @ xhigh now; switch to spent/claude-opus-5-5 @ xhigh at the Phase 1 boundary (earliest reset 2026-11-25T00:00:00+00:00), with a resume double check at 2026-11-25T00:02:00+00:00
+action: stage: dispatch Phase 1 codex/gpt-6-1-terra @ xhigh (service_tier=default) now; switch to spent/claude-opus-5-5 @ xhigh at the Phase 1 boundary (earliest reset 2026-11-25T00:00:00+00:00), with a resume double check at 2026-11-25T00:02:00+00:00
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1574,7 +1574,7 @@ reviewer (T4): high-risk work under stage takes a reviewer meeting T4 (>= 57); s
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
   note: codex:gpt-6-1-terra: no non-emergency effort reaches 57
   note: codex:gpt-6-luna: no non-emergency effort reaches 57
-action: stage: dispatch Phase 1 codex/gpt-6-1-terra @ xhigh now; switch to spent/claude-opus-5-5 @ xhigh at the Phase 1 boundary (earliest reset 2026-11-25T00:00:00+00:00), with a resume double check at 2026-11-25T00:02:00+00:00
+action: stage: dispatch Phase 1 codex/gpt-6-1-terra @ xhigh (service_tier=default) now; switch to spent/claude-opus-5-5 @ xhigh at the Phase 1 boundary (earliest reset 2026-11-25T00:00:00+00:00), with a resume double check at 2026-11-25T00:02:00+00:00
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1592,7 +1592,7 @@ followup recorded: [resume] ui-1 (needs T4, after 2026-11-25T00:02:00+00:00)
 note: provider exhausted: spent (2)
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 note: no non-emergency effort reaches 57: codex:gpt-6-1-terra, codex:gpt-6-luna
-action: stage: dispatch Phase 1 codex/gpt-6-1-terra @ xhigh now; switch to spent/claude-opus-5-5 @ xhigh at the Phase 1 boundary (earliest reset 2026-11-25T00:00:00+00:00), with a resume double check at 2026-11-25T00:02:00+00:00
+action: stage: dispatch Phase 1 codex/gpt-6-1-terra @ xhigh (service_tier=default) now; switch to spent/claude-opus-5-5 @ xhigh at the Phase 1 boundary (earliest reset 2026-11-25T00:00:00+00:00), with a resume double check at 2026-11-25T00:02:00+00:00
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1617,7 +1617,7 @@ reviewer (T4): high-risk work under stage takes a reviewer meeting T4 (>= 57); s
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
   note: codex:gpt-6-1-terra: no non-emergency effort reaches 57
   note: codex:gpt-6-luna: no non-emergency effort reaches 57
-action: stage: dispatch Phase 1 codex/gpt-6-1-terra @ xhigh now; switch to spent/claude-opus-5-5 @ xhigh at the Phase 1 boundary (earliest reset 2026-11-25T00:00:00+00:00), with a resume double check at 2026-11-25T00:02:00+00:00
+action: stage: dispatch Phase 1 codex/gpt-6-1-terra @ xhigh (service_tier=default) now; switch to spent/claude-opus-5-5 @ xhigh at the Phase 1 boundary (earliest reset 2026-11-25T00:00:00+00:00), with a resume double check at 2026-11-25T00:02:00+00:00
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1635,7 +1635,7 @@ followup recorded: [resume] current-task (needs T4, after 2026-11-25T00:02:00+00
 note: provider exhausted: spent (2)
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 note: no non-emergency effort reaches 57: codex:gpt-6-1-terra, codex:gpt-6-luna
-action: stage: dispatch Phase 1 codex/gpt-6-1-terra @ xhigh now; switch to spent/claude-opus-5-5 @ xhigh at the Phase 1 boundary (earliest reset 2026-11-25T00:00:00+00:00), with a resume double check at 2026-11-25T00:02:00+00:00
+action: stage: dispatch Phase 1 codex/gpt-6-1-terra @ xhigh (service_tier=default) now; switch to spent/claude-opus-5-5 @ xhigh at the Phase 1 boundary (earliest reset 2026-11-25T00:00:00+00:00), with a resume double check at 2026-11-25T00:02:00+00:00
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1660,7 +1660,7 @@ reviewer (T4): high-risk work under stage takes a reviewer meeting T4 (>= 57); s
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
   note: codex:gpt-6-1-terra: no non-emergency effort reaches 57
   note: codex:gpt-6-luna: no non-emergency effort reaches 57
-action: stage: dispatch Phase 1 codex/gpt-6-1-terra @ xhigh now; switch to spent/claude-opus-5-5 @ xhigh at the Phase 1 boundary (earliest reset 2026-11-25T00:00:00+00:00), with a resume double check at 2026-11-25T00:02:00+00:00
+action: stage: dispatch Phase 1 codex/gpt-6-1-terra @ xhigh (service_tier=default) now; switch to spent/claude-opus-5-5 @ xhigh at the Phase 1 boundary (earliest reset 2026-11-25T00:00:00+00:00), with a resume double check at 2026-11-25T00:02:00+00:00
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1678,7 +1678,7 @@ followup recorded: [resume] current-task (needs T4, after 2026-11-25T00:02:00+00
 note: provider exhausted: spent (2)
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 note: no non-emergency effort reaches 57: codex:gpt-6-1-terra, codex:gpt-6-luna
-action: stage: dispatch Phase 1 codex/gpt-6-1-terra @ xhigh now; switch to spent/claude-opus-5-5 @ xhigh at the Phase 1 boundary (earliest reset 2026-11-25T00:00:00+00:00), with a resume double check at 2026-11-25T00:02:00+00:00
+action: stage: dispatch Phase 1 codex/gpt-6-1-terra @ xhigh (service_tier=default) now; switch to spent/claude-opus-5-5 @ xhigh at the Phase 1 boundary (earliest reset 2026-11-25T00:00:00+00:00), with a resume double check at 2026-11-25T00:02:00+00:00
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1704,7 +1704,7 @@ reviewer (T4): high-risk work under stage takes a reviewer meeting T4 (>= 57); s
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
   note: codex:gpt-6-1-terra: no non-emergency effort reaches 57
   note: codex:gpt-6-luna: no non-emergency effort reaches 57
-action: stage: dispatch Phase 1 codex/gpt-6-1-terra @ xhigh now; switch to spent/claude-opus-5-5 @ xhigh at the Phase 1 boundary (earliest reset 2026-11-25T00:00:00+00:00), with a resume double check at 2026-11-25T00:02:00+00:00
+action: stage: dispatch Phase 1 codex/gpt-6-1-terra @ xhigh (service_tier=default) now; switch to spent/claude-opus-5-5 @ xhigh at the Phase 1 boundary (earliest reset 2026-11-25T00:00:00+00:00), with a resume double check at 2026-11-25T00:02:00+00:00
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1723,7 +1723,7 @@ followup recorded: [resume] bt-1 (needs T4, after 2026-11-25T00:02:00+00:00)
 note: provider exhausted: spent (2)
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 note: no non-emergency effort reaches 57: codex:gpt-6-1-terra, codex:gpt-6-luna
-action: dispatch codex/gpt-6-1-terra @ xhigh now (below T4); choose the reviewer when its step starts; mark it provisional (log --provisional)
+action: dispatch codex/gpt-6-1-terra @ xhigh (service_tier=default) now (below T4); choose the reviewer when its step starts; mark it provisional (log --provisional)
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1747,7 +1747,7 @@ reviewer (T4): high-risk work under proceed takes a reviewer meeting T4 (>= 57);
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
   note: codex:gpt-6-1-terra: no non-emergency effort reaches 57
   note: codex:gpt-6-luna: no non-emergency effort reaches 57
-action: dispatch codex/gpt-6-1-terra @ xhigh now (below T4); choose the reviewer when its step starts; mark it provisional (log --provisional)
+action: dispatch codex/gpt-6-1-terra @ xhigh (service_tier=default) now (below T4); choose the reviewer when its step starts; mark it provisional (log --provisional)
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1802,7 +1802,7 @@ followups:
     on_recovery: true
 === select --role reviewer --complexity standard --risk low --implementer gpt-6-2-sol --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-action: dispatch reviewer antigravity/gemini-4-neon @ low now
+action: dispatch reviewer antigravity/gemini-4-neon @ low (service_tier=default) now
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1818,7 +1818,7 @@ implementer (given): openai / gpt-6-2-sol
   note: codex:gpt-6.2-sol: pace unavailable
   note: antigravity:gemini-4-neon: pace unavailable
 reviewer (T2, different family): antigravity / gemini-4-neon @ low (score 44, policy spend-first)
-action: dispatch reviewer antigravity/gemini-4-neon @ low now
+action: dispatch reviewer antigravity/gemini-4-neon @ low (service_tier=default) now
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1827,7 +1827,7 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --role reviewer --complexity standard --risk high --implementer gpt-6-2-sol --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-action: dispatch reviewer antigravity/gemini-4-neon @ high now
+action: dispatch reviewer antigravity/gemini-4-neon @ high (service_tier=default) now
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1841,7 +1841,7 @@ implementer (given): openai / gpt-6-2-sol
   note: claudeAgent:claude-opus-5-5: pace unavailable
   note: antigravity:gemini-4-neon: pace unavailable
 reviewer (T4, different family): antigravity / gemini-4-neon @ high (score 60, policy spend-first)
-action: dispatch reviewer antigravity/gemini-4-neon @ high now
+action: dispatch reviewer antigravity/gemini-4-neon @ high (service_tier=default) now
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1850,7 +1850,7 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --role reviewer --complexity hard --risk medium --implementer gpt-6-2-sol --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-action: dispatch reviewer antigravity/gemini-4-neon @ medium now
+action: dispatch reviewer antigravity/gemini-4-neon @ medium (service_tier=default) now
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1865,7 +1865,7 @@ implementer (given): openai / gpt-6-2-sol
   note: codex:gpt-6.2-sol: pace unavailable
   note: antigravity:gemini-4-neon: pace unavailable
 reviewer (T3, different family): antigravity / gemini-4-neon @ medium (score 55, policy spend-first)
-action: dispatch reviewer antigravity/gemini-4-neon @ medium now
+action: dispatch reviewer antigravity/gemini-4-neon @ medium (service_tier=default) now
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1874,7 +1874,7 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --role reviewer --complexity frontier --risk high --implementer gpt-6-2-sol --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-action: dispatch reviewer antigravity/gemini-4-neon @ high now
+action: dispatch reviewer antigravity/gemini-4-neon @ high (service_tier=default) now
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1888,7 +1888,7 @@ implementer (given): openai / gpt-6-2-sol
   note: claudeAgent:claude-opus-5-5: pace unavailable
   note: antigravity:gemini-4-neon: pace unavailable
 reviewer (T4, different family): antigravity / gemini-4-neon @ high (score 60, policy spend-first)
-action: dispatch reviewer antigravity/gemini-4-neon @ high now
+action: dispatch reviewer antigravity/gemini-4-neon @ high (service_tier=default) now
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1897,7 +1897,7 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --role reviewer --complexity standard --risk low --implementer gpt-6-2-sol --available claudeAgent_secondary_01:claude-opus-5-5,claudeAgent_secondary_01:claude-haiku-5-5,spent:gpt-6-2-sol,antigravity:gemini-4-hydrogen,antigravity:claude-sonnet-5-5,openai-api:gpt-6-2-sol --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-action: dispatch reviewer antigravity/gemini-4-hydrogen @ medium now
+action: dispatch reviewer antigravity/gemini-4-hydrogen @ medium (service_tier=default) now
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1911,7 +1911,7 @@ implementer (given): openai / gpt-6-2-sol
   note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
   note: antigravity:gemini-4-hydrogen: pace unavailable
 reviewer (T2, different family): antigravity / gemini-4-hydrogen @ medium (score 41, policy spend-first)
-action: dispatch reviewer antigravity/gemini-4-hydrogen @ medium now
+action: dispatch reviewer antigravity/gemini-4-hydrogen @ medium (service_tier=default) now
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1920,7 +1920,7 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --role reviewer --complexity standard --risk high --implementer gpt-6-2-sol --available claudeAgent_secondary_01:claude-opus-5-5,claudeAgent_secondary_01:claude-haiku-5-5,spent:gpt-6-2-sol,antigravity:gemini-4-hydrogen,antigravity:claude-sonnet-5-5,openai-api:gpt-6-2-sol --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh now
+action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh (service_tier=default) now
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1933,7 +1933,7 @@ tier T3 (>= 50); reviewer tier T4 (>= 57)
 implementer (given): openai / gpt-6-2-sol
   note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
 reviewer (T4, different family): claudeAgent_secondary_01 / claude-opus-5-5 @ xhigh (score 57.44, policy normal, status low)
-action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh now
+action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh (service_tier=default) now
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1942,7 +1942,7 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --role reviewer --complexity hard --risk medium --implementer gpt-6-2-sol --available claudeAgent_secondary_01:claude-opus-5-5,claudeAgent_secondary_01:claude-haiku-5-5,spent:gpt-6-2-sol,antigravity:gemini-4-hydrogen,antigravity:claude-sonnet-5-5,openai-api:gpt-6-2-sol --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-action: dispatch reviewer antigravity/gemini-4-hydrogen @ high now
+action: dispatch reviewer antigravity/gemini-4-hydrogen @ high (service_tier=default) now
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1956,7 +1956,7 @@ implementer (given): openai / gpt-6-2-sol
   note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
   note: antigravity:gemini-4-hydrogen: pace unavailable
 reviewer (T3, different family): antigravity / gemini-4-hydrogen @ high (score 51, policy spend-first)
-action: dispatch reviewer antigravity/gemini-4-hydrogen @ high now
+action: dispatch reviewer antigravity/gemini-4-hydrogen @ high (service_tier=default) now
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1965,7 +1965,7 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --role reviewer --complexity frontier --risk high --implementer gpt-6-2-sol --available claudeAgent_secondary_01:claude-opus-5-5,claudeAgent_secondary_01:claude-haiku-5-5,spent:gpt-6-2-sol,antigravity:gemini-4-hydrogen,antigravity:claude-sonnet-5-5,openai-api:gpt-6-2-sol --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh now
+action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh (service_tier=default) now
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1978,7 +1978,7 @@ tier T4 (>= 57); reviewer tier T4 (>= 57)
 implementer (given): openai / gpt-6-2-sol
   note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
 reviewer (T4, different family): claudeAgent_secondary_01 / claude-opus-5-5 @ xhigh (score 57.44, policy normal, status low)
-action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh now
+action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh (service_tier=default) now
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -1987,7 +1987,7 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --role reviewer --complexity standard --risk low --implementer claude-opus-5-5 --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-action: dispatch reviewer codex/gpt-6-2-sol @ low now
+action: dispatch reviewer codex/gpt-6-2-sol @ low (service_tier=default) now
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2003,7 +2003,7 @@ implementer (given): anthropic / claude-opus-5-5
   note: codex:gpt-6.2-sol: pace unavailable
   note: antigravity:gemini-4-neon: pace unavailable
 reviewer (T2, different family): codex / gpt-6-2-sol @ low (score 40.55, policy ending)
-action: dispatch reviewer codex/gpt-6-2-sol @ low now
+action: dispatch reviewer codex/gpt-6-2-sol @ low (service_tier=default) now
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2012,7 +2012,7 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --role reviewer --complexity standard --risk high --implementer claude-opus-5-5 --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-action: dispatch reviewer antigravity/gemini-4-neon @ high now
+action: dispatch reviewer antigravity/gemini-4-neon @ high (service_tier=default) now
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2026,7 +2026,7 @@ implementer (given): anthropic / claude-opus-5-5
   note: claudeAgent:claude-opus-5-5: pace unavailable
   note: antigravity:gemini-4-neon: pace unavailable
 reviewer (T4, different family): antigravity / gemini-4-neon @ high (score 60, policy spend-first)
-action: dispatch reviewer antigravity/gemini-4-neon @ high now
+action: dispatch reviewer antigravity/gemini-4-neon @ high (service_tier=default) now
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2035,7 +2035,7 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --role reviewer --complexity hard --risk medium --implementer claude-opus-5-5 --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-action: dispatch reviewer codex/gpt-6-2-sol @ medium now
+action: dispatch reviewer codex/gpt-6-2-sol @ medium (service_tier=default) now
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2050,7 +2050,7 @@ implementer (given): anthropic / claude-opus-5-5
   note: codex:gpt-6.2-sol: pace unavailable
   note: antigravity:gemini-4-neon: pace unavailable
 reviewer (T3, different family): codex / gpt-6-2-sol @ medium (score 52.68, policy ending)
-action: dispatch reviewer codex/gpt-6-2-sol @ medium now
+action: dispatch reviewer codex/gpt-6-2-sol @ medium (service_tier=default) now
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2059,7 +2059,7 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --role reviewer --complexity frontier --risk high --implementer claude-opus-5-5 --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-action: dispatch reviewer antigravity/gemini-4-neon @ high now
+action: dispatch reviewer antigravity/gemini-4-neon @ high (service_tier=default) now
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2073,7 +2073,7 @@ implementer (given): anthropic / claude-opus-5-5
   note: claudeAgent:claude-opus-5-5: pace unavailable
   note: antigravity:gemini-4-neon: pace unavailable
 reviewer (T4, different family): antigravity / gemini-4-neon @ high (score 60, policy spend-first)
-action: dispatch reviewer antigravity/gemini-4-neon @ high now
+action: dispatch reviewer antigravity/gemini-4-neon @ high (service_tier=default) now
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2082,7 +2082,7 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --role reviewer --complexity standard --risk low --implementer claude-opus-5-5 --available claudeAgent_secondary_01:claude-opus-5-5,claudeAgent_secondary_01:claude-haiku-5-5,spent:gpt-6-2-sol,antigravity:gemini-4-hydrogen,antigravity:claude-sonnet-5-5,openai-api:gpt-6-2-sol --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-action: dispatch reviewer antigravity/gemini-4-hydrogen @ medium now
+action: dispatch reviewer antigravity/gemini-4-hydrogen @ medium (service_tier=default) now
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2096,7 +2096,7 @@ implementer (given): anthropic / claude-opus-5-5
   note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
   note: antigravity:gemini-4-hydrogen: pace unavailable
 reviewer (T2, different family): antigravity / gemini-4-hydrogen @ medium (score 41, policy spend-first)
-action: dispatch reviewer antigravity/gemini-4-hydrogen @ medium now
+action: dispatch reviewer antigravity/gemini-4-hydrogen @ medium (service_tier=default) now
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2107,7 +2107,7 @@ followups:
 rc: 0
 [note] reviewer degraded: no other model usable; using the implementer's model in a fresh conversation. State this in the report.
 followup recorded: [preferred-review] current-task (needs !anthropic/T4)
-action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh now; state the reviewer degradation in the report; a cross-family re-review follow-up was recorded
+action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh (service_tier=default) now; state the reviewer degradation in the report; a cross-family re-review follow-up was recorded
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2125,7 +2125,7 @@ implementer (given): anthropic / claude-opus-5-5
 reviewer (T4, same model, fresh conversation): claudeAgent_secondary_01 / claude-opus-5-5 @ xhigh (score 57.44, policy normal, status low)
 [note] reviewer degraded: no other model usable; using the implementer's model in a fresh conversation. State this in the report.
 followup recorded: [preferred-review] current-task (needs !anthropic/T4)
-action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh now; state the reviewer degradation in the report; a cross-family re-review follow-up was recorded
+action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh (service_tier=default) now; state the reviewer degradation in the report; a cross-family re-review follow-up was recorded
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2137,7 +2137,7 @@ followups:
     needs: "!anthropic/T4"
 === select --role reviewer --complexity hard --risk medium --implementer claude-opus-5-5 --available claudeAgent_secondary_01:claude-opus-5-5,claudeAgent_secondary_01:claude-haiku-5-5,spent:gpt-6-2-sol,antigravity:gemini-4-hydrogen,antigravity:claude-sonnet-5-5,openai-api:gpt-6-2-sol --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-action: dispatch reviewer antigravity/gemini-4-hydrogen @ high now
+action: dispatch reviewer antigravity/gemini-4-hydrogen @ high (service_tier=default) now
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2151,7 +2151,7 @@ implementer (given): anthropic / claude-opus-5-5
   note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
   note: antigravity:gemini-4-hydrogen: pace unavailable
 reviewer (T3, different family): antigravity / gemini-4-hydrogen @ high (score 51, policy spend-first)
-action: dispatch reviewer antigravity/gemini-4-hydrogen @ high now
+action: dispatch reviewer antigravity/gemini-4-hydrogen @ high (service_tier=default) now
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2162,7 +2162,7 @@ followups:
 rc: 0
 [note] reviewer degraded: no other model usable; using the implementer's model in a fresh conversation. State this in the report.
 followup recorded: [preferred-review] current-task (needs !anthropic/T4)
-action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh now; state the reviewer degradation in the report; a cross-family re-review follow-up was recorded
+action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh (service_tier=default) now; state the reviewer degradation in the report; a cross-family re-review follow-up was recorded
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2180,7 +2180,7 @@ implementer (given): anthropic / claude-opus-5-5
 reviewer (T4, same model, fresh conversation): claudeAgent_secondary_01 / claude-opus-5-5 @ xhigh (score 57.44, policy normal, status low)
 [note] reviewer degraded: no other model usable; using the implementer's model in a fresh conversation. State this in the report.
 followup recorded: [preferred-review] current-task (needs !anthropic/T4)
-action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh now; state the reviewer degradation in the report; a cross-family re-review follow-up was recorded
+action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh (service_tier=default) now; state the reviewer degradation in the report; a cross-family re-review follow-up was recorded
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2192,7 +2192,7 @@ followups:
     needs: "!anthropic/T4"
 === select --role reviewer --complexity standard --risk low --implementer gemini-4-neon --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-action: dispatch reviewer codex/gpt-6-2-sol @ low now
+action: dispatch reviewer codex/gpt-6-2-sol @ low (service_tier=default) now
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2208,7 +2208,7 @@ implementer (given): google / gemini-4-neon
   note: codex:gpt-6.2-sol: pace unavailable
   note: antigravity:gemini-4-neon: pace unavailable
 reviewer (T2, different family): codex / gpt-6-2-sol @ low (score 40.55, policy ending)
-action: dispatch reviewer codex/gpt-6-2-sol @ low now
+action: dispatch reviewer codex/gpt-6-2-sol @ low (service_tier=default) now
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2218,7 +2218,7 @@ followups:
 === select --role reviewer --complexity standard --risk high --implementer gemini-4-neon --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
 note: pace unavailable: claudeAgent:claude-opus-5-5
-action: dispatch reviewer claudeAgent/claude-opus-5-5 @ xhigh now
+action: dispatch reviewer claudeAgent/claude-opus-5-5 @ xhigh (service_tier=default) now
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2232,7 +2232,7 @@ implementer (given): google / gemini-4-neon
   note: claudeAgent:claude-opus-5-5: pace unavailable
   note: antigravity:gemini-4-neon: pace unavailable
 reviewer (T4, different family): claudeAgent / claude-opus-5-5 @ xhigh (score 57.44, policy preserve)
-action: dispatch reviewer claudeAgent/claude-opus-5-5 @ xhigh now
+action: dispatch reviewer claudeAgent/claude-opus-5-5 @ xhigh (service_tier=default) now
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2241,7 +2241,7 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --role reviewer --complexity hard --risk medium --implementer gemini-4-neon --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-action: dispatch reviewer codex/gpt-6-2-sol @ medium now
+action: dispatch reviewer codex/gpt-6-2-sol @ medium (service_tier=default) now
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2256,7 +2256,7 @@ implementer (given): google / gemini-4-neon
   note: codex:gpt-6.2-sol: pace unavailable
   note: antigravity:gemini-4-neon: pace unavailable
 reviewer (T3, different family): codex / gpt-6-2-sol @ medium (score 52.68, policy ending)
-action: dispatch reviewer codex/gpt-6-2-sol @ medium now
+action: dispatch reviewer codex/gpt-6-2-sol @ medium (service_tier=default) now
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2266,7 +2266,7 @@ followups:
 === select --role reviewer --complexity frontier --risk high --implementer gemini-4-neon --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
 note: pace unavailable: claudeAgent:claude-opus-5-5
-action: dispatch reviewer claudeAgent/claude-opus-5-5 @ xhigh now
+action: dispatch reviewer claudeAgent/claude-opus-5-5 @ xhigh (service_tier=default) now
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2280,7 +2280,7 @@ implementer (given): google / gemini-4-neon
   note: claudeAgent:claude-opus-5-5: pace unavailable
   note: antigravity:gemini-4-neon: pace unavailable
 reviewer (T4, different family): claudeAgent / claude-opus-5-5 @ xhigh (score 57.44, policy preserve)
-action: dispatch reviewer claudeAgent/claude-opus-5-5 @ xhigh now
+action: dispatch reviewer claudeAgent/claude-opus-5-5 @ xhigh (service_tier=default) now
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2289,7 +2289,7 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --role reviewer --complexity standard --risk low --implementer gemini-4-neon --available claudeAgent_secondary_01:claude-opus-5-5,claudeAgent_secondary_01:claude-haiku-5-5,spent:gpt-6-2-sol,antigravity:gemini-4-hydrogen,antigravity:claude-sonnet-5-5,openai-api:gpt-6-2-sol --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ medium now
+action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ medium (service_tier=default) now
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2303,7 +2303,7 @@ implementer (given): google / gemini-4-neon
   note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
   note: antigravity:gemini-4-hydrogen: pace unavailable
 reviewer (T2, different family): claudeAgent_secondary_01 / claude-opus-5-5 @ medium (score 48.21, policy normal, status low)
-action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ medium now
+action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ medium (service_tier=default) now
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2312,7 +2312,7 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --role reviewer --complexity standard --risk high --implementer gemini-4-neon --available claudeAgent_secondary_01:claude-opus-5-5,claudeAgent_secondary_01:claude-haiku-5-5,spent:gpt-6-2-sol,antigravity:gemini-4-hydrogen,antigravity:claude-sonnet-5-5,openai-api:gpt-6-2-sol --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh now
+action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh (service_tier=default) now
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2325,7 +2325,7 @@ tier T3 (>= 50); reviewer tier T4 (>= 57)
 implementer (given): google / gemini-4-neon
   note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
 reviewer (T4, different family): claudeAgent_secondary_01 / claude-opus-5-5 @ xhigh (score 57.44, policy normal, status low)
-action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh now
+action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh (service_tier=default) now
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2334,7 +2334,7 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --role reviewer --complexity hard --risk medium --implementer gemini-4-neon --available claudeAgent_secondary_01:claude-opus-5-5,claudeAgent_secondary_01:claude-haiku-5-5,spent:gpt-6-2-sol,antigravity:gemini-4-hydrogen,antigravity:claude-sonnet-5-5,openai-api:gpt-6-2-sol --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ high now
+action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ high (service_tier=default) now
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2348,7 +2348,7 @@ implementer (given): google / gemini-4-neon
   note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
   note: antigravity:gemini-4-hydrogen: pace unavailable
 reviewer (T3, different family): claudeAgent_secondary_01 / claude-opus-5-5 @ high (score 51.84, policy normal, status low)
-action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ high now
+action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ high (service_tier=default) now
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2357,7 +2357,7 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --role reviewer --complexity frontier --risk high --implementer gemini-4-neon --available claudeAgent_secondary_01:claude-opus-5-5,claudeAgent_secondary_01:claude-haiku-5-5,spent:gpt-6-2-sol,antigravity:gemini-4-hydrogen,antigravity:claude-sonnet-5-5,openai-api:gpt-6-2-sol --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh now
+action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh (service_tier=default) now
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2370,7 +2370,7 @@ tier T4 (>= 57); reviewer tier T4 (>= 57)
 implementer (given): google / gemini-4-neon
   note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
 reviewer (T4, different family): claudeAgent_secondary_01 / claude-opus-5-5 @ xhigh (score 57.44, policy normal, status low)
-action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh now
+action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh (service_tier=default) now
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2383,7 +2383,7 @@ orchestrator tier T1 (>= 20; coordination 0)
 ladder: codex/gpt-6-luna @ high -> codex/gpt-6-2-sol @ low -> codex/gpt-6-2-sol @ medium
 provider switch (phase boundary, ask the user first): antigravity/gemini-4-neon @ medium
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
-action: launch the orchestrator on codex/gpt-6-luna @ high; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on codex/gpt-6-luna @ high (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2405,7 +2405,7 @@ provider switch (phase boundary, ask the user first): antigravity/gemini-4-neon 
   note: codex:gpt-6-luna: pace unavailable
   note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
-action: launch the orchestrator on codex/gpt-6-luna @ high; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on codex/gpt-6-luna @ high (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2419,7 +2419,7 @@ ladder: codex/gpt-6-2-sol @ low -> codex/gpt-6-2-sol @ medium -> codex/gpt-6-2-s
 provider switch (phase boundary, ask the user first): antigravity/gemini-4-neon @ medium
 note: no non-emergency effort (<= high) reaches 40: codex:gpt-6-luna
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
-action: launch the orchestrator on codex/gpt-6-2-sol @ low; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on codex/gpt-6-2-sol @ low (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2441,7 +2441,7 @@ provider switch (phase boundary, ask the user first): antigravity/gemini-4-neon 
   note: codex:gpt-6-luna: no non-emergency effort (<= high) reaches 40
   note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
-action: launch the orchestrator on codex/gpt-6-2-sol @ low; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on codex/gpt-6-2-sol @ low (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2455,7 +2455,7 @@ ladder: codex/gpt-6-2-sol @ medium -> codex/gpt-6-2-sol @ high
 provider switch (phase boundary, ask the user first): antigravity/gemini-4-neon @ medium
 note: no non-emergency effort (<= high) reaches 50: claudeAgent:claude-sonnet-5-5, codex:gpt-6-luna
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
-action: launch the orchestrator on codex/gpt-6-2-sol @ medium; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on codex/gpt-6-2-sol @ medium (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2476,7 +2476,7 @@ provider switch (phase boundary, ask the user first): antigravity/gemini-4-neon 
   note: codex:gpt-6-luna: no non-emergency effort (<= high) reaches 50
   note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
-action: launch the orchestrator on codex/gpt-6-2-sol @ medium; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on codex/gpt-6-2-sol @ medium (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2491,7 +2491,7 @@ provider switch (phase boundary, ask the user first): claudeAgent_secondary_01/c
 note: provider exhausted: spent
 note: group Claude and GPT models exhausted: antigravity:claude-sonnet-5-5
 note: pay-per-use/avoid, skipped: openai-api
-action: launch the orchestrator on antigravity/gemini-4-hydrogen @ low; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on antigravity/gemini-4-hydrogen @ low (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2513,7 +2513,7 @@ provider switch (phase boundary, ask the user first): claudeAgent_secondary_01/c
   note: antigravity:gemini-4-hydrogen: pace unavailable
   note: antigravity:claude-sonnet-5-5: group Claude and GPT models exhausted
   note: openai-api:gpt-6-2-sol: pay-per-use/avoid, skipped
-action: launch the orchestrator on antigravity/gemini-4-hydrogen @ low; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on antigravity/gemini-4-hydrogen @ low (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2529,7 +2529,7 @@ note: no non-emergency effort (<= high) reaches 40: claudeAgent_secondary_01:cla
 note: provider exhausted: spent
 note: group Claude and GPT models exhausted: antigravity:claude-sonnet-5-5
 note: pay-per-use/avoid, skipped: openai-api
-action: launch the orchestrator on antigravity/gemini-4-hydrogen @ medium; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on antigravity/gemini-4-hydrogen @ medium (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2550,7 +2550,7 @@ provider switch (phase boundary, ask the user first): claudeAgent_secondary_01/c
   note: antigravity:gemini-4-hydrogen: pace unavailable
   note: antigravity:claude-sonnet-5-5: group Claude and GPT models exhausted
   note: openai-api:gpt-6-2-sol: pay-per-use/avoid, skipped
-action: launch the orchestrator on antigravity/gemini-4-hydrogen @ medium; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on antigravity/gemini-4-hydrogen @ medium (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2566,7 +2566,7 @@ note: no non-emergency effort (<= high) reaches 50: claudeAgent_secondary_01:cla
 note: provider exhausted: spent
 note: group Claude and GPT models exhausted: antigravity:claude-sonnet-5-5
 note: pay-per-use/avoid, skipped: openai-api
-action: launch the orchestrator on antigravity/gemini-4-hydrogen @ high; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on antigravity/gemini-4-hydrogen @ high (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2586,7 +2586,7 @@ provider switch (phase boundary, ask the user first): claudeAgent_secondary_01/c
   note: antigravity:gemini-4-hydrogen: pace unavailable
   note: antigravity:claude-sonnet-5-5: group Claude and GPT models exhausted
   note: openai-api:gpt-6-2-sol: pay-per-use/avoid, skipped
-action: launch the orchestrator on antigravity/gemini-4-hydrogen @ high; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on antigravity/gemini-4-hydrogen @ high (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2599,7 +2599,7 @@ orchestrator tier T1 (>= 20; coordination 0)
 ladder: codex/gpt-6-1-terra @ none -> codex/gpt-6-1-terra @ medium -> codex/gpt-6-1-terra @ high
 note: emergency, skipped: codex:gpt-6-2-astra, claudeAgent:claude-fable-5-2
 note: coordinator mode excluded: adds a second coordinator under yours: antigravity:gemini-pro-orchestrator-neon
-action: launch the orchestrator on codex/gpt-6-1-terra @ none; climb the ladder only on an escalation trigger (references/escalation.md); log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on codex/gpt-6-1-terra @ none (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); log it with --role orchestrator --rubric <rubric>
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2617,7 +2617,7 @@ ladder: codex/gpt-6-1-terra @ none -> codex/gpt-6-1-terra @ medium -> codex/gpt-
   note: codex:gpt-6-1-terra: pace unavailable
   note: antigravity:gemini-pro-orchestrator-neon: coordinator mode excluded: adds a second coordinator under yours
   note: claudeAgent:claude-fable-5-2: emergency, skipped
-action: launch the orchestrator on codex/gpt-6-1-terra @ none; climb the ladder only on an escalation trigger (references/escalation.md); log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on codex/gpt-6-1-terra @ none (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); log it with --role orchestrator --rubric <rubric>
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2630,7 +2630,7 @@ orchestrator tier T2 (>= 40; coordination 1)
 ladder: codex/gpt-6-1-terra @ high
 note: emergency, skipped: codex:gpt-6-2-astra, claudeAgent:claude-fable-5-2
 note: coordinator mode excluded: adds a second coordinator under yours: antigravity:gemini-pro-orchestrator-neon
-action: launch the orchestrator on codex/gpt-6-1-terra @ high; climb the ladder only on an escalation trigger (references/escalation.md); log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on codex/gpt-6-1-terra @ high (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); log it with --role orchestrator --rubric <rubric>
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2646,7 +2646,7 @@ ladder: codex/gpt-6-1-terra @ high
   note: codex:gpt-6-1-terra: pace unavailable
   note: antigravity:gemini-pro-orchestrator-neon: coordinator mode excluded: adds a second coordinator under yours
   note: claudeAgent:claude-fable-5-2: emergency, skipped
-action: launch the orchestrator on codex/gpt-6-1-terra @ high; climb the ladder only on an escalation trigger (references/escalation.md); log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on codex/gpt-6-1-terra @ high (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); log it with --role orchestrator --rubric <rubric>
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2685,7 +2685,7 @@ orchestrator tier T1 (>= 20; coordination 0)
 ladder: codex/gpt-6-luna @ high -> codex/gpt-6-1-terra @ none -> codex/gpt-6-1-terra @ medium
 note: provider exhausted: spent (2)
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
-action: launch the orchestrator on codex/gpt-6-luna @ high; climb the ladder only on an escalation trigger (references/escalation.md); log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on codex/gpt-6-luna @ high (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); log it with --role orchestrator --rubric <rubric>
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2704,7 +2704,7 @@ ladder: codex/gpt-6-luna @ high -> codex/gpt-6-1-terra @ none -> codex/gpt-6-1-t
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
   note: codex:gpt-6-1-terra: pace unavailable
   note: codex:gpt-6-luna: pace unavailable
-action: launch the orchestrator on codex/gpt-6-luna @ high; climb the ladder only on an escalation trigger (references/escalation.md); log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on codex/gpt-6-luna @ high (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); log it with --role orchestrator --rubric <rubric>
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2718,7 +2718,7 @@ ladder: codex/gpt-6-1-terra @ high
 note: provider exhausted: spent (2)
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 note: no non-emergency effort (<= high) reaches 40: codex:gpt-6-luna
-action: launch the orchestrator on codex/gpt-6-1-terra @ high; climb the ladder only on an escalation trigger (references/escalation.md); log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on codex/gpt-6-1-terra @ high (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); log it with --role orchestrator --rubric <rubric>
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2735,7 +2735,7 @@ ladder: codex/gpt-6-1-terra @ high
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
   note: codex:gpt-6-1-terra: pace unavailable
   note: codex:gpt-6-luna: no non-emergency effort (<= high) reaches 40
-action: launch the orchestrator on codex/gpt-6-1-terra @ high; climb the ladder only on an escalation trigger (references/escalation.md); log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on codex/gpt-6-1-terra @ high (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); log it with --role orchestrator --rubric <rubric>
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2790,7 +2790,7 @@ provider switch (phase boundary, ask the user first): antigravity/gemini-4-neon 
 note: no non-emergency effort (<= high) reaches 40: codex:gpt-6-luna
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 note: phase effort is off (preferences.orchestrator.phase_effort); stay on claudeAgent/claude-opus-5-5 @ high
-action: launch the orchestrator on codex/gpt-6-2-sol @ low; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on codex/gpt-6-2-sol @ low (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2813,7 +2813,7 @@ provider switch (phase boundary, ask the user first): antigravity/gemini-4-neon 
   note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
 note: phase effort is off (preferences.orchestrator.phase_effort); stay on claudeAgent/claude-opus-5-5 @ high
-action: launch the orchestrator on codex/gpt-6-2-sol @ low; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on codex/gpt-6-2-sol @ low (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2828,7 +2828,7 @@ provider switch (phase boundary, ask the user first): antigravity/gemini-4-neon 
 note: no non-emergency effort (<= high) reaches 40: codex:gpt-6-luna
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 note: phase effort is off (preferences.orchestrator.phase_effort); stay on claudeAgent/claude-opus-5-5 @ high
-action: launch the orchestrator on codex/gpt-6-2-sol @ low; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on codex/gpt-6-2-sol @ low (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2851,7 +2851,7 @@ provider switch (phase boundary, ask the user first): antigravity/gemini-4-neon 
   note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
 note: phase effort is off (preferences.orchestrator.phase_effort); stay on claudeAgent/claude-opus-5-5 @ high
-action: launch the orchestrator on codex/gpt-6-2-sol @ low; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on codex/gpt-6-2-sol @ low (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2866,7 +2866,7 @@ provider switch (phase boundary, ask the user first): antigravity/gemini-4-neon 
 note: no non-emergency effort (<= high) reaches 40: codex:gpt-6-luna
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 note: phase effort is off (preferences.orchestrator.phase_effort); stay on claudeAgent/claude-opus-5-5 @ high
-action: launch the orchestrator on codex/gpt-6-2-sol @ low; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on codex/gpt-6-2-sol @ low (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2889,7 +2889,7 @@ provider switch (phase boundary, ask the user first): antigravity/gemini-4-neon 
   note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
 note: phase effort is off (preferences.orchestrator.phase_effort); stay on claudeAgent/claude-opus-5-5 @ high
-action: launch the orchestrator on codex/gpt-6-2-sol @ low; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on codex/gpt-6-2-sol @ low (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
 --- quota.yaml
 followups:
   - kind: ui-review
@@ -2902,7 +2902,7 @@ orchestrator tier T1 (>= 20; coordination 0)
 ladder: codex/gpt-6-luna @ high -> codex/gpt-6-2-sol @ low
 provider switch (phase boundary, ask the user first): antigravity/gemini-4-neon @ low
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
-action: launch the orchestrator on codex/gpt-6-luna @ high; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on codex/gpt-6-luna @ high (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
 --- quota-orch.yaml
 followups:
   - kind: ui-review
@@ -2923,7 +2923,7 @@ provider switch (phase boundary, ask the user first): antigravity/gemini-4-neon 
   note: codex:gpt-6-luna: pace unavailable
   note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
-action: launch the orchestrator on codex/gpt-6-luna @ high; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on codex/gpt-6-luna @ high (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
 --- quota-orch.yaml
 followups:
   - kind: ui-review
@@ -2937,7 +2937,7 @@ ladder: codex/gpt-6-2-sol @ medium -> codex/gpt-6-2-sol @ high
 provider switch (phase boundary, ask the user first): antigravity/gemini-4-neon @ medium
 note: no non-emergency effort (<= high) reaches 40: codex:gpt-6-luna
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
-action: launch the orchestrator on codex/gpt-6-2-sol @ medium; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on codex/gpt-6-2-sol @ medium (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
 --- quota-orch.yaml
 followups:
   - kind: ui-review
@@ -2958,7 +2958,7 @@ provider switch (phase boundary, ask the user first): antigravity/gemini-4-neon 
   note: codex:gpt-6-luna: no non-emergency effort (<= high) reaches 40
   note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
-action: launch the orchestrator on codex/gpt-6-2-sol @ medium; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on codex/gpt-6-2-sol @ medium (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
 --- quota-orch.yaml
 followups:
   - kind: ui-review
@@ -2972,7 +2972,7 @@ ladder: codex/gpt-6-2-sol @ medium -> codex/gpt-6-2-sol @ high
 provider switch (phase boundary, ask the user first): antigravity/gemini-4-neon @ medium
 note: no non-emergency effort (<= high) reaches 50: claudeAgent:claude-sonnet-5-5, codex:gpt-6-luna
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
-action: launch the orchestrator on codex/gpt-6-2-sol @ medium; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on codex/gpt-6-2-sol @ medium (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
 --- quota-orch.yaml
 followups:
   - kind: ui-review
@@ -2993,7 +2993,7 @@ provider switch (phase boundary, ask the user first): antigravity/gemini-4-neon 
   note: codex:gpt-6-luna: no non-emergency effort (<= high) reaches 50
   note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
-action: launch the orchestrator on codex/gpt-6-2-sol @ medium; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on codex/gpt-6-2-sol @ medium (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
 --- quota-orch.yaml
 followups:
   - kind: ui-review
@@ -3008,7 +3008,7 @@ provider switch (phase boundary, ask the user first): claudeAgent_secondary_01/c
 note: provider exhausted: spent
 note: group Claude and GPT models exhausted: antigravity:claude-sonnet-5-5
 note: pay-per-use/avoid, skipped: openai-api
-action: launch the orchestrator on antigravity/gemini-4-hydrogen @ low; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on antigravity/gemini-4-hydrogen @ low (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
 --- quota-orch.yaml
 followups:
   - kind: ui-review
@@ -3029,7 +3029,7 @@ provider switch (phase boundary, ask the user first): claudeAgent_secondary_01/c
   note: antigravity:gemini-4-hydrogen: pace unavailable
   note: antigravity:claude-sonnet-5-5: group Claude and GPT models exhausted
   note: openai-api:gpt-6-2-sol: pay-per-use/avoid, skipped
-action: launch the orchestrator on antigravity/gemini-4-hydrogen @ low; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on antigravity/gemini-4-hydrogen @ low (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
 --- quota-orch.yaml
 followups:
   - kind: ui-review
@@ -3045,7 +3045,7 @@ note: no non-emergency effort (<= high) reaches 40: claudeAgent_secondary_01:cla
 note: provider exhausted: spent
 note: group Claude and GPT models exhausted: antigravity:claude-sonnet-5-5
 note: pay-per-use/avoid, skipped: openai-api
-action: launch the orchestrator on antigravity/gemini-4-hydrogen @ medium; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on antigravity/gemini-4-hydrogen @ medium (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
 --- quota-orch.yaml
 followups:
   - kind: ui-review
@@ -3066,7 +3066,7 @@ provider switch (phase boundary, ask the user first): claudeAgent_secondary_01/c
   note: antigravity:gemini-4-hydrogen: pace unavailable
   note: antigravity:claude-sonnet-5-5: group Claude and GPT models exhausted
   note: openai-api:gpt-6-2-sol: pay-per-use/avoid, skipped
-action: launch the orchestrator on antigravity/gemini-4-hydrogen @ medium; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on antigravity/gemini-4-hydrogen @ medium (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
 --- quota-orch.yaml
 followups:
   - kind: ui-review
@@ -3082,7 +3082,7 @@ note: no non-emergency effort (<= high) reaches 50: claudeAgent_secondary_01:cla
 note: provider exhausted: spent
 note: group Claude and GPT models exhausted: antigravity:claude-sonnet-5-5
 note: pay-per-use/avoid, skipped: openai-api
-action: launch the orchestrator on antigravity/gemini-4-hydrogen @ high; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on antigravity/gemini-4-hydrogen @ high (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
 --- quota-orch.yaml
 followups:
   - kind: ui-review
@@ -3102,7 +3102,7 @@ provider switch (phase boundary, ask the user first): claudeAgent_secondary_01/c
   note: antigravity:gemini-4-hydrogen: pace unavailable
   note: antigravity:claude-sonnet-5-5: group Claude and GPT models exhausted
   note: openai-api:gpt-6-2-sol: pay-per-use/avoid, skipped
-action: launch the orchestrator on antigravity/gemini-4-hydrogen @ high; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on antigravity/gemini-4-hydrogen @ high (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
 --- quota-orch.yaml
 followups:
   - kind: ui-review
@@ -3115,7 +3115,7 @@ orchestrator tier T1 (>= 20; coordination 0)
 ladder: codex/gpt-6-1-terra @ medium -> codex/gpt-6-1-terra @ high
 note: emergency, skipped: codex:gpt-6-2-astra, claudeAgent:claude-fable-5-2
 note: coordinator mode excluded: adds a second coordinator under yours: antigravity:gemini-pro-orchestrator-neon
-action: launch the orchestrator on codex/gpt-6-1-terra @ medium; climb the ladder only on an escalation trigger (references/escalation.md); log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on codex/gpt-6-1-terra @ medium (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); log it with --role orchestrator --rubric <rubric>
 --- quota-orch.yaml
 followups:
   - kind: ui-review
@@ -3132,7 +3132,7 @@ ladder: codex/gpt-6-1-terra @ medium -> codex/gpt-6-1-terra @ high
   note: codex:gpt-6-1-terra: pace unavailable
   note: antigravity:gemini-pro-orchestrator-neon: coordinator mode excluded: adds a second coordinator under yours
   note: claudeAgent:claude-fable-5-2: emergency, skipped
-action: launch the orchestrator on codex/gpt-6-1-terra @ medium; climb the ladder only on an escalation trigger (references/escalation.md); log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on codex/gpt-6-1-terra @ medium (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); log it with --role orchestrator --rubric <rubric>
 --- quota-orch.yaml
 followups:
   - kind: ui-review
@@ -3145,7 +3145,7 @@ orchestrator tier T2 (>= 40; coordination 1)
 ladder: codex/gpt-6-1-terra @ high
 note: emergency, skipped: codex:gpt-6-2-astra, claudeAgent:claude-fable-5-2
 note: coordinator mode excluded: adds a second coordinator under yours: antigravity:gemini-pro-orchestrator-neon
-action: launch the orchestrator on codex/gpt-6-1-terra @ high; climb the ladder only on an escalation trigger (references/escalation.md); log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on codex/gpt-6-1-terra @ high (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); log it with --role orchestrator --rubric <rubric>
 --- quota-orch.yaml
 followups:
   - kind: ui-review
@@ -3161,7 +3161,7 @@ ladder: codex/gpt-6-1-terra @ high
   note: codex:gpt-6-1-terra: pace unavailable
   note: antigravity:gemini-pro-orchestrator-neon: coordinator mode excluded: adds a second coordinator under yours
   note: claudeAgent:claude-fable-5-2: emergency, skipped
-action: launch the orchestrator on codex/gpt-6-1-terra @ high; climb the ladder only on an escalation trigger (references/escalation.md); log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on codex/gpt-6-1-terra @ high (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); log it with --role orchestrator --rubric <rubric>
 --- quota-orch.yaml
 followups:
   - kind: ui-review
@@ -3200,7 +3200,7 @@ orchestrator tier T1 (>= 20; coordination 0)
 ladder: codex/gpt-6-luna @ high -> codex/gpt-6-1-terra @ none
 note: provider exhausted: spent (2)
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
-action: launch the orchestrator on codex/gpt-6-luna @ high; climb the ladder only on an escalation trigger (references/escalation.md); log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on codex/gpt-6-luna @ high (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); log it with --role orchestrator --rubric <rubric>
 --- quota-orch.yaml
 followups:
   - kind: ui-review
@@ -3218,7 +3218,7 @@ ladder: codex/gpt-6-luna @ high -> codex/gpt-6-1-terra @ none
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
   note: codex:gpt-6-1-terra: pace unavailable
   note: codex:gpt-6-luna: pace unavailable
-action: launch the orchestrator on codex/gpt-6-luna @ high; climb the ladder only on an escalation trigger (references/escalation.md); log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on codex/gpt-6-luna @ high (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); log it with --role orchestrator --rubric <rubric>
 --- quota-orch.yaml
 followups:
   - kind: ui-review
@@ -3232,7 +3232,7 @@ ladder: codex/gpt-6-1-terra @ high
 note: provider exhausted: spent (2)
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 note: no non-emergency effort (<= high) reaches 40: codex:gpt-6-luna
-action: launch the orchestrator on codex/gpt-6-1-terra @ high; climb the ladder only on an escalation trigger (references/escalation.md); log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on codex/gpt-6-1-terra @ high (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); log it with --role orchestrator --rubric <rubric>
 --- quota-orch.yaml
 followups:
   - kind: ui-review
@@ -3249,7 +3249,7 @@ ladder: codex/gpt-6-1-terra @ high
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
   note: codex:gpt-6-1-terra: pace unavailable
   note: codex:gpt-6-luna: no non-emergency effort (<= high) reaches 40
-action: launch the orchestrator on codex/gpt-6-1-terra @ high; climb the ladder only on an escalation trigger (references/escalation.md); log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on codex/gpt-6-1-terra @ high (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); log it with --role orchestrator --rubric <rubric>
 --- quota-orch.yaml
 followups:
   - kind: ui-review
@@ -3304,7 +3304,7 @@ provider switch (phase boundary, ask the user first): antigravity/gemini-4-neon 
 note: no non-emergency effort (<= high) reaches 40: codex:gpt-6-luna
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 note: phase effort is off (preferences.orchestrator.phase_effort); stay on claudeAgent/claude-opus-5-5 @ high
-action: launch the orchestrator on codex/gpt-6-2-sol @ medium; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on codex/gpt-6-2-sol @ medium (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
 --- quota-orch.yaml
 followups:
   - kind: ui-review
@@ -3326,7 +3326,7 @@ provider switch (phase boundary, ask the user first): antigravity/gemini-4-neon 
   note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
 note: phase effort is off (preferences.orchestrator.phase_effort); stay on claudeAgent/claude-opus-5-5 @ high
-action: launch the orchestrator on codex/gpt-6-2-sol @ medium; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on codex/gpt-6-2-sol @ medium (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
 --- quota-orch.yaml
 followups:
   - kind: ui-review
@@ -3341,7 +3341,7 @@ provider switch (phase boundary, ask the user first): antigravity/gemini-4-neon 
 note: no non-emergency effort (<= high) reaches 40: codex:gpt-6-luna
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 note: phase effort is off (preferences.orchestrator.phase_effort); stay on claudeAgent/claude-opus-5-5 @ high
-action: launch the orchestrator on codex/gpt-6-2-sol @ medium; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on codex/gpt-6-2-sol @ medium (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
 --- quota-orch.yaml
 followups:
   - kind: ui-review
@@ -3363,7 +3363,7 @@ provider switch (phase boundary, ask the user first): antigravity/gemini-4-neon 
   note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
 note: phase effort is off (preferences.orchestrator.phase_effort); stay on claudeAgent/claude-opus-5-5 @ high
-action: launch the orchestrator on codex/gpt-6-2-sol @ medium; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on codex/gpt-6-2-sol @ medium (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
 --- quota-orch.yaml
 followups:
   - kind: ui-review
@@ -3378,7 +3378,7 @@ provider switch (phase boundary, ask the user first): antigravity/gemini-4-neon 
 note: no non-emergency effort (<= high) reaches 40: codex:gpt-6-luna
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 note: phase effort is off (preferences.orchestrator.phase_effort); stay on claudeAgent/claude-opus-5-5 @ high
-action: launch the orchestrator on codex/gpt-6-2-sol @ medium; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on codex/gpt-6-2-sol @ medium (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
 --- quota-orch.yaml
 followups:
   - kind: ui-review
@@ -3400,7 +3400,7 @@ provider switch (phase boundary, ask the user first): antigravity/gemini-4-neon 
   note: antigravity:gemini-4-neon: pace unavailable
   note: antigravity:claude-opus-5-5: group Claude and GPT models exhausted
 note: phase effort is off (preferences.orchestrator.phase_effort); stay on claudeAgent/claude-opus-5-5 @ high
-action: launch the orchestrator on codex/gpt-6-2-sol @ medium; climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
+action: launch the orchestrator on codex/gpt-6-2-sol @ medium (service_tier=default); climb the ladder only on an escalation trigger (references/escalation.md); ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>
 --- quota-orch.yaml
 followups:
   - kind: ui-review
@@ -3409,24 +3409,49 @@ followups:
     after: 2026-11-23T08:00:00+00:00
 === select --role implementer --complexity hard --risk medium --available codex:gpt-6-2-sol,claudeAgent:claude-opus-5-5 --assets <TMP>/quota-manual-reset.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-action: dispatch codex/gpt-6-2-sol @ medium now; choose the reviewer when its step starts
+action: dispatch codex/gpt-6-2-sol @ medium (service_tier=default) now; choose the reviewer when its step starts
 === select --role implementer --complexity hard --risk medium --available codex:gpt-6-2-sol,claudeAgent:claude-opus-5-5 --assets <TMP>/quota-manual-reset.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
 tier T3 (>= 50)
 implementer: codex / gpt-6-2-sol @ medium (score 52.68, policy normal, status low)
 reviewer (T3, different family): claudeAgent / claude-opus-5-5 @ high (score 51.84, policy preserve)
   note: claudeAgent:claude-opus-5-5: pace unavailable
-action: dispatch codex/gpt-6-2-sol @ medium now; choose the reviewer when its step starts
+action: dispatch codex/gpt-6-2-sol @ medium (service_tier=default) now; choose the reviewer when its step starts
 === select --role implementer --complexity frontier --risk medium --available codex:gpt-6-2-sol,claudeAgent:claude-opus-5-5 --assets <TMP>/quota-manual-reset.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-action: dispatch codex/gpt-6-2-sol @ max now; choose the reviewer when its step starts
+action: dispatch codex/gpt-6-2-sol @ max (service_tier=default) now; choose the reviewer when its step starts
 === select --role implementer --complexity frontier --risk medium --available codex:gpt-6-2-sol,claudeAgent:claude-opus-5-5 --assets <TMP>/quota-manual-reset.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
 tier T4 (>= 57)
 implementer: codex / gpt-6-2-sol @ max (score 57.26, policy normal, status low)
 reviewer (T4, different family): claudeAgent / claude-opus-5-5 @ xhigh (score 57.44, policy preserve)
   note: claudeAgent:claude-opus-5-5: pace unavailable
-action: dispatch codex/gpt-6-2-sol @ max now; choose the reviewer when its step starts
+action: dispatch codex/gpt-6-2-sol @ max (service_tier=default) now; choose the reviewer when its step starts
+=== select --complexity frontier --risk low --available codex:gpt-6-2-sol,codex:gpt-6-2-astra --assets <TMP>/quota-approvals.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
+rc: 0
+note: unrated -> research once (references/research-unrated.md): codex:gpt-6-2-astra
+action: dispatch codex/gpt-6-2-sol @ max (service_tier=fast, quota_multiplier=2.5) now; choose the reviewer when its step starts
+=== select --complexity frontier --risk low --available codex:gpt-6-2-sol,codex:gpt-6-2-astra --assets <TMP>/quota-approvals.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
+rc: 0
+tier T4 (>= 57)
+implementer: codex / gpt-6-2-sol @ max (score 57.26, policy normal)
+reviewer (T4, same model, fresh conversation): codex / gpt-6-2-sol @ max (score 57.26, policy normal)
+[note] reviewer degraded: no other model usable; using the implementer's model in a fresh conversation. State this in the report.
+  note: codex:gpt-6-2-sol: pace unavailable
+  note: codex:gpt-6-2-astra: unrated -> research once (references/research-unrated.md)
+action: dispatch codex/gpt-6-2-sol @ max (service_tier=fast, quota_multiplier=2.5) now; choose the reviewer when its step starts
+=== select --complexity frontier --risk low --available codex:gpt-6-2-sol,codex:gpt-6-2-astra --assets <TMP>/quota-approvals.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T22:00:00Z
+rc: 2
+note: no non-emergency effort reaches 57: codex:gpt-6-2-sol
+note: emergency, skipped: codex:gpt-6-2-astra
+action: no tier match: ask the user
+=== select --complexity frontier --risk low --available codex:gpt-6-2-sol,codex:gpt-6-2-astra --assets <TMP>/quota-approvals.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T22:00:00Z --full
+rc: 2
+tier T4 (>= 57)
+NO CANDIDATE:
+  codex:gpt-6-2-sol: no non-emergency effort reaches 57
+  codex:gpt-6-2-astra: emergency, skipped
+action: no tier match: ask the user
 === select --complexity hard --risk medium --ref worker-1 --available provider-a:claude-opus-5-5,subscription-b:claude-opus-5-5 --assets <TMP>/quota-pace.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
 note: over pace: 43% used, 11% of 7d elapsed: provider-a:claude-opus-5-5
@@ -3458,7 +3483,7 @@ followups:
 rc: 0
 note: over pace: 43% used, 12% of 7d elapsed: provider-a:claude-opus-5-5
 note: previous exhaustion expired -> treating provider as ok: subscription-b
-action: dispatch subscription-b/claude-opus-5-5 @ high now; choose the reviewer when its step starts
+action: dispatch subscription-b/claude-opus-5-5 @ high (service_tier=default) now; choose the reviewer when its step starts
 --- quota-pace.yaml
 version: 1
 providers:
@@ -3495,7 +3520,7 @@ reviewer (T3, same model, fresh conversation): subscription-b / claude-opus-5-5 
 [note] reviewer degraded: no other model usable; using the implementer's model in a fresh conversation. State this in the report.
   note: provider-a:claude-opus-5-5: over pace: 43% used, 12% of 7d elapsed
   note: subscription-b:claude-opus-5-5: previous exhaustion expired -> treating provider as ok
-action: dispatch subscription-b/claude-opus-5-5 @ high now; choose the reviewer when its step starts
+action: dispatch subscription-b/claude-opus-5-5 @ high (service_tier=default) now; choose the reviewer when its step starts
 --- quota-pace.yaml
 version: 1
 providers:

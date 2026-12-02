@@ -435,6 +435,10 @@ class OrchContract(unittest.TestCase):
                 "        used_percent: 100\n        window: 7d\n        resets_at: 2026-11-27T15:59:36+00:00\n"
                 "  - id: codex\n    status: ok\n" % mode, "ui-%s-assets.yaml" % mode)
         both = "claude:claude-opus-5-5,codex:gpt-6-2-sol"
+        fast = w.write(
+            "preferences:\n  approved_fast: [{target: pool, until: 2026-11-21T00:00:00Z}]\nproviders:\n"
+            "  - id: pool\n    service_tier: fast-when-approved\n    probe: {kind: codex}\n", "fast-assets.yaml",
+        )
         ui_avail = "claude:claude-sonnet-5-5,antigravity:claude-sonnet-5-5,antigravity:gemini-4-neon,codex:gpt-6-2-sol"
         with open(PACE_FIXTURE, encoding="utf-8") as fh:
             pace = w.write(fh.read(), "quota-pace.yaml")
@@ -444,14 +448,16 @@ class OrchContract(unittest.TestCase):
             return Case(argv, 4, re.compile(final), rc=rc, shows=shows, env=w.env, cwd=w.dir)
 
         return [
+            case(base(fast, "pool:gpt-6-2-sol", "--complexity", "standard", "--risk", "low"), 0,
+                 r"^action: dispatch \S+ @ \S+ \(service_tier=fast, quota_multiplier=2\.5\) now;"),
             case(base(pace, "provider-a:claude-opus-5-5,subscription-b:claude-opus-5-5", "--complexity", "hard", "--risk", "medium", "--ref", "pace-step"), 0,
                  r"^action: queue only this step until 2026-11-20T22:02:00\+00:00 .*schedule a retry and continue other work$",
                  "over pace: 43% used, 11% of 7d elapsed", "followup recorded: [resume] pace-step"),
             case(base(exhausted, both, "--complexity", "hard", "--risk", "high", "--ref", "a-stage"), 0,
-                 r"^action: stage: dispatch Phase 1 \S+ @ \S+ now; switch to \S+ @ \S+ at the Phase 1 boundary \(earliest reset 2026-11-23T08:00:00\+00:00\)",
+                 r"^action: stage: dispatch Phase 1 \S+ @ \S+ \(service_tier=default\) now; switch to \S+ @ \S+ at the Phase 1 boundary \(earliest reset 2026-11-23T08:00:00\+00:00\)",
                  "followup recorded: [resume] a-stage"),
             case(base(exhausted, both, "--complexity", "hard", "--risk", "high", "--below-tier", "proceed", "--ref", "a-proceed"), 0,
-                 r"^action: dispatch \S+ @ \S+ now \(below T4\);.*provisional", "followup recorded: [resume] a-proceed"),
+                 r"^action: dispatch \S+ @ \S+ \(service_tier=default\) now \(below T4\);.*provisional", "followup recorded: [resume] a-proceed"),
             case(base(exhausted, both, "--complexity", "hard", "--risk", "high", "--below-tier", "wait", "--ref", "a-wait"), 4,
                  r"^action: hold until 2026-11-23T08:02:00\+00:00; follow-up (?:recorded|in place): schedule its wakeup$",
                  "followup recorded: [resume] a-wait"),
@@ -460,9 +466,9 @@ class OrchContract(unittest.TestCase):
             case(base(ui["ask"], ui_avail, "--complexity", "standard", "--risk", "low", "--ui", "--ref", "a-ui"), 3,
                  r"^action: ask the user once \(preferred ui-ux-review exhausted"),
             case(base(ui["proceed"], ui_avail, "--complexity", "standard", "--risk", "low", "--ui", "--ref", "a-ui"), 0,
-                 r"^action: dispatch \S+ @ \S+ now; .*mark it provisional", "followup recorded: [ui-review] a-ui"),
+                 r"^action: dispatch \S+ @ \S+ \(service_tier=default\) now; .*mark it provisional", "followup recorded: [ui-review] a-ui"),
             case(base(exhausted, both, "--complexity", "hard", "--risk", "medium", "--implementer", "gpt-6-2-sol"), 0,
-                 r"^action: dispatch reviewer \S+ @ \S+ now; state the reviewer degradation in the report", "[note] reviewer degraded"),
+                 r"^action: dispatch reviewer \S+ @ \S+ \(service_tier=default\) now; state the reviewer degradation in the report", "[note] reviewer degraded"),
             case(base(exhausted, both, "--complexity", "hard", "--risk", "high", "--implementer", "gpt-6-2-sol", "--ref", "a-rev-wait"), 4,
                  r"^action: hold the review until \S+; follow-up (?:recorded|in place): schedule its wakeup$",
                  "followup recorded: [resume] a-rev-wait"),
@@ -569,7 +575,15 @@ class OrchContract(unittest.TestCase):
         assets = w.probe_assets()
         grouped = w.probe_assets(exhausted=0, ok=3, name="grouped-assets.yaml")
         unsaved = os.path.join(w.dir, "never-written.yaml")  # no assets file: results are not saved
+        def expired_approvals():
+            lines = ["preferences:", "  approved_emergency:"]
+            lines.extend(f'    - {{target: "pool-{i:02d}:*", until: 2026-11-20T00:00:00Z}}' for i in range(19))
+            lines.append("providers:")
+            return ["probe", *w.common(w.write("\n".join(lines) + "\n", "expired-approvals.yaml"))]
+
         return [
+            Case(expired_approvals, 12, ORCH_FINAL, last="pool-18:*", env=w.env, cwd=w.dir,
+                 shows=("expired approval: approved_emergency pool-00:*",)),
             Case(["probe", *w.common(assets)], 12, ORCH_FINAL, rc=4, last="ex29", env=w.env, cwd=w.dir),
             Case(["probe", *w.common(grouped)], 5, ORCH_FINAL, shows=("[not ok: Claude and GPT models]",), env=w.env, cwd=w.dir),
             Case(["probe", *w.common(unsaved)], 4, re.compile(r"^action: .*results not saved .*offer probe --init to the user"),

@@ -259,3 +259,72 @@ action: call t3_thread_launch with the JSON in <TMP>/payload.json; then read the
   },
   "clientRequestId": "launch-golden-reviewer-launch-claudeAgent_secondary_01-claude-opus-5-5-xhigh-202611202100"
 }
+=== launch <TMP>/orchestrator.launch.yaml --no-probe --available codex:gpt-6-2-sol --out <TMP>/payload.json --assets <TMP>/quota-approvals.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
+rc: 0
+role: orchestrator · hard/medium · tier T3 (coordination 2)
+requested: codex:gpt-6-2-sol@medium
+ladder: codex/gpt-6-2-sol @ medium -> codex/gpt-6-2-sol @ high
+payload: <TMP>/payload.json
+log: orch.py log --event select --surface conversation --repo golden --role orchestrator --complexity hard --risk medium --provider codex --model gpt-6-2-sol --effort medium --service-tier fast --rubric size=2,uncertainty=1,deps=2,consequences=1,verification=1,coordination=2 --requested codex:gpt-6-2-sol@medium --effective <P:M@E>
+action: call t3_thread_launch with the JSON in <TMP>/payload.json; then read the new thread's model (t3_thread_configure with only threadId) and run the log: line above with --effective <P:M@E> filled in
+--- payload.json
+{
+  "title": "golden: orchestrator launch",
+  "message": "ORCHESTRATOR \u2014 repeat this block, updated, at every phase boundary\nmodel: codex/gpt-6-2-sol @ medium (rung 1 of 2)\nladder: codex/gpt-6-2-sol @ medium -> codex/gpt-6-2-sol @ high\nescalate on (orch.py escalate): outcome rework | 3+ findings exposing a gap in your brief or plan (references/escalation.md) (workers: 3+) | a child's STATUS: ESCALATE\nescalation cap: at most 2 escalations; never step down mid-phase\ncaps: children per pool 2; budget antigravity 10, claudeAgent 4\nworkspace: worktree from origin/main; children shared\nrubric: size=2,uncertainty=1,deps=2,consequences=1,verification=1,coordination=2 (hard/medium)\nverify: compare the exact provider instance, model, and effort after launch (references/harnesses.md)\nOWNER_LANGUAGE: the owner's message language\n\nGOAL: Golden-test brief.\n",
+  "modelSelection": {
+    "instanceId": "codex",
+    "model": "gpt-6-2-sol",
+    "options": [
+      {
+        "id": "reasoningEffort",
+        "value": "medium"
+      },
+      {
+        "id": "serviceTier",
+        "value": "fast"
+      }
+    ]
+  },
+  "workspaceStrategy": {
+    "type": "worktree",
+    "baseRef": "origin/main",
+    "startFromOrigin": true
+  },
+  "clientRequestId": "launch-golden-orchestrator-launch-codex-gpt-6-2-sol-medium-202611202100"
+}
+=== launch <TMP>/orchestrator.launch.yaml --no-probe --available codex:gpt-6-2-sol --out <TMP>/payload.json --assets <TMP>/quota-approvals.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
+rc: 0
+role: orchestrator · hard/medium · tier T3 (coordination 2)
+requested: codex:gpt-6-2-sol@medium
+ladder: codex/gpt-6-2-sol @ medium -> codex/gpt-6-2-sol @ high
+  rung: codex / gpt-6-2-sol @ medium (score 52.68, policy normal)
+  rung: codex / gpt-6-2-sol @ high (score 54.89, policy normal)
+  note: codex:gpt-6-2-sol: pace unavailable
+payload: <TMP>/payload.json
+log: orch.py log --event select --surface conversation --repo golden --role orchestrator --complexity hard --risk medium --provider codex --model gpt-6-2-sol --effort medium --service-tier fast --rubric size=2,uncertainty=1,deps=2,consequences=1,verification=1,coordination=2 --requested codex:gpt-6-2-sol@medium --effective <P:M@E>
+action: call t3_thread_launch with the JSON in <TMP>/payload.json; then read the new thread's model (t3_thread_configure with only threadId) and run the log: line above with --effective <P:M@E> filled in
+--- payload.json
+{
+  "title": "golden: orchestrator launch",
+  "message": "ORCHESTRATOR \u2014 repeat this block, updated, at every phase boundary\nmodel: codex/gpt-6-2-sol @ medium (rung 1 of 2)\nladder: codex/gpt-6-2-sol @ medium -> codex/gpt-6-2-sol @ high\nescalate on (orch.py escalate): outcome rework | 3+ findings exposing a gap in your brief or plan (references/escalation.md) (workers: 3+) | a child's STATUS: ESCALATE\nescalation cap: at most 2 escalations; never step down mid-phase\ncaps: children per pool 2; budget antigravity 10, claudeAgent 4\nworkspace: worktree from origin/main; children shared\nrubric: size=2,uncertainty=1,deps=2,consequences=1,verification=1,coordination=2 (hard/medium)\nverify: compare the exact provider instance, model, and effort after launch (references/harnesses.md)\nOWNER_LANGUAGE: the owner's message language\n\nGOAL: Golden-test brief.\n",
+  "modelSelection": {
+    "instanceId": "codex",
+    "model": "gpt-6-2-sol",
+    "options": [
+      {
+        "id": "reasoningEffort",
+        "value": "medium"
+      },
+      {
+        "id": "serviceTier",
+        "value": "fast"
+      }
+    ]
+  },
+  "workspaceStrategy": {
+    "type": "worktree",
+    "baseRef": "origin/main",
+    "startFromOrigin": true
+  },
+  "clientRequestId": "launch-golden-orchestrator-launch-codex-gpt-6-2-sol-medium-202611202100"
+}

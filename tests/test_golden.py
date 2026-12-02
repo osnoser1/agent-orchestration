@@ -76,6 +76,9 @@ def matrix():
     for cx in ("hard", "frontier"):
         sel.append(["select", "--role", "implementer", "--complexity", cx, "--risk", "medium",
                     "--available", reset_avail, *common("quota-manual-reset.yaml")])
+    approval_args = ["select", "--complexity", "frontier", "--risk", "low",
+                     "--available", "codex:gpt-6-2-sol,codex:gpt-6-2-astra", *common("quota-approvals.yaml")]
+    sel += [approval_args, [*approval_args[:-1], "2026-11-20T22:00:00Z"]]
     pace = ["select", "--complexity", "hard", "--risk", "medium", "--ref", "worker-1",
             "--available", "provider-a:claude-opus-5-5,subscription-b:claude-opus-5-5", *common("quota-pace.yaml")]
     sel += [pace, [*pace[:-1], "2026-11-20T22:02:00Z"]]
@@ -90,6 +93,8 @@ def matrix():
                 for by in ([], ["--by", "model,effort"])]
     launch = [["launch", "<TMP>/%s.launch.yaml" % s, "--no-probe", *av, "--out", "<TMP>/payload.json", *common()]
               for s in ("orchestrator", "reviewer") for av in ([], ["--available", AVAIL["low"]])]
+    launch.append(["launch", "<TMP>/orchestrator.launch.yaml", "--no-probe", "--available", "codex:gpt-6-2-sol",
+                   "--out", "<TMP>/payload.json", *common("quota-approvals.yaml")])
     esc = lambda role, cur, avail, *more, assets="quota.yaml", cause="rework", ref="item-9": [  # noqa: E731
         "escalate", "--role", role, "--ref", ref, "--current", cur, "--cause", cause, "--available", avail,
         *more, "--dry-run", *led[:2], *common(assets)]

@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 import urllib.error
 from datetime import datetime, timedelta, timezone
@@ -3335,21 +3336,21 @@ class TestSelectActionLine(unittest.TestCase):
     def test_exit0_dispatches_now(self):
         self.sel(
             CLAUDE_EXHAUSTED, "claude:claude-opus-5-5,codex:gpt-6-2-sol", 0,
-            "action: dispatch codex/gpt-6-2-sol @ medium now; choose the reviewer when its step starts",
+            "action: dispatch codex/gpt-6-2-sol @ medium (service_tier=default) now; choose the reviewer when its step starts",
             complexity="hard", risk="medium",
         )
 
     def test_exit0_low_pool_still_dispatches(self):
         self.sel(
             CLAUDE_LOW_API, "claude:claude-opus-5-5", 0,
-            "action: dispatch claude/claude-opus-5-5 @ high now; choose the reviewer when its step starts",
+            "action: dispatch claude/claude-opus-5-5 @ high (service_tier=default) now; choose the reviewer when its step starts",
             complexity="hard", risk="medium",
         )
 
     def test_stage_plan(self):
         self.sel(
             CLAUDE_EXHAUSTED, "claude:claude-opus-5-5,codex:gpt-6-2-sol", 0,
-            "action: stage: dispatch Phase 1 codex/gpt-6-2-sol @ xhigh now; switch to claude/claude-opus-5-5 @ xhigh "
+            "action: stage: dispatch Phase 1 codex/gpt-6-2-sol @ xhigh (service_tier=default) now; switch to claude/claude-opus-5-5 @ xhigh "
             "at the Phase 1 boundary (earliest reset 2026-11-23T08:00:00+00:00), with a resume double check at 2026-11-23T08:02:00+00:00",
             ref="a-stage",
         )
@@ -3357,7 +3358,7 @@ class TestSelectActionLine(unittest.TestCase):
     def test_proceed_below_tier_is_provisional(self):
         self.sel(
             CLAUDE_EXHAUSTED, "claude:claude-opus-5-5,codex:gpt-6-2-sol", 0,
-            "action: dispatch codex/gpt-6-2-sol @ xhigh now (below T4); choose the reviewer when its step starts; "
+            "action: dispatch codex/gpt-6-2-sol @ xhigh (service_tier=default) now (below T4); choose the reviewer when its step starts; "
             "mark it provisional (log --provisional)",
             below_tier="proceed", ref="a-proceed",
         )
@@ -3382,13 +3383,13 @@ class TestSelectActionLine(unittest.TestCase):
         self._ui(
             "ask", 3,
             "action: ask the user once (preferred ui-ux-review exhausted: proceed provisionally with "
-            "antigravity/gemini-4-neon @ low and queue a follow-up review, or wait until 2026-11-23T08:02:00+00:00)",
+            "antigravity/gemini-4-neon @ low (service_tier=default) and queue a follow-up review, or wait until 2026-11-23T08:02:00+00:00)",
         )
 
     def test_ui_fallback_proceed_dispatches(self):
         self._ui(
             "proceed", 0,
-            "action: dispatch antigravity/gemini-4-neon @ low now; choose the reviewer when its step starts; "
+            "action: dispatch antigravity/gemini-4-neon @ low (service_tier=default) now; choose the reviewer when its step starts; "
             "mark it provisional (log --provisional)",
         )
 
@@ -3452,14 +3453,14 @@ class TestSelectActionLine(unittest.TestCase):
     def test_reviewer_dispatches_now(self):
         self.sel(
             CLAUDE_EXHAUSTED.replace("exhausted", "ok"), "claude:claude-opus-5-5,codex:gpt-6-2-sol", 0,
-            "action: dispatch reviewer codex/gpt-6-2-sol @ medium now",
+            "action: dispatch reviewer codex/gpt-6-2-sol @ medium (service_tier=default) now",
             complexity="hard", risk="medium", implementer="claude-opus-5-5",
         )
 
     def test_degraded_reviewer_is_reported(self):
         self.sel(
             CLAUDE_EXHAUSTED, "claude:claude-opus-5-5,codex:gpt-6-2-sol", 0,
-            "action: dispatch reviewer codex/gpt-6-2-sol @ medium now; state the reviewer degradation in the report",
+            "action: dispatch reviewer codex/gpt-6-2-sol @ medium (service_tier=default) now; state the reviewer degradation in the report",
             complexity="hard", risk="medium", implementer="gpt-6-2-sol",
         )
 
@@ -3493,7 +3494,7 @@ class TestSelectActionLine(unittest.TestCase):
             self.assertNotIn("same model, fresh conversation", out)
             self.assertEqual(
                 out.rstrip("\n").split("\n")[-1],
-                "action: dispatch antigravity/gemini-4-hydrogen @ xhigh now (below T4); "
+                "action: dispatch antigravity/gemini-4-hydrogen @ xhigh (service_tier=default) now (below T4); "
                 "choose the reviewer when its step starts; mark it provisional (log --provisional)",
             )
 
@@ -3537,7 +3538,7 @@ class TestSelectActionLine(unittest.TestCase):
         avail = "claude:claude-opus-5-5,antigravity:gemini-4-hydrogen"
         self.sel(
             assets, avail, 0,
-            "action: dispatch reviewer claude/claude-opus-5-5 @ xhigh now",
+            "action: dispatch reviewer claude/claude-opus-5-5 @ xhigh (service_tier=default) now",
             complexity="hard", risk="high", below_tier="proceed",
             now="2026-11-21T20:00:00Z", implementer="gemini-4-hydrogen",
         )
@@ -3551,7 +3552,7 @@ class TestSelectActionLine(unittest.TestCase):
         avail = "claude:claude-opus-5-5,claude:claude-sonnet-5-5,antigravity:gemini-4-hydrogen"
         self.sel(
             assets, avail, 0,
-            "action: dispatch reviewer antigravity/gemini-4-hydrogen @ high now; state the reviewer degradation in the report",
+            "action: dispatch reviewer antigravity/gemini-4-hydrogen @ high (service_tier=default) now; state the reviewer degradation in the report",
             complexity="hard", risk="medium", below_tier="proceed",
             now="2026-11-21T20:00:00Z", implementer="gemini-4-hydrogen",
         )
@@ -3565,7 +3566,7 @@ class TestSelectActionLine(unittest.TestCase):
         avail = "claude:claude-opus-5-5,claude:claude-sonnet-5-5,antigravity:gemini-4-hydrogen"
         self.sel(
             assets, avail, 0,
-            "action: dispatch reviewer antigravity/gemini-4-hydrogen @ xhigh now; state the reviewer degradation in the report; "
+            "action: dispatch reviewer antigravity/gemini-4-hydrogen @ xhigh (service_tier=default) now; state the reviewer degradation in the report; "
             "a cross-family re-review follow-up was recorded",
             complexity="standard", risk="high", below_tier="proceed",
             now="2026-11-21T20:00:00Z", implementer="gemini-4-hydrogen",
@@ -4668,7 +4669,7 @@ class TestSelectIdFormats(unittest.TestCase):
         rc, out = self.select(self.AVAIL, implementer="codex:gpt-6.2-sol")
         self.assertEqual(rc, 0, out)
         last = out.strip().splitlines()[-1]
-        self.assertEqual(last, "action: dispatch reviewer claudeAgent/claude-sonnet-5-5 @ high now")
+        self.assertEqual(last, "action: dispatch reviewer claudeAgent/claude-sonnet-5-5 @ high (service_tier=default) now")
         self.assertNotIn("fable", last)
 
     def test_bad_available_entries(self):
@@ -4830,7 +4831,7 @@ class TestClassifyAndOrchestratorRole(unittest.TestCase):
         self.assertIn("antigravity:gemini-pro-orchestrator-g1-pro", out)
         self.assertEqual(
             lines[-1],
-            "action: launch the orchestrator on antigravity/gemini-4-neon @ medium; "
+            "action: launch the orchestrator on antigravity/gemini-4-neon @ medium (service_tier=default); "
             "climb the ladder only on an escalation trigger (references/escalation.md); "
             "ask the user before the provider switch; log it with --role orchestrator --rubric <rubric>",
         )
@@ -5288,7 +5289,7 @@ class TestDeferGateAndExhaustNext(unittest.TestCase):
         )
         self.assertEqual(rc, 5, out)
         last = out.strip().splitlines()[-1]
-        self.assertEqual(last, "action: dispatch claudeAgent/claude-opus-5-5 @ xhigh now; do not defer PR-101")
+        self.assertEqual(last, "action: dispatch claudeAgent/claude-opus-5-5 @ xhigh (service_tier=default) now; do not defer PR-101")
 
     def test_pattern_c_defer_refuses_when_stage_available_and_records_resume(self):
         ap = self._write_assets(
@@ -5306,7 +5307,7 @@ class TestDeferGateAndExhaustNext(unittest.TestCase):
         self.assertEqual(rc, 5, out)
         self.assertIn("followup recorded: [resume] PR-stage", out)
         last = out.strip().splitlines()[-1]
-        self.assertTrue(last.startswith("action: stage: dispatch Phase 1 codex/gpt-6-2-sol @ xhigh now;"), out)
+        self.assertTrue(last.startswith("action: stage: dispatch Phase 1 codex/gpt-6-2-sol @ xhigh (service_tier=default) now;"), out)
         self.assertTrue(last.endswith("; do not defer PR-stage"), out)
         fus = (orch.load_file(ap) or {}).get("followups") or []
         self.assertEqual(len(fus), 1)
@@ -5332,7 +5333,7 @@ class TestDeferGateAndExhaustNext(unittest.TestCase):
         self.assertEqual(rc, 5, out)
         self.assertIn("[note] reviewer degraded:", out)
         last = out.strip().splitlines()[-1]
-        self.assertIn("claudeAgent/claude-sonnet-5-5 @ high now", last)
+        self.assertIn("claudeAgent/claude-sonnet-5-5 @ high (service_tier=default) now", last)
         self.assertIn("do not defer PR-rev", last)
 
     def test_correct_hold_when_all_tier_providers_exhausted_passes_through_and_records_followup(self):
@@ -5438,7 +5439,7 @@ class TestDeferGateAndExhaustNext(unittest.TestCase):
             pool_cap=2,
         )
         self.assertEqual(rc_g1, 5, out_g1)
-        self.assertIn("antigravity/gemini-4-argon @ high now; do not defer PR-grp", out_g1.strip().splitlines()[-1])
+        self.assertIn("antigravity/gemini-4-argon @ high (service_tier=default) now; do not defer PR-grp", out_g1.strip().splitlines()[-1])
 
         rc_g2, out_g2 = self._defer(
             ap_grp,
@@ -5490,7 +5491,7 @@ class TestDeferGateAndExhaustNext(unittest.TestCase):
             pool_cap=2,
         )
         self.assertEqual(rc_s_free, 5, out_s_free)
-        self.assertIn("stage: dispatch Phase 1 codex/gpt-6-2-sol @ xhigh now", out_s_free.strip().splitlines()[-1])
+        self.assertIn("stage: dispatch Phase 1 codex/gpt-6-2-sol @ xhigh (service_tier=default) now", out_s_free.strip().splitlines()[-1])
         self.assertIn("do not defer PR-cap-stage-free", out_s_free.strip().splitlines()[-1])
 
         # Stage candidate pool is capped and no free pool exists -> queues without writing a stage follow-up.
@@ -5907,7 +5908,7 @@ class TestDeferGateAndExhaustNext(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertIn("codex: exhausted until 2026-11-22T06:50:00+00:00", out)
         last = out.strip().splitlines()[-1]
-        self.assertEqual(last, "action: dispatch claudeAgent/claude-sonnet-5-5 @ high now; choose the reviewer when its step starts")
+        self.assertEqual(last, "action: dispatch claudeAgent/claude-sonnet-5-5 @ high (service_tier=default) now; choose the reviewer when its step starts")
 
     def test_exhaust_with_reviewer_role_dispatches_next_reviewer(self):
         ap = self._write_assets(
@@ -5931,7 +5932,7 @@ class TestDeferGateAndExhaustNext(unittest.TestCase):
         last = out.strip().splitlines()[-1]
         self.assertEqual(
             last,
-            "action: dispatch reviewer claudeAgent/claude-sonnet-5-5 @ high now; state the reviewer degradation in the report",
+            "action: dispatch reviewer claudeAgent/claude-sonnet-5-5 @ high (service_tier=default) now; state the reviewer degradation in the report",
         )
 
     def test_exhaust_without_selection_args_keeps_line_and_adds_action(self):
@@ -7248,11 +7249,11 @@ class TestRetroSelectionRules(unittest.TestCase):
         # the sibling stays usable (it held before the fix); the locked model is noted and skipped
         rc, out = _run(orch.select, _sel(self.assets, "antigravity:gemini-4-neon", risk="low", full=False))
         self.assertEqual(rc, 0, out)
-        self.assertTrue(self.last(out).startswith("action: dispatch antigravity/gemini-4-neon @ medium now"), out)
+        self.assertTrue(self.last(out).startswith("action: dispatch antigravity/gemini-4-neon @ medium (service_tier=default) now"), out)
         rc, out = _run(orch.select, _sel(self.assets, "antigravity:gemini-4-argon,antigravity:gemini-4-neon", risk="low", full=False))
         self.assertEqual(rc, 0, out)
         self.assertIn(f"note: model individually exhausted (until {self.UNTIL}): antigravity:gemini-4-argon", out)
-        self.assertTrue(self.last(out).startswith("action: dispatch antigravity/gemini-4-neon @ medium now"), out)
+        self.assertTrue(self.last(out).startswith("action: dispatch antigravity/gemini-4-neon @ medium (service_tier=default) now"), out)
         # only the locked model offered: hold until its reset, then the resume follow-up comes due once the lock expires
         rc, out = _run(orch.select, _sel(self.assets, "antigravity:gemini-4-argon", risk="low", ref="PR-X", full=False))
         self.assertEqual(rc, 4, out)
@@ -7263,7 +7264,7 @@ class TestRetroSelectionRules(unittest.TestCase):
         # an expired lock no longer blocks select, even before a probe clears it
         rc, out = _run(orch.select, _sel(self.assets, "antigravity:gemini-4-argon", risk="low", now="2026-11-21T00:00:00Z", full=False))
         self.assertEqual(rc, 0, out)
-        self.assertTrue(self.last(out).startswith("action: dispatch antigravity/gemini-4-argon @ high now"), out)
+        self.assertTrue(self.last(out).startswith("action: dispatch antigravity/gemini-4-argon @ high (service_tier=default) now"), out)
 
     def test_group_flag_and_other_messages_keep_the_group_lock(self):
         for kw, msg in ((dict(group="Gemini Models"), self.INDIVIDUAL),
@@ -7298,7 +7299,7 @@ class TestRetroSelectionRules(unittest.TestCase):
             self.assertEqual(gm["exhausted_models"], {"gemini-4-argon": self.UNTIL})
             rc, out = _run(orch.select, _sel(self.assets, "antigravity:gemini-4-argon,antigravity:gemini-4-neon", risk="low",
                                              now=now, full=False))
-            self.assertTrue(self.last(out).startswith("action: dispatch antigravity/gemini-4-neon @ medium now"), out)
+            self.assertTrue(self.last(out).startswith("action: dispatch antigravity/gemini-4-neon @ medium (service_tier=default) now"), out)
         rc, out = self.probe(data, "2026-11-21T00:00:00Z")
         self.assertIn("antigravity (gemini-4-argon): expired individual lockout cleared -> ok", out)
         _, gm = self.group()
@@ -7352,23 +7353,23 @@ class TestRetroSelectionRules(unittest.TestCase):
     def test_low_confidence_or_near_floor_candidate_ranks_last_on_t3_plus_only(self):
         rc, out = _run(orch.select, _sel(self.assets, "antigravity:gemini-4-argon,antigravity:gemini-4-neon", risk="medium", full=False))
         self.assertEqual(rc, 0, out)  # T3: argon is confidence low (51), neon scores 55
-        self.assertEqual(self.last(out), "action: dispatch antigravity/gemini-4-neon @ medium now; choose the reviewer when its step starts")
+        self.assertEqual(self.last(out), "action: dispatch antigravity/gemini-4-neon @ medium (service_tier=default) now; choose the reviewer when its step starts")
         # weakness is judged on the best rated score: hydrogen tops out at 54 (>= 50 + 3), so the cheaper hydrogen@high still wins
         rc, out = _run(orch.select, _sel(self.assets, "antigravity:gemini-4-hydrogen,antigravity:gemini-4-neon", risk="low", full=False))
-        self.assertTrue(self.last(out).startswith("action: dispatch antigravity/gemini-4-hydrogen @ high now"), out)
+        self.assertTrue(self.last(out).startswith("action: dispatch antigravity/gemini-4-hydrogen @ high (service_tier=default) now"), out)
         # T4: opus tops out at 57.44 (< 57 + 3) and ranks after neon even from a spend-first pool
         ap = os.path.join(self.dir, "spend.yaml")
         _write(ap, self.PROVIDERS.replace("  - id: claudeAgent\n    status: ok\n", "  - id: claudeAgent\n    status: ok\n    policy: spend-first\n"))
         rc, out = _run(orch.select, _sel(ap, "claudeAgent:claude-opus-5-5,antigravity:gemini-4-neon", complexity="frontier", risk="low",
                                          full=False))
-        self.assertTrue(self.last(out).startswith("action: dispatch antigravity/gemini-4-neon @ high now"), out)
+        self.assertTrue(self.last(out).startswith("action: dispatch antigravity/gemini-4-neon @ high (service_tier=default) now"), out)
         # never removed: alone, the weak candidate is dispatched
         rc, out = _run(orch.select, _sel(self.assets, "antigravity:gemini-4-argon", risk="medium", full=False))
-        self.assertTrue(self.last(out).startswith("action: dispatch antigravity/gemini-4-argon @ high now"), out)
+        self.assertTrue(self.last(out).startswith("action: dispatch antigravity/gemini-4-argon @ high (service_tier=default) now"), out)
         # below T3 the cheaper low-confidence model still wins on cost
         rc, out = _run(orch.select, _sel(self.assets, "antigravity:gemini-4-argon,antigravity:gemini-4-neon", complexity="standard",
                                          risk="low", full=False))
-        self.assertTrue(self.last(out).startswith("action: dispatch antigravity/gemini-4-argon @ high now"), out)
+        self.assertTrue(self.last(out).startswith("action: dispatch antigravity/gemini-4-argon @ high (service_tier=default) now"), out)
         # the orchestrator ladder ranks the same way at T3
         rc, out = _run(orch.select, _sel(self.assets, "antigravity:gemini-4-argon,antigravity:gemini-4-neon", role="orchestrator",
                                          coordination=2, complexity=None, risk=None, full=False))
@@ -7384,7 +7385,7 @@ class TestRetroSelectionRules(unittest.TestCase):
         avail = ("claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6-2-sol,codex:gpt-6-luna,"
                  "antigravity:gemini-4-neon,antigravity:claude-opus-5-5")
         rc, out = _run(orch.select, _sel(ap, avail, risk="medium", full=False))
-        self.assertEqual((rc, self.last(out)), (0, "action: dispatch codex/gpt-6-2-sol @ medium now; choose the reviewer when its step starts"))
+        self.assertEqual((rc, self.last(out)), (0, "action: dispatch codex/gpt-6-2-sol @ medium (service_tier=default) now; choose the reviewer when its step starts"))
 
     # ---------- C6: a degraded high-risk review queues a cross-family re-review ----------
     def review(self, available, risk="high", **kw):
@@ -7395,7 +7396,7 @@ class TestRetroSelectionRules(unittest.TestCase):
         rc, out = self.review("claudeAgent:claude-opus-5-5", ref="PR-X")
         self.assertEqual(rc, 0, out)
         self.assertIn("followup recorded: [preferred-review] PR-X (needs !anthropic/T4)", out)
-        self.assertEqual(self.last(out), "action: dispatch reviewer claudeAgent/claude-opus-5-5 @ xhigh now; state the reviewer degradation "
+        self.assertEqual(self.last(out), "action: dispatch reviewer claudeAgent/claude-opus-5-5 @ xhigh (service_tier=default) now; state the reviewer degradation "
                                          "in the report; a cross-family re-review follow-up was recorded")
         self.assertEqual(orch.load_file(self.assets)["followups"],
                          [{"kind": "preferred-review", "ref": "PR-X", "needs": "!anthropic/T4"}])
@@ -7416,7 +7417,7 @@ class TestRetroSelectionRules(unittest.TestCase):
                     now="2026-11-20T21:00:00Z", full=False)
         rc, out = _run(orch.defer_cmd, _Args(**args))
         self.assertEqual(rc, 5, out)
-        self.assertEqual(self.last(out), "action: dispatch reviewer claudeAgent/claude-opus-5-5 @ xhigh now; do not defer PR-X; state the reviewer "
+        self.assertEqual(self.last(out), "action: dispatch reviewer claudeAgent/claude-opus-5-5 @ xhigh (service_tier=default) now; do not defer PR-X; state the reviewer "
                                          "degradation in the report; a cross-family re-review follow-up was recorded")
         self.assertEqual(orch.load_file(self.assets)["followups"], [{"kind": "preferred-review", "ref": "PR-X", "needs": "!anthropic/T4"}])
         # no assets file and no --ref: the action names the command that queues it
@@ -7428,7 +7429,7 @@ class TestRetroSelectionRules(unittest.TestCase):
 
     def test_cross_family_step_one_and_lower_risk_record_nothing(self):
         rc, out = self.review("claudeAgent:claude-opus-5-5,antigravity:gemini-4-neon", ref="PR-X")
-        self.assertEqual((rc, self.last(out)), (0, "action: dispatch reviewer antigravity/gemini-4-neon @ high now"))
+        self.assertEqual((rc, self.last(out)), (0, "action: dispatch reviewer antigravity/gemini-4-neon @ high (service_tier=default) now"))
         rc, out = self.review("claudeAgent:claude-opus-5-5", risk="medium", ref="PR-X")
         self.assertEqual(rc, 0, out)
         self.assertNotIn("followup", out)
@@ -8518,6 +8519,206 @@ class TestManualResetAndApprovedEmergency(unittest.TestCase):
         self.assertNotEqual(rc, 0, out)
         self.assertIn("unknown@max", out)
         self.assertIn("gpt-6-2-sol@high", out)
+
+    def test_model_and_provider_approvals_unlock_rated_models_in_scope(self):
+        astra = next(m for m in self.catalog["models"] if m["id"] == "gpt-6-2-astra")
+        astra.update(rating="rated", scores={"high": 80, "max": 100})
+        self.config["providers"].append({"id": "codex-other", "family": "openai"})
+        pairs = ["codex:gpt-6-2-astra", "codex-other:gpt-6-2-astra"]
+        now = orch.get_now(self.NOW)
+        for grant, expected in (("codex:*", pairs[:1]), ("gpt-6-2-astra", pairs)):
+            self.config["preferences"]["approved_emergency"] = [grant]
+            rows, _, _ = orch.candidates(self.catalog, self.config, pairs, 90, orch.FLOORS, now)
+            self.assertEqual([row["pair"] for row in rows], expected)
+            self.assertTrue(all(row["effort"] == "max" for row in rows))
+        astra["rating"] = "unrated"
+        rows, notes, _ = orch.candidates(self.catalog, self.config, pairs, 0, orch.FLOORS, now)
+        self.assertEqual(rows, [])
+        self.assertIn("unrated -> research once", notes[0])
+
+    def test_offset_approvals_expire_at_the_boundary_and_probe_prunes_them(self):
+        self.config["providers"] = [{"id": "pool", "family": "openai"}]
+        grants = ["gpt-6-2-sol@max", {"target": "pool:*", "until": "2026-11-20T16:00:00-05:00"}]
+        self.config["preferences"].update(approved_emergency=grants, below_tier="wait")
+        rc, out = self.cli("probe")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("expired approval: approved_emergency pool:*", out)
+        prefs = orch.load_file(self.assets)["preferences"]
+        self.assertEqual(prefs, {"approved_emergency": grants[:1], "below_tier": "wait"})
+        self.assertTrue(out.splitlines()[-1].startswith("action:"))
+
+    def test_reset_approval_is_pinned_before_probe_replaces_the_sample(self):
+        self.config["providers"] = [{"id": "codex", "probe": {"kind": "codex"}}]
+        self.config["preferences"]["approved_emergency"] = [{"target": "codex:*", "until": "reset"}]
+        args = ("--complexity", "frontier", "--risk", "medium", "--available", self.SOL)
+        rc, out = self.cli("select", *args)
+        self.assertNotIn(" @ max ", out)
+        first = "2026-11-20T22:00:00+00:00"
+        second = "2026-11-21T03:00:00+00:00"
+
+        def run_probe(reset, now):
+            with mock.patch.object(orch, "probe_codex", return_value=(
+                {"used_percent": 10, "window": "5h", "resets_at": reset}, None,
+            )), contextlib.redirect_stdout(io.StringIO()) as output:
+                rc = orch.probe(orch.build_parser().parse_args(["probe", "--assets", self.assets, "--now", now]))
+            self.assertEqual(rc, 0, output.getvalue())
+            return output.getvalue()
+
+        run_probe(first, self.NOW)
+        prefs = orch.load_file(self.assets)["preferences"]
+        self.assertEqual(prefs["approved_emergency"][0]["until"], first)
+        # The CLI fixture rewrites its input between calls. Use the recorded sample for this selection.
+        self.config = orch.load_file(self.assets)
+        rc, out = self.cli("select", *args)
+        self.assertEqual(rc, 0, out)
+        self.assertIn(" @ max ", out)
+        self.assertIn("expired approval: approved_emergency codex:*", run_probe(second, first))
+        self.assertEqual(orch.load_file(self.assets)["preferences"]["approved_emergency"], [])
+
+    def test_group_resets_scope_model_approvals_and_provider_wildcards(self):
+        near = "2026-11-20T21:10:00+00:00"
+        far = "2026-11-20T22:00:00+00:00"
+        self.config["providers"] = [{"id": "relay", "groups": [
+            {"name": "A", "models": ["gpt-6-2-sol"], "windows": [{"resets_at": far}]},
+            {"name": "B", "models": ["claude-opus-5-5"], "resets_at": near},
+        ]}]
+        now = orch.get_now("2026-11-20T21:30:00Z")
+        for target, expected in (("gpt-6-2-sol@max", 1), ("relay:*", 0)):
+            self.config["preferences"]["approved_emergency"] = [{"target": target, "until": "reset"}]
+            rows, _, _ = orch.candidates(self.catalog, self.config, ["relay:gpt-6-2-sol"],
+                                         57, orch.FLOORS, now)
+            self.assertEqual(len(rows), expected)
+
+    def test_custom_pool_multiplier_is_used_by_select_and_log(self):
+        catalog = os.path.join(os.path.dirname(self.assets), "catalog.yaml")
+        with open(CATALOG_PATH, encoding="utf-8") as original:
+            _write(catalog, original.read().replace("codex: {fast_quota_multiplier: 2.5}",
+                                                    "pool-a: {fast_quota_multiplier: 3.2}"))
+        self.config["providers"] = [
+            {"id": "pool-a", "family": "openai", "service_tier": "fast-when-approved",
+             "resets_at": "2026-11-20T22:00:00Z"},
+            {"id": "pool-b", "family": "openai", "service_tier": "fast-when-approved",
+             "resets_at": "2026-11-20T23:00:00Z"},
+        ]
+        self.config["preferences"]["approved_fast"] = [
+            {"target": "pool-a", "until": "reset"},
+        ]
+        for provider, tier in (("pool-a", "fast, quota_multiplier=3.2"), ("pool-b", "default")):
+            rc, out = self.cli("select", "--catalog", catalog, "--complexity", "standard", "--risk", "low",
+                               "--available", f"{provider}:gpt-6-2-sol")
+            self.assertEqual(rc, 0, out)
+            self.assertIn(f"(service_tier={tier})", out.splitlines()[-1])
+        ledger = os.path.join(os.path.dirname(self.assets), "decision.jsonl")
+        rc, out = self.cli("log", "--catalog", catalog, "--ledger", ledger, "--event", "select", "--repo", "demo",
+                           "--complexity", "standard", "--risk", "low", "--provider", "pool-b",
+                           "--model", "gpt-6-2-sol", "--effort", "low", "--effective", "pool-a:gpt-6-2-sol@low",
+                           "--service-tier", "fast")
+        self.assertEqual(rc, 0, out)
+        with open(ledger, encoding="utf-8") as fh:
+            self.assertEqual(json.load(fh)["quota_multiplier"], 3.2)
+
+    def test_probe_expires_both_grant_types_in_block_yaml_and_keeps_siblings(self):
+        deadline = "2026-11-20T16:00:00-05:00"
+        _write(self.assets, f"""version: 1
+preferences:
+  approved_emergency: # owner approvals
+  - gpt-6-2-sol@max
+  # A one-time grant.
+  - target: "pool:*"
+    until: {deadline}
+  # Keep this separator.
+  below_tier: wait # keep this setting
+  approved_fast: [{{target: pool, until: {deadline}}}]
+providers:
+  - id: pool
+    service_tier: fast-when-approved
+""")
+        p = run_cli(ORCH, "probe", "--assets", self.assets, "--now", self.NOW, capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(p.stdout.count("expired approval:"), 2)
+        self.assertEqual(orch.load_file(self.assets)["preferences"],
+                         {"approved_emergency": ["gpt-6-2-sol@max"], "below_tier": "wait", "approved_fast": []})
+        with open(self.assets, encoding="utf-8") as fh:
+            source = fh.read()
+        self.assertIn("approved_emergency: # owner approvals", source)
+        self.assertIn("  # Keep this separator.\n  below_tier: wait # keep this setting", source)
+
+    def test_expiry_write_keeps_a_concurrent_provider_update(self):
+        _write(self.assets, """preferences:
+  approved_emergency: [{target: "pool:*", until: 2026-11-20T20:00:00Z}]
+providers:
+  - id: pool
+    status: ok
+""")
+        now = orch.get_now(self.NOW)
+        writing, proceed = threading.Event(), threading.Event()
+        atomic_text = orch._atomic_text
+
+        def hold_expiry_write(path, source):
+            if "approved_emergency: []" in source and not writing.is_set():
+                writing.set()
+                if not proceed.wait(5):
+                    raise TimeoutError("test did not release the expiry write")
+            atomic_text(path, source)
+
+        with mock.patch.object(orch, "_atomic_text", side_effect=hold_expiry_write):
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+                expiry = executor.submit(orch._refresh_approvals, self.assets, self.catalog, now)
+                self.assertTrue(writing.wait(5))
+                status = executor.submit(orch.edit_provider, self.assets, "pool", {"status": "low"}, now)
+                try:
+                    status.result(timeout=0.5)
+                except concurrent.futures.TimeoutError:
+                    pass
+                finally:
+                    proceed.set()
+                status.result()
+                expiry.result()
+        config = orch.load_file(self.assets)
+        self.assertEqual(config["providers"][0]["status"], "low")
+        self.assertEqual(config["preferences"]["approved_emergency"], [])
+
+    def test_check_validates_approval_shape_deadline_and_service_tier(self):
+        self.config["providers"][0]["service_tier"] = "turbo"
+        self.config["preferences"].update(
+            approved_emergency=[{"target": "codex:*", "until": "2026-11-20T22:00:00"},
+                                {"target": "codex:*", "expiry": "reset"}, "missing:**"],
+            approved_fast=[{"target": "codex", "until": None}],
+        )
+        rc, out = self.cli("check")
+        self.assertEqual(rc, 1, out)
+        for detail in ("ISO 8601", "expiry", "missing:**", "approved_fast", "service_tier"):
+            self.assertIn(detail, out)
+        self.assertTrue(out.splitlines()[-1].startswith("error:"))
+
+    def test_fast_dispatch_and_ledger_keep_effective_tier_and_multiplier(self):
+        self.config["providers"][0]["service_tier"] = "fast-when-approved"
+        self.config["preferences"]["approved_fast"] = [{"target": "codex", "until": "2026-11-20T22:00:00Z"}]
+        args = ("--complexity", "standard", "--risk", "low", "--available", self.SOL)
+        rc, out = self.cli("select", *args)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("service_tier=fast", out.splitlines()[-1])
+        self.assertIn("quota_multiplier=2.5", out.splitlines()[-1])
+
+        ledger = os.path.join(os.path.dirname(self.assets), "decision.jsonl")
+        common = ("--repo", "demo", "--ref", "work", "--ledger", ledger)
+        rc, out = self.cli("log", "--event", "select", *common, "--complexity", "standard", "--risk", "low",
+                           "--provider", "codex", "--model", "gpt-6-2-sol", "--effort", "medium", "--service-tier", "fast")
+        self.assertEqual(rc, 0, out)
+        rc, out = self.cli("log", "--event", "complete", *common, "--outcome", "ok")
+        self.assertEqual(rc, 0, out)
+        with open(ledger, encoding="utf-8") as fh:
+            rows = [json.loads(line) for line in fh]
+        self.assertEqual([(row["service_tier"], row["quota_multiplier"]) for row in rows], [("fast", 2.5)] * 2)
+
+        self.config["preferences"]["approved_fast"][0]["until"] = self.NOW
+        rc, out = self.cli("select", *args)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("service_tier=default", out.splitlines()[-1])
+        self.config["providers"][0]["service_tier"] = "fast"
+        rc, out = self.cli("select", *args)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("service_tier=fast", out.splitlines()[-1])
 
 
 if __name__ == "__main__":

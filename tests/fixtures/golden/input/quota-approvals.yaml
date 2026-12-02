@@ -1,0 +1,7 @@
+version: 1
+preferences:
+  approved_emergency: [{target: "codex:*", until: "2026-11-20T22:00:00Z"}]
+  approved_fast: [{target: codex, until: "2026-11-20T22:00:00Z"}]
+providers:
+  - id: codex
+    service_tier: fast-when-approved
