@@ -8585,9 +8585,61 @@ class TestManualResetAndApprovedEmergency(unittest.TestCase):
         now = orch.get_now("2026-11-20T21:30:00Z")
         for target, expected in (("gpt-6-2-sol@max", 1), ("relay:*", 0)):
             self.config["preferences"]["approved_emergency"] = [{"target": target, "until": "reset"}]
-            rows, _, _ = orch.candidates(self.catalog, self.config, ["relay:gpt-6-2-sol"],
+            rc, out = self.cli("probe")
+            self.assertEqual(rc, 0, out)
+            saved = orch.load_file(self.assets)
+            rows, _, _ = orch.candidates(self.catalog, saved, ["relay:gpt-6-2-sol"],
                                          57, orch.FLOORS, now)
             self.assertEqual(len(rows), expected)
+
+    def test_probe_binds_new_grants_after_replacing_stale_observations(self):
+        self.config["providers"][0].update(
+            service_tier="fast-when-approved", resets_at="2026-11-20T20:00:00Z", window="5h",
+        )
+        self.config["preferences"].update(
+            approved_emergency=[{"target": "codex:*", "until": "reset"}],
+            approved_fast=[{"target": "codex", "until": "reset:7d"}],
+        )
+        args = ("--complexity", "frontier", "--risk", "low", "--available", self.SOL)
+        rc, out = self.cli("select", *args)
+        self.assertNotIn("dispatch codex/", out)
+        soon = "2026-11-20T22:00:00+00:00"
+        later = "2026-11-21T03:00:00+00:00"
+        windows = [{"used_percent": 10, "window": label, "resets_at": deadline}
+                   for label, deadline in (("5h", soon), ("7d", later))]
+        with mock.patch.object(orch, "probe_codex", return_value=({**windows[0], "windows": windows}, None)):
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                rc = orch.probe(orch.build_parser().parse_args(["probe", "--assets", self.assets, "--now", self.NOW]))
+        self.assertEqual(rc, 0, output.getvalue())
+        self.assertNotIn("expired approval", output.getvalue())
+        self.config = orch.load_file(self.assets)
+        prefs = self.config["preferences"]
+        self.assertEqual(prefs["approved_emergency"][0]["until"], soon)
+        self.assertEqual(prefs["approved_fast"][0]["until"], later)
+        rc, out = self.cli("select", *args)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("service_tier=fast", out)
+        # The short-window expiry must not move to the still-future weekly boundary.
+        res = orch.candidates(self.catalog, self.config, [self.SOL], 57, orch.FLOORS, orch.get_now(soon))
+        self.assertEqual(res[0], [])
+
+    def test_named_reset_waits_for_its_window(self):
+        self.config["providers"] = [{"id": "pool", "window": "5h", "resets_at": "2026-11-20T22:00:00Z"}]
+        grants = [{"target": "pool:*", "until": "reset:7d"}]
+        self.config["preferences"]["approved_emergency"] = grants
+        rc, out = self.cli("probe")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(orch.load_file(self.assets)["preferences"]["approved_emergency"], grants)
+
+    def test_check_warns_about_unlisted_provider_approval_targets(self):
+        self.config["preferences"].update(approved_emergency=["missing:*", "codex:*"],
+                                         approved_fast=[{"target": "missing", "until": "reset:7d"}])
+        rc, out = self.cli("check")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("warning:", out)
+        self.assertIn("missing", out)
+        self.assertNotIn("codex", out)
+        self.assertTrue(out.splitlines()[-1].startswith("ok:"))
 
     def test_custom_pool_multiplier_is_used_by_select_and_log(self):
         catalog = os.path.join(os.path.dirname(self.assets), "catalog.yaml")
@@ -8603,6 +8655,9 @@ class TestManualResetAndApprovedEmergency(unittest.TestCase):
         self.config["preferences"]["approved_fast"] = [
             {"target": "pool-a", "until": "reset"},
         ]
+        rc, out = self.cli("probe", "--catalog", catalog)
+        self.assertEqual(rc, 0, out)
+        self.config = orch.load_file(self.assets)
         for provider, tier in (("pool-a", "fast, quota_multiplier=3.2"), ("pool-b", "default")):
             rc, out = self.cli("select", "--catalog", catalog, "--complexity", "standard", "--risk", "low",
                                "--available", f"{provider}:gpt-6-2-sol")
@@ -8682,7 +8737,8 @@ providers:
         self.config["providers"][0]["service_tier"] = "turbo"
         self.config["preferences"].update(
             approved_emergency=[{"target": "codex:*", "until": "2026-11-20T22:00:00"},
-                                {"target": "codex:*", "expiry": "reset"}, "missing:**"],
+                                {"target": "codex:*", "expiry": "reset"}, "missing:**",
+                                {"target": "codex:*", "until": "reset:"}],
             approved_fast=[{"target": "codex", "until": None}],
         )
         rc, out = self.cli("check")

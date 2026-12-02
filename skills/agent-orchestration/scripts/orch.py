@@ -124,6 +124,7 @@ RETRO_BYPASS = {"off": 0, "critical": 1, "high": 2, "medium": 3, "low": 4}
 COMMIT_SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 RUN_ID = re.compile(r"[A-Za-z0-9._:/-]+")
 POOL_ID = re.compile(r"[A-Za-z0-9._/-]+")
+APPROVAL_RESET = re.compile(r"reset(?::[A-Za-z0-9][A-Za-z0-9_-]*)?")
 
 
 def def_assets():
@@ -739,14 +740,14 @@ def _parse_approval(entry, key, models, emergency_efforts):
         if extra:
             raise ValueError("unknown field(s) " + ", ".join(sorted(extra)))
         target, until = entry.get("target"), entry.get("until")
-        if "until" in entry and until != "reset":
+        if "until" in entry and not (isinstance(until, str) and APPROVAL_RESET.fullmatch(until)):
             stamp = until[:-1] + "+00:00" if isinstance(until, str) and until.endswith("Z") else until
             try:
                 until = datetime.fromisoformat(stamp)
             except (TypeError, ValueError):
                 until = None
             if until is None or until.tzinfo is None:
-                raise ValueError("until must be an ISO 8601 timestamp with offset or reset")
+                raise ValueError("until must be an ISO 8601 timestamp with offset, reset, or reset:<window>")
     else:
         target, until = entry, None
     if not isinstance(target, str):
@@ -787,8 +788,8 @@ def _approval_entries(catalog, key, entries):
         yield entry, target, until, model
 
 
-def _approval_reset(assets, target, model, now):
-    """Use concrete observations, including elapsed resets so a stale grant cannot roll over."""
+def _approval_reset(assets, target, model, window, now):
+    """Find the next observed reset of a grant that probe has yet to bind."""
     scopes = []
     for pool in (assets or {}).get("providers") or []:
         groups = [g for g in pool.get("groups") or [] if isinstance(g, dict) and not _is_lock_carrier(g)]
@@ -803,23 +804,25 @@ def _approval_reset(assets, target, model, now):
                 scopes.append(pool)
         elif not partitions_quota(pool) and _provider_inferred_family(pool) in (None, model.get("family")):
             scopes.append(pool)
+    def window_label(value):
+        label = str(value or "").strip().lower()
+        return _WINDOW_ALIAS.get(label, WINDOW_DURATIONS.get(label, label))
+
+    label = window_label(window)
     return min(
-        (dt for scope in scopes for observation in (scope, *_sampled_windows(scope))
-         if (dt := parse_time(observation.get("resets_at"), now)) is not None),
+        (dt for scope in scopes for sample in (scope, *_sampled_windows(scope))
+         if (not label or window_label(sample.get("window")) == label)
+         and (dt := parse_time(sample.get("resets_at"), now)) is not None and dt > now),
         default=None,
     )
 
 
 def _active_approvals(catalog, assets, key, now):
-    for _, target, until, model in _approval_entries(catalog, key, _approval_lists(assets)[key]):
-        if target is None:
-            continue
-        if until is None:
-            yield target
-            continue
-        deadline = _approval_reset(assets, target, model, now) if until == "reset" else until
-        if deadline is not None and now < deadline:
-            yield target
+    # Probe must persist a reset deadline before a grant can authorize dispatch.
+    return {
+        target for _, target, until, _ in _approval_entries(catalog, key, _approval_lists(assets)[key])
+        if target is not None and (until is None or isinstance(until, datetime) and now < until)
+    }
 
 
 def _emergency_access(catalog, assets, model, provider, now):
@@ -827,7 +830,7 @@ def _emergency_access(catalog, assets, model, provider, now):
     emergency = _emergency_efforts(catalog)
     if model is None:
         return False, emergency
-    approved = set(_active_approvals(catalog, assets, "approved_emergency", now))
+    approved = _active_approvals(catalog, assets, "approved_emergency", now)
     if model["id"] in approved or (provider and f"{provider}:*" in approved):
         return True, set()
     if model.get("cost") == "emergency":
@@ -4043,8 +4046,8 @@ def _write_approval_lists(lines, updates):
         lines[field:end] = replacement
 
 
-def _refresh_approvals(path, catalog, now):
-    """Pin reset grants before probe replaces their observations, and prune expired grants."""
+def _refresh_approvals(path, catalog, now, bind_resets=False):
+    """Prune expired deadlines and bind new reset grants after probe refreshes observations."""
     with _assets_edit(path, now) as lines:
         assets = load_yaml("\n".join(lines))
         updates, expired = {}, []
@@ -4053,12 +4056,13 @@ def _refresh_approvals(path, catalog, now):
                 continue
             after = []
             for entry, target, until, model in _approval_entries(catalog, key, before):
-                if target is not None and until is not None:
-                    deadline = _approval_reset(assets, target, model, now) if until == "reset" else until
-                    if deadline is not None and deadline <= now:
-                        expired.append(f"expired approval: {key} {target} (until {deadline.isoformat()})")
-                        continue
-                    if until == "reset" and deadline is not None:
+                if isinstance(until, datetime) and until <= now:
+                    expired.append(f"expired approval: {key} {target} (until {until.isoformat()})")
+                    continue
+                if bind_resets and isinstance(until, str):
+                    window = until.partition(":")[2]
+                    deadline = _approval_reset(assets, target, model, window, now)
+                    if deadline is not None:
                         entry = {**entry, "until": deadline.isoformat()}
                 after.append(entry)
             if after != before:
@@ -5272,7 +5276,7 @@ def _probe(a, ap, cache_home=None, unsaved=False):
                 emit(f"  window {w['window']}: {w['status']} ({w['used_percent']}% used{reset})", False)
         tally[st] = tally.get(st, 0) + 1
 
-    for line in _refresh_approvals(ap, catalog, now):
+    for line in _refresh_approvals(ap, catalog, now, bind_resets=True):
         emit(line)
     for text in _capped([t if _FULL or not short else short for t, compact, short in lines if _FULL or compact]):
         print(text)
@@ -7588,7 +7592,7 @@ def _check_note_lines(items):
 def check(a):
     _begin(a)
     now = get_now(_opt_str(a, "now"))
-    errs = []
+    errs, unlisted_approvals = [], set()
     ap = _opt_str(a, "assets") or def_assets()
     c = load_catalog_with_local(_opt_str(a, "catalog") or DEF_CATALOG, ap)
     if "quirks" in c:
@@ -7639,9 +7643,18 @@ def check(a):
     else:
         loaded_assets = _read_assets(ap) or {}
         if isinstance(loaded_assets, dict):
+            provider_ids = {
+                p["id"] for p in loaded_assets.get("providers") or []
+                if isinstance(p, dict) and isinstance(p.get("id"), str)
+            }
             for key, entries in _approval_lists(loaded_assets).items():
-                errs.extend(f"assets preferences.{key}: {error}"
-                            for _, target, _, error in _approval_entries(c, key, entries) if target is None)
+                for _, target, _, detail in _approval_entries(c, key, entries):
+                    if target is None:
+                        errs.append(f"assets preferences.{key}: {detail}")
+                    elif key == "approved_fast" or target.endswith(":*"):
+                        provider = target.removesuffix(":*")
+                        if provider not in provider_ids:
+                            unlisted_approvals.add(provider)
             uif = _preference(loaded_assets, "ui_fallback")
             if uif is not None and uif not in VALID_UI_FALLBACK:
                 errs.append(f"assets preferences.ui_fallback: bad value {uif} (expected {'|'.join(VALID_UI_FALLBACK)})")
@@ -7819,6 +7832,8 @@ def check(a):
     items += check_install_staleness(now, lockfile_override=_opt_str(a, "lockfile"))
     for line in _check_note_lines(items):
         print(line)
+    if unlisted_approvals:
+        print("warning: approvals reference providers absent from assets: " + ", ".join(_capped(sorted(unlisted_approvals))))
     print("ok: catalog and assets valid" + (" (no assets file: defaults apply)" if no_assets else ""))
     return 0
 
