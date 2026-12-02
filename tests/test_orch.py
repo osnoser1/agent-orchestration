@@ -14,7 +14,12 @@ from datetime import datetime, timedelta, timezone
 from unittest import mock
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
+from tests._isolation import isolate_module as setUpModule, run_cli  # noqa: E402
+
 SCRIPTS_DIR = os.path.join(REPO_ROOT, "skills", "agent-orchestration", "scripts")
+ORCH = os.path.join(SCRIPTS_DIR, "orch.py")
 CATALOG_PATH = os.path.join(REPO_ROOT, "skills", "agent-orchestration", "catalog.yaml")
 FIXTURE_PATH = os.path.join(REPO_ROOT, "tests", "fixtures", "agy-usage-sample.json")
 
@@ -5196,7 +5201,7 @@ class TestClassifyAndOrchestratorRole(unittest.TestCase):
         self.assertIn("OLD-1:", out_i)
         self.assertNotIn("ORCH-1:", out_i)
 
-        help_out = subprocess.run([sys.executable, "-I", os.path.join(SCRIPTS_DIR, "orch.py"), "log", "--help"], stdout=subprocess.PIPE, universal_newlines=True).stdout
+        help_out = run_cli(ORCH, "log", "--help", stdout=subprocess.PIPE, universal_newlines=True).stdout
         self.assertLessEqual(len(help_out.splitlines()), 22, help_out)
         self.assertIn("K=N,...", help_out)
         self.assertIn("P:M@E", help_out)
@@ -7080,8 +7085,8 @@ class TestLedgerProviderIdsDuplicatesAndAvailableFile(unittest.TestCase):
             return [json.loads(line) for line in fh if line.strip()]
 
     def cli(self, *args):
-        proc = subprocess.run([sys.executable, os.path.join(SCRIPTS_DIR, "orch.py"), *args, "--assets", self.assets, "--catalog", CATALOG_PATH,
-                               "--now", "2026-11-20T21:00:00Z"], capture_output=True, text=True, cwd=self.dir)
+        proc = run_cli(ORCH, *args, "--assets", self.assets, "--catalog", CATALOG_PATH, "--now", "2026-11-20T21:00:00Z",
+                       capture_output=True, text=True, cwd=self.dir)
         return proc.returncode, proc.stdout
 
     def avail_file(self, text, name="avail.txt"):
@@ -7737,10 +7742,9 @@ class TestLandCheck(unittest.TestCase):
         avail_file = os.path.join(self.tmp.name, "avail.txt")
         _write(avail_file, "claude:claude-opus-5-5\nantigravity:gemini-4-neon\n")
         self.write_assets("  - id: antigravity\n    status: ok\n")
-        p = subprocess.run([sys.executable, "-I", os.path.join(SCRIPTS_DIR, "orch.py"), "land-check",
-                            "--ref", "PR-37", "--risk", "high", "--available", "@" + avail_file,
-                            "--assets", self.assets, "--catalog", CATALOG_PATH, "--now", self.NOW],
-                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+        p = run_cli(ORCH, "land-check", "--ref", "PR-37", "--risk", "high", "--available", "@" + avail_file,
+                    "--assets", self.assets, "--catalog", CATALOG_PATH, "--now", self.NOW,
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
         self.assertEqual(p.returncode, 3, p.stdout)
         self.assertIn("usable now", p.stdout)
         for val, want in (("0", 0), ("4", 0), ("2.5", 0), ("-1", 1), ("true", 1), ("nope", 1)):
@@ -7810,9 +7814,8 @@ class TestLogInheritWarningsAndCapabilities(unittest.TestCase):
 
     def cli(self, *args):
         extra = [] if args[0] == "log" else ["--catalog", CATALOG_PATH]
-        p = subprocess.run([sys.executable, os.path.join(SCRIPTS_DIR, "orch.py"), *args, "--assets", self.assets,
-                            *extra, "--now", "2026-11-20T21:00:00Z"],
-                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, cwd=self.dir)
+        p = run_cli(ORCH, *args, "--assets", self.assets, *extra, "--now", "2026-11-20T21:00:00Z",
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, cwd=self.dir)
         return p.returncode, p.stdout
 
     def rows(self):
@@ -7829,7 +7832,7 @@ class TestLogInheritWarningsAndCapabilities(unittest.TestCase):
         self.assertNotIn("warning:", out)
         # Compact complete omits note: inherited; explicit --effort overrides select's effort
         rc, out = self.cli("log", "--ledger", self.ledger, "--event", "complete", "--ref", "PR-10",
-                           "--outcome", "ok", "--findings", "0", "--effort", "xhigh")
+                           "--outcome", "ok", "--findings", "0", "--effort", "xhigh", "--repo", "my-repo")
         self.assertEqual(rc, 0, out)
         self.assertNotIn("inherited", out)
         self.assertNotIn("warning:", out)
@@ -7845,13 +7848,9 @@ class TestLogInheritWarningsAndCapabilities(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         rc, out = self.cli("log", "--ledger", self.ledger, "--event", "complete", "--ref", "PR-11", "--outcome", "ok", "--full")
         self.assertEqual(rc, 0, out)
-        self.assertIn("note: inherited complexity, risk, provider, model, effort, surface, repo from the select of PR-11 (implementer)", out)
+        self.assertIn("note: inherited complexity, risk, provider, model, effort, surface from the select of PR-11 (implementer)", out)
 
-    def test_missing_select_or_flags_errors_and_logs_nothing(self):
-        rc, out = self.cli("log", "--ledger", self.ledger, "--event", "complete", "--ref", "NOPE", "--outcome", "ok")
-        self.assertEqual(rc, 1, out)
-        self.assertIn("action: fix ", out)
-        self.assertFalse(os.path.exists(self.ledger))
+    def test_select_missing_flags_errors_and_logs_nothing(self):
         rc, out = self.cli("log", "--ledger", self.ledger, "--event", "select", "--complexity", "standard")
         self.assertEqual(rc, 1, out)
         self.assertIn("action: rerun log with ", out)
@@ -7877,7 +7876,7 @@ class TestLogInheritWarningsAndCapabilities(unittest.TestCase):
         rc, out = self.cli("log", "--ledger", self.ledger, "--event", "complete", "--ref", "W-2", "--outcome", "ok",
                            "--complexity", "standard", "--risk", "low", "--provider", "codex", "--model", "gpt-6-2-sol", "--effort", "medium")
         self.assertEqual(rc, 0, out)
-        self.assertIn("warning: complete for W-2 (implementer) has no earlier select", out)
+        self.assertIn("warning: complete for W-2 (unknown) has no earlier select", out)
 
     def test_history_reviewer_unlogged_when_findings_without_reviewer_attempt(self):
         with open(self.ledger, "w", encoding="utf-8") as fh:
@@ -8015,8 +8014,8 @@ class TestRetroLoop(unittest.TestCase):
         self.ledger = os.path.join(self.tmp.name, "ledger.jsonl")
 
     def cli(self, *args):
-        p = subprocess.run([sys.executable, os.path.join(SCRIPTS_DIR, "orch.py"), *args, "--ledger", self.ledger],
-                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, cwd=self.tmp.name)
+        p = run_cli(ORCH, *args, "--ledger", self.ledger, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    universal_newlines=True, cwd=self.tmp.name)
         return p.returncode, p.stdout
 
     def friction(self, sev="P2", repo="my-app", cat="tool-economy", note="polled gh pr checks"):
@@ -8117,16 +8116,18 @@ class TestRetroLoop(unittest.TestCase):
         rc, out = dispatch("retro-101", "2026-12-01T10:30:00Z")
         self.assertTrue(self.last(out).startswith("action: dispatch retro-101 (1/3"), out)
 
-    def test_friction_requires_every_field_and_a_known_category(self):
+    def test_friction_requires_ref_and_note_and_defaults_invalid_values(self):
         rc, out = self.cli("log", "--event", "friction", "--repo", "my-app")
         self.assertEqual(rc, 1, out)
-        self.assertEqual(self.last(out), "action: rerun log --event friction with --ref, --category, --severity, --note")
-        rc, out = self.friction(cat="vibes")
-        self.assertEqual(rc, 1, out)
-        self.assertIn("error: invalid --category vibes", out)
-        rc, out = self.friction(sev="P4")
-        self.assertIn("error: invalid --severity P4", out)
+        self.assertEqual(self.last(out), "action: rerun log --event friction with --ref, --note")
         self.assertFalse(os.path.exists(self.ledger))
+        rc, out = self.friction(cat="vibes")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("--category unknown", out)
+        rc, out = self.friction(sev="P4")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("--severity P3", out)
+        self.assertEqual([(row["category"], row["severity"]) for row in self.rows()], [("unknown", "P2"), ("tool-economy", "P3")])
 
     def test_retro_check_counts_rows_since_the_last_retro_of_that_repo(self):
         rc, out = self.cli("retro-check", "--repo", "my-app")
@@ -8252,8 +8253,8 @@ class TestRetroLoop(unittest.TestCase):
     def test_friction_and_retro_rows_stay_out_of_history(self):
         _write(self.ledger, '{"event":"friction","repo":"r","ref":"PR-1","category":"no-ops","severity":"P3","note":"n"}\n'
                             '{"event":"retro","repo":"r"}\n{"event":"dispatch","repo":"r","ref":"retro-1"}\n')
-        p = subprocess.run([sys.executable, os.path.join(SCRIPTS_DIR, "orch.py"), "history", "--ledger", self.ledger,
-                            "--assets", os.path.join(self.tmp.name, "none.yaml")], stdout=subprocess.PIPE, universal_newlines=True)
+        p = run_cli(ORCH, "history", "--ledger", self.ledger, "--assets", os.path.join(self.tmp.name, "none.yaml"),
+                    stdout=subprocess.PIPE, universal_newlines=True)
         self.assertEqual(p.stdout.strip(), "ok: 0 ref(s); 0 pending follow-up(s)")
 
 
@@ -8277,8 +8278,8 @@ class TestBoard(unittest.TestCase):
         _write(os.path.join(self.plans, "shop.log.md"), "## Current state\n| Item | Needs owner |\n|---|---|\n| old | yes: x |\n")
 
     def cli(self, *args):
-        p = subprocess.run([sys.executable, os.path.join(SCRIPTS_DIR, "orch.py"), "board", *args],
-                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, cwd=self.tmp.name)
+        p = run_cli(ORCH, "board", *args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    universal_newlines=True, cwd=self.tmp.name)
         return p.returncode, p.stdout
 
     def test_rows_put_owner_decisions_first_and_flag_plans_without_a_table(self):
@@ -8393,9 +8394,8 @@ class TestManualResetAndApprovedEmergency(unittest.TestCase):
                 if key != "id":
                     lines.append(f"    {key}: {json.dumps(value)}")
         _write(self.assets, "\n".join(lines) + "\n")
-        proc = subprocess.run(
-            [sys.executable, os.path.join(SCRIPTS_DIR, "orch.py"), command,
-             "--assets", self.assets, "--now", self.NOW, *args],
+        proc = run_cli(
+            ORCH, command, "--assets", self.assets, "--now", self.NOW, *args,
             capture_output=True, text=True,
         )
         self.assertEqual(proc.stderr, "")

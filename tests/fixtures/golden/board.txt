@@ -1,34 +1,39 @@
-=== board --plans-dir <TMP>
+=== board --plans-dir <TMP> --now 2026-11-20T21:00:00Z
 rc: 0
-board: 3 plan(s), 3 item(s), 1 need the owner; skipped 1 file(s) without Current state
+board: 4 plan(s), 3 item(s), 1 need the owner; 1 open thread(s); skipped 1 file(s) without Current state
 plan-items: B checkout copy fixes | ready, held | #751 | needs owner: yes, approve the confirm-lane merge
 plan-items: A cart badge count fix | landed | #748 | needs owner: no
 plan-items: C price rounding in receipts | review | #752 | needs owner: ? (maybe)
 plan-bounded: no Items table in Current state
 plan-log: no Items table in Current state
+worker: worker-1 | implementer | running | PR-2
 action: bring the 1 owner decision(s) to the owner, one line each (SKILL.md Step 7); add an Items table to 2 plan(s) and fix 1 Needs owner cell(s) (references/supervision.md "Durable orchestration state")
-=== board --plans-dir <TMP> --full
+=== board --plans-dir <TMP> --now 2026-11-20T21:00:00Z --full
 rc: 0
-board: 3 plan(s), 3 item(s), 1 need the owner; skipped 1 file(s) without Current state
+board: 4 plan(s), 3 item(s), 1 need the owner; 1 open thread(s); skipped 1 file(s) without Current state
 plan-items: B checkout copy fixes | ready, held | #751 | needs owner: yes, approve the confirm-lane merge
 plan-items: A cart badge count fix | landed | #748 | needs owner: no
 plan-items: C price rounding in receipts | review | #752 | needs owner: ? (maybe)
 plan-bounded: no Items table in Current state
 plan-log: no Items table in Current state
+worker: worker-1 | implementer | running | PR-2
 action: bring the 1 owner decision(s) to the owner, one line each (SKILL.md Step 7); add an Items table to 2 plan(s) and fix 1 Needs owner cell(s) (references/supervision.md "Durable orchestration state")
-=== board --plans-dir <TMP> --json
+=== board --plans-dir <TMP> --json --now 2026-11-20T21:00:00Z
 rc: 0
 {
  "plans_dir": "<TMP>",
  "skipped": 1,
  "unreadable": [],
  "needs_owner": 1,
+ "stale_plans": [],
+ "language": "en",
  "decision": "action: bring the 1 owner decision(s) to the owner, one line each (SKILL.md Step 7); add an Items table to 2 plan(s) and fix 1 Needs owner cell(s) (references/supervision.md \"Durable orchestration state\")",
  "plans": [
   {
    "plan": "plan-bounded",
    "has_items": false,
-   "items": []
+   "items": [],
+   "threads": []
   },
   {
    "plan": "plan-items",
@@ -55,28 +60,46 @@ rc: 0
      "needs_owner": null,
      "decision": null
     }
-   ]
+   ],
+   "threads": []
   },
   {
    "plan": "plan-log",
    "has_items": false,
-   "items": []
+   "items": [],
+   "threads": []
+  },
+  {
+   "plan": "worker",
+   "has_items": false,
+   "items": [],
+   "threads": [
+    {
+     "id": "worker-1",
+     "ref": "PR-2",
+     "role": "implementer",
+     "state": "running"
+    }
+   ]
   }
  ]
 }
-=== board --plans-dir <TMP> --json --full
+=== board --plans-dir <TMP> --json --now 2026-11-20T21:00:00Z --full
 rc: 0
 {
  "plans_dir": "<TMP>",
  "skipped": 1,
  "unreadable": [],
  "needs_owner": 1,
+ "stale_plans": [],
+ "language": "en",
  "decision": "action: bring the 1 owner decision(s) to the owner, one line each (SKILL.md Step 7); add an Items table to 2 plan(s) and fix 1 Needs owner cell(s) (references/supervision.md \"Durable orchestration state\")",
  "plans": [
   {
    "plan": "plan-bounded",
    "has_items": false,
-   "items": []
+   "items": [],
+   "threads": []
   },
   {
    "plan": "plan-items",
@@ -103,15 +126,50 @@ rc: 0
      "needs_owner": null,
      "decision": null
     }
-   ]
+   ],
+   "threads": []
   },
   {
    "plan": "plan-log",
    "has_items": false,
-   "items": []
+   "items": [],
+   "threads": []
+  },
+  {
+   "plan": "worker",
+   "has_items": false,
+   "items": [],
+   "threads": [
+    {
+     "id": "worker-1",
+     "ref": "PR-2",
+     "role": "implementer",
+     "state": "running"
+    }
+   ]
   }
  ]
 }
+=== board --plans-dir <TMP> --publish <TMP>/board.json --now 2026-11-20T21:00:00Z
+rc: 0
+board: 4 plan(s), 3 item(s), 1 need the owner; 1 open thread(s); skipped 1 file(s) without Current state
+plan-items: B checkout copy fixes | ready, held | #751 | needs owner: yes, approve the confirm-lane merge
+plan-items: A cart badge count fix | landed | #748 | needs owner: no
+plan-items: C price rounding in receipts | review | #752 | needs owner: ? (maybe)
+plan-bounded: no Items table in Current state
+plan-log: no Items table in Current state
+worker: worker-1 | implementer | running | PR-2
+action: bring the 1 owner decision(s) to the owner, one line each (SKILL.md Step 7); add an Items table to 2 plan(s) and fix 1 Needs owner cell(s) (references/supervision.md "Durable orchestration state")
+=== board --plans-dir <TMP> --publish <TMP>/board.json --now 2026-11-20T21:00:00Z --full
+rc: 0
+board: 4 plan(s), 3 item(s), 1 need the owner; 1 open thread(s); skipped 1 file(s) without Current state
+plan-items: B checkout copy fixes | ready, held | #751 | needs owner: yes, approve the confirm-lane merge
+plan-items: A cart badge count fix | landed | #748 | needs owner: no
+plan-items: C price rounding in receipts | review | #752 | needs owner: ? (maybe)
+plan-bounded: no Items table in Current state
+plan-log: no Items table in Current state
+worker: worker-1 | implementer | running | PR-2
+action: bring the 1 owner decision(s) to the owner, one line each (SKILL.md Step 7); add an Items table to 2 plan(s) and fix 1 Needs owner cell(s) (references/supervision.md "Durable orchestration state")
 === board --assets <TMP>/quota.yaml
 rc: 0
 board: 0 plan(s), 0 item(s), 0 need the owner

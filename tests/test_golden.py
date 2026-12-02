@@ -20,6 +20,10 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(HERE)
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
+from tests._isolation import isolate_module as setUpModule, run_cli  # noqa: E402
+
 SCRIPTS = os.path.join(REPO_ROOT, "skills", "agent-orchestration", "scripts")
 ORCH = os.path.join(SCRIPTS, "orch.py")
 CATALOG = os.path.join(REPO_ROOT, "skills", "agent-orchestration", "catalog.yaml")
@@ -129,22 +133,31 @@ def matrix():
                     for r, ref in (("shop", "retro-5"), ("project-c", "retro-14"), ("project-c", "retro-12"))]
     retro_check += [["retro-check", "--repo", "running", "--ledger", "<TMP>/ledger.jsonl", "--now", when]
                     for when in (NOW, "2026-11-21T02:30:00Z")]
+    tick = [["tick", "<TMP>/worker.threads.json", "--now", when] for when in (NOW, "2026-11-21T02:30:00Z")]
+    ledger_check = [["ledger-check", "--ledger", "<TMP>/ledger.jsonl", "--plans-dir", "<TMP>", "--repo", repo, "--now", NOW]
+                    for repo in ("shop", "demo", "workers")]
+    ledger_check += [["ledger-check", "--ledger", "<TMP>/ledger-daily.jsonl", "--assets", "<TMP>/ledger-daily.yaml", "--now", NOW]]
     return {"select": sel, "classify": classify, "history": history, "launch": launch, "escalate": escalate, "land-check": land_check,
-            "plan-check": plan_check, "retro-check": retro_check, "exhaust": exhaust,
-            "board": [["board", "--plans-dir", "<TMP>"], ["board", "--plans-dir", "<TMP>", "--json"], ["board", "--assets", "<TMP>/quota.yaml"]]}
+            "plan-check": plan_check, "retro-check": retro_check, "exhaust": exhaust, "tick": tick, "ledger-check": ledger_check,
+            "board": [["board", "--plans-dir", "<TMP>", *flags, "--now", NOW] for flags in ([], ["--json"], ["--publish", "<TMP>/board.json"])]
+                     + [["board", "--assets", "<TMP>/quota.yaml"]]}
 
 
 def run_case(argv):
     """Run one argv in a fresh temp copy of the inputs; return the normalised snapshot body."""
     with tempfile.TemporaryDirectory() as tmp:
         shutil.copytree(INPUT, tmp, dirs_exist_ok=True)
+        if argv[0] == "board":
+            for name in os.listdir(tmp):
+                if name.endswith(".md"):
+                    os.utime(os.path.join(tmp, name), (1795204800, 1795204800))  # 2026-11-20 20:00 UTC
         os.makedirs(os.path.join(tmp, "home"))
         env = {"HOME": os.path.join(tmp, "home"), "PATH": os.environ.get("PATH", ""), "NO_COLOR": "1",
                "AGENT_ORCHESTRATION_ASSETS": os.path.join(tmp, "quota.yaml"), "LANG": "C.UTF-8",
                "CLAUDE_CONFIG_DIR": os.path.join(tmp, "home", ".claude"), "CODEX_HOME": os.path.join(tmp, "home", ".codex")}
         real = [x.replace("<TMP>", tmp).replace("<REPO>", REPO_ROOT) for x in argv]
-        p = subprocess.run([sys.executable, "-I", ORCH, *real], cwd=tmp, env=env, stdout=subprocess.PIPE,
-                           stderr=subprocess.STDOUT, universal_newlines=True, encoding="utf-8", timeout=60)
+        p = run_cli(ORCH, *real, cwd=tmp, env=env, stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT, universal_newlines=True, encoding="utf-8", timeout=60)
         body = "rc: %d\n%s" % (p.returncode, p.stdout)
         for extra, path in (("select", "quota.yaml"), ("select", "quota-orch.yaml"), ("select", "quota-pace.yaml"), ("launch", "payload.json")):
             if argv[0] == extra and "<TMP>/" + path in argv and os.path.exists(os.path.join(tmp, path)):

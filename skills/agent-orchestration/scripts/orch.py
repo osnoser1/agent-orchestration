@@ -19,7 +19,7 @@
                     from its select: --event complete --ref ITEM [--role R] --outcome O) [--role implementer|reviewer|orchestrator] [--rubric K=N,...] [--requested P:M@E] [--effective P:M@E]
                     [--ui] [--reviewer R] [--surface subagent|conversation] [--outcome ok|failed|quota|stall|rework] [--findings N]
                     [--unflagged N] [--repo NAME] [--provisional] [--ref ITEM] [--failure-class C] [--assets F] [--ledger F] [--now ISO]
-                    --event friction|retro --repo NAME [--ref ITEM --category SLUG --severity P0-P3 --note TEXT | --phase start [--if-due] | --claim ID]
+                    --event friction --ref ITEM --note TEXT [--repo NAME] [--category SLUG] [--severity P0-P3] | --event retro --repo NAME [--phase start [--if-due] | --claim ID]
   orch.py history   [--ref ITEM] [--last N] [--role implementer|reviewer|orchestrator [--by model,effort]] [--ledger F] [--assets F] [--catalog F]
   orch.py escalate  --role R --ref ITEM --current P:M@E --cause rework|findings|status --available ... [--findings N]
                     [--complexity C --risk R | --coordination 0|1|2] [--implementer P:M] [--approved --to P:M@E] [--dry-run]
@@ -34,8 +34,10 @@
   orch.py land-check --ref R --risk low|medium|high [--available ...] [--assets F] [--catalog F] [--now ISO]
   orch.py policy    [--repo DIR] [--check] [--catalog F] [--assets F]
   orch.py plan-check <plan.md> [--max-lines N] [--max-kb N]
-  orch.py retro-check --repo NAME [--dispatch ITEM] [--ledger F] [--assets F] [--now ISO]
-  orch.py board     [--plans-dir DIR] [--json] [--assets F]
+  orch.py ledger-check [--repo NAME] [--repo-dir DIR] [--migrate] [--plans-dir DIR] [--ledger F] [--assets F] [--now ISO]
+  orch.py retro-check --repo NAME [--dispatch ITEM] [--plans-dir DIR] [--ledger F] [--assets F] [--now ISO]
+  orch.py tick      <plan.threads.json> [--repo DIR] [--assets F] [--now ISO]
+  orch.py board     [--plans-dir DIR] [--publish F] [--json] [--repo DIR] [--assets F] [--now ISO]
 
 Exit codes (only the final `action:` line carries the decision):
   0  ok;  1  validation or invocation error
@@ -45,16 +47,18 @@ Exit codes (only the final `action:` line carries the decision):
   4  quota hit (probe >= exhausted_threshold, or select / exhaust found only exhausted providers)
   5  defer refused: a usable model exists (dispatch or stage now)
 
-`probe`, `classify`, `select`, `launch`, `defer`, `escalate`, `exhaust`, `followups`, `failure`, `scope`, `land-check`, `plan-check`, `retro-check` and `board` end with one `action:` line naming the next step: follow it instead of reading exit codes.
-`check`, `policy`, `history`, and a quiet `retro-check` or `board` end with `ok: …` or `error: N problem(s); action: …`.
+`probe`, `classify`, `select`, `launch`, `defer`, `escalate`, `exhaust`, `followups`, `failure`, `scope`, `land-check`, `plan-check`, `ledger-check`, `retro-check`, `tick`, and `board` end with one `action:` line naming the next step: follow it instead of reading exit codes.
+`check`, `policy`, `history`, and a quiet `ledger-check`, `retro-check`, or `board` end with `ok: …` or `error: N problem(s); action: …`.
 Every command is compact by default: lists stop at 10 items (`… N more (rerun with --full)`), repeated notes group by
 reason, and `--full` prints every detail line. `<command> --help` shows one example. (tests/test_output_contract.py)
 """
 import argparse, fnmatch, glob, hashlib, json, os, re, shutil, subprocess, sys, tempfile, urllib.error, urllib.request
 import uuid
+from contextlib import contextmanager, suppress
 from datetime import datetime, timedelta, timezone, date
 from email.utils import parsedate_to_datetime
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEF_CATALOG = os.path.join(HERE, "..", "catalog.yaml")
@@ -87,7 +91,7 @@ MAX_RETRIES = 2
 VALID_FOLLOWUP_KINDS = ("ui-review", "preferred-review", "resume")
 RESUME_MARGIN = timedelta(minutes=2)
 STALE_INSTALL_DAYS = 7
-RETRO_CATEGORIES = ("navigation", "automated-checks", "coding-standards", "agents-md", "tool-economy", "no-ops", "information-access")
+RETRO_CATEGORIES = ("navigation", "automated-checks", "coding-standards", "agents-md", "tool-economy", "no-ops", "information-access", "unknown")
 SEVERITIES = ("P0", "P1", "P2", "P3")
 RETRO_MIN_ROWS = 3  # new friction rows that call for a retro; any P0/P1 calls for one at once (references/improvement.md)
 RETRO_DAILY_CAP = 3  # retro groups dispatched per repo in any 24 h
@@ -99,6 +103,10 @@ PREFERENCE_KEYS = (
     "orchestrator.defaults", "orchestrator.ladder", "orchestrator.max_effort", "orchestrator.max_escalations",
     "orchestrator.phase_effort", "orchestrator.tiers", "orchestrator.unflagged_findings", "pay_per_use", "tier_floors",
     "ui_fallback", "usage_cache_ttl_seconds",
+    "board.language", "board.stale_hours", "ledger.repo_aliases", "review.max_rounds", "tick.interval_minutes",
+    "tick.max_quiet_ticks", "tick.pr_hold_hours", "tick.signal_timeout_seconds", "tick.signals", "tick.stall_minutes",
+    "ledger.daily_min_baseline_rows", "ledger.daily_min_ratio", "ledger.daily_timezone", "tick.jitter_seconds",
+    "ledger.friction_default_category", "ledger.friction_default_severity",
 )
 NON_ATTEMPT_EVENTS = ("escalate", "friction", "retro", "dispatch")  # ledger rows that are not a select/complete attempt
 
@@ -351,6 +359,60 @@ def _preference_value(assets, key, default=None):
 def _invalid_preference_namespaces(assets):
     paths = {key.rsplit(".", i)[0] for key in PREFERENCE_KEYS for i in range(1, key.count(".") + 1)}
     return [path for path in sorted(paths) if (v := _preference_value(assets, path)) is not None and not isinstance(v, dict)]
+
+
+def _map(value):
+    return value if isinstance(value, dict) else {}
+
+
+class _AssetsReadError(Exception):
+    pass
+
+
+def _read_assets(path):
+    try:
+        return load_file(path)
+    except FileNotFoundError:
+        return {}
+    except (OSError, UnicodeError) as exc:
+        raise _AssetsReadError(path) from exc
+
+
+def _assets_at(path):
+    return _map(_read_assets(path))
+
+
+def _atomic_text(path, text):
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)), prefix=".orch-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+            fh.write(text)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+@contextmanager
+def _file_lock(path):
+    # A process exit releases the OS lock, including when an atomic replace fails.
+    while True:
+        with open(path, "a+b") as lock:
+            if os.name == "nt":
+                import msvcrt
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                # A closed tick can retire the POSIX lock while a caller is waiting on its inode.
+                try:
+                    if not os.path.samestat(os.fstat(lock.fileno()), os.stat(path)):
+                        continue
+                except FileNotFoundError:
+                    continue
+            yield
+            return
 
 
 # ---------- model data ----------
@@ -5192,13 +5254,16 @@ def _clean_ref(ref):
     return re.sub(r"[^A-Za-z0-9._#:-]+", "-", label).strip("-")[:64] or "item"
 
 
-def _append_ledger(ledger_path, entry):
+def _append_ledger(ledger_path, entry, dedup_keys=()):
     os.makedirs(os.path.dirname(os.path.abspath(ledger_path)), exist_ok=True)
-    with open(ledger_path, "a", encoding="utf-8") as fh:
-        fh.write(json.dumps(entry, separators=(",", ":")) + "\n")
+    with _file_lock(os.path.realpath(ledger_path) + ".lock"):
+        if dedup_keys and any(all(row.get(k) == entry[k] for k in dedup_keys) for _, row in _ledger_entries(ledger_path, strict=True)):
+            return
+        with open(ledger_path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry, separators=(",", ":")) + "\n")
 
 
-def _ledger_entries(ledger_path):
+def _ledger_entries(ledger_path, strict=False):
     """`(position, entry)` for each JSON object line of the ledger; unreadable lines and a missing file yield nothing."""
     try:
         with open(ledger_path, encoding="utf-8") as fh:
@@ -5209,11 +5274,14 @@ def _ledger_entries(ledger_path):
                     continue
                 if isinstance(e, dict):
                     yield pos, e
-    except OSError:
+    except FileNotFoundError:
         return
+    except OSError:
+        if strict:
+            raise
 
 
-_entry_role = lambda e: e.get("role") if e.get("role") in VALID_ROLES else "implementer"  # noqa: E731
+_entry_role = lambda e: e.get("role") if e.get("role") in (*VALID_ROLES, "unknown") else "implementer"  # noqa: E731
 
 
 def log_cmd(a):
@@ -5250,7 +5318,8 @@ def log_cmd(a):
         print(f"error: invalid failure class: {fclass}")
         _action("rerun log with --failure-class " + "|".join(VALID_FAILURE_CLASSES))
         return 1
-    role = _opt_str(a, "role") or "implementer"
+    specified_role = _opt_str(a, "role")
+    role = specified_role or "implementer"
     if role not in VALID_ROLES:
         print(f"error: invalid role: {role}")
         _action("rerun log with --role " + "|".join(VALID_ROLES))
@@ -5266,11 +5335,17 @@ def log_cmd(a):
 
     ref = _opt_str(a, "ref")
     clean_ref = _clean_ref(ref) if ref else None
-    attempt = read_ledger_refs(ledger_path)[0].get((clean_ref, role), {}) if clean_ref and os.path.exists(ledger_path) else {}
+    assets = _assets_at(ap)
+    aliases = _repo_aliases(assets)
+    repo = _log_repo(a, aliases)
+    if repo is None:
+        print("error: cannot derive a repository name from this worktree")
+        _action("set Repo-name in repo policy or pass --repo <canonical name>, then rerun log")
+        return 1
+    attempt = _ledger_attempt(ledger_path, repo, clean_ref, role, aliases) if clean_ref else {}
     prior_select, prior_complete = attempt.get("select"), attempt.get("complete")
 
     core_fields = ("complexity", "risk", "provider", "model", "effort")
-    all_five_given = all(_opt_str(a, k) is not None for k in core_fields)
     inherited = []
     if event == "select":
         missing = [f"--{k}" for k in core_fields if _opt_str(a, k) is None]
@@ -5280,9 +5355,8 @@ def log_cmd(a):
             return 1
         vals = {k: _opt_str(a, k) for k in core_fields}
         surface = raw_surface or "subagent"
-        repo = os.path.basename(os.path.normpath(_opt_str(a, "repo") or os.getcwd())) or "unknown"
     else:
-        vals, missing = {}, []
+        vals = {}
         for k in core_fields:
             v = _opt_str(a, k)
             if v is not None:
@@ -5290,15 +5364,8 @@ def log_cmd(a):
             elif prior_select and prior_select.get(k):
                 vals[k] = prior_select[k]
                 inherited.append(k)
-            else:
-                missing.append(f"--{k}")
-        if missing:
-            if not clean_ref:
-                print(f"error: complete without --ref requires {', '.join(missing)}")
-                _action(f"fix by passing {', '.join(missing)} or --ref <item> to inherit from its select")
-            else:
-                print(f"error: no select for {clean_ref} ({role}) to inherit {', '.join(missing)} from")
-                _action(f"fix by logging a select for {clean_ref} ({role}) first, or pass {', '.join(missing)}")
+        if not clean_ref and len(vals) < len(core_fields):
+            _action("pass --ref <item> or all selection flags for an unreferenced complete")
             return 1
         if raw_surface is not None:
             surface = raw_surface
@@ -5307,14 +5374,6 @@ def log_cmd(a):
             inherited.append("surface")
         else:
             surface = "subagent"
-        raw_repo = _opt_str(a, "repo")
-        if raw_repo is not None:
-            repo = os.path.basename(os.path.normpath(raw_repo)) or "unknown"
-        elif prior_select and prior_select.get("repo"):
-            repo = prior_select["repo"]
-            inherited.append("repo")
-        else:
-            repo = os.path.basename(os.path.normpath(os.getcwd())) or "unknown"
         if rubric is None and prior_select and isinstance(prior_select.get("rubric"), dict):
             rubric = prior_select["rubric"]
             inherited.append("rubric")
@@ -5324,12 +5383,8 @@ def log_cmd(a):
         "event": event,
         "repo": repo,
         "surface": surface,
-        "complexity": vals["complexity"],
-        "risk": vals["risk"],
+        **vals,
         "ui": bool(a.ui),
-        "provider": vals["provider"],
-        "model": vals["model"],
-        "effort": vals["effort"],
         "reviewer": _opt_str(a, "reviewer"),
         "outcome": outcome,
         "findings": _opt_int(a, "findings"),
@@ -5342,6 +5397,9 @@ def log_cmd(a):
         entry["ref"] = clean_ref
     if fclass:
         entry["failure_class"] = fclass
+    if event == "complete" and not prior_select:
+        entry["select_missing"] = True
+        role = specified_role or "unknown"
     entry["role"] = role
     if rubric is not None:
         entry["rubric"] = rubric
@@ -5372,8 +5430,8 @@ def log_cmd(a):
             notes.append("note: inferred --failure-class quota from --outcome quota")
         else:
             warnings.append(f'warning: --outcome {outcome} logged without --failure-class; rerun orch.py failure "<error>" --ref {clean_ref or "<ref>"} for the flags')
-    if event == "complete" and clean_ref and not prior_select and all_five_given:
-        warnings.append(f"warning: complete for {clean_ref} ({role}) has no earlier select; log the select first")
+    if entry.get("select_missing") and clean_ref:
+        warnings.append(f"warning: complete for {clean_ref} ({role}) has no earlier select; run ledger-check")
     if event == "select" and surface in ("subagent", "conversation") and ("requested" not in entry or "effective" not in entry):
         warnings.append("warning: post-dispatch check missing: after dispatch, log the select with --requested/--effective (references/harnesses.md, **Requested vs effective model (after every dispatch)**)")
     if event == "complete" and clean_ref and prior_complete:
@@ -5418,6 +5476,66 @@ def _repo_key(raw):
     return re.split(r"[\\/]", os.path.normpath(raw.strip().rstrip("/\\")))[-1] or "unknown"  # either separator, on any OS
 
 
+def _suspicious_repo(repo):
+    return (not isinstance(repo, str) or repo in {"", "unknown"}
+            or bool(re.search(r"[/\\]|^\.|^t3-[a-f0-9]{6,}$|^wt(?:-|$)|-[a-f0-9]{8,}$", repo, re.I)))
+
+
+def _repo_aliases(assets):
+    mapping = _map(_preference(assets, "ledger.repo_aliases"))
+    return {_repo_key(old): _repo_key(new) for old, new in mapping.items()
+            if _valid_repo_alias(old, new)}
+
+
+def _valid_repo_alias(old, new):
+    return isinstance(old, str) and bool(old.strip()) and isinstance(new, str) and not _suspicious_repo(_repo_key(new))
+
+
+def _repo_alias_map(value):
+    return isinstance(value, dict) and all(_valid_repo_alias(old, new) for old, new in value.items())
+
+
+def _log_repo(a, aliases, root=None):
+    if explicit := _opt_str(a, "repo"):
+        name = _repo_key(explicit)
+        return aliases.get(name, name)
+    root = root or _default_repo_dir()
+    if named := _project_options(root).get("Repo-name"):
+        return named
+    rc, remote = _git(root, "config", "--get", "remote.origin.url")
+    if rc == 0:
+        raw = remote.strip()
+        try:
+            path = urlsplit(raw).path if "://" in raw else re.sub(r"^[^/\\]+?:(?![/\\])", "", raw)
+        except ValueError:
+            path = ""
+        name = _repo_key(unquote(path)).removesuffix(".git")
+        name = aliases.get(name, name)
+        if not _suspicious_repo(name):
+            return name
+    rc, common = _git(root, "rev-parse", "--git-common-dir")
+    path = os.path.realpath(os.path.join(root, common.strip())) if rc == 0 else root
+    name = _repo_key(os.path.dirname(path) if rc == 0 and os.path.basename(path).startswith(".") else path).removesuffix(".git")
+    name = aliases.get(name, name)
+    return None if _suspicious_repo(name) else name
+
+
+def _ledger_attempt(path, repo, ref, role, aliases):
+    """Match the canonical repo first. A single legacy identity can supply older fields."""
+    current, legacy = {}, {}
+    for _, row in _ledger_entries(path):
+        if row.get("ref") != ref or _entry_role(row) != role or row.get("event") not in ("select", "complete"):
+            continue
+        raw = row.get("repo")
+        name = aliases.get(_repo_key(raw or ""), raw) if isinstance(raw, str) else None
+        attempt = current if name == repo else legacy.setdefault(str(raw), {}) if _suspicious_repo(raw) else None
+        if attempt is not None:
+            if row["event"] == "select":
+                attempt.clear()
+            attempt[row["event"]] = row
+    return current or (next(iter(legacy.values())) if len(legacy) == 1 else {})
+
+
 def _shown(name, n=80):
     """A name in a message; in a command an over-long name becomes a placeholder rather than a wrong, cut value."""
     return name if len(name) <= n else name[: n - 1] + "…"
@@ -5429,33 +5547,47 @@ def _cmd_repo(name):
 
 def _log_retro_row(a, event, now, ledger_path):
     """`log --event friction|retro`: one friction row, or a retro start/finish marker."""
-    need = ("repo", "ref", "category", "severity", "note") if event == "friction" else ("repo",)
+    need = ("ref", "note") if event == "friction" else ("repo",)
     missing = [f"--{k}" for k in need if not (_opt_str(a, k) or "").strip()]
     if missing:
         print(f"error: {event} requires {', '.join(missing)}")
         _action(f"rerun log --event {event} with {', '.join(missing)}")
         return 1
-    repo = _repo_key(_opt_str(a, "repo"))
+    assets = _assets_at(_opt_str(a, "assets") or def_assets())
+    aliases = _repo_aliases(assets)
+    root = _default_repo_dir()
+    local_repo = _log_repo(None, aliases, root)
+    name = _opt_str(a, "repo")
+    repo = (_alias_repo(_repo_key(name), aliases) if name and name.strip() else local_repo) or "unknown"
     entry = {"ts": now.isoformat(timespec="seconds"), "event": event, "repo": repo}
     if event == "retro":
         return _log_retro_marker(ledger_path, entry, now, _opt_str(a, "phase") == "start", _opt_str(a, "claim"), _opt_bool(a, "if_due"))
+    project = _map(_project_options(root).get("Ledger")) if repo == local_repo else {}
+    default_cat, default_sev = _friction_defaults(assets, project)
     cat, sev = _opt_str(a, "category"), _opt_str(a, "severity")
-    if cat not in RETRO_CATEGORIES or sev not in SEVERITIES:
-        print(f"error: invalid {'--category ' + _shown(cat) if cat not in RETRO_CATEGORIES else '--severity ' + _shown(sev)}")
-        _action("rerun log with --category " + "|".join(RETRO_CATEGORIES) + " --severity " + "|".join(SEVERITIES))
-        return 1
+    defaults = []
+    if cat not in RETRO_CATEGORIES:
+        cat = default_cat
+        defaults.append(f"--category {cat}")
+    if sev not in SEVERITIES:
+        sev = default_sev
+        defaults.append(f"--severity {sev}")
+    if defaults:
+        print("note: used friction defaults for missing or invalid flags: " + ", ".join(defaults))
+    if _suspicious_repo(repo):
+        print("note: set Repo-name or pass --repo with the canonical repo name for future rows")
     note, changed = _clean_note(_opt_str(a, "note"))
     entry.update(ref=_clean_ref(_opt_str(a, "ref")), category=cat, severity=sev, note=note)
     if changed:
         print("note: --note redacted to one line without paths, secrets, or prompt text; write a one-line summary")
     _append_ledger(ledger_path, entry)
-    print(f"logged {event} ({_shown(repo)}) -> {ledger_path}")
+    print(f"ok: logged friction for {_shown(repo)}")
     return 0
 
 
 def _ts(e):
     try:
-        t = datetime.fromisoformat(str(e.get("ts")))
+        t = datetime.fromisoformat(str(e.get("ts")).replace("Z", "+00:00"))
     except ValueError:
         return None
     return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
@@ -5464,7 +5596,8 @@ def _ts(e):
 def _retro_state(ledger_path, repo):
     marker, since, friction = None, None, []
     rows_at_start = 0
-    for _, e in _ledger_entries(ledger_path):
+    cutoff = (-1, None)
+    for pos, e in _ledger_entries(ledger_path):
         if e.get("repo") != repo:
             continue
         if e.get("event") == "retro":
@@ -5473,16 +5606,179 @@ def _retro_state(ledger_path, repo):
                 rows_at_start = len(friction)
             elif (marker or {}).get("claim") == e.get("claim"):
                 since = (marker or {}).get("ts") or e.get("ts") or "?"
+                cutoff = (pos, _ts(e))
                 friction = friction[rows_at_start:] if marker else []
                 marker = None
         elif e.get("event") == "friction":
             friction.append(e)
-    return marker, since, friction
+    return marker, since, friction, cutoff
 
 
 def _live_retro_start(marker, now):
     started = _ts(marker) if marker else None
     return started if started and now - started < RETRO_START_TIMEOUT else None
+
+
+def _migrate_ledger(path, aliases):
+    path = os.path.realpath(path)
+    if not aliases or not os.path.exists(path):
+        return 0
+    changed = 0
+    with _file_lock(path + ".lock"):
+        with open(path, encoding="utf-8", newline="") as fh:
+            lines = fh.readlines()
+        for i, line in enumerate(lines):
+            try:
+                row = _map(json.loads(line))
+            except ValueError:
+                continue
+            raw = row.get("repo")
+            name = aliases.get(_repo_key(raw)) if isinstance(raw, str) else None
+            if name and name != raw:
+                row["repo"] = name
+                lines[i] = json.dumps(row, separators=(",", ":")) + "\n"
+                changed += 1
+        if changed:
+            _atomic_text(path, "".join(lines))
+    return changed
+
+
+def _alias_repo(raw, aliases):
+    return aliases.get(_repo_key(raw), raw) if isinstance(raw, str) else None
+
+
+def _ledger_gaps(path, pdir, repo, aliases, cutoff=(-1, None)):
+    opens, selections, findings = {}, set(), {}
+    last_row, finished_at = cutoff
+
+    def note(reason, detail):
+        findings.setdefault(reason, []).append(detail)
+
+    for pos, row in _ledger_entries(path, strict=True):
+        name = row.get("repo")
+        mapped = _alias_repo(name, aliases)
+        if pos > last_row and _suspicious_repo(name):
+            label = _shown(name, 50) if isinstance(name, str) and not _PATHISH.search(name) else "<missing or path>"
+            if not repo or mapped == repo:
+                note("row(s) with suspicious repo", f"row {pos + 1}: {label}")
+            elif _suspicious_repo(mapped):
+                note("row(s) with unaliased suspicious repo", f"row {pos + 1}: {label}")
+        if repo and mapped != repo or row.get("event") not in ("select", "complete"):
+            continue
+        ref = row.get("ref")
+        if pos > last_row and row.get("select_missing") is True and row["event"] == "complete":
+            note("complete(s) without a select", f"row {pos + 1}: {_clean_ref(ref) if isinstance(ref, str) else 'unreferenced item'} ({_entry_role(row)})")
+        if not isinstance(ref, str) or not ref.strip():
+            if pos > last_row and row["event"] == "select":
+                note("select(s) without item ref", f"row {pos + 1}")
+            continue
+        key = (mapped, _clean_ref(ref), _entry_role(row))
+        if row["event"] == "select":
+            selections.add(key)
+            if pos > last_row:
+                opens.setdefault(key, []).append(pos)
+        elif opens.get(key):
+            opens[key].pop()
+    active = {}
+    for plan, snap in _snapshots(pdir, repo, aliases):
+        if snap is None:
+            note("unreadable thread snapshot(s)", _shown(plan, 50))
+            continue
+        name = _alias_repo(snap["repo"], aliases)
+        for thread in snap["threads"]:
+            key = (name, _clean_ref(thread["ref"]), thread["role"])
+            if thread["state"] in _OPEN_STATES:
+                active[key] = active.get(key, 0) + 1
+                continue
+            observed = _ts({"ts": thread.get("progress_at") or snap.get("updated_at")})
+            if key not in selections and (last_row < 0 or (observed and finished_at and observed > finished_at)):
+                note("delegation(s) without a select", f"{_shown(plan, 50)}: {key[1]} ({key[2]})")
+    for (name, ref, role), rows in opens.items():
+        orphaned = rows[:max(0, len(rows) - active.get((name, ref, role), 0))]
+        label = _shown(_repo_key(name), 50) if isinstance(name, str) else "?"
+        for pos in orphaned:
+            note("select(s) without complete", f"row {pos + 1}: {label}/{ref} ({role})")
+    return findings
+
+
+def _report_ledger_gaps(path, pdir, repo, aliases, cutoff=(-1, None)):
+    try:
+        gaps = _ledger_gaps(path, pdir, repo, aliases, cutoff)
+    except (OSError, UnicodeError):
+        print("ledger: audit unavailable for the ledger or plans folder")
+        return None
+    for reason, subjects in gaps.items():
+        print(f"ledger: {len(subjects)} {reason}")
+        for subject in _capped(subjects, limit=1):
+            print(f"  {subject}")
+    return sum(len(items) for items in gaps.values())
+
+
+def _ledger_daily(path, repo, aliases, now, assets, project):
+    ratio = _process_option(project, "daily_min_ratio", _preference(assets, "ledger.daily_min_ratio"), 0.5, _RATIO)
+    if not ratio:
+        return []
+    baseline = _process_option(project, "daily_min_baseline_rows", _preference(assets, "ledger.daily_min_baseline_rows"), 20)
+    zone_name = _process_option(project, "daily_timezone", _preference(assets, "ledger.daily_timezone"), "local", _timezone_valid)
+    zone = _ledger_zone(zone_name)
+    today = now.astimezone(zone)
+    previous = today.date() - timedelta(days=1)
+    counts = {}
+    for _, row in _ledger_entries(path, strict=True):
+        stamp = _ts(row)
+        name = _alias_repo(row.get("repo"), aliases)
+        if not stamp or stamp > now or (repo and name != repo):
+            continue
+        local = stamp.astimezone(zone)
+        if local.date() not in (previous, today.date()) or local.time() > today.time():
+            continue
+        day = int(local.date() == today.date())
+        for key in ((repo,) if repo else (None, name) if not _suspicious_repo(name) else (None,)):
+            total, friction = counts.setdefault(key, ([0, 0], [0, 0]))
+            total[day] += 1
+            if row.get("event") == "friction":
+                friction[day] += 1
+    return [
+        f"daily {kind} drop for {_shown(name or 'all repos', 80)}: {old} -> {new} at the same cutoff"
+        for name, totals in sorted(counts.items(), key=lambda item: item[0] or "")
+        for kind, (old, new) in zip(("total", "friction"), totals)
+        if old >= baseline and new < old * ratio
+    ]
+
+
+def ledger_check_cmd(a):
+    _begin(a)
+    ap = _opt_str(a, "assets") or def_assets()
+    path = _opt_str(a, "ledger") or def_ledger(ap)
+    assets = _assets_at(ap)
+    aliases = _repo_aliases(assets)
+    repo = _alias_repo(_repo_key(a.repo), aliases) if a.repo else None
+    if a.migrate:
+        try:
+            print(f"migrated: {_migrate_ledger(path, aliases)} row(s)")
+        except (OSError, UnicodeError):
+            print("error: 1 problem(s); action: restore ledger access before rerunning ledger-check --migrate")
+            return 1
+    gaps = _report_ledger_gaps(path, _plans_dir(a, ap), repo, aliases)
+    if gaps is None:
+        print("error: 1 problem(s); action: restore access to the ledger and plans folder")
+        return 1
+    policy = _project_options(a.repo_dir) if a.repo_dir else {}
+    try:
+        drops = _ledger_daily(path, repo, aliases, get_now(_opt_str(a, "now")), assets, _map(policy.get("Ledger")))
+    except (OSError, UnicodeError):
+        print("error: 1 problem(s); action: restore ledger access before rerunning ledger-check")
+        return 1
+    for notice in _capped(drops):
+        print(f"ledger: {notice}")
+    actions = ([f"backfill {gaps} ledger gap(s) and map suspicious names via preferences.ledger.repo_aliases"] if gaps else [])
+    if drops:
+        actions.append(f"investigate {len(drops)} daily ledger drop(s)")
+    if actions:
+        _action("; ".join(actions))
+    else:
+        print("ok: no ledger gaps found")
+    return 0
 
 
 def _retro_due(rows):
@@ -5510,7 +5806,7 @@ def _log_retro_marker(ledger_path, entry, now, starting, claim, if_due):
             print(f"error: cannot lock retro ledger ({exc.strerror or exc})")
             print("error: 1 problem(s); action: check ledger access, then retry log --event retro")
             return 1
-        marker, _, rows = _retro_state(ledger_path, repo)
+        marker, _, rows, _ = _retro_state(ledger_path, repo)
         if starting:
             if started := _live_retro_start(marker, now):
                 _retro_running(started)
@@ -5562,15 +5858,18 @@ def retro_check_cmd(a):
     _begin(a)
     ap = _opt_str(a, "assets") or def_assets()
     ledger_path = _opt_str(a, "ledger") or def_ledger(ap)
+    aliases = _repo_aliases(_assets_at(ap))
     repo = _repo_key(a.repo)
+    repo = aliases.get(repo, repo)
     now = get_now(_opt_str(a, "now"))
     if _opt_str(a, "dispatch"):
         return _retro_dispatch(a, repo, ledger_path, now)
     name = _shown(repo)
-    marker, since, rows = _retro_state(ledger_path, repo)
+    marker, since, rows, cutoff = _retro_state(ledger_path, repo)
     if started := _live_retro_start(marker, now):
         _retro_running(started)
         return 0
+    _report_ledger_gaps(ledger_path, _plans_dir(a, ap), repo, aliases, cutoff)
     print(f"friction: {len(rows)} new row(s) for {name} since " + (f"the retro of {since}" if since else "the first row (no retro logged)"))
     sev = {s: sum(1 for r in rows if r.get("severity") == s) for s in SEVERITIES}
     cats = {}
@@ -5623,7 +5922,7 @@ def history_line(ref, run, followups, role="implementer", has_reviewer=False):
     """One line per ref and role: model, reviewer, outcome, findings, provisional flag, pending follow-up kinds."""
     sel, done = run.get("select") or {}, run.get("complete") or {}
     who = sel or done
-    parts = [f"{who.get('provider')}:{who.get('model')} @ {who.get('effort')}" if who else "no select logged"]
+    parts = [f"{who.get('provider', '?')}:{who.get('model', '?')} @ {who.get('effort', '?')}" if who.get("model") else "no select logged"]
     rev = run.get("reviewer")
     if not rev:
         rev = "unlogged" if role == "implementer" and not has_reviewer and _is_int(done.get("findings")) and done["findings"] > 0 else "none"
@@ -6110,7 +6409,7 @@ def prior_failures(ledger_path, ref):
                     e = json.loads(line)
                 except ValueError:
                     continue
-                if not isinstance(e, dict) or e.get("ref") != ref:
+                if not isinstance(e, dict) or e.get("ref") != ref or e.get("event") == "friction":
                     continue
                 if e.get("failure_class") in RETRY_CLASSES:
                     seen.append(e["failure_class"])
@@ -6131,6 +6430,8 @@ def failure_cmd(a):
         return 1
     ref = _clean_ref(_opt_str(a, "ref"))
     ap = _opt_str(a, "assets") or def_assets()
+    explicit_repo = _opt_str(a, "repo")
+    repo_dir = os.path.abspath(explicit_repo) if explicit_repo else _default_repo_dir()
     raw_known = [k for k in (getattr(a, "known", None) or []) if isinstance(k, str)]
     repo_notes = []
     if raw_known:
@@ -6141,11 +6442,19 @@ def failure_cmd(a):
             print("action: fix the --known pattern (REGEX=>ACTION) and rerun failure")
             return 1
     else:
-        explicit_repo = _opt_str(a, "repo")
-        repo_dir = os.path.abspath(explicit_repo) if explicit_repo else _default_repo_dir()
         known, repo_notes = _load_repo_known_failures(repo_dir, explicit_repo=bool(explicit_repo))
     ledger_path = _opt_str(a, "ledger") or def_ledger(ap)
     cls, hit, reset = classify_failure(text, now, known)
+    try:
+        assets = _assets_at(ap)
+        repo = _log_repo(None, _repo_aliases(assets), repo_dir) or "unknown"
+        cat, sev = _friction_defaults(assets, _map(_project_options(repo_dir).get("Ledger")))
+        row = {"ts": now.isoformat(timespec="seconds"), "event": "friction", "repo": repo, "ref": ref,
+               "category": cat, "severity": sev, "note": f"Dispatch or worker failure ({cls})", "failure_class": cls,
+               "error_hash": hashlib.sha256(text.encode("utf-8", errors="surrogateescape")).hexdigest()}
+        _append_ledger(ledger_path, row, dedup_keys=("event", "repo", "ref", "error_hash"))
+    except (_AssetsReadError, OSError, UnicodeError):
+        print("note: failure friction could not be logged; restore read access to assets and write access to the ledger")
     seen = prior_failures(ledger_path, ref)
     n = len(seen)
     _detail(f"class: {cls}")
@@ -6464,7 +6773,7 @@ def check(a):
     if no_assets:
         _detail(f"[note] no assets file at {ap}: defaults apply (all discovered providers ok, policy normal)")
     else:
-        loaded_assets = load_file(ap) or {}
+        loaded_assets = _read_assets(ap) or {}
         if isinstance(loaded_assets, dict):
             approved_emergency = _preference(loaded_assets, "approved_emergency", [])
             if not isinstance(approved_emergency, list):
@@ -6529,6 +6838,7 @@ def check(a):
                 )
             for path in _invalid_preference_namespaces(loaded_assets):
                 errs.append(f"assets preferences.{path}: must be a map")
+            errs.extend(_process_preference_errors(loaded_assets))
             ot = _preference(loaded_assets, "orchestrator.tiers")
             ome = _preference(loaded_assets, "orchestrator.max_effort")
             od = _preference(loaded_assets, "orchestrator.defaults")
@@ -6676,10 +6986,76 @@ POLICY_KEYS = (
     "Checkpoints",
     "Known failures",
     "Retro land",
+    "Repo-name",
+    "Ledger",
+    "Tick",
+    "Board",
+    "Review-options",
 )
 POLICY_KEY_MAP = {k.lower(): k for k in POLICY_KEYS}
 POLICY_LINK_RE = re.compile(r"!?\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
 POLICY_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
+_NONNEGATIVE_INT = lambda v: _is_int(v) and 0 <= v <= 2**31 - 1  # noqa: E731 (bounded for timedelta conversions)
+_POSITIVE_INT = lambda v: _NONNEGATIVE_INT(v) and v > 0  # noqa: E731
+_NAMES = lambda v: isinstance(v, list) and all(isinstance(name, str) and re.fullmatch(r"[\w.-]+", name) for name in v)  # noqa: E731
+_LANGUAGE = lambda v: isinstance(v, str) and bool(re.fullmatch(r"[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*", v))  # noqa: E731
+_RATIO = lambda v: type(v) in (int, float) and 0 <= v <= 1  # noqa: E731
+_ARGV = lambda v: isinstance(v, list) and bool(v) and all(isinstance(arg, str) and arg for arg in v)  # noqa: E731
+_FRICTION_CATEGORY = lambda v: v in RETRO_CATEGORIES  # noqa: E731
+_FRICTION_SEVERITY = lambda v: v in SEVERITIES  # noqa: E731
+
+
+def _ledger_zone(name):
+    if name == "local":
+        return None
+    return timezone.utc if name == "UTC" else ZoneInfo(name)
+
+
+def _timezone_valid(value):
+    if not isinstance(value, str):
+        return False
+    try:
+        _ledger_zone(value)
+        return True
+    except (ValueError, ZoneInfoNotFoundError):
+        return False
+
+
+_PROCESS_MAPS = {
+    "Ledger": {"daily_min_ratio": _RATIO, "daily_min_baseline_rows": _POSITIVE_INT, "daily_timezone": _timezone_valid,
+               "friction_default_category": _FRICTION_CATEGORY, "friction_default_severity": _FRICTION_SEVERITY},
+    "Tick": {"interval_minutes": _POSITIVE_INT, "jitter_seconds": _NONNEGATIVE_INT, "stall_minutes": _POSITIVE_INT, "max_quiet_ticks": _POSITIVE_INT,
+             "pr_hold_hours": _POSITIVE_INT, "signal_timeout_seconds": _POSITIVE_INT, "signals": _NAMES},
+    "Board": {"stale_hours": _POSITIVE_INT, "language": _LANGUAGE},
+    "Review-options": {"max_rounds": _POSITIVE_INT},
+}
+
+
+def _process_preference_errors(assets):
+    fields = (
+        ("ledger.repo_aliases", _preference(assets, "ledger.repo_aliases"), _repo_alias_map, "map of old names to canonical repo names"),
+        ("ledger.daily_min_ratio", _preference(assets, "ledger.daily_min_ratio"), _RATIO, "number in [0, 1]"),
+        ("ledger.daily_min_baseline_rows", _preference(assets, "ledger.daily_min_baseline_rows"), _POSITIVE_INT, "positive integer"),
+        ("ledger.daily_timezone", _preference(assets, "ledger.daily_timezone"), _timezone_valid, "local or an IANA time zone"),
+        ("ledger.friction_default_category", _preference(assets, "ledger.friction_default_category"), _FRICTION_CATEGORY, "friction category"),
+        ("ledger.friction_default_severity", _preference(assets, "ledger.friction_default_severity"), _FRICTION_SEVERITY, "P0 through P3"),
+        ("tick.interval_minutes", _preference(assets, "tick.interval_minutes"), _POSITIVE_INT, "positive integer"),
+        ("tick.jitter_seconds", _preference(assets, "tick.jitter_seconds"), _NONNEGATIVE_INT, "non-negative integer"),
+        ("tick.stall_minutes", _preference(assets, "tick.stall_minutes"), _POSITIVE_INT, "positive integer"),
+        ("tick.max_quiet_ticks", _preference(assets, "tick.max_quiet_ticks"), _POSITIVE_INT, "positive integer"),
+        ("tick.pr_hold_hours", _preference(assets, "tick.pr_hold_hours"), _POSITIVE_INT, "positive integer"),
+        ("tick.signal_timeout_seconds", _preference(assets, "tick.signal_timeout_seconds"), _POSITIVE_INT, "positive integer"),
+        ("tick.signals", _preference(assets, "tick.signals"), _signal_map, "map of names to non-empty lists of strings"),
+        ("board.stale_hours", _preference(assets, "board.stale_hours"), _POSITIVE_INT, "positive integer"),
+        ("board.language", _preference(assets, "board.language"), _LANGUAGE, "language tag"),
+        ("review.max_rounds", _preference(assets, "review.max_rounds"), _POSITIVE_INT, "positive integer"),
+    )
+    return [f"assets preferences.{key}: expected {expected}" for key, value, valid, expected in fields
+            if value is not None and not valid(value)]
+
+
+def _signal_map(value):
+    return isinstance(value, dict) and _NAMES(list(value)) and all(_ARGV(argv) for argv in value.values())
 
 
 def _default_repo_dir():
@@ -7116,6 +7492,36 @@ def _check_policy_links(key, text, policy_path, repo_dir):
     return errs
 
 
+def _typed_process_field(key, raw):
+    if key == "Repo-name":
+        return raw if re.fullmatch(r"[\w.-]+", raw) and raw not in (".", "..") else None
+    try:
+        values = json.loads(raw)
+    except ValueError:
+        return None
+    spec = _PROCESS_MAPS[key]
+    return values if isinstance(values, dict) and all(k in spec and spec[k](v) for k, v in values.items()) else None
+
+
+def _project_options(repo_dir=None):
+    fields = _load_repo_policy(repo_dir or _default_repo_dir(), check_fs=False)["parsed"]
+    return {key: val for key, val in fields.items() if val is not None}
+
+
+def _process_option(override, key, value, default, valid=_POSITIVE_INT):
+    return override.get(key, value if valid(value) else default)
+
+
+def _friction_defaults(assets, policy):
+    category = _process_option(policy, "friction_default_category", _preference(assets, "ledger.friction_default_category"), "unknown", _FRICTION_CATEGORY)
+    severity = _process_option(policy, "friction_default_severity", _preference(assets, "ledger.friction_default_severity"), "P3", _FRICTION_SEVERITY)
+    return category, severity
+
+
+def _review_max_rounds(assets, policy):
+    return _process_option(_map(policy.get("Review-options")), "max_rounds", _preference(assets, "review.max_rounds"), 3)
+
+
 def _load_repo_policy(repo_dir, catalog=None, check_links=False, check_fs=True):
     located = _locate_repo_policy(repo_dir)
     if located is None:
@@ -7155,6 +7561,10 @@ def _load_repo_policy(repo_dir, catalog=None, check_links=False, check_fs=True):
             parsed[key] = items
             warnings.extend(w)
             errors.extend(e)
+        elif key == "Repo-name" or key in _PROCESS_MAPS:
+            parsed[key] = _typed_process_field(key, val)
+            if parsed[key] is None:
+                errors.append(f"{key}: invalid value (see references/repo-policy.md)")
         else:
             parsed[key] = val
             if check_links:
@@ -7302,6 +7712,172 @@ PLAN_MAX_LINES = 150  # about 2K tokens: every resume and supervision tick rerea
 PLAN_MAX_KB = 40  # about 10K tokens for the whole plan file
 PLAN_LINE_MAX = 350  # tests/test_output_contract.py LINE_CHARS
 _PLAN_HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
+_THREAD_SNAPSHOT = ".threads.json"
+_OPEN_STATES = {"queued", "running", "waiting", "idle", "held", "quota"}
+_CLOSED_STATES = {"closed", "complete", "completed", "done", "landed", "merged", "cancelled", "canceled", "aborted"}
+
+
+def _plans_dir(a, assets_path):
+    return os.path.expanduser(_opt_str(a, "plans_dir") or os.path.join(os.path.dirname(os.path.abspath(assets_path)), "plans"))
+
+
+def _read_json(path):
+    with open(path, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def _read_snapshot(path):
+    return _snapshot_data(_map(_read_json(path)))
+
+
+def _snapshot_data(data):
+    threads = data.get("threads")
+    if (not isinstance(data.get("repo"), str) or _suspicious_repo(data["repo"]) or not isinstance(threads, list)
+            or not all(isinstance(t, dict) and all(isinstance(t.get(k), str) and t[k].strip()
+                       for k in ("id", "ref", "state")) and t["state"] in _OPEN_STATES | _CLOSED_STATES
+                       and t.get("role") in VALID_ROLES for t in threads)
+            or len({t["id"] for t in threads}) != len(threads)
+            or ("signals" in data and not _NAMES(data["signals"]))):
+        raise ValueError("repair invalid thread snapshot")
+    return data
+
+
+def _snapshots(pdir, repo, aliases):
+    try:
+        names = sorted(os.listdir(pdir))
+    except FileNotFoundError:
+        return
+    for name in names:
+        if not name.endswith(_THREAD_SNAPSHOT):
+            continue
+        plan = name[:-len(_THREAD_SNAPSHOT)]
+        try:
+            data = _map(_read_json(os.path.join(pdir, name)))
+        except (OSError, ValueError):
+            if not repo:  # a scoped audit can only attribute errors from a readable repo field
+                yield plan, None
+            continue
+        if not repo or _alias_repo(data.get("repo"), aliases) == repo:
+            try:
+                data = _snapshot_data(data)
+            except ValueError:
+                data = None
+            yield plan, data
+
+
+def _tick_options(assets, policy):
+    project = _map(policy.get("Tick"))
+    sources = _map(_preference(assets, "tick.signals"))
+    local_timeout = _process_option({}, "signal_timeout_seconds", _preference(assets, "tick.signal_timeout_seconds"), 5)
+    return {
+        "interval": _process_option(project, "interval_minutes", _preference(assets, "tick.interval_minutes"), 30),
+        "jitter": _process_option(project, "jitter_seconds", _preference(assets, "tick.jitter_seconds"), 5, _NONNEGATIVE_INT),
+        "stall": _process_option(project, "stall_minutes", _preference(assets, "tick.stall_minutes"), 60),
+        "quiet": _process_option(project, "max_quiet_ticks", _preference(assets, "tick.max_quiet_ticks"), 12),
+        "hold": _process_option(project, "pr_hold_hours", _preference(assets, "tick.pr_hold_hours"), 24),
+        "timeout": min(local_timeout, project.get("signal_timeout_seconds", local_timeout)),
+        "signals": sources, "project_signals": project.get("signals", []),
+        "review_cap": _review_max_rounds(assets, policy),
+    }
+
+
+def _tick_conditions(snapshot, threads, options, now):
+    signals = list(dict.fromkeys(snapshot.get("signals", []) + options["project_signals"]))
+    conditions = {}
+    for t in threads:
+        label = _shown(_clean_ref(t["id"]), 50)
+        if t["state"] == "quota":
+            kind = "orchestrator-quota" if t["role"] == "orchestrator" else "quota"
+            conditions[f"{kind}:{t['id']}:{t.get('run_id', '')}"] = f"{label}: stopped on quota"
+        progress = _ts({"ts": t.get("progress_at")})
+        if progress and t["state"] in ("running", "waiting", "idle") and now - progress >= timedelta(minutes=options["stall"]):
+            conditions[f"stall:{t['id']}"] = f"{label}: no progress for {options['stall']} minutes"
+        rounds = t.get("review_rounds")
+        if _is_int(rounds) and rounds > options["review_cap"]:
+            conditions[f"review:{t['id']}"] = f"{label}: {rounds} review rounds exceeds cap {options['review_cap']}"
+        held = _ts({"ts": t.get("held_at")})
+        if held and now - held >= timedelta(hours=options["hold"]):
+            conditions[f"hold:{t['id']}"] = f"{label}: PR held for {options['hold']} hours"
+    for name in signals:
+        cmd = options["signals"].get(name)
+        if not _ARGV(cmd):
+            raise ValueError(f"configure signal {_shown(name, 50)} in preferences.tick.signals")
+        try:
+            result = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                    timeout=options["timeout"], check=False)
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            raise ValueError(f"repair signal {_shown(name, 50)}") from None
+        if result.returncode == 1:
+            conditions[f"signal:{name}"] = f"signal {_shown(name, 50)} tripped"
+        elif result.returncode != 0:
+            raise ValueError(f"repair signal {_shown(name, 50)} (exit {result.returncode})")
+    return conditions
+
+
+def _run_tick(now, options, snapshot_path, state_path):
+    os.stat(snapshot_path)  # do not create a lock when there is no plan to supervise
+    lock_path = state_path + ".lock"
+    with _file_lock(lock_path):
+        snapshot = _read_snapshot(snapshot_path)
+        threads = [t for t in snapshot["threads"] if t["state"] not in _CLOSED_STATES]
+        if not threads:
+            with suppress(FileNotFoundError):
+                os.unlink(state_path)
+            # Windows cannot unlink an open lock. Try again after closing the handle.
+            with suppress(FileNotFoundError, PermissionError):
+                os.unlink(lock_path)
+        else:
+            return _observe_tick(now, options, snapshot, threads, state_path)
+    if os.name == "nt":
+        with suppress(FileNotFoundError, PermissionError):
+            os.unlink(lock_path)
+    return [], "stop supervision; all items closed"
+
+
+def _observe_tick(now, options, snapshot, threads, state_path):
+    members = sorted([t["id"], t["ref"]] for t in threads)
+    state = _map(_read_json(state_path)) if os.path.isfile(state_path) else {}
+    unchanged = state.get("members") == members
+    quiet = state.get("quiet", 0) if unchanged else 0
+    last_at = _ts(state) if unchanged else None
+    active = _tick_conditions(snapshot, threads, options, now)
+    crossings = {k: v for k, v in active.items() if k not in state.get("active", [])}
+    interval = options["interval"] * 60
+    quiet_spacing = timedelta(seconds=interval - min(options["jitter"], interval // 2))
+    if crossings:
+        quiet, last_at = 0, now
+    elif not last_at or now - last_at >= quiet_spacing:
+        quiet, last_at = min(quiet + 1, options["quiet"]), now
+    new_state = {"ts": last_at.isoformat(), "members": members, "quiet": quiet, "active": list(active)}
+    if new_state != state:
+        _atomic_text(state_path, json.dumps(new_state) + "\n")
+    if any(key.startswith("orchestrator-quota:") for key in crossings):
+        return list(crossings.values()), (
+            "recover orchestrator quota with exhaust --self (references/orchestrator.md#quota-recovery-from-a-tick)"
+        )
+    if crossings:
+        return list(crossings.values()), f"wake orchestrator for {len(crossings)} threshold crossing(s)"
+    return [], "stop supervision; quiet tick limit reached" if quiet >= options["quiet"] else "none"
+
+
+def tick_cmd(a):
+    _begin(a)
+    assets = _assets_at(_opt_str(a, "assets") or def_assets())
+    options = _tick_options(assets, _project_options(_opt_str(a, "repo")))
+    path = os.path.realpath(os.path.expanduser(a.snapshot))
+    state = path.removesuffix(_THREAD_SNAPSHOT) + ".tick.json"
+    try:
+        crossings, decision = _run_tick(get_now(_opt_str(a, "now")), options, path, state)
+    except ValueError as exc:
+        print("error: 1 problem(s); action: " + (str(exc) if type(exc) is ValueError else "repair invalid tick or thread JSON"))
+        return 1
+    except (OSError, TypeError):
+        print("error: 1 problem(s); action: restore access to valid tick and thread state files")
+        return 1
+    for detail in _capped(crossings):
+        print("crossing: " + detail)
+    _action(decision)
+    return 0
 
 
 def _state_span(lines):
@@ -7462,27 +8038,48 @@ def board_cmd(a):
     """One row per item of every plan's Items table (or per plan without one); --json prints one JSON document for a dashboard."""
     _begin(a)
     ap = _opt_str(a, "assets") or def_assets()
-    pdir = os.path.expanduser(_opt_str(a, "plans_dir") or os.path.join(os.path.dirname(os.path.abspath(ap)), "plans"))
+    pdir = _plans_dir(a, ap)
+    now = get_now(_opt_str(a, "now"))
+    assets = _assets_at(ap)
+    policy = _map(_project_options(a.repo).get("Board")) if a.repo else {}
+    stale_hours = _process_option(policy, "stale_hours", _preference(assets, "board.stale_hours"), 8)
+    language = _process_option(policy, "language", _preference(assets, "board.language"), "en", _LANGUAGE)
     try:
-        names = sorted(n for n in os.listdir(pdir) if n.endswith(".md") and not n.endswith(".log.md"))
+        names = os.listdir(pdir)
     except OSError:
         names = None
-    plans, skipped, unreadable = [], 0, []
-    for n in names or ():
+    markdown = {n[:-3] for n in names or () if n.endswith(".md") and not n.endswith(".log.md")}
+    snapshots = {n[:-len(_THREAD_SNAPSHOT)] for n in names or () if n.endswith(_THREAD_SNAPSHOT)}
+    plans, skipped, unreadable, stale = [], 0, [], []
+    for n in sorted(markdown | snapshots):
+        lines, threads, updated = [], [], []
         try:
-            with open(os.path.join(pdir, n), encoding="utf-8", errors="replace") as fh:
-                lines = _unfenced(fh.read().splitlines())
-        except OSError:  # never a silent skip: the board would be partial
-            unreadable.append(n[:-3])
+            if n in markdown:
+                with open(os.path.join(pdir, n + ".md"), encoding="utf-8", errors="replace") as fh:
+                    lines = _unfenced(fh.read().splitlines())
+                    md_time = datetime.fromtimestamp(os.fstat(fh.fileno()).st_mtime, timezone.utc)
+            if n in snapshots:
+                path = os.path.join(pdir, n + _THREAD_SNAPSHOT)
+                snapshot = _read_snapshot(path)
+                threads = [t for t in snapshot["threads"] if t["state"] not in _CLOSED_STATES]
+                if threads:
+                    updated.append(_ts({"ts": snapshot.get("updated_at")}) or datetime.fromtimestamp(os.path.getmtime(path), timezone.utc))
+        except (OSError, ValueError):  # never publish a partial board as a success
+            unreadable.append(n)
             continue
         span = _state_span(lines)
-        if span is None:  # briefs and notes share the folder; a plan has "Current state"
+        if span is None and n not in snapshots:  # briefs and notes share the folder
             skipped += 1
             continue
-        plans.append({"plan": n[:-3], "items": _items_table(lines[span[0]:span[1]])})
+        items = _items_table(lines[span[0]:span[1]]) if span else None
+        if span and (not items or any(r["state"].lower().strip() not in _CLOSED_STATES for r in items)):
+            updated.append(md_time)
+        if updated and now - min(updated) >= timedelta(hours=stale_hours):
+            stale.append(n)
+        plans.append({"plan": n, "items": items, "threads": threads, "needs_table": bool(span and items is None)})
     rows = [(p["plan"], r) for p in plans for r in p["items"] or ()]
     n_owner = sum(1 for _, r in rows if r["needs"])
-    no_table = [p["plan"] for p in plans if p["items"] is None]
+    no_table = [p["plan"] for p in plans if p["needs_table"]]
     n_bad = sum(1 for _, r in rows if r["needs"] is None)
     fixes = ([f"add an Items table to {len(no_table)} plan(s)"] if no_table else []) + ([f"fix {n_bad} Needs owner cell(s)"] if n_bad else [])
     parts = ([f"bring the {n_owner} owner decision(s) to the owner, one line each (SKILL.md Step 7)"] if n_owner else []) + (
@@ -7494,20 +8091,43 @@ def board_cmd(a):
         decision = "action: " + "; ".join(parts)
     else:
         decision = f"ok: {len(rows)} item(s) across {len(plans)} plan(s); none needs the owner"
-    if _opt_bool(a, "json"):  # schema: README.md (`board --json`)
-        print(json.dumps({"plans_dir": _safe_path(pdir), "skipped": skipped, "unreadable": unreadable, "needs_owner": n_owner,
-                          "decision": decision, "plans": [
-            {"plan": p["plan"], "has_items": p["items"] is not None, "items": [
-                {"item": r["item"], "state": r["state"], "ref": r["ref"], "needs_owner": r["needs"], "decision": r["decision"]}
-                for r in p["items"] or ()]} for p in plans]}, ensure_ascii=False, indent=1))
-        return 0
+    if _opt_bool(a, "json") or _opt_str(a, "publish"):
+        data = {"plans_dir": _safe_path(pdir), "skipped": skipped, "unreadable": unreadable, "needs_owner": n_owner,
+                "stale_plans": stale, "language": language, "decision": decision, "plans": [
+                    {"plan": p["plan"], "has_items": p["items"] is not None, "items": [
+                        {"item": r["item"], "state": r["state"], "ref": r["ref"], "needs_owner": r["needs"], "decision": r["decision"]}
+                        for r in p["items"] or ()], "threads": [{k: t[k] for k in ("id", "ref", "role", "state")} for t in p["threads"]]}
+                    for p in plans]}
+        rendered = json.dumps(data, ensure_ascii=False, indent=1) + "\n"
+        if publish := _opt_str(a, "publish"):
+            try:
+                if names is None or unreadable:
+                    raise OSError("incomplete data")
+                target = os.path.abspath(os.path.expanduser(publish))
+                local = os.path.join(os.path.realpath(os.path.dirname(target)), os.path.basename(target))
+                if any(os.path.dirname(path) == os.path.realpath(pdir) and path.endswith((".md", _THREAD_SNAPSHOT, ".tick.json", ".tick.json.lock"))
+                       for path in (local, os.path.realpath(target))):
+                    raise OSError("target overlaps plan state")
+                _atomic_text(target, rendered)
+            except OSError:
+                print("error: 1 problem(s); action: restore plan access and pass a writable board --publish file")
+                return 1
+        if _opt_bool(a, "json"):
+            print(rendered, end="")
+            return 0
     cell = (lambda t: t or "-") if _FULL else (lambda t: _shown(t, 50) if t else "-")  # noqa: E731
+    n_threads = sum(len(p["threads"]) for p in plans)
     print(f"board: {len(plans)} plan(s), {len(rows)} item(s), {n_owner} need the owner"
+          + (f"; {n_threads} open thread(s)" if n_threads else "")
           + (f"; {len(unreadable)} unreadable" if unreadable else "") + (f"; skipped {skipped} file(s) without Current state" if skipped else ""))
     owner = lambda r: "yes, " + cell(r["decision"]) if r["needs"] else "no" if r["needs"] is False else f"? ({cell(r['problem'])})"  # noqa: E731
     lines = [f"{cell(pl)}: {cell(r['item'])} | {cell(r['state'])} | {cell(r['ref'])} | needs owner: {owner(r)}"
              for pl, r in sorted(rows, key=lambda x: not x[1]["needs"])]
     lines += [f"{cell(pl)}: unreadable plan file" for pl in unreadable] + [f"{cell(pl)}: no Items table in Current state" for pl in no_table]
+    lines += [f"{cell(p['plan'])}: {cell(t['id'])} | {t['role']} | {cell(t['state'])} | {cell(t['ref'])}"
+              for p in plans for t in p["threads"]]
+    for line in _capped(f"stale: {cell(plan)} (active data at least {stale_hours} hours old)" for plan in stale):
+        print(line)
     for line in _capped(lines):
         print(line)
     print(decision)
@@ -7532,7 +8152,9 @@ EXAMPLES = {  # one example per subcommand, shown at the end of `<command> --hel
     "land-check": "land-check --ref PR-42 --risk high --available claude:claude-opus-5-5,antigravity:gemini-4-neon",
     "policy": "policy --check",
     "plan-check": "plan-check ~/.config/agent-orchestration/plans/queue.md",
+    "ledger-check": "ledger-check --repo my-app",
     "retro-check": "retro-check --repo my-app",
+    "tick": "tick ~/.config/agent-orchestration/plans/queue.threads.json",
     "board": "board --plans-dir ~/.config/agent-orchestration/plans",
 }
 
@@ -7543,7 +8165,7 @@ def build_parser():
         formatter_class=lambda prog: argparse.RawDescriptionHelpFormatter(prog, max_help_position=50, width=154),
     )
     sub = ap.add_subparsers(dest="cmd", required=True, metavar="<command>")  # the docstring lists the commands
-    for n in ("check", "probe", "classify", "select", "launch", "defer", "followups", "log", "history", "escalate", "exhaust", "status", "failure", "scope", "land-check", "policy", "plan-check", "retro-check", "board"):
+    for n in EXAMPLES:
         usage = (
             "orch.py log [options] [--event select|complete|friction|retro] [--category SLUG --severity P0-P3 --note TEXT] [--phase start [--if-due] | --claim ID] [--ui] [--surface subagent|conversation] [--repo NAME] [--assets F] [--ledger F] [--now ISO] [--full]"
             if n == "log"
@@ -7568,12 +8190,12 @@ def build_parser():
             action="store_true",
             help=argparse.SUPPRESS if n == "log" else "print every detail line and remove the list caps",
         )
-        if n not in ("scope", "policy", "classify", "plan-check", "board"):
+        if n not in ("scope", "policy", "classify", "plan-check"):
             p.add_argument("--assets", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust") else None)
             p.add_argument("--now", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust") else None)
-        elif n in ("policy", "classify", "board"):
+        elif n in ("policy", "classify"):
             p.add_argument("--assets")
-        if n not in ("log", "failure", "scope", "classify", "plan-check", "retro-check", "board"):
+        if n not in ("log", "failure", "scope", "classify", "plan-check", "ledger-check", "retro-check", "tick", "board"):
             p.add_argument("--catalog", help=argparse.SUPPRESS if n in ("defer", "exhaust") else None)
         if n == "check":
             p.add_argument("--lockfile")
@@ -7711,9 +8333,20 @@ def build_parser():
         if n == "board":
             p.add_argument("--plans-dir", metavar="DIR", help="plan files (default: plans/ next to assets.yaml)")
             p.add_argument("--json", action="store_true", help="one JSON document for a dashboard, every row")
+            p.add_argument("--publish", metavar="FILE", help="atomically write the JSON board to a local file")
+            p.add_argument("--repo", metavar="DIR", help="repository policy to use for the board")
+        if n == "tick":
+            p.add_argument("snapshot", help="user-local thread status snapshot (<slug>.threads.json)")
+            p.add_argument("--repo", metavar="DIR", help="repository policy to use for supervision")
+        if n == "ledger-check":
+            p.add_argument("--repo", metavar="NAME", help="limit the audit to one canonical repo")
+            p.add_argument("--repo-dir", metavar="DIR", help="repository policy for daily thresholds")
+            p.add_argument("--migrate", action="store_true", help="rewrite mapped repo aliases in the entire ledger")
         if n == "retro-check":
             p.add_argument("--repo", required=True, help="repository name, as logged with --repo")
             p.add_argument("--dispatch", metavar="ITEM", help="count and record one retro group against the 24 h cap")
+        if n in ("ledger-check", "retro-check"):
+            p.add_argument("--plans-dir", metavar="DIR", help="thread snapshots (default: plans/ next to assets.yaml)")
             p.add_argument("--ledger")
         if n == "policy":
             p.add_argument("--repo", help="repository directory (default: the current directory)")
@@ -7789,7 +8422,7 @@ def main():
         print(f"error: --available file {_show_entry(bad)}" + ("" if bad.endswith(")") else " is not readable"))
         print(f"error: 1 problem(s); action: fix --available (comma-separated <provider>:<model-id> pairs, or @<readable file>) and rerun {a.cmd}")
         return 1
-    return {
+    handler = {
         "check": check,
         "probe": probe,
         "classify": classify_cmd,
@@ -7807,9 +8440,16 @@ def main():
         "land-check": land_check_cmd,
         "policy": policy_cmd,
         "plan-check": plan_check_cmd,
+        "ledger-check": ledger_check_cmd,
         "retro-check": retro_check_cmd,
+        "tick": tick_cmd,
         "board": board_cmd,
-    }[a.cmd](a)
+    }[a.cmd]
+    try:
+        return handler(a)
+    except _AssetsReadError as exc:
+        print(f"error: 1 problem(s); action: restore read access to {_shown(_safe_path(str(exc)), 100)}")
+        return 1
 
 
 if __name__ == "__main__":

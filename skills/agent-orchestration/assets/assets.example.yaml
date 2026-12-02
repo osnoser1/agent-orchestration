@@ -26,6 +26,26 @@ preferences:
     max_escalations: 2                              # ladder keeps max_escalations + 1 same-provider rungs
     unflagged_findings: 3                           # findings exposing a gap in the brief or plan that trigger orch.py escalate
     phase_effort: off                               # on | off: select --phase shifts effort per phase (off until ~10 ledger runs)
+  ledger:
+    repo_aliases: {}                             # old worktree basename -> canonical repo
+    daily_min_ratio: 0.5                         # compare with yesterday at the same local time; 0 disables
+    daily_min_baseline_rows: 20                  # minimum prior-day rows per metric for drop detection
+    daily_timezone: local                        # local | IANA time zone, e.g. UTC
+    friction_default_category: unknown
+    friction_default_severity: P3
+  tick:
+    interval_minutes: 30                        # schedule cadence and quiet tick spacing
+    jitter_seconds: 5                            # early tolerance for quiet credit, capped at half an interval
+    stall_minutes: 60                           # inactivity threshold
+    max_quiet_ticks: 12                          # stop after this many ticks without a crossing
+    pr_hold_hours: 24                            # held PR threshold
+    signal_timeout_seconds: 5                    # timeout per host signal command
+    signals: {}                                 # local name -> string argv, e.g. {memory: [memory-guard, status, "32"]}
+  board:
+    stale_hours: 8                               # age of active plan data that marks it stale
+    language: en                                # dashboard language tag
+  review:
+    max_rounds: 3                               # review count checked by supervision
 providers:
   # id = provider id your harness uses for delegation.
   # policy: ending | spend-first | normal | preserve | avoid
