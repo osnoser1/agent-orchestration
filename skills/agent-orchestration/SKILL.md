@@ -4,7 +4,7 @@ description: Orchestrate coding work across subagents and models by complexity, 
 license: MIT
 compatibility: Any harness with subagents. Optional helper script requires Python 3.9+ (stdlib only).
 metadata:
-  version: "0.30.0"
+  version: "0.31.0"
 ---
 
 # Agent orchestration
@@ -33,9 +33,9 @@ Run `scripts/orch.py select` (`--role implementer|reviewer|orchestrator`) and fo
 *Done when*: a primary `provider / model @ effort` (or staged Phase 1 + Phase 2 target), delegation surface, and (for reviewed work) a reviewer from `references/review.md` are selected at step start (held only when `select` says hold or ask, or the user holds work) with quirks noted and logged.
 
 ## 4. Brief
-Send one outcome per worker on the chosen surface (`references/harnesses.md`), filling every applicable field of `references/brief-template.md` (for a `retro` issue, put its lane's publish rule in `CONSTRAINTS`: `references/improvement.md`); after dispatch, verify requested vs effective model/effort (`references/harnesses.md`). For staged work and multi-item batches, persist user-local durable state. Start the supervision loop for non-notifying children, and act on each completion notice in the same turn (`references/supervision.md`).
+Send one outcome per worker with the selected provider instance, model, and effort (`references/harnesses.md`). Fill `references/brief-template.md`, then verify the effective selection. A `retro` brief includes its publish lane (`references/improvement.md`). Persist staged or multi-item state, supervise non-notifying children, and act on each completion notice in the same turn (`references/supervision.md`).
 
-*Done when*: every applicable brief-template field is filled (known facts, staged `PHASE`, explicit repo phase skills/commands, proportional verification and checkpoint rules, doc review loop, `STATUS`, closing `## Obstacles / not verified`); requested vs effective model/effort is verified, staged runs and multi-item batches have user-local durable state, and every non-notifying child has an active supervision loop.
+*Done when*: every applicable brief-template field is filled, the effective provider instance, model, and effort are verified, staged runs and multi-item batches have user-local durable state, and every non-notifying child has an active supervision loop.
 
 ## 5. Quality gates
 Each gate's rules live in `references/verification.md` unless named otherwise.

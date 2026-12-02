@@ -310,3 +310,112 @@ class LedgerAndSupervisionTests(RetroWorkspace):
         self.assertEqual(rc, 0, out)
         self.assertEqual(sum(line.startswith("stale: ") for line in out.splitlines()), 12, out)
         self.assertNotIn("rerun with --full", out)
+
+
+class ReviewConvergenceTests(RetroWorkspace):
+    def test_third_findings_round_stops(self):
+        for n in range(1, 4):
+            rc, out = self.orch("review-round", "--repo", "app", "--ref", "PR-7", "--run-id", f"review-{n}",
+                                "--result", "findings")
+            self.assertEqual(rc, 0, out)
+            self.assertEqual("stop-and-redesign" in out, n == 3)
+        self.assertEqual(len(self.rows()), 3)
+
+    def test_review_round_idempotence_and_stop_options(self):
+        self.assets.write_text("preferences: {review: {stop_on_regression: false, max_rounds: 5}}\n")
+        options = ("review-round", "--repo", "app", "--ref", "PR-7")
+        self.assertIn("action: diff-check", self.orch(*options, "--text-only")[1])
+        self.assertFalse(self.ledger.exists())
+        self.assertIn("action: fix the findings", self.orch(*options, "--run-id", "first", "--result", "regression")[1])
+        self.orch(*options, "--run-id", "first", "--result", "regression")
+        self.assertEqual(len(self.rows()), 1)
+        self.assertEqual(self.orch(*options, "--run-id", "first", "--result", "clean")[0], 1)
+        self.assertIn("stop-and-redesign", self.orch(*options, "--run-id", "next", "--result", "design-gap")[1])
+
+    def test_refusal_retries_same_brief_then_moves_to_next_reviewer(self):
+        options = ("failure", "blocked by the content policy", "--ref", "PR-7", "--provider", "pool-a")
+        rc, out = self.orch(*options, "--run-id", "review-1")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("retry with the same brief", out)
+        self.assertEqual(self.rows()[0]["category"], "refusal")
+        self.orch(*options, "--run-id", "review-1")
+        self.assertEqual(len(self.rows()), 1)
+        rc, out = self.orch(*options, "--run-id", "review-2")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("select --role reviewer", out)
+        self.assertIn("exclude pool-a", out)
+
+    def test_refusal_skips_matching_path_and_keeps_cross_family(self):
+        (self.root / ".agents").mkdir()
+        (self.root / ".agents/orchestration.md").write_text('- Review-skip: pool-a -> auth/**\n- Refusal: {"retries":0}\n')
+        rc, out = self.orch("failure", 'stop_reason: "refusal"', "--provider", "pool-a", "--model", "claude-sonnet-5-5",
+                            "--ref", "PR-7", "--run-id", "review-1")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("action: exclude pool-a", out)
+        rc, out = self.orch("select", "--role", "reviewer", "--risk", "low", "--complexity", "standard",
+                            "--implementer", "gpt-6-2-sol", "--available", "pool-a:claude-opus-5-5,pool-b:claude-sonnet-5-5",
+                            "--paths", "auth/token.py")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("dispatch reviewer pool-b", out)
+        self.assertNotIn("reviewer degraded", out)
+
+    def test_reviewer_attestation_checks_actual_review_and_exact_head(self):
+        (self.root / ".agents").mkdir()
+        (self.root / ".agents/orchestration.md").write_text("- Review-signal: status:cross-review\n", encoding="utf-8")
+        head = "a" * 40
+        rc, out = self.orch("land-check", "--ref", "PR-7", "--risk", "low")
+        self.assertEqual(rc, 3, out)
+        rc, out = self.orch("review-round", "--ref", "PR-7", "--run-id", "review-1", "--result", "clean", "--head", head,
+                            "--reviewer", "pool-b:claude-sonnet-5-5@high", "--implementer", "gpt-6-2-sol")
+        self.assertEqual(rc, 0, out)
+        signal = self.root / "attestation.json"
+        signal.write_text(json.dumps(dict(signal="status:cross-review", run_id="review-1", author_run_id="review-1",
+                                          provider="pool-b", model="claude-sonnet-5-5", head=head, posted_by="reviewer")))
+        land = ("land-check", "--ref", "PR-7", "--risk", "low", "--attestation", signal)
+        self.assertEqual(self.orch(*land, "--head", head)[0], 0)
+        self.assertEqual(self.orch(*land, "--head", "b" * 40)[0], 3)
+        evidence = json.loads(signal.read_text())
+        signal.write_text(json.dumps({**evidence, "author_run_id": "lead"}))
+        self.assertEqual(self.orch(*land, "--head", head)[0], 3)
+        self.orch("review-round", "--ref", "PR-7", "--run-id", "review-2", "--result", "findings", "--head", head,
+                  "--reviewer", "pool-b:claude-sonnet-5-5@high", "--implementer", "gpt-6-2-sol")
+        signal.write_text(json.dumps(evidence))
+        self.assertEqual(self.orch(*land, "--head", head)[0], 3)
+
+    def test_review_signal_relay_requires_policy_and_recorded_report(self):
+        (self.root / ".agents").mkdir()
+        policy = self.root / ".agents/orchestration.md"
+        policy.write_text("- Review-signal: label:cross review\n")
+        head = "a" * 40
+        link = "https://example.invalid/runs/1"
+        self.assertEqual(self.orch("review-round", "--ref", "PR-7", "--run-id", "review-1", "--result", "clean", "--head", head,
+                                   "--reviewer", "pool-b:claude-sonnet-5-5@high", "--implementer", "gpt-6-2-sol", "--report", link)[0], 0)
+        signal = self.root / "attestation.json"
+        evidence = dict(signal="label:cross review", run_id="review-1", posted_by="orchestrator", report=link,
+                        provider="pool-b", model="claude-sonnet-5-5", head=head)
+        signal.write_text(json.dumps(evidence))
+        land = ("land-check", "--ref", "PR-7", "--risk", "low", "--attestation", signal, "--head", head)
+        self.assertEqual(self.orch(*land)[0], 3)
+        policy.write_text(policy.read_text() + "- Review-attest: orchestrator-with-run-id\n")
+        self.assertEqual(self.orch(*land)[0], 0)
+        signal.write_text(json.dumps({**evidence, "provider": "pool-a"}))
+        self.assertEqual(self.orch(*land)[0], 3)
+
+    def test_rebalance_preserves_effort_and_matches_exact_model(self):
+        self.assets.write_text("providers:\n  - id: reserve\n    policy: preserve\n  - id: first\n    policy: spend-first\n")
+        snapshot = self.plans / "work.threads.json"
+        snapshot.write_text(json.dumps(dict(repo="app", threads=[dict(id="worker-1", ref="PR-7", role="implementer",
+                                    state="running", current="reserve:claude-sonnet-5-5@high", can_switch=True)])))
+        rc, out = self.orch("rebalance", snapshot, "--available", "reserve:claude-sonnet-5-5,first:claude-sonnet-5-5")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("first:claude-sonnet-5-5@high", out)
+        self.assertIn("action: suggest", out)
+        self.assertIn("ok: no better instance", self.orch("rebalance", snapshot, "--available", "reserve:claude-sonnet-5-5")[1])
+        (self.root / ".agents").mkdir()
+        (self.root / ".agents/orchestration.md").write_text("- Rebalance: auto\n")
+        available = "reserve:claude-sonnet-5-5,first:claude-sonnet-5-5,other:gpt-6-2-sol"
+        self.assertIn("action: apply the marked moves", self.orch("rebalance", snapshot, "--available", available)[1])
+        data = json.loads(snapshot.read_text())
+        data["threads"][0]["can_switch"] = False
+        snapshot.write_text(json.dumps(data))
+        self.assertIn("action: suggest", self.orch("rebalance", snapshot, "--available", available)[1])

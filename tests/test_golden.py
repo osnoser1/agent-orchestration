@@ -137,8 +137,14 @@ def matrix():
     ledger_check = [["ledger-check", "--ledger", "<TMP>/ledger.jsonl", "--plans-dir", "<TMP>", "--repo", repo, "--now", NOW]
                     for repo in ("shop", "demo", "workers")]
     ledger_check += [["ledger-check", "--ledger", "<TMP>/ledger-daily.jsonl", "--assets", "<TMP>/ledger-daily.yaml", "--now", NOW]]
+    review_round = [["review-round", "--repo", "workers", "--ref", "PR-2", "--run-id", "review-1", "--result", result, *led]
+                    for result in ("clean", "findings", "regression", "design-gap")]
+    review_round.append(["review-round", "--ref", "PR-2", "--text-only", *led])
+    rebalance = [["rebalance", "<TMP>/rebalance.json", "--available", pairs, *common("rebalance.yaml")]
+                 for pairs in ("reserve:claude-sonnet-5-5", "reserve:claude-sonnet-5-5,first:claude-sonnet-5-5")]
     return {"select": sel, "classify": classify, "history": history, "launch": launch, "escalate": escalate, "land-check": land_check,
             "plan-check": plan_check, "retro-check": retro_check, "exhaust": exhaust, "tick": tick, "ledger-check": ledger_check,
+            "review-round": review_round, "rebalance": rebalance,
             "board": [["board", "--plans-dir", "<TMP>", *flags, "--now", NOW] for flags in ([], ["--json"], ["--publish", "<TMP>/board.json"])]
                      + [["board", "--assets", "<TMP>/quota.yaml"]]}
 

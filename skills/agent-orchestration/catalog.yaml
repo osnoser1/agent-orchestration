@@ -7,6 +7,13 @@
 version: 1
 updated: 2026-11-21
 emergency_efforts: [max, ultra]
+# Keys match a provider instance, probe backend, or model family. '*' applies to all providers.
+refusal_patterns:
+  "*": ['\b(?:blocked|rejected|refused) (?:by|due to) (?:the )?(?:content|safety)(?:[- ]filter(?:ing)?|[- ]policy|[- ]classifier)\b', '\b(?:content|safety)[_-]policy[_-]violation\b']
+  anthropic: ['\bstop_reason[\s":=]+refusal\b']
+  claude: ['\bstop_reason[\s":=]+refusal\b']
+  google: ['\b(?:PROHIBITED_CONTENT|BLOCKLIST|IMAGE_SAFETY)\b']
+  openai: ['\b(?:content_filter|content_policy_violation)\b']
 index_versions:
   aa-v5.0.1: {name: "Artificial Analysis Intelligence Index v5.0.1", url: "https://artificialanalysis.ai/", retrieved: 2026-11-20}
   aa-v5: {name: "Artificial Analysis Intelligence Index v5", url: "https://artificialanalysis.ai/", retrieved: 2026-11-20}

@@ -4,6 +4,8 @@ One outcome per child. Supply known facts directly so children skip re-discovery
 
 ```
 GOAL: <one-sentence outcome>
+SELECTION: <exact provider instance, model, and effort from select>
+WORKER_SELF_REVIEW: <preferences.worker_self_review (default cheap) or Worker-self-review from repo policy>
 PHASE: <only for work staged under preferences.below_tier: stage (references/fallbacks.md): "Phase 1: read the code, plan the approach, write the failing tests (red); stop and report before the change itself" or "Phase 2: the change, destructive steps, and review">
 CONTEXT / KNOWN FACTS: <exact paths, findings, decisions already made>
 CONSTRAINTS: <read target repo AGENTS.md/CLAUDE.md first; name this phase's repo skill/command from repo policy (`references/repo-policy.md`) explicitly when present (e.g. "use the open-pr skill", "land with bun run land <pr>"); scope boundaries (file each out-of-scope finding as its own issue, linked from the PR body, instead of widening the PR); size budget (expected files and lines) and "no new dependency unless the brief allows one" when the task builds tooling, scripts, or infrastructure (`references/verification.md`); design checkpoint trigger if user-visible taste decision (`references/verification.md`); doc review-loop (max 3 passes) if editing agent-facing docs; on a non-notifying surface (`references/supervision.md`) where the child can reach the orchestrator (the `Continue` tool in `references/harnesses.md`; supply the orchestrator's conversation ID), message it at each milestone: PR opened, PR landed or ejected from a landing queue, blocked, finished>
@@ -16,6 +18,8 @@ IF BLOCKED: stop before irreversible work and report STATUS: BLOCKED. For a quot
 The `ESCALATE` handover format comes from [claude-code-multi-agent-orchestrator](https://github.com/mdharastani-pixel/claude-code-multi-agent-orchestrator); answer it with `orch.py escalate --cause status` (`references/escalation.md`).
 
 A child's report is for the orchestrator: relay to the user only the one-line summary per `SKILL.md` Step 7 (**Reporting to the user**); the details go in the PR body or report.
+
+The orchestrator owns independent review. Workers use tests and a diff read for `cheap` self-review. A worker may launch a reviewer only when the brief explicitly sets `full`. `none` adds no self-review beyond the brief's required verification.
 
 Require a child that creates or edits agent-facing docs (`AGENTS.md`, `CLAUDE.md`, skills, or references) to run the target repo's writing guide (or `writing-for-agents` when none exists) as review → fix → re-review, capped at 3 passes, with the rounds reported; the independent review repeats it (`references/verification.md`). `## Obstacles / not verified` lists skipped checks, missing tools, unverified branches, residual doc-review findings, or `"None"`.
 

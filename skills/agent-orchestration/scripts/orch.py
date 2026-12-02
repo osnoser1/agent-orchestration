@@ -15,10 +15,8 @@
                     [--pool-busy POOL=N[,...]] [--pool-cap N]
                     [--user-hold --needs N [--after ISO] [--on-recovery]] [--catalog F] [--assets F] [--now ISO]
   orch.py followups [--due] [--add --kind K --ref R --needs N [--after ISO]] [--done R] [--available ...] [--catalog F] [--assets F] [--now ISO]
-  orch.py log       --event select --complexity C --risk R --provider P --model M --effort E  (a complete inherits these
-                    from its select: --event complete --ref ITEM [--role R] --outcome O) [--role implementer|reviewer|orchestrator] [--rubric K=N,...] [--requested P:M@E] [--effective P:M@E]
-                    [--ui] [--reviewer R] [--surface subagent|conversation] [--outcome ok|failed|quota|stall|rework] [--findings N]
-                    [--unflagged N] [--repo NAME] [--provisional] [--ref ITEM] [--failure-class C] [--assets F] [--ledger F] [--now ISO]
+  orch.py log       --event select --ref ITEM --complexity C --risk R --provider P --model M --effort E [--requested P:M@E --effective P:M@E]
+                    --event complete --ref ITEM [--role R] --outcome O (inherits selection fields from its select)
                     --event friction --ref ITEM --note TEXT [--repo NAME] [--category SLUG] [--severity P0-P3] | --event retro --repo NAME [--phase start [--if-due] | --claim ID]
   orch.py history   [--ref ITEM] [--last N] [--role implementer|reviewer|orchestrator [--by model,effort]] [--ledger F] [--assets F] [--catalog F]
   orch.py escalate  --role R --ref ITEM --current P:M@E --cause rework|findings|status --available ... [--findings N]
@@ -29,7 +27,7 @@
                      | --complexity C --risk R --available ... [--role implementer|reviewer] [--implementer M]]
                     [--catalog F] [--assets F] [--now ISO]
   orch.py status    <provider> ok|low [--assets F] [--now ISO]
-  orch.py failure   "<error text>" --ref ITEM [--known REGEX=>ACTION ...] [--repo DIR] [--ledger F] [--assets F] [--now ISO]
+  orch.py failure   "<error text>" --ref ITEM [--provider P --model M --run-id ID] [--known REGEX=>ACTION ...] [--repo DIR] [--ledger F]
   orch.py scope     --base REF [--max-files N] [--max-lines N] [--expect GLOB ...] [--repo DIR]
   orch.py land-check --ref R --risk low|medium|high [--available ...] [--assets F] [--catalog F] [--now ISO]
   orch.py policy    [--repo DIR] [--check] [--catalog F] [--assets F]
@@ -37,6 +35,8 @@
   orch.py ledger-check [--repo NAME] [--repo-dir DIR] [--migrate] [--plans-dir DIR] [--ledger F] [--assets F] [--now ISO]
   orch.py retro-check --repo NAME [--dispatch ITEM] [--plans-dir DIR] [--ledger F] [--assets F] [--now ISO]
   orch.py tick      <plan.threads.json> [--repo DIR] [--assets F] [--now ISO]
+  orch.py rebalance <plan.threads.json> --available provider:model[,...] [--repo DIR]
+  orch.py review-round --ref ITEM [--run-id ID --result RESULT | --text-only] [--head SHA --reviewer P:M@E --implementer M]
   orch.py board     [--plans-dir DIR] [--publish F] [--json] [--repo DIR] [--assets F] [--now ISO]
 
 Exit codes (only the final `action:` line carries the decision):
@@ -85,13 +85,13 @@ ORCH_EFFORTS = ("none", "low", "medium", "high")
 RUBRIC_KEYS = ("size", "uncertainty", "deps", "consequences", "verification", "coordination")
 LAUNCH_KEYS = ("version", "role", "title", "repo", "brief", "rubric", "ladder", "implementer", "available", "workspace", "caps")
 EFFORT_KEY_PREFIXES = (("claudeAgent", "effort"), ("codex", "reasoningEffort"), ("antigravity", "thought_level"))
-VALID_FAILURE_CLASSES = ("quota", "infra", "context-cap", "tool", "unknown")
+VALID_FAILURE_CLASSES = ("quota", "infra", "refusal", "context-cap", "tool", "unknown")
 RETRY_CLASSES = ("context-cap", "tool", "unknown")  # the only classes that count toward the retry limit
 MAX_RETRIES = 2
 VALID_FOLLOWUP_KINDS = ("ui-review", "preferred-review", "resume")
 RESUME_MARGIN = timedelta(minutes=2)
 STALE_INSTALL_DAYS = 7
-RETRO_CATEGORIES = ("navigation", "automated-checks", "coding-standards", "agents-md", "tool-economy", "no-ops", "information-access", "unknown")
+RETRO_CATEGORIES = ("navigation", "automated-checks", "coding-standards", "agents-md", "tool-economy", "no-ops", "information-access", "refusal", "unknown")
 SEVERITIES = ("P0", "P1", "P2", "P3")
 RETRO_MIN_ROWS = 3  # new friction rows that call for a retro; any P0/P1 calls for one at once (references/improvement.md)
 RETRO_DAILY_CAP = 3  # retro groups dispatched per repo in any 24 h
@@ -107,8 +107,12 @@ PREFERENCE_KEYS = (
     "tick.max_quiet_ticks", "tick.pr_hold_hours", "tick.signal_timeout_seconds", "tick.signals", "tick.stall_minutes",
     "ledger.daily_min_baseline_rows", "ledger.daily_min_ratio", "ledger.daily_timezone", "tick.jitter_seconds",
     "ledger.friction_default_category", "ledger.friction_default_severity",
+    "rebalance", "refusal.retries", "review.attest", "review.signal", "review.stop_on_regression", "worker_self_review",
 )
-NON_ATTEMPT_EVENTS = ("escalate", "friction", "retro", "dispatch")  # ledger rows that are not a select/complete attempt
+NON_ATTEMPT_EVENTS = ("escalate", "friction", "retro", "dispatch", "review-round")
+REVIEW_RESULTS = ("clean", "findings", "regression", "design-gap")
+COMMIT_SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+RUN_ID = re.compile(r"[A-Za-z0-9._:/-]+")
 
 
 def def_assets():
@@ -130,6 +134,11 @@ def _opt_str(a, name, default=None):
 def _opt_bool(a, name, default=False):
     v = getattr(a, name, default)
     return v if isinstance(v, bool) else default
+
+
+def _opt_list(a, name):
+    value = getattr(a, name, None)
+    return value if isinstance(value, list) else []
 
 
 def _opt_int(a, name, default=None):
@@ -580,6 +589,7 @@ def load_catalog_with_local(catalog_path, assets_path):
         **(cat.get("index_versions") or {}),
         **(loc.get("index_versions") or {}),
     }
+    merged["refusal_patterns"] = {**_map(cat.get("refusal_patterns")), **_map(loc.get("refusal_patterns"))}
     if loc.get("emergency_efforts"):
         merged["emergency_efforts"] = list(
             dict.fromkeys((cat.get("emergency_efforts") or []) + list(loc.get("emergency_efforts") or []))
@@ -1654,6 +1664,7 @@ def _eval_select_reviewer(
     impl_below_tier = best_effort(m, floors[tier], emerg) is None
     detail(f"tier {tier} (>= {floors[tier]}); reviewer tier {rt} (>= {floors[rt]})")
     detail(f"implementer (given): {m['family']} / {m['id']}")
+    avail = _review_availability(a, avail)
     pick, wait, meet, notes, reasons = choose_reviewer(
         catalog, assets, avail, floors, rt, now, m, fail_on_low, a.risk, below_tier_mode, impl_below_tier=impl_below_tier
     )
@@ -2311,6 +2322,8 @@ def _eval_select(a, record_followups=True, manual_reset=False, assets_override=N
             "provisional": False,
             "resume_iso": None,
         }
+    excluded = set(_opt_list(a, "exclude_provider"))
+    avail = [pair for pair in avail if pair.partition(":")[0] not in excluded]
     raw_role = _opt_str(a, "role")
     impl_id = _opt_str(a, "implementer")
     if raw_role == "orchestrator":
@@ -3374,7 +3387,7 @@ def _build_launch_header(role, cand, same_rungs, switch_rung, max_esc, caps, ws,
         ws_txt = f"worktree from {ws['base']}" if strat == "worktree" else f"existing_worktree at {ws['worktree_path']}" if strat == "existing_worktree" else "root"
         lines.append(f"workspace: {ws_txt}" + (f"; children {ws['children']}" if ws.get("children") else ""))
     lines.append(f"rubric: {rubric_str} ({complexity}/{risk})")
-    lines.append("verify: the launcher compares requested vs effective model/effort after launch (references/harnesses.md)")
+    lines.append("verify: compare the exact provider instance, model, and effort after launch (references/harnesses.md)")
     return lines
 
 
@@ -3453,6 +3466,7 @@ def launch_cmd(a):
         tier, rev_rt = TIER[complexity][risk], reviewer_tier(TIER[complexity][risk], risk)
         rev_impl = resolve_implementer(catalog, parsed["implementer"])
         emerg = _emergency_efforts(catalog, assets, rev_impl)
+        avail = _review_availability(a, avail)
         rev_pick, _, meet, notes, _ = choose_reviewer(
             catalog, assets, avail, floors, rev_rt, now, rev_impl, False, risk,
             _preference(assets, "below_tier") or "stage", impl_below_tier=best_effort(rev_impl, floors[tier], emerg) is None,
@@ -3484,6 +3498,9 @@ def launch_cmd(a):
 
     header_lines = _build_launch_header(role, cand, same_rungs, switch_rung, max_esc, parsed["caps"], ws, rubric_str, complexity, risk, deg_line=deg_header,
                                         thresholds=(_escalation_prefs(assets)["findings"], _orchestrator_prefs(assets)[0]["unflagged_findings"]))
+    if role == "implementer":
+        mode = _worker_self_review(_map(assets), _project_options())
+        header_lines.append(f"worker self-review: {mode} (references/brief-template.md)")
     slug = norm(parsed["title"])[:48].strip("-") or "task"
     ts_tag = now.astimezone(timezone.utc).strftime("%Y%m%d%H%M")
     payload = {
@@ -5181,12 +5198,25 @@ def _done_hint(all_fus, done_refs, lead="then clear it with"):
 
 def land_check_cmd(a):
     _begin(a)
+    now, ap = get_now(_opt_str(a, "now")), _opt_str(a, "assets") or def_assets()
+    cpath = _opt_str(a, "catalog") or DEF_CATALOG
+    repo_dir = _opt_str(a, "repo") or _default_repo_dir()
+    loaded = _load_repo_policy(repo_dir, check_fs=False)
+    policy = loaded["parsed"]
+    if any(key in loaded["fields"] and policy.get(key) is None for key in ("Review-signal", "Review-attest")):
+        _action("hold landing; repair Review-signal or Review-attest in repo policy")
+        return 3
+    assets = _assets_at(ap)
+    preference_signal = _preference(assets, "review.signal", "none")
+    signal = policy.get("Review-signal", _review_signal(preference_signal) or "none")
+    if signal != "none":
+        catalog = load_catalog_with_local(cpath, ap) if os.path.exists(cpath) else {"models": []}
+        if not _valid_attestation(a, signal, policy, repo_dir, assets, catalog, ap):
+            _action("hold landing; verify the cross-family review attestation for this exact head")
+            return 3
     if a.risk in ("low", "medium"):
         _action("land now")
         return 0
-    now, ap = get_now(_opt_str(a, "now")), _opt_str(a, "assets") or def_assets()
-    assets = load_file(ap) if os.path.exists(ap) else {}
-    cpath = _opt_str(a, "catalog") or DEF_CATALOG
     catalog = load_catalog_with_local(cpath, ap) if os.path.exists(cpath) else {"models": []}
     avail_str = _opt_str(a, "available")
     avail = [x.strip() for x in avail_str.split(",") if x.strip()] if avail_str else None
@@ -5437,8 +5467,7 @@ def log_cmd(a):
     if event == "complete" and clean_ref and prior_complete:
         warnings.append(f"warning: {clean_ref} ({role}) already has a complete for this attempt (outcome {prior_complete.get('outcome')}); "
                         "history keeps the latest — log one complete per attempt, after the review gate")
-    if "requested" in entry and "effective" in entry and (
-            _canon_pme(effective, cat, key=True) != _canon_pme(requested, cat, key=True)):
+    if "requested" in entry and "effective" in entry and entry["effective"] != entry["requested"]:
         entry["mismatch"] = True
         warnings.append(f"warning: effective {entry['effective']} differs from requested {entry['requested']}; check the thread settings")
     if inherited and _FULL:
@@ -5499,7 +5528,7 @@ def _log_repo(a, aliases, root=None):
     if explicit := _opt_str(a, "repo"):
         name = _repo_key(explicit)
         return aliases.get(name, name)
-    root = root or _default_repo_dir()
+    root = os.path.abspath(root) if root else _default_repo_dir()
     if named := _project_options(root).get("Repo-name"):
         return named
     rc, remote = _git(root, "config", "--get", "remote.origin.url")
@@ -5534,6 +5563,100 @@ def _ledger_attempt(path, repo, ref, role, aliases):
                 attempt.clear()
             attempt[row["event"]] = row
     return current or (next(iter(legacy.values())) if len(legacy) == 1 else {})
+
+
+def _review_rows(path, repo, ref=None):
+    return [r for _, r in _ledger_entries(path) if r.get("event") == "review-round" and r.get("repo") == repo
+            and (ref is None or r.get("ref") == ref)]
+
+
+def _review_identity(a, assets_path):
+    if not any((a.head, a.reviewer, a.implementer, a.report)):
+        return {}
+    head = (a.head or "").lower()
+    selection = _parse_pme(a.reviewer)
+    catalog = load_catalog_with_local(_opt_str(a, "catalog") or DEF_CATALOG, assets_path)
+    reviewed = resolve_implementer(catalog, selection[1]) if selection else None
+    implemented = resolve_implementer(catalog, a.implementer) if a.implementer else None
+    if not COMMIT_SHA.fullmatch(head) or not reviewed or not implemented:
+        raise ValueError("pass --head SHA --reviewer P:M@E --implementer MODEL to record review evidence")
+    if a.report and not re.fullmatch(r"[a-z][a-z0-9+.-]*://\S+", a.report):
+        raise ValueError("pass the reviewer's report link with --report URL")
+    return {"head": head, "provider": selection[0], "model": reviewed["id"], "effort": selection[2],
+            "implementer": implemented["id"], "report": a.report}
+
+
+def review_round_cmd(a):
+    _begin(a)
+    if a.text_only:
+        _action("diff-check the text and record the result in the PR")
+        return 0
+    if not a.run_id or not RUN_ID.fullmatch(a.run_id):
+        _action("pass --run-id from the independent reviewer run")
+        return 1
+    ap = _opt_str(a, "assets") or def_assets()
+    assets = _assets_at(ap)
+    policy = _project_options()
+    repo = _log_repo(a, _repo_aliases(assets))
+    if not repo:
+        _action("pass --repo with the canonical repository name")
+        return 1
+    path = _opt_str(a, "ledger") or def_ledger(ap)
+    ref = _clean_ref(a.ref)
+    try:
+        row = {"event": "review-round", "repo": repo, "ref": ref, "role": "reviewer", "run_id": a.run_id,
+               "result": a.result, **_review_identity(a, ap)}
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+        with _file_lock(os.path.realpath(path) + ".reviews.lock"):
+            rows = _review_rows(path, repo, ref)
+            n = next((i for i, r in enumerate(rows, 1) if r.get("run_id") == a.run_id), len(rows) + 1)
+            if n > len(rows):
+                _append_ledger(path, {**row, "ts": get_now(_opt_str(a, "now")).isoformat(timespec="seconds")})
+            elif any(rows[n - 1].get(k) != val for k, val in row.items()):
+                raise ValueError("use the original result for this reviewer run ID")
+    except ValueError as exc:
+        _action(str(exc))
+        return 1
+    except OSError:
+        _action("restore ledger access before recording the review round")
+        return 1
+    cap = _review_max_rounds(assets, policy)
+    stop_regression = _process_option(_map(policy.get("Review-options")), "stop_on_regression",
+                                      _preference(assets, "review.stop_on_regression"), True, _BOOL)
+    print(f"round: {n}/{cap} for {ref}")
+    if a.result == "clean":
+        _action("review complete")
+    elif n >= cap or a.result == "design-gap" or (stop_regression and a.result == "regression"):
+        _action("stop-and-redesign; report the finding and round evidence to the orchestrator")
+    else:
+        _action("fix the findings and re-review the delta")
+    return 0
+
+
+def _valid_attestation(a, signal, policy, repo_dir, assets, catalog, ap):
+    head, path = (_opt_str(a, "head") or "").lower(), _opt_str(a, "attestation")
+    if not path or not COMMIT_SHA.fullmatch(head):
+        return False
+    try:
+        evidence = _map(_read_json(os.path.expanduser(path)))
+    except (ValueError, OSError):
+        return False
+    repo = _log_repo(None, _repo_aliases(assets), root=repo_dir)
+    ledger_path = _opt_str(a, "ledger") or def_ledger(ap)
+    rows = [r for r in _review_rows(ledger_path, repo, _clean_ref(a.ref)) if r.get("head") == head]
+    review = rows[-1] if rows else {}
+    if (not review or review.get("result") != "clean" or evidence.get("signal") != signal
+            or not all(review.get(k) and review[k] == evidence.get(k) for k in ("run_id", "provider", "model", "head"))):
+        return False
+    reviewer = resolve_implementer(catalog, review["model"])
+    implementer = resolve_implementer(catalog, review.get("implementer")) if review.get("implementer") else None
+    if not reviewer or not implementer or reviewer["family"] == implementer["family"]:
+        return False
+    if evidence.get("posted_by") == "reviewer":
+        return evidence.get("author_run_id") == review["run_id"]
+    author = _process_choice(policy, "Review-attest", _preference(assets, "review.attest"), "reviewer")
+    return (evidence.get("posted_by") == "orchestrator" and author == "orchestrator-with-run-id"
+            and bool(review.get("report")) and evidence.get("report") == review["report"])
 
 
 def _shown(name, n=80):
@@ -6382,11 +6505,13 @@ def _parse_known(items):
     return out
 
 
-def classify_failure(text, now, known=()):
+def classify_failure(text, now, known=(), refusals=()):
     """Return `(cls, known_hit, reset)`: class in VALID_FAILURE_CLASSES, the matching `--known` entry or None, reset datetime or None."""
     for entry in known:
         if entry[0].search(text):
             return "infra", entry, None
+    if any(rx.search(text) for rx in refusals):
+        return "refusal", None, None
     reset = parse_reset(text, now) if re.search(r"\bresets?\b", text, _I) else None
     if reset or QUOTA_RE.search(text):
         return "quota", None, reset or parse_reset(text, now)
@@ -6420,6 +6545,66 @@ def prior_failures(ledger_path, ref):
     return seen
 
 
+def _refusal_patterns(catalog, assets, provider, model, now):
+    source = _map(catalog.get("refusal_patterns"))
+    pool, _, _ = provider_state(assets, provider, now)
+    backend = _map(_infer_probe(pool)).get("kind")
+    entry = resolve_implementer(catalog, model) if model else None
+    selectors = dict.fromkeys(("*", backend, _map(entry).get("family"), provider))
+    for key in selectors:
+        values = source.get(key)
+        for pattern in values if isinstance(values, list) else ():
+            try:
+                yield re.compile(pattern, re.I)
+            except (re.error, TypeError):
+                continue
+
+
+def _refusal_failure(a, path, repo_dir, assets, now, ref):
+    repo = _log_repo(None, _repo_aliases(assets), root=repo_dir)
+    role = _opt_str(a, "role") or "reviewer"
+    provider, run = _opt_str(a, "provider") or "unknown", _opt_str(a, "run_id")
+    if not repo or not RUN_ID.fullmatch(provider) or (run and not RUN_ID.fullmatch(run)):
+        _action("rerun failure with the target --repo, provider instance, and valid --run-id")
+        return 1
+    policy = _project_options(repo_dir)
+    limit = _process_option(_map(policy.get("Refusal")), "retries", _preference(assets, "refusal.retries"), 1, _RETRY_COUNT)
+    try:
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+        with _file_lock(os.path.realpath(path) + ".refusals.lock"):
+            earlier, recorded = {}, None
+            for _, row in _ledger_entries(path, strict=True):
+                if (row.get("repo"), row.get("ref"), _entry_role(row)) != (repo, ref, role):
+                    continue
+                pool = row.get("provider")
+                if row.get("event") == "friction" and row.get("category") == "refusal":
+                    if pool == provider and run and run == row.get("run_id"):
+                        recorded = earlier.get(pool, 0)
+                    earlier[pool] = earlier.get(pool, 0) + 1
+                elif row.get("event") == "complete" and row.get("outcome") == "ok":
+                    earlier.clear()
+            attempts = recorded if recorded is not None else earlier.get(provider, 0)
+            if recorded is None:
+                _append_ledger(path, {"event": "friction", "ts": now.isoformat(timespec="seconds"), "repo": repo, "ref": ref,
+                                      "category": "refusal", "severity": "P2", "role": role, "provider": provider,
+                                      "run_id": run, "note": "provider refused the task"})
+                earlier[provider] = attempts + 1
+    except OSError:
+        _action("restore ledger access to record the refusal before retrying")
+        return 1
+    _failure_log_hint("failed", "refusal", f" --ref {ref} --role {role}")
+    _detail(f"class: refusal; earlier refusals: {attempts}/{limit}")
+    if attempts < limit:
+        _action("retry with the same brief on the same provider instance")
+    else:
+        for pool in _capped([f"exclude: --exclude-provider {_shown(p, 60)}" for p, n in earlier.items()
+                             if isinstance(p, str) and p != "unknown" and p != provider and n > limit]):
+            print(pool)
+        target = f"exclude {_shown(provider, 60)} with --exclude-provider" if provider != "unknown" else "exclude the refusing instance"
+        _action(f"{target} and run orch.py select --role {role} for the next candidate; keep the original brief")
+    return 0
+
+
 def failure_cmd(a):
     _begin(a)
     now = get_now(_opt_str(a, "now"))
@@ -6444,9 +6629,13 @@ def failure_cmd(a):
     else:
         known, repo_notes = _load_repo_known_failures(repo_dir, explicit_repo=bool(explicit_repo))
     ledger_path = _opt_str(a, "ledger") or def_ledger(ap)
-    cls, hit, reset = classify_failure(text, now, known)
+    assets = _assets_at(ap)
+    catalog = load_catalog_with_local(_opt_str(a, "catalog") or DEF_CATALOG, ap)
+    refusals = _refusal_patterns(catalog, assets, _opt_str(a, "provider"), _opt_str(a, "model"), now)
+    cls, hit, reset = classify_failure(text, now, known, refusals)
+    if cls == "refusal":
+        return _refusal_failure(a, ledger_path, repo_dir, assets, now, ref)
     try:
-        assets = _assets_at(ap)
         repo = _log_repo(None, _repo_aliases(assets), repo_dir) or "unknown"
         cat, sev = _friction_defaults(assets, _map(_project_options(repo_dir).get("Ledger")))
         row = {"ts": now.isoformat(timespec="seconds"), "event": "friction", "repo": repo, "ref": ref,
@@ -6991,6 +7180,12 @@ POLICY_KEYS = (
     "Tick",
     "Board",
     "Review-options",
+    "Refusal",
+    "Review-skip",
+    "Rebalance",
+    "Worker-self-review",
+    "Review-signal",
+    "Review-attest",
 )
 POLICY_KEY_MAP = {k.lower(): k for k in POLICY_KEYS}
 POLICY_LINK_RE = re.compile(r"!?\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
@@ -7021,13 +7216,21 @@ def _timezone_valid(value):
         return False
 
 
+_BOOL = lambda v: isinstance(v, bool)  # noqa: E731
+_RETRY_COUNT = lambda v: _is_int(v) and v >= 0  # noqa: E731
+_PROCESS_CHOICES = {
+    "Rebalance": ("auto", "suggest", "off"),
+    "Worker-self-review": ("none", "cheap", "full"),
+    "Review-attest": ("reviewer", "orchestrator-with-run-id"),
+}
 _PROCESS_MAPS = {
     "Ledger": {"daily_min_ratio": _RATIO, "daily_min_baseline_rows": _POSITIVE_INT, "daily_timezone": _timezone_valid,
                "friction_default_category": _FRICTION_CATEGORY, "friction_default_severity": _FRICTION_SEVERITY},
     "Tick": {"interval_minutes": _POSITIVE_INT, "jitter_seconds": _NONNEGATIVE_INT, "stall_minutes": _POSITIVE_INT, "max_quiet_ticks": _POSITIVE_INT,
              "pr_hold_hours": _POSITIVE_INT, "signal_timeout_seconds": _POSITIVE_INT, "signals": _NAMES},
     "Board": {"stale_hours": _POSITIVE_INT, "language": _LANGUAGE},
-    "Review-options": {"max_rounds": _POSITIVE_INT},
+    "Review-options": {"max_rounds": _POSITIVE_INT, "stop_on_regression": _BOOL},
+    "Refusal": {"retries": _RETRY_COUNT},
 }
 
 
@@ -7495,12 +7698,27 @@ def _check_policy_links(key, text, policy_path, repo_dir):
 def _typed_process_field(key, raw):
     if key == "Repo-name":
         return raw if re.fullmatch(r"[\w.-]+", raw) and raw not in (".", "..") else None
+    if key == "Review-signal":
+        return _review_signal(raw)
+    if key in _PROCESS_CHOICES:
+        return raw if raw in _PROCESS_CHOICES[key] else None
+    if key == "Review-skip":
+        entries = [tuple(v.strip() for v in item.split("->", 1)) for item in _split_policy_items(raw)]
+        return entries if entries and all(len(e) == 2 and RUN_ID.fullmatch(e[0]) and e[1] and not e[1].startswith("/")
+                                          and ".." not in e[1].split("/") for e in entries) else None
     try:
         values = json.loads(raw)
     except ValueError:
         return None
     spec = _PROCESS_MAPS[key]
     return values if isinstance(values, dict) and all(k in spec and spec[k](v) for k, v in values.items()) else None
+
+
+def _review_signal(value):
+    if not isinstance(value, str):
+        return None
+    kind, _, name = value.partition(":")
+    return value if value == "none" or (kind in ("status", "label") and name.isprintable() and name == name.strip()) else None
 
 
 def _project_options(repo_dir=None):
@@ -7520,6 +7738,22 @@ def _friction_defaults(assets, policy):
 
 def _review_max_rounds(assets, policy):
     return _process_option(_map(policy.get("Review-options")), "max_rounds", _preference(assets, "review.max_rounds"), 3)
+
+
+def _process_choice(policy, key, value, default):
+    return policy.get(key, value if value in _PROCESS_CHOICES[key] else default)
+
+
+def _worker_self_review(assets, policy):
+    return _process_choice(policy, "Worker-self-review", _preference(assets, "worker_self_review"), "cheap")
+
+
+def _review_availability(a, available):
+    paths = _opt_list(a, "paths")
+    excludes = _opt_list(a, "exclude_provider")
+    rules = _project_options().get("Review-skip", []) if paths else []
+    skipped = {provider for provider, glob in rules if any(fnmatch.fnmatchcase(path, glob) for path in paths)}
+    return [pair for pair in available if pair.partition(":")[0] not in skipped.union(excludes)]
 
 
 def _load_repo_policy(repo_dir, catalog=None, check_links=False, check_fs=True):
@@ -7561,7 +7795,7 @@ def _load_repo_policy(repo_dir, catalog=None, check_links=False, check_fs=True):
             parsed[key] = items
             warnings.extend(w)
             errors.extend(e)
-        elif key == "Repo-name" or key in _PROCESS_MAPS:
+        elif key in ("Repo-name", "Review-signal", "Review-skip") or key in _PROCESS_MAPS or key in _PROCESS_CHOICES:
             parsed[key] = _typed_process_field(key, val)
             if parsed[key] is None:
                 errors.append(f"{key}: invalid value (see references/repo-policy.md)")
@@ -7792,8 +8026,9 @@ def _tick_conditions(snapshot, threads, options, now):
         progress = _ts({"ts": t.get("progress_at")})
         if progress and t["state"] in ("running", "waiting", "idle") and now - progress >= timedelta(minutes=options["stall"]):
             conditions[f"stall:{t['id']}"] = f"{label}: no progress for {options['stall']} minutes"
-        rounds = t.get("review_rounds")
-        if _is_int(rounds) and rounds > options["review_cap"]:
+        recorded = options["rounds"].get(_clean_ref(t["ref"]), 0)
+        rounds = max(recorded, t["review_rounds"]) if _is_int(t.get("review_rounds")) else recorded
+        if rounds > options["review_cap"]:
             conditions[f"review:{t['id']}"] = f"{label}: {rounds} review rounds exceeds cap {options['review_cap']}"
         held = _ts({"ts": t.get("held_at")})
         if held and now - held >= timedelta(hours=options["hold"]):
@@ -7840,6 +8075,10 @@ def _observe_tick(now, options, snapshot, threads, state_path):
     unchanged = state.get("members") == members
     quiet = state.get("quiet", 0) if unchanged else 0
     last_at = _ts(state) if unchanged else None
+    options["rounds"] = {}
+    for row in _review_rows(options["ledger"], snapshot["repo"]):
+        ref = row.get("ref")
+        options["rounds"][ref] = options["rounds"].get(ref, 0) + 1
     active = _tick_conditions(snapshot, threads, options, now)
     crossings = {k: v for k, v in active.items() if k not in state.get("active", [])}
     interval = options["interval"] * 60
@@ -7862,8 +8101,10 @@ def _observe_tick(now, options, snapshot, threads, state_path):
 
 def tick_cmd(a):
     _begin(a)
-    assets = _assets_at(_opt_str(a, "assets") or def_assets())
+    ap = _opt_str(a, "assets") or def_assets()
+    assets = _assets_at(ap)
     options = _tick_options(assets, _project_options(_opt_str(a, "repo")))
+    options["ledger"] = def_ledger(ap)
     path = os.path.realpath(os.path.expanduser(a.snapshot))
     state = path.removesuffix(_THREAD_SNAPSHOT) + ".tick.json"
     try:
@@ -7877,6 +8118,53 @@ def tick_cmd(a):
     for detail in _capped(crossings):
         print("crossing: " + detail)
     _action(decision)
+    return 0
+
+
+def rebalance_cmd(a):
+    _begin(a)
+    ap = _opt_str(a, "assets") or def_assets()
+    assets = _assets_at(ap)
+    policy = _project_options(_opt_str(a, "repo"))
+    mode = _process_choice(policy, "Rebalance", _preference(assets, "rebalance"), "suggest")
+    if mode == "off":
+        print("ok: rebalancing is off")
+        return 0
+    try:
+        threads = _read_snapshot(os.path.expanduser(a.snapshot))["threads"]
+    except (ValueError, OSError):
+        print("error: 1 problem(s); action: provide a readable thread snapshot for rebalance")
+        return 1
+    catalog = load_catalog_with_local(_opt_str(a, "catalog") or DEF_CATALOG, ap)
+    available = [pair.strip() for pair in a.available.split(",") if pair.strip()]
+    eligible, _, _ = candidates(catalog, assets, available, 0, FLOORS, get_now(_opt_str(a, "now")), task_floor=FLOORS["T3"])
+    by_model = {}
+    for candidate in sorted(eligible, key=lambda c: (c["key"], c["provider"])):
+        by_model.setdefault(norm(candidate["model"]["id"]), []).append(candidate)
+    moves = []
+    for thread in threads:
+        current = _parse_pme(thread.get("current"))
+        if not current or thread["state"] not in ("running", "waiting", "idle"):
+            continue
+        provider, model, effort = current
+        known = resolve_implementer(catalog, model)
+        options = by_model.get(norm(known["id"]), []) if known else []
+        current_pool = next((c for c in options if c["provider"] == provider), None)
+        if not options or options[0]["provider"] == provider or (current_pool and options[0]["key"] >= current_pool["key"]):
+            continue
+        target = options[0]
+        automatic = mode == "auto" and thread.get("can_switch") is True
+        change = "move at next idle point" if automatic else "suggest"
+        moves.append((automatic, f"{change}: {_shown(_clean_ref(thread['id']), 50)} -> {_shown(target['pair'], 110)}@{effort}"))
+    if not moves:
+        print("ok: no better instance for any active thread")
+        return 0
+    for line in _capped([line for _, line in sorted(moves, key=lambda m: not m[0])]):
+        print(line)
+    if any(auto for auto, _ in moves):
+        _action("apply the marked moves at the next idle point; preserve model and effort")
+    else:
+        _action("suggest the listed instance changes; preserve model and effort")
     return 0
 
 
@@ -8155,6 +8443,8 @@ EXAMPLES = {  # one example per subcommand, shown at the end of `<command> --hel
     "ledger-check": "ledger-check --repo my-app",
     "retro-check": "retro-check --repo my-app",
     "tick": "tick ~/.config/agent-orchestration/plans/queue.threads.json",
+    "rebalance": "rebalance queue.threads.json --available pool-1:claude-sonnet-5-5,pool-2:claude-sonnet-5-5",
+    "review-round": "review-round --ref PR-42 --run-id review-1 --result findings",
     "board": "board --plans-dir ~/.config/agent-orchestration/plans",
 }
 
@@ -8195,7 +8485,7 @@ def build_parser():
             p.add_argument("--now", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust") else None)
         elif n in ("policy", "classify"):
             p.add_argument("--assets")
-        if n not in ("log", "failure", "scope", "classify", "plan-check", "ledger-check", "retro-check", "tick", "board"):
+        if n not in ("log", "scope", "classify", "plan-check", "ledger-check", "retro-check", "tick", "board"):
             p.add_argument("--catalog", help=argparse.SUPPRESS if n in ("defer", "exhaust") else None)
         if n == "check":
             p.add_argument("--lockfile")
@@ -8230,6 +8520,9 @@ def build_parser():
             p.add_argument("--available", help="comma-separated provider:model pairs (overrides spec available)")
             p.add_argument("--no-probe", action="store_true", help="skip quota refresh before resolving the model")
             p.add_argument("--out", metavar="FILE", help="output JSON path (default: <spec without .launch.yaml>.payload.json)")
+        if n in ("select", "launch"):
+            p.add_argument("--paths", action="extend", nargs="+", metavar="PATH", help="changed paths for Review-skip rules")
+            p.add_argument("--exclude-provider", action="append", metavar="P", help=argparse.SUPPRESS if n == "select" else "exclude this provider instance")
         if n == "defer":
             p.add_argument("--ref", required=True, help="item or batch label")
             p.add_argument("--role", choices=list(VALID_ROLES))
@@ -8320,12 +8613,20 @@ def build_parser():
             p.add_argument("--ref", required=True, help="item or PR label")
             p.add_argument("--risk", required=True, choices=["low", "medium", "high"], help="task risk level")
             p.add_argument("--available", help="comma-separated provider:model pairs (or @file)")
+            p.add_argument("--repo", metavar="DIR", help="checkout governing the landing policy")
+            p.add_argument("--head", metavar="SHA", help="current PR head for review attestation")
+            p.add_argument("--attestation", metavar="FILE", help="review signal evidence from the forge (JSON)")
+            p.add_argument("--ledger")
         if n == "failure":
             p.add_argument("message", help="the child's error text")
             p.add_argument("--ref", required=True, help="short item label (no paths)")
             p.add_argument("--known", action="append", metavar="REGEX=>ACTION", help="repo `Known failures:` pattern, checked first")
             p.add_argument("--repo", help="repository directory to load Known failures from (default: cwd)")
             p.add_argument("--ledger")
+            p.add_argument("--provider", help="effective provider instance")
+            p.add_argument("--model", help="effective model ID")
+            p.add_argument("--role", choices=VALID_ROLES, help="refusal role (default: reviewer)")
+            p.add_argument("--run-id", help="refused run ID for idempotent logging")
         if n == "plan-check":
             p.add_argument("plan", help="user-local plan file (<slug>.md)")
             p.add_argument("--max-lines", type=int, default=PLAN_MAX_LINES, help=f"Current state section bound (default {PLAN_MAX_LINES})")
@@ -8338,6 +8639,21 @@ def build_parser():
         if n == "tick":
             p.add_argument("snapshot", help="user-local thread status snapshot (<slug>.threads.json)")
             p.add_argument("--repo", metavar="DIR", help="repository policy to use for supervision")
+        if n == "rebalance":
+            p.add_argument("snapshot", help="user-local thread snapshot (<slug>.threads.json)")
+            p.add_argument("--available", required=True, help="provider:model pairs (or @file)")
+            p.add_argument("--repo", metavar="DIR", help="repository policy to use for rebalancing")
+        if n == "review-round":
+            p.add_argument("--repo", metavar="NAME", help="canonical repo, default derived from the checkout")
+            p.add_argument("--ref", required=True, help="stable item or PR label across rounds")
+            p.add_argument("--run-id", help="independent reviewer run ID")
+            p.add_argument("--result", choices=REVIEW_RESULTS, default="findings")
+            p.add_argument("--text-only", action="store_true", help="use a diff check for a text-only change")
+            p.add_argument("--head", metavar="SHA", help="exact reviewed commit for attestation")
+            p.add_argument("--reviewer", metavar="P:M@E", help="reviewer's effective instance, model, and effort")
+            p.add_argument("--implementer", metavar="MODEL", help="effective implementing model")
+            p.add_argument("--report", metavar="URL", help="link to the independent review report")
+            p.add_argument("--ledger")
         if n == "ledger-check":
             p.add_argument("--repo", metavar="NAME", help="limit the audit to one canonical repo")
             p.add_argument("--repo-dir", metavar="DIR", help="repository policy for daily thresholds")
@@ -8443,6 +8759,8 @@ def main():
         "ledger-check": ledger_check_cmd,
         "retro-check": retro_check_cmd,
         "tick": tick_cmd,
+        "rebalance": rebalance_cmd,
+        "review-round": review_round_cmd,
         "board": board_cmd,
     }[a.cmd]
     try:

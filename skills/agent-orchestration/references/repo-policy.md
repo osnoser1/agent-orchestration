@@ -19,7 +19,13 @@ Start the section (recommended) with the prose intro line `Repository policy for
 | `Ledger` | JSON object with optional `daily_min_ratio` (number 0–1), `daily_min_baseline_rows` (positive integer), `daily_timezone` (`local` or IANA name), `friction_default_category` (category), `friction_default_severity` (`P0` through `P3`) | Defaults `0.5`, `20`, `local`, `unknown`, `P3` via `preferences.ledger` (`references/improvement.md`). Pass `--repo-dir DIR` for the repo's daily thresholds. |
 | `Tick` | JSON object with optional positive integers `interval_minutes`, `stall_minutes`, `max_quiet_ticks`, `pr_hold_hours`, `signal_timeout_seconds`, non-negative `jitter_seconds` (integer), and `signals` (array of local signal names) | Overrides `preferences.tick` except that the repo can only lower the user timeout. Defaults in `references/supervision.md`. |
 | `Board` | JSON object with optional positive integer `stale_hours` and language tag `language` | Overrides `preferences.board` (`8`, `en`) when `board` or `board --publish` receives `--repo DIR`. |
-| `Review-options` | JSON object with optional positive integer `max_rounds` | Overrides `preferences.review.max_rounds` (default `3`) for supervision. |
+| `Review-options` | JSON object with optional positive integer `max_rounds` and boolean `stop_on_regression` | Overrides `preferences.review` for review rounds and supervision. |
+| `Refusal` | JSON object with optional nonnegative integer `retries` | Overrides `preferences.refusal.retries`. |
+| `Review-skip` | `;`-separated `provider-instance -> repo-relative-glob` entries | Excludes instances from reviewer selection for matching `--paths`. Omitted means no skips. |
+| `Rebalance` | `auto`, `suggest`, or `off` | Overrides `preferences.rebalance`. Auto moves require a harness that can reconfigure the idle thread. |
+| `Worker-self-review` | `none`, `cheap`, or `full` | Overrides `preferences.worker_self_review` for worker briefs. |
+| `Review-signal` | `status:<context>`, `label:<name>`, or `none` | Overrides `preferences.review.signal` (default `none`). Gates landing on the exact-head review. |
+| `Review-attest` | `reviewer` or `orchestrator-with-run-id` | Overrides `preferences.review.attest` (default `reviewer`). The latter lets an orchestrator relay a reviewer's evidence. |
 
 ### Descriptive fields
 

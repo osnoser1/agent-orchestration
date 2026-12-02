@@ -45,7 +45,14 @@ preferences:
     stale_hours: 8                               # age of active plan data that marks it stale
     language: en                                # dashboard language tag
   review:
-    max_rounds: 3                               # review count checked by supervision
+    max_rounds: 3                               # stop on findings at this review round
+    stop_on_regression: true                    # stop on a regression of the previous fix
+    signal: none                                # status:<context> | label:<name> | none
+    attest: reviewer                            # reviewer | orchestrator-with-run-id
+  refusal:
+    retries: 1                                  # retries on the same provider instance and brief
+  rebalance: suggest                            # auto | suggest | off
+  worker_self_review: cheap                     # none | cheap | full (full allows an extra review if the brief says so)
 providers:
   # id = provider id your harness uses for delegation.
   # policy: ending | spend-first | normal | preserve | avoid

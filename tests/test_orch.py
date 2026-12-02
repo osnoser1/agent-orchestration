@@ -5149,13 +5149,13 @@ class TestClassifyAndOrchestratorRole(unittest.TestCase):
             ),
         )
         self.assertEqual(rc, 0, out)
-        self.assertNotIn("warning:", out)
+        self.assertIn("warning: effective ClaudeAgent:", out)
         with open(ledger, encoding="utf-8") as fh:
             row = json.loads(fh.read().strip())
         self.assertEqual(row["role"], "implementer")
         self.assertEqual(row["requested"], "claudeAgent:claude-opus-5-5@high")  # the provider id stays verbatim
         self.assertEqual(row["effective"], "ClaudeAgent:claude-opus-5-5@high")
-        self.assertNotIn("mismatch", row)  # equal up to provider case
+        self.assertTrue(row["mismatch"])  # the provider instance is an exact harness ID
 
     def test_select_warns_on_ignored_other_role_flags_and_equal_score_rung(self):
         rc1, out1 = self._orch_sel("codex:gpt-6-2-sol", coordination=1, complexity="hard", ui=True, below_tier="wait")
@@ -6415,7 +6415,7 @@ class TestLaunchSpec(unittest.TestCase):
                 "caps: children per pool 2; budget antigravity 10, claudeAgent 4",
                 "workspace: worktree from origin/main; children shared",
                 "rubric: size=2,uncertainty=1,deps=2,consequences=1,verification=1,coordination=2 (hard/medium)",
-                "verify: the launcher compares requested vs effective model/effort after launch (references/harnesses.md)",
+                "verify: compare the exact provider instance, model, and effort after launch (references/harnesses.md)",
             ],
         )
 
@@ -7104,9 +7104,9 @@ class TestLedgerProviderIdsDuplicatesAndAvailableFile(unittest.TestCase):
         self.assertEqual(row["effective"], "claudeAgent_secondary_01:claude-opus-5-5@high")
         self.assertNotIn("mismatch", row)
 
-    def test_mismatch_compares_normalised_providers(self):
+    def test_mismatch_compares_exact_provider_instances(self):
         rc, out = self.log(requested="claudeAgent_secondary_01:claude-opus-5-5@high", effective="claudeagent-secondary-01:claude-opus-5-5@high")
-        self.assertEqual((rc, "warning:" in out), (0, False), out)
+        self.assertEqual((rc, "warning:" in out), (0, True), out)
         rc, out = self.log(requested="claudeAgent_secondary_01:claude-opus-5-5@high", effective="claudeAgent:claude-opus-5-5@high")
         self.assertIn("warning: effective claudeAgent:claude-opus-5-5@high differs from requested claudeAgent_secondary_01:claude-opus-5-5@high", out)
         self.assertTrue(self.rows()[-1]["mismatch"])

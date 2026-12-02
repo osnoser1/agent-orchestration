@@ -1,0 +1,6 @@
+{
+  "repo": "workers",
+  "threads": [
+    {"id": "worker-1", "ref": "PR-2", "role": "implementer", "state": "running", "current": "reserve:claude-sonnet-5-5@high"}
+  ]
+}

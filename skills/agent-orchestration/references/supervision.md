@@ -68,6 +68,8 @@ Schedule `scripts/orch.py tick <slug>.threads.json` as a command at `preferences
 
 Snapshot keys are canonical `repo`, ISO `updated_at`, optional `signals` (names), and `threads`. Each thread has `id`, `ref` (ledger item), `role` (`implementer`, `reviewer`, `orchestrator`), and `state`. Open states are `queued`, `running`, `waiting`, `idle`, `held`, and `quota`. Use `closed` for finished items (`complete`, `completed`, `done`, `landed`, `merged`, `cancelled`, `canceled`, and `aborted` also close them). Include `run_id` on quota stops and ISO `progress_at`, integer `review_rounds`, or ISO `held_at` when available. Keep errors and secrets out of the snapshot.
 
+**Rebalance**: at each observation and completion, run `scripts/orch.py rebalance <snapshot> --available <pairs>`. Include each thread's effective `current` (`provider:model@effort`) and `can_switch` in the snapshot. Follow `action:` and verify any instance change after the next idle point. `preferences.rebalance` defaults to `suggest`. The harness applies moves in `auto` only when the thread can switch.
+
 - `action: none`: leave the run quiet. On `wake orchestrator`, send one idempotent message with the crossings. Use the harness's completion or verification flow for stage transitions and completions, including `scripts/orch.py scope` with the saved inputs when required.
 - `action: recover orchestrator quota`: use [quota recovery](orchestrator.md#quota-recovery-from-a-tick) in the tick itself. Retry pending recoveries from the plan on later ticks.
 - `action: stop supervision`: remove the schedule. The command stops on closure or the quiet limit. It tracks crossings in the sibling `<slug>.tick.json`.
@@ -80,6 +82,8 @@ Snapshot keys are canonical `repo`, ISO `updated_at`, optional `signals` (names)
 ## Failure-mode retries
 
 Run `python3 scripts/orch.py failure "<error text>" --ref <item>` (loads `Known failures:` from `--repo` automatically, or pass `--known 'REGEX=>ACTION'` to override) and follow its `action:` line, which already applies the ledger's retry count; log the outcome with `scripts/orch.py log --event complete` plus the `log:` flags it prints (`--ref` is a short item label, never a path). A stall has no error text: use its row.
+
+**Provider refusal**: pass `--provider`, `--model`, `--role`, and `--run-id` from the effective run. `failure` logs refusal friction and applies `preferences.refusal.retries` (default 1). Retry the same brief on that instance, then take the next candidate from `select` with the listed instances excluded. Keep the brief intact throughout.
 
 Without Python, map how the child failed to the next action:
 
