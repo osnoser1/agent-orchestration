@@ -5,7 +5,10 @@ import subprocess
 import tempfile
 import unittest
 
-from tests._isolation import isolate_module as setUpModule, run_cli
+if __package__:
+    from ._isolation import isolate_module as setUpModule, run_cli
+else:
+    from _isolation import isolate_module as setUpModule, run_cli
 
 
 ORCH = Path(__file__).resolve().parents[1] / "skills/agent-orchestration/scripts/orch.py"

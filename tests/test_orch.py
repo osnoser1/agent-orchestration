@@ -13,7 +13,10 @@ import urllib.error
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
-from tests._isolation import isolate_module as setUpModule, run_cli
+if __package__:
+    from ._isolation import isolate_module as setUpModule, run_cli
+else:
+    from _isolation import isolate_module as setUpModule, run_cli
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPTS_DIR = os.path.join(REPO_ROOT, "skills", "agent-orchestration", "scripts")

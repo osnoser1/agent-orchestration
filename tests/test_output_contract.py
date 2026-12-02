@@ -20,7 +20,10 @@ import sys
 import tempfile
 import unittest
 
-from tests._isolation import isolate_module as setUpModule, run_cli
+if __package__:
+    from ._isolation import isolate_module as setUpModule, run_cli
+else:
+    from _isolation import isolate_module as setUpModule, run_cli
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(HERE)

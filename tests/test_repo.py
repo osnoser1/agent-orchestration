@@ -11,7 +11,10 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from tests._isolation import UserStateAccess, isolate_module as setUpModule, protect_paths, run_cli
+if __package__:
+    from ._isolation import UserStateAccess, isolate_module as setUpModule, protect_paths, run_cli
+else:
+    from _isolation import UserStateAccess, isolate_module as setUpModule, protect_paths, run_cli
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _spec = importlib.util.spec_from_file_location("repo_tool", os.path.join(REPO_ROOT, "tools", "repo.py"))
