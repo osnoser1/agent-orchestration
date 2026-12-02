@@ -46,8 +46,21 @@ preferences:
     signal_timeout_seconds: 5                    # timeout per host signal command
     signals: {}                                 # local name -> string argv, e.g. {memory: [memory-guard, status, "32"]}
   board:
-    stale_hours: 8                               # age of active plan data that marks it stale
+    stale_hours: 24                             # age marking an active plan stale
     language: en                                # dashboard language tag
+    reconcile: false                            # board and tick opt in to forge reconciliation
+    default_repo: null                          # owner/repo if a plan has no Repo header
+    forge_cache_ttl_seconds: 1800                # reuse forge results (0 disables caching)
+    forge_batch_size: 100                       # refs per repo query and maximum inclusive range length
+    forge_timeout_seconds: 10                   # timeout per forge query
+    nudge_timezone: UTC                         # day boundary for board --nudge claims
+    # Add local labels to a group, for example done: [done, merged, terminé].
+    state_prefixes:
+      needs-owner: [needs owner, needs-owner, owner decision]
+      in-progress: [in progress, in-progress, running, review, implementing, queued]
+      pending: [pending, open, opened, backlog, not started, scheduled, observing, waiting, ready]
+      done: [done, closed, complete, completed, landed, merged, cancelled, canceled, aborted]
+      blocked: [blocked, failed, held, quota]
   review:
     max_rounds: 3                               # apply the remaining-finding rule from this round
     stop_on_regression: true                    # stop on a regression of the previous fix

@@ -1,23 +1,27 @@
 === board --plans-dir <TMP> --now 2026-11-20T21:00:00Z
 rc: 0
 board: 4 plan(s), 3 item(s), 1 need the owner; 1 open thread(s); skipped 1 file(s) without Current state
-plan-items: B checkout copy fixes | ready, held | #751 | needs owner: yes, approve the confirm-lane merge
-plan-items: A cart badge count fix | landed | #748 | needs owner: no
-plan-items: C price rounding in receipts | review | #752 | needs owner: ? (maybe)
+plan-items: B checkout copy fixes | ready, held | #751 | needs owner: yes, approve the confirm-lane merge | B: needs-owner, blocked
+plan-items: A cart badge count fix | landed | #748 | needs owner: no | A: done, finished
+plan-items: C price rounding in receipts | review | #752 | needs owner: ? (maybe) | C: in-progress, blocked (invalid Needs owner cell)
 plan-bounded: no Items table in Current state
 plan-log: no Items table in Current state
 worker: worker-1 | implementer | running | PR-2
-action: bring the 1 owner decision(s) to the owner, one line each (SKILL.md Step 7); add an Items table to 2 plan(s) and fix 1 Needs owner cell(s) (references/supervision.md "Durable orchestration state")
+action: bring the 1 owner decision(s) to the owner, one line each (SKILL.md Step 7); add an Items table to 2 plan(s) and fix 1 Needs owner cell(s) (references/supervision.md#items-table)
 === board --plans-dir <TMP> --now 2026-11-20T21:00:00Z --full
 rc: 0
 board: 4 plan(s), 3 item(s), 1 need the owner; 1 open thread(s); skipped 1 file(s) without Current state
-plan-items: B checkout copy fixes | ready, held | #751 | needs owner: yes, approve the confirm-lane merge
-plan-items: A cart badge count fix | landed | #748 | needs owner: no
-plan-items: C price rounding in receipts | review | #752 | needs owner: ? (maybe)
+plan-items: B checkout copy fixes | ready, held | #751 | needs owner: yes, approve the confirm-lane merge | B: needs-owner, blocked
+plan-items: A cart badge count fix | landed | #748 | needs owner: no | A: done, finished
+plan-items: C price rounding in receipts | review | #752 | needs owner: ? (maybe) | C: in-progress, blocked (invalid Needs owner cell)
 plan-bounded: no Items table in Current state
 plan-log: no Items table in Current state
 worker: worker-1 | implementer | running | PR-2
-action: bring the 1 owner decision(s) to the owner, one line each (SKILL.md Step 7); add an Items table to 2 plan(s) and fix 1 Needs owner cell(s) (references/supervision.md "Durable orchestration state")
+plan: plan-bounded | updated 1h ago | 0 lagging | owner: -
+plan: plan-items | updated 1h ago | 0 lagging | owner: -
+plan: plan-log | updated 1h ago | 0 lagging | owner: -
+plan: worker | updated 0.17h ago | 0 lagging | owner: -
+action: bring the 1 owner decision(s) to the owner, one line each (SKILL.md Step 7); add an Items table to 2 plan(s) and fix 1 Needs owner cell(s) (references/supervision.md#items-table)
 === board --plans-dir <TMP> --json --now 2026-11-20T21:00:00Z
 rc: 0
 {
@@ -27,38 +31,87 @@ rc: 0
  "needs_owner": 1,
  "stale_plans": [],
  "language": "en",
- "decision": "action: bring the 1 owner decision(s) to the owner, one line each (SKILL.md Step 7); add an Items table to 2 plan(s) and fix 1 Needs owner cell(s) (references/supervision.md \"Durable orchestration state\")",
+ "decision": "action: bring the 1 owner decision(s) to the owner, one line each (SKILL.md Step 7); add an Items table to 2 plan(s) and fix 1 Needs owner cell(s) (references/supervision.md#items-table)",
+ "notes": [],
  "plans": [
   {
    "plan": "plan-bounded",
    "has_items": false,
+   "last_updated_at": "2026-11-20T20:00:00+00:00",
+   "age_hours": 1.0,
+   "stale": false,
+   "lag_count": 0,
+   "owning_thread": null,
+   "forge_incomplete": false,
+   "nudge": null,
    "items": [],
    "threads": []
   },
   {
    "plan": "plan-items",
    "has_items": true,
+   "last_updated_at": "2026-11-20T20:00:00+00:00",
+   "age_hours": 1.0,
+   "stale": false,
+   "lag_count": 0,
+   "owning_thread": null,
+   "forge_incomplete": false,
+   "nudge": null,
    "items": [
     {
      "item": "A cart badge count fix",
+     "title": "cart badge count fix",
+     "id": "A",
      "state": "landed",
      "ref": "#748",
+     "decision": null,
+     "note": "",
+     "after": [],
+     "effective_state": "landed",
+     "group": "done",
+     "lagging": false,
+     "readiness": "finished",
+     "blockers": [],
      "needs_owner": false,
-     "decision": null
+     "updated_at": null
     },
     {
      "item": "B checkout copy fixes",
+     "title": "checkout copy fixes",
+     "id": "B",
      "state": "ready, held",
      "ref": "#751",
+     "decision": "approve the confirm-lane merge",
+     "note": "",
+     "after": [],
+     "effective_state": "ready, held",
+     "group": "needs-owner",
+     "lagging": false,
+     "readiness": "blocked",
+     "blockers": [
+      "approve the confirm-lane merge"
+     ],
      "needs_owner": true,
-     "decision": "approve the confirm-lane merge"
+     "updated_at": null
     },
     {
      "item": "C price rounding in receipts",
+     "title": "price rounding in receipts",
+     "id": "C",
      "state": "review",
      "ref": "#752",
+     "decision": null,
+     "note": "",
+     "after": [],
+     "effective_state": "review",
+     "group": "in-progress",
+     "lagging": false,
+     "readiness": "blocked",
+     "blockers": [
+      "invalid Needs owner cell"
+     ],
      "needs_owner": null,
-     "decision": null
+     "updated_at": null
     }
    ],
    "threads": []
@@ -66,12 +119,26 @@ rc: 0
   {
    "plan": "plan-log",
    "has_items": false,
+   "last_updated_at": "2026-11-20T20:00:00+00:00",
+   "age_hours": 1.0,
+   "stale": false,
+   "lag_count": 0,
+   "owning_thread": null,
+   "forge_incomplete": false,
+   "nudge": null,
    "items": [],
    "threads": []
   },
   {
    "plan": "worker",
    "has_items": false,
+   "last_updated_at": "2026-11-20T20:50:00+00:00",
+   "age_hours": 0.17,
+   "stale": false,
+   "lag_count": 0,
+   "owning_thread": null,
+   "forge_incomplete": false,
+   "nudge": null,
    "items": [],
    "threads": [
     {
@@ -93,38 +160,87 @@ rc: 0
  "needs_owner": 1,
  "stale_plans": [],
  "language": "en",
- "decision": "action: bring the 1 owner decision(s) to the owner, one line each (SKILL.md Step 7); add an Items table to 2 plan(s) and fix 1 Needs owner cell(s) (references/supervision.md \"Durable orchestration state\")",
+ "decision": "action: bring the 1 owner decision(s) to the owner, one line each (SKILL.md Step 7); add an Items table to 2 plan(s) and fix 1 Needs owner cell(s) (references/supervision.md#items-table)",
+ "notes": [],
  "plans": [
   {
    "plan": "plan-bounded",
    "has_items": false,
+   "last_updated_at": "2026-11-20T20:00:00+00:00",
+   "age_hours": 1.0,
+   "stale": false,
+   "lag_count": 0,
+   "owning_thread": null,
+   "forge_incomplete": false,
+   "nudge": null,
    "items": [],
    "threads": []
   },
   {
    "plan": "plan-items",
    "has_items": true,
+   "last_updated_at": "2026-11-20T20:00:00+00:00",
+   "age_hours": 1.0,
+   "stale": false,
+   "lag_count": 0,
+   "owning_thread": null,
+   "forge_incomplete": false,
+   "nudge": null,
    "items": [
     {
      "item": "A cart badge count fix",
+     "title": "cart badge count fix",
+     "id": "A",
      "state": "landed",
      "ref": "#748",
+     "decision": null,
+     "note": "",
+     "after": [],
+     "effective_state": "landed",
+     "group": "done",
+     "lagging": false,
+     "readiness": "finished",
+     "blockers": [],
      "needs_owner": false,
-     "decision": null
+     "updated_at": null
     },
     {
      "item": "B checkout copy fixes",
+     "title": "checkout copy fixes",
+     "id": "B",
      "state": "ready, held",
      "ref": "#751",
+     "decision": "approve the confirm-lane merge",
+     "note": "",
+     "after": [],
+     "effective_state": "ready, held",
+     "group": "needs-owner",
+     "lagging": false,
+     "readiness": "blocked",
+     "blockers": [
+      "approve the confirm-lane merge"
+     ],
      "needs_owner": true,
-     "decision": "approve the confirm-lane merge"
+     "updated_at": null
     },
     {
      "item": "C price rounding in receipts",
+     "title": "price rounding in receipts",
+     "id": "C",
      "state": "review",
      "ref": "#752",
+     "decision": null,
+     "note": "",
+     "after": [],
+     "effective_state": "review",
+     "group": "in-progress",
+     "lagging": false,
+     "readiness": "blocked",
+     "blockers": [
+      "invalid Needs owner cell"
+     ],
      "needs_owner": null,
-     "decision": null
+     "updated_at": null
     }
    ],
    "threads": []
@@ -132,12 +248,26 @@ rc: 0
   {
    "plan": "plan-log",
    "has_items": false,
+   "last_updated_at": "2026-11-20T20:00:00+00:00",
+   "age_hours": 1.0,
+   "stale": false,
+   "lag_count": 0,
+   "owning_thread": null,
+   "forge_incomplete": false,
+   "nudge": null,
    "items": [],
    "threads": []
   },
   {
    "plan": "worker",
    "has_items": false,
+   "last_updated_at": "2026-11-20T20:50:00+00:00",
+   "age_hours": 0.17,
+   "stale": false,
+   "lag_count": 0,
+   "owning_thread": null,
+   "forge_incomplete": false,
+   "nudge": null,
    "items": [],
    "threads": [
     {
@@ -153,23 +283,27 @@ rc: 0
 === board --plans-dir <TMP> --publish <TMP>/board.json --now 2026-11-20T21:00:00Z
 rc: 0
 board: 4 plan(s), 3 item(s), 1 need the owner; 1 open thread(s); skipped 1 file(s) without Current state
-plan-items: B checkout copy fixes | ready, held | #751 | needs owner: yes, approve the confirm-lane merge
-plan-items: A cart badge count fix | landed | #748 | needs owner: no
-plan-items: C price rounding in receipts | review | #752 | needs owner: ? (maybe)
+plan-items: B checkout copy fixes | ready, held | #751 | needs owner: yes, approve the confirm-lane merge | B: needs-owner, blocked
+plan-items: A cart badge count fix | landed | #748 | needs owner: no | A: done, finished
+plan-items: C price rounding in receipts | review | #752 | needs owner: ? (maybe) | C: in-progress, blocked (invalid Needs owner cell)
 plan-bounded: no Items table in Current state
 plan-log: no Items table in Current state
 worker: worker-1 | implementer | running | PR-2
-action: bring the 1 owner decision(s) to the owner, one line each (SKILL.md Step 7); add an Items table to 2 plan(s) and fix 1 Needs owner cell(s) (references/supervision.md "Durable orchestration state")
+action: bring the 1 owner decision(s) to the owner, one line each (SKILL.md Step 7); add an Items table to 2 plan(s) and fix 1 Needs owner cell(s) (references/supervision.md#items-table)
 === board --plans-dir <TMP> --publish <TMP>/board.json --now 2026-11-20T21:00:00Z --full
 rc: 0
 board: 4 plan(s), 3 item(s), 1 need the owner; 1 open thread(s); skipped 1 file(s) without Current state
-plan-items: B checkout copy fixes | ready, held | #751 | needs owner: yes, approve the confirm-lane merge
-plan-items: A cart badge count fix | landed | #748 | needs owner: no
-plan-items: C price rounding in receipts | review | #752 | needs owner: ? (maybe)
+plan-items: B checkout copy fixes | ready, held | #751 | needs owner: yes, approve the confirm-lane merge | B: needs-owner, blocked
+plan-items: A cart badge count fix | landed | #748 | needs owner: no | A: done, finished
+plan-items: C price rounding in receipts | review | #752 | needs owner: ? (maybe) | C: in-progress, blocked (invalid Needs owner cell)
 plan-bounded: no Items table in Current state
 plan-log: no Items table in Current state
 worker: worker-1 | implementer | running | PR-2
-action: bring the 1 owner decision(s) to the owner, one line each (SKILL.md Step 7); add an Items table to 2 plan(s) and fix 1 Needs owner cell(s) (references/supervision.md "Durable orchestration state")
+plan: plan-bounded | updated 1h ago | 0 lagging | owner: -
+plan: plan-items | updated 1h ago | 0 lagging | owner: -
+plan: plan-log | updated 1h ago | 0 lagging | owner: -
+plan: worker | updated 0.17h ago | 0 lagging | owner: -
+action: bring the 1 owner decision(s) to the owner, one line each (SKILL.md Step 7); add an Items table to 2 plan(s) and fix 1 Needs owner cell(s) (references/supervision.md#items-table)
 === board --assets <TMP>/quota.yaml
 rc: 0
 board: 0 plan(s), 0 item(s), 0 need the owner

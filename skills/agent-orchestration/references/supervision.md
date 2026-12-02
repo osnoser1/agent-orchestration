@@ -42,11 +42,18 @@ Carry everything required to resume cold after context compaction or a new sessi
 5. **Remaining batches**: ordered pending batches with their conflict dependencies and briefs, or the user-local plan file path holding them.
 6. **Supervision handles**: `OWNER_LANGUAGE`, orchestrator thread ID, schedule ID, `coordination` score, `--available` pairs or capabilities file, and the run decisions and replay outcomes in [quota recovery](orchestrator.md#quota-recovery-from-a-tick).
 7. **Self-healing rule**: put the literal line *"If the plan file is missing, rebuild it from this summary before continuing."* at the top of the plan file and in the orchestrator's own state summary.
-8. **Items table**: a table inside `Current state` with one row per program or item, `| Item | State | PR / issue | Needs owner |`. Item says what the work changes (an ID column may sit beside a `What` column), and each Needs owner cell is `no` or `yes: <decision>`. `plan-check` validates the cells, and `scripts/orch.py board` reads every plan's table into one board for the owner (`--json` for a dashboard).
+8. **Items**. Follow the [plan update rule](../SKILL.md#7-decide-ask-report) and its command's `action:` line. See the [table format](#items-table).
+9. **Recovery fields**. Record `Verified head` (full commit SHA), `Phase`, `Remaining checks`, `Approvals`, `Blockers`, `Owner decisions`, `Artifacts`, and `Skills` as labeled fields in `Current state`. Use repo-relative artifact paths.
 
 Refresh durable state whenever a batch launches, a child switches models, completes, or lands, quota state changes, or a checkpoint is approved.
 
-*Done when*: the plan file's `Current state` and the state summary carry all eight items, refreshed at the latest launch, switch, completion, landing, quota change, or checkpoint approval, and `plan-check` prints `action: ok`.
+*Done when*: the plan file's `Current state` and the state summary carry the listed state, refreshed at the latest launch, switch, completion, landing, quota change, or checkpoint approval, and `plan-check` prints `action: ok`.
+
+**Cold start**. Run `scripts/orch.py item handoff <plan>` and follow its `action:` line. The brief stays local and redacts secret-like values.
+
+### Items table
+
+Create and update rows with `orch.py item` using a title or existing ID. Pass `--new` for a new single-token title. Without Python, maintain `| Item | State | PR / issue | Needs owner |` in `Current state`, with `no` or `yes: <decision>` in `Needs owner`. Optional columns are `ID`, `After`, `Note`, and `Updated`. Put the work's own forge refs in `PR / issue` and prerequisite IDs in `After`.
 
 ## Context refresh at batch boundaries
 
@@ -66,7 +73,7 @@ Use supervision for orchestrator quota recovery and children without automatic w
 
 Schedule `scripts/orch.py tick <slug>.threads.json` as a command at `preferences.tick.interval_minutes` (default 30). Refresh the snapshot from the harness on each observation. If the harness has no command scheduler, run the tick on the next eligible user turn.
 
-Snapshot keys are canonical `repo`, ISO `updated_at`, optional `signals` (names), and `threads`. Each thread has `id`, `ref` (ledger item), `role` (`implementer`, `reviewer`, `orchestrator`), and `state`. Open states are `queued`, `running`, `waiting`, `idle`, `held`, and `quota`. Use `closed` for finished items (`complete`, `completed`, `done`, `landed`, `merged`, `cancelled`, `canceled`, and `aborted` also close them). Include `run_id` when known and integer `review_rounds` or ISO `held_at` when available. Keep errors and secrets out of the snapshot.
+Snapshot keys are canonical `repo`, ISO `updated_at`, optional `signals` (names), and `threads`. Set optional `owner_thread` to the owning thread ID when multiple orchestrators share the plan. Each thread has `id`, `ref` (ledger item), `role` (`implementer`, `reviewer`, `orchestrator`), and `state`. Open states are `queued`, `running`, `waiting`, `idle`, `held`, and `quota`. Use `closed` for finished items (`complete`, `completed`, `done`, `landed`, `merged`, `cancelled`, `canceled`, and `aborted` also close them). Include `run_id` when known and integer `review_rounds` or ISO `held_at` when available. Keep errors and secrets out of the snapshot.
 
 **Progress**: set ISO `progress_at` on milestones and when a known wait clears. While awaiting a command, owner approval, or provider reset, set `wait_kind` to `command`, `approval`, or `provider-reset`. Omit it when the wait clears. Set `notifies: true` for harness-native completion delivery and `pending_work: false` for idle threads without work. Use `work_type` (lowercase slug, defaults to `role`) to select an inactivity bound.
 
@@ -78,7 +85,7 @@ Snapshot keys are canonical `repo`, ISO `updated_at`, optional `signals` (names)
 - **Stall advisory**: `tick` reports one crossing per overdue run and progress milestone for `running`, `waiting`, or `idle` work eligible for polling with no `wait_kind`. When a known wait clears, age starts at the first runnable observation. Set `preferences.tick.stall_minutes_by_work_type` (default `{}`) for positive minute bounds, or `preferences.tick.stall_minutes` (default 60) for the fallback. `Tick` overrides individual entries. Confirm activity and follow [confirm stop before replacement](#confirm-stop-before-replacement) before replacing a child.
 - **Timing**: `preferences.tick` defaults are `jitter_seconds: 5` (early tolerance for quiet credit, at most half the interval), `max_quiet_ticks: 12`, `pr_hold_hours: 24`, and `signal_timeout_seconds: 5` (repo may lower it). `preferences.review.max_rounds` defaults to `3`. New crossings are evaluated at every tick.
 - **Signals**: `preferences.tick.signals` defaults to `{}`. Define each local check as a string argv list with numeric arguments quoted. The snapshot and `Tick.signals` name checks by key. Exit `0` means clear, `1` tripped, other codes failed.
-- **Board**: run `scripts/orch.py board --publish <file>` to atomically publish JSON from Items tables and snapshots. Set `preferences.board.stale_hours` (default 8) for the active-data age marker, and `preferences.board.language` (default `en`) for the dashboard language tag.
+- **Board**: run `scripts/orch.py board --publish <file>` for a local JSON dashboard. Delivery routines run `scripts/orch.py board --nudge` and follow its closing `action:` line. Readiness uses recorded states and dependencies. See [Board policy](repo-policy.md#board-settings) for opt-in reconciliation and defaults.
 
 *Done when*: each crossing wakes or recovers the orchestrator once. Closure or the quiet limit removes the schedule.
 

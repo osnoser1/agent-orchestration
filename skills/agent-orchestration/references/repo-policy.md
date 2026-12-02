@@ -18,7 +18,7 @@ Start the section (recommended) with the prose intro line `Repository policy for
 | `Repo-name` | canonical basename, e.g. `example-app` | `log` uses this for the repo before git inference. `--repo` overrides it. |
 | `Ledger` | JSON object with optional `daily_min_ratio` (number 0–1), `daily_min_baseline_rows` (positive integer), `daily_timezone` (`local` or IANA name), `friction_default_category` (category), `friction_default_severity` (`P0` through `P3`) | Defaults `0.5`, `20`, `local`, `unknown`, `P3` via `preferences.ledger` (`references/improvement.md`). Pass `--repo-dir DIR` for the repo's daily thresholds. |
 | `Tick` | JSON object with optional positive integers `interval_minutes`, `stall_minutes`, `max_quiet_ticks`, `pr_hold_hours`, `signal_timeout_seconds`, non-negative `jitter_seconds` (integer), `stall_minutes_by_work_type` (lowercase slug to positive minutes), and `signals` (array of local signal names) | Overrides `preferences.tick`. The repo can only lower the user timeout. Work type overrides merge by type. Defaults in `references/supervision.md`. |
-| `Board` | JSON object with optional positive integer `stale_hours` and language tag `language` | Overrides `preferences.board` (`8`, `en`) when `board` or `board --publish` receives `--repo DIR`. |
+| `Board` | JSON object with the optional [board settings](#board-settings) below | Overrides `preferences.board` for `board`, `item`, `report`, and `tick` in the current checkout or `--repo DIR`. |
 | `Review-options` | JSON object with optional positive integer `max_rounds`, boolean `stop_on_regression`, `after_cap_blocking` array of distinct `regression-vs-base`, `security`, or `data-loss` values, `after_cap_nonblocking` array containing `follow-up` and optionally `accepted-risk`, and non-negative integer `max_self_passes` | Overrides `preferences.review`. Use `[]` for an empty blocking list and `["follow-up"]` to require issues. |
 | `Refusal` | JSON object with optional nonnegative integer `retries` | Overrides `preferences.refusal.retries`. |
 | `Review-skip` | `;`-separated `provider-instance -> repo-relative-glob` entries | Excludes instances from reviewer selection for matching `--paths`. Omitted means no skips. |
@@ -49,6 +49,22 @@ Start the section (recommended) with the prose intro line `Repository policy for
 | `Retro land` | Command that re-checks a `retro` issue's PR against its label's `<lane>` on the SHA to be queued or merged and returns the lane and verifier to apply (`references/improvement.md`). |
 
 Add the `Retro land` line only after the repo's agents and CI run agent-orchestration v0.25.0 or later: earlier `orch.py policy --check` rejects it as an unknown key.
+
+### Board settings
+
+Set these keys under `preferences.board` in assets or in the project policy's `Board` object.
+
+- `stale_hours` (default `24`). Positive integer. Age of active plan data that marks it stale.
+- `language` (default `en`). Dashboard language tag.
+- `reconcile` (default `false`). Boolean. Enables forge reads for the board and supervision. Use `orch.py board --reconcile` for a one-off read. `item sync` opts in itself.
+- `default_repo` (default `null`). `owner/repo` for bare `#N` refs. A plan's `Repo: owner/repo` header takes precedence.
+- `forge_cache_ttl_seconds` (default `1800`). Non-negative integer. Seconds to reuse a successfully fetched forge state. Use `0` to bypass the cache.
+- `forge_batch_size` (default `100`). Positive integer. Maximum refs per GitHub GraphQL request or inclusive range.
+- `forge_timeout_seconds` (default `10`). Positive integer. Seconds allowed per forge request.
+- `nudge_timezone` (default `UTC`). `local` or an IANA timezone. Day boundary for one `board --nudge` claim per plan.
+- `state_prefixes`. Map of `needs-owner`, `in-progress`, `pending`, `done`, or `blocked` to distinct non-empty prefix lists. See [example assets](../assets/assets.example.yaml) for the English defaults and a localized override. The first `pending` and `done` prefixes supply the new-item and synced states.
+
+Configure a plan-specific repo in its header when plans cover different repositories. GitHub reconciliation uses `gh` and recognizes `#N`, `owner/repo#N`, `owner/repo #N`, their inclusive ranges, and GitHub issue and pull request links.
 
 ## Invalid policy
 

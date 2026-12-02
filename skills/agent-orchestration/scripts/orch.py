@@ -28,6 +28,7 @@
   orch.py scope     --base REF [--max-files N] [--max-lines N] [--expect GLOB ...] [--repo DIR]
   orch.py land-check --ref R --risk low|medium|high [--base SHA [--head SHA]] [--available ...]
   orch.py policy    [--repo DIR] [--check] [--catalog F] [--assets F]
+  orch.py item      <plan> <id-or-title> [--state STATE] | item sync <plan> [--apply] | item handoff <plan>
   orch.py plan-check <plan.md> [--max-lines N] [--max-kb N]
   orch.py ledger-check [--repo NAME] [--repo-dir DIR] [--migrate] [--plans-dir DIR] [--ledger F] [--assets F] [--now ISO]
   orch.py retro-check --repo NAME [--dispatch ITEM | --file GROUP --claim ID [--rows N,... | --issue REF | --release]]
@@ -47,13 +48,13 @@ Exit codes (only the final `action:` line carries the decision):
   4  quota hit (probe >= exhausted_threshold, or select / exhaust found only exhausted providers)
   5  defer refused: a usable model exists (dispatch or stage now)
 
-`probe`, `classify`, `select`, `launch`, `defer`, `escalate`, `exhaust`, `followups`, `failure`, `scope`, `land-check`, `plan-check`, `ledger-check`, `retro-check`, `tick`, `review-round`, `rebalance`, `prod-check`, `report`, and `board` name the next step in their `action:` line.
-`check`, `policy`, `history`, and a quiet `ledger-check`, `retro-check`, or `board` end with `ok: …` or `error: N problem(s); action: …`.
-Every command is compact by default: lists stop at 10 items (`… N more (rerun with --full)`), repeated notes group by
-reason, and `--full` prints every detail line. `<command> --help` shows one example. (tests/test_output_contract.py)
+Each command ends with a decision line (`action:`, `ok:`, or `error:`).
+Compact output caps lists at 10 and groups repeated notes. Use `--full` for every detail.
+`<command> --help` shows one example (tests/test_output_contract.py).
 """
 import argparse, fnmatch, glob, hashlib, json, os, re, shutil, subprocess, sys, tempfile, urllib.error, urllib.request
 import posixpath
+import shlex
 import stat
 import uuid
 from contextlib import contextmanager, suppress
@@ -108,7 +109,8 @@ PREFERENCE_KEYS = (
     "orchestrator.defaults", "orchestrator.ladder", "orchestrator.max_effort", "orchestrator.max_escalations",
     "orchestrator.phase_effort", "orchestrator.tiers", "orchestrator.unflagged_findings", "pay_per_use", "tier_floors",
     "ui_fallback", "usage_cache_ttl_seconds",
-    "board.language", "board.stale_hours", "ledger.repo_aliases", "review.max_rounds", "tick.interval_minutes",
+    "board.language", "board.stale_hours", "board.state_prefixes", "board.default_repo", "board.reconcile",
+    "board.forge_cache_ttl_seconds", "board.forge_batch_size", "board.forge_timeout_seconds", "board.nudge_timezone", "ledger.repo_aliases", "review.max_rounds", "tick.interval_minutes",
     "tick.max_quiet_ticks", "tick.pr_hold_hours", "tick.signal_timeout_seconds", "tick.signals", "tick.stall_minutes",
     "tick.stall_minutes_by_work_type",
     "ledger.daily_min_baseline_rows", "ledger.daily_min_ratio", "ledger.daily_timezone", "tick.jitter_seconds",
@@ -408,11 +410,13 @@ def _assets_at(path):
     return _map(_read_assets(path))
 
 
-def _atomic_text(path, text):
+def _atomic_text(path, text, *, mode=None):
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)), prefix=".orch-")
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
             fh.write(text)
+        if mode is not None:
+            os.chmod(tmp, mode)
         os.replace(tmp, path)
     finally:
         if os.path.exists(tmp):
@@ -7551,19 +7555,40 @@ def report_cmd(a):
     if not repo or not RUN_ID.fullmatch(a.event):
         _action("pass a valid --event ID and a checkout with a canonical repo name")
         return 1
+    now = get_now(_opt_str(a, "now"))
+    try:
+        item_hint, refresh_key = _report_item_hint(a, ap, assets, policy, now)
+    except (OSError, UnicodeError):
+        _action("restore access to the reporting plan")
+        return 1
+    except ValueError as exc:
+        _action(str(exc))
+        return 1
     path = _opt_str(a, "ledger") or def_ledger(ap)
     try:
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
         with _file_lock(os.path.realpath(path) + ".reports.lock"):
-            seen = any(r.get("event") == "report" and r.get("repo") == repo and r.get("ref") == a.event
-                       for _, r in _ledger_entries(path, strict=True))
+            seen = refreshed = False
+            for _, row in _ledger_entries(path, strict=True):
+                if row.get("event") != "report":
+                    continue
+                seen |= row.get("repo") == repo and row.get("ref") == a.event
+                refreshed |= bool(refresh_key and row.get("plan_refresh") == refresh_key)
+                if seen and (not refresh_key or refreshed):
+                    break
+            if refresh_key and (seen or refreshed):
+                item_hint = None
             if not seen:
-                _append_ledger(path, {"event": "report", "ts": get_now(_opt_str(a, "now")).isoformat(timespec="seconds"),
-                                      "repo": repo, "ref": a.event, "kind": a.kind, "silent": silent})
+                entry = {"event": "report", "ts": now.isoformat(timespec="seconds"),
+                         "repo": repo, "ref": a.event, "kind": a.kind, "silent": silent}
+                if item_hint and refresh_key:
+                    entry["plan_refresh"] = refresh_key
+                _append_ledger(path, entry)
     except (OSError, UnicodeError):
         _action("restore ledger access to record this reporting event")
         return 1
-    _action("none" if seen or silent else f"report once in {language}")
+    report = None if seen or silent else f"report once in {language}"
+    _action("; then ".join(filter(None, (item_hint, report))) or "none")
     return 0
 
 
@@ -8320,13 +8345,53 @@ def _review_nonblocking_classes(value):
     return "follow-up" in value and len(set(value)) == len(value)
 
 
+
+_BOARD_PREFIXES = {
+    "needs-owner": ("needs owner", "needs-owner", "owner decision"),
+    "in-progress": ("in progress", "in-progress", "running", "review", "implementing", "queued"),
+    "pending": ("pending", "open", "opened", "backlog", "not started", "scheduled", "observing", "waiting", "ready"),
+    "done": ("done", "closed", "complete", "completed", "landed", "merged", "cancelled", "canceled", "aborted"),
+    "blocked": ("blocked", "failed", "held", "quota"),
+}
+_FORGE_REPO_PATTERN = r"[a-z0-9][a-z0-9-]*/[a-z0-9_.-]+"
+
+
+def _forge_repo(value):
+    if isinstance(value, str) and re.fullmatch(_FORGE_REPO_PATTERN, value, re.I) and value.split("/")[1] not in (".", ".."):
+        return value.lower()
+    return None
+
+
+def _valid_state_prefixes(value):
+    if not isinstance(value, dict) or not value.keys() <= _BOARD_PREFIXES.keys():
+        return False
+    if not all(_ARGV(prefixes) and all(p == p.strip() and p.isprintable() and p[0].isalnum() for p in prefixes)
+               for prefixes in value.values()):
+        return False
+    merged = {**_BOARD_PREFIXES, **value}
+    prefixes = [p.casefold() for group in merged.values() for p in group]
+    return len(prefixes) == len(set(prefixes))
+
+
+_BOARD_OPTIONS = {
+    "language": ("en", _LANGUAGE, "language tag"),
+    "stale_hours": (24, _POSITIVE_INT, "positive integer"),
+    "state_prefixes": ({}, _valid_state_prefixes, "map of item groups to distinct non-empty lists of state prefixes"),
+    "default_repo": (None, lambda v: v is None or _forge_repo(v), "owner/repo or null"),
+    "reconcile": (False, _BOOL, "boolean"),
+    "forge_cache_ttl_seconds": (1800, _NONNEGATIVE_INT, "non-negative integer"),
+    "forge_batch_size": (100, _POSITIVE_INT, "positive integer"),
+    "forge_timeout_seconds": (10, _POSITIVE_INT, "positive integer"),
+    "nudge_timezone": ("UTC", _timezone_valid, "local or an IANA time zone"),
+}
+
 _PROCESS_MAPS = {
     "Ledger": {"daily_min_ratio": _RATIO, "daily_min_baseline_rows": _POSITIVE_INT, "daily_timezone": _timezone_valid,
                "friction_default_category": _FRICTION_CATEGORY, "friction_default_severity": _FRICTION_SEVERITY},
     "Tick": {"interval_minutes": _POSITIVE_INT, "jitter_seconds": _NONNEGATIVE_INT, "stall_minutes": _POSITIVE_INT,
              "stall_minutes_by_work_type": _stall_bounds, "max_quiet_ticks": _POSITIVE_INT,
              "pr_hold_hours": _POSITIVE_INT, "signal_timeout_seconds": _POSITIVE_INT, "signals": _NAMES},
-    "Board": {"stale_hours": _POSITIVE_INT, "language": _LANGUAGE},
+    "Board": {key: valid for key, (_, valid, _) in _BOARD_OPTIONS.items()},
     "Review-options": {"max_rounds": _POSITIVE_INT, "stop_on_regression": _BOOL,
                        "after_cap_blocking": _review_blocking_classes,
                        "after_cap_nonblocking": _review_nonblocking_classes, "max_self_passes": _RETRY_COUNT},
@@ -8334,6 +8399,28 @@ _PROCESS_MAPS = {
     "Retro": {"max_groups_per_day": _POSITIVE_INT, "min_gap_hours": lambda v: _RETRY_COUNT(v) and v <= 2**31 - 1,
               "bypass_severity": lambda v: isinstance(v, str) and v in RETRO_BYPASS},
 }
+
+
+def _board_preferences(assets):
+    return {
+        "language": _preference(assets, "board.language"),
+        "stale_hours": _preference(assets, "board.stale_hours"),
+        "state_prefixes": _preference(assets, "board.state_prefixes"),
+        "default_repo": _preference(assets, "board.default_repo"),
+        "reconcile": _preference(assets, "board.reconcile"),
+        "forge_cache_ttl_seconds": _preference(assets, "board.forge_cache_ttl_seconds"),
+        "forge_batch_size": _preference(assets, "board.forge_batch_size"),
+        "forge_timeout_seconds": _preference(assets, "board.forge_timeout_seconds"),
+        "nudge_timezone": _preference(assets, "board.nudge_timezone"),
+    }
+
+
+def _board_options(assets, policy):
+    local, project = _board_preferences(assets), _map(policy.get("Board"))
+    options = {key: _process_option(project, key, local[key], default, valid)
+               for key, (default, valid, _) in _BOARD_OPTIONS.items()}
+    options["state_prefixes"] = {**_BOARD_PREFIXES, **options["state_prefixes"]}
+    return options
 
 
 def _process_preference_errors(assets):
@@ -8354,8 +8441,6 @@ def _process_preference_errors(assets):
         ("tick.pr_hold_hours", _preference(assets, "tick.pr_hold_hours"), _POSITIVE_INT, "positive integer"),
         ("tick.signal_timeout_seconds", _preference(assets, "tick.signal_timeout_seconds"), _POSITIVE_INT, "positive integer"),
         ("tick.signals", _preference(assets, "tick.signals"), _signal_map, "map of names to non-empty lists of strings"),
-        ("board.stale_hours", _preference(assets, "board.stale_hours"), _POSITIVE_INT, "positive integer"),
-        ("board.language", _preference(assets, "board.language"), _LANGUAGE, "language tag"),
         ("review.max_rounds", _preference(assets, "review.max_rounds"), _POSITIVE_INT, "positive integer"),
         ("review.stop_on_regression", _preference(assets, "review.stop_on_regression"), _BOOL, "boolean"),
         ("review.after_cap_blocking", _preference(assets, "review.after_cap_blocking"), _review_blocking_classes,
@@ -8377,7 +8462,9 @@ def _process_preference_errors(assets):
         ("retro.min_gap_hours", _preference(assets, "retro.min_gap_hours"), retro["min_gap_hours"], "non-negative integer"),
         ("retro.bypass_severity", _preference(assets, "retro.bypass_severity"), retro["bypass_severity"], ", ".join(RETRO_BYPASS)),
     )
-    return [f"assets preferences.{key}: expected {expected}" for key, value, valid, expected in fields
+    board = ((f"board.{key}", value, _BOARD_OPTIONS[key][1], _BOARD_OPTIONS[key][2])
+             for key, value in _board_preferences(assets).items())
+    return [f"assets preferences.{key}: expected {expected}" for key, value, valid, expected in (*fields, *board)
             if (value is not None or key == "review.signal") and not valid(value)]
 
 
@@ -8875,7 +8962,8 @@ def _review_signal(value):
 
 
 def _project_options(repo_dir=None):
-    fields = _load_repo_policy(repo_dir or _default_repo_dir(), check_fs=False)["parsed"]
+    root = os.path.expanduser(repo_dir) if repo_dir else _default_repo_dir()
+    fields = _load_repo_policy(root, check_fs=False)["parsed"]
     return {key: val for key, val in fields.items() if val is not None}
 
 
@@ -9168,6 +9256,7 @@ def _snapshot_data(data):
     if (not isinstance(data.get("repo"), str) or _suspicious_repo(data["repo"]) or not isinstance(threads, list)
             or not all(_snapshot_thread(t) for t in threads)
             or len({t["id"] for t in threads}) != len(threads)
+            or ("owner_thread" in data and data["owner_thread"] not in {t["id"] for t in threads})
             or ("signals" in data and not _NAMES(data["signals"]))):
         raise ValueError("repair invalid thread snapshot")
     return data
@@ -9281,7 +9370,7 @@ def _tick_stalls(threads, options, now, previous):
     return crossings, clocks
 
 
-def _run_tick(now, options, snapshot_path, state_path):
+def _run_tick(a, ap, now, options, snapshot_path, state_path):
     os.stat(snapshot_path)  # do not create a lock when there is no plan to supervise
     lock_path = state_path + ".lock"
     with _file_lock(lock_path):
@@ -9294,14 +9383,15 @@ def _run_tick(now, options, snapshot_path, state_path):
             with suppress(FileNotFoundError, PermissionError):
                 os.unlink(lock_path)
         else:
-            return _observe_tick(now, options, snapshot, threads, state_path)
+            return _observe_tick(a, ap, now, options, snapshot, threads,
+                                 snapshot_path.removesuffix(_THREAD_SNAPSHOT) + ".md", state_path)
     if os.name == "nt":
         with suppress(FileNotFoundError, PermissionError):
             os.unlink(lock_path)
     return [], "stop supervision; all items closed"
 
 
-def _observe_tick(now, options, snapshot, threads, state_path):
+def _observe_tick(a, ap, now, options, snapshot, threads, plan_path, state_path):
     members = sorted([t["id"], t["ref"]] for t in threads)
     state = _map(_read_json(state_path)) if os.path.isfile(state_path) else {}
     unchanged = state.get("members") == members
@@ -9315,6 +9405,15 @@ def _observe_tick(now, options, snapshot, threads, state_path):
     active = _tick_conditions(snapshot, threads, options, now)
     stalls, clocks = _tick_stalls(threads, options, now, _map(state.get("stall_clocks")))
     active.update(stalls)
+    day = _nudge_day(now, options["board"])
+    try:
+        plan_reason = _plan_refresh_reason(_read_plan(plan_path), snapshot, options["board"], ap, now)
+    except FileNotFoundError:  # Threads-only snapshots are supported.
+        plan_reason = None
+    plan_key = f"plan-{plan_reason}:{day}" if plan_reason else None
+    stale_reminded = state.get("stale_hint_day") == day
+    if plan_key and not (plan_reason == "stale" and stale_reminded):
+        active[plan_key] = "plan Items need a refresh"
     crossings = {k: v for k, v in active.items() if k not in state.get("active", [])}
     interval = options["interval"] * 60
     quiet_spacing = timedelta(seconds=interval - min(options["jitter"], interval // 2))
@@ -9325,15 +9424,18 @@ def _observe_tick(now, options, snapshot, threads, state_path):
     new_state = {"ts": last_at.isoformat(), "members": members, "quiet": quiet, "active": list(active)}
     if clocks:
         new_state["stall_clocks"] = clocks
+    if stale_reminded or (plan_reason == "stale" and plan_key in crossings):
+        new_state["stale_hint_day"] = day
     if new_state != state:
         _atomic_text(state_path, json.dumps(new_state) + "\n")
+    plan_hint = "; " + _plan_refresh_action(a, plan_path, plan_reason) if plan_key in crossings else ""
     if any(key.startswith("orchestrator-quota:") for key in crossings):
         return list(crossings.values()), (
-            "recover orchestrator quota with exhaust --self (references/orchestrator.md#quota-recovery-from-a-tick)"
+            "recover orchestrator quota with exhaust --self (references/orchestrator.md#quota-recovery-from-a-tick)" + plan_hint
         )
     if crossings:
         tail = "; check activity and confirm stop before any replacement" if crossings.keys() & stalls.keys() else ""
-        return list(crossings.values()), f"wake orchestrator for {len(crossings)} threshold crossing(s){tail}"
+        return list(crossings.values()), f"wake orchestrator for {len(crossings)} threshold crossing(s){tail}{plan_hint}"
     return [], "stop supervision; quiet tick limit reached" if quiet >= options["quiet"] else "none"
 
 
@@ -9341,12 +9443,14 @@ def tick_cmd(a):
     _begin(a)
     ap = _opt_str(a, "assets") or def_assets()
     assets = _assets_at(ap)
-    options = _tick_options(assets, _project_options(_opt_str(a, "repo")))
+    policy = _project_options(_opt_str(a, "repo"))
+    options = _tick_options(assets, policy)
+    options["board"] = _board_options(assets, policy)
     options["ledger"] = def_ledger(ap)
     path = os.path.realpath(os.path.expanduser(a.snapshot))
     state = path.removesuffix(_THREAD_SNAPSHOT) + ".tick.json"
     try:
-        crossings, decision = _run_tick(get_now(_opt_str(a, "now")), options, path, state)
+        crossings, decision = _run_tick(a, ap, get_now(_opt_str(a, "now")), options, path, state)
     except ValueError as exc:
         print("error: 1 problem(s); action: " + (str(exc) if type(exc) is ValueError else "repair invalid tick or thread JSON"))
         return 1
@@ -9436,13 +9540,40 @@ def _state_span(lines):
     return None
 
 
-_ITEM_COLS = (("owner", r"needs owner"), ("item", r"item|program|work"), ("what", r"what|change"), ("state", r"state|status"),
-              ("ref", r"pr|issue|ref|link"))
+_ITEM_COLS = (("owner", r"needs owner"), ("id", r"^(?:id|item id)$"), ("item", r"item|program|work"),
+              ("what", r"what|change"), ("state", r"state|status"), ("ref", r"pr|issue|ref|link"),
+              ("note", r"^notes?$"), ("after", r"^(?:after|depends on)$"), ("updated", r"^(?:updated|updated at)$"))
+_ITEM_HEADERS = {"id": "ID", "item": "Item", "state": "State", "ref": "PR / issue", "owner": "Needs owner",
+                 "note": "Note", "after": "After", "updated": "Updated"}
 _OWNER_RE = re.compile(r"(?i)^(?:(no)|yes\s*:\s*(\S.*))$")
+_ITEM_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+_GENERATED_ITEM_ID = re.compile(r"i-[0-9a-f]{8}(?:-\d+)?", re.I)
+_ITEMS_TABLE_REF = "references/supervision.md#items-table"
+_TABLE_SEPARATOR = re.compile(r":?-+:?")
 
 
 def _cells(line):
-    return [c.strip() for c in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
+    # A pipe is a delimiter after an even number of backslashes.
+    parts = re.split(r"(?<!\\)((?:\\\\)*)\|", line.strip())
+    cells = [(part + escapes).strip() for part, escapes in zip(parts[::2], parts[1::2] + [""])]
+    return cells[1:len(cells) - int(parts[-1] == "")] if parts[0] == "" else cells
+
+
+def _cell_value(cell):
+    return re.sub(r"\\([\\|])", r"\1", cell)
+
+
+def _item_cell(value):
+    return value.replace("\\", "\\\\").replace("|", "\\|")
+
+
+def _item_id(title, used):
+    base = "i-" + hashlib.sha256(title.encode("utf-8")).hexdigest()[:8]
+    candidate, suffix = base, 1
+    while candidate in used:
+        suffix += 1
+        candidate = f"{base}-{suffix}"
+    return candidate
 
 
 def _unfenced(lines):
@@ -9470,35 +9601,625 @@ def _safe_path(p):
     return os.path.basename(full.rstrip(os.sep)) or "?"
 
 
-def _items_table(lines):
-    """Rows of the `| Item | State | PR / issue | Needs owner |` table in "Current state" (references/supervision.md), or None.
-
-    Each row: item, state, ref, owner (raw cell), needs (True, False, or None when the row is not as wide as the header or the
-    cell is neither `no` nor `yes: <decision>`), decision, and problem (what makes `needs` None)."""
-    for i, ln in enumerate(lines):
-        head = [c.lower() for c in _cells(ln)] if ln.lstrip().startswith("|") else []
-        if "needs owner" not in head:
+def _items_layout(lines, start, end):
+    for i in range(start, end):
+        head = _cells(lines[i]) if lines[i].lstrip().startswith("|") else []
+        if "needs owner" not in [c.lower() for c in head]:
             continue
-        idx, used = {}, set()
-        for key, pat in _ITEM_COLS:
-            idx[key] = next((k for k, h in enumerate(head) if k not in used and re.search(rf"\b(?:{pat})\b", h)), None)
-            used.add(idx[key])
-        rows = []
-        for row in lines[i + 1:]:
-            if not row.lstrip().startswith("|"):
-                break
-            cells = _cells(row)
-            if all(re.fullmatch(r":?-+:?", c) for c in cells if c):
-                continue
-            get = lambda k: cells[idx[k]] if idx[k] is not None and idx[k] < len(cells) else ""  # noqa: E731
-            wide = len(cells) == len(head)  # an unescaped `|` shifts cells: never read a shifted Needs owner
-            m = _OWNER_RE.match(get("owner")) if wide else None
-            item = " ".join(x for x in (get("item") or (cells[0] if cells else ""), get("what")) if x)  # an ID column plus its What
-            rows.append({"item": item, "state": get("state"), "ref": get("ref"), "owner": get("owner"),
-                         "needs": None if not m else not m.group(1), "decision": m.group(2).strip() if m and m.group(2) else None,
-                         "problem": None if m else get("owner") if wide else f"row has {len(cells)} cells, header {len(head)}"})
-        return rows
+        columns, used = {}, set()
+        for key, pattern in _ITEM_COLS:
+            index = next((k for k, col in enumerate(head) if k not in used and re.search(rf"\b(?:{pattern})\b", col.lower())), None)
+            if index is not None:
+                columns[key] = index
+                used.add(index)
+        rows, j = [], i + 1
+        separator = None
+        while j < end and lines[j].lstrip().startswith("|"):
+            cells = _cells(lines[j])
+            if j == i + 1 and cells and all(_TABLE_SEPARATOR.fullmatch(c) for c in cells):
+                separator = cells
+            else:
+                row = {k: _cell_value(cells[n]) if n < len(cells) else "" for k, n in columns.items()}
+                for k in _ITEM_HEADERS:
+                    row.setdefault(k, "")
+                wide = len(cells) == len(head)
+                owner = _OWNER_RE.fullmatch(row["owner"]) if wide else None
+                label = row["item"] or ("" if "id" in columns else _cell_value(cells[0]) if cells else "")
+                title = row.get("what") or label or row["id"]
+                rows.append({**row, "item": " ".join(filter(None, (label or row["id"], row.get("what")))),
+                             "title": title, "legacy_key": label if row.get("what") else "", "after": _after_ids(row["after"]),
+                             "line": j, "cells": cells, "wide": wide, "needs": None if not owner else not owner[1],
+                             "decision": owner[2] if owner else None,
+                             "problem": None if owner else row["owner"] if wide else f"row has {len(cells)} cells, header {len(head)}"})
+            j += 1
+        _assign_legacy_ids(rows, "id" in columns)
+        return {"start": i, "end": j, "head": head, "columns": columns, "separator": separator, "rows": rows}
     return None
+
+
+def _after_ids(value):
+    return [part.strip() for part in value.split(",")] if value else []
+
+
+def _assign_legacy_ids(rows, explicit):
+    if explicit:
+        return
+    # Keep legacy short codes where they were in a separate column from the title.
+    legacy_ids = {r["legacy_key"] for r in rows if _ITEM_ID.fullmatch(r["legacy_key"])}
+    used = set(legacy_ids)
+    for row in rows:
+        key = row["legacy_key"]
+        row["id"] = key if key in legacy_ids else _item_id(row["title"], used)
+        used.add(row["id"])
+
+
+def _read_plan(path, *, strict=False):
+    with open(path, encoding="utf-8", errors="strict" if strict else "replace", newline="") as fh:
+        lines = fh.readlines()
+        info = os.fstat(fh.fileno())
+        updated = datetime.fromtimestamp(info.st_mtime, timezone.utc)
+    plain = _unfenced([ln.rstrip("\r\n") for ln in lines])
+    span = _state_span(plain)
+    return {"path": path, "lines": lines, "plain": plain, "span": span,
+            "layout": _items_layout(plain, *span) if span else None, "updated": updated, "mode": stat.S_IMODE(info.st_mode)}
+
+
+def _item_rows(plan):
+    layout = plan["layout"]
+    return layout["rows"] if layout else []
+
+
+def _state_kind(state, options):
+    state = state.casefold()
+    matches = [(len(p), kind) for kind, prefixes in options["state_prefixes"].items() for prefix in prefixes
+               if state.startswith(p := prefix.casefold()) and (len(state) == len(p) or not state[len(p)].isalnum())]
+    return max(matches, default=(0, None))[1]
+
+
+def _item_index(rows):
+    ids = {}
+    for row in rows:
+        ids.setdefault(row["id"], []).append(row)
+    return ids
+
+
+def _depends_on_self(row, ids):
+    pending, seen = list(row["after"]), set()
+    while pending:
+        ref = pending.pop()
+        if ref == row["id"]:
+            return True
+        if ref not in seen and len(ids.get(ref, ())) == 1:
+            pending.extend(ids[ref][0]["after"])
+        seen.add(ref)
+    return False
+
+
+def _project_items(rows, options):
+    ids = _item_index(rows)
+    done_candidates = []
+    for row in rows:
+        kind = _state_kind(row["state"], options)
+        effective_kind = _state_kind(row["effective_state"], options) if row.get("lagging") else kind
+        group = "needs-owner" if row["needs"] or kind == "needs-owner" else effective_kind
+        blockers = []
+        if not _ITEM_ID.fullmatch(row["id"]):
+            blockers.append("missing or invalid item ID")
+        elif len(ids[row["id"]]) > 1:
+            blockers.append(f"duplicate item ID {row['id']}")
+        if group == "needs-owner":
+            blockers.append(row["decision"] or "owner decision")
+        elif row["needs"] is None:
+            blockers.append("invalid Needs owner cell")
+        if kind == "blocked":
+            blockers.append(row["state"])
+        if not kind:
+            blockers.append("unrecognized state")
+        if len(set(row["after"])) != len(row["after"]):
+            blockers.append("duplicate dependency")
+        if _depends_on_self(row, ids):
+            blockers.append("dependency cycle")
+        if kind == "done" and not blockers:
+            done_candidates.append(row)
+        row.update(group=group if group in ("needs-owner", "in-progress", "done") else "pending", blockers=blockers,
+                   readiness={"done": "finished", "in-progress": "active"}.get(kind, "ready"))
+
+    # Dependencies are satisfied by recorded completion, including each prerequisite's own dependencies.
+    finished = set()
+    while True:
+        complete = {r["id"] for r in done_candidates if finished.issuperset(r["after"])}
+        if complete == finished:
+            break
+        finished = complete
+    for row in rows:
+        blockers = row["blockers"]
+        for dep in dict.fromkeys(row["after"]):
+            matches = ids.get(dep, [])
+            if not matches or not _ITEM_ID.fullmatch(dep):
+                blockers.append(f"missing dependency {dep or '?'}")
+            elif len(matches) != 1:
+                blockers.append(f"ambiguous dependency {dep}")
+            elif dep not in finished:
+                blockers.append(f"{dep} ({matches[0]['state'] or 'unfinished'})")
+        if blockers:
+            row["readiness"] = "blocked"
+
+
+def _item_path(a, value, ap):
+    path = os.path.expanduser(value)
+    if path and os.path.basename(path) == path and not os.path.exists(path):
+        path = os.path.join(_plans_dir(a, ap), path if path.endswith(".md") else path + ".md")
+    return os.path.realpath(path)
+
+
+def _item_action_path(value):
+    path = os.path.abspath(os.path.expanduser(value))
+    try:
+        return os.path.relpath(path)
+    except ValueError:  # A path on another drive cannot be written relative to the current directory.
+        return path
+
+
+def _item_action(a, mode, plan, selector=None, *flags):
+    ap = _opt_str(a, "assets") or def_assets()
+    options = []
+    if os.path.realpath(ap) != os.path.realpath(def_assets()):
+        options.extend(("--assets", _item_action_path(ap)))
+    for name in ("repo", "plans_dir"):
+        if value := _opt_str(a, name):
+            options.extend(("--" + name.replace("_", "-"), _item_action_path(value)))
+    slug = os.path.basename(plan).removesuffix(".md")
+    if slug in ("sync", "handoff") or slug.startswith("-") or _item_path(a, slug, ap) != os.path.realpath(plan):
+        target = _item_action_path(plan)
+        if os.path.basename(target) == target or target.startswith("-"):
+            target = os.path.join(".", target)
+    else:
+        target = slug
+    if mode:
+        args = [mode, target, *flags, *options]
+    elif selector.startswith("-"):
+        args = [*flags, *options, "--", target, selector]
+    else:
+        args = [target, selector, *flags, *options]
+    return "orch.py item " + shlex.join(args)
+
+
+def _item_target(plan, selector, *, new=False):
+    rows = _item_rows(plan)
+    matches = [r for r in rows if r["id"] == selector]
+    generated = _GENERATED_ITEM_ID.fullmatch(selector)
+    if not matches and not generated:
+        matches = [r for r in rows if selector in (r["title"], r["item"], r["legacy_key"])]
+    if len(matches) > 1 or (matches and len(_item_index(rows)[matches[0]["id"]]) != 1):
+        raise ValueError("use a unique item ID")
+    if matches:
+        return matches[0]
+    missing = f"no item {_shown(selector, 60)} in {_shown(_safe_path(plan['path']), 100)}"
+    if generated:
+        raise ValueError(f"{missing}; use the correct ID or an explicit title for a new item")
+    if not new and _ITEM_ID.fullmatch(selector):
+        raise ValueError(f"{missing}; pass --new to orch.py item to create it")
+    return None
+
+
+def _item_changes(a):
+    values = {"state": a.state, "note": a.note, "ref": a.ref, "after": a.after}
+    if a.needs_owner is not None:
+        if not a.needs_owner.strip():
+            raise ValueError("give --needs-owner a decision")
+        values["owner"] = "yes: " + a.needs_owner.strip()
+    elif a.no_needs_owner:
+        values["owner"] = "no"
+    if any(v and not v.isprintable() for v in values.values()):
+        raise ValueError("use single-line item values")
+    return {k: v.strip() for k, v in values.items() if v is not None}
+
+
+def _apply_item(plan, selector, changes, options, *, new):
+    rows = _item_rows(plan)
+    row = _item_target(plan, selector, new=new)
+    if "state" in changes and not _state_kind(changes["state"], options):
+        raise ValueError("use a state from preferences.board.state_prefixes")
+    if row is None:
+        ids = _item_index(rows)
+        row = {"id": _item_id(selector, ids), "title": selector, "line": None, "cells": [],
+               "wide": True, "state": options["state_prefixes"]["pending"][0], "owner": "no", "after": []}
+        rows.append(row)
+    if not row["wide"] or not _ITEM_ID.fullmatch(row["id"]):
+        raise ValueError("repair the item's column count or ID, then rerun item")
+    changes = dict(changes)
+    if "after" in changes:
+        deps = _after_ids(changes.pop("after"))
+        ids = _item_index(rows)
+        if len(set(deps)) != len(deps) or any(not _ITEM_ID.fullmatch(dep) or len(ids.get(dep, ())) != 1 for dep in deps):
+            raise ValueError("give --after a comma-separated list of distinct existing IDs")
+        row["after"] = deps
+        if _depends_on_self(row, ids):
+            raise ValueError("choose --after IDs that keep the dependency graph acyclic")
+        changes["after"] = ", ".join(deps)
+    row["changes"] = changes
+    return row
+
+
+def _write_items(plan, rows, now):
+    layout, lines = plan["layout"], plan["lines"]
+    if layout:
+        start, end = layout["start"], layout["end"]
+        head, columns = list(layout["head"]), dict(layout["columns"])
+    else:
+        start = end = plan["span"][1]
+        head, columns = [], {}
+    eol = next((chars for ln in lines if (chars := ln[len(ln.rstrip("\r\n")):])), "\n")
+    for key, heading in _ITEM_HEADERS.items():
+        if key not in columns:
+            columns[key] = len(head)
+            head.append(heading)
+
+    def table_line(cells):
+        return "| " + " | ".join(cells) + " |" + eol
+
+    prefix = []
+    if not layout:
+        if start and not lines[start - 1].endswith(("\n", "\r")):
+            prefix.append(eol)
+        level = len(_PLAN_HEADING.match(plan["plain"][plan["span"][0]])[1]) + 1
+        prefix.append(eol)
+        if level <= 6:
+            prefix.append("#" * level + " Items" + eol)
+    same_header = layout and len(head) == len(layout["head"])
+    rendered = prefix + [lines[start] if same_header else table_line(head)]
+    separator = layout["separator"] if layout else None
+    if separator and len(separator) != len(layout["head"]):
+        separator = None
+    rendered.append(lines[start + 1] if same_header and separator else
+                    table_line((separator or []) + ["---"] * (len(head) - len(separator or []))))
+    stamp = now.astimezone(timezone.utc).isoformat(timespec="seconds")
+    for row in rows:
+        changes = row.get("changes")
+        if changes is None and same_header:
+            rendered.append(lines[row["line"]])
+            continue
+        if not row["wide"]:
+            # Keep the width mismatch visible to plan-check when unrelated rows gain columns.
+            rendered.append(table_line(row["cells"] + [""] * (len(head) - len(layout["head"]))))
+            continue
+        cells = row["cells"] + [""] * (len(head) - len(row["cells"]))
+        if not same_header:
+            cells[columns["id"]] = row["id"]
+            if layout and "item" not in layout["columns"]:
+                cells[columns["item"]] = _item_cell(row["title"])
+        if row["line"] is None:
+            title_col = columns.get("what", columns["item"])
+            cells[title_col] = _item_cell(row["title"])
+            cells[columns["id"]] = row["id"]
+            cells[columns["state"]] = _item_cell(row["state"])
+            cells[columns["owner"]] = "no"
+        if changes is not None:
+            for key, value in {**changes, "updated": stamp}.items():
+                cells[columns[key]] = _item_cell(value)
+        rendered.append(table_line(cells))
+    if end < len(lines) and not layout:
+        rendered.append(eol)
+    result = lines[:start] + rendered + lines[end:]
+    # Appending after an old final line without a terminator still needs a table row boundary.
+    for i in range(len(result) - 1):
+        if not result[i].endswith(("\n", "\r")):
+            result[i] += eol
+    _atomic_text(plan["path"], "".join(result), mode=plan["mode"])
+
+
+_PLAN_FIELD = re.compile(r"^\s*(?:[-*]\s+)?(?:\*\*)?([a-z][a-z /_-]*?)(?:\*\*)?\s*:\s*(?:\*\*)?(.*)$", re.I)
+_HANDOFF_FIELDS = {
+    "verified head": "head", "last verified head": "head", "last verified commit": "head",
+    "phase": "phase", "checks": "checks", "remaining checks": "checks", "blockers": "blockers",
+    "approvals": "approvals", "approved checkpoints": "approvals", "owner decisions": "decisions",
+    "artifacts": "artifacts", "skills": "skills", "phase skills": "skills",
+}
+
+
+def _plan_fields(lines, aliases):
+    values, section, indent, list_indent = {}, None, -1, None
+    for line in lines:
+        if heading := _PLAN_HEADING.match(line):
+            section, indent, list_indent = aliases.get(heading[2].lower()), -1, None
+            continue
+        depth = len(line) - len(line.lstrip())
+        field = _PLAN_FIELD.match(line)
+        if field and (key := aliases.get(field[1].lower())):
+            section, indent, list_indent = key, depth, None
+            if field[2].strip():
+                values.setdefault(section, []).append(field[2].strip())
+        elif section and depth > indent and (entry := re.match(r"^\s*[-*]\s+(.+)$", line)):
+            list_indent = depth if list_indent is None else list_indent
+            if depth == list_indent:
+                values.setdefault(section, []).append(entry[1].strip())
+        elif line.strip() and depth <= indent:
+            section = None
+    return values
+
+
+def _plan_repo(plan, options):
+    aliases = {"repo": "repo", "forge repo": "repo", "repository": "repo"}
+    values = _plan_fields(plan["plain"][:plan["span"][1]], aliases).get("repo", [])
+    return (_forge_repo(values[-1].strip("`")) if values else None) or _forge_repo(options["default_repo"])
+
+
+_FORGE_REF = re.compile(
+    rf"(?<![\w./-])(?:https://github\.com/(?P<url>{_FORGE_REPO_PATTERN})/(?:issues|pull)/|"
+    rf"(?:(?P<repo>{_FORGE_REPO_PATTERN})\s*)?#)"
+    r"(?P<first>[0-9]+)(?:\s*[-–—]\s*#?(?P<last>[0-9]+))?",
+    re.I,
+)
+_FORGE_MD_LINK = re.compile(
+    rf"\[[^\]\n]*\]\((https://github\.com/{_FORGE_REPO_PATTERN}/(?:issues|pull)/[0-9]+[^\s()]*)\)", re.I,
+)
+_FORGE_CACHE = ".forge-states.json"
+_FORGE_STATES = ("open", "closed", "merged")
+_STATE_BLOCKER = re.compile(r"\b(?:after|awaiting|blocked|depend(?:s|ent)? on|dependency|prerequisite|requires|until|wait(?:ing)? (?:for|on))\b", re.I)
+_FORGE_NOTE = "note: forge reconciliation incomplete (unresolved refs or unavailable access)"
+
+
+def _forge_matches(text):
+    # The link target identifies the repo. Its display label may be a bare #N.
+    return _FORGE_REF.finditer(_FORGE_MD_LINK.sub(r"\1", text))
+
+
+def _forge_refs(text, default_repo, limit):
+    refs, complete = set(), True
+    for match in _forge_matches(text):
+        repo = _forge_repo(match["url"] or match["repo"] or default_repo)
+        numbers = (match["first"], match["last"] or match["first"])
+        if any(len(number) > 10 for number in numbers):
+            complete = False
+            continue
+        first, last = map(int, numbers)
+        if not repo or not 0 < first <= last < 2**31 or last - first >= limit:
+            complete = False
+        else:
+            refs.update((repo, n) for n in range(first, last + 1))
+    return refs, complete
+
+
+def _github_states(repo, numbers, timeout):
+    """One GraphQL query per batch. Adapter returns known states, even in a partial response."""
+    owner, name = repo.split("/")
+    fields = " ".join(f"r{n}: issueOrPullRequest(number:{n}) {{ ... on Issue {{ issueState: state }} "
+                      "... on PullRequest { pullState: state } }" for n in numbers)
+    query = "query($owner:String!,$name:String!) { repository(owner:$owner,name:$name) { " + fields + " } }"
+    try:
+        res = subprocess.run(["gh", "api", "graphql", "--hostname", "github.com", "-f", "query=" + query,
+                              "-f", "owner=" + owner, "-f", "name=" + name],
+                             env={**os.environ, "GH_PROMPT_DISABLED": "1"}, timeout=timeout, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False)
+        nodes = _map(_map(_map(json.loads(res.stdout)).get("data")).get("repository"))
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return {}
+    result = {}
+    for n in numbers:
+        node = _map(nodes.get(f"r{n}"))
+        state = node.get("pullState") or node.get("issueState")
+        if state in ("OPEN", "CLOSED", "MERGED"):
+            result[n] = state.lower()
+    return result
+
+
+def _forge_lookup(wanted, options, cache, now, fetch=_github_states):
+    """Batch refs by repository. Fetch accepts (repo, numbers, timeout) and returns {number: state}."""
+    ttl = options["forge_cache_ttl_seconds"]
+    states, updated = {}, dict(cache)
+    for repo, numbers in sorted(wanted.items()):
+        stored = {n: entry for n, entry in _map(cache.get(repo)).items() if _map(entry).get("state") in _FORGE_STATES}
+        missing, next_repo = [], {}
+        for n in sorted(numbers):
+            entry = _map(stored.get(str(n)))
+            when = _ts(entry, require_offset=True)
+            if when and 0 <= (now - when).total_seconds() < ttl:
+                next_repo[str(n)] = entry
+            else:
+                missing.append(n)
+        step = options["forge_batch_size"]
+        for i in range(0, len(missing), step):
+            batch = missing[i:i + step]
+            fetched = fetch(repo, batch, options["forge_timeout_seconds"])
+            next_repo.update({str(n): {"state": fetched[n], "ts": now.isoformat()} for n in batch
+                              if fetched.get(n) in _FORGE_STATES})
+        if stored or next_repo:
+            updated[repo] = {**stored, **next_repo}
+        else:
+            updated.pop(repo, None)
+        states.update({(repo, int(n)): r["state"] for n, r in next_repo.items()})
+    return states, updated
+
+
+def _forge_states(wanted, options, ap, now):
+    if not wanted:
+        return {}
+    if options["forge_cache_ttl_seconds"]:
+        path = os.path.join(os.path.dirname(os.path.realpath(ap)), _FORGE_CACHE)
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with _file_lock(path + ".lock"):
+                try:
+                    cache = _map(_read_json(path))
+                except (OSError, ValueError):
+                    cache = {}
+                states, updated = _forge_lookup(wanted, options, cache, now)
+                if updated != cache:
+                    with suppress(OSError):
+                        _atomic_text(path, json.dumps(updated) + "\n")
+                return states
+        except OSError:  # Use the forge without a cache when the local cache is unwritable.
+            pass
+    return _forge_lookup(wanted, options, {}, now)[0]
+
+
+def _collect_plan_refs(plans, options):
+    wanted = {}
+    for plan in plans:
+        default_repo = _plan_repo(plan, options) if plan["span"] else None
+        for row in _item_rows(plan):
+            kind = _state_kind(row["state"], options)
+            if not row["wide"] or kind in (None, "done", "blocked") or _STATE_BLOCKER.search(row["state"]):
+                continue
+            refs, row["refs_complete"] = _forge_refs(row["ref"], default_repo, options["forge_batch_size"])
+            row["forge_refs"] = refs
+            for repo, n in refs:
+                wanted.setdefault(repo, set()).add(n)
+    return wanted
+
+
+def _lagging_rows(plan, states):
+    lagging, incomplete = [], False
+    ids = _item_index(_item_rows(plan))
+    for row in _item_rows(plan):
+        refs = row.get("forge_refs", ())
+        resolved = row.get("refs_complete", True) and all(states.get(ref) is not None for ref in refs)
+        incomplete |= not resolved
+        if (refs and resolved and all(states[ref] in ("closed", "merged") for ref in refs)
+                and _ITEM_ID.fullmatch(row["id"]) and len(ids[row["id"]]) == 1):
+            lagging.append(row)
+    return lagging, incomplete
+
+
+def _sync_items(a, plan, options, ap, now):
+    states = _forge_states(_collect_plan_refs([plan], options), options, ap, now)
+    lagging, incomplete = _lagging_rows(plan, states)
+    state = options["state_prefixes"]["done"][0]
+    changed = False
+    if a.apply and lagging:
+        observed = {(r["id"], r["state"], r["ref"], frozenset(r["forge_refs"])) for r in lagging}
+        # Reconcile again under the Items lock and apply only the observations still current.
+        with _file_lock(plan["path"] + ".items.lock"):
+            plan = _read_plan(plan["path"], strict=True)
+            _collect_plan_refs([plan], options)
+            lagging, incomplete = _lagging_rows(plan, states)
+            lagging = [r for r in lagging if (r["id"], r["state"], r["ref"], frozenset(r["forge_refs"])) in observed]
+            changed = len(lagging) < len(observed)
+            for row in lagging:
+                row["changes"] = {"state": state}
+            if lagging:
+                _write_items(plan, _item_rows(plan), now)
+    for line in _capped(
+        f"applied: {row['id']} -> {state}" if a.apply else _item_action(a, None, plan["path"], row["id"], "--state", state)
+        for row in lagging
+    ):
+        print(line)
+    if incomplete:
+        print(_FORGE_NOTE)
+    if n_owner := sum(row["needs"] is True for row in lagging):
+        print(f"note: {n_owner} item(s) still need the owner")
+    if changed:
+        _action("rerun item sync for rows changed during reconciliation")
+    elif lagging and not a.apply:
+        _action(f"run the listed item commands or rerun item sync with --apply ({len(lagging)} lagging)")
+    else:
+        _action("none" if not lagging else f"none; updated {len(lagging)} lagging item(s)")
+
+
+_HANDOFF_SECRET_FIELD = re.compile(
+    r"(?i)\b(?:[\w.-]*(?:api[ _-]*key|(?:access|private)[ _-]*key|password|passwd|pwd|secret|token|credential|cookie|session)"
+    r"[\w.-]*|(?:[\w.-]+[._-])?auth|pass)[\"'*`]*\s*[:=].*$"
+)
+_HANDOFF_AUTH_HEADER = re.compile(r"(?i)^\s*[\"'*`]*authorization[\"'*`]*\s*[:=].*$|\bauthorization\s*:\s*Basic\s+\S+")
+_HANDOFF_PASSWORD_WORD = re.compile(r"(?i)\b(password|passwd|pwd)(\s+)(?:\"[^\"]*\"|'[^']*'|\S+)")
+_HANDOFF_CREDENTIAL_URL = re.compile(r"(?<=://)[^\s/@]+@")
+_HANDOFF_BEARER = re.compile(r"(?i)\bBearer\s+\S+")
+_HANDOFF_TOKEN = re.compile(
+    r"\b(?:AIza[A-Za-z0-9_-]{35}|(?:glpat-|xapp-)[A-Za-z0-9_-]+|(?:https?://)?hooks\.slack\.com/services/[^\s<>]+)"
+)
+_HANDOFF_PEM = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)")
+
+
+def _handoff_text(value):
+    value = _HANDOFF_PEM.sub("<redacted>", value)
+    value = _HANDOFF_SECRET_FIELD.sub("<redacted>", value)
+    value = _HANDOFF_AUTH_HEADER.sub("<redacted>", value)
+    value = _HANDOFF_PASSWORD_WORD.sub(r"\1\2<redacted>", value)
+    value = _HANDOFF_CREDENTIAL_URL.sub("<redacted>@", value)
+    value = _HANDOFF_BEARER.sub("Bearer <redacted>", value)
+    value = _HANDOFF_TOKEN.sub("<redacted>", value)
+    value = _SECRETISH.sub("<redacted>", value)
+    return _shown("".join(ch for ch in value if ch.isprintable()), 155)
+
+
+def _handoff(plan, options):
+    state = _HANDOFF_PEM.sub("<redacted>", "\n".join(plan["plain"][slice(*plan["span"])]))
+    fields = _plan_fields(state.split("\n"), _HANDOFF_FIELDS)
+    head = next((v.strip("`") for v in reversed(fields.get("head", [])) if COMMIT_SHA.fullmatch(v.strip("`"))), "unrecorded")
+    rows = _item_rows(plan)
+    _project_items(rows, options)
+    ready = [row for row in rows if row["readiness"] == "ready"]
+    active = [row for row in rows if row["readiness"] == "active"]
+    decisions = [*fields.get("decisions", []), *[r["decision"] or "owner decision for " + r["id"] for r in rows if r["group"] == "needs-owner"]]
+    print(f"handoff: {_handoff_text(_safe_path(plan['path']))}; verified head: {head}")
+    sections = {
+        "phase": fields.get("phase", []), "ready": [f"{r['id']} {r['title']}" for r in ready],
+        "active": [f"{r['id']} {r['title']}" for r in active],
+        "blocked": fields.get("blockers", []) + [f"{r['id']}: " + ", ".join(_capped(r["blockers"]))
+                                                  for r in rows if r["readiness"] == "blocked"],
+        "owner decision": decisions, "approval": fields.get("approvals", []),
+        "remaining check": fields.get("checks", []), "artifact": fields.get("artifacts", []), "skill": fields.get("skills", []),
+    }
+    for label, values in sections.items():
+        for value in _capped(_handoff_text(v) for v in values):
+            print(f"{label}: {value}")
+    if ready or active:
+        row = (ready or active)[0]
+        verb = "take" if ready else "resume"
+        decision = f"{verb} {_handoff_text(row['id'] + ' ' + row['title'])} through the existing gates"
+    elif decisions:
+        decision = "bring the listed decisions to the owner"
+    elif sections["remaining check"]:
+        decision = "run the first remaining check"
+    elif sections["blocked"]:
+        decision = "resolve the first blocker"
+    else:
+        decision = "no remaining work recorded"
+    _action(decision)
+
+
+def item_cmd(a):
+    _begin(a)
+    mode = a.plan if a.plan in ("sync", "handoff") else None
+    if not a.item or (a.apply and mode != "sync"):
+        _action("pass a plan and item, or use item sync <plan> [--apply] or item handoff <plan>")
+        return 1
+    ap = _opt_str(a, "assets") or def_assets()
+    options = _board_options(_assets_at(ap), _project_options(a.repo))
+    now = get_now(a.now)
+    path = _item_path(a, a.item if mode else a.plan, ap)
+    try:
+        changes = _item_changes(a)
+        if mode and (changes or a.new):
+            raise ValueError("pass item fields to item <plan> <id-or-title>")
+        # Read-only modes never take the Items lock. Sync re-reads under lock before an apply.
+        if mode:
+            plan = _read_plan(path)
+            if not plan["span"]:
+                raise ValueError("use a plan with a Current state section")
+            if mode == "sync":
+                _sync_items(a, plan, options, ap, now)
+            else:
+                _handoff(plan, options)
+            return 0
+        if not a.item.strip() or not a.item.isprintable():
+            raise ValueError("give the item a single-line title or ID")
+        os.stat(path)
+        with _file_lock(path + ".items.lock"):
+            plan = _read_plan(path, strict=True)
+            if not plan["span"]:
+                raise ValueError("use a plan with a Current state section")
+            row = _apply_item(plan, a.item.strip(), changes, options, new=a.new)
+            _write_items(plan, _item_rows(plan) or [row], now)
+    except (OSError, UnicodeError):
+        _action("use a readable plan file and grant write access for item updates")
+        return 1
+    except ValueError as exc:
+        _action(str(exc))
+        return 1
+    print(f"item: {_shown(row['id'], 40)} {_shown(row['title'], 130)} -> {_shown(changes.get('state', row['state']), 80)}")
+    _action("none")
+    return 0
 
 
 def plan_check_cmd(a):
@@ -9524,7 +10245,8 @@ def plan_check_cmd(a):
         if m and len(m.group(1)) <= 2:
             cur = m.group(2)
         sizes[cur] = sizes.get(cur, 0) + len(ln.encode("utf-8")) + 1
-    items = _items_table(plain[span[0]:span[1]]) if span else None
+    layout = _items_layout(plain, *span) if span else None
+    items = layout["rows"] if layout else None
     kb = (len(data) + 1023) // 1024
     print(f"plan: {len(lines)} lines, {kb} KB; current state: " + (f"{section} lines" if section is not None else "missing"))
     bulk = max(sizes, key=lambda k: sizes[k], default=None)
@@ -9556,6 +10278,7 @@ def plan_check_cmd(a):
             fixes.append('write each Needs owner cell as "no" or "yes: <decision>"')
     for w in warns:
         print(f"warn: {w}")
+    reference = _ITEMS_TABLE_REF if items is not None and (shifted or bad) else 'references/supervision.md "Durable orchestration state"'
 
     def decision(nm):
         parts = list(fixes)
@@ -9566,7 +10289,7 @@ def plan_check_cmd(a):
                 else f"bring the file under {max_kb} KB: move long briefs or history" + (f" out of {nm}" if nm else "")
                 + f" into files linked from the plan (history: {log_name})"
             )
-        return "; ".join(parts) + ' (references/supervision.md "Durable orchestration state"), then rerun plan-check'
+        return "; ".join(parts) + f" ({reference}), then rerun plan-check"
 
     if fixes or kb > max_kb:
         text = decision(name)
@@ -9579,102 +10302,270 @@ def plan_check_cmd(a):
     return 0
 
 
+_NUDGE_STATE = ".board-nudges.json"
+
+
+def _plan_status(plan, snapshot, options, now, states):
+    rows = _item_rows(plan)
+    threads = [t for t in snapshot.get("threads", []) if t["state"] not in _CLOSED_STATES]
+    updated = plan["updated"] if plan["span"] else _ts({"ts": snapshot.get("updated_at")}) or plan["updated"]
+    age = max(0, (now - updated).total_seconds())
+    lagging, incomplete = _lagging_rows(plan, states)
+    lag_ids = {row["id"] for row in lagging}
+    active = threads or (plan["span"] and (not rows or any(
+        row["needs"] or _state_kind(row["state"], options) != "done" for row in rows)))
+    for row in rows:
+        row["lagging"] = row["id"] in lag_ids
+        row["effective_state"] = options["state_prefixes"]["done"][0] if row["lagging"] else row["state"]
+    _project_items(rows, options)
+    owners = [t["id"] for t in threads if t["role"] == "orchestrator"]
+    explicit_owner = snapshot.get("owner_thread")
+    owner = (explicit_owner if any(t["id"] == explicit_owner for t in threads) else None) if explicit_owner else (
+        owners[0] if len(owners) == 1 else None)
+    return {"rows": rows, "threads": threads, "last_updated_at": updated.isoformat(timespec="seconds"),
+            "age_hours": round(age / 3600, 2), "stale": bool(active) and age >= options["stale_hours"] * 3600,
+            "lag_count": len(lagging), "forge_incomplete": incomplete, "owning_thread": owner}
+
+
+def _plan_refresh_reason(plan, snapshot, options, ap, now):
+    if plan["span"]:
+        states = _forge_states(_collect_plan_refs([plan], options), options, ap, now) if options["reconcile"] else {}
+        status = _plan_status(plan, snapshot, options, now, states)
+        return "lag" if status["lag_count"] else "stale" if status["stale"] else None
+    return None
+
+
+def _plan_refresh_action(a, path, reason):
+    if reason == "lag":
+        return "run " + _item_action(a, "sync", path)
+    return f"record the current state for {_shown(_safe_path(path), 90)} with orch.py item"
+
+
+def _report_item_hint(a, ap, assets, policy, now):
+    selector, state, plan_arg = _opt_str(a, "item"), _opt_str(a, "state"), _opt_str(a, "plan")
+    if (selector is not None or state is not None) and not (selector and state and plan_arg):
+        raise ValueError("pass --plan, --item and --state together for an item update")
+    if plan_arg is None:
+        return None, None
+    if a.kind != "update":
+        raise ValueError("use --plan with a reporting update")
+    path = _item_path(a, plan_arg, ap)
+    plan = _read_plan(path)
+    if not plan["span"]:
+        raise ValueError("use a reporting plan with a Current state section")
+    options = _board_options(assets, policy)
+    if selector:
+        if not selector.isprintable() or not state.isprintable() or not _state_kind(state, options):
+            raise ValueError("pass a single-line item and a valid configured state")
+        row = _item_target(plan, selector)
+        if not row or row["state"] != state:
+            return "run " + _item_action(a, None, path, row["id"] if row else selector, "--state", state), None
+    if reason := _plan_refresh_reason(plan, {}, options, ap, now):
+        key = None
+        if reason == "stale":
+            key = hashlib.sha256(os.fsencode(path)).hexdigest()[:16] + ":" + _nudge_day(now, options)
+        return _plan_refresh_action(a, path, reason), key
+    return None, None
+
+
+def _nudge_day(now, options):
+    return now.astimezone(_ledger_zone(options["nudge_timezone"])).date().isoformat()
+
+
+def _nudge_candidates(a, pdir, plans, day):
+    nudges = {}
+    for name, plan in plans.items():
+        if (plan["stale"] or plan["lag_count"]) and plan["owning_thread"]:
+            thread = _shown(plan["owning_thread"], 90)
+            slug = _shown(name, 70)
+            reason = f"{plan['lag_count']} lagging item(s)" if plan["lag_count"] else "stale plan"
+            key = f"plan-{hashlib.sha256(name.encode('utf-8')).hexdigest()[:12]}-{day}"
+            reason_key = "lag" if plan["lag_count"] else "stale"
+            next_step = _plan_refresh_action(a, os.path.join(pdir, name + ".md"), reason_key)
+            nudges[name] = {"key": key, "thread": plan["owning_thread"],
+                            "action": f"action: nudge {thread} for {slug} ({reason}); {next_step}"}
+    return nudges
+
+
+_BOARD_NUDGE_NOTE = "board nudge state unreadable; repair it before claiming nudges"
+
+
+def _read_nudge_days(path):
+    try:
+        state = _read_json(path)
+    except FileNotFoundError:
+        return {}
+    days = state.get("days") if isinstance(state, dict) else None
+    if not isinstance(days, dict) or any(not isinstance(day, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", day)
+                                         for day in days.values()):
+        raise ValueError("invalid board nudge state")
+    return days
+
+
+def _board_nudges(nudges, day, pdir, claim, line_limit):
+    if not nudges:
+        return {}, 0, None
+    path = os.path.join(pdir, _NUDGE_STATE)
+
+    def unclaimed(days):
+        available = {name: nudge for name, nudge in nudges.items() if days.get(name) != day}
+        emitted = dict(list(available.items())[:line_limit]) if line_limit is not None else available
+        return emitted, len(available) - len(emitted)
+
+    if not claim:
+        note = None
+        try:
+            days = _read_nudge_days(path)
+        except (OSError, ValueError):
+            days, note = {}, _BOARD_NUDGE_NOTE
+        return (*unclaimed(days), note)
+    with _file_lock(path + ".lock"):
+        days = _read_nudge_days(path)
+        emitted, extra = unclaimed(days)
+        if emitted:
+            _atomic_text(path, json.dumps({"days": {**days, **dict.fromkeys(emitted, day)}}) + "\n")
+        return emitted, extra, None
+
+
+def _board_paths(pdir, names):
+    markdown = {n[:-3] for n in names or () if n.endswith(".md") and not n.endswith(".log.md")}
+    snapshots = {n[:-len(_THREAD_SNAPSHOT)] for n in names or () if n.endswith(_THREAD_SNAPSHOT)}
+    for n in sorted(markdown | snapshots):
+        yield n, os.path.join(pdir, n + ".md") if n in markdown else None, (
+            os.path.join(pdir, n + _THREAD_SNAPSHOT) if n in snapshots else None)
+
+
+def _board_json(pdir, plans, nudges, skipped, unreadable, n_owner, options, decision, notes):
+    item_keys = ("item", "title", "id", "state", "ref", "decision", "note", "after", "effective_state",
+                 "group", "lagging", "readiness", "blockers")
+    plan_keys = ("plan", "has_items", "last_updated_at", "age_hours", "stale", "lag_count", "owning_thread", "forge_incomplete")
+    return {
+        "plans_dir": _safe_path(pdir), "skipped": skipped, "unreadable": unreadable, "needs_owner": n_owner,
+        "stale_plans": [p["plan"] for p in plans.values() if p["stale"]],
+        "language": options["language"], "decision": decision,
+        "notes": notes,
+        "plans": [
+            {**{k: p[k] for k in plan_keys}, "nudge": nudges.get(p["plan"]),
+             "items": [{**{k: row[k] for k in item_keys}, "needs_owner": row["needs"],
+                        "updated_at": row["updated"] or None} for row in p["rows"]],
+             "threads": [{k: t[k] for k in ("id", "ref", "role", "state")} for t in p["threads"]]}
+            for p in plans.values()
+        ],
+    }
+
+
 def board_cmd(a):
-    """One row per item of every plan's Items table (or per plan without one); --json prints one JSON document for a dashboard."""
     _begin(a)
     ap = _opt_str(a, "assets") or def_assets()
     pdir = _plans_dir(a, ap)
     now = get_now(_opt_str(a, "now"))
-    assets = _assets_at(ap)
-    policy = _map(_project_options(a.repo).get("Board")) if a.repo else {}
-    stale_hours = _process_option(policy, "stale_hours", _preference(assets, "board.stale_hours"), 8)
-    language = _process_option(policy, "language", _preference(assets, "board.language"), "en", _LANGUAGE)
+    options = _board_options(_assets_at(ap), _project_options(a.repo))
+    publish = _opt_str(a, "publish")
+    if a.nudge and publish:
+        print("error: 1 problem(s); action: run --nudge separately from --publish")
+        return 1
     try:
         names = os.listdir(pdir)
     except OSError:
         names = None
-    markdown = {n[:-3] for n in names or () if n.endswith(".md") and not n.endswith(".log.md")}
-    snapshots = {n[:-len(_THREAD_SNAPSHOT)] for n in names or () if n.endswith(_THREAD_SNAPSHOT)}
-    plans, skipped, unreadable, stale = [], 0, [], []
-    for n in sorted(markdown | snapshots):
-        lines, threads, updated = [], [], []
+    records, skipped, unreadable = {}, 0, []
+    for n, path, snapshot_path in _board_paths(pdir, names):
         try:
-            if n in markdown:
-                with open(os.path.join(pdir, n + ".md"), encoding="utf-8", errors="replace") as fh:
-                    lines = _unfenced(fh.read().splitlines())
-                    md_time = datetime.fromtimestamp(os.fstat(fh.fileno()).st_mtime, timezone.utc)
-            if n in snapshots:
-                path = os.path.join(pdir, n + _THREAD_SNAPSHOT)
-                snapshot = _read_snapshot(path)
-                threads = [t for t in snapshot["threads"] if t["state"] not in _CLOSED_STATES]
-                if threads:
-                    updated.append(_ts({"ts": snapshot.get("updated_at")}) or datetime.fromtimestamp(os.path.getmtime(path), timezone.utc))
-        except (OSError, ValueError):  # never publish a partial board as a success
+            plan = _read_plan(path) if path else None
+            snapshot = _read_snapshot(snapshot_path) if snapshot_path else {}
+            if not plan or not plan["span"]:
+                if not snapshot_path:  # Briefs and notes share the folder.
+                    skipped += 1
+                    continue
+                plan = {"layout": None, "span": None,
+                        "updated": datetime.fromtimestamp(os.path.getmtime(snapshot_path), timezone.utc)}
+        except (OSError, ValueError):
             unreadable.append(n)
             continue
-        span = _state_span(lines)
-        if span is None and n not in snapshots:  # briefs and notes share the folder
-            skipped += 1
-            continue
-        items = _items_table(lines[span[0]:span[1]]) if span else None
-        if span and (not items or any(r["state"].lower().strip() not in _CLOSED_STATES for r in items)):
-            updated.append(md_time)
-        if updated and now - min(updated) >= timedelta(hours=stale_hours):
-            stale.append(n)
-        plans.append({"plan": n, "items": items, "threads": threads, "needs_table": bool(span and items is None)})
-    rows = [(p["plan"], r) for p in plans for r in p["items"] or ()]
-    n_owner = sum(1 for _, r in rows if r["needs"])
-    no_table = [p["plan"] for p in plans if p["needs_table"]]
-    n_bad = sum(1 for _, r in rows if r["needs"] is None)
+        records[n] = plan, snapshot
+
+    states = {}
+    if a.reconcile or options["reconcile"]:
+        wanted = _collect_plan_refs((p for p, _ in records.values()), options)
+        states = _forge_states(wanted, options, ap, now)
+    plans = {n: {"plan": n, "has_items": plan["layout"] is not None,
+                 "needs_table": bool(plan["span"] and plan["layout"] is None),
+                 **_plan_status(plan, snapshot, options, now, states)} for n, (plan, snapshot) in records.items()}
+    rows = [(n, row) for n, plan in plans.items() for row in plan["rows"]]
+    n_owner = sum(1 for _, row in rows if row["group"] == "needs-owner")
+    no_table = [p["plan"] for p in plans.values() if p["needs_table"]]
+    n_bad = sum(1 for _, row in rows if row["needs"] is None)
     fixes = ([f"add an Items table to {len(no_table)} plan(s)"] if no_table else []) + ([f"fix {n_bad} Needs owner cell(s)"] if n_bad else [])
     parts = ([f"bring the {n_owner} owner decision(s) to the owner, one line each (SKILL.md Step 7)"] if n_owner else []) + (
         [f"restore read access to {len(unreadable)} plan file(s) (the board is partial), then rerun board"] if unreadable else []) + (
-        [" and ".join(fixes) + ' (references/supervision.md "Durable orchestration state")'] if fixes else [])
+        [f"{' and '.join(fixes)} ({_ITEMS_TABLE_REF})"] if fixes else [])
+    day = _nudge_day(now, options)
+    try:
+        candidates = _nudge_candidates(a, pdir, plans, day)
+        nudges, extra, nudge_note = _board_nudges(candidates, day, pdir, a.nudge, None if (_FULL or a.json or publish) else CAP)
+    except (OSError, ValueError):
+        print("error: 1 problem(s); action: restore access to valid board nudge state")
+        return 1
+    if nudges and not nudge_note:
+        parts.append("send the listed daily nudges" if a.nudge else "run board --nudge to claim the listed daily nudges")
+    notes = [_FORGE_NOTE.removeprefix("note: ")] if any(p["forge_incomplete"] for p in plans.values()) else []
+    if nudge_note:
+        notes.append(nudge_note)
     if names is None:
         decision = f"ok: no plans folder at {_shown(_safe_path(pdir), 120)}; pass --plans-dir"
     elif parts:
         decision = "action: " + "; ".join(parts)
     else:
         decision = f"ok: {len(rows)} item(s) across {len(plans)} plan(s); none needs the owner"
-    if _opt_bool(a, "json") or _opt_str(a, "publish"):
-        data = {"plans_dir": _safe_path(pdir), "skipped": skipped, "unreadable": unreadable, "needs_owner": n_owner,
-                "stale_plans": stale, "language": language, "decision": decision, "plans": [
-                    {"plan": p["plan"], "has_items": p["items"] is not None, "items": [
-                        {"item": r["item"], "state": r["state"], "ref": r["ref"], "needs_owner": r["needs"], "decision": r["decision"]}
-                        for r in p["items"] or ()], "threads": [{k: t[k] for k in ("id", "ref", "role", "state")} for t in p["threads"]]}
-                    for p in plans]}
+    if a.json or publish:
+        data = _board_json(pdir, plans, nudges, skipped, unreadable, n_owner, options, decision, notes)
         rendered = json.dumps(data, ensure_ascii=False, indent=1) + "\n"
-        if publish := _opt_str(a, "publish"):
+        if publish:
             try:
                 if names is None or unreadable:
                     raise OSError("incomplete data")
                 target = os.path.abspath(os.path.expanduser(publish))
                 local = os.path.join(os.path.realpath(os.path.dirname(target)), os.path.basename(target))
-                if any(os.path.dirname(path) == os.path.realpath(pdir) and path.endswith((".md", _THREAD_SNAPSHOT, ".tick.json", ".tick.json.lock"))
+                protected = (".md", _THREAD_SNAPSHOT, ".tick.json", ".tick.json.lock", ".items.lock", _NUDGE_STATE, _NUDGE_STATE + ".lock")
+                if any(os.path.dirname(path) == os.path.realpath(pdir) and path.endswith(protected)
+                       or os.path.basename(path) in (_FORGE_CACHE, _FORGE_CACHE + ".lock")
                        for path in (local, os.path.realpath(target))):
                     raise OSError("target overlaps plan state")
                 _atomic_text(target, rendered)
             except OSError:
                 print("error: 1 problem(s); action: restore plan access and pass a writable board --publish file")
                 return 1
-        if _opt_bool(a, "json"):
+        if a.json:
             print(rendered, end="")
             return 0
-    cell = (lambda t: t or "-") if _FULL else (lambda t: _shown(t, 50) if t else "-")  # noqa: E731
-    n_threads = sum(len(p["threads"]) for p in plans)
+    cell = (lambda t: t or "-") if _FULL else (lambda t: _shown(t, 50) if t else "-")
+    n_threads = sum(len(p["threads"]) for p in plans.values())
     print(f"board: {len(plans)} plan(s), {len(rows)} item(s), {n_owner} need the owner"
           + (f"; {n_threads} open thread(s)" if n_threads else "")
           + (f"; {len(unreadable)} unreadable" if unreadable else "") + (f"; skipped {skipped} file(s) without Current state" if skipped else ""))
-    owner = lambda r: "yes, " + cell(r["decision"]) if r["needs"] else "no" if r["needs"] is False else f"? ({cell(r['problem'])})"  # noqa: E731
+    owner = lambda r: "yes, " + cell(r["decision"]) if r["needs"] else "no" if r["needs"] is False else f"? ({cell(r['problem'])})"
     lines = [f"{cell(pl)}: {cell(r['item'])} | {cell(r['state'])} | {cell(r['ref'])} | needs owner: {owner(r)}"
-             for pl, r in sorted(rows, key=lambda x: not x[1]["needs"])]
+             f" | {cell(r['id'])}: {r['group']}, {r['readiness']}"
+             + (" (forge done)" if r["lagging"] else "")
+             + (f" ({cell(r['blockers'][0])})" if r["blockers"] and r["group"] != "needs-owner" else "")
+             for pl, r in sorted(rows, key=lambda x: x[1]["group"] != "needs-owner")]
     lines += [f"{cell(pl)}: unreadable plan file" for pl in unreadable] + [f"{cell(pl)}: no Items table in Current state" for pl in no_table]
     lines += [f"{cell(p['plan'])}: {cell(t['id'])} | {t['role']} | {cell(t['state'])} | {cell(t['ref'])}"
-              for p in plans for t in p["threads"]]
-    for line in _capped(f"stale: {cell(plan)} (active data at least {stale_hours} hours old)" for plan in stale):
-        print(line)
+              for p in plans.values() for t in p["threads"]]
     for line in _capped(lines):
         print(line)
+    for line in _capped(
+        f"{'stale' if p['stale'] else 'plan'}: {cell(p['plan'])} | updated {p['age_hours']:g}h ago"
+        f" | {p['lag_count']} lagging | owner: {cell(p['owning_thread'])}" for p in plans.values()
+        if _FULL or p["stale"] or p["lag_count"]
+    ):
+        print(line)
+    for note in notes:
+        print("note: " + note)
+    for line in _capped("  " + nudge["action"] for nudge in nudges.values()):
+        print(line)
+    if extra:
+        print(_more(extra))
     print(decision)
     return 0
 
@@ -9696,6 +10587,7 @@ EXAMPLES = {  # one example per subcommand, shown at the end of `<command> --hel
     "scope": "scope --base origin/main --max-files 20 --expect 'src/**'",
     "land-check": "land-check --ref PR-42 --risk high --available claude:claude-opus-5-5,antigravity:gemini-4-neon",
     "policy": "policy --check",
+    "item": 'item queue.md "Check dependency" --state pending',
     "plan-check": "plan-check ~/.config/agent-orchestration/plans/queue.md",
     "ledger-check": "ledger-check --repo my-app",
     "retro-check": "retro-check --repo my-app",
@@ -9724,6 +10616,8 @@ def build_parser():
             if n == "defer"
             else "orch.py exhaust [options] [--assets F] [--catalog F] [--now ISO]"
             if n == "exhaust"
+            else "orch.py item <plan> <id-or-title> [options] | item sync <plan> [--apply] | item handoff <plan>"
+            if n == "item"
             else "orch.py plan-check <plan.md> [options]"
             if n == "plan-check"
             else f"orch.py {n} [options]"
@@ -9744,7 +10638,7 @@ def build_parser():
             p.add_argument("--now", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust", "review-round") else None)
         elif n in ("policy", "classify"):
             p.add_argument("--assets")
-        if n not in ("log", "scope", "classify", "plan-check", "ledger-check", "retro-check", "tick", "board", "prod-check", "report"):
+        if n not in ("log", "scope", "classify", "plan-check", "ledger-check", "retro-check", "tick", "board", "item", "prod-check", "report"):
             p.add_argument("--catalog", help=argparse.SUPPRESS if n in ("defer", "exhaust", "review-round") else None)
         if n == "check":
             p.add_argument("--lockfile")
@@ -9897,11 +10791,27 @@ def build_parser():
             p.add_argument("plan", help="user-local plan file (<slug>.md)")
             p.add_argument("--max-lines", type=int, default=PLAN_MAX_LINES, help=f"Current state section bound (default {PLAN_MAX_LINES})")
             p.add_argument("--max-kb", type=int, default=PLAN_MAX_KB, help=f"whole-file bound in KB (default {PLAN_MAX_KB})")
+        if n == "item":
+            p.add_argument("plan", help="plan file/slug, sync, or handoff")
+            p.add_argument("item", metavar="id-or-title", nargs="?", help="item ID/title, or plan for sync and handoff")
+            p.add_argument("--repo", metavar="DIR", help="repository policy for the plan")
+            p.add_argument("--plans-dir", metavar="DIR", help="plan files (default: plans/ next to assets.yaml)")
+            p.add_argument("--new", action="store_true", help="allow a new single-token title")
+            p.add_argument("--state", help="state beginning with a configured prefix (new items default to pending)")
+            p.add_argument("--note", help="replace the item note")
+            p.add_argument("--ref", metavar="REFS", help="replace the issue and PR refs")
+            owner = p.add_mutually_exclusive_group()
+            owner.add_argument("--needs-owner", metavar="TEXT", help="record a decision for the owner")
+            owner.add_argument("--no-needs-owner", action="store_true", help="clear the owner decision")
+            p.add_argument("--after", metavar="ID,...", help="replace prerequisites (empty clears them)")
+            p.add_argument("--apply", action="store_true", help="apply verified corrections from item sync")
         if n == "board":
             p.add_argument("--plans-dir", metavar="DIR", help="plan files (default: plans/ next to assets.yaml)")
             p.add_argument("--json", action="store_true", help="one JSON document for a dashboard, every row")
             p.add_argument("--publish", metavar="FILE", help="atomically write the JSON board to a local file")
             p.add_argument("--repo", metavar="DIR", help="repository policy to use for the board")
+            p.add_argument("--reconcile", action="store_true", help="check refs against the forge")
+            p.add_argument("--nudge", action="store_true", help="claim daily nudges for delivery by the caller")
         if n == "tick":
             p.add_argument("snapshot", help="user-local thread status snapshot (<slug>.threads.json)")
             p.add_argument("--repo", metavar="DIR", help="repository policy to use for supervision")
@@ -9942,6 +10852,9 @@ def build_parser():
             p.add_argument("--kind", required=True, choices=REPORT_KINDS)
             p.add_argument("--conversation-language", metavar="TAG", help="language of the owner's messages")
             p.add_argument("--ledger")
+            p.add_argument("--plan", help="plan file/slug for an update")
+            p.add_argument("--item", help="item ID or title for a state change")
+            p.add_argument("--state", help="new state to record for the item")
         if n == "ledger-check":
             p.add_argument("--repo", metavar="NAME", help="limit the audit to one canonical repo")
             p.add_argument("--repo-dir", metavar="DIR", help="repository policy for daily thresholds")
@@ -10052,6 +10965,7 @@ def main():
         "scope": scope_cmd,
         "land-check": land_check_cmd,
         "policy": policy_cmd,
+        "item": item_cmd,
         "plan-check": plan_check_cmd,
         "ledger-check": ledger_check_cmd,
         "retro-check": retro_check_cmd,

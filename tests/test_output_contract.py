@@ -245,6 +245,16 @@ class OrchContract(unittest.TestCase):
                                                                   "yes: " + "decide " * 40 if j == 0 else "no") for j in range(5))
             w.write("# P\n## Current state\n| Item | State | PR / issue | Needs owner |\n|---|---|---|---|\n" + rows, os.path.join("plans", "p%02d.md" % k))
             w.write("GOAL: brief %d\n" % k, os.path.join("plans", "p%02d-brief.md" % k))
+        item_plan = w.write("## Current state\n| Item | Status | Needs owner |\n|---|---|---|\n"
+                            + "".join(f"| entry-{i:02} | pending | no |\n" for i in range(30)), "items.md")
+        cases["item"] = [
+            Case(["item", item_plan, "entry-00", "--state", "queued", *w.common()], 2, ORCH_FINAL,
+                 env=env, cwd=w.dir, shows=("entry-00 -> queued",)),
+            Case(["item", "handoff", item_plan, *w.common()], 14, ORCH_FINAL,
+                 last="entry-29", env=env, cwd=w.dir, shows=("verified head: unrecorded", "action: take")),
+            Case(["item", "sync", item_plan, *w.common()], 1, ORCH_FINAL,
+                 env=env, cwd=w.dir, shows=("action: none",)),
+        ]
         cases["board"] = [
             Case(["board", "--plans-dir", plans], 13, re.compile(r"^(action|ok): \S"), last="p29: item", env=env, cwd=w.dir,
                  shows=("board: 30 plan(s), 150 item(s), 30 need the owner; skipped 30 file(s)", "action: bring the 30 owner decision(s)")),

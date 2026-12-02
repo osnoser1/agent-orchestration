@@ -1,0 +1,50 @@
+=== item <TMP>/plan-items.md B --state queued --no-needs-owner --now 2026-11-20T21:00:00Z
+rc: 0
+item: B checkout copy fixes -> queued
+action: none
+=== item <TMP>/plan-items.md B --state queued --no-needs-owner --now 2026-11-20T21:00:00Z --full
+rc: 0
+item: B checkout copy fixes -> queued
+action: none
+=== item <TMP>/plan-items.md new task --after B --now 2026-11-20T21:00:00Z
+rc: 0
+item: i-90fa7fff new task -> pending
+action: none
+=== item <TMP>/plan-items.md new task --after B --now 2026-11-20T21:00:00Z --full
+rc: 0
+item: i-90fa7fff new task -> pending
+action: none
+=== item <TMP>/plan-items.md B --after B --now 2026-11-20T21:00:00Z
+rc: 1
+action: choose --after IDs that keep the dependency graph acyclic
+=== item <TMP>/plan-items.md B --after B --now 2026-11-20T21:00:00Z --full
+rc: 1
+action: choose --after IDs that keep the dependency graph acyclic
+=== item <TMP>/plan-items.md i-00000000 --state done --now 2026-11-20T21:00:00Z
+rc: 1
+action: no item i-00000000 in plan-items.md; use the correct ID or an explicit title for a new item
+=== item <TMP>/plan-items.md i-00000000 --state done --now 2026-11-20T21:00:00Z --full
+rc: 1
+action: no item i-00000000 in plan-items.md; use the correct ID or an explicit title for a new item
+=== item sync <TMP>/plan-items.md --now 2026-11-20T21:00:00Z
+rc: 0
+note: forge reconciliation incomplete (unresolved refs or unavailable access)
+action: none
+=== item sync <TMP>/plan-items.md --now 2026-11-20T21:00:00Z --full
+rc: 0
+note: forge reconciliation incomplete (unresolved refs or unavailable access)
+action: none
+=== item handoff <TMP>/plan-items.md --now 2026-11-20T21:00:00Z
+rc: 0
+handoff: plan-items.md; verified head: unrecorded
+blocked: B: approve the confirm-lane merge
+blocked: C: invalid Needs owner cell
+owner decision: approve the confirm-lane merge
+action: bring the listed decisions to the owner
+=== item handoff <TMP>/plan-items.md --now 2026-11-20T21:00:00Z --full
+rc: 0
+handoff: plan-items.md; verified head: unrecorded
+blocked: B: approve the confirm-lane merge
+blocked: C: invalid Needs owner cell
+owner decision: approve the confirm-lane merge
+action: bring the listed decisions to the owner
