@@ -93,6 +93,13 @@ RETRO_MIN_ROWS = 3  # new friction rows that call for a retro; any P0/P1 calls f
 RETRO_DAILY_CAP = 3  # retro groups dispatched per repo in any 24 h
 RETRO_START_TIMEOUT = timedelta(hours=6)
 NOTE_MAX = 160
+PREFERENCE_KEYS = (
+    "approved_emergency", "below_tier", "design_checkpoints", "escalation.findings", "escalation.max",
+    "evidence", "exhausted_threshold", "land_hold_hours", "low_threshold", "new_conversations",
+    "orchestrator.defaults", "orchestrator.ladder", "orchestrator.max_effort", "orchestrator.max_escalations",
+    "orchestrator.phase_effort", "orchestrator.tiers", "orchestrator.unflagged_findings", "pay_per_use", "tier_floors",
+    "ui_fallback", "usage_cache_ttl_seconds",
+)
 NON_ATTEMPT_EVENTS = ("escalate", "friction", "retro", "dispatch")  # ledger rows that are not a select/complete attempt
 
 
@@ -324,6 +331,26 @@ def load_yaml(text):
 def load_file(path):
     with open(path, encoding="utf-8") as f:
         return load_yaml(f.read())
+
+
+def _preference(assets, key, default=None):
+    if key not in PREFERENCE_KEYS:
+        raise KeyError(f"unregistered preference {key!r}")
+    return _preference_value(assets, key, default)
+
+
+def _preference_value(assets, key, default=None):
+    value = assets
+    for part in ("preferences", *key.split(".")):
+        if not isinstance(value, dict) or part not in value:
+            return default
+        value = value[part]
+    return value
+
+
+def _invalid_preference_namespaces(assets):
+    paths = {key.rsplit(".", i)[0] for key in PREFERENCE_KEYS for i in range(1, key.count(".") + 1)}
+    return [path for path in sorted(paths) if (v := _preference_value(assets, path)) is not None and not isinstance(v, dict)]
 
 
 # ---------- model data ----------
@@ -609,7 +636,7 @@ def candidate_next_reset(p, g, now):
 def _emergency_efforts(catalog, assets, model=None):
     efforts = set((catalog or {}).get("emergency_efforts", ["max", "ultra"]))
     if model is not None and model.get("cost") != "emergency":
-        approved = ((assets or {}).get("preferences") or {}).get("approved_emergency")
+        approved = _preference(assets, "approved_emergency")
         if isinstance(approved, list):
             efforts = {e for e in efforts if f"{model['id']}@{e}" not in approved}
     return efforts
@@ -720,8 +747,7 @@ def find_usable_in_available(catalog, assets, now, need, available, fail_on_low=
     if not need or not available:
         return []
     cat = {norm(m["id"]): m for m in (catalog or {}).get("models") or []}
-    prefs = ((assets or {}).get("preferences") or {}) if isinstance(assets, dict) else {}
-    floors = {**FLOORS, **(prefs.get("tier_floors") or {})}
+    floors = {**FLOORS, **(_preference(assets, "tier_floors") or {})}
     usable = []
     seen = set()
 
@@ -759,8 +785,7 @@ def find_usable_in_assets(catalog, assets, now, need, fail_on_low=False):
     if not need:
         return []
     cat = {norm(m["id"]): m for m in (catalog or {}).get("models") or []}
-    prefs = ((assets or {}).get("preferences") or {}) if isinstance(assets, dict) else {}
-    floors = {**FLOORS, **(prefs.get("tier_floors") or {})}
+    floors = {**FLOORS, **(_preference(assets, "tier_floors") or {})}
     usable = []
     seen = set()
 
@@ -1097,7 +1122,7 @@ def candidates(
     cat = {norm(m["id"]): m for m in catalog["models"]}
     out, notes = [], []
     reasons = {"exhausted": 0, "threshold": 0, "gated": 0, "askable": 0, "tier": 0}
-    ppu_ask = ((assets or {}).get("preferences") or {}).get("pay_per_use") == "ask"
+    ppu_ask = _preference(assets, "pay_per_use") == "ask"
     t3_floor = floors.get("T3", FLOORS["T3"])
     eff_floor = task_floor if task_floor is not None else floor
     pref_fam = prefer_family.strip().lower() if prefer_family else None
@@ -1745,23 +1770,23 @@ def _parse_orch_tier_key(k):
 
 def _orchestrator_prefs(assets):
     """Return `(cfg, notes)` for `preferences.orchestrator` with safe defaults and clamping."""
-    prefs = (assets or {}).get("preferences") or {}
-    raw = prefs.get("orchestrator") if isinstance(prefs, dict) else None
-    raw = raw if isinstance(raw, dict) else {}
     notes, tiers, defaults = [], dict(ORCH_TIERS_DEFAULT), {}
-    if isinstance(raw.get("tiers"), dict):
-        for k, v in raw["tiers"].items():
+    configured_tiers = _preference(assets, "orchestrator.tiers")
+    if isinstance(configured_tiers, dict):
+        for k, v in configured_tiers.items():
             ik = _parse_orch_tier_key(k)
             if ik is not None and isinstance(v, str) and v in FLOORS:
                 tiers[ik] = v
     max_effort = "high"
-    if raw.get("max_effort") is not None:
-        if isinstance(raw["max_effort"], str) and raw["max_effort"] in ORCH_EFFORTS:
-            max_effort = raw["max_effort"]
+    configured_effort = _preference(assets, "orchestrator.max_effort")
+    if configured_effort is not None:
+        if isinstance(configured_effort, str) and configured_effort in ORCH_EFFORTS:
+            max_effort = configured_effort
         else:
-            notes.append(f"preferences.orchestrator.max_effort: value {raw['max_effort']!r} invalid or above high -> capped at high")
-    if isinstance(raw.get("defaults"), dict):
-        for k, v in raw["defaults"].items():
+            notes.append(f"preferences.orchestrator.max_effort: value {configured_effort!r} invalid or above high -> capped at high")
+    configured_defaults = _preference(assets, "orchestrator.defaults")
+    if isinstance(configured_defaults, dict):
+        for k, v in configured_defaults.items():
             if not isinstance(k, str) or not k.strip():
                 continue
             if not isinstance(v, str) or v not in ORCH_EFFORTS:
@@ -1771,15 +1796,15 @@ def _orchestrator_prefs(assets):
                 defaults[k.strip()] = max_effort
             else:
                 defaults[k.strip()] = v
-    esc = raw.get("max_escalations")
+    esc = _preference(assets, "orchestrator.max_escalations")
     max_escalations = esc if isinstance(esc, int) and not isinstance(esc, bool) and 0 <= esc <= 3 else 2
-    lad = raw.get("ladder")
+    lad = _preference(assets, "orchestrator.ladder")
     ladder = list(lad) if isinstance(lad, list) and lad else "auto"
-    unf = raw.get("unflagged_findings")
+    unf = _preference(assets, "orchestrator.unflagged_findings")
     return {
         "tiers": tiers, "max_effort": max_effort, "defaults": defaults, "max_escalations": max_escalations, "ladder": ladder,
         "unflagged_findings": unf if _is_int(unf) and unf >= 1 else 3,
-        "phase_effort": "on" if raw.get("phase_effort") == "on" else "off",
+        "phase_effort": "on" if _preference(assets, "orchestrator.phase_effort") == "on" else "off",
     }, notes
 
 
@@ -1788,10 +1813,8 @@ _is_int = lambda v: isinstance(v, int) and not isinstance(v, bool)  # noqa: E731
 
 def _escalation_prefs(assets):
     """`preferences.escalation` for workers with defaults: `findings` (trigger threshold, >= 1) and `max` (cap, 0..3)."""
-    prefs = (assets or {}).get("preferences") or {}
-    raw = prefs.get("escalation") if isinstance(prefs, dict) else None
-    raw = raw if isinstance(raw, dict) else {}
-    f, m = raw.get("findings"), raw.get("max")
+    f = _preference(assets, "escalation.findings")
+    m = _preference(assets, "escalation.max")
     return {"findings": f if _is_int(f) and f >= 1 else 3, "max": m if _is_int(m) and 0 <= m <= 3 else 2}
 
 
@@ -2210,8 +2233,7 @@ def _eval_select(a, record_followups=True, manual_reset=False, assets_override=N
     assets = assets_override if assets_override is not None else load_file(ap) if assets_exists else None
     if assets is None:
         detail(f"[note] no assets file at {ap}: defaults (all providers ok, policy normal)")
-    prefs = (assets or {}).get("preferences") or {}
-    floors = {**FLOORS, **(prefs.get("tier_floors") or {})}
+    floors = {**FLOORS, **(_preference(assets, "tier_floors") or {})}
     avail = [x.strip() for x in a.available.split(",") if x.strip()]
     bad = bad_available_entries(avail, catalog)
     if bad:
@@ -2291,8 +2313,8 @@ def _eval_select(a, record_followups=True, manual_reset=False, assets_override=N
         if reset:
             return reset
     prefer_family = _opt_str(a, "prefer_family")
-    fallback_mode = _opt_str(a, "fallback") or prefs.get("ui_fallback") or "proceed"
-    below_tier_mode = _opt_str(a, "below_tier") or prefs.get("below_tier") or "stage"
+    fallback_mode = _opt_str(a, "fallback") or _preference(assets, "ui_fallback") or "proceed"
+    below_tier_mode = _opt_str(a, "below_tier") or _preference(assets, "below_tier") or "stage"
     ref_arg = _opt_str(a, "ref")
     ignored = [f for f, on in (("--coordination", _opt_int(a, "coordination") is not None), ("--phase", bool(_opt_str(a, "phase"))),
                                ("--current", bool(_opt_str(a, "current")))) if on]
@@ -3330,8 +3352,7 @@ def launch_cmd(a):
                 pre_notes.append(f"note: probe failed ({reason}); resolving on the last known quota")
 
     assets = load_file(ap) if os.path.exists(ap) else None
-    prefs = (assets or {}).get("preferences") or {}
-    floors = {**FLOORS, **(prefs.get("tier_floors") or {})}
+    floors = {**FLOORS, **(_preference(assets, "tier_floors") or {})}
     role, rubric = parsed["role"], parsed["rubric"]
     if role != "orchestrator":
         ign = [k for k, v in (("ladder", parsed["ladder"] not in (None, "auto")), ("caps.max_escalations", parsed["caps"]["max_escalations"] is not None)) if v]
@@ -3372,7 +3393,7 @@ def launch_cmd(a):
         emerg = _emergency_efforts(catalog, assets, rev_impl)
         rev_pick, _, meet, notes, _ = choose_reviewer(
             catalog, assets, avail, floors, rev_rt, now, rev_impl, False, risk,
-            prefs.get("below_tier") or "stage", impl_below_tier=best_effort(rev_impl, floors[tier], emerg) is None,
+            _preference(assets, "below_tier") or "stage", impl_below_tier=best_effort(rev_impl, floors[tier], emerg) is None,
         )
         if not rev_pick or (not rev_pick[2] and _short_reset_target(catalog, assets, avail, meet, rev_pick[1],
                                                                    rev_rt, floors[rev_rt], now, implementer=rev_impl)):
@@ -4597,12 +4618,11 @@ def _probe(a, ap, cache_home=None, unsaved=False):
         if shutil.which("agy"):
             providers.append({"id": "antigravity", "probe": {"kind": "antigravity"}})
 
-    prefs = (assets.get("preferences") or {})
     low_arg = _opt_num(a, "low_threshold")
-    threshold = low_arg if low_arg is not None else prefs.get("low_threshold", DEFAULT_LOW_THRESHOLD)
+    threshold = low_arg if low_arg is not None else _preference(assets, "low_threshold", DEFAULT_LOW_THRESHOLD)
     ex_arg = _opt_num(a, "exhausted_threshold")
     exhausted_threshold = (
-        ex_arg if ex_arg is not None else prefs.get("exhausted_threshold", DEFAULT_EXHAUSTED_THRESHOLD)
+        ex_arg if ex_arg is not None else _preference(assets, "exhausted_threshold", DEFAULT_EXHAUSTED_THRESHOLD)
     )
 
     lines = []  # (text, shown in compact mode); compact keeps recoveries, errors and non-ok providers
@@ -4723,7 +4743,7 @@ def _probe(a, ap, cache_home=None, unsaved=False):
             tally["unverified"] = tally.get("unverified", 0) + 1
             continue
         if kind == "claude":
-            ttl = prefs.get("usage_cache_ttl_seconds")
+            ttl = _preference(assets, "usage_cache_ttl_seconds")
             ttl = ttl if isinstance(ttl, (int, float)) and not isinstance(ttl, bool) and ttl >= 0 else USAGE_CACHE_TTL
             cache_dir = os.path.join(os.path.dirname(os.path.abspath(cache_home or ap)), "usage-cache")
             cfg = {**cfg, "_cache_dir": cache_dir, "_fresh": _opt_bool(a, "fresh"), "_cache_ttl": ttl}
@@ -5028,8 +5048,7 @@ def _earliest_need_reset(catalog, assets, now, need, available=None, fail_on_low
     """Return `(matched, earliest_dt)` for blocked models matching `need`."""
     models = (catalog or {}).get("models") or []
     cat = {norm(m["id"]): m for m in models}
-    prefs = ((assets or {}).get("preferences") or {}) if isinstance(assets, dict) else {}
-    floors = {**FLOORS, **(prefs.get("tier_floors") or {})}
+    floors = {**FLOORS, **(_preference(assets, "tier_floors") or {})}
     matched, dts = False, []
 
     def _check(p, prov_st, g, pid, mid, m):
@@ -5109,8 +5128,7 @@ def land_check_cmd(a):
     catalog = load_catalog_with_local(cpath, ap) if os.path.exists(cpath) else {"models": []}
     avail_str = _opt_str(a, "available")
     avail = [x.strip() for x in avail_str.split(",") if x.strip()] if avail_str else None
-    prefs = (assets or {}).get("preferences") or {}
-    raw_hh = prefs.get("land_hold_hours") if isinstance(prefs, dict) else None
+    raw_hh = _preference(assets, "land_hold_hours")
     hold_hours = float(raw_hh) if (isinstance(raw_hh, (int, float)) and not isinstance(raw_hh, bool) and raw_hh >= 0) else DEFAULT_LAND_HOLD_HOURS
     all_fus = [fu for fu in (assets.get("followups") or []) if isinstance(fu, dict)]
     target_key = _land_ref_key(a.ref)
@@ -5886,8 +5904,7 @@ def escalate_cmd(a):
     ap = _opt_str(a, "assets") or def_assets()
     catalog = load_catalog_with_local(_opt_str(a, "catalog") or DEF_CATALOG, ap)
     assets = load_file(ap) if os.path.exists(ap) else None
-    prefs = (assets or {}).get("preferences") or {}
-    floors = {**FLOORS, **(prefs.get("tier_floors") or {})}
+    floors = {**FLOORS, **(_preference(assets, "tier_floors") or {})}
     role, cause, findings = _opt_str(a, "role") or "implementer", _opt_str(a, "cause"), _opt_int(a, "findings")
     approved, to_raw = _opt_bool(a, "approved"), _opt_str(a, "to")
 
@@ -6448,38 +6465,37 @@ def check(a):
         _detail(f"[note] no assets file at {ap}: defaults apply (all discovered providers ok, policy normal)")
     else:
         loaded_assets = load_file(ap) or {}
-        prefs = loaded_assets.get("preferences") or {}
-        if isinstance(prefs, dict):
-            approved_emergency = prefs.get("approved_emergency")
-            if "approved_emergency" in prefs and not isinstance(approved_emergency, list):
+        if isinstance(loaded_assets, dict):
+            approved_emergency = _preference(loaded_assets, "approved_emergency", [])
+            if not isinstance(approved_emergency, list):
                 errs.append("assets preferences.approved_emergency: must be a list of model-id@effort")
-            elif isinstance(approved_emergency, list):
+            else:
                 emergency = _emergency_efforts(c, None)
                 for entry in approved_emergency:
                     mid, _, effort = entry.rpartition("@") if isinstance(entry, str) else ("", "", "")
                     if mid not in ids or effort not in emergency:
                         errs.append(f"assets preferences.approved_emergency: invalid {entry!r} (expected a catalog model-id and emergency effort)")
-            uif = prefs.get("ui_fallback")
+            uif = _preference(loaded_assets, "ui_fallback")
             if uif is not None and uif not in VALID_UI_FALLBACK:
                 errs.append(f"assets preferences.ui_fallback: bad value {uif} (expected {'|'.join(VALID_UI_FALLBACK)})")
-            ppu = prefs.get("pay_per_use")
+            ppu = _preference(loaded_assets, "pay_per_use")
             if ppu is not None and ppu not in VALID_PAY_PER_USE:
                 errs.append(f"assets preferences.pay_per_use: bad value {ppu} (expected {'|'.join(VALID_PAY_PER_USE)})")
-            bt = prefs.get("below_tier")
+            bt = _preference(loaded_assets, "below_tier")
             if bt is not None and bt not in VALID_BELOW_TIER:
                 errs.append(f"assets preferences.below_tier: bad value {bt} (expected {'|'.join(VALID_BELOW_TIER)})")
-            nc = prefs.get("new_conversations")
+            nc = _preference(loaded_assets, "new_conversations")
             if nc is not None and nc not in VALID_NEW_CONVERSATIONS:
                 errs.append(
                     f"assets preferences.new_conversations: bad value {nc} (expected {'|'.join(VALID_NEW_CONVERSATIONS)})"
                 )
-            dc = prefs.get("design_checkpoints")
+            dc = _preference(loaded_assets, "design_checkpoints")
             if dc is not None and dc not in VALID_DESIGN_CHECKPOINTS:
                 errs.append(
                     f"assets preferences.design_checkpoints: bad value {dc} "
                     f"(expected {'|'.join(VALID_DESIGN_CHECKPOINTS)})"
                 )
-            ev = prefs.get("evidence")
+            ev = _preference(loaded_assets, "evidence")
             if ev is not None and (
                 isinstance(ev, bool)
                 or not isinstance(ev, (str, list, dict))
@@ -6489,16 +6505,16 @@ def check(a):
                 errs.append(
                     f"assets preferences.evidence: bad value {ev} (expected non-empty string, list, or map)"
                 )
-            uct = prefs.get("usage_cache_ttl_seconds")
+            uct = _preference(loaded_assets, "usage_cache_ttl_seconds")
             if uct is not None and (isinstance(uct, bool) or not isinstance(uct, (int, float)) or uct < 0):
                 errs.append(f"assets preferences.usage_cache_ttl_seconds: bad value {uct} (expected number >= 0)")
-            lhh = prefs.get("land_hold_hours")
+            lhh = _preference(loaded_assets, "land_hold_hours")
             if lhh is not None and (isinstance(lhh, bool) or not isinstance(lhh, (int, float)) or lhh < 0):
                 errs.append(f"assets preferences.land_hold_hours: bad value {lhh} (expected number >= 0)")
-            lt = prefs.get("low_threshold")
+            lt = _preference(loaded_assets, "low_threshold")
             if lt is not None and (isinstance(lt, bool) or not isinstance(lt, (int, float)) or not (0 < lt <= 100)):
                 errs.append(f"assets preferences.low_threshold: bad value {lt} (expected number in (0, 100])")
-            et = prefs.get("exhausted_threshold")
+            et = _preference(loaded_assets, "exhausted_threshold")
             if et is not None and (isinstance(et, bool) or not isinstance(et, (int, float)) or not (0 < et <= 100)):
                 errs.append(f"assets preferences.exhausted_threshold: bad value {et} (expected number in (0, 100])")
             if (
@@ -6511,52 +6527,53 @@ def check(a):
                 errs.append(
                     f"assets preferences: low_threshold ({lt}) must not exceed exhausted_threshold ({et})"
                 )
-            op = prefs.get("orchestrator")
-            if op is not None and not isinstance(op, dict):
-                errs.append("assets preferences.orchestrator: must be a map")
-            elif isinstance(op, dict):
-                ot, ome, od, oe, ol = op.get("tiers"), op.get("max_effort"), op.get("defaults"), op.get("max_escalations"), op.get("ladder")
-                if ot is not None and not isinstance(ot, dict):
-                    errs.append("assets preferences.orchestrator.tiers: must be a map")
-                elif isinstance(ot, dict):
-                    for k, v in ot.items():
-                        if _parse_orch_tier_key(k) is None:
-                            errs.append(f"assets preferences.orchestrator.tiers: bad key {k} (expected 0|1|2)")
-                        if not (isinstance(v, str) and v in FLOORS):
-                            errs.append(f"assets preferences.orchestrator.tiers[{k}]: bad tier {v} (expected T1|T2|T3|T4)")
-                if ome is not None and not (isinstance(ome, str) and ome in ORCH_EFFORTS):
-                    errs.append(f"assets preferences.orchestrator.max_effort: bad value {ome} (expected {'|'.join(ORCH_EFFORTS)})")
-                if od is not None and not isinstance(od, dict):
-                    errs.append("assets preferences.orchestrator.defaults: must be a map")
-                elif isinstance(od, dict):
-                    for k, v in od.items():
-                        if not isinstance(k, str) or not k.strip():
-                            errs.append(f"assets preferences.orchestrator.defaults: bad provider key {k!r}")
-                        if not (isinstance(v, str) and v in ORCH_EFFORTS):
-                            errs.append(f"assets preferences.orchestrator.defaults[{k}]: bad effort {v} (expected {'|'.join(ORCH_EFFORTS)})")
-                if oe is not None and (isinstance(oe, bool) or not isinstance(oe, int) or not (0 <= oe <= 3)):
-                    errs.append(f"assets preferences.orchestrator.max_escalations: bad value {oe} (expected int 0..3)")
-                if ol is not None and ol != "auto":
-                    if not isinstance(ol, list) or not ol:
-                        errs.append(f"assets preferences.orchestrator.ladder: bad value {ol} (expected auto or list of provider:model@effort)")
-                    else:
-                        for idx, item in enumerate(ol):
-                            if not _parse_pme(item):
-                                errs.append(f"assets preferences.orchestrator.ladder[{idx}]: bad value {item} (expected provider:model@effort)")
-                ouf, ope = op.get("unflagged_findings"), op.get("phase_effort")
-                if ouf is not None and not (_is_int(ouf) and ouf >= 1):
-                    errs.append(f"assets preferences.orchestrator.unflagged_findings: bad value {ouf} (expected int >= 1)")
-                if ope is not None and ope not in ("on", "off"):
-                    errs.append(f"assets preferences.orchestrator.phase_effort: bad value {ope} (expected on|off)")
-            esc = prefs.get("escalation")
-            if esc is not None and not isinstance(esc, dict):
-                errs.append("assets preferences.escalation: must be a map")
-            elif isinstance(esc, dict):
-                ef, em = esc.get("findings"), esc.get("max")
-                if ef is not None and not (_is_int(ef) and ef >= 1):
-                    errs.append(f"assets preferences.escalation.findings: bad value {ef} (expected int >= 1)")
-                if em is not None and not (_is_int(em) and 0 <= em <= 3):
-                    errs.append(f"assets preferences.escalation.max: bad value {em} (expected int 0..3)")
+            for path in _invalid_preference_namespaces(loaded_assets):
+                errs.append(f"assets preferences.{path}: must be a map")
+            ot = _preference(loaded_assets, "orchestrator.tiers")
+            ome = _preference(loaded_assets, "orchestrator.max_effort")
+            od = _preference(loaded_assets, "orchestrator.defaults")
+            oe = _preference(loaded_assets, "orchestrator.max_escalations")
+            ol = _preference(loaded_assets, "orchestrator.ladder")
+            if ot is not None and not isinstance(ot, dict):
+                errs.append("assets preferences.orchestrator.tiers: must be a map")
+            elif isinstance(ot, dict):
+                for k, v in ot.items():
+                    if _parse_orch_tier_key(k) is None:
+                        errs.append(f"assets preferences.orchestrator.tiers: bad key {k} (expected 0|1|2)")
+                    if not (isinstance(v, str) and v in FLOORS):
+                        errs.append(f"assets preferences.orchestrator.tiers[{k}]: bad tier {v} (expected T1|T2|T3|T4)")
+            if ome is not None and not (isinstance(ome, str) and ome in ORCH_EFFORTS):
+                errs.append(f"assets preferences.orchestrator.max_effort: bad value {ome} (expected {'|'.join(ORCH_EFFORTS)})")
+            if od is not None and not isinstance(od, dict):
+                errs.append("assets preferences.orchestrator.defaults: must be a map")
+            elif isinstance(od, dict):
+                for k, v in od.items():
+                    if not isinstance(k, str) or not k.strip():
+                        errs.append(f"assets preferences.orchestrator.defaults: bad provider key {k!r}")
+                    if not (isinstance(v, str) and v in ORCH_EFFORTS):
+                        errs.append(f"assets preferences.orchestrator.defaults[{k}]: bad effort {v} (expected {'|'.join(ORCH_EFFORTS)})")
+            if oe is not None and (isinstance(oe, bool) or not isinstance(oe, int) or not (0 <= oe <= 3)):
+                errs.append(f"assets preferences.orchestrator.max_escalations: bad value {oe} (expected int 0..3)")
+            if ol is not None and ol != "auto":
+                if not isinstance(ol, list) or not ol:
+                    errs.append(f"assets preferences.orchestrator.ladder: bad value {ol} (expected auto or list of provider:model@effort)")
+                else:
+                    for idx, item in enumerate(ol):
+                        if not _parse_pme(item):
+                            errs.append(f"assets preferences.orchestrator.ladder[{idx}]: bad value {item} (expected provider:model@effort)")
+            ouf, ope = _preference(loaded_assets, "orchestrator.unflagged_findings"), _preference(loaded_assets, "orchestrator.phase_effort")
+            if ouf is not None and not (_is_int(ouf) and ouf >= 1):
+                errs.append(f"assets preferences.orchestrator.unflagged_findings: bad value {ouf} (expected int >= 1)")
+            if ope is not None and ope not in ("on", "off"):
+                errs.append(f"assets preferences.orchestrator.phase_effort: bad value {ope} (expected on|off)")
+            ef, em = _preference(loaded_assets, "escalation.findings"), _preference(loaded_assets, "escalation.max")
+            if ef is not None and not (_is_int(ef) and ef >= 1):
+                errs.append(f"assets preferences.escalation.findings: bad value {ef} (expected int >= 1)")
+            if em is not None and not (_is_int(em) and 0 <= em <= 3):
+                errs.append(f"assets preferences.escalation.max: bad value {em} (expected int 0..3)")
+        else:
+            errs.append("assets: must be a map")
+            loaded_assets = {}
         for p in loaded_assets.get("providers", []) or []:
             if "id" not in p:
                 errs.append("assets: provider without id")

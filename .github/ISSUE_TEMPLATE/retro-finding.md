@@ -36,6 +36,14 @@ Describe the rule, script, template, or catalog adjustment that would prevent th
 
 **Required.** How does this apply to a user with a different set of providers and subscriptions?
 
+## Configurability
+
+**Required.** Name each override key and its default, or explain why the behavior needs no override.
+
+## Determinism
+
+**Required.** Name the decision or check the script will compute and the judgment the docs will retain.
+
 ## Affected file(s)
 
 - e.g. `skills/agent-orchestration/references/selection.md`

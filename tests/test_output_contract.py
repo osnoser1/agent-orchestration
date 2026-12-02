@@ -621,6 +621,10 @@ class RepoContract(unittest.TestCase):
         term_path = os.path.join(private, "synthetic-terms.txt")
         self.repo._write(private, "synthetic-terms.txt", "example-private.account\n")
         self.repo._append(private, "README.md", "\n" + "example-private.account\n" * 40)
+        skill_pr = self.fixture(self.repo._git_repo)
+        self.repo._append(skill_pr, "skills/agent-orchestration/SKILL.md", "\nSkill change\n")
+        subprocess.run(["git", *self.repo.GIT_FIXTURE_CFG, "commit", "-qam", "skill change"], cwd=skill_pr, check=True)
+        self.repo._write(skill_pr, "body.md", "## Generality\n<!-- Fill in -->\n## Configurability\nTBD\n")
         return {
             "check": [
                 Case(["check", "--root", broken], 25, CHECK_FINAL, rc=1, last="missing099", env=missing_terms),
@@ -630,6 +634,11 @@ class RepoContract(unittest.TestCase):
                 Case(["check", "--root", private], 12, CHECK_FINAL, rc=1, last="README.md:40:",
                      env={"AO_PRIVATE_TERMS": term_path}, shows=("error: private-terms: README.md:",)),
                 Case(["check", "--self-test"], 1, CHECK_FINAL),
+            ],
+            "check-pr": [
+                Case(["check-pr", "--body-file", "unused.md", "--root", private, "--base", "HEAD"], 1, CHECK_FINAL),
+                Case(["check-pr", "--body-file", "body.md", "--base", "HEAD~1", "--root", skill_pr], 4, CHECK_FINAL, rc=1,
+                     cwd=skill_pr, shows=("fill in ## Generality", "fill in ## Configurability", "expected one ## Determinism")),
             ],
             "bump": [
                 Case(lambda: ["bump", "1.1.0", "--root", self.fixture()], 1, CHECK_FINAL),

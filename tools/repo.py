@@ -6,6 +6,7 @@ Stdlib only, Python 3.9+; run it as `python3 -I tools/repo.py <command>`.
 Commands:
   check [--base REF] [--root DIR]   repo-wide rules; exit 0 ok, 1 on any `error:` line
   check --self-test                 build broken fixture trees and assert every rule fires
+  check-pr --body-file FILE         validate required sections for PRs that change the skill
   bump X.Y.Z | --next PART          write a new, higher version to every file in tools/versions.json
   golden-diff [--base REF]          per-group count and decision changes of tests/fixtures/golden vs REF
   release [--publish]               verify release preconditions; dry run unless --publish
@@ -27,7 +28,7 @@ an effort suffix (`-high`, ...) on a catalog id needs no entry.
 Output: one line per problem, `error: <rule>: <message>` (fails the run);
 `note:` lines appear with --full, except when a check needs to report that it skipped optional input.
 Rules: version, version-git (git could not answer for --base), harness, links, pointers, budget,
-leak, private-terms, model, pinned, skills, cli, done-when.
+leak, private-terms, model, pinned, knobs, skills, cli, done-when.
 
 Rule `pointers`: in skills/**/*.md, README.md and AGENTS.md, a section pointer ``(`references/x.md`, **Heading**``
 (any `, step N` tail is ignored) must name a heading of that file, ignoring case, backticks, emphasis and a trailing
@@ -48,6 +49,7 @@ holds an ordered list (two or more items starting at column 0), needs a line sta
 file to its exempt section titles; an entry naming a missing section is an error.
 """
 import argparse
+import ast
 import glob
 import importlib.util
 import json
@@ -76,6 +78,7 @@ RULE_FIX = {  # one fix hint per rule, joined into the closing `error: N problem
     "private-terms": "replace private terms with placeholders or fix the check input named above",
     "model": "use a catalog id or alias, or add the token to tools/model-id-allowlist.json",
     "pinned": "restore the pinned phrase, or change it together with its tools/pinned-rules.json entry",
+    "knobs": "sync preference and policy keys with assets.example.yaml and references/repo-policy.md",
     "skills": "restore skills/*/SKILL.md",
     "cli": "fix the doc to match `--help`, or add the missing subcommand mention to README.md",
     "pointers": "point at an existing heading of that file (or fix the heading the pointer names)",
@@ -98,6 +101,8 @@ FENCE_OPEN_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
 FENCE_CLOSE_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})\s*$")  # a closing fence carries no info string
 SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 CLI_SCRIPTS = (("orch", "skills/agent-orchestration/scripts/orch.py"), ("repo", "tools/repo.py"))
+SKILL_PATH = "skills/agent-orchestration/"
+PR_SECTIONS = ("Generality", "Configurability", "Determinism")
 CLI_MENTION_RE = re.compile(r"\b(orch|repo)\.py[ \t]+([a-z][a-z-]*)\b")
 CLI_FLAG_RE = re.compile(r"(?<![\w-])(--[a-z][a-z0-9-]*)")
 INLINE_CODE_RE = re.compile(r"`([^`\n]+)`")
@@ -643,6 +648,84 @@ def check_pinned(root, report):
             report.error("pinned", "%s lost a pinned rule from %s: %r" % (f, r["source"], r["phrase"][:70]))
 
 
+# ---------- rule: knobs ----------
+
+def knob_registry(tree, name):
+    node = next((n.value for n in tree.body if isinstance(n, ast.Assign) and any(
+        isinstance(t, ast.Name) and t.id == name for t in n.targets)), None)
+    if node is None:
+        raise ValueError(f"orch.py is missing {name}")
+    keys = ast.literal_eval(node)
+    if (not isinstance(keys, (list, tuple)) or not keys
+            or not all(isinstance(key, str) and key for key in keys) or len(keys) != len(set(keys))):
+        raise ValueError(f"{name} must list unique literal keys")
+    return set(keys)
+
+
+def preference_uses(tree, report):
+    """Check the registry accessor convention without attempting to track Python aliases."""
+    uses = set()
+    for scope in tree.body:
+        if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)) and scope.name == "_preference":
+            continue
+        for node in ast.walk(scope):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "_preference":
+                key = node.args[1] if len(node.args) > 1 else None
+                if not isinstance(key, ast.Constant) or not isinstance(key.value, str):
+                    report.error("knobs", f"orch.py:{node.lineno}: pass a literal key to _preference")
+                else:
+                    uses.add(key.value)
+            elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "_preference_value"
+                  and getattr(scope, "name", "") != "_invalid_preference_namespaces"):
+                report.error("knobs", f"orch.py:{node.lineno}: use the registered _preference accessor")
+            elif (isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant) and node.slice.value == "preferences"
+                  or isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ("get", "setdefault", "pop")
+                  and node.args and isinstance(node.args[0], ast.Constant) and node.args[0].value == "preferences"):
+                report.error("knobs", f"orch.py:{node.lineno}: read assets preferences through _preference")
+    return uses
+
+
+def preference_examples(text, namespaces):
+    """YAML fields are defaults. Comment prose and examples are ignored by the same loader orch.py uses."""
+    config = load_orch().load_yaml(text)["preferences"]
+
+    def visit(group, prefix=""):
+        for key, val in group.items():
+            path = prefix + key
+            yield path
+            if path in namespaces and isinstance(val, dict):
+                yield from visit(val, path + ".")
+
+    return set(visit(config))
+
+
+def check_knobs(root, report):
+    try:
+        tree = ast.parse(read_text(root, SKILL_PATH + "scripts/orch.py"))
+        preferences = knob_registry(tree, "PREFERENCE_KEYS")
+        policies = knob_registry(tree, "POLICY_KEYS")
+        namespaces = {key.rsplit(".", i)[0] for key in preferences for i in range(1, key.count(".") + 1)}
+        examples = preference_examples(read_text(root, SKILL_PATH + "assets/assets.example.yaml"), namespaces)
+        reference = read_text(root, SKILL_PATH + "references/repo-policy.md")
+    except (OSError, SyntaxError, ValueError, TypeError, AttributeError, KeyError) as exc:
+        report.error("knobs", "cannot read preference or policy keys (%s)" % exc)
+        return
+    for key in sorted(preferences & namespaces):
+        report.error("knobs", f"preference {key} overlaps nested keys")
+    uses = preference_uses(tree, report)
+    for key in sorted(uses - preferences):
+        report.error("knobs", "unregistered preference %s" % key)
+    for key in sorted(preferences - uses):
+        report.error("knobs", "unused registered preference %s" % key)
+    contract = next((b for h, _, b in md_sections(reference) if h == "## Contract"), "")
+    fields = set(re.findall(r"(?m)^\|\s*`([^`]+)`\s*\|", contract))
+    for kind, used, documented in (("preference", preferences | namespaces, examples), ("policy field", policies, fields)):
+        for key in sorted(used - documented):
+            report.error("knobs", "undocumented %s %s" % (kind, key))
+        for key in sorted(documented - used):
+            report.error("knobs", "unused documented %s %s" % (kind, key))
+
+
 # ---------- rule: cli ----------
 def load_cli_parsers(root, report):
     """{name: {subcommand: set of option strings}} from each script's build_parser() under `root`."""
@@ -783,6 +866,7 @@ def run_checks(root, base=None, run=sh, terms_file=None):
     check_private_terms(root, report, run, terms_file)
     check_models(root, report, md_files, texts)
     check_pinned(root, report)
+    check_knobs(root, report)
     check_cli(root, report, md_files, texts)
     check_done_when(root, report, texts)
     return report
@@ -794,6 +878,80 @@ def cmd_check(root, base, out=print, full=False):
         out(line)
     out(report.closing())
     return 1 if report.errors else 0
+
+
+# ---------- check-pr ----------
+PR_HEADING = re.compile(r"^ {0,3}(#{1,2})[ \t]+(.*)$", re.M)
+PR_CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`)[^\n]*?(?<!`)\1(?!`)")
+
+
+def strip_pr_comments(body):
+    """Keep code examples intact and stop unclosed comments at the next top-level section."""
+    prose = blank_code(body, inline=False).split("\n")
+    scan = "\n".join(PR_CODE_SPAN.sub(lambda m: " " * len(m[0]), plain) if plain else " " * len(original)
+                     for original, plain in zip(body.split("\n"), prose))
+    parts, last = [], 0
+    last_close = scan.rfind("-->")
+    while (start := scan.find("<!--", last)) != -1:
+        close = scan.find("-->", start + 4) if start + 4 <= last_close else -1
+        next_comment = scan.find("<!--", start + 4)
+        if close != -1 and (next_comment == -1 or close < next_comment):
+            end = close + 3
+        else:
+            heading = PR_HEADING.search(scan, start + 4)
+            end = heading.start() if heading else len(scan)
+            if next_comment != -1:
+                end = min(end, next_comment)
+        parts.append(body[last:start])
+        parts.append("\n" * body[start:end].count("\n"))
+        last = end
+    return "".join(parts) + body[last:]
+
+
+def pr_body_errors(body):
+    sections = {title: [] for title in PR_SECTIONS}
+    lines = strip_pr_comments(body).split("\n")
+    plain = blank_code("\n".join(lines), inline=False).split("\n")
+    headings = [(i, m) for i, line in enumerate(plain) if (m := PR_HEADING.match(line))]
+    for i, (line, heading) in enumerate(headings):
+        title = heading[2].strip().rstrip("#").strip()
+        if heading[1] == "##" and title in sections:
+            end = headings[i + 1][0] if i + 1 < len(headings) else len(lines)
+            sections[title].append("\n".join(lines[line + 1:end]))
+    for title, entries in sections.items():
+        if len(entries) != 1:
+            yield "expected one ## %s section" % title
+            continue
+        content = re.sub(r"(?m)^ {0,3}(?:#{1,6}[ \t]+|`{3,}|~{3,}).*$", "", entries[0])
+        words = re.sub(r"[^\w/]+", " ", content).strip().lower()
+        if not words or words in {"tbd", "todo", "n/a", "placeholder", "fill in"}:
+            yield "fill in ## %s" % title
+
+
+def cmd_check_pr(root, base, body_file, out=print, run=sh):
+    if not base or base.startswith("-"):
+        rc, diff = 1, ""
+    else:
+        rc, diff = run(["git", "diff", "--no-renames", "--name-only", base + "...HEAD", "--", SKILL_PATH], root)
+    if rc:
+        out("error: check-pr: cannot compare the skill paths from %r to HEAD" % base)
+        out("error: 1 problem(s); action: fetch the PR base and rerun check-pr with --base <ref>")
+        return 1
+    if not diff:
+        out("ok: PR does not change the published skill")
+        return 0
+    try:
+        with open(body_file, encoding="utf-8") as fh:
+            errors = list(pr_body_errors(fh.read()))
+    except (OSError, UnicodeError):
+        errors = ["cannot read --body-file"]
+    for error in errors:
+        out("error: check-pr: " + error)
+    if errors:
+        out("error: %d problem(s); action: fill in the PR body using .github/pull_request_template.md and rerun check-pr" % len(errors))
+        return 1
+    out("ok: PR body has all required sections")
+    return 0
 
 
 # ---------- self-test ----------
@@ -813,6 +971,14 @@ FIX_TABLE = "## Harnesses\n\n| Harness | Notes |\n|---|---|\n| Alpha | a |\n| Be
 FIX_ORCH = """import argparse
 
 
+POLICY_KEYS = ("Demo",)
+PREFERENCE_KEYS = ("demo.limit",)
+
+
+def read_config(assets):
+    return _preference(assets, "demo.limit", 3)
+
+
 def build_parser():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -828,6 +994,8 @@ FIX_FILES = {
     ".claude-plugin/plugin.json": '{\n  "name": "demo",\n  "version": "1.0.0"\n}\n',
     "skills/agent-orchestration/SKILL.md": FIX_SKILL,
     "skills/agent-orchestration/references/harnesses.md": "# Harnesses\n\n" + FIX_TABLE,
+    "skills/agent-orchestration/references/repo-policy.md": "## Contract\n\n| `Demo` | Example field |\n",
+    "skills/agent-orchestration/assets/assets.example.yaml": "preferences:\n  demo:\n    limit: 3\nproviders: []\n",
     "skills/agent-orchestration/catalog.yaml": "version: 1\nmodels:\n  - id: claude-sonnet-9\n    name: Sonnet\n    family: anthropic\n",
     "skills/agent-orchestration/scripts/orch.py": FIX_ORCH,
     "tools/repo.py": FIX_REPO,
@@ -949,6 +1117,32 @@ def self_test_cases():
          lambda r: _append(r, "AGENTS.md", "\nRun `orch.py check --full`, then `orch.py select --full`; `--bogus` outside a mention is ignored.\n"), None),
         ("subcommand missing from README", "cli",
          lambda r: _edit(r, "README.md", ", `orch.py select --full`", ""), None),
+        ("unregistered preference", "knobs",
+         lambda r: _append(r, SKILL_PATH + "scripts/orch.py", '\ndef lookup(a):\n    return _preference(a, "demo.missing", 3)\n'), None),
+        ("undocumented preference", "knobs",
+         lambda r: _edit(r, SKILL_PATH + "assets/assets.example.yaml", "    limit: 3\n", ""), None),
+        ("preference overlaps nested keys", "knobs",
+         lambda r: (_edit(r, SKILL_PATH + "scripts/orch.py", 'PREFERENCE_KEYS = ("demo.limit",)', 'PREFERENCE_KEYS = ("demo", "demo.limit")'),
+                    _append(r, SKILL_PATH + "scripts/orch.py", '\ndef lookup(a):\n    return _preference(a, "demo", {})\n')), None),
+        ("raw access bypasses preference registry", "knobs",
+         lambda r: _append(r, "skills/agent-orchestration/scripts/orch.py", '\ndef defaults(data):\n    return data["preferences"]\n'), None),
+        ("dynamic preference key bypasses source check", "knobs",
+         lambda r: _append(r, "skills/agent-orchestration/scripts/orch.py", '\ndef lookup(data, key):\n    return _preference(data, key)\n'), None),
+        ("unchecked preference path access", "knobs",
+         lambda r: _append(r, "skills/agent-orchestration/scripts/orch.py", '\ndef lookup(data):\n    return _preference_value(data, "demo.anything")\n'), None),
+        ("registered preference is unused", "knobs",
+         lambda r: (_edit(r, SKILL_PATH + "scripts/orch.py", 'PREFERENCE_KEYS = ("demo.limit",)', 'PREFERENCE_KEYS = ("demo.limit", "demo.unused")'),
+                    _edit(r, SKILL_PATH + "assets/assets.example.yaml", "    limit: 3", "    limit: 3\n    unused: false")), None),
+        ("unused documented preference", "knobs",
+         lambda r: _edit(r, "skills/agent-orchestration/assets/assets.example.yaml", "    limit: 3", "    limit: 3\n    unused: false"), None),
+        ("preference example ignores prose comments", None,
+         lambda r: _edit(r, "skills/agent-orchestration/assets/assets.example.yaml", "    limit: 3", "    limit: 3\n  # note: prose"), None),
+        ("policy reference ignores fenced tables", None,
+         lambda r: _append(r, "skills/agent-orchestration/references/repo-policy.md", "```md\n| `Unused` | Code sample |\n```\n"), None),
+        ("undocumented policy field", "knobs",
+         lambda r: _edit(r, "skills/agent-orchestration/scripts/orch.py", 'POLICY_KEYS = ("Demo",)', 'POLICY_KEYS = ("Demo", "Missing")'), None),
+        ("unused documented policy field", "knobs",
+         lambda r: _append(r, "skills/agent-orchestration/references/repo-policy.md", "| `Unused` | Example field |\n"), None),
         ("step without a Done when", "done-when",
          lambda r: _append(r, "skills/agent-orchestration/SKILL.md", "\n## 1. Step\nDo it.\n"), None),
         ("step with a Done when", None,
@@ -966,6 +1160,26 @@ def self_test_cases():
     ]
 
 
+def pr_self_test_cases():
+    complete = "## Generality\nAny provider.\n## Configurability\n`limit` defaults to 3.\n## Determinism\n`orch.py` counts rows."
+    return [
+        ("PR outside published skill", "", "", 0),
+        ("PR body is complete", complete, "orch.py", 0),
+        ("PR body can quote an HTML comment delimiter", "## Summary\nQuote `<!--` literally.\n" + complete, "orch.py", 0),
+        ("PR body can show a delimiter in fenced code", "## Summary\n```html\n<!--\n```\n" + complete, "orch.py", 0),
+        ("unclosed PR comment does not erase later sections", "## Summary\n<!-- draft\n" + complete + "\n<!-- note -->", "orch.py", 0),
+        ("PR ignores headings in HTML comments", "<!--\n" + complete + "\n-->", "orch.py", 1),
+        ("PR section ends at a level-one heading", complete.replace("`orch.py` counts rows.", "# Verification\nAll checks pass."), "orch.py", 1),
+        ("PR section is missing", complete.replace("## Generality", "## Other"), "orch.py", 1),
+        ("PR section is empty", complete.replace("Any provider.", ""), "orch.py", 1),
+        ("PR section has template comment", complete.replace("Any provider.", "<!-- Describe generality. -->"), "orch.py", 1),
+        ("PR section has placeholder", complete.replace("Any provider.", "- TBD"), "orch.py", 1),
+        ("PR section has empty code block", complete.replace("Any provider.", "```yaml\n```"), "orch.py", 1),
+        ("PR section documents defaults in YAML", complete.replace("`limit` defaults to 3.", "```yaml\nlimit: 3\n```"), "orch.py", 0),
+        ("PR section is only a code example", "```md\n" + complete + "\n```", "orch.py", 1),
+    ]
+
+
 def cmd_self_test(out=print, full=False):
     failures, cases, failed = 0, 0, []
     for name, rule, mutate, base in self_test_cases():
@@ -978,6 +1192,9 @@ def cmd_self_test(out=print, full=False):
             if rule is None:
                 good = not errors
                 want = "no errors"
+            elif rule == "knobs":
+                good = sum(error.startswith("knobs:") for error in errors) == 1
+                want = "exactly one knobs error"
             else:
                 good = rule in fired
                 want = "error rule %r" % rule
@@ -990,6 +1207,19 @@ def cmd_self_test(out=print, full=False):
                 failed.append("error: self-test: %s expected %s, got %s" % (name, want, errors or "no errors"))
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+    with tempfile.TemporaryDirectory(prefix="repo-pr-selftest-") as tmp:
+        for name, body, changes, want in pr_self_test_cases():
+            _write(tmp, "body.md", body)
+            lines = []
+            rc = cmd_check_pr(tmp, "base", os.path.join(tmp, "body.md"), out=lines.append,
+                              run=lambda argv, cwd: (0, changes))
+            cases += 1
+            if rc == want:
+                if full:
+                    out("self-test ok: %s -> %s" % (name, "pass" if not want else "check-pr fired"))
+            else:
+                failures += 1
+                failed.append("error: self-test: %s expected exit %d, got %d: %s" % (name, want, rc, lines[-1]))
     for line in capped(failed, full):
         out(line)
     if failures:
@@ -1309,6 +1539,9 @@ def build_parser():
     c = add("check", "run repo-wide rules", "check --base origin/main")
     c.add_argument("--base", help="git ref (e.g. origin/main): shipped changes since the merge-base need a version bump")
     c.add_argument("--self-test", action="store_true", help="assert every rule fires on a broken fixture tree")
+    p = add("check-pr", "require three PR body sections when the published skill changes", "check-pr --body-file pr.md")
+    p.add_argument("--base", default="origin/main", help="PR base ref (default: origin/main)")
+    p.add_argument("--body-file", required=True, help="file containing the PR body in Markdown")
     b = add("bump", "write a higher X.Y.Z to every version file", "bump --next patch  # or: bump 1.2.0")
     b.add_argument("version", nargs="?", help="explicit X.Y.Z (or use --next)")
     b.add_argument("--next", choices=("patch", "minor", "major"),
@@ -1324,6 +1557,8 @@ def main(argv=None):
     a = build_parser().parse_args(argv)
     if a.cmd == "check":
         return cmd_self_test(full=a.full) if a.self_test else cmd_check(os.path.abspath(a.root), a.base, full=a.full)
+    if a.cmd == "check-pr":
+        return cmd_check_pr(os.path.abspath(a.root), a.base, a.body_file)
     if a.cmd == "bump":
         return cmd_bump(os.path.abspath(a.root), a.version, full=a.full, part=a.next)
     if a.cmd == "golden-diff":
