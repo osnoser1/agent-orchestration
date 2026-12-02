@@ -1,0 +1,24 @@
+=== report --ledger <TMP>/ledger.jsonl --event event-1 --conversation-language es --kind update
+rc: 0
+action: report once in es
+=== report --ledger <TMP>/ledger.jsonl --event event-1 --conversation-language es --kind update --full
+rc: 0
+action: report once in es
+=== report --ledger <TMP>/ledger.jsonl --event event-1 --conversation-language es --kind ack
+rc: 0
+action: none
+=== report --ledger <TMP>/ledger.jsonl --event event-1 --conversation-language es --kind ack --full
+rc: 0
+action: none
+=== report --ledger <TMP>/ledger.jsonl --event event-1 --conversation-language es --kind resource-release
+rc: 0
+action: none
+=== report --ledger <TMP>/ledger.jsonl --event event-1 --conversation-language es --kind resource-release --full
+rc: 0
+action: none
+=== report --ledger <TMP>/ledger.jsonl --event event-1 --conversation-language es --kind no-reply
+rc: 0
+action: none
+=== report --ledger <TMP>/ledger.jsonl --event event-1 --conversation-language es --kind no-reply --full
+rc: 0
+action: none

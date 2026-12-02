@@ -6416,6 +6416,7 @@ class TestLaunchSpec(unittest.TestCase):
                 "workspace: worktree from origin/main; children shared",
                 "rubric: size=2,uncertainty=1,deps=2,consequences=1,verification=1,coordination=2 (hard/medium)",
                 "verify: compare the exact provider instance, model, and effort after launch (references/harnesses.md)",
+                "OWNER_LANGUAGE: the owner's message language",
             ],
         )
 

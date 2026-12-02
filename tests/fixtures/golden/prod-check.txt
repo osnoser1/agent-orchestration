@@ -1,0 +1,18 @@
+=== prod-check --repo <TMP>/prod-policy --target deploy/live/app --now 2026-11-20T21:00:00Z
+rc: 3
+action: wait for the carrying PR to land or record an explicit plan exception
+=== prod-check --repo <TMP>/prod-policy --target deploy/live/app --now 2026-11-20T21:00:00Z --full
+rc: 3
+action: wait for the carrying PR to land or record an explicit plan exception
+=== prod-check --repo <TMP>/prod-policy --target deploy/live/app --now 2026-11-20T21:00:00Z --landed
+rc: 0
+action: delegate with production scope, rollback, and required evidence
+=== prod-check --repo <TMP>/prod-policy --target deploy/live/app --now 2026-11-20T21:00:00Z --landed --full
+rc: 0
+action: delegate with production scope, rollback, and required evidence
+=== prod-check --repo <TMP>/prod-policy --target deploy/live/app --now 2026-11-20T21:00:00Z --landed --observation-until 2026-11-20T22:00:00Z
+rc: 3
+action: observe until 2026-11-20T22:00:00+00:00 or ask the owner to shorten the window
+=== prod-check --repo <TMP>/prod-policy --target deploy/live/app --now 2026-11-20T21:00:00Z --landed --observation-until 2026-11-20T22:00:00Z --full
+rc: 3
+action: observe until 2026-11-20T22:00:00+00:00 or ask the owner to shorten the window

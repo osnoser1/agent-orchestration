@@ -2,6 +2,12 @@
 
 Reach this file when you open (or are) a coordinating conversation that delegates children, when its own quota runs `low` or out, and when you launch any top-level conversation from a spec. Coordination rubric and ladder adapted from [claude-code-multi-agent-orchestrator](https://github.com/mdharastani-pixel/claude-code-multi-agent-orchestrator); launch spec and pool caps inspired by [shinpr/sub-agents-skills](https://github.com/shinpr/sub-agents-skills) and Kraft.
 
+## Production changes
+
+For targets in repo policy `Prod`, run `scripts/orch.py prod-check --target <path-or-host>` and follow its `action:` line. Pass `--landed` after the carrying PR lands or `--plan-exception` for an explicit exception recorded in the plan. Pass `--active-incident <id>` only when the plan names an active incident covering this change.
+
+Brief the worker with scope, rollback, and evidence. `Prod-changes` can permit direct work within the named incident (`preferences.prod_changes` defaults to `delegate`). Pass the plan's `--observation-until`. Shorten that window with owner authorization (`--window-approved`) or a policy that allows it (`preferences.prod_window_override` defaults to `ask`). Log each production change in the plan history with authorization, outcome, and rollback evidence.
+
 ## Orchestrator ladder (`select --role orchestrator`)
 
 Choose a coordinating conversation's model with `scripts/orch.py select --role orchestrator --coordination <0|1|2> --available <provider:model,...>` and follow its `action:` line; log it with `log --role orchestrator --rubric <rubric>`. Without Python, apply these rules:

@@ -26,6 +26,12 @@ Start the section (recommended) with the prose intro line `Repository policy for
 | `Worker-self-review` | `none`, `cheap`, or `full` | Overrides `preferences.worker_self_review` for worker briefs. |
 | `Review-signal` | `status:<context>`, `label:<name>`, or `none` | Overrides `preferences.review.signal` (default `none`). Gates landing on the exact-head review. |
 | `Review-attest` | `reviewer` or `orchestrator-with-run-id` | Overrides `preferences.review.attest` (default `reviewer`). The latter lets an orchestrator relay a reviewer's evidence. |
+| `Prod` | `;`-separated host names or glob patterns | Defines production targets for `prod-check`. |
+| `Prod-changes` | `delegate`, `direct-on-incident`, or `ask` | Overrides `preferences.prod_changes` (default `delegate`). |
+| `Prod-window-override` | `ask` or `allow` | Overrides `preferences.prod_window_override` (default `ask`) when shortening an observation window. |
+| `Owner-language` | language tag, e.g. `es` | Reporting language when `preferences.owner_language` is absent. Then fall back to the owner's messages. |
+| `Report-acks` | `true` or `false` | Overrides `preferences.report_acks` (default `false`). `no-reply` always stays silent. |
+| `Retro` | JSON object with `max_groups_per_day` (positive integer), `min_gap_hours` (nonnegative integer), and `bypass_severity` (`critical`, `high`, `medium`, `low`, `off`), all optional | Overrides `preferences.retro` for this repo. |
 
 ### Descriptive fields
 

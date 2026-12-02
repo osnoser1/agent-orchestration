@@ -565,3 +565,67 @@ class ReviewConvergenceTests(RetroWorkspace):
         self.assertIn("fix preferences.tier_floors", self.orch("rebalance", snapshot, "--available", available)[1])
         policy.write_text("- Rebalance: off\n")
         self.assertIn("ok: rebalancing is off", self.orch("rebalance", snapshot, "--available", available)[1])
+
+
+class ProductionReportingRetroTests(RetroWorkspace):
+    def set_policy(self, text):
+        (self.root / ".agents").mkdir(exist_ok=True)
+        (self.root / ".agents/orchestration.md").write_text(text, encoding="utf-8")
+
+    def friction(self, severity="P3", ref="PR-7", now=NOW):
+        return self.orch("log", "--event", "friction", "--repo", "app", "--category", "no-ops", "--severity", severity,
+                         "--ref", ref, "--note", "fixture observation", now=now)
+
+    def test_production_respects_landing_window_and_incident(self):
+        self.set_policy("- Prod: deploy/live/**; production.example.invalid\n- Prod-changes: direct-on-incident\n")
+        cmd = ("prod-check", "--target", "deploy/live/service")
+        rc, out = self.orch(*cmd)
+        self.assertEqual(rc, 3, out)
+        self.assertIn("wait for the carrying PR", out)
+        window = ("--landed", "--observation-until", "2026-11-20T22:00:00Z")
+        rc, out = self.orch(*cmd, *window)
+        self.assertEqual(rc, 3, out)
+        self.assertEqual(self.orch(*cmd, *window, "--window-approved")[0], 0)
+        self.assertIn("action: delegate", self.orch(*cmd, "--landed")[1])
+        self.assertIn("action: act directly", self.orch(*cmd, "--active-incident", "INC-1")[1])
+
+    def test_reporting_propagates_language_and_suppresses_duplicate_acks(self):
+        self.assets.write_text("preferences: {owner_language: es}\n", encoding="utf-8")
+        rc, out = self.orch("report", "--event", "ready-1", "--kind", "update", "--conversation-language", "en")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("action: report once in es", out)
+        self.assertTrue(self.orch("report", "--event", "ready-1", "--kind", "update")[1].endswith("action: none\n"))
+        self.assertTrue(self.orch("report", "--event", "release-1", "--kind", "resource-release")[1].endswith("action: none\n"))
+        self.assertEqual(self.rows()[-1]["kind"], "resource-release")
+        self.set_policy("- Owner-language: en\n- Report-acks: true\n")
+        self.assertIn("action: report once in es", self.orch("report", "--event", "ack-1", "--kind", "ack")[1])
+        self.assertIn("action: none", self.orch("report", "--event", "no-reply-1", "--kind", "no-reply")[1])
+
+    def test_retro_gap_rechecks_at_claim_and_severe_friction_bypasses(self):
+        old = self.orch("log", "--event", "retro", "--phase", "start", "--repo", "app", now="2026-11-20T20:00:00Z")[1]
+        claim = old.strip().split("--claim ")[-1]
+        self.orch("log", "--event", "retro", "--repo", "app", "--claim", claim, now="2026-11-20T20:05:00Z")
+        for i in range(3):
+            self.friction(ref=f"PR-{i}")
+        self.assertIn("minimum gap", self.orch("retro-check", "--repo", "app")[1])
+        self.assertIn("minimum gap", self.orch("log", "--event", "retro", "--phase", "start", "--if-due", "--repo", "app")[1])
+        self.friction("P1")
+        self.assertIn("action: run retro", self.orch("retro-check", "--repo", "app")[1])
+
+    def test_filing_cap_counts_dispatch_and_keeps_open_issue_rows_claimed(self):
+        self.assets.write_text("preferences: {retro: {max_groups_per_day: 1}}\n", encoding="utf-8")
+        self.friction(ref="PR-1")
+        self.friction(ref="PR-2")
+        claim = self.orch("log", "--event", "retro", "--repo", "app", "--phase", "start")[1].strip().split("--claim ")[-1]
+        base = ("retro-check", "--repo", "app", "--claim", claim)
+        self.assertIn("action: file group-one", self.orch(*base, "--file", "group-one", "--rows", "1")[1])
+        self.assertIn("ok: linked", self.orch(*base, "--file", "group-one", "--issue", "#11")[1])
+        self.assertIn("already linked", self.orch(*base, "--file", "group-two", "--rows", "1")[1])
+        self.assertIn("action: hold", self.orch(*base, "--file", "group-two", "--rows", "2")[1])
+        self.assertIn("action: dispatch #11", self.orch("retro-check", "--repo", "app", "--dispatch", "#11")[1])
+        self.assertIn("action: hold", self.orch("retro-check", "--repo", "app", "--dispatch", "#12")[1])
+        self.assertEqual(self.orch("log", "--event", "retro", "--repo", "app", "--claim", claim, "--defer-rows", "2")[0], 0)
+        rc, out = self.orch("retro-check", "--repo", "app", "--full")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("row 2:", out)
+        self.assertNotIn("row 1:", out)
