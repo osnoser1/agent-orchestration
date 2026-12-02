@@ -20,6 +20,8 @@ import sys
 import tempfile
 import unittest
 
+from tests._isolation import isolate_module as setUpModule, run_cli
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(HERE)
 ORCH = os.path.join(REPO_ROOT, "skills", "agent-orchestration", "scripts", "orch.py")
@@ -67,8 +69,8 @@ def run(script, case):
             continue
         env = {**os.environ, **case.env}
         argv = case.argv() if callable(case.argv) else case.argv  # a callable builds a fresh fixture per run
-        p = subprocess.run(
-            [sys.executable, "-I", script, *argv, *extra],
+        p = run_cli(
+            script, *argv, *extra,
             cwd=case.cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True,
         )
         results.append((p.returncode, p.stdout.split("\n")[:-1] if p.stdout.endswith("\n") else p.stdout.split("\n")))
@@ -599,16 +601,16 @@ def assert_contract(tc, case, rc, lines, rc_full, full):
 
 def assert_help(tc, script, subcommands, label):
     env = dict(os.environ, COLUMNS="80")
-    top = subprocess.run([sys.executable, "-I", script, "--help"], stdout=subprocess.PIPE, universal_newlines=True, env=env).stdout
+    top = run_cli(script, "--help", stdout=subprocess.PIPE, universal_newlines=True, env=env).stdout
     tc.assertLessEqual(len(top.splitlines()), TOP_HELP_LINES, label)
     # A wrapped usage line takes 2 lines on Python 3.14 and 3 on 3.12 (CI): keep it on one line so the count holds everywhere.
     tc.assertEqual(top.splitlines()[1:2], [""], "%s --help usage must fit on one line" % label)
     tc.assertRegex(top, r"(?i)exit codes?", "%s --help must list the exit codes" % label)
-    w60 = subprocess.run([sys.executable, "-I", script, "--help"], stdout=subprocess.PIPE, universal_newlines=True, env=dict(os.environ, COLUMNS="60")).stdout
-    w200 = subprocess.run([sys.executable, "-I", script, "--help"], stdout=subprocess.PIPE, universal_newlines=True, env=dict(os.environ, COLUMNS="200")).stdout
+    w60 = run_cli(script, "--help", stdout=subprocess.PIPE, universal_newlines=True, env=dict(os.environ, COLUMNS="60")).stdout
+    w200 = run_cli(script, "--help", stdout=subprocess.PIPE, universal_newlines=True, env=dict(os.environ, COLUMNS="200")).stdout
     tc.assertEqual(w60, w200, "%s --help must be invariant to COLUMNS" % label)
     for name in subcommands:
-        out = subprocess.run([sys.executable, "-I", script, name, "--help"], stdout=subprocess.PIPE, universal_newlines=True, env=env).stdout
+        out = run_cli(script, name, "--help", stdout=subprocess.PIPE, universal_newlines=True, env=env).stdout
         tc.assertLessEqual(len(out.splitlines()), HELP_LINES, "%s %s --help is too long" % (label, name))
         tc.assertRegex(out, r"(?m)^example: python3 \S+ %s\b" % re.escape(name), "%s %s --help needs one example" % (label, name))
 

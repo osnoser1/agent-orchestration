@@ -18,6 +18,8 @@ import sys
 import tempfile
 import unittest
 
+from tests._isolation import isolate_module as setUpModule, run_cli
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(HERE)
 SCRIPTS = os.path.join(REPO_ROOT, "skills", "agent-orchestration", "scripts")
@@ -152,8 +154,8 @@ def run_case(argv):
                "AGENT_ORCHESTRATION_ASSETS": os.path.join(tmp, "quota.yaml"), "LANG": "C.UTF-8",
                "CLAUDE_CONFIG_DIR": os.path.join(tmp, "home", ".claude"), "CODEX_HOME": os.path.join(tmp, "home", ".codex")}
         real = [x.replace("<TMP>", tmp).replace("<REPO>", REPO_ROOT) for x in argv]
-        p = subprocess.run([sys.executable, "-I", ORCH, *real], cwd=tmp, env=env, stdout=subprocess.PIPE,
-                           stderr=subprocess.STDOUT, universal_newlines=True, encoding="utf-8", timeout=60)
+        p = run_cli(ORCH, *real, cwd=tmp, env=env, stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT, universal_newlines=True, encoding="utf-8", timeout=60)
         body = "rc: %d\n%s" % (p.returncode, p.stdout)
         for extra, path in (("select", "quota.yaml"), ("select", "quota-orch.yaml"), ("select", "quota-pace.yaml"), ("launch", "payload.json")):
             if argv[0] == extra and "<TMP>/" + path in argv and os.path.exists(os.path.join(tmp, path)):

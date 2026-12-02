@@ -2,9 +2,10 @@
 import json
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
 import unittest
+
+from tests._isolation import isolate_module as setUpModule, run_cli
 
 
 ORCH = Path(__file__).resolve().parents[1] / "skills/agent-orchestration/scripts/orch.py"
@@ -22,8 +23,8 @@ class RetroWorkspace(unittest.TestCase):
         self.plans.mkdir()
 
     def orch(self, *args, cwd=None, now=NOW):
-        p = subprocess.run([sys.executable, str(ORCH), *map(str, args), "--assets", str(self.assets), "--now", now],
-                           cwd=cwd or self.root, capture_output=True, text=True, check=False)
+        p = run_cli(ORCH, *map(str, args), "--assets", str(self.assets), "--now", now,
+                    cwd=cwd or self.root, capture_output=True, text=True, check=False)
         return p.returncode, p.stdout + p.stderr
 
     def git(self, *args, cwd=None):

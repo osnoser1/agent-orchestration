@@ -3,15 +3,57 @@ import importlib.util
 import io
 import json
 import os
+from pathlib import Path
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+
+from tests._isolation import UserStateAccess, isolate_module as setUpModule, protect_paths, run_cli
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _spec = importlib.util.spec_from_file_location("repo_tool", os.path.join(REPO_ROOT, "tools", "repo.py"))
 repo = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(repo)
+
+
+class TestStateIsolation(unittest.TestCase):
+    def test_guard_blocks_user_state_in_process_and_in_the_cli(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp) / "user-config"
+            state.mkdir()
+            ledger = state / "ledger.jsonl"
+            ledger.write_text("original\n", encoding="utf-8")
+            script = Path(REPO_ROOT) / "skills/agent-orchestration/scripts/orch.py"
+            args = ("failure", "test failure", "--ref", "item-1", "--ledger", str(ledger))
+            with protect_paths(state):
+                with self.assertRaisesRegex(UserStateAccess, "user orchestration state"):
+                    ledger.read_text(encoding="utf-8")
+                with self.assertRaisesRegex(UserStateAccess, "use run_cli"):
+                    subprocess.run([sys.executable, "-I", str(script), *args], cwd=tmp, capture_output=True)
+                with self.assertRaisesRegex(AssertionError, "user orchestration state"):
+                    run_cli(script, *args, cwd=tmp, capture_output=True)
+            self.assertEqual(ledger.read_text(encoding="utf-8"), "original\n")
+            self.assertEqual(list(state.iterdir()), [ledger])
+
+    @unittest.skipIf(os.name == "nt", "symlinks can require elevated privileges on Windows")
+    def test_guard_protects_a_config_path_that_points_outside_its_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state = root / "user-config"
+            state.mkdir()
+            ledger = root / "separate-ledger.jsonl"
+            ledger.write_text("original\n", encoding="utf-8")
+            alias = state / "ledger.jsonl"
+            alias.symlink_to(ledger)
+            with protect_paths(state):
+                with self.assertRaisesRegex(UserStateAccess, "user orchestration state"):
+                    alias.read_text(encoding="utf-8")
+            with protect_paths(alias):
+                with self.assertRaisesRegex(UserStateAccess, "user orchestration state"):
+                    ledger.read_text(encoding="utf-8")
 
 
 def fixture_dir(test):
