@@ -18,6 +18,8 @@
 
 <!-- Include red-to-green evidence for script changes and the golden-diff output when snapshots change. -->
 
+<!-- Add an "## Accepted risk" section when the review action calls for entries. Record one line per accepted finding with its rationale. -->
+
 ## Not verified
 
 <!-- What remains unverified, if anything? -->

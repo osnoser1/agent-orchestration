@@ -108,14 +108,15 @@ PREFERENCE_KEYS = (
     "ledger.daily_min_baseline_rows", "ledger.daily_min_ratio", "ledger.daily_timezone", "tick.jitter_seconds",
     "ledger.friction_default_category", "ledger.friction_default_severity",
     "rebalance", "refusal.retries", "review.attest", "review.signal", "review.stop_on_regression", "worker_self_review",
-    "review.after_cap_blocking", "review.max_self_passes",
+    "review.after_cap_blocking", "review.after_cap_nonblocking", "review.max_self_passes",
     "owner_language", "prod_changes", "prod_window_override", "report_acks",
     "retro.bypass_severity", "retro.max_groups_per_day", "retro.min_gap_hours",
 )
 NON_ATTEMPT_EVENTS = ("escalate", "friction", "retro", "dispatch", "filing", "review-round", "self-review", "report")
 REVIEW_RESULTS = ("clean", "findings", "regression", "design-gap")
 REVIEW_BLOCKING_CLASSES = ("regression-vs-base", "security", "data-loss")
-REVIEW_FINDING_CLASSES = (*REVIEW_BLOCKING_CLASSES, "other")
+REVIEW_NONBLOCKING_CLASSES = ("follow-up", "accepted-risk")
+REVIEW_FINDING_CLASSES = (*REVIEW_BLOCKING_CLASSES, *REVIEW_NONBLOCKING_CLASSES, "other")
 REPORT_KINDS = ("update", "ack", "resource-release", "no-reply")
 RETRO_BYPASS = {"off": 0, "critical": 1, "high": 2, "medium": 3, "low": 4}
 COMMIT_SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
@@ -5635,7 +5636,8 @@ def _review_identity(a, assets_path):
 
 def _review_finding_counts(values):
     counts = {}
-    message = "pass --finding-class CLASS or CLASS=COUNT (regression-vs-base, security, data-loss, or other)"
+    message = ("pass --finding-class CLASS or CLASS=COUNT "
+               "(regression-vs-base, security, data-loss, follow-up, or accepted-risk)")
     for value in values:
         kind, sep, count = value.partition("=")
         try:
@@ -5661,7 +5663,7 @@ def _record_review(path, record, now, self_limit):
             raise ValueError("use the original result and evidence or pass a new reviewer turn ID")
         effective = {**previous, **record}
         if event == "review-round" and effective["result"] != "clean":
-            # A null count map records a new review with no classified blockers.
+            # A null map lets a later call classify this round with the same ID.
             effective.setdefault("finding_classes", None)
         if effective != previous:
             effective["ts"] = previous.get("ts") or now.isoformat(timespec="seconds")
@@ -5730,13 +5732,20 @@ def review_round_cmd(a):
                 else "continue self-review if needed or request the cross-family review")
         return 0
     print(f"round: {n}/{options['max_rounds']} for {ref}")
+    outcome = _review_outcome(recorded, n, options)
+    if outcome == "nonblocking":
+        counts = recorded["finding_classes"]
+        accepted = counts.get("accepted-risk", 0) if "accepted-risk" in options["after_cap_nonblocking"] else 0
+        issues = sum(counts.values()) - accepted
+        _action(f"file {issues} follow-up issue(s) and add {accepted} line(s) to Accepted risk in the PR body, then land")
+        return 0
     actions = {
         "clean": "review complete",
-        "follow-up": "file follow-up issue(s) for the remaining findings and land",
+        "classify": "classify remaining findings and rerun review-round with --finding-class and the same --run-id",
         "redesign": "stop-and-redesign; report the finding and round evidence to the orchestrator",
         "continue": "fix the findings and re-review the delta",
     }
-    _action(actions[_review_outcome(recorded, n, options)])
+    _action(actions[outcome])
     return 0
 
 
@@ -5753,7 +5762,7 @@ def _valid_attestation(a, signal, policy, repo_dir, assets, catalog, ap):
         rows = _review_rows(ledger_path, repo, ref, strict=True) if repo else []
         review = rows[-1] if rows else {}
         outcome = _review_outcome(review, len(rows), _review_options(assets, policy))
-        if (outcome not in ("clean", "follow-up") or review.get("head") != head or evidence.get("signal") != signal
+        if (outcome not in ("clean", "nonblocking") or review.get("head") != head or evidence.get("signal") != signal
                 or str(evidence.get("head")).lower() != head
                 or not all(review.get(k) and review[k] == evidence.get(k) for k in ("run_id", "provider"))):
             return False
@@ -7663,6 +7672,12 @@ def _review_blocking_classes(value):
             and len(set(value)) == len(value))
 
 
+def _review_nonblocking_classes(value):
+    if not isinstance(value, list) or any(kind not in REVIEW_NONBLOCKING_CLASSES for kind in value):
+        return False
+    return "follow-up" in value and len(set(value)) == len(value)
+
+
 _PROCESS_MAPS = {
     "Ledger": {"daily_min_ratio": _RATIO, "daily_min_baseline_rows": _POSITIVE_INT, "daily_timezone": _timezone_valid,
                "friction_default_category": _FRICTION_CATEGORY, "friction_default_severity": _FRICTION_SEVERITY},
@@ -7670,7 +7685,8 @@ _PROCESS_MAPS = {
              "pr_hold_hours": _POSITIVE_INT, "signal_timeout_seconds": _POSITIVE_INT, "signals": _NAMES},
     "Board": {"stale_hours": _POSITIVE_INT, "language": _LANGUAGE},
     "Review-options": {"max_rounds": _POSITIVE_INT, "stop_on_regression": _BOOL,
-                       "after_cap_blocking": _review_blocking_classes, "max_self_passes": _RETRY_COUNT},
+                       "after_cap_blocking": _review_blocking_classes,
+                       "after_cap_nonblocking": _review_nonblocking_classes, "max_self_passes": _RETRY_COUNT},
     "Refusal": {"retries": _RETRY_COUNT},
     "Retro": {"max_groups_per_day": _POSITIVE_INT, "min_gap_hours": lambda v: _RETRY_COUNT(v) and v <= 2**31 - 1,
               "bypass_severity": lambda v: isinstance(v, str) and v in RETRO_BYPASS},
@@ -7699,6 +7715,8 @@ def _process_preference_errors(assets):
         ("review.stop_on_regression", _preference(assets, "review.stop_on_regression"), _BOOL, "boolean"),
         ("review.after_cap_blocking", _preference(assets, "review.after_cap_blocking"), _review_blocking_classes,
          "list of distinct regression-vs-base, security, or data-loss classes"),
+        ("review.after_cap_nonblocking", _preference(assets, "review.after_cap_nonblocking"), _review_nonblocking_classes,
+         "list containing follow-up and optionally accepted-risk"),
         ("review.max_self_passes", _preference(assets, "review.max_self_passes"), _RETRY_COUNT, "non-negative integer"),
         ("review.signal", _preference(assets, "review.signal", "none"), _review_signal, "status:<context>, label:<name>, or none"),
         ("review.attest", _preference(assets, "review.attest"), _PROCESS_CHOICES["Review-attest"].__contains__, "reviewer or orchestrator-with-run-id"),
@@ -8215,6 +8233,8 @@ def _review_options(assets, policy):
         "stop_on_regression": _process_option(project, "stop_on_regression", _preference(assets, "review.stop_on_regression"), True, _BOOL),
         "after_cap_blocking": _process_option(project, "after_cap_blocking", _preference(assets, "review.after_cap_blocking"),
                                               REVIEW_BLOCKING_CLASSES, _review_blocking_classes),
+        "after_cap_nonblocking": _process_option(project, "after_cap_nonblocking", _preference(assets, "review.after_cap_nonblocking"),
+                                                 REVIEW_NONBLOCKING_CLASSES, _review_nonblocking_classes),
         "max_self_passes": _process_option(project, "max_self_passes", _preference(assets, "review.max_self_passes"), 2, _RETRY_COUNT),
     }
 
@@ -8224,13 +8244,14 @@ def _review_outcome(record, rounds, options):
     if result == "clean":
         return "clean"
     if rounds >= options["max_rounds"]:
-        counts = record.get("finding_classes")
-        valid_counts = counts is None or (isinstance(counts, dict) and all(
-            kind in REVIEW_FINDING_CLASSES and _POSITIVE_INT(count) for kind, count in counts.items()
-        ))
-        if result in REVIEW_RESULTS and "finding_classes" in record and valid_counts:
-            if not any(kind in (counts or {}) for kind in options["after_cap_blocking"]):
-                return "follow-up"
+        if result in REVIEW_RESULTS and "finding_classes" in record:
+            counts = record["finding_classes"]
+            if counts is None or counts == {}:
+                return "classify"
+            if isinstance(counts, dict) and all(
+                kind in REVIEW_FINDING_CLASSES and _POSITIVE_INT(count) for kind, count in counts.items()
+            ) and not any(kind in counts for kind in options["after_cap_blocking"]):
+                return "nonblocking"
         return "redesign"
     if result == "design-gap" or (result == "regression" and options["stop_on_regression"]):
         return "redesign"
@@ -9177,7 +9198,7 @@ def build_parser():
             p.add_argument("--ref", required=True, help="stable item or PR label across rounds")
             p.add_argument("--run-id", help="reviewer run ID or unique self-review pass ID")
             p.add_argument("--result", choices=REVIEW_RESULTS, help="review result (default: findings)")
-            p.add_argument("--finding-class", action="append", default=[], metavar="CLASS[=COUNT]", help="reproduced blocker class or other (repeatable)")
+            p.add_argument("--finding-class", action="append", default=[], metavar="CLASS[=COUNT]", help="blocker, follow-up, or accepted-risk (repeatable)")
             p.add_argument("--self", dest="self_review", action="store_true", help="record an implementer's self-review pass")
             p.add_argument("--text-only", action="store_true", help="use a diff check for a text-only change")
             p.add_argument("--head", metavar="SHA", help="exact reviewed commit for attestation")

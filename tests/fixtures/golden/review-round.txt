@@ -45,11 +45,11 @@ action: use --text-only by itself or record a review run with its result and evi
 === review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --finding-class other=2
 rc: 0
 round: 1/1 for PR-2
-action: file follow-up issue(s) for the remaining findings and land
+action: file 2 follow-up issue(s) and add 0 line(s) to Accepted risk in the PR body, then land
 === review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --finding-class other=2 --full
 rc: 0
 round: 1/1 for PR-2
-action: file follow-up issue(s) for the remaining findings and land
+action: file 2 follow-up issue(s) and add 0 line(s) to Accepted risk in the PR body, then land
 === review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --finding-class regression-vs-base
 rc: 0
 round: 1/1 for PR-2
@@ -58,6 +58,22 @@ action: stop-and-redesign; report the finding and round evidence to the orchestr
 rc: 0
 round: 1/1 for PR-2
 action: stop-and-redesign; report the finding and round evidence to the orchestrator
+=== review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --finding-class follow-up=2 --finding-class accepted-risk
+rc: 0
+round: 1/1 for PR-2
+action: file 2 follow-up issue(s) and add 1 line(s) to Accepted risk in the PR body, then land
+=== review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --finding-class follow-up=2 --finding-class accepted-risk --full
+rc: 0
+round: 1/1 for PR-2
+action: file 2 follow-up issue(s) and add 1 line(s) to Accepted risk in the PR body, then land
+=== review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --finding-class accepted-risk=2
+rc: 0
+round: 1/1 for PR-2
+action: file 0 follow-up issue(s) and add 2 line(s) to Accepted risk in the PR body, then land
+=== review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --finding-class accepted-risk=2 --full
+rc: 0
+round: 1/1 for PR-2
+action: file 0 follow-up issue(s) and add 2 line(s) to Accepted risk in the PR body, then land
 === review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --self
 rc: 0
 self-review: 1/1 for PR-2

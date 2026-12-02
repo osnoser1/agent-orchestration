@@ -146,6 +146,8 @@ def matrix():
     cap_round = ["review-round", "--repo", "workers", "--ref", "PR-2", "--run-id", "review-2",
                  "--ledger", "<TMP>/ledger.jsonl", *common("review-caps.yaml")]
     review_round += [[*cap_round, "--finding-class", kind] for kind in ("other=2", "regression-vs-base")]
+    review_round.append([*cap_round, "--finding-class", "follow-up=2", "--finding-class", "accepted-risk"])
+    review_round.append([*cap_round, "--finding-class", "accepted-risk=2"])
     review_round.append([*cap_round, "--self"])
     rebalance = [["rebalance", "<TMP>/rebalance.json", "--available", pairs, *common("rebalance.yaml")]
                  for pairs in ("reserve:claude-sonnet-5-5", "reserve:claude-sonnet-5-5,first:claude-sonnet-5-5", "invalid-pair")]
