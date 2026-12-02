@@ -7,6 +7,9 @@
 version: 1
 updated: 2026-11-21
 emergency_efforts: [max, ultra]
+# Fast-mode allowance per unit of standard Codex usage. Source: https://help.openai.com/en/articles/9793128-about-chatgpt-pro-tiers
+quirks:
+  codex: {fast_quota_multiplier: 2.5}
 # Match structured API field values. Keys are provider instances, backends, families, or '*'.
 refusal_patterns:
   "*": ['content_policy_violation', 'safety_policy_violation']

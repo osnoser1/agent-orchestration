@@ -35,7 +35,7 @@ Tiers are Artificial Analysis Intelligence Index floors (higher = smarter) from 
 Destructive or irreversible operations, security/auth/secrets, production data or infra, publishing/releases, or billing/money, plus any extra triggers listed under `High risk:` in repo policy (`references/repo-policy.md`). High risk raises the reviewer tier (`references/review.md`) and requires one user approval before the irreversible step (`SKILL.md` Step 7).
 
 ## Effort knee and missing efforts
-Evaluate rated efforts in order (`none < low < medium < high < xhigh < max < ultra`). Exclude `emergency_efforts` unless the model and effort are listed as `model-id@effort` in `preferences.approved_emergency`. Apply the tier floor, effort knee, and role cap to each eligible effort.
+Evaluate rated efforts in order (`none < low < medium < high < xhigh < max < ultra`). An active `preferences.approved_emergency` grant for `model-id@effort` unlocks that effort on an eligible model. A `model-id` or `provider-id:*` grant also admits matching emergency-cost models and their efforts. Apply the tier floor, effort knee, and role cap to each eligible effort. See [approval windows](assets-updates.md) for expiry.
 1. Pick the lowest rated effort whose score meets the tier floor.
 2. **Effort knee**: if stepping down to the immediately lower rated effort drops the score by `<3` points and the lower score still meets the tier floor, take that lower effort once.
 3. **Missing efforts**: evaluate only rated efforts during selection. When no rated effort meets the floor and higher non-emergency efforts are missing, skip the model and note those efforts for one-time research (`references/research-unrated.md`).
@@ -49,7 +49,7 @@ When `assets.yaml` is missing, default every discovered provider to `status: ok`
    1. Exclude providers with `pay_per_use: true` or `policy: avoid`.
    2. Exclude providers with `status: exhausted`, and models whose quota group has `status: exhausted` (and `status: low` at provider or group level when running with `--fail-on-low`). Providers without `groups` use provider-level status alone.
    3. Exclude models missing from the catalog (note for one-time research).
-   4. Exclude models with `cost: emergency`.
+   4. Require an active model or provider approval for `cost: emergency`.
    5. Exclude models with `rating: unrated` (note for one-time research).
    6. Exclude models whose eligible rated efforts fall below the tier floor.
 2. **Rank** remaining candidates by:
@@ -58,7 +58,7 @@ When `assets.yaml` is missing, default every discovered provider to `status: ok`
    3. **Weak score**: on T3+ work, a model with `confidence: low` or a best eligible rated score within the role's max effort less than 3 points above the tier floor sorts after the others; it stays a candidate.
    4. **Policy**: `ending` > `spend-first` > `normal` > `preserve`.
    5. **Sooner reset/renewal**: earliest future timestamp from `renews` (when `policy: ending`) or the model group's `resets_at` (when present) / provider `resets_at` / `resets` / `renews` (ISO time, date-only as end of day, or cadence `5h`/`daily`/`weekly`/`monthly`).
-   6. **Lower cost class**: `cheap` < `normal` < `expensive`.
+   6. **Lower cost class**: `cheap` < `normal` < `expensive` < `emergency`.
    7. **Lower effort** in the order above, then lower score.
 
 `status: low` and `policy: preserve` only rank a pool lower; neither holds work. Follow the `select` action line, including a manual-reset request when all tier-meeting offers on a provider with `manual_reset: true` are exhausted and restoring that provider would win the selection (`references/assets-updates.md`). Do not add `--fail-on-low` to avoid a `low` pool; it is a pre-flight check that blocks with exit `3` (`references/harnesses.md`, step 5).
@@ -70,6 +70,8 @@ Use the ranking, the effort knee, and each phase's tier to choose a model. Limit
 **Pace without Python**: use a [quota reading](assets-updates.md) from the current window with its reset still ahead. Count a `monthly` window from the same date in the previous month, capped at its last day. Over pace means at least 25% used and usage greater than 1.5 times the percentage elapsed. For a short quota reset, the renewing offer must meet the same tier and constraints. Queue only if all confirmed limits clear within 90 minutes. Retry two minutes after the last blocking reset.
 
 **`select` output**: ends with one `action:` line (`dispatch`, `stage:`, `queue only this step`, `hold until <time>`, `ask the user once`, `rerun select without --fail-on-low`, `fix <argument>`, `no usable model`, or `no tier match`) that maps the outcome to the next step. Skipped candidates print as `note:` lines grouped by reason; `--full` adds the detail lines.
+
+**Service tier.** `providers[].service_tier` defaults to `default`. Use `fast` for standing approval or `fast-when-approved` with `preferences.approved_fast`. The catalog (including local overrides) supplies `quirks.<instance-or-backend>.fast_quota_multiplier`. Follow the dispatch action's `service_tier`, verify it on the harness, and record the effective value with `orch.py log --service-tier default|fast`. The ledger records its quota weight. Rerun `select` before resuming queued or staged work to apply current approvals.
 
 ## Tool needs
 Check `references/harnesses.md` before choosing a provider when the task requires browser, device, or network tools.
