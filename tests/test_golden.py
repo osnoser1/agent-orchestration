@@ -143,6 +143,10 @@ def matrix():
                     for result in ("clean", "findings", "regression", "design-gap")]
     review_round.append(["review-round", "--ref", "PR-2", "--text-only", *led])
     review_round.append(["review-round", "--ref", "PR-2", "--text-only", "--result", "findings", *led])
+    cap_round = ["review-round", "--repo", "workers", "--ref", "PR-2", "--run-id", "review-2",
+                 "--ledger", "<TMP>/ledger.jsonl", *common("review-caps.yaml")]
+    review_round += [[*cap_round, "--finding-class", kind] for kind in ("other=2", "regression-vs-base")]
+    review_round.append([*cap_round, "--self"])
     rebalance = [["rebalance", "<TMP>/rebalance.json", "--available", pairs, *common("rebalance.yaml")]
                  for pairs in ("reserve:claude-sonnet-5-5", "reserve:claude-sonnet-5-5,first:claude-sonnet-5-5", "invalid-pair")]
     prod_check = [["prod-check", "--repo", "<TMP>/prod-policy", "--target", "deploy/live/app", "--now", NOW, *flags]

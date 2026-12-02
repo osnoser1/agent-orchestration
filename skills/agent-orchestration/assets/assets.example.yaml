@@ -45,8 +45,10 @@ preferences:
     stale_hours: 8                               # age of active plan data that marks it stale
     language: en                                # dashboard language tag
   review:
-    max_rounds: 3                               # stop on findings at this review round
+    max_rounds: 3                               # apply the remaining-finding rule from this round
     stop_on_regression: true                    # stop on a regression of the previous fix
+    after_cap_blocking: [regression-vs-base, security, data-loss]
+    max_self_passes: 2                          # implementer passes before independent review (0 skips them)
     signal: none                                # status:<context> | label:<name> | none
     attest: reviewer                            # reviewer | orchestrator-with-run-id
   refusal:

@@ -33,7 +33,7 @@
   orch.py retro-check --repo NAME [--dispatch ITEM | --file GROUP --claim ID [--rows N,... | --issue REF | --release]]
   orch.py tick      <plan.threads.json> [--repo DIR] [--assets F] [--now ISO]
   orch.py rebalance <plan.threads.json> --available provider:model[,...] [--repo DIR]
-  orch.py review-round --ref ITEM [--repo NAME] [--repo-dir DIR] [--run-id ID --result RESULT | --text-only]
+  orch.py review-round --ref ITEM [--repo NAME] [--repo-dir DIR] [--run-id ID [--self | --result RESULT] | --text-only]
   orch.py prod-check --target PATH_OR_HOST [--landed | --active-incident ID | --plan-exception] [--observation-until ISO]
   orch.py report    --event ID --kind update|ack|resource-release|no-reply [--conversation-language TAG]
   orch.py board     [--plans-dir DIR] [--publish F] [--json] [--repo DIR] [--assets F] [--now ISO]
@@ -108,11 +108,14 @@ PREFERENCE_KEYS = (
     "ledger.daily_min_baseline_rows", "ledger.daily_min_ratio", "ledger.daily_timezone", "tick.jitter_seconds",
     "ledger.friction_default_category", "ledger.friction_default_severity",
     "rebalance", "refusal.retries", "review.attest", "review.signal", "review.stop_on_regression", "worker_self_review",
+    "review.after_cap_blocking", "review.max_self_passes",
     "owner_language", "prod_changes", "prod_window_override", "report_acks",
     "retro.bypass_severity", "retro.max_groups_per_day", "retro.min_gap_hours",
 )
-NON_ATTEMPT_EVENTS = ("escalate", "friction", "retro", "dispatch", "filing", "review-round", "report")
+NON_ATTEMPT_EVENTS = ("escalate", "friction", "retro", "dispatch", "filing", "review-round", "self-review", "report")
 REVIEW_RESULTS = ("clean", "findings", "regression", "design-gap")
+REVIEW_BLOCKING_CLASSES = ("regression-vs-base", "security", "data-loss")
+REVIEW_FINDING_CLASSES = (*REVIEW_BLOCKING_CLASSES, "other")
 REPORT_KINDS = ("update", "ack", "resource-release", "no-reply")
 RETRO_BYPASS = {"off": 0, "critical": 1, "high": 2, "medium": 3, "low": 4}
 COMMIT_SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
@@ -5605,10 +5608,10 @@ def _ledger_attempt(path, repo, ref, role, aliases, *, strict=False):
     return current or (next(iter(legacy.values())) if len(legacy) == 1 else {})
 
 
-def _review_rows(path, repo, ref=None, *, strict=False):
+def _review_rows(path, repo, ref=None, *, event="review-round", strict=False):
     rounds = {}
     for pos, row in _ledger_entries(path, strict=strict):
-        if row.get("event") == "review-round" and row.get("repo") == repo and (ref is None or row.get("ref") == ref):
+        if row.get("event") == event and row.get("repo") == repo and (ref is None or row.get("ref") == ref):
             key = (str(row.get("ref")), str(row.get("run_id")) if row.get("run_id") else pos)
             rounds[key] = row  # an evidence update preserves the round's original position
     return list(rounds.values())
@@ -5630,16 +5633,57 @@ def _review_identity(a, assets_path):
             "implementer": implemented["id"], **({"report": a.report} if a.report else {})}
 
 
+def _review_finding_counts(values):
+    counts = {}
+    message = "pass --finding-class CLASS or CLASS=COUNT (regression-vs-base, security, data-loss, or other)"
+    for value in values:
+        kind, sep, count = value.partition("=")
+        try:
+            n = int(count) if sep else 1
+        except ValueError:
+            raise ValueError(message) from None
+        if kind not in REVIEW_FINDING_CLASSES or n < 1:
+            raise ValueError(message)
+        counts[kind] = counts.get(kind, 0) + n
+    return counts
+
+
+def _record_review(path, record, now, self_limit):
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with _file_lock(os.path.realpath(path) + ".reviews.lock"):
+        event, run_id = record["event"], record["run_id"]
+        rows = _review_rows(path, record["repo"], record["ref"], event=event, strict=True)
+        n = next((i for i, row in enumerate(rows, 1) if row.get("run_id") == run_id), len(rows) + 1)
+        if event == "self-review" and (n <= len(rows) or len(rows) >= self_limit):
+            return len(rows), record
+        previous = rows[n - 1] if n <= len(rows) else {}
+        if any(previous.get(k) not in (None, val) for k, val in record.items()):
+            raise ValueError("use the original result and evidence or pass a new reviewer turn ID")
+        effective = {**previous, **record}
+        if event == "review-round" and effective["result"] != "clean":
+            # A null count map records a new review with no classified blockers.
+            effective.setdefault("finding_classes", None)
+        if effective != previous:
+            effective["ts"] = previous.get("ts") or now.isoformat(timespec="seconds")
+            _append_ledger(path, effective)
+        return n, effective
+
+
 def review_round_cmd(a):
     _begin(a)
+    review_fields = (a.result, a.head, a.reviewer, a.implementer, a.report, a.finding_class)
     if a.text_only:
-        if any((a.run_id, a.result, a.head, a.reviewer, a.implementer, a.report)):
+        if a.run_id or a.self_review or any(review_fields):
             _action("use --text-only by itself or record a review run with its result and evidence")
             return 1
         _action("diff-check the text and record the result in the PR")
         return 0
+    if a.self_review and any(review_fields):
+        _action("record --self with a pass ID or record the independent review with its result and evidence")
+        return 1
     if not a.run_id or not RUN_ID.fullmatch(a.run_id):
-        _action("pass --run-id from the independent reviewer run")
+        source = "the self-review pass" if a.self_review else "the independent reviewer run"
+        _action(f"pass --run-id from {source}")
         return 1
     ap = _opt_str(a, "assets") or def_assets()
     assets = _assets_at(ap)
@@ -5657,36 +5701,42 @@ def review_round_cmd(a):
         return 1
     path = _opt_str(a, "ledger") or def_ledger(ap)
     ref = _clean_ref(a.ref)
-    result = a.result or "findings"
+    use_local_policy = a.repo_dir is not None or a.repo is None or repo == _log_repo(None, aliases, repo_dir)
+    policy = _project_options(repo_dir) if use_local_policy else {}
+    options = _review_options(assets, policy)
+    self_limit = options["max_self_passes"]
     try:
-        row = {"event": "review-round", "repo": repo, "ref": ref, "role": "reviewer", "run_id": a.run_id,
-               "result": result, **_review_identity(a, ap)}
-        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-        with _file_lock(os.path.realpath(path) + ".reviews.lock"):
-            rows = _review_rows(path, repo, ref, strict=True)
-            n = next((i for i, r in enumerate(rows, 1) if r.get("run_id") == a.run_id), len(rows) + 1)
-            previous = rows[n - 1] if n <= len(rows) else {}
-            if any(previous.get(k) not in (None, val) for k, val in row.items()):
-                raise ValueError("use the original result and evidence or pass a new reviewer turn ID")
-            if any(previous.get(k) != val for k, val in row.items()):
-                ts = previous.get("ts") or get_now(_opt_str(a, "now")).isoformat(timespec="seconds")
-                _append_ledger(path, {**previous, **row, "ts": ts})
+        row = {"repo": repo, "ref": ref, "run_id": a.run_id}
+        if a.self_review:
+            row.update(event="self-review", role="implementer")
+        else:
+            counts = _review_finding_counts(a.finding_class)
+            result = a.result or "findings"
+            if counts and result == "clean":
+                raise ValueError("pass --finding-class for a review with findings")
+            row.update(event="review-round", role="reviewer", result=result, **_review_identity(a, ap))
+            if counts:
+                row["finding_classes"] = counts
+        n, recorded = _record_review(path, row, get_now(_opt_str(a, "now")), self_limit)
     except (OSError, UnicodeError):
         _action("restore ledger access before recording the review round")
         return 1
     except ValueError as exc:
         _action(str(exc))
         return 1
-    use_local_policy = a.repo_dir is not None or a.repo is None or repo == _log_repo(None, aliases, repo_dir)
-    policy = _project_options(repo_dir) if use_local_policy else {}
-    cap, stop_regression = _review_max_rounds(assets, policy), _review_stop_on_regression(assets, policy)
-    print(f"round: {n}/{cap} for {ref}")
-    if result == "clean":
-        _action("review complete")
-    elif _review_stops(result, n, cap, stop_regression):
-        _action("stop-and-redesign; report the finding and round evidence to the orchestrator")
-    else:
-        _action("fix the findings and re-review the delta")
+    if a.self_review:
+        print(f"self-review: {n}/{self_limit} for {ref}")
+        _action("stop self-review; request the cross-family review" if n >= self_limit
+                else "continue self-review if needed or request the cross-family review")
+        return 0
+    print(f"round: {n}/{options['max_rounds']} for {ref}")
+    actions = {
+        "clean": "review complete",
+        "follow-up": "file follow-up issue(s) for the remaining findings and land",
+        "redesign": "stop-and-redesign; report the finding and round evidence to the orchestrator",
+        "continue": "fix the findings and re-review the delta",
+    }
+    _action(actions[_review_outcome(recorded, n, options)])
     return 0
 
 
@@ -5702,7 +5752,8 @@ def _valid_attestation(a, signal, policy, repo_dir, assets, catalog, ap):
         evidence = _map(_read_json(os.path.expanduser(path)))
         rows = _review_rows(ledger_path, repo, ref, strict=True) if repo else []
         review = rows[-1] if rows else {}
-        if (review.get("result") != "clean" or review.get("head") != head or evidence.get("signal") != signal
+        outcome = _review_outcome(review, len(rows), _review_options(assets, policy))
+        if (outcome not in ("clean", "follow-up") or review.get("head") != head or evidence.get("signal") != signal
                 or str(evidence.get("head")).lower() != head
                 or not all(review.get(k) and review[k] == evidence.get(k) for k in ("run_id", "provider"))):
             return False
@@ -7607,13 +7658,19 @@ def _valid_refusal_patterns(value):
     return True
 
 
+def _review_blocking_classes(value):
+    return (isinstance(value, list) and all(isinstance(kind, str) and kind in REVIEW_BLOCKING_CLASSES for kind in value)
+            and len(set(value)) == len(value))
+
+
 _PROCESS_MAPS = {
     "Ledger": {"daily_min_ratio": _RATIO, "daily_min_baseline_rows": _POSITIVE_INT, "daily_timezone": _timezone_valid,
                "friction_default_category": _FRICTION_CATEGORY, "friction_default_severity": _FRICTION_SEVERITY},
     "Tick": {"interval_minutes": _POSITIVE_INT, "jitter_seconds": _NONNEGATIVE_INT, "stall_minutes": _POSITIVE_INT, "max_quiet_ticks": _POSITIVE_INT,
              "pr_hold_hours": _POSITIVE_INT, "signal_timeout_seconds": _POSITIVE_INT, "signals": _NAMES},
     "Board": {"stale_hours": _POSITIVE_INT, "language": _LANGUAGE},
-    "Review-options": {"max_rounds": _POSITIVE_INT, "stop_on_regression": _BOOL},
+    "Review-options": {"max_rounds": _POSITIVE_INT, "stop_on_regression": _BOOL,
+                       "after_cap_blocking": _review_blocking_classes, "max_self_passes": _RETRY_COUNT},
     "Refusal": {"retries": _RETRY_COUNT},
     "Retro": {"max_groups_per_day": _POSITIVE_INT, "min_gap_hours": lambda v: _RETRY_COUNT(v) and v <= 2**31 - 1,
               "bypass_severity": lambda v: isinstance(v, str) and v in RETRO_BYPASS},
@@ -7640,6 +7697,9 @@ def _process_preference_errors(assets):
         ("board.language", _preference(assets, "board.language"), _LANGUAGE, "language tag"),
         ("review.max_rounds", _preference(assets, "review.max_rounds"), _POSITIVE_INT, "positive integer"),
         ("review.stop_on_regression", _preference(assets, "review.stop_on_regression"), _BOOL, "boolean"),
+        ("review.after_cap_blocking", _preference(assets, "review.after_cap_blocking"), _review_blocking_classes,
+         "list of distinct regression-vs-base, security, or data-loss classes"),
+        ("review.max_self_passes", _preference(assets, "review.max_self_passes"), _RETRY_COUNT, "non-negative integer"),
         ("review.signal", _preference(assets, "review.signal", "none"), _review_signal, "status:<context>, label:<name>, or none"),
         ("review.attest", _preference(assets, "review.attest"), _PROCESS_CHOICES["Review-attest"].__contains__, "reviewer or orchestrator-with-run-id"),
         ("refusal.retries", _preference(assets, "refusal.retries"), _RETRY_COUNT, "non-negative integer"),
@@ -8148,16 +8208,33 @@ def _friction_defaults(assets, policy):
     return category, severity
 
 
-def _review_max_rounds(assets, policy):
-    return _process_option(_map(policy.get("Review-options")), "max_rounds", _preference(assets, "review.max_rounds"), 3)
+def _review_options(assets, policy):
+    project = _map(policy.get("Review-options"))
+    return {
+        "max_rounds": _process_option(project, "max_rounds", _preference(assets, "review.max_rounds"), 3),
+        "stop_on_regression": _process_option(project, "stop_on_regression", _preference(assets, "review.stop_on_regression"), True, _BOOL),
+        "after_cap_blocking": _process_option(project, "after_cap_blocking", _preference(assets, "review.after_cap_blocking"),
+                                              REVIEW_BLOCKING_CLASSES, _review_blocking_classes),
+        "max_self_passes": _process_option(project, "max_self_passes", _preference(assets, "review.max_self_passes"), 2, _RETRY_COUNT),
+    }
 
 
-def _review_stop_on_regression(assets, policy):
-    return _process_option(_map(policy.get("Review-options")), "stop_on_regression", _preference(assets, "review.stop_on_regression"), True, _BOOL)
-
-
-def _review_stops(result, rounds, cap, stop_on_regression):
-    return result != "clean" and (rounds >= cap or result == "design-gap" or (result == "regression" and stop_on_regression))
+def _review_outcome(record, rounds, options):
+    result = record.get("result")
+    if result == "clean":
+        return "clean"
+    if rounds >= options["max_rounds"]:
+        counts = record.get("finding_classes")
+        valid_counts = counts is None or (isinstance(counts, dict) and all(
+            kind in REVIEW_FINDING_CLASSES and _POSITIVE_INT(count) for kind, count in counts.items()
+        ))
+        if result in REVIEW_RESULTS and "finding_classes" in record and valid_counts:
+            if not any(kind in (counts or {}) for kind in options["after_cap_blocking"]):
+                return "follow-up"
+        return "redesign"
+    if result == "design-gap" or (result == "regression" and options["stop_on_regression"]):
+        return "redesign"
+    return "continue"
 
 
 def _process_choice(policy, key, value, default):
@@ -8435,8 +8512,7 @@ def _tick_options(assets, policy):
         "hold": _process_option(project, "pr_hold_hours", _preference(assets, "tick.pr_hold_hours"), 24),
         "timeout": min(local_timeout, project.get("signal_timeout_seconds", local_timeout)),
         "signals": sources, "project_signals": project.get("signals", []),
-        "review_cap": _review_max_rounds(assets, policy),
-        "stop_regression": _review_stop_on_regression(assets, policy),
+        "review": _review_options(assets, policy),
     }
 
 
@@ -8451,11 +8527,11 @@ def _tick_conditions(snapshot, threads, options, now):
         progress = _ts({"ts": t.get("progress_at")})
         if progress and t["state"] in ("running", "waiting", "idle") and now - progress >= timedelta(minutes=options["stall"]):
             conditions[f"stall:{t['id']}"] = f"{label}: no progress for {options['stall']} minutes"
-        rounds, result = options["rounds"].get(_clean_ref(t["ref"]), (0, None))
+        rounds, review = options["rounds"].get(_clean_ref(t["ref"]), (0, {}))
         if _is_int(t.get("review_rounds")) and t["review_rounds"] > rounds:
-            rounds, result = t["review_rounds"], t.get("review_result")
-        if _review_stops(result, rounds, options["review_cap"], options["stop_regression"]):
-            conditions[f"review:{t['id']}"] = f"{label}: {rounds} review rounds require redesign (cap {options['review_cap']})"
+            rounds, review = t["review_rounds"], {"result": t.get("review_result")}
+        if _review_outcome(review, rounds, options["review"]) == "redesign":
+            conditions[f"review:{t['id']}"] = f"{label}: {rounds} review rounds require redesign (cap {options['review']['max_rounds']})"
         held = _ts({"ts": t.get("held_at")})
         if held and now - held >= timedelta(hours=options["hold"]):
             conditions[f"hold:{t['id']}"] = f"{label}: PR held for {options['hold']} hours"
@@ -8505,7 +8581,7 @@ def _observe_tick(now, options, snapshot, threads, state_path):
     for row in _review_rows(options["ledger"], snapshot["repo"]):
         ref = row.get("ref")
         rounds, _ = options["rounds"].get(ref, (0, None))
-        options["rounds"][ref] = rounds + 1, row.get("result")
+        options["rounds"][ref] = rounds + 1, row
     active = _tick_conditions(snapshot, threads, options, now)
     crossings = {k: v for k, v in active.items() if k not in state.get("active", [])}
     interval = options["interval"] * 60
@@ -9099,8 +9175,10 @@ def build_parser():
             p.add_argument("--repo", metavar="NAME", help="canonical repo name")
             p.add_argument("--repo-dir", metavar="DIR", help="target checkout for review policy")
             p.add_argument("--ref", required=True, help="stable item or PR label across rounds")
-            p.add_argument("--run-id", help="independent reviewer run ID")
+            p.add_argument("--run-id", help="reviewer run ID or unique self-review pass ID")
             p.add_argument("--result", choices=REVIEW_RESULTS, help="review result (default: findings)")
+            p.add_argument("--finding-class", action="append", default=[], metavar="CLASS[=COUNT]", help="reproduced blocker class or other (repeatable)")
+            p.add_argument("--self", dest="self_review", action="store_true", help="record an implementer's self-review pass")
             p.add_argument("--text-only", action="store_true", help="use a diff check for a text-only change")
             p.add_argument("--head", metavar="SHA", help="exact reviewed commit for attestation")
             p.add_argument("--reviewer", metavar="P:M@E", help="reviewer's effective instance, model, and effort")

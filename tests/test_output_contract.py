@@ -267,6 +267,10 @@ class OrchContract(unittest.TestCase):
         cases["tick"] = [Case(lambda: ["tick", next(files), *w.common()], 12, ORCH_FINAL,
                               last="worker-29", env=env, cwd=w.dir)]
         review_paths = iter((w.write("", "round-compact.jsonl"), w.write("", "round-full.jsonl")))
+        cap_assets = w.write("preferences: {review: {max_rounds: 1, max_self_passes: 1}}\n", "review-caps.yaml")
+        cap_ledger = w.write("", "review-caps.jsonl")
+        cap_round = ["review-round", "--repo", "app", "--ref", "PR-8", "--run-id", "round-1",
+                     "--ledger", cap_ledger, *w.common(cap_assets)]
         cases["review-round"] = [
             Case(lambda: ["review-round", "--repo", "app", "--ref", "PR-7", "--run-id", "review-1", "--result", "regression",
                           "--ledger", next(review_paths), *w.common()], 2, ORCH_FINAL, env=env, cwd=w.dir,
@@ -274,6 +278,10 @@ class OrchContract(unittest.TestCase):
             Case(["review-round", "--ref", "PR-7", "--text-only", *w.common()], 1, ORCH_FINAL, env=env, cwd=w.dir),
             Case(["review-round", "--ref", "PR-7", "--text-only", "--result", "findings", *w.common()],
                  1, ORCH_FINAL, rc=1, env=env, cwd=w.dir),
+            Case([*cap_round, "--finding-class", "other=2"], 2, ORCH_FINAL, env=env, cwd=w.dir,
+                 shows=("action: file follow-up issue(s) for the remaining findings and land",)),
+            Case([*cap_round, "--self"], 2, ORCH_FINAL, env=env, cwd=w.dir,
+                 shows=("action: stop self-review; request the cross-family review",)),
         ]
         pool_assets = w.write("providers:\n  - id: reserve\n    policy: preserve\n  - id: first\n    policy: spend-first\n", "pools.yaml")
         workers = w.write(json.dumps({"repo": "app", "threads": [
