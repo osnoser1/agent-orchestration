@@ -146,9 +146,11 @@ def matrix():
     rebalance = [["rebalance", "<TMP>/rebalance.json", "--available", pairs, *common("rebalance.yaml")]
                  for pairs in ("reserve:claude-sonnet-5-5", "reserve:claude-sonnet-5-5,first:claude-sonnet-5-5", "invalid-pair")]
     prod_check = [["prod-check", "--repo", "<TMP>/prod-policy", "--target", "deploy/live/app", "--now", NOW, *flags]
-                  for flags in ([], ["--landed"], ["--landed", "--observation-until", "2026-11-20T22:00:00Z"])]
+                  for flags in ([], ["--landed"], ["--landed", "--observation-until", "2026-11-20T22:00:00Z"],
+                                ["--landed", "--observation-until", "2026-11-20T22:00:00"])]
     report = [["report", "--ledger", "<TMP>/ledger.jsonl", "--event", "event-1", "--conversation-language", "es", "--kind", kind]
               for kind in ("update", "ack", "resource-release", "no-reply")]
+    report.append(["report", "--repo", "<TMP>/missing", "--event", "event-2", "--kind", "update", "--now", NOW])
     return {"select": sel, "classify": classify, "history": history, "launch": launch, "escalate": escalate, "land-check": land_check,
             "plan-check": plan_check, "retro-check": retro_check, "exhaust": exhaust, "tick": tick, "ledger-check": ledger_check,
             "review-round": review_round, "rebalance": rebalance, "prod-check": prod_check, "report": report,

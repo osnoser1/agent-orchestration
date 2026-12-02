@@ -16,3 +16,9 @@ action: observe until 2026-11-20T22:00:00+00:00 or ask the owner to shorten the 
 === prod-check --repo <TMP>/prod-policy --target deploy/live/app --now 2026-11-20T21:00:00Z --landed --observation-until 2026-11-20T22:00:00Z --full
 rc: 3
 action: observe until 2026-11-20T22:00:00+00:00 or ask the owner to shorten the window
+=== prod-check --repo <TMP>/prod-policy --target deploy/live/app --now 2026-11-20T21:00:00Z --landed --observation-until 2026-11-20T22:00:00
+rc: 1
+action: pass an ISO timestamp with a UTC offset to --observation-until
+=== prod-check --repo <TMP>/prod-policy --target deploy/live/app --now 2026-11-20T21:00:00Z --landed --observation-until 2026-11-20T22:00:00 --full
+rc: 1
+action: pass an ISO timestamp with a UTC offset to --observation-until
