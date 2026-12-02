@@ -1,0 +1,4 @@
+preferences:
+  review:
+    max_rounds: 1
+    max_self_passes: 1

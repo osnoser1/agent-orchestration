@@ -317,10 +317,116 @@ class ReviewConvergenceTests(RetroWorkspace):
     def test_third_findings_round_stops(self):
         for n in range(1, 4):
             rc, out = self.orch("review-round", "--repo", "app", "--ref", "PR-7", "--run-id", f"review-{n}",
-                                "--result", "findings")
+                                "--result", "findings", "--finding-class", "regression-vs-base")
             self.assertEqual(rc, 0, out)
             self.assertEqual("stop-and-redesign" in out, n == 3)
         self.assertEqual(len(self.rows()), 3)
+
+    def test_only_reproduced_blocking_classes_hold_at_the_cap(self):
+        self.assets.write_text("preferences: {review: {max_rounds: 1}}\n")
+        for kind in ("regression-vs-base", "security", "data-loss", "other"):
+            with self.subTest(kind=kind):
+                args = ("review-round", "--ref", kind, "--run-id", "review-1", "--result", "findings")
+                rc, out = self.orch(*args, "--finding-class", f"{kind}=2", "--finding-class", kind)
+                self.assertEqual(rc, 0, out)
+                self.assertEqual(self.rows()[-1]["finding_classes"], {kind: 3})
+                action = "file 3 follow-up issue(s) and add 0 line(s) to Accepted risk" if kind == "other" else "stop-and-redesign"
+                self.assertIn("action: " + action, out)
+                self.assertIn("action: " + action, self.orch(*args)[1])
+        self.assertEqual(len(self.rows()), 4)
+        for kind in ("security=0", "other=-2", "unknown", "other=two"):
+            with self.subTest(kind=kind):
+                self.assertEqual(self.orch("review-round", "--ref", "bad", "--run-id", "invalid",
+                                           "--finding-class", kind)[0], 1)
+        self.assertEqual(len(self.rows()), 4)
+        rc, out = self.orch("review-round", "--ref", "unclassified", "--run-id", "review-1", "--result", "findings")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("action: classify remaining findings", out)
+
+    def test_review_cap_counts_issues_and_accepted_risks(self):
+        self.assets.write_text("preferences: {review: {max_rounds: 1}}\n")
+        args = ("review-round", "--ref", "PR-7", "--run-id", "review-1", "--result", "findings")
+        rc, out = self.orch(*args, "--finding-class", "follow-up=2", "--finding-class", "accepted-risk",
+                            "--finding-class", "accepted-risk=2")
+        self.assertEqual(rc, 0, out)
+        action = "action: file 2 follow-up issue(s) and add 3 line(s) to Accepted risk in the PR body, then land"
+        self.assertEqual(out.splitlines()[-1], action)
+        self.assertEqual(self.orch(*args)[1].splitlines()[-1], action)
+        self.assertEqual([r["finding_classes"] for r in self.rows()], [{"follow-up": 2, "accepted-risk": 3}])
+
+        other = ("review-round", "--ref", "PR-8", "--run-id", "review-2", "--finding-class", "accepted-risk=2")
+        rc, out = self.orch(*other)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("action: file 0 follow-up issue(s) and add 2 line(s) to Accepted risk", out)
+        rc, out = self.orch("review-round", "--ref", "PR-9", "--run-id", "review-3",
+                            "--finding-class", "accepted-risk", "--finding-class", "security")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("action: stop-and-redesign", out)
+
+    def test_review_cap_can_require_issues_for_accepted_risks(self):
+        self.assets.write_text("preferences: {review: {max_rounds: 1, after_cap_nonblocking: [follow-up]}}\n")
+        args = ("review-round", "--repo", "app", "--ref", "PR-7", "--run-id", "review-1",
+                "--finding-class", "accepted-risk=2")
+        rc, out = self.orch(*args)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("action: file 2 follow-up issue(s) and add 0 line(s) to Accepted risk", out)
+        target = self.root / "target"
+        (target / ".agents").mkdir(parents=True)
+        policy = target / ".agents/orchestration.md"
+        policy.write_text('- Review-options: {"after_cap_nonblocking":["follow-up","accepted-risk"]}\n')
+        rc, out = self.orch(*args, "--repo-dir", target)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("action: file 0 follow-up issue(s) and add 2 line(s) to Accepted risk", out)
+        self.assets.write_text("preferences: {review: {max_rounds: 1}}\n")
+        policy.write_text('- Review-options: {"after_cap_nonblocking":["follow-up"]}\n')
+        self.assertIn("action: file 2 follow-up issue(s) and add 0 line(s) to Accepted risk",
+                      self.orch(*args, "--repo-dir", target)[1])
+        self.assertEqual([r["finding_classes"] for r in self.rows()], [{"accepted-risk": 2}])
+
+    def test_self_review_counts_passes_separately_and_stops_idempotently(self):
+        for ref, pools in (("PR-1", ""), ("PR-2", "providers: [{id: first}]\n"),
+                           ("PR-3", "providers: [{id: first}, {id: second}]\n")):
+            with self.subTest(ref=ref):
+                self.assets.write_text(pools)
+                base = ("review-round", "--ref", ref)
+                args = (*base, "--self", "--run-id")
+                passes = (("pass-1", 1), ("pass-1", 1), ("pass-2", 2), ("pass-3", 2), ("pass-1", 2))
+                for pass_id, expected in passes:
+                    rc, out = self.orch(*args, pass_id)
+                    self.assertEqual(rc, 0, out)
+                    self.assertIn(f"self-review: {expected}/2", out)
+                    self.assertEqual("action: stop self-review; request the cross-family review" in out, expected == 2)
+                rc, out = self.orch(*base, "--run-id", "review-1", "--result", "findings")
+                self.assertEqual(rc, 0, out)
+                self.assertIn("round: 1/3", out)
+                self.assertEqual([r["run_id"] for r in self.rows() if r["ref"] == ref], ["pass-1", "pass-2", "review-1"])
+
+    def test_review_caps_obey_target_policy_and_validate_types(self):
+        self.assets.write_text("preferences: {review: {max_rounds: 1, max_self_passes: 1, after_cap_blocking: [security]}}\n")
+        self.assertEqual(self.orch("check")[0], 0)
+        args = ("review-round", "--ref", "PR-7", "--run-id", "review-1", "--finding-class", "security")
+        self.assertIn("action: stop-and-redesign", self.orch(*args, "--repo", "app")[1])
+        target = self.root / "target"
+        (target / ".agents").mkdir(parents=True)
+        policy = target / ".agents/orchestration.md"
+        policy.write_text('- Repo-name: app\n- Review-options: {"max_self_passes":0,"after_cap_blocking":["data-loss"]}\n')
+        self.assertEqual(self.orch("policy", "--repo", target)[0], 0)
+        self.assertIn("action: file 1 follow-up issue(s)", self.orch(*args, "--repo-dir", target)[1])
+        rc, out = self.orch("review-round", "--repo-dir", target, "--ref", "PR-7", "--self", "--run-id", "pass-1")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("self-review: 0/0", out)
+        self.assertEqual(len(self.rows()), 1)
+        self.assets.write_text("preferences: {review: {max_self_passes: -1, after_cap_blocking: [other],"
+                               " after_cap_nonblocking: [accepted-risk]}}\n")
+        rc, out = self.orch("check", "--full")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("preferences.review.max_self_passes", out)
+        self.assertIn("preferences.review.after_cap_blocking", out)
+        self.assertIn("preferences.review.after_cap_nonblocking", out)
+        policy.write_text('- Review-options: {"after_cap_blocking":"security","max_self_passes":true}\n')
+        self.assertEqual(self.orch("policy", "--repo", target)[0], 1)
+        policy.write_text('- Review-options: {"after_cap_nonblocking":["follow-up","follow-up"]}\n')
+        self.assertEqual(self.orch("policy", "--repo", target)[0], 1)
 
     def test_review_round_idempotence_and_stop_options(self):
         self.assets.write_text("preferences: {review: {stop_on_regression: false, max_rounds: 5}}\n")
@@ -332,6 +438,25 @@ class ReviewConvergenceTests(RetroWorkspace):
         self.assertEqual(len(self.rows()), 1)
         self.assertEqual(self.orch(*options, "--run-id", "first", "--result", "clean")[0], 1)
         self.assertIn("stop-and-redesign", self.orch(*options, "--run-id", "next", "--result", "design-gap")[1])
+
+    def test_review_round_keeps_recorded_result_when_classifying(self):
+        self.assets.write_text("preferences: {review: {max_rounds: 1, stop_on_regression: false}}\n")
+        args = ("review-round", "--ref", "PR-7", "--run-id", "review-1")
+        rc, out = self.orch(*args, "--result", "regression")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("action: classify remaining findings", out)
+        rc, out = self.orch(*args, "--finding-class", "follow-up")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("round: 1/1", out)
+        self.assertIn("action: file 1 follow-up issue", out)
+        self.assertEqual(self.rows()[-1]["result"], "regression")
+        clean = ("review-round", "--ref", "PR-8", "--run-id", "review-2")
+        self.assertEqual(self.orch(*clean, "--result", "clean")[0], 0)
+        before = self.rows()
+        rc, out = self.orch(*clean, "--finding-class", "accepted-risk")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("action: pass --finding-class for a review with findings", out)
+        self.assertEqual(self.rows(), before)
 
     def test_refusal_retries_same_brief_then_moves_to_next_reviewer(self):
         options = ("failure", 'error code: "content_policy_violation"', "--ref", "PR-7", "--provider", "pool-a")
@@ -404,10 +529,10 @@ class ReviewConvergenceTests(RetroWorkspace):
         self.assertEqual(out.splitlines()[-1], "action: restore ledger access to record the refusal before retrying")
         self.assertEqual(self.ledger.read_bytes(), original)
 
-    def review_attempts(self, *, implementer="claude-sonnet-5-5", reviewer="gpt-6-2-sol"):
+    def review_attempts(self, *, ref="PR-7", implementer="claude-sonnet-5-5", reviewer="gpt-6-2-sol"):
         for role, provider, model in (("implementer", "pool-a", implementer), ("reviewer", "pool-b", reviewer)):
             observed = f"{provider}:{model}@high"
-            rc, out = self.orch("log", "--event", "select", "--ref", "PR-7", "--role", role, "--complexity", "standard",
+            rc, out = self.orch("log", "--event", "select", "--ref", ref, "--role", role, "--complexity", "standard",
                                 "--risk", "low", "--provider", provider, "--model", model, "--effort", "high",
                                 "--requested", observed, "--effective", observed)
             self.assertEqual(rc, 0, out)
@@ -438,6 +563,90 @@ class ReviewConvergenceTests(RetroWorkspace):
         self.orch("review-round", "--ref", "PR-7", "--run-id", "review-2", "--result", "findings")
         signal.write_text(json.dumps(evidence))
         self.assertEqual(self.orch(*land, "--head", head)[0], 3)
+
+    def test_at_cap_follow_ups_keep_the_exact_head_attestation_gate(self):
+        (self.root / ".agents").mkdir()
+        (self.root / ".agents/orchestration.md").write_text('- Review-signal: status:cross-review\n- Review-options: {"max_rounds":1}\n')
+        self.review_attempts()
+        head = "a" * 40
+        args = ("review-round", "--ref", "PR-7", "--result", "findings", "--head", head,
+                "--reviewer", "pool-b:gpt-6-2-sol@high", "--implementer", "claude-sonnet-5-5")
+        signal = self.root / "attestation.json"
+        evidence = dict(signal="status:cross-review", run_id="review-1", author_run_id="review-1",
+                        provider="pool-b", model="gpt-6-2-sol", head=head, posted_by="reviewer")
+        signal.write_text(json.dumps(evidence))
+        land = ("land-check", "--ref", "PR-7", "--risk", "low", "--attestation", signal)
+        snapshot = self.plans / "active.threads.json"
+        snapshot.write_text(json.dumps(dict(repo=self.root.name, threads=[
+            dict(id="worker", ref="PR-7", role="implementer", state="running")])))
+        rc, out = self.orch(*args, "--run-id", "review-1")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("action: classify remaining findings", out)
+        self.assertEqual(self.orch(*land, "--head", head)[0], 3)
+        rc, out = self.orch(*args, "--run-id", "review-1", "--finding-class", "accepted-risk")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("action: file 0 follow-up issue(s) and add 1 line(s) to Accepted risk", out)
+        self.assertEqual(self.orch(*land, "--head", head)[0], 0)
+        self.assertEqual(self.orch(*land, "--head", "b" * 40)[0], 3)
+        self.assertNotIn("require redesign", self.orch("tick", snapshot)[1])
+        rc, out = self.orch(*args, "--run-id", "review-2", "--finding-class", "data-loss")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("action: stop-and-redesign", out)
+        signal.write_text(json.dumps({**evidence, "run_id": "review-2", "author_run_id": "review-2"}))
+        self.assertEqual(self.orch(*land, "--head", head)[0], 3)
+        self.assertIn("require redesign", self.orch("tick", snapshot)[1])
+
+    def test_design_gaps_and_regressions_still_block_at_the_cap(self):
+        (self.root / ".agents").mkdir()
+        (self.root / ".agents/orchestration.md").write_text(
+            '- Review-signal: status:cross-review\n- Review-options: {"max_rounds":1,"stop_on_regression":true}\n')
+        head = "a" * 40
+        signal = self.root / "attestation.json"
+        signal.write_text(json.dumps(dict(signal="status:cross-review", run_id="review-1", author_run_id="review-1",
+                                          provider="pool-b", model="gpt-6-2-sol", head=head, posted_by="reviewer")))
+        cases = [(result, kind) for result in ("design-gap", "regression") for kind in (None, "accepted-risk", "follow-up")]
+        for i, (result, kind) in enumerate(cases):
+            ref = f"PR-{i + 10}"
+            self.review_attempts(ref=ref)
+            snapshot = self.plans / f"cap-{i}.threads.json"
+            snapshot.write_text(json.dumps(dict(repo=self.root.name, threads=[
+                dict(id="worker", ref=ref, role="implementer", state="running")])))
+            finding = ("--finding-class", kind) if kind else ()
+            review = ("review-round", "--ref", ref, "--run-id", "review-1", "--result", result, "--head", head,
+                      "--reviewer", "pool-b:gpt-6-2-sol@high", "--implementer", "claude-sonnet-5-5", *finding)
+            land = ("land-check", "--ref", ref, "--risk", "low", "--head", head, "--attestation", signal)
+            checks = ((review, 0, "action: stop-and-redesign"),
+                      (("tick", snapshot), 0, "1 review rounds require redesign"),
+                      (land, 3, "action: hold landing"))
+            for argv, expected_rc, expected_out in checks:
+                with self.subTest(result=result, finding_class=kind, command=argv[0]):
+                    rc, out = self.orch(*argv)
+                    self.assertEqual(rc, expected_rc, out)
+                    self.assertIn(expected_out, out)
+
+    def test_attested_landing_holds_on_invalid_review_options(self):
+        self.assets.write_text("preferences: {review: {max_rounds: 1, after_cap_blocking: []}}\n")
+        (self.root / ".agents").mkdir()
+        policy = self.root / ".agents/orchestration.md"
+        signal_policy = "- Review-signal: status:cross-review\n"
+        policy.write_text(signal_policy)
+        self.review_attempts()
+        head = "a" * 40
+        rc, out = self.orch("review-round", "--ref", "PR-7", "--run-id", "review-1", "--finding-class", "security",
+                            "--head", head, "--reviewer", "pool-b:gpt-6-2-sol@high", "--implementer", "claude-sonnet-5-5")
+        self.assertEqual(rc, 0, out)
+        signal = self.root / "attestation.json"
+        signal.write_text(json.dumps(dict(signal="status:cross-review", run_id="review-1", author_run_id="review-1",
+                                          provider="pool-b", model="gpt-6-2-sol", head=head, posted_by="reviewer")))
+        land = ("land-check", "--ref", "PR-7", "--risk", "low", "--head", head, "--attestation", signal)
+        self.assertEqual(self.orch(*land)[0], 0)
+        invalid = '- Review-options: {"after_cap_blocking":["data_loss"]}\n'
+        policy.write_text(signal_policy + invalid)
+        rc, out = self.orch(*land)
+        self.assertEqual(rc, 3, out)
+        self.assertIn("action: hold landing; repair Review-options in repo policy", out)
+        policy.write_text("- Review-signal: none\n" + invalid)
+        self.assertEqual(self.orch(*land)[0], 0)
 
     def test_review_signal_relay_requires_policy_and_recorded_report(self):
         (self.root / ".agents").mkdir()
@@ -480,7 +689,8 @@ class ReviewConvergenceTests(RetroWorkspace):
         (target / ".agents/orchestration.md").write_text('- Repo-name: app\n- Review-options: {"max_rounds":1}\n')
         args = ("review-round", "--repo-dir", target, "--ref", "PR-2")
         self.assertEqual(self.orch(*args, "--text-only", "--run-id", "first", "--result", "findings")[0], 1)
-        self.assertIn("stop-and-redesign", self.orch(*args, "--run-id", "first", "--result", "findings")[1])
+        self.assertIn("stop-and-redesign", self.orch(*args, "--run-id", "first", "--result", "findings",
+                                                    "--finding-class", "regression-vs-base")[1])
         self.assertEqual(self.rows()[0]["repo"], "app")
         out = self.orch(*args, "--run-id", "first", "--result", "findings", "--head", "b" * 40,
                         "--reviewer", "pool-b:gpt-6-2-sol@high", "--implementer", "claude-sonnet-5-5")[1]
