@@ -33,7 +33,7 @@ class RetroWorkspace(unittest.TestCase):
         return p.returncode, p.stdout + p.stderr
 
     def git(self, *args, cwd=None):
-        subprocess.run(["git", *args], cwd=cwd or self.root, capture_output=True, text=True, check=True)
+        return subprocess.run(["git", *args], cwd=cwd or self.root, capture_output=True, text=True, check=True).stdout.strip()
 
     def rows(self):
         return [json.loads(line) for line in self.ledger.read_text(encoding="utf-8").splitlines()]
@@ -81,6 +81,33 @@ class LedgerAndSupervisionTests(RetroWorkspace):
         self.assertFalse(self.ledger.exists())
         self.assertEqual(self.orch(*self.SELECT, "--repo", "example", cwd=tree)[0], 0)
 
+    def test_logs_use_target_checkout_and_legacy_fields_require_an_alias(self):
+        caller = self.root / "caller"
+        tree = self.root / "wt-linked"
+        caller.mkdir()
+        tree.mkdir()
+        self.git("init", "-q", cwd=tree)
+        self.git("remote", "add", "origin", "https://example.invalid/team/example.git", cwd=tree)
+        nested = tree / "src"
+        nested.mkdir()
+        self.ledger.write_text(json.dumps(dict(event="select", repo="wt-previous", ref="PR-4", provider="pool-a")) + "\n")
+        complete = ("log", "--event", "complete", "--ref", "PR-4", "--outcome", "ok", "--repo-dir", nested)
+        rc, out = self.orch(*complete, cwd=caller)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.rows()[-1]["repo"], "example")
+        self.assertTrue(self.rows()[-1]["select_missing"])
+        self.assertNotIn("provider", self.rows()[-1])
+        self.assets.write_text("preferences: {ledger: {repo_aliases: {wt-previous: example}}}\n")
+        self.assertEqual(self.orch(*complete, cwd=caller)[0], 0)
+        self.assertEqual(self.rows()[-1]["provider"], "pool-a")
+        friction = ("log", "--event", "friction", "--ref", "PR-4", "--note", "dispatch failed", "--repo-dir", nested)
+        self.assertEqual(self.orch(*friction, cwd=caller)[0], 0)
+        self.assertEqual(self.rows()[-1]["repo"], "example")
+        self.git("remote", "remove", "origin", cwd=tree)
+        rc, out = self.orch(*friction, cwd=caller)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("pass --repo <canonical name>", out.splitlines()[-1])
+
     def test_top_level_identity_accepts_t3_names_and_hidden_git_directories(self):
         self.git("init", "-q")
         self.git("remote", "add", "origin", "https://example.invalid/team/t3-widget.git")
@@ -104,7 +131,9 @@ class LedgerAndSupervisionTests(RetroWorkspace):
         self.assertIn("1 select(s) without complete\n  row 1: example/PR-4", out)
         self.assertIn("1 delegation(s) without a select\n  work: PR-8 (reviewer)", out)
         self.assertIn("action: backfill 3 ledger gap(s)", out)
-        self.assertIn("ok: no retro", self.orch("retro-check", "--repo", "example")[1])
+        retro = self.orch("retro-check", "--repo", "example")[1]
+        self.assertIn("action: backfill 3 ledger gap(s)", retro)
+        self.assertIn("no retro for example yet", retro)
         self.assertIn("migrated: 1 row(s)", self.orch("ledger-check", "--migrate")[1])
         self.assertIn("migrated: 0 row(s)", self.orch("ledger-check", "--migrate")[1])
         self.assertTrue(self.ledger.read_text().endswith("invalid line\n"))
@@ -118,6 +147,16 @@ class LedgerAndSupervisionTests(RetroWorkspace):
         self.assertEqual(out.splitlines()[-1], "ok: no ledger gaps found")
         self.snapshot([{**thread, "state": "completed"}])
         self.assertIn("1 select(s) without complete", self.orch("ledger-check", "--repo", "example")[1])
+
+    def test_audit_sees_unlogged_active_dispatches_and_ignores_undispatched_queue(self):
+        worker = dict(id="worker", ref="PR-4", role="implementer", state="running", progress_at=NOW)
+        queued = dict(worker, id="queued", ref="PR-5", state="queued")
+        self.snapshot([worker, queued])
+        rc, out = self.orch("ledger-check", "--repo", "example")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("1 delegation(s) without a select\n  work: PR-4 (implementer)", out)
+        self.assertNotIn("PR-5", out)
+        self.assertIn("action: backfill 1 ledger gap(s)", out)
 
     def test_daily_drop_compares_the_same_local_cutoff_and_validates_thresholds(self):
         def rows(day, count, hour, event):
@@ -135,6 +174,18 @@ class LedgerAndSupervisionTests(RetroWorkspace):
         (self.root / ".agents/orchestration.md").write_text('- Ledger: {"daily_min_ratio":0.2}\n')
         self.assertNotIn("daily friction drop", self.orch("ledger-check", "--repo-dir", self.root)[1])
         self.assertIn("daily total drop for example: 60 -> 13", self.orch("ledger-check", now="2026-11-21T04:00:00Z")[1])
+
+    def test_retro_reports_daily_drop_with_its_backfill_action(self):
+        self.assets.write_text("preferences: {ledger: {daily_timezone: UTC, daily_min_baseline_rows: 2}}\n")
+        rows = [dict(repo="example", ts="2026-11-19T19:00:00Z", event="friction"),
+                dict(repo="example", ts="2026-11-19T20:00:00Z", event="friction"),
+                dict(repo="example", ts="2026-11-19T20:30:00Z", event="retro")]
+        self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        rc, out = self.orch("retro-check", "--repo", "example")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("daily total drop for example: 3 -> 0", out)
+        self.assertIn("daily friction drop for example: 2 -> 0", out)
+        self.assertTrue(out.splitlines()[-1].startswith("action: investigate 2 daily ledger drop(s)"), out)
 
     def test_retro_reports_current_ledger_gaps_and_preserves_due_decision(self):
         self.snapshot([dict(id="active", ref="PR-5", role="implementer", state="running")])
@@ -217,6 +268,59 @@ class LedgerAndSupervisionTests(RetroWorkspace):
         self.assertEqual(board["plans"][0]["threads"][0]["id"], "worker-1")
         self.assertEqual(board["stale_plans"], ["work"])
 
+    def test_tick_reports_actual_age_once_per_progress_episode_and_obeys_work_bounds(self):
+        self.assets.write_text('preferences: {tick: {stall_minutes_by_work_type: {verification: 90, reviewer: 30}}}\n')
+        (self.root / ".agents").mkdir()
+        (self.root / ".agents/orchestration.md").write_text('- Tick: {"stall_minutes_by_work_type":{"verification":120}}\n')
+        worker = dict(id="worker", ref="PR-4", role="implementer", state="running",
+                      work_type="verification", progress_at="2026-11-20T19:30:00Z", run_id="run-1")
+        reviewer = dict(id="reviewer", ref="PR-5", role="reviewer", state="idle", progress_at="2026-11-20T20:20:00Z")
+        snapshot = self.snapshot([worker, reviewer])
+        rc, out = self.orch("tick", snapshot)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("reviewer: no progress for 40 min", out)
+        self.assertIn("reviewer limit 30 min", out)
+        self.assertIn("last progress 2026-11-20T20:20:00+00:00", out)
+        self.assertNotIn("worker:", out)
+        self.assertIn("confirm stop before any replacement", out)
+        self.assertIn("action: none", self.orch("tick", snapshot)[1])
+        out = self.orch("tick", snapshot, now="2026-11-20T21:30:00Z")[1]
+        self.assertIn("worker: no progress for 120 min", out)
+        self.assertIn("verification limit 120 min", out)
+        self.snapshot([dict(worker, progress_at="2026-11-20T21:10:00Z", run_id="run-2"), reviewer])
+        out = self.orch("tick", snapshot, now="2026-11-20T23:30:00Z")[1]
+        self.assertEqual(out.count("no progress"), 1, out)
+        self.assertIn("worker: no progress for 140 min", out)
+
+    def test_tick_excludes_waits_notifying_children_and_idle_threads_without_work(self):
+        stale = "2026-11-20T14:00:00Z"
+        thread = dict(id="command", ref="PR-4", role="implementer", state="running", progress_at=stale, run_id="start")
+        idle = dict(thread, id="idle", state="idle", pending_work=False)
+        notifying = dict(thread, id="notify", notifies=True)
+        unknown = dict(thread, id="unknown", state="waiting")
+        others = [dict(thread, id="approval", state="idle", wait_kind="approval"),
+                  dict(thread, id="reset", state="waiting", wait_kind="provider-reset"), idle, notifying, unknown]
+        snapshot = self.snapshot([dict(thread, wait_kind="command"), *others])
+        rc, out = self.orch("tick", snapshot)
+        self.assertEqual((rc, out), (0, "action: none\n"))
+        self.snapshot([dict(thread, run_id="resumed"), *others])
+        self.assertEqual(self.orch("tick", snapshot, now="2026-11-20T21:01:00Z")[1], "action: none\n")
+        out = self.orch("tick", snapshot, now="2026-11-20T22:01:00Z")[1]
+        self.assertIn("command: no progress for 60 min", out)
+        self.assertEqual(out.count("no progress"), 1, out)
+
+    def test_tick_progress_does_not_depend_on_provider_inventory_or_usage(self):
+        thread = dict(id="worker", ref="PR-4", role="implementer", state="running", progress_at="2026-11-20T20:50:00Z")
+        snapshot = self.snapshot([thread])
+        for providers in ("", "providers: [{id: pool-a, backend: claude}]\n",
+                          "providers: [{id: pool-a, backend: claude}, {id: pool-b, backend: claude}]\n"):
+            with self.subTest(providers=providers):
+                self.assets.write_text(providers + "preferences: {tick: {stall_minutes: 10}}\n")
+                (self.plans / "work.tick.json").unlink(missing_ok=True)
+                rc, out = self.orch("tick", snapshot)
+                self.assertEqual(rc, 0, out)
+                self.assertIn("worker: no progress for 10 min", out)
+
     def test_tick_policy_signal_limits_and_stop_rules(self):
         self.assets.write_text('preferences:\n  tick:\n    max_quiet_ticks: 9\n    signals: {memory: ["false"]}\n', encoding="utf-8")
         (self.root / ".agents").mkdir()
@@ -259,14 +363,14 @@ class LedgerAndSupervisionTests(RetroWorkspace):
     def test_check_validates_all_supervision_settings(self):
         self.assets.write_text('''preferences:
   ledger: {repo_aliases: invalid, daily_timezone: invalid, daily_min_ratio: 1.5, daily_min_baseline_rows: 0}
-  tick: {interval_minutes: -5, stall_minutes: zero, max_quiet_ticks: 0, pr_hold_hours: -1, jitter_seconds: -1, signal_timeout_seconds: false, signals: {ram: [check-ram, --max-gb, 32]}}
+  tick: {interval_minutes: -5, stall_minutes: zero, stall_minutes_by_work_type: {verification: 0}, max_quiet_ticks: 0, pr_hold_hours: -1, jitter_seconds: -1, signal_timeout_seconds: false, signals: {ram: [check-ram, --max-gb, 32]}}
   board: {stale_hours: -3, language: '123 bad!'}
   review: {max_rounds: 0}
 ''')
         rc, out = self.orch("check", "--full")
         self.assertEqual(rc, 1, out)
         for key in ("ledger.repo_aliases", "ledger.daily_timezone", "ledger.daily_min_ratio", "ledger.daily_min_baseline_rows",
-                    "tick.interval_minutes", "tick.jitter_seconds", "tick.stall_minutes", "tick.max_quiet_ticks",
+                    "tick.interval_minutes", "tick.jitter_seconds", "tick.stall_minutes", "tick.stall_minutes_by_work_type", "tick.max_quiet_ticks",
                     "tick.pr_hold_hours", "tick.signal_timeout_seconds", "tick.signals", "board.stale_hours", "board.language", "review.max_rounds"):
             self.assertIn("preferences." + key, out)
         self.assets.write_bytes(b"\xff")
@@ -314,6 +418,91 @@ class LedgerAndSupervisionTests(RetroWorkspace):
 
 
 class ReviewConvergenceTests(RetroWorkspace):
+    def review_checkout(self):
+        checkout = self.root / "example"
+        checkout.mkdir()
+        self.git("init", "-q", cwd=checkout)
+        return checkout
+
+    def review_commit(self, checkout, text):
+        (checkout / "file.txt").write_text(text, encoding="utf-8")
+        self.git("add", "file.txt", cwd=checkout)
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false",
+                 "-c", "core.hooksPath=/dev/null", "commit", "--date", NOW, "-m", text, cwd=checkout)
+        return self.git("rev-parse", "HEAD", cwd=checkout)
+
+    def test_review_evidence_pins_range_and_names_the_tree_diff_after_an_amend(self):
+        checkout = self.review_checkout()
+        base = self.review_commit(checkout, "base")
+        first = self.review_commit(checkout, "first")
+        review = ("review-round", "--ref", "PR-7", "--repo-dir", checkout, "--base", base, "--result", "clean",
+                  "--evidence", "unit:passed", "--evidence", "https://example.invalid/checks/1")
+        land = ("land-check", "--ref", "PR-7", "--repo", checkout, "--base", base, "--risk", "low")
+        rc, out = self.orch(*review, "--run-id", "review-1", "--head", first)
+        self.assertEqual(rc, 0, out)
+        self.assertIn(f"{base}..{first} (full", out)
+        self.assertEqual(self.rows()[0]["evidence"], ["unit:passed", "https://example.invalid/checks/1"])
+        self.assertIn("action: land now", self.orch(*land)[1])
+        self.git("reset", "--hard", base, cwd=checkout)
+        head = self.review_commit(checkout, "rewritten")
+        rc, out = self.orch(*land)
+        self.assertEqual(rc, 3, out)
+        self.assertIn("stale", out)
+        self.assertIn(f"{first}..{head}", out)
+        self.assertIn("hold landing; re-review the delta", out)
+        self.assertEqual(self.orch(*review, "--run-id", "review-1", "--head", head)[0], 1)
+        rc, out = self.orch(*review, "--run-id", "review-2", "--head", head, "--delta-from", first)
+        self.assertEqual(rc, 0, out)
+        self.assertIn(f"{first}..{head} (delta", out)
+        self.assertEqual(self.rows()[-1]["base"], base)
+        self.assertEqual(self.rows()[-1]["delta_from"], first)
+        self.assertIn("action: land now", self.orch(*land)[1])
+        self.assertEqual(self.orch(*review, "--run-id", "late-review", "--head", first)[0], 0)
+        self.assertIn("action: land now", self.orch(*land)[1])
+        self.assertIn("re-review the full range", self.orch("land-check", "--repo", checkout, "--ref", "PR-7",
+                                                            "--risk", "low", "--base", first)[1])
+
+    def test_dirty_and_uncovered_ranges_cannot_satisfy_landing(self):
+        checkout = self.review_checkout()
+        base = self.review_commit(checkout, "base")
+        head = self.review_commit(checkout, "first")
+        review = ("review-round", "--ref", "PR-7", "--repo-dir", checkout, "--base", base,
+                  "--head", head, "--evidence", "unit:passed", "--result", "clean")
+        land = ("land-check", "--ref", "PR-7", "--repo", checkout, "--base", base, "--risk", "low")
+        self.assertIn("record a full review", self.orch(*land)[1])
+        self.assertEqual(self.orch(*review, "--run-id", "invalid", "--delta-from", base)[0], 1)
+        (checkout / "unfinished.txt").write_text("uncommitted", encoding="utf-8")
+        rc, out = self.orch(*review, "--run-id", "dirty")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("dirty tree", out)
+        self.assertTrue(self.rows()[-1]["dirty"])
+        (checkout / "unfinished.txt").unlink()
+        self.assertIn("dirty tree", self.orch(*land)[1])
+        self.assertEqual(self.orch(*review, "--run-id", "clean")[0], 0)
+        self.assertIn("action: land now", self.orch(*land)[1])
+        self.assertEqual(self.orch("land-check", "--ref", "PR-7", "--repo", checkout, "--risk", "low")[0], 3)
+
+    def test_range_evidence_keeps_the_exact_head_attestation_gate(self):
+        checkout = self.review_checkout()
+        (checkout / ".agents").mkdir()
+        (checkout / ".agents/orchestration.md").write_text("- Review-signal: status:cross-review\n")
+        self.git("add", ".agents", cwd=checkout)
+        base = self.review_commit(checkout, "base")
+        head = self.review_commit(checkout, "first")
+        self.review_attempts(cwd=checkout)
+        rc, out = self.orch("review-round", "--ref", "PR-7", "--run-id", "review-1", "--repo-dir", checkout,
+                            "--base", base, "--head", head, "--result", "clean", "--reviewer", "pool-b:gpt-6-2-sol@high",
+                            "--implementer", "claude-sonnet-5-5", "--report", "https://example.invalid/reviews/1")
+        self.assertEqual(rc, 0, out)
+        land = ("land-check", "--ref", "PR-7", "--risk", "low", "--repo", checkout, "--base", base, "--head", head)
+        self.assertEqual(self.orch(*land)[0], 3)
+        signal = self.root / "attestation.json"
+        evidence = dict(signal="status:cross-review", run_id="review-1", author_run_id="review-1",
+                        provider="pool-b", model="gpt-6-2-sol", head=base, posted_by="reviewer")
+        signal.write_text(json.dumps(evidence))
+        self.assertEqual(self.orch(*land, "--attestation", signal)[0], 3)
+        signal.write_text(json.dumps(dict(evidence, head=head)))
+        self.assertEqual(self.orch(*land, "--attestation", signal)[0], 0)
     def test_third_findings_round_stops(self):
         for n in range(1, 4):
             rc, out = self.orch("review-round", "--repo", "app", "--ref", "PR-7", "--run-id", f"review-{n}",
@@ -529,12 +718,12 @@ class ReviewConvergenceTests(RetroWorkspace):
         self.assertEqual(out.splitlines()[-1], "action: restore ledger access to record the refusal before retrying")
         self.assertEqual(self.ledger.read_bytes(), original)
 
-    def review_attempts(self, *, ref="PR-7", implementer="claude-sonnet-5-5", reviewer="gpt-6-2-sol"):
+    def review_attempts(self, *, ref="PR-7", implementer="claude-sonnet-5-5", reviewer="gpt-6-2-sol", cwd=None):
         for role, provider, model in (("implementer", "pool-a", implementer), ("reviewer", "pool-b", reviewer)):
             observed = f"{provider}:{model}@high"
             rc, out = self.orch("log", "--event", "select", "--ref", ref, "--role", role, "--complexity", "standard",
                                 "--risk", "low", "--provider", provider, "--model", model, "--effort", "high",
-                                "--requested", observed, "--effective", observed)
+                                "--requested", observed, "--effective", observed, cwd=cwd)
             self.assertEqual(rc, 0, out)
 
     def test_reviewer_attestation_checks_actual_review_and_exact_head(self):

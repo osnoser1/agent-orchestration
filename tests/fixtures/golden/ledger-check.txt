@@ -12,10 +12,14 @@ rc: 0
 ok: no ledger gaps found
 === ledger-check --ledger <TMP>/ledger.jsonl --plans-dir <TMP> --repo workers --now 2026-11-20T21:00:00Z
 rc: 0
-ok: no ledger gaps found
+ledger: 1 delegation(s) without a select
+  worker: PR-2 (implementer)
+action: backfill 1 ledger gap(s) and map suspicious names via preferences.ledger.repo_aliases
 === ledger-check --ledger <TMP>/ledger.jsonl --plans-dir <TMP> --repo workers --now 2026-11-20T21:00:00Z --full
 rc: 0
-ok: no ledger gaps found
+ledger: 1 delegation(s) without a select
+  worker: PR-2 (implementer)
+action: backfill 1 ledger gap(s) and map suspicious names via preferences.ledger.repo_aliases
 === ledger-check --ledger <TMP>/ledger-daily.jsonl --assets <TMP>/ledger-daily.yaml --now 2026-11-20T21:00:00Z
 rc: 0
 ledger: daily total drop for all repos: 3 -> 1 at the same cutoff

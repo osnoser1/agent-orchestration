@@ -10,6 +10,7 @@ import concurrent.futures
 import contextlib
 import difflib
 import io
+import json
 import os
 import re
 import shutil
@@ -131,6 +132,11 @@ def matrix():
         ["land-check", "--ref", "PR-37", "--risk", "high", *lc_base, "--now", NOW],
         ["land-check", "--ref", "PR-38", "--risk", "high", "--available", "claude:claude-opus-5-5", *lc_base, "--now", NOW],
     ]
+    review_ledger = ["--ledger", "<TMP>/evidence.jsonl", "--now", NOW]
+    ranged_land = ["land-check", "--repo", "<TMP>/review-tree", "--ref", "PR-2", "--risk", "low", *review_ledger]
+    land_check += [[*ranged_land, "--base", "<REVIEW_BASE>"],
+                   [*ranged_land, "--base", "<REVIEW_PRIOR>"],
+                   [*ranged_land, "--base", "<REVIEW_BASE>", "--head", "<REVIEW_PRIOR>"]]
     plan_check = [["plan-check", "<TMP>/" + f, *x] for f in ("plan-bounded.md", "plan-log.md", "missing.md", "plan-items.md")
                   for x in ([], ["--max-lines", "3", "--max-kb", "1"])]
     retro_check = [["retro-check", "--repo", r, "--ledger", "<TMP>/ledger.jsonl"] for r in ("demo", "shop", "project-c", "/src/none")]
@@ -140,6 +146,8 @@ def matrix():
                     for when in (NOW, "2026-11-21T02:30:00Z")]
     retro_check += [["retro-check", "--repo", "running", "--claim", "fixture-claim", "--ledger", "<TMP>/ledger.jsonl", "--now", NOW, *flags]
                     for flags in ([], ["--file", "group-1", "--rows", "21"])]
+    retro_check.append(["retro-check", "--repo", "example", "--ledger", "<TMP>/ledger-daily.jsonl",
+                        "--assets", "<TMP>/ledger-daily.yaml", "--now", NOW])
     tick = [["tick", "<TMP>/worker.threads.json", "--now", when] for when in (NOW, "2026-11-21T02:30:00Z")]
     ledger_check = [["ledger-check", "--ledger", "<TMP>/ledger.jsonl", "--plans-dir", "<TMP>", "--repo", repo, "--now", NOW]
                     for repo in ("shop", "demo", "workers")]
@@ -156,6 +164,10 @@ def matrix():
     review_round.append([*cap_round, "--result", "design-gap"])
     review_round.append([*cap_round, "--result", "regression", "--finding-class", "accepted-risk"])
     review_round.append([*cap_round, "--self"])
+    ranged_review = ["review-round", "--repo-dir", "<TMP>/review-tree", "--ref", "PR-2",
+                     "--run-id", "review-next", "--base", "<REVIEW_BASE>", "--head", "<REVIEW_HEAD>",
+                     "--evidence", "unit:passed", "--result", "clean", *review_ledger]
+    review_round += [ranged_review, [*ranged_review, "--delta-from", "<REVIEW_PRIOR>"], [*ranged_review, "--dirty"]]
     rebalance = [["rebalance", "<TMP>/rebalance.json", "--available", pairs, *common("rebalance.yaml")]
                  for pairs in ("reserve:claude-sonnet-5-5", "reserve:claude-sonnet-5-5,first:claude-sonnet-5-5", "invalid-pair")]
     prod_check = [["prod-check", "--repo", "<TMP>/prod-policy", "--target", "deploy/live/app", "--now", NOW, *flags]
@@ -171,6 +183,30 @@ def matrix():
                      + [["board", "--assets", "<TMP>/quota.yaml"]]}
 
 
+def review_revisions(tmp, env):
+    checkout = os.path.join(tmp, "review-tree")
+    os.mkdir(checkout)
+    git_env = dict(env, GIT_AUTHOR_NAME="Test", GIT_AUTHOR_EMAIL="test@example.invalid",
+                   GIT_COMMITTER_NAME="Test", GIT_COMMITTER_EMAIL="test@example.invalid",
+                   GIT_AUTHOR_DATE=NOW, GIT_COMMITTER_DATE=NOW)
+
+    def git(*args, stdin=""):
+        return subprocess.run(["git", *args], cwd=checkout, env=git_env, check=True, input=stdin,
+                              text=True, capture_output=True).stdout.strip()
+
+    git("init", "-q", "--object-format=sha1")
+    tree = git("mktree")
+    base = git("commit-tree", tree, "-m", "base")
+    prior = git("commit-tree", tree, "-p", base, "-m", "prior")
+    head = git("commit-tree", tree, "-p", base, "-m", "head")
+    git("checkout", "-q", "--detach", head)
+    row = dict(event="review-round", repo="review-tree", ref="PR-2", run_id="review-initial", result="clean",
+               base=base, head=prior, dirty=False, evidence=["unit:passed"])
+    with open(os.path.join(tmp, "evidence.jsonl"), "w", encoding="utf-8") as fh:
+        fh.write(json.dumps(row) + "\n")
+    return {"<REVIEW_BASE>": base, "<REVIEW_PRIOR>": prior, "<REVIEW_HEAD>": head}
+
+
 def run_case(argv):
     """Run one argv in a fresh temp copy of the inputs; return the normalised snapshot body."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -183,7 +219,8 @@ def run_case(argv):
         env = {"HOME": os.path.join(tmp, "home"), "PATH": os.environ.get("PATH", ""), "NO_COLOR": "1",
                "AGENT_ORCHESTRATION_ASSETS": os.path.join(tmp, "quota.yaml"), "LANG": "C.UTF-8",
                "CLAUDE_CONFIG_DIR": os.path.join(tmp, "home", ".claude"), "CODEX_HOME": os.path.join(tmp, "home", ".codex")}
-        real = [x.replace("<TMP>", tmp).replace("<REPO>", REPO_ROOT) for x in argv]
+        revisions = review_revisions(tmp, env) if any(x.startswith("<REVIEW_") for x in argv) else {}
+        real = [revisions.get(x, x).replace("<TMP>", tmp).replace("<REPO>", REPO_ROOT) for x in argv]
         p = run_cli(ORCH, *real, cwd=tmp, env=env, stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT, universal_newlines=True, encoding="utf-8", timeout=60)
         body = "rc: %d\n%s" % (p.returncode, p.stdout)
@@ -196,6 +233,8 @@ def run_case(argv):
         # the bare temp folder name too: commands that hide absolute paths print only a folder's last segment
         for src, dst in ((os.path.realpath(tmp), "<TMP>"), (tmp, "<TMP>"), (REPO_ROOT, "<REPO>"), (os.path.basename(tmp), "<TMP>")):
             body = body.replace(src, dst)
+        for placeholder, commit in revisions.items():
+            body = body.replace(commit, placeholder)
         return body
 
 
