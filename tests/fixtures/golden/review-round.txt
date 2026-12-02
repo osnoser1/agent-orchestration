@@ -74,6 +74,22 @@ action: file 0 follow-up issue(s) and add 2 line(s) to Accepted risk in the PR b
 rc: 0
 round: 1/1 for PR-2
 action: file 0 follow-up issue(s) and add 2 line(s) to Accepted risk in the PR body, then land
+=== review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --result design-gap
+rc: 0
+round: 1/1 for PR-2
+action: stop-and-redesign; report the finding and round evidence to the orchestrator
+=== review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --result design-gap --full
+rc: 0
+round: 1/1 for PR-2
+action: stop-and-redesign; report the finding and round evidence to the orchestrator
+=== review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --result regression --finding-class accepted-risk
+rc: 0
+round: 1/1 for PR-2
+action: stop-and-redesign; report the finding and round evidence to the orchestrator
+=== review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --result regression --finding-class accepted-risk --full
+rc: 0
+round: 1/1 for PR-2
+action: stop-and-redesign; report the finding and round evidence to the orchestrator
 === review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --self
 rc: 0
 self-review: 1/1 for PR-2

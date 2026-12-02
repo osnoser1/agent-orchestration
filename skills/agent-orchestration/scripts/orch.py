@@ -5249,6 +5249,9 @@ def land_check_cmd(a):
         return 3
     signal = policy.get("Review-signal", preference_signal)
     if signal != "none":
+        if "Review-options" in loaded["fields"] and policy.get("Review-options") is None:
+            _action("hold landing; repair Review-options in repo policy")
+            return 3
         catalog = load_catalog_with_local(cpath, ap) if os.path.exists(cpath) else {"models": []}
         if not _valid_attestation(a, signal, policy, repo_dir, assets, catalog, ap):
             _action("hold landing; verify the cross-family review attestation for this exact head")
@@ -5662,9 +5665,14 @@ def _record_review(path, record, now, self_limit):
         if any(previous.get(k) not in (None, val) for k, val in record.items()):
             raise ValueError("use the original result and evidence or pass a new reviewer turn ID")
         effective = {**previous, **record}
-        if event == "review-round" and effective["result"] != "clean":
-            # A null map lets a later call classify this round with the same ID.
-            effective.setdefault("finding_classes", None)
+        if event == "review-round":
+            result = effective.get("result") or "findings"
+            if result == "clean" and "finding_classes" in record:
+                raise ValueError("pass --finding-class for a review with findings")
+            effective["result"] = result
+            if result != "clean":
+                # A null map lets a later call classify this round with the same ID.
+                effective.setdefault("finding_classes", None)
         if effective != previous:
             effective["ts"] = previous.get("ts") or now.isoformat(timespec="seconds")
             _append_ledger(path, effective)
@@ -5713,10 +5721,9 @@ def review_round_cmd(a):
             row.update(event="self-review", role="implementer")
         else:
             counts = _review_finding_counts(a.finding_class)
-            result = a.result or "findings"
-            if counts and result == "clean":
-                raise ValueError("pass --finding-class for a review with findings")
-            row.update(event="review-round", role="reviewer", result=result, **_review_identity(a, ap))
+            row.update(event="review-round", role="reviewer", **_review_identity(a, ap))
+            if a.result is not None:
+                row["result"] = a.result
             if counts:
                 row["finding_classes"] = counts
         n, recorded = _record_review(path, row, get_now(_opt_str(a, "now")), self_limit)
@@ -8243,6 +8250,8 @@ def _review_outcome(record, rounds, options):
     result = record.get("result")
     if result == "clean":
         return "clean"
+    if result == "design-gap" or (result == "regression" and options["stop_on_regression"]):
+        return "redesign"
     if rounds >= options["max_rounds"]:
         if result in REVIEW_RESULTS and "finding_classes" in record:
             counts = record["finding_classes"]
@@ -8252,8 +8261,6 @@ def _review_outcome(record, rounds, options):
                 kind in REVIEW_FINDING_CLASSES and _POSITIVE_INT(count) for kind, count in counts.items()
             ) and not any(kind in counts for kind in options["after_cap_blocking"]):
                 return "nonblocking"
-        return "redesign"
-    if result == "design-gap" or (result == "regression" and options["stop_on_regression"]):
         return "redesign"
     return "continue"
 

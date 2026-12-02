@@ -439,6 +439,25 @@ class ReviewConvergenceTests(RetroWorkspace):
         self.assertEqual(self.orch(*options, "--run-id", "first", "--result", "clean")[0], 1)
         self.assertIn("stop-and-redesign", self.orch(*options, "--run-id", "next", "--result", "design-gap")[1])
 
+    def test_review_round_keeps_recorded_result_when_classifying(self):
+        self.assets.write_text("preferences: {review: {max_rounds: 1, stop_on_regression: false}}\n")
+        args = ("review-round", "--ref", "PR-7", "--run-id", "review-1")
+        rc, out = self.orch(*args, "--result", "regression")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("action: classify remaining findings", out)
+        rc, out = self.orch(*args, "--finding-class", "follow-up")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("round: 1/1", out)
+        self.assertIn("action: file 1 follow-up issue", out)
+        self.assertEqual(self.rows()[-1]["result"], "regression")
+        clean = ("review-round", "--ref", "PR-8", "--run-id", "review-2")
+        self.assertEqual(self.orch(*clean, "--result", "clean")[0], 0)
+        before = self.rows()
+        rc, out = self.orch(*clean, "--finding-class", "accepted-risk")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("action: pass --finding-class for a review with findings", out)
+        self.assertEqual(self.rows(), before)
+
     def test_refusal_retries_same_brief_then_moves_to_next_reviewer(self):
         options = ("failure", 'error code: "content_policy_violation"', "--ref", "PR-7", "--provider", "pool-a")
         rc, out = self.orch(*options, "--run-id", "review-1")
@@ -510,10 +529,10 @@ class ReviewConvergenceTests(RetroWorkspace):
         self.assertEqual(out.splitlines()[-1], "action: restore ledger access to record the refusal before retrying")
         self.assertEqual(self.ledger.read_bytes(), original)
 
-    def review_attempts(self, *, implementer="claude-sonnet-5-5", reviewer="gpt-6-2-sol"):
+    def review_attempts(self, *, ref="PR-7", implementer="claude-sonnet-5-5", reviewer="gpt-6-2-sol"):
         for role, provider, model in (("implementer", "pool-a", implementer), ("reviewer", "pool-b", reviewer)):
             observed = f"{provider}:{model}@high"
-            rc, out = self.orch("log", "--event", "select", "--ref", "PR-7", "--role", role, "--complexity", "standard",
+            rc, out = self.orch("log", "--event", "select", "--ref", ref, "--role", role, "--complexity", "standard",
                                 "--risk", "low", "--provider", provider, "--model", model, "--effort", "high",
                                 "--requested", observed, "--effective", observed)
             self.assertEqual(rc, 0, out)
@@ -576,6 +595,58 @@ class ReviewConvergenceTests(RetroWorkspace):
         signal.write_text(json.dumps({**evidence, "run_id": "review-2", "author_run_id": "review-2"}))
         self.assertEqual(self.orch(*land, "--head", head)[0], 3)
         self.assertIn("require redesign", self.orch("tick", snapshot)[1])
+
+    def test_design_gaps_and_regressions_still_block_at_the_cap(self):
+        (self.root / ".agents").mkdir()
+        (self.root / ".agents/orchestration.md").write_text(
+            '- Review-signal: status:cross-review\n- Review-options: {"max_rounds":1,"stop_on_regression":true}\n')
+        head = "a" * 40
+        signal = self.root / "attestation.json"
+        signal.write_text(json.dumps(dict(signal="status:cross-review", run_id="review-1", author_run_id="review-1",
+                                          provider="pool-b", model="gpt-6-2-sol", head=head, posted_by="reviewer")))
+        cases = [(result, kind) for result in ("design-gap", "regression") for kind in (None, "accepted-risk", "follow-up")]
+        for i, (result, kind) in enumerate(cases):
+            ref = f"PR-{i + 10}"
+            self.review_attempts(ref=ref)
+            snapshot = self.plans / f"cap-{i}.threads.json"
+            snapshot.write_text(json.dumps(dict(repo=self.root.name, threads=[
+                dict(id="worker", ref=ref, role="implementer", state="running")])))
+            finding = ("--finding-class", kind) if kind else ()
+            review = ("review-round", "--ref", ref, "--run-id", "review-1", "--result", result, "--head", head,
+                      "--reviewer", "pool-b:gpt-6-2-sol@high", "--implementer", "claude-sonnet-5-5", *finding)
+            land = ("land-check", "--ref", ref, "--risk", "low", "--head", head, "--attestation", signal)
+            checks = ((review, 0, "action: stop-and-redesign"),
+                      (("tick", snapshot), 0, "1 review rounds require redesign"),
+                      (land, 3, "action: hold landing"))
+            for argv, expected_rc, expected_out in checks:
+                with self.subTest(result=result, finding_class=kind, command=argv[0]):
+                    rc, out = self.orch(*argv)
+                    self.assertEqual(rc, expected_rc, out)
+                    self.assertIn(expected_out, out)
+
+    def test_attested_landing_holds_on_invalid_review_options(self):
+        self.assets.write_text("preferences: {review: {max_rounds: 1, after_cap_blocking: []}}\n")
+        (self.root / ".agents").mkdir()
+        policy = self.root / ".agents/orchestration.md"
+        signal_policy = "- Review-signal: status:cross-review\n"
+        policy.write_text(signal_policy)
+        self.review_attempts()
+        head = "a" * 40
+        rc, out = self.orch("review-round", "--ref", "PR-7", "--run-id", "review-1", "--finding-class", "security",
+                            "--head", head, "--reviewer", "pool-b:gpt-6-2-sol@high", "--implementer", "claude-sonnet-5-5")
+        self.assertEqual(rc, 0, out)
+        signal = self.root / "attestation.json"
+        signal.write_text(json.dumps(dict(signal="status:cross-review", run_id="review-1", author_run_id="review-1",
+                                          provider="pool-b", model="gpt-6-2-sol", head=head, posted_by="reviewer")))
+        land = ("land-check", "--ref", "PR-7", "--risk", "low", "--head", head, "--attestation", signal)
+        self.assertEqual(self.orch(*land)[0], 0)
+        invalid = '- Review-options: {"after_cap_blocking":["data_loss"]}\n'
+        policy.write_text(signal_policy + invalid)
+        rc, out = self.orch(*land)
+        self.assertEqual(rc, 3, out)
+        self.assertIn("action: hold landing; repair Review-options in repo policy", out)
+        policy.write_text("- Review-signal: none\n" + invalid)
+        self.assertEqual(self.orch(*land)[0], 0)
 
     def test_review_signal_relay_requires_policy_and_recorded_report(self):
         (self.root / ".agents").mkdir()
