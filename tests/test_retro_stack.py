@@ -310,3 +310,258 @@ class LedgerAndSupervisionTests(RetroWorkspace):
         self.assertEqual(rc, 0, out)
         self.assertEqual(sum(line.startswith("stale: ") for line in out.splitlines()), 12, out)
         self.assertNotIn("rerun with --full", out)
+
+
+class ReviewConvergenceTests(RetroWorkspace):
+    def test_third_findings_round_stops(self):
+        for n in range(1, 4):
+            rc, out = self.orch("review-round", "--repo", "app", "--ref", "PR-7", "--run-id", f"review-{n}",
+                                "--result", "findings")
+            self.assertEqual(rc, 0, out)
+            self.assertEqual("stop-and-redesign" in out, n == 3)
+        self.assertEqual(len(self.rows()), 3)
+
+    def test_review_round_idempotence_and_stop_options(self):
+        self.assets.write_text("preferences: {review: {stop_on_regression: false, max_rounds: 5}}\n")
+        options = ("review-round", "--repo", "app", "--ref", "PR-7")
+        self.assertIn("action: diff-check", self.orch(*options, "--text-only")[1])
+        self.assertFalse(self.ledger.exists())
+        self.assertIn("action: fix the findings", self.orch(*options, "--run-id", "first", "--result", "regression")[1])
+        self.orch(*options, "--run-id", "first", "--result", "regression")
+        self.assertEqual(len(self.rows()), 1)
+        self.assertEqual(self.orch(*options, "--run-id", "first", "--result", "clean")[0], 1)
+        self.assertIn("stop-and-redesign", self.orch(*options, "--run-id", "next", "--result", "design-gap")[1])
+
+    def test_refusal_retries_same_brief_then_moves_to_next_reviewer(self):
+        options = ("failure", 'error code: "content_policy_violation"', "--ref", "PR-7", "--provider", "pool-a")
+        rc, out = self.orch(*options, "--run-id", "review-1")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("retry with the same brief", out)
+        self.assertEqual(self.rows()[0]["category"], "refusal")
+        self.orch(*options, "--run-id", "review-1")
+        self.assertEqual(len(self.rows()), 1)
+        rc, out = self.orch(*options, "--run-id", "review-2")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("select --role reviewer", out)
+        self.assertIn("exclude pool-a", out)
+
+    def test_refusal_skips_matching_path_and_keeps_cross_family(self):
+        self.assets.write_text("providers: [{id: pool-a, policy: spend-first}, {id: pool-b, policy: preserve}]\n")
+        (self.root / ".agents").mkdir()
+        policy = self.root / ".agents/orchestration.md"
+        policy.write_text('- Review-skip: pool-a -> auth/**/*.py\n- Refusal: {"retries":0}\n')
+        rc, out = self.orch("failure", 'stop_reason: "refusal"', "--provider", "pool-a", "--model", "claude-sonnet-5-5",
+                            "--ref", "PR-7", "--run-id", "review-1")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("action: exclude pool-a", out)
+        args = ("select", "--role", "reviewer", "--risk", "low", "--complexity", "standard",
+                "--implementer", "gpt-6-2-sol", "--available", "pool-a:claude-sonnet-5-5,pool-b:claude-sonnet-5-5")
+        self.assertIn("dispatch reviewer pool-a", self.orch(*args)[1])
+        rc, out = self.orch(*args, "--paths", r".\auth\token.py")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("dispatch reviewer pool-b", out)
+        self.assertNotIn("reviewer degraded", out)
+        policy.write_text("- Review-skip: pool-a -> auth/*.py\n")
+        self.assertIn("dispatch reviewer pool-a", self.orch(*args, "--paths", "auth/deep/token.py")[1])
+
+    def test_refusals_require_structured_fields_and_extend_local_catalog(self):
+        (self.root / "catalog.local.yaml").write_text("refusal_patterns: {anthropic: [custom_block]}\n")
+        args = ("--ref", "PR-7", "--run-id", "review-1")
+        for provider, message in (("codex", "TypeError: content_filter() failed"),
+                                  ("antigravity", "context length exceeded while reading blocklist.json")):
+            rc, out = self.orch("failure", message, "--provider", provider, *args)
+            self.assertEqual(rc, 0, out)
+            self.assertNotEqual(self.rows()[-1]["category"], "refusal")
+        for provider, message in (("codex", "finish_reason: content_filter"), ("antigravity", "finishReason: PROHIBITED_CONTENT"),
+                                  ("claudeAgent", 'stop_reason: "refusal"'), ("claudeAgent", "code: custom_block")):
+            rc, out = self.orch("failure", message, "--provider", provider, "--ref", message.split()[-1])
+            self.assertEqual(rc, 0, out)
+            self.assertEqual(self.rows()[-1]["category"], "refusal", out)
+
+    def test_refusals_match_complete_values_in_dotted_sdk_fields(self):
+        cases = (
+            ("codex", "choice.finish_reason=content_filter", True),
+            ("antigravity", "candidate.finishReason=PROHIBITED_CONTENT", True),
+            ("claudeAgent", 'message.stop_reason="refusal"', True),
+            ("codex", "error.code: content_policy_violation", True),
+            ("codex", 'code: "content_filter helper failed"', False),
+            ("codex", "type=content_filter.NotAllowed", False),
+            ("claudeAgent", "code=refusal()", False),
+            ("claudeAgent", "code='refusal\"", False),
+        )
+        for i, (provider, message, refusal) in enumerate(cases):
+            with self.subTest(message=message):
+                rc, out = self.orch("failure", message, "--provider", provider, "--ref", f"PR-{i}")
+                self.assertEqual(rc, 0, out)
+                self.assertEqual(self.rows()[-1]["category"] == "refusal", refusal, out)
+
+    def test_refusal_reports_unreadable_ledger(self):
+        original = b"\xff\xfe\xfd"
+        self.ledger.write_bytes(original)
+        rc, out = self.orch("failure", 'stop_reason: "refusal"', "--provider", "claudeAgent", "--ref", "PR-7")
+        self.assertEqual(rc, 1, out)
+        self.assertEqual(out.splitlines()[-1], "action: restore ledger access to record the refusal before retrying")
+        self.assertEqual(self.ledger.read_bytes(), original)
+
+    def review_attempts(self, *, implementer="claude-sonnet-5-5", reviewer="gpt-6-2-sol"):
+        for role, provider, model in (("implementer", "pool-a", implementer), ("reviewer", "pool-b", reviewer)):
+            observed = f"{provider}:{model}@high"
+            rc, out = self.orch("log", "--event", "select", "--ref", "PR-7", "--role", role, "--complexity", "standard",
+                                "--risk", "low", "--provider", provider, "--model", model, "--effort", "high",
+                                "--requested", observed, "--effective", observed)
+            self.assertEqual(rc, 0, out)
+
+    def test_reviewer_attestation_checks_actual_review_and_exact_head(self):
+        (self.root / ".agents").mkdir()
+        (self.root / ".agents/orchestration.md").write_text("- Review-signal: status:cross-review\n", encoding="utf-8")
+        head = "a" * 40
+        rc, out = self.orch("land-check", "--ref", "PR-7", "--risk", "low")
+        self.assertEqual(rc, 3, out)
+        rc, out = self.orch("review-round", "--ref", "PR-7", "--run-id", "review-1", "--result", "clean", "--head", head,
+                            "--reviewer", "pool-b/gpt-6.2-sol @ high", "--implementer", "claude-sonnet-5-5")
+        self.assertEqual(rc, 0, out)
+        signal = self.root / "attestation.json"
+        signal.write_text(json.dumps(dict(signal="status:cross-review", run_id="review-1", author_run_id="review-1",
+                                          provider="pool-b", model="gpt-6-2-sol", head=head, posted_by="reviewer")))
+        land = ("land-check", "--ref", "PR-7", "--risk", "low", "--attestation", signal)
+        self.assertEqual(self.orch(*land, "--head", head)[0], 3)
+        self.review_attempts(implementer="gpt-6-2-sol")
+        self.assertEqual(self.orch(*land, "--head", head)[0], 3)
+        self.review_attempts()
+        signal.write_text(json.dumps({**json.loads(signal.read_text()), "model": "gpt-6.2-sol", "head": head.upper()}))
+        self.assertEqual(self.orch(*land, "--head", head)[0], 0)
+        self.assertEqual(self.orch(*land, "--head", "b" * 40)[0], 3)
+        evidence = json.loads(signal.read_text())
+        signal.write_text(json.dumps({**evidence, "author_run_id": "lead"}))
+        self.assertEqual(self.orch(*land, "--head", head)[0], 3)
+        self.orch("review-round", "--ref", "PR-7", "--run-id", "review-2", "--result", "findings")
+        signal.write_text(json.dumps(evidence))
+        self.assertEqual(self.orch(*land, "--head", head)[0], 3)
+
+    def test_review_signal_relay_requires_policy_and_recorded_report(self):
+        (self.root / ".agents").mkdir()
+        policy = self.root / ".agents/orchestration.md"
+        policy.write_text("- Review-signal: label:cross review\n")
+        head = "a" * 40
+        link = "https://example.invalid/runs/1"
+        self.review_attempts(implementer="gpt-6-2-sol", reviewer="claude-sonnet-5-5")
+        self.assertEqual(self.orch("review-round", "--ref", "PR-7", "--run-id", "review-1", "--result", "clean", "--head", head,
+                                   "--reviewer", "pool-b:claude-sonnet-5-5@high", "--implementer", "gpt-6-2-sol", "--report", link)[0], 0)
+        signal = self.root / "attestation.json"
+        evidence = dict(signal="label:cross review", run_id="review-1", posted_by="orchestrator", report=link,
+                        provider="pool-b", model="claude-sonnet-5-5", head=head)
+        signal.write_text(json.dumps(evidence))
+        land = ("land-check", "--ref", "PR-7", "--risk", "low", "--attestation", signal, "--head", head)
+        self.assertEqual(self.orch(*land)[0], 3)
+        policy.write_text(policy.read_text() + "- Review-attest: orchestrator-with-run-id\n")
+        self.assertEqual(self.orch(*land)[0], 0)
+        signal.write_text(json.dumps({**evidence, "provider": "pool-a"}))
+        self.assertEqual(self.orch(*land)[0], 3)
+
+    def test_invalid_review_settings_fail_closed_and_check_names_them(self):
+        self.assets.write_text("""preferences:
+  review: {signal: 'status:', attest: invalid, stop_on_regression: never, max_rounds: false}
+  refusal: {retries: -1}
+  rebalance: invalid
+  worker_self_review: complex
+""")
+        (self.root / "catalog.local.yaml").write_text("refusal_patterns: {google: ['[']}\n")
+        self.assertEqual(self.orch("land-check", "--ref", "PR-7", "--risk", "low")[0], 3)
+        rc, out = self.orch("check", "--full")
+        self.assertEqual(rc, 1, out)
+        for key in ("review.signal", "review.attest", "review.stop_on_regression", "review.max_rounds", "refusal.retries",
+                    "rebalance", "worker_self_review", "refusal_patterns"):
+            self.assertIn(key, out)
+
+    def test_review_round_targets_repo_and_enriches_without_adding_round(self):
+        target = self.root / "target"
+        (target / ".agents").mkdir(parents=True)
+        (target / ".agents/orchestration.md").write_text('- Repo-name: app\n- Review-options: {"max_rounds":1}\n')
+        args = ("review-round", "--repo-dir", target, "--ref", "PR-2")
+        self.assertEqual(self.orch(*args, "--text-only", "--run-id", "first", "--result", "findings")[0], 1)
+        self.assertIn("stop-and-redesign", self.orch(*args, "--run-id", "first", "--result", "findings")[1])
+        self.assertEqual(self.rows()[0]["repo"], "app")
+        out = self.orch(*args, "--run-id", "first", "--result", "findings", "--head", "b" * 40,
+                        "--reviewer", "pool-b:gpt-6-2-sol@high", "--implementer", "claude-sonnet-5-5")[1]
+        self.assertIn("round: 1/1", out)
+        snapshot = self.plans / "review.threads.json"
+        snapshot.write_text(json.dumps(dict(repo="app", threads=[dict(id="lead", ref="PR-2", role="orchestrator", state="idle")])))
+        self.assertIn("review rounds", self.orch("tick", snapshot, "--repo", target)[1])
+        self.orch(*args, "--run-id", "second", "--result", "clean")
+        self.assertIn("action: none", self.orch("tick", snapshot, "--repo", target)[1])
+
+    def test_review_round_treats_repo_as_name_even_when_a_subdirectory_exists(self):
+        self.git("init", "-q")
+        self.git("remote", "add", "origin", "https://example.invalid/team/monorepo.git")
+        (self.root / "app").mkdir()
+        (self.root / ".agents").mkdir()
+        (self.root / ".agents/orchestration.md").write_text('- Review-options: {"max_rounds":1}\n')
+        args = ("review-round", "--ref", "PR-9", "--result", "findings", "--run-id", "review-1")
+        rc, out = self.orch(*args, "--repo", "app")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.rows()[0]["repo"], "app")
+        self.assertIn("round: 1/3", out)
+        self.assertIn("round: 1/1", self.orch(*args, "--repo", "monorepo")[1])
+        self.assertEqual(self.orch(*args, "--repo", "./app")[0], 1)
+
+    def test_launch_targets_repo_for_worker_and_reviewer_policy(self):
+        target = self.root / "target"
+        (target / ".agents").mkdir(parents=True)
+        (target / ".agents/orchestration.md").write_text("- Worker-self-review: full\n- Review-skip: claudeAgent -> auth/**\n")
+        specs = self.root / "specs"
+        specs.mkdir()
+        spec = specs / "example.launch.yaml"
+        payload = self.root / "payload.json"
+        (specs / "brief.md").write_text("A brief.\n")
+        for role in ("implementer", "orchestrator", "reviewer"):
+            spec.write_text(f"version: 1\nrole: {role}\ntitle: Example\nrepo: ../target\nbrief: brief.md\n"
+                            "rubric: {size: 0, uncertainty: 0, deps: 0, consequences: 0, verification: 0, coordination: 0}\n"
+                            + ("implementer: gpt-6-2-sol\n" if role == "reviewer" else ""))
+            args = ("launch", spec, "--out", payload, "--no-probe", "--available", "codex:gpt-6-2-sol,claudeAgent:claude-sonnet-5-5")
+            if role == "reviewer":
+                rc, out = self.orch(*args)
+                self.assertEqual(rc, 0, out)
+                self.assertEqual(json.loads(payload.read_text())["modelSelection"]["instanceId"], "claudeAgent")
+                rc, out = self.orch(*args, "--paths", "auth/file.py", "--exclude-provider", "codex")
+                self.assertEqual(rc, 3, out)
+            else:
+                rc, out = self.orch(*args, "--exclude-provider", "codex")
+                self.assertEqual(rc, 0, out)
+                data = json.loads(payload.read_text())
+                self.assertEqual(data["modelSelection"]["instanceId"], "claudeAgent")
+                if role == "implementer":
+                    self.assertIn("worker self-review: full", data["message"])
+
+    def test_rebalance_preserves_effort_and_matches_exact_model(self):
+        self.assets.write_text("providers:\n  - id: reserve\n    policy: preserve\n  - id: first\n    policy: spend-first\n")
+        snapshot = self.plans / "work.threads.json"
+        snapshot.write_text(json.dumps(dict(repo="app", threads=[dict(id="worker-1", ref="PR-7", role="implementer",
+                                    state="running", current="reserve:claude-sonnet-5-5@high", can_switch=True)])))
+        rc, out = self.orch("rebalance", snapshot, "--available", "reserve:claude-sonnet-5-5,first:claude-sonnet-5-5")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("first:claude-sonnet-5-5@high", out)
+        self.assertIn("action: suggest", out)
+        self.assertIn("ok: no better instance", self.orch("rebalance", snapshot, "--available", "reserve:claude-sonnet-5-5")[1])
+        (self.root / ".agents").mkdir()
+        policy = self.root / ".agents/orchestration.md"
+        policy.write_text("- Rebalance: auto\n")
+        available = "reserve:claude-sonnet-5-5,first:claude-sonnet-5-5,other:gpt-6-2-sol"
+        self.assertIn("action: suggest", self.orch("rebalance", snapshot, "--available", available)[1])
+        data = json.loads(snapshot.read_text())
+        data["threads"][0].update(state="idle", current="reserve/claude-sonnet-5-5 @ high")
+        snapshot.write_text(json.dumps(data))
+        self.assertIn("action: apply the marked moves", self.orch("rebalance", snapshot, "--available", available)[1])
+        data["threads"][0]["can_switch"] = False
+        snapshot.write_text(json.dumps(data))
+        self.assertIn("action: suggest", self.orch("rebalance", snapshot, "--available", available)[1])
+        data["threads"][0]["current"] = "first:claude-sonnet-5-5@high"
+        snapshot.write_text(json.dumps(data))
+        self.assertIn("ok: no better instance", self.orch("rebalance", snapshot, "--available", "reserve:claude-sonnet-5-5")[1])
+        self.assertEqual(self.orch("rebalance", snapshot, "--available", "not-a-pair")[0], 1)
+        self.assets.write_text("preferences: {tier_floors: null}\n")
+        rc, out = self.orch("rebalance", snapshot, "--available", available)
+        self.assertEqual(rc, 0, out)
+        self.assets.write_text("preferences: {tier_floors: {T3: invalid}}\n")
+        self.assertIn("fix preferences.tier_floors", self.orch("rebalance", snapshot, "--available", available)[1])
+        policy.write_text("- Rebalance: off\n")
+        self.assertIn("ok: rebalancing is off", self.orch("rebalance", snapshot, "--available", available)[1])

@@ -4,7 +4,7 @@ description: Orchestrate coding work across subagents and models by complexity, 
 license: MIT
 compatibility: Any harness with subagents. Optional helper script requires Python 3.9+ (stdlib only).
 metadata:
-  version: "0.30.0"
+  version: "0.31.0"
 ---
 
 # Agent orchestration
@@ -33,16 +33,16 @@ Run `scripts/orch.py select` (`--role implementer|reviewer|orchestrator`) and fo
 *Done when*: a primary `provider / model @ effort` (or staged Phase 1 + Phase 2 target), delegation surface, and (for reviewed work) a reviewer from `references/review.md` are selected at step start (held only when `select` says hold or ask, or the user holds work) with quirks noted and logged.
 
 ## 4. Brief
-Send one outcome per worker on the chosen surface (`references/harnesses.md`), filling every applicable field of `references/brief-template.md` (for a `retro` issue, put its lane's publish rule in `CONSTRAINTS`: `references/improvement.md`); after dispatch, verify requested vs effective model/effort (`references/harnesses.md`). For staged work and multi-item batches, persist user-local durable state. Start the supervision loop for non-notifying children, and act on each completion notice in the same turn (`references/supervision.md`).
+Send one outcome per worker with the selected provider instance, model, and effort (`references/harnesses.md`). Fill `references/brief-template.md`, then verify the effective selection. A `retro` brief includes its publish lane (`references/improvement.md`). Persist staged or multi-item state, supervise non-notifying children, and act on each completion notice in the same turn (`references/supervision.md`).
 
-*Done when*: every applicable brief-template field is filled (known facts, staged `PHASE`, explicit repo phase skills/commands, proportional verification and checkpoint rules, doc review loop, `STATUS`, closing `## Obstacles / not verified`); requested vs effective model/effort is verified, staged runs and multi-item batches have user-local durable state, and every non-notifying child has an active supervision loop.
+*Done when*: every applicable brief-template field is filled, the effective provider instance, model, and effort are verified, staged runs and multi-item batches have user-local durable state, and every non-notifying child has an active supervision loop.
 
 ## 5. Quality gates
 Each gate's rules live in `references/verification.md` unless named otherwise.
 1. **Red→green evidence**: require failing repro/test output before the fix and passing output after, scaled to the user's and repo's evidence priorities.
 2. **Design checkpoints**: for user-visible taste decisions, apply the checkpoint gate.
 3. **Cross-family review**: run `scripts/orch.py scope` first, then review with a different model family given the diff or a shared **evidence pack** (reviewer fallback order: `references/review.md`); agent-facing docs, including your own edits, get the doc review loop. Send fixes to the implementing child via the harness's continue mechanism (`references/harnesses.md`). On `rework`, important findings at the escalation threshold, or a child's `STATUS: ESCALATE`, run `scripts/orch.py escalate` and follow its `action:` line (`references/escalation.md`).
-4. **Final check before landing**: run the pre-landing checklist (including `scripts/orch.py land-check` on `high` risk).
+4. **Final check before landing**: run the pre-landing checklist. Run `scripts/orch.py land-check` on high risk or when a review signal is configured.
 5. **Land**: follow repo policy `Land:` (`references/repo-policy.md`) or documented process (`AGENTS.md`/`CLAUDE.md`), within a `retro` issue's lane (`pr-only` and `confirm` PRs carry `hold` from publish and stop at a ready PR; `references/improvement.md`); advance any dependent batch waiting on these paths, and wind down the supervision loop when the batch finishes (`references/supervision.md`).
 6. **Log outcome**: append completion (`ok|failed|quota|stall|rework` + findings count) to the decision ledger (`scripts/orch.py log`, `references/improvement.md`), plus one `friction` row per environment obstacle the child reported.
 7. **Retro check**: when a batch closes, run `scripts/orch.py retro-check --repo <name>` for each repo it touched and follow its `action:` line (`references/improvement.md`).
@@ -52,7 +52,7 @@ Each gate's rules live in `references/verification.md` unless named otherwise.
 ## 6. Quota and failure handling
 - **Quota error**: run `scripts/orch.py exhaust` with selection arguments (reset parsing and scope in `references/quota-errors.md`), log `--outcome quota`, and follow its `action:` line through the recovery order in `references/harnesses.md`. For this conversation's own quota, pass `--self --coordination <0|1|2>` instead of the worker arguments (`references/orchestrator.md`).
 - **Known infrastructure failures and unstarted PR checks**: apply the single-rerun and merge-state gates in `references/verification.md` before investigating or waiting.
-- **Other child failures** (context or turn cap, tool or harness error, unknown): run `scripts/orch.py failure "<error text>" --ref <item>` (`references/supervision.md`).
+- **Other child failures** (provider refusal, context cap, tool error, unknown): run `scripts/orch.py failure "<error text>" --ref <item>` (`references/supervision.md`).
 - **Harness quirks or stalls**: follow the harness row in `references/harnesses.md`, `quirks` in `catalog.yaml`, and the supervision loop; log `stall` outcomes to the ledger.
 - **Friction**: `failure` logs its own `friction`. Log other failures via `references/improvement.md`.
 - **Manual fallback**: when the user reports facts probes cannot see (plan cancelled, renewal date, manual reset, preferences), update assets per `references/assets-updates.md`.
@@ -69,10 +69,10 @@ Execute routine choices yourself: in-place model switches, staged Phase 1 launch
 ## References (load on demand)
 - `references/selection.md` — every run: rubric, tier floors, risk triggers, effort knee, filter and ranking.
 - `references/fallbacks.md` — unavailable model: `ui_fallback`, `below_tier` staging, follow-ups.
-- `references/review.md` — reviewer step: tier, fallback order, re-reviews, evidence pack.
+- `references/review.md` — reviewer step: tier, fallback order, rounds, attestation, evidence pack.
 - `references/orchestrator.md` — orchestrator or launch: ladder, own quota, `orch.py launch`.
 - `references/escalation.md` — escalation: `rework`, findings, `STATUS: ESCALATE`.
-- `references/supervision.md` — batches and children: batching, deferred launch, durable state, context refresh, completion notices, supervision loop, failure retries, replacements.
+- `references/supervision.md` — batches and children: deferred launch, durable state, supervision, rebalance, refusal, retries, replacements.
 - `references/verification.md` — quality gates: evidence, scope, doc review, design checkpoints, pre-landing, infra reruns.
 - `references/harnesses.md` — harness: delegation surface, quota recovery order, requested-vs-effective check, command matrix.
 - `references/brief-template.md` — brief: layout and report sections.

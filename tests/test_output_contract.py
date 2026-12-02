@@ -266,6 +266,25 @@ class OrchContract(unittest.TestCase):
         files = iter((w.write(threads, "compact.threads.json"), w.write(threads, "full.threads.json")))
         cases["tick"] = [Case(lambda: ["tick", next(files), *w.common()], 12, ORCH_FINAL,
                               last="worker-29", env=env, cwd=w.dir)]
+        review_paths = iter((w.write("", "round-compact.jsonl"), w.write("", "round-full.jsonl")))
+        cases["review-round"] = [
+            Case(lambda: ["review-round", "--repo", "app", "--ref", "PR-7", "--run-id", "review-1", "--result", "regression",
+                          "--ledger", next(review_paths), *w.common()], 2, ORCH_FINAL, env=env, cwd=w.dir,
+                 shows=("action: stop-and-redesign",)),
+            Case(["review-round", "--ref", "PR-7", "--text-only", *w.common()], 1, ORCH_FINAL, env=env, cwd=w.dir),
+            Case(["review-round", "--ref", "PR-7", "--text-only", "--result", "findings", *w.common()],
+                 1, ORCH_FINAL, rc=1, env=env, cwd=w.dir),
+        ]
+        pool_assets = w.write("providers:\n  - id: reserve\n    policy: preserve\n  - id: first\n    policy: spend-first\n", "pools.yaml")
+        workers = w.write(json.dumps({"repo": "app", "threads": [
+            {"id": f"worker-{i:02}", "ref": f"PR-{i}", "role": "implementer", "state": "running",
+             "current": "reserve:claude-sonnet-5-5@high"}
+            for i in range(30)]}), "rebalance.json")
+        cases["rebalance"] = [
+            Case(["rebalance", workers, "--available", "reserve:claude-sonnet-5-5,first:claude-sonnet-5-5", *w.common(pool_assets)],
+                 12, ORCH_FINAL, last="worker-29", env=env, cwd=w.dir),
+            Case(["rebalance", workers, "--available", "invalid-pair", *w.common(pool_assets)], 1, CHECK_FINAL, rc=1, env=env, cwd=w.dir),
+        ]
         retro_ledger = os.path.join(w.dir, "retro-ledger.jsonl")
         with open(retro_ledger, "w", encoding="utf-8") as fh:  # a hand-edited ledger: more categories than the cap
             for i in range(500):

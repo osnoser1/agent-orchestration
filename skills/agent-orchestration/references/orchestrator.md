@@ -49,7 +49,7 @@ Use a `<name>.launch.yaml` spec (`assets/orchestrator.launch.example.yaml`) when
 | `version` | optional | `1` (default `1`) |
 | `role` | required | `orchestrator`, `implementer`, or `reviewer` |
 | `title` | optional | Conversation title (defaults to the spec filename) |
-| `repo` | optional | Repository label (`owner/name` or name); its basename is emitted as `--repo <basename>` on the `log:` line |
+| `repo` | optional | Checkout directory relative to the spec, or absolute. The `log:` line uses its basename as `--repo <basename>`. |
 | `brief` | required | Path relative to the spec file; must exist and be non-empty |
 | `rubric` | required | Map with all six keys (`size`, `uncertainty`, `deps`, `consequences`, `verification`, `coordination`) in `0..2` |
 | `ladder` | optional | `auto` (default) or `[provider:model@effort, ...]`; for `orchestrator`, overrides `preferences.orchestrator.ladder` (noted and ignored for worker roles) |
