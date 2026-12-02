@@ -710,6 +710,8 @@ def check_knobs(root, report):
     except (OSError, SyntaxError, ValueError, TypeError, AttributeError, KeyError) as exc:
         report.error("knobs", "cannot read preference or policy keys (%s)" % exc)
         return
+    for key in sorted(preferences & namespaces):
+        report.error("knobs", f"preference {key} overlaps nested keys")
     uses = preference_uses(tree, report)
     for key in sorted(uses - preferences):
         report.error("knobs", "unregistered preference %s" % key)
@@ -1115,8 +1117,13 @@ def self_test_cases():
          lambda r: _append(r, "AGENTS.md", "\nRun `orch.py check --full`, then `orch.py select --full`; `--bogus` outside a mention is ignored.\n"), None),
         ("subcommand missing from README", "cli",
          lambda r: _edit(r, "README.md", ", `orch.py select --full`", ""), None),
+        ("unregistered preference", "knobs",
+         lambda r: _append(r, SKILL_PATH + "scripts/orch.py", '\ndef lookup(a):\n    return _preference(a, "demo.missing", 3)\n'), None),
         ("undocumented preference", "knobs",
-         lambda r: _edit(r, "skills/agent-orchestration/scripts/orch.py", '_preference(assets, "demo.limit", 3)', '_preference(assets, "demo.missing", 3)'), None),
+         lambda r: _edit(r, SKILL_PATH + "assets/assets.example.yaml", "    limit: 3\n", ""), None),
+        ("preference overlaps nested keys", "knobs",
+         lambda r: (_edit(r, SKILL_PATH + "scripts/orch.py", 'PREFERENCE_KEYS = ("demo.limit",)', 'PREFERENCE_KEYS = ("demo", "demo.limit")'),
+                    _append(r, SKILL_PATH + "scripts/orch.py", '\ndef lookup(a):\n    return _preference(a, "demo", {})\n')), None),
         ("raw access bypasses preference registry", "knobs",
          lambda r: _append(r, "skills/agent-orchestration/scripts/orch.py", '\ndef defaults(data):\n    return data["preferences"]\n'), None),
         ("dynamic preference key bypasses source check", "knobs",
@@ -1124,7 +1131,8 @@ def self_test_cases():
         ("unchecked preference path access", "knobs",
          lambda r: _append(r, "skills/agent-orchestration/scripts/orch.py", '\ndef lookup(data):\n    return _preference_value(data, "demo.anything")\n'), None),
         ("registered preference is unused", "knobs",
-         lambda r: _edit(r, "skills/agent-orchestration/scripts/orch.py", 'PREFERENCE_KEYS = ("demo.limit",)', 'PREFERENCE_KEYS = ("demo.limit", "demo.unused")'), None),
+         lambda r: (_edit(r, SKILL_PATH + "scripts/orch.py", 'PREFERENCE_KEYS = ("demo.limit",)', 'PREFERENCE_KEYS = ("demo.limit", "demo.unused")'),
+                    _edit(r, SKILL_PATH + "assets/assets.example.yaml", "    limit: 3", "    limit: 3\n    unused: false")), None),
         ("unused documented preference", "knobs",
          lambda r: _edit(r, "skills/agent-orchestration/assets/assets.example.yaml", "    limit: 3", "    limit: 3\n    unused: false"), None),
         ("preference example ignores prose comments", None,
@@ -1184,6 +1192,9 @@ def cmd_self_test(out=print, full=False):
             if rule is None:
                 good = not errors
                 want = "no errors"
+            elif rule == "knobs":
+                good = sum(error.startswith("knobs:") for error in errors) == 1
+                want = "exactly one knobs error"
             else:
                 good = rule in fired
                 want = "error rule %r" % rule
