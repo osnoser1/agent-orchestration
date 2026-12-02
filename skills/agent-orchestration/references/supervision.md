@@ -40,7 +40,7 @@ Carry everything required to resume cold after context compaction or a new sessi
 3. **Open children**: each active child's ID/link, role, `provider / model @ effort`, target paths, worktree, branch, `scope` inputs (base ref, size budget, `--expect` globs), status, and Phase 2 model and check time when staged (`references/fallbacks.md`).
 4. **Approved checkpoints**: concrete design or scope decisions the user already approved (`references/verification.md`), so resumed sessions reuse the recorded approval directly.
 5. **Remaining batches**: ordered pending batches with their conflict dependencies and briefs, or the user-local plan file path holding them.
-6. **Supervision handles**: orchestrator thread ID, schedule ID, `coordination` score, `--available` pairs or capabilities file, and the run decisions and replay outcomes in [quota recovery](orchestrator.md#quota-recovery-from-a-tick).
+6. **Supervision handles**: `OWNER_LANGUAGE`, orchestrator thread ID, schedule ID, `coordination` score, `--available` pairs or capabilities file, and the run decisions and replay outcomes in [quota recovery](orchestrator.md#quota-recovery-from-a-tick).
 7. **Self-healing rule**: put the literal line *"If the plan file is missing, rebuild it from this summary before continuing."* at the top of the plan file and in the orchestrator's own state summary.
 8. **Items table**: a table inside `Current state` with one row per program or item, `| Item | State | PR / issue | Needs owner |`. Item says what the work changes (an ID column may sit beside a `What` column), and each Needs owner cell is `no` or `yes: <decision>`. `plan-check` validates the cells, and `scripts/orch.py board` reads every plan's table into one board for the owner (`--json` for a dashboard).
 

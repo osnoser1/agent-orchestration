@@ -285,6 +285,18 @@ class OrchContract(unittest.TestCase):
                  12, ORCH_FINAL, last="worker-29", env=env, cwd=w.dir),
             Case(["rebalance", workers, "--available", "invalid-pair", *w.common(pool_assets)], 1, CHECK_FINAL, rc=1, env=env, cwd=w.dir),
         ]
+        cases["prod-check"] = [
+            Case(["prod-check", "--target", "non-production", *w.common()], 1, ORCH_FINAL, env=env, cwd=w.dir),
+            Case(["prod-check", "--target", "production.example.invalid", "--repo", os.path.join(w.dir, "missing"),
+                  *w.common()], 1, ORCH_FINAL, rc=3, env=env, cwd=w.dir),
+        ]
+        report_paths = iter((w.write("", "report-compact.jsonl"), w.write("", "report-full.jsonl")))
+        cases["report"] = [
+            Case(lambda: ["report", "--event", "owner-1", "--kind", "resource-release", "--ledger", next(report_paths), *w.common()],
+                 1, ORCH_FINAL, env=env, cwd=w.dir, shows=("action: none",)),
+            Case(["report", "--event", "owner-2", "--kind", "update", "--repo", os.path.join(w.dir, "missing"),
+                  *w.common()], 1, ORCH_FINAL, rc=1, env=env, cwd=w.dir),
+        ]
         retro_ledger = os.path.join(w.dir, "retro-ledger.jsonl")
         with open(retro_ledger, "w", encoding="utf-8") as fh:  # a hand-edited ledger: more categories than the cap
             for i in range(500):
@@ -297,7 +309,7 @@ class OrchContract(unittest.TestCase):
             Case(["retro-check", "--repo", "big", "--ledger", retro_ledger], 4, retro_final, last="cat-14", hides=("note-499",),
                  env=env, cwd=w.dir, shows=("action: run retro for big (500 new friction row(s), 250 P0/P1)",)),
             Case(["retro-check", "--repo", "big", "--dispatch", "retro-new", "--ledger", retro_ledger, "--now", NOW], 2, retro_final,
-                 env=env, cwd=w.dir, shows=("dispatched: 500 retro group(s)", "action: hold retro-new")),
+                 env=env, cwd=w.dir, shows=("groups: 500 retro group(s) filed or dispatched", "action: hold retro-new")),
             Case(["retro-check", "--repo", "x" * 300, "--ledger", retro_ledger], 2, retro_final, env=env, cwd=w.dir),
             Case(["retro-check", "--repo", "y" * 300, "--dispatch", "z" * 300, "--ledger", retro_ledger, "--now", NOW], 2, retro_final,
                  env=env, cwd=w.dir, shows=("action: dispatch",)),

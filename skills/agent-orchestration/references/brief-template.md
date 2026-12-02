@@ -4,6 +4,8 @@ One outcome per child. Supply known facts directly so children skip re-discovery
 
 ```
 GOAL: <one-sentence outcome>
+OWNER_LANGUAGE: <resolved tag> for all owner-facing text, including interim notes, questions, and reports. Carry it through compaction and handoffs.
+ACKS: Omit routine acknowledgments unless report_acks is enabled. Handle "no reply needed" silently.
 SELECTION: <exact provider instance, model, and effort from select>
 WORKER_SELF_REVIEW: <preferences.worker_self_review (default cheap) or Worker-self-review from repo policy>
 PHASE: <only for work staged under preferences.below_tier: stage (references/fallbacks.md): "Phase 1: read the code, plan the approach, write the failing tests (red); stop and report before the change itself" or "Phase 2: the change, destructive steps, and review">
@@ -17,7 +19,7 @@ IF BLOCKED: stop before irreversible work and report STATUS: BLOCKED. For a quot
 
 The `ESCALATE` handover format comes from [claude-code-multi-agent-orchestrator](https://github.com/mdharastani-pixel/claude-code-multi-agent-orchestrator); answer it with `orch.py escalate --cause status` (`references/escalation.md`).
 
-A child's report is for the orchestrator: relay to the user only the one-line summary per `SKILL.md` Step 7 (**Reporting to the user**); the details go in the PR body or report.
+Resolve `OWNER_LANGUAGE` from assets, repo policy, then the owner's message language. From a child's report, relay to the user only the one-line summary per `SKILL.md` Step 7 (**Reporting to the user**). Keep the details in the PR body or report.
 
 The orchestrator owns independent review. Workers use tests and a diff read for `cheap` self-review. A worker may launch a reviewer only when the brief explicitly sets `full`. `none` adds no self-review beyond the brief's required verification.
 

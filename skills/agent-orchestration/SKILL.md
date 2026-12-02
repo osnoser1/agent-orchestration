@@ -4,7 +4,7 @@ description: Orchestrate coding work across subagents and models by complexity, 
 license: MIT
 compatibility: Any harness with subagents. Optional helper script requires Python 3.9+ (stdlib only).
 metadata:
-  version: "0.31.0"
+  version: "0.32.0"
 ---
 
 # Agent orchestration
@@ -42,7 +42,7 @@ Each gate's rules live in `references/verification.md` unless named otherwise.
 1. **Red→green evidence**: require failing repro/test output before the fix and passing output after, scaled to the user's and repo's evidence priorities.
 2. **Design checkpoints**: for user-visible taste decisions, apply the checkpoint gate.
 3. **Cross-family review**: run `scripts/orch.py scope` first, then review with a different model family given the diff or a shared **evidence pack** (reviewer fallback order: `references/review.md`); agent-facing docs, including your own edits, get the doc review loop. Send fixes to the implementing child via the harness's continue mechanism (`references/harnesses.md`). On `rework`, important findings at the escalation threshold, or a child's `STATUS: ESCALATE`, run `scripts/orch.py escalate` and follow its `action:` line (`references/escalation.md`).
-4. **Final check before landing**: run the pre-landing checklist. Run `scripts/orch.py land-check` on high risk or when a review signal is configured.
+4. **Final check before landing**: run the pre-landing checklist. Run `scripts/orch.py land-check` on high risk or when a review signal is configured. For production targets, run `scripts/orch.py prod-check` (`references/orchestrator.md`).
 5. **Land**: follow repo policy `Land:` (`references/repo-policy.md`) or documented process (`AGENTS.md`/`CLAUDE.md`), within a `retro` issue's lane (`pr-only` and `confirm` PRs carry `hold` from publish and stop at a ready PR; `references/improvement.md`); advance any dependent batch waiting on these paths, and wind down the supervision loop when the batch finishes (`references/supervision.md`).
 6. **Log outcome**: append completion (`ok|failed|quota|stall|rework` + findings count) to the decision ledger (`scripts/orch.py log`, `references/improvement.md`), plus one `friction` row per environment obstacle the child reported.
 7. **Retro check**: when a batch closes, run `scripts/orch.py retro-check --repo <name>` for each repo it touched and follow its `action:` line (`references/improvement.md`).
@@ -62,7 +62,7 @@ Each gate's rules live in `references/verification.md` unless named otherwise.
 ## 7. Decide, ask, report
 Execute routine choices yourself: in-place model switches, staged Phase 1 launches and phase-boundary switches, same-conversation scheduled resumes, supervision checks, single reruns of known infrastructure failures, delegated design checkpoints (`design_checkpoints: delegate`), and a `select` candidate from a `low` or `preserve` pool. Waiting for a preferred model to renew is not by itself a reason to hold or to ask: dispatch what its `action:` line names now and choose the reviewer when its step starts. Before deferring an item, asking whether to wait, or announcing a stop over quota or reviewer family, run `scripts/orch.py defer` and follow its `action:` line. Follow a manual-reset request from the action line of `select` or `exhaust` (`references/assets-updates.md`). Ask the user once before destructive or irreversible actions, publishing, spending emergency models/efforts (effort approval is already granted for non-emergency models listed with that effort in `preferences.approved_emergency`), spending pay-per-use APIs under `preferences.pay_per_use: ask` (under `never`, keep them excluded), opening a new top-level conversation when `preferences.new_conversations: ask`, proceeding when `preferences.ui_fallback: ask`, approving a taste checkpoint when `preferences.design_checkpoints: ask` (default), or resolving ambiguity that changes the outcome. Log every owner correction as a `friction` row (`references/improvement.md`).
 
-**Reporting to the user**: one line per event: what finished, what is next, what the user must decide. Name each PR, issue, or item by what it changes, then its number (`cart badge count fix (#748)`). Model, effort, quota, reviewer choice, and tables only when asked or when a decision depends on them; reviewer degradation and model details go in the PR body or report. Answer which-model, which-reviewer, and why questions from `orch.py history` and the plan file, not memory. Answer what is open or what needs the owner across orchestrators from `scripts/orch.py board`.
+**Reporting to the user** uses one line per event to say what finished, what is next, and what the user must decide. Use `OWNER_LANGUAGE` for all owner-facing text, including interim notes, and restate it after compaction or handoff. Run `scripts/orch.py report --event <id> --kind <kind>` and follow its `action:` line. Handle acks and resource releases silently (`preferences.report_acks` defaults to `false`). Honor “no reply needed” by leaving the thread quiet. Name each change, then its PR or issue number. Use `orch.py history` and the plan file for model questions, and `orch.py board` for open work and owner decisions. Keep model details in the report unless the owner asks or needs them to decide.
 
 *Done when*: routine decisions are reported one line each and every listed high-impact or taste gate waits for one explicit approval.
 
@@ -70,7 +70,7 @@ Execute routine choices yourself: in-place model switches, staged Phase 1 launch
 - `references/selection.md` — every run: rubric, tier floors, risk triggers, effort knee, filter and ranking.
 - `references/fallbacks.md` — unavailable model: `ui_fallback`, `below_tier` staging, follow-ups.
 - `references/review.md` — reviewer step: tier, fallback order, rounds, attestation, evidence pack.
-- `references/orchestrator.md` — orchestrator or launch: ladder, own quota, `orch.py launch`.
+- `references/orchestrator.md` — orchestrator or launch: ladder, own quota, production changes, `orch.py launch`.
 - `references/escalation.md` — escalation: `rework`, findings, `STATUS: ESCALATE`.
 - `references/supervision.md` — batches and children: deferred launch, durable state, supervision, rebalance, refusal, retries, replacements.
 - `references/verification.md` — quality gates: evidence, scope, doc review, design checkpoints, pre-landing, infra reruns.

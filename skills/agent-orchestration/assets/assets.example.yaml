@@ -53,6 +53,14 @@ preferences:
     retries: 1                                  # retries on the same provider instance and brief
   rebalance: suggest                            # auto | suggest | off
   worker_self_review: cheap                     # none | cheap | full (full allows an extra review if the brief says so)
+  prod_changes: delegate                        # delegate | direct-on-incident | ask
+  prod_window_override: ask                     # ask | allow
+  owner_language: null                          # language tag, defaults to the language of the owner's messages
+  report_acks: false                             # acknowledgments and resource releases stay silent by default
+  retro:
+    max_groups_per_day: 3                        # shared filing/dispatch cap per repository in a rolling day
+    min_gap_hours: 6                             # minimum time between retro starts (0 disables)
+    bypass_severity: high                        # critical (P0) | high (P0/P1) | medium (P0-P2) | low (all) | off
 providers:
   # id = provider id your harness uses for delegation.
   # policy: ending | spend-first | normal | preserve | avoid

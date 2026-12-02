@@ -4,11 +4,8 @@
   orch.py check     [--available provider:model[,...]] [--catalog F] [--assets F] [--now ISO] [--lockfile F]
   orch.py probe     [--fresh] [--provider P] [--low-threshold N] [--exhausted-threshold N] [--available ...] [--assets F] [--now ISO]
   orch.py classify  --size N --uncertainty N --deps N --consequences N --verification N --coordination N [--assets F]
-  orch.py select    [--role implementer|reviewer|orchestrator] [--complexity C --risk R | --coordination 0|1|2]
-                    --available provider:model[,provider:model...] [--ui] [--prefer-family F]
-                    [--fallback proceed|defer|ask] [--below-tier stage|wait|proceed]
-                    [--ref TEXT] [--fail-on-low] [--implementer M] [--catalog F] [--assets F] [--now ISO]
-                    [--phase plan|review|supervise --current P:M@E]   (orchestrator per-phase effort)
+  orch.py select    --available provider:model[,...] [--role R] [--complexity C --risk R | --coordination 0|1|2]
+                    [--ref TEXT] [--implementer M] [--phase plan|review|supervise --current P:M@E] (see select --help)
   orch.py launch    <spec> [--available provider:model[,...]] [--no-probe] [--out FILE] [--assets F] [--catalog F] [--now ISO]
   orch.py defer     --ref ITEM [--role implementer|reviewer|orchestrator] [--complexity C --risk R | --coordination 0|1|2]
                     --available ... [--implementer M] [--ui] [--prefer-family F] [--below-tier M]
@@ -17,7 +14,7 @@
   orch.py followups [--due] [--add --kind K --ref R --needs N [--after ISO]] [--done R] [--available ...] [--catalog F] [--assets F] [--now ISO]
   orch.py log       --event select --ref ITEM --complexity C --risk R --provider P --model M --effort E [--requested P:M@E --effective P:M@E]
                     --event complete --ref ITEM [--role R] --outcome O (inherits selection fields from its select)
-                    --event friction --ref ITEM --note TEXT [--repo NAME] [--category SLUG] [--severity P0-P3] | --event retro --repo NAME [--phase start [--if-due] | --claim ID]
+                    --event friction --ref ITEM --note TEXT [--repo NAME] [--category SLUG] [--severity P0-P3] | --event retro --repo NAME [--repo-dir DIR] [--phase start [--if-due [--closed-issue REF]] | --claim ID [--defer-rows N,...]]
   orch.py history   [--ref ITEM] [--last N] [--role implementer|reviewer|orchestrator [--by model,effort]] [--ledger F] [--assets F] [--catalog F]
   orch.py escalate  --role R --ref ITEM --current P:M@E --cause rework|findings|status --available ... [--findings N]
                     [--complexity C --risk R | --coordination 0|1|2] [--implementer P:M] [--approved --to P:M@E] [--dry-run]
@@ -33,26 +30,29 @@
   orch.py policy    [--repo DIR] [--check] [--catalog F] [--assets F]
   orch.py plan-check <plan.md> [--max-lines N] [--max-kb N]
   orch.py ledger-check [--repo NAME] [--repo-dir DIR] [--migrate] [--plans-dir DIR] [--ledger F] [--assets F] [--now ISO]
-  orch.py retro-check --repo NAME [--dispatch ITEM] [--plans-dir DIR] [--ledger F] [--assets F] [--now ISO]
+  orch.py retro-check --repo NAME [--dispatch ITEM | --file GROUP --claim ID [--rows N,... | --issue REF | --release]]
   orch.py tick      <plan.threads.json> [--repo DIR] [--assets F] [--now ISO]
   orch.py rebalance <plan.threads.json> --available provider:model[,...] [--repo DIR]
   orch.py review-round --ref ITEM [--repo NAME] [--repo-dir DIR] [--run-id ID --result RESULT | --text-only]
+  orch.py prod-check --target PATH_OR_HOST [--landed | --active-incident ID | --plan-exception] [--observation-until ISO]
+  orch.py report    --event ID --kind update|ack|resource-release|no-reply [--conversation-language TAG]
   orch.py board     [--plans-dir DIR] [--publish F] [--json] [--repo DIR] [--assets F] [--now ISO]
 
 Exit codes (only the final `action:` line carries the decision):
   0  ok;  1  validation or invocation error
   2  no candidate meets the required tier (select / exhaust with selection args), no reviewer is usable, or no higher rung (escalate)
   3  blocked by pre-flight quota threshold (probe >= low_threshold, or select / exhaust blocked on low/gated/fallback policy),
-     escalate stops at its cap or asks the user, or land-check holds landing
+     escalate stops or asks the user, land-check holds landing, or prod-check holds a production change
   4  quota hit (probe >= exhausted_threshold, or select / exhaust found only exhausted providers)
   5  defer refused: a usable model exists (dispatch or stage now)
 
-`probe`, `classify`, `select`, `launch`, `defer`, `escalate`, `exhaust`, `followups`, `failure`, `scope`, `land-check`, `plan-check`, `ledger-check`, `retro-check`, `tick`, and `board` end with one `action:` line naming the next step: follow it instead of reading exit codes.
+`probe`, `classify`, `select`, `launch`, `defer`, `escalate`, `exhaust`, `followups`, `failure`, `scope`, `land-check`, `plan-check`, `ledger-check`, `retro-check`, `tick`, `review-round`, `rebalance`, `prod-check`, `report`, and `board` name the next step in their `action:` line.
 `check`, `policy`, `history`, and a quiet `ledger-check`, `retro-check`, or `board` end with `ok: …` or `error: N problem(s); action: …`.
 Every command is compact by default: lists stop at 10 items (`… N more (rerun with --full)`), repeated notes group by
 reason, and `--full` prints every detail line. `<command> --help` shows one example. (tests/test_output_contract.py)
 """
 import argparse, fnmatch, glob, hashlib, json, os, re, shutil, subprocess, sys, tempfile, urllib.error, urllib.request
+import posixpath
 import uuid
 from contextlib import contextmanager, suppress
 from datetime import datetime, timedelta, timezone, date
@@ -93,8 +93,8 @@ RESUME_MARGIN = timedelta(minutes=2)
 STALE_INSTALL_DAYS = 7
 RETRO_CATEGORIES = ("navigation", "automated-checks", "coding-standards", "agents-md", "tool-economy", "no-ops", "information-access", "refusal", "unknown")
 SEVERITIES = ("P0", "P1", "P2", "P3")
-RETRO_MIN_ROWS = 3  # new friction rows that call for a retro; any P0/P1 calls for one at once (references/improvement.md)
-RETRO_DAILY_CAP = 3  # retro groups dispatched per repo in any 24 h
+RETRO_MIN_ROWS = 3  # minimum new friction rows when the configured severity bypass does not apply
+RETRO_DAILY_CAP = 3  # default shared filing and dispatch cap per repo
 RETRO_START_TIMEOUT = timedelta(hours=6)
 NOTE_MAX = 160
 PREFERENCE_KEYS = (
@@ -108,9 +108,13 @@ PREFERENCE_KEYS = (
     "ledger.daily_min_baseline_rows", "ledger.daily_min_ratio", "ledger.daily_timezone", "tick.jitter_seconds",
     "ledger.friction_default_category", "ledger.friction_default_severity",
     "rebalance", "refusal.retries", "review.attest", "review.signal", "review.stop_on_regression", "worker_self_review",
+    "owner_language", "prod_changes", "prod_window_override", "report_acks",
+    "retro.bypass_severity", "retro.max_groups_per_day", "retro.min_gap_hours",
 )
-NON_ATTEMPT_EVENTS = ("escalate", "friction", "retro", "dispatch", "review-round")
+NON_ATTEMPT_EVENTS = ("escalate", "friction", "retro", "dispatch", "filing", "review-round", "report")
 REVIEW_RESULTS = ("clean", "findings", "regression", "design-gap")
+REPORT_KINDS = ("update", "ack", "resource-release", "no-reply")
+RETRO_BYPASS = {"off": 0, "critical": 1, "high": 2, "medium": 3, "low": 4}
 COMMIT_SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 RUN_ID = re.compile(r"[A-Za-z0-9._:/-]+")
 
@@ -3408,6 +3412,11 @@ def launch_cmd(a):
     ap = _opt_str(a, "assets") or def_assets()
     cat_path = _opt_str(a, "catalog") or DEF_CATALOG
     out_path = _opt_str(a, "out") or _default_payload_path(a.spec)
+    conversation = _opt_str(a, "conversation_language")
+    if conversation is not None and not _LANGUAGE(conversation):
+        _cleanup_stale_payload(out_path)
+        _action("pass a language tag with --conversation-language")
+        return 1
     catalog = load_catalog_with_local(cat_path, ap)
     errs, parsed = _validate_launch_spec(a.spec, _opt_str(a, "available"), catalog)
     if errs:
@@ -3519,6 +3528,8 @@ def launch_cmd(a):
     if role == "implementer":
         mode = _worker_self_review(_map(assets), policy)
         header_lines.append(f"worker self-review: {mode} (references/brief-template.md)")
+    owner_language = _owner_language(_map(assets), policy, conversation)
+    header_lines.append(f"OWNER_LANGUAGE: {owner_language}")
     slug = norm(parsed["title"])[:48].strip("-") or "task"
     ts_tag = now.astimezone(timezone.utc).strftime("%Y%m%d%H%M")
     payload = {
@@ -5352,8 +5363,13 @@ def log_cmd(a):
         return 1
     retro_start = _opt_str(a, "phase") == "start"
     claim = _opt_str(a, "claim")
-    if ((retro_start or claim) and event != "retro") or (retro_start and claim) or (_opt_bool(a, "if_due") and not retro_start):
+    deferred = _opt_str(a, "defer_rows")
+    if (((retro_start or claim or deferred) and event != "retro") or (retro_start and claim)
+            or (_opt_bool(a, "if_due") and not retro_start) or (deferred and not claim)):
         _action("use --phase start [--if-due] or --claim ID with log --event retro")
+        return 1
+    if _opt_list(a, "closed_issue") and not (retro_start and _opt_bool(a, "if_due")):
+        _action("use --closed-issue with log --event retro --phase start --if-due")
         return 1
     if event in ("friction", "retro"):
         return _log_retro_row(a, event, now, ledger_path)
@@ -5741,7 +5757,15 @@ def _log_retro_row(a, event, now, ledger_path):
     repo = (_alias_repo(_repo_key(name), aliases) if name and name.strip() else local_repo) or "unknown"
     entry = {"ts": now.isoformat(timespec="seconds"), "event": event, "repo": repo}
     if event == "retro":
-        return _log_retro_marker(ledger_path, entry, now, _opt_str(a, "phase") == "start", _opt_str(a, "claim"), _opt_bool(a, "if_due"))
+        cfg = _retro_config(a, assets, repo, aliases)
+        if cfg is None:
+            return 1
+        rows = _friction_line_ids(_opt_str(a, "defer_rows"))
+        if _opt_str(a, "defer_rows") and not rows:
+            _action("pass --defer-rows as comma-separated friction line numbers")
+            return 1
+        return _log_retro_marker(ledger_path, entry, now, _opt_str(a, "phase") == "start", _opt_str(a, "claim"),
+                                 _opt_bool(a, "if_due"), cfg, rows, _closed_issues(a))
     project = _map(_project_options(root).get("Ledger")) if repo == local_repo else {}
     default_cat, default_sev = _friction_defaults(assets, project)
     cat, sev = _opt_str(a, "category"), _opt_str(a, "severity")
@@ -5765,12 +5789,14 @@ def _log_retro_row(a, event, now, ledger_path):
     return 0
 
 
-def _ts(e):
+def _ts(e, *, require_offset=False):
     try:
         t = datetime.fromisoformat(str(e.get("ts")).replace("Z", "+00:00"))
     except ValueError:
         return None
-    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+    if t.tzinfo:
+        return t
+    return None if require_offset else t.replace(tzinfo=timezone.utc)
 
 
 def _retro_state(ledger_path, repo):
@@ -5782,15 +5808,16 @@ def _retro_state(ledger_path, repo):
             continue
         if e.get("event") == "retro":
             if e.get("phase") == "start":
-                marker = e
+                marker = {**e, "line": pos + 1}
                 rows_at_start = len(friction)
             elif (marker or {}).get("claim") == e.get("claim"):
                 since = (marker or {}).get("ts") or e.get("ts") or "?"
                 cutoff = (pos, _ts(e))
-                friction = friction[rows_at_start:] if marker else []
+                retained = set(e.get("deferred") or [])
+                friction = ([r for r in friction[:rows_at_start] if r["line"] in retained] + friction[rows_at_start:]) if marker else []
                 marker = None
         elif e.get("event") == "friction":
-            friction.append(e)
+            friction.append({**e, "line": pos + 1})
     return marker, since, friction, cutoff
 
 
@@ -5961,49 +5988,102 @@ def ledger_check_cmd(a):
     return 0
 
 
-def _retro_due(rows):
-    return len(rows) >= RETRO_MIN_ROWS or any(r.get("severity") in ("P0", "P1") for r in rows)
+def _retro_options(assets, policy):
+    project = _map(policy.get("Retro"))
+    valid = _PROCESS_MAPS["Retro"]
+    return {
+        "cap": _process_option(project, "max_groups_per_day", _preference(assets, "retro.max_groups_per_day"), RETRO_DAILY_CAP),
+        "gap": _process_option(project, "min_gap_hours", _preference(assets, "retro.min_gap_hours"), 6, valid["min_gap_hours"]),
+        "urgent": _process_option(project, "bypass_severity", _preference(assets, "retro.bypass_severity"), "high", valid["bypass_severity"]),
+    }
+
+
+def _retro_config(a, assets, repo, aliases):
+    explicit = _opt_str(a, "repo_dir")
+    root = os.path.expanduser(explicit) if explicit is not None else _default_repo_dir()
+    if explicit is not None and not os.path.isdir(root):
+        _action("pass an existing checkout with --repo-dir")
+        return None
+    policy = _project_options(root) if explicit is not None or _log_repo(None, aliases, root) == repo else {}
+    return _retro_options(assets, policy)
+
+
+def _urgent_rows(rows, cfg):
+    severities = SEVERITIES[:RETRO_BYPASS[cfg["urgent"]]]
+    return sum(r.get("severity") in severities for r in rows)
+
+
+def _retro_due(rows, cfg):
+    return len(rows) >= RETRO_MIN_ROWS or _urgent_rows(rows, cfg) > 0
+
+
+def _retro_gap(marker, since, rows, now, cfg):
+    started = _ts({"ts": (marker or {}).get("ts") or since})
+    if cfg["gap"] > 0 and started and now - started < timedelta(hours=cfg["gap"]) and not _urgent_rows(rows, cfg):
+        try:
+            until = (started + timedelta(hours=cfg["gap"])).isoformat(timespec="minutes")
+        except OverflowError:
+            until = "the configured minimum gap elapses"
+        _action(f"hold retro until {until} (minimum gap)")
+        return True
+    return False
 
 
 def _retro_running(started):
     _action(f"retro already running (started {started.isoformat(timespec='seconds')})")
 
 
-def _log_retro_marker(ledger_path, entry, now, starting, claim, if_due):
+def _retro_lock(path):
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    return _file_lock(os.path.realpath(path) + ".retro.lock")
+
+
+def _friction_line_ids(raw):
+    return sorted({int(value) for value in raw.split(",")}) if raw and re.fullmatch(r"[0-9]{1,12}(?:,[0-9]{1,12})*", raw) else []
+
+
+def _closed_issues(a):
+    return {_clean_ref(ref) for ref in _opt_list(a, "closed_issue")}
+
+
+def _log_retro_marker(ledger_path, entry, now, starting, claim, if_due, cfg, deferred, closed):
     repo = entry["repo"]
-    os.makedirs(os.path.dirname(os.path.abspath(ledger_path)), exist_ok=True)
-    # Serialize retro markers across invocations. A process exit releases the OS lock.
-    with open(os.path.realpath(ledger_path) + ".retro.lock", "a+b") as lock:
-        try:
-            if os.name == "nt":
-                import msvcrt
-                lock.seek(0)
-                msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(lock, fcntl.LOCK_EX)
-        except OSError as exc:
-            print(f"error: cannot lock retro ledger ({exc.strerror or exc})")
-            print("error: 1 problem(s); action: check ledger access, then retry log --event retro")
-            return 1
-        marker, _, rows, _ = _retro_state(ledger_path, repo)
-        if starting:
-            if started := _live_retro_start(marker, now):
-                _retro_running(started)
-                return 0
-            if if_due and not _retro_due(rows):
-                print(f"ok: no retro remains due for {_shown(repo)}")
-                return 0
-            entry.update(phase="start", claim=uuid.uuid4().hex)
-        elif (marker or {}).get("claim") != claim:
-            if claim:
-                print("ok: retro claim already closed or replaced")
-                return 0
-            _action("rerun log --event retro with the --claim from this run's start action")
-            return 1
-        elif claim:
-            entry["claim"] = claim
-        _append_ledger(ledger_path, entry)
+    try:
+        with _retro_lock(ledger_path):
+            marker, since, rows, _ = _retro_state(ledger_path, repo)
+            if starting:
+                if started := _live_retro_start(marker, now):
+                    _retro_running(started)
+                    return 0
+                if if_due:
+                    events, _ = _retro_filing_events(ledger_path, repo, now)
+                    occupied = _retro_linked_rows(events, closed, now)
+                    rows = [r for r in rows if r["line"] not in occupied]
+                    if not _retro_due(rows, cfg):
+                        print(f"ok: no retro remains due for {_shown(repo)}")
+                        return 0
+                    if _retro_gap(marker, since, rows, now, cfg):
+                        return 0
+                entry.update(phase="start", claim=uuid.uuid4().hex)
+            elif (marker or {}).get("claim") != claim:
+                if claim:
+                    print("ok: retro claim already closed or replaced")
+                    return 0
+                _action("rerun log --event retro with the --claim from this run's start action")
+                return 1
+            elif claim:
+                entry["claim"] = claim
+                if deferred:
+                    scope = {r["line"] for r in rows if r["line"] < marker["line"]}
+                    if not set(deferred) <= scope:
+                        _action("defer only friction rows in the claim's cutoff")
+                        return 1
+                    entry["deferred"] = deferred
+            _append_ledger(ledger_path, entry)
+    except OSError as exc:
+        print(f"error: cannot lock retro ledger ({exc.strerror or exc})")
+        print("error: 1 problem(s); action: check ledger access, then retry log --event retro")
+        return 1
     if starting:
         _action(f"run retro for {_shown(repo)}; finish with --claim {entry['claim']}")
     else:
@@ -6011,45 +6091,153 @@ def _log_retro_marker(ledger_path, entry, now, starting, claim, if_due):
     return 0
 
 
-def _retro_dispatch(a, repo, ledger_path, now):
-    """`retro-check --dispatch ITEM`: at most RETRO_DAILY_CAP retro groups per repo in any 24 h, counted from `dispatch` rows."""
-    ref = _clean_ref(a.dispatch)
-    since = now - timedelta(hours=24)
-    rows = [e for _, e in _ledger_entries(ledger_path) if e.get("event") == "dispatch" and e.get("repo") == repo]
-    recent = sorted(t for t in (_ts(e) for e in rows) if t and t > since)
+def _retro_filing_events(path, repo, now):
+    events = [r for _, r in _ledger_entries(path, strict=True) if r.get("repo") == repo and r.get("event") in ("dispatch", "filing")
+              and isinstance(r.get("ref"), str)]
+    filings = {r["ref"]: r for r in events if r["event"] == "filing"}
+    recent = {}
+    for row in events:
+        if row["event"] == "filing" and (row is not filings[row["ref"]] or row.get("released")):
+            continue
+        stamp = _ts(row)
+        if stamp and now - timedelta(days=1) < stamp <= now:
+            key = (row.get("issue") or row["ref"]) if row["event"] == "filing" else row["ref"]
+            recent[key] = max(stamp, recent.get(key, stamp))
+    return events, recent
+
+
+def _retro_linked_rows(events, closed, now):
+    filings = {r["ref"]: r for r in events if r["event"] == "filing"}
+    lines = set()
+    for r in filings.values():
+        if r.get("released"):
+            continue
+        when = _ts(r)
+        if (r.get("issue") and r["issue"] not in closed) or (not r.get("issue") and when and now - timedelta(days=1) < when <= now):
+            lines.update(r.get("rows") or [])
+    return lines
+
+
+def _retro_cap_until(recent, cap):
+    return (sorted(recent.values())[-cap] + timedelta(days=1)).isoformat(timespec="minutes")
+
+
+def _retro_dispatch(a, repo, ledger_path, now, cfg, events, recent):
+    ref, cap = _clean_ref(a.dispatch), cfg["cap"]
     name = _shown(repo)
-    # a row older than the window (a group that waited for approval, or never started) no longer counts: recheck the cap
-    prior = next((e for e in reversed(rows) if e.get("ref") == ref and (_ts(e) or since) > since), None)
-    print(f"dispatched: {len(recent)} retro group(s) for {name} in the last 24 h (cap {RETRO_DAILY_CAP})")
+    prior = next((e for e in reversed(events) if e["event"] == "dispatch" and e["ref"] == ref
+                  and (stamp := _ts(e)) and now - timedelta(days=1) < stamp <= now), None)
+    print(f"groups: {len(recent)} retro group(s) filed or dispatched for {name} in the last 24 h (cap {cap})")
     if prior:
         _action(f"continue {ref}: already counted on {prior.get('ts')}; take it through Steps 2-5 with its lane (references/improvement.md)")
         return 0
-    if len(recent) >= RETRO_DAILY_CAP:
-        until = (recent[-RETRO_DAILY_CAP] + timedelta(hours=24)).isoformat(timespec="minutes")
+    if ref not in recent and len(recent) >= cap:
+        until = _retro_cap_until(recent, cap)
         _action(f"hold {ref} for the next batch; rerun retro-check --repo {_cmd_repo(repo)} --dispatch {ref} after {until}")
         return 0
     _append_ledger(ledger_path, {"ts": now.isoformat(timespec="seconds"), "event": "dispatch", "repo": repo, "ref": ref})
-    _action(f"dispatch {ref} ({len(recent) + 1}/{RETRO_DAILY_CAP} for {name} in 24 h) through Steps 2-5 with its lane (references/improvement.md)")
+    _action(f"dispatch {ref} ({len(recent) + (ref not in recent)}/{cap} for {name} in 24 h) through Steps 2-5 with its lane (references/improvement.md)")
+    return 0
+
+
+def _retro_file(a, repo, path, now, cfg, events, recent):
+    marker, _, candidates, _ = _retro_state(path, repo)
+    if not a.claim or not _live_retro_start(marker, now) or marker.get("claim") != a.claim:
+        _action("start a fresh retro and pass its active --claim before filing")
+        return 1
+    ref = _clean_ref(a.file)
+    prior = next((r for r in reversed(events) if r["event"] == "filing" and r["ref"] == ref), None)
+    ts = now.isoformat(timespec="seconds")
+    if a.release:
+        if not prior or prior.get("issue"):
+            _action("release a reservation only after confirming it has no filed issue")
+            return 1
+        if not prior.get("released"):
+            _append_ledger(path, {**prior, "ts": ts, "released": True})
+        print(f"ok: released reservation for {ref}")
+        return 0
+    rows = _friction_line_ids(a.rows)
+    if prior and (prior.get("released") or (not a.issue and prior.get("claim") != a.claim)
+                  or (a.rows is not None and rows != prior.get("rows"))):
+        _action("use a new --file group ID for these friction rows")
+        return 1
+    if a.issue:
+        issue = _clean_ref(a.issue)
+        if not prior or (prior.get("issue") and prior["issue"] != issue):
+            _action("reserve this group first and link its actual issue")
+            return 1
+        if not prior.get("issue"):
+            _append_ledger(path, {**prior, "issue": issue})
+        print(f"ok: linked {ref} to {issue}")
+        return 0
+    if prior:
+        if prior.get("issue"):
+            print(f"ok: {ref} is already linked to {prior['issue']}")
+        else:
+            _action(f"reconcile the reservation for {ref}; locate any existing issue before filing")
+        return 0
+    if not rows:
+        _action("pass --rows with the comma-separated ledger line numbers for this group")
+        return 1
+    occupied = _retro_linked_rows(events, _closed_issues(a), now)
+    if occupied.intersection(rows):
+        _action("choose unclaimed friction rows (one or more requested rows are already linked or reserved)")
+        return 1
+    if not set(rows) <= {r["line"] for r in candidates if r["line"] < marker["line"]}:
+        _action("use only friction rows from this claim's cutoff")
+        return 1
+    if len(recent) >= cfg["cap"]:
+        _action(f"hold {ref} for the next filing window after {_retro_cap_until(recent, cfg['cap'])}")
+        return 0
+    _append_ledger(path, {"event": "filing", "repo": repo, "ref": ref, "ts": ts, "rows": rows, "claim": a.claim})
+    _action(f"file {ref}, then record the issue with --file {ref} --claim <claim> --issue <ref>")
     return 0
 
 
 def retro_check_cmd(a):
-    """Run at RETRO_MIN_ROWS friction rows or any P0/P1, unless the repo has a live retro start."""
+    """Check eligibility, or atomically count and link a filing or dispatch for the repo."""
     _begin(a)
+    issue = _opt_str(a, "issue")
+    if issue is not None and not issue.strip():
+        _action("pass an issue reference with --issue")
+        return 1
     ap = _opt_str(a, "assets") or def_assets()
     ledger_path = _opt_str(a, "ledger") or def_ledger(ap)
-    aliases = _repo_aliases(_assets_at(ap))
+    assets = _assets_at(ap)
+    aliases = _repo_aliases(assets)
     repo = _repo_key(a.repo)
     repo = aliases.get(repo, repo)
     now = get_now(_opt_str(a, "now"))
-    if _opt_str(a, "dispatch"):
-        return _retro_dispatch(a, repo, ledger_path, now)
+    cfg = _retro_config(a, assets, repo, aliases)
+    if cfg is None:
+        return 1
+    dispatch, filing, claim = _opt_str(a, "dispatch"), _opt_str(a, "file"), _opt_str(a, "claim")
+    if (issue or _opt_str(a, "rows") or a.release) and not filing:
+        _action("use --file GROUP for --rows, --issue, or --release")
+        return 1
+    try:
+        if dispatch or filing:
+            with _retro_lock(ledger_path):
+                events, recent = _retro_filing_events(ledger_path, repo, now)
+                if dispatch:
+                    return _retro_dispatch(a, repo, ledger_path, now, cfg, events, recent)
+                return _retro_file(a, repo, ledger_path, now, cfg, events, recent)
+        events, _ = _retro_filing_events(ledger_path, repo, now)
+    except (OSError, UnicodeError):
+        _action("restore access to the retro ledger and rerun retro-check")
+        return 1
     name = _shown(repo)
     marker, since, rows, cutoff = _retro_state(ledger_path, repo)
-    if started := _live_retro_start(marker, now):
+    started = _live_retro_start(marker, now)
+    if claim and (not started or marker.get("claim") != claim):
+        _action("pass the active retro's --claim or start a fresh retro")
+        return 1
+    if started and not claim:
         _retro_running(started)
         return 0
     _report_ledger_gaps(ledger_path, _plans_dir(a, ap), repo, aliases, cutoff)
+    occupied = _retro_linked_rows(events, _closed_issues(a), now)
+    rows = [r for r in rows if r["line"] not in occupied and (not claim or r["line"] < marker["line"])]
     print(f"friction: {len(rows)} new row(s) for {name} since " + (f"the retro of {since}" if since else "the first row (no retro logged)"))
     sev = {s: sum(1 for r in rows if r.get("severity") == s) for s in SEVERITIES}
     cats = {}
@@ -6060,14 +6248,21 @@ def retro_check_cmd(a):
         print("category: " + ", ".join(_capped(f"{c} {n}" for c, n in sorted(cats.items(), key=lambda kv: (-kv[1], kv[0])))))
     if _FULL:
         for r in rows:
-            print(f"  {r.get('ts')} {r.get('severity')} {r.get('category')} {r.get('ref')}: {r.get('note')}")
-    urgent = sev["P0"] + sev["P1"]
-    if _retro_due(rows):
-        why = f"{len(rows)} new friction row(s)" + (f", {urgent} P0/P1" if urgent else "")
+            print(f"  row {r['line']}: {r.get('ts')} {r.get('severity')} {r.get('category')} {r.get('ref')}: {r.get('note')}")
+    if claim:
+        _action("inspect this claim's unlinked friction and reserve each verified group before filing")
+        return 0
+    urgent = _urgent_rows(rows, cfg)
+    bands = "/".join(SEVERITIES[:RETRO_BYPASS[cfg["urgent"]]])
+    if _retro_due(rows, cfg):
+        if _retro_gap(marker, since, rows, now, cfg):
+            return 0
+        why = f"{len(rows)} new friction row(s)" + (f", {urgent} {bands}" if urgent else "")
         _action(f"run retro for {name} ({why}) in a fresh session on a clean worktree at origin/main (T3 Code: run_scheduled_task_now "
                 f"on the repo's retro task), scoped to threads and ledger rows since {since or 'the first row'} (references/improvement.md)")
         return 0
-    print(f"ok: no retro for {name} yet ({len(rows)} new friction row(s), no P0/P1; a retro starts at {RETRO_MIN_ROWS} or any P0/P1)")
+    levels = f", no {bands}; a retro starts at {RETRO_MIN_ROWS} or any {bands}" if bands else f"; a retro starts at {RETRO_MIN_ROWS} rows"
+    print(f"ok: no retro for {name} yet ({len(rows)} new friction row(s){levels})")
     return 0
 
 
@@ -6672,6 +6867,102 @@ def _refusal_failure(a, path, repo_dir, assets, now, ref):
     return 0
 
 
+def _owner_language(assets, policy, conversation):
+    pref = _preference(assets, "owner_language")
+    observed = conversation if _LANGUAGE(conversation) else "the owner's message language"
+    return pref if _LANGUAGE(pref) else policy.get("Owner-language", observed)
+
+
+def report_cmd(a):
+    _begin(a)
+    ap = _opt_str(a, "assets") or def_assets()
+    assets = _assets_at(ap)
+    repo_dir = os.path.expanduser(a.repo) if a.repo is not None else _default_repo_dir()
+    if not os.path.isdir(repo_dir):
+        _action("pass an existing reporting checkout with --repo")
+        return 1
+    policy = _project_options(repo_dir)
+    if a.conversation_language is not None and not _LANGUAGE(a.conversation_language):
+        _action("pass a language tag with --conversation-language")
+        return 1
+    language = _owner_language(assets, policy, a.conversation_language)
+    opt = _preference(assets, "report_acks", False)
+    acks = policy.get("Report-acks", opt if _BOOL(opt) else False)
+    silent = a.kind == "no-reply" or (a.kind in ("ack", "resource-release") and not acks)
+    repo = _log_repo(None, _repo_aliases(assets), root=repo_dir)
+    if not repo or not RUN_ID.fullmatch(a.event):
+        _action("pass a valid --event ID and a checkout with a canonical repo name")
+        return 1
+    path = _opt_str(a, "ledger") or def_ledger(ap)
+    try:
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+        with _file_lock(os.path.realpath(path) + ".reports.lock"):
+            seen = any(r.get("event") == "report" and r.get("repo") == repo and r.get("ref") == a.event
+                       for _, r in _ledger_entries(path, strict=True))
+            if not seen:
+                _append_ledger(path, {"event": "report", "ts": get_now(_opt_str(a, "now")).isoformat(timespec="seconds"),
+                                      "repo": repo, "ref": a.event, "kind": a.kind, "silent": silent})
+    except (OSError, UnicodeError):
+        _action("restore ledger access to record this reporting event")
+        return 1
+    _action("none" if seen or silent else f"report once in {language}")
+    return 0
+
+
+def _is_production_target(target, patterns):
+    target = posixpath.normpath(target.replace("\\", "/"))
+    for raw in patterns:
+        pattern = posixpath.normpath(raw.replace("\\", "/"))
+        if "/" in pattern and fnmatch.fnmatchcase(target, pattern):
+            return True
+        if "/" not in pattern and "/" not in target:
+            if fnmatch.fnmatchcase(target.rstrip(".").lower(), pattern.rstrip(".").lower()):
+                return True
+    return False
+
+
+def prod_check_cmd(a):
+    _begin(a)
+    repo_dir = os.path.expanduser(a.repo) if a.repo is not None else _default_repo_dir()
+    if not os.path.isdir(repo_dir):
+        _action("hold production changes; pass an existing checkout with --repo")
+        return 3
+    incident = (a.active_incident or "").strip()
+    if a.active_incident is not None and not incident:
+        _action("provide the active incident ID with --active-incident or omit the flag")
+        return 1
+    until = _ts({"ts": a.observation_until}, require_offset=True)
+    if a.observation_until is not None and not until:
+        _action("pass an ISO timestamp with a UTC offset to --observation-until")
+        return 1
+    loaded = _load_repo_policy(repo_dir, check_fs=False)
+    policy = {k: v for k, v in loaded["parsed"].items() if v is not None}
+    if loaded["errors"]:
+        _action("repair repo policy with orch.py policy --check before classifying this target")
+        return 3
+    if not _is_production_target(a.target, policy.get("Prod", [])):
+        _action("apply the repository workflow for this target")
+        return 0
+    assets = _assets_at(_opt_str(a, "assets") or def_assets())
+    mode = _process_choice(policy, "Prod-changes", _preference(assets, "prod_changes"), "delegate")
+    window_override = _process_choice(policy, "Prod-window-override", _preference(assets, "prod_window_override"), "ask")
+    now = get_now(_opt_str(a, "now"))
+    if not (a.landed or a.plan_exception or incident):
+        _action("wait for the carrying PR to land or record an explicit plan exception")
+        return 3
+    if until and now < until and window_override == "ask" and not a.window_approved:
+        _action(f"observe until {until.isoformat(timespec='seconds')} or ask the owner to shorten the window")
+        return 3
+    if mode == "ask" and not a.change_approved:
+        _action("ask the owner to authorize the production change")
+        return 3
+    if mode == "direct-on-incident" and incident:
+        _action(f"act directly within incident {_clean_ref(incident)} and log the change")
+    else:
+        _action("delegate with production scope, rollback, and required evidence")
+    return 0
+
+
 def failure_cmd(a):
     _begin(a)
     now = get_now(_opt_str(a, "now"))
@@ -7255,6 +7546,12 @@ POLICY_KEYS = (
     "Worker-self-review",
     "Review-signal",
     "Review-attest",
+    "Prod",
+    "Prod-changes",
+    "Prod-window-override",
+    "Owner-language",
+    "Report-acks",
+    "Retro",
 )
 POLICY_KEY_MAP = {k.lower(): k for k in POLICY_KEYS}
 POLICY_LINK_RE = re.compile(r"!?\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
@@ -7291,6 +7588,8 @@ _PROCESS_CHOICES = {
     "Rebalance": ("auto", "suggest", "off"),
     "Worker-self-review": ("none", "cheap", "full"),
     "Review-attest": ("reviewer", "orchestrator-with-run-id"),
+    "Prod-changes": ("delegate", "direct-on-incident", "ask"),
+    "Prod-window-override": ("ask", "allow"),
 }
 
 
@@ -7316,10 +7615,13 @@ _PROCESS_MAPS = {
     "Board": {"stale_hours": _POSITIVE_INT, "language": _LANGUAGE},
     "Review-options": {"max_rounds": _POSITIVE_INT, "stop_on_regression": _BOOL},
     "Refusal": {"retries": _RETRY_COUNT},
+    "Retro": {"max_groups_per_day": _POSITIVE_INT, "min_gap_hours": lambda v: _RETRY_COUNT(v) and v <= 2**31 - 1,
+              "bypass_severity": lambda v: isinstance(v, str) and v in RETRO_BYPASS},
 }
 
 
 def _process_preference_errors(assets):
+    retro = _PROCESS_MAPS["Retro"]
     fields = (
         ("ledger.repo_aliases", _preference(assets, "ledger.repo_aliases"), _repo_alias_map, "map of old names to canonical repo names"),
         ("ledger.daily_min_ratio", _preference(assets, "ledger.daily_min_ratio"), _RATIO, "number in [0, 1]"),
@@ -7343,6 +7645,13 @@ def _process_preference_errors(assets):
         ("refusal.retries", _preference(assets, "refusal.retries"), _RETRY_COUNT, "non-negative integer"),
         ("rebalance", _preference(assets, "rebalance"), _PROCESS_CHOICES["Rebalance"].__contains__, "auto, suggest, or off"),
         ("worker_self_review", _preference(assets, "worker_self_review"), _PROCESS_CHOICES["Worker-self-review"].__contains__, "none, cheap, or full"),
+        ("owner_language", _preference(assets, "owner_language"), _LANGUAGE, "language tag or null"),
+        ("report_acks", _preference(assets, "report_acks"), _BOOL, "boolean"),
+        ("prod_changes", _preference(assets, "prod_changes"), _PROCESS_CHOICES["Prod-changes"].__contains__, "delegate, direct-on-incident, or ask"),
+        ("prod_window_override", _preference(assets, "prod_window_override"), _PROCESS_CHOICES["Prod-window-override"].__contains__, "ask or allow"),
+        ("retro.max_groups_per_day", _preference(assets, "retro.max_groups_per_day"), retro["max_groups_per_day"], "positive integer"),
+        ("retro.min_gap_hours", _preference(assets, "retro.min_gap_hours"), retro["min_gap_hours"], "non-negative integer"),
+        ("retro.bypass_severity", _preference(assets, "retro.bypass_severity"), retro["bypass_severity"], ", ".join(RETRO_BYPASS)),
     )
     return [f"assets preferences.{key}: expected {expected}" for key, value, valid, expected in fields
             if (value is not None or key == "review.signal") and not valid(value)]
@@ -7482,7 +7791,7 @@ def _parse_policy_bullets(lines):
             val = m.group(2).strip()
             key = POLICY_KEY_MAP.get(raw_key.lower())
             if not key:
-                errors.append(f"unknown policy key {raw_key!r} (expected one of: {', '.join(POLICY_KEYS)})")
+                errors.append(f"unknown policy key {raw_key!r} (expected one of: {', '.join(_capped(POLICY_KEYS))})")
                 continue
             if key in fields:
                 errors.append(f"duplicate policy key {key!r}")
@@ -7793,6 +8102,13 @@ def _typed_process_field(key, raw):
         return _review_signal(raw)
     if key in _PROCESS_CHOICES:
         return raw if raw in _PROCESS_CHOICES[key] else None
+    if key == "Prod":
+        patterns = _split_policy_items(raw)
+        return patterns if patterns and all(re.fullmatch(r"\S+", p) for p in patterns) else None
+    if key == "Owner-language":
+        return raw if _LANGUAGE(raw) else None
+    if key == "Report-acks":
+        return {"true": True, "false": False}.get(raw)
     if key == "Review-skip":
         entries = [tuple(v.strip() for v in item.split("->", 1)) for item in _split_policy_items(raw)]
         for entry in entries:
@@ -7903,7 +8219,7 @@ def _load_repo_policy(repo_dir, catalog=None, check_links=False, check_fs=True):
             parsed[key] = items
             warnings.extend(w)
             errors.extend(e)
-        elif key in ("Repo-name", "Review-signal", "Review-skip") or key in _PROCESS_MAPS or key in _PROCESS_CHOICES:
+        elif key in ("Repo-name", "Review-signal", "Review-skip", "Prod", "Owner-language", "Report-acks") or key in _PROCESS_MAPS or key in _PROCESS_CHOICES:
             parsed[key] = _typed_process_field(key, val)
             if parsed[key] is None:
                 errors.append(f"{key}: invalid value (see references/repo-policy.md)")
@@ -8575,6 +8891,8 @@ EXAMPLES = {  # one example per subcommand, shown at the end of `<command> --hel
     "tick": "tick ~/.config/agent-orchestration/plans/queue.threads.json",
     "rebalance": "rebalance queue.threads.json --available pool-1:claude-sonnet-5-5,pool-2:claude-sonnet-5-5",
     "review-round": "review-round --ref PR-42 --run-id review-1 --result findings",
+    "prod-check": "prod-check --target deploy/live/app --landed",
+    "report": "report --event resource-42 --kind resource-release --conversation-language es",
     "board": "board --plans-dir ~/.config/agent-orchestration/plans",
 }
 
@@ -8587,7 +8905,7 @@ def build_parser():
     sub = ap.add_subparsers(dest="cmd", required=True, metavar="<command>")  # the docstring lists the commands
     for n in EXAMPLES:
         usage = (
-            "orch.py log [options] [--event select|complete|friction|retro] [--category SLUG --severity P0-P3 --note TEXT] [--phase start [--if-due] | --claim ID] [--ui] [--surface subagent|conversation] [--repo NAME] [--assets F] [--ledger F] [--now ISO] [--full]"
+            "orch.py log [options] [--event select|complete|friction|retro] [--category SLUG --severity P0-P3 --note TEXT] [--phase start [--if-due [--closed-issue REF]] | --claim ID [--defer-rows N,...]] [--ui] [--surface subagent|conversation] [--repo NAME] [--repo-dir DIR] [--assets F] [--ledger F] [--now ISO] [--full]"
             if n == "log"
             else "orch.py launch <spec> [options]"
             if n == "launch"
@@ -8615,7 +8933,7 @@ def build_parser():
             p.add_argument("--now", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust") else None)
         elif n in ("policy", "classify"):
             p.add_argument("--assets")
-        if n not in ("log", "scope", "classify", "plan-check", "ledger-check", "retro-check", "tick", "board"):
+        if n not in ("log", "scope", "classify", "plan-check", "ledger-check", "retro-check", "tick", "board", "prod-check", "report"):
             p.add_argument("--catalog", help=argparse.SUPPRESS if n in ("defer", "exhaust") else None)
         if n == "check":
             p.add_argument("--lockfile")
@@ -8650,6 +8968,7 @@ def build_parser():
             p.add_argument("--available", help="comma-separated provider:model pairs (overrides spec available)")
             p.add_argument("--no-probe", action="store_true", help="skip quota refresh before resolving the model")
             p.add_argument("--out", metavar="FILE", help="output JSON path (default: <spec without .launch.yaml>.payload.json)")
+            p.add_argument("--conversation-language", metavar="TAG", help="owner language when assets omit it")
         if n in ("select", "launch"):
             p.add_argument("--paths", action="extend", nargs="+", metavar="PATH", help="changed paths for Review-skip rules")
             p.add_argument("--exclude-provider", action="append", metavar="P", help=argparse.SUPPRESS if n == "select" else "exclude this provider instance")
@@ -8690,6 +9009,9 @@ def build_parser():
             p.add_argument("--phase", choices=["start"], help=argparse.SUPPRESS)
             p.add_argument("--if-due", action="store_true", help=argparse.SUPPRESS)
             p.add_argument("--claim", help=argparse.SUPPRESS)
+            p.add_argument("--repo-dir", help=argparse.SUPPRESS)
+            p.add_argument("--defer-rows", help=argparse.SUPPRESS)
+            p.add_argument("--closed-issue", action="append", help=argparse.SUPPRESS)
             p.add_argument("--complexity", choices=list(TIER), help="select: required with --risk/--provider/--model/--effort; complete: inherited from its select")
             p.add_argument("--risk", choices=["low", "medium", "high"])
             p.add_argument("--ui", action="store_true", help=argparse.SUPPRESS)
@@ -8785,13 +9107,37 @@ def build_parser():
             p.add_argument("--implementer", metavar="MODEL", help="effective implementing model")
             p.add_argument("--report", metavar="URL", help="link to the independent review report")
             p.add_argument("--ledger")
+        if n == "prod-check":
+            p.add_argument("--repo", metavar="DIR", help="checkout with the production policy")
+            p.add_argument("--target", required=True, help="production path or host")
+            p.add_argument("--landed", action="store_true", help="the PR carrying the change has landed")
+            p.add_argument("--active-incident", metavar="ID", help="active scoped incident named in the plan")
+            p.add_argument("--plan-exception", action="store_true", help="the plan records an explicit landing exception")
+            p.add_argument("--observation-until", metavar="ISO", help="observation window's end from the plan")
+            p.add_argument("--window-approved", action="store_true", help="owner authorized shortening the window")
+            p.add_argument("--change-approved", action="store_true", help="owner authorized the production change")
+        if n == "report":
+            p.add_argument("--repo", metavar="DIR", help="checkout containing the reporting policy")
+            p.add_argument("--event", required=True, metavar="ID", help="stable event identifier for deduplication")
+            p.add_argument("--kind", required=True, choices=REPORT_KINDS)
+            p.add_argument("--conversation-language", metavar="TAG", help="language of the owner's messages")
+            p.add_argument("--ledger")
         if n == "ledger-check":
             p.add_argument("--repo", metavar="NAME", help="limit the audit to one canonical repo")
             p.add_argument("--repo-dir", metavar="DIR", help="repository policy for daily thresholds")
             p.add_argument("--migrate", action="store_true", help="rewrite mapped repo aliases in the entire ledger")
         if n == "retro-check":
             p.add_argument("--repo", required=True, help="repository name, as logged with --repo")
-            p.add_argument("--dispatch", metavar="ITEM", help="count and record one retro group against the 24 h cap")
+            p.add_argument("--repo-dir", metavar="DIR", help="checkout containing the retro policy")
+            modes = p.add_mutually_exclusive_group()
+            modes.add_argument("--dispatch", metavar="ITEM", help="check the shared daily cap before dispatch")
+            modes.add_argument("--file", metavar="GROUP", help="reserve a group or associate its filed issue")
+            p.add_argument("--claim", metavar="ID", help="active session's retro claim")
+            filing = p.add_mutually_exclusive_group()
+            filing.add_argument("--rows", metavar="N,...", help="ledger line numbers to reserve for a filing group")
+            filing.add_argument("--issue", metavar="REF", help="issue actually filed for this reserved group")
+            filing.add_argument("--release", action="store_true", help="release a reservation without a filed issue")
+            p.add_argument("--closed-issue", metavar="REF", action="append", default=[], help="verified closed issue (repeatable)")
         if n in ("ledger-check", "retro-check"):
             p.add_argument("--plans-dir", metavar="DIR", help="thread snapshots (default: plans/ next to assets.yaml)")
             p.add_argument("--ledger")
@@ -8892,6 +9238,8 @@ def main():
         "tick": tick_cmd,
         "rebalance": rebalance_cmd,
         "review-round": review_round_cmd,
+        "prod-check": prod_check_cmd,
+        "report": report_cmd,
         "board": board_cmd,
     }[a.cmd]
     try:

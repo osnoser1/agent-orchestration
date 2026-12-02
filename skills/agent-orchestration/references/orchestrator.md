@@ -1,6 +1,14 @@
 # Orchestrator: ladder, own quota, and launch
 
-Reach this file when you open (or are) a coordinating conversation that delegates children, when its own quota runs `low` or out, and when you launch any top-level conversation from a spec. Coordination rubric and ladder adapted from [claude-code-multi-agent-orchestrator](https://github.com/mdharastani-pixel/claude-code-multi-agent-orchestrator); launch spec and pool caps inspired by [shinpr/sub-agents-skills](https://github.com/shinpr/sub-agents-skills) and Kraft.
+Use this file for production changes, orchestrator selection or quota recovery, and top-level launches. Coordination rubric and ladder adapted from [claude-code-multi-agent-orchestrator](https://github.com/mdharastani-pixel/claude-code-multi-agent-orchestrator). Launch spec and pool caps inspired by [shinpr/sub-agents-skills](https://github.com/shinpr/sub-agents-skills) and Kraft.
+
+## Production changes
+
+For targets in repo policy `Prod`, run `scripts/orch.py prod-check --target <path-or-host>` and follow its `action:` line. Pass `--landed` after the carrying PR lands or `--plan-exception` for an explicit exception recorded in the plan. Pass `--active-incident <id>` only when the plan names an active incident covering this change.
+
+Brief the worker with scope, rollback, and evidence. `Prod-changes` can permit direct work within the named incident (`preferences.prod_changes` defaults to `delegate`). Pass the plan's `--observation-until` with an explicit UTC offset. Supply `--window-approved` or `--change-approved` when the owner grants the corresponding approval. `preferences.prod_window_override` defaults to `ask`.
+
+*Done when*: the change follows the command's action and the plan history records authorization, outcome, and rollback evidence.
 
 ## Orchestrator ladder (`select --role orchestrator`)
 

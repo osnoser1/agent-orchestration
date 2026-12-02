@@ -1,0 +1,30 @@
+=== report --ledger <TMP>/ledger.jsonl --event event-1 --conversation-language es --kind update
+rc: 0
+action: report once in es
+=== report --ledger <TMP>/ledger.jsonl --event event-1 --conversation-language es --kind update --full
+rc: 0
+action: report once in es
+=== report --ledger <TMP>/ledger.jsonl --event event-1 --conversation-language es --kind ack
+rc: 0
+action: none
+=== report --ledger <TMP>/ledger.jsonl --event event-1 --conversation-language es --kind ack --full
+rc: 0
+action: none
+=== report --ledger <TMP>/ledger.jsonl --event event-1 --conversation-language es --kind resource-release
+rc: 0
+action: none
+=== report --ledger <TMP>/ledger.jsonl --event event-1 --conversation-language es --kind resource-release --full
+rc: 0
+action: none
+=== report --ledger <TMP>/ledger.jsonl --event event-1 --conversation-language es --kind no-reply
+rc: 0
+action: none
+=== report --ledger <TMP>/ledger.jsonl --event event-1 --conversation-language es --kind no-reply --full
+rc: 0
+action: none
+=== report --repo <TMP>/missing --event event-2 --kind update --now 2026-11-20T21:00:00Z
+rc: 1
+action: pass an existing reporting checkout with --repo
+=== report --repo <TMP>/missing --event event-2 --kind update --now 2026-11-20T21:00:00Z --full
+rc: 1
+action: pass an existing reporting checkout with --repo

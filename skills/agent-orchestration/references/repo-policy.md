@@ -26,6 +26,12 @@ Start the section (recommended) with the prose intro line `Repository policy for
 | `Worker-self-review` | `none`, `cheap`, or `full` | Overrides `preferences.worker_self_review` for worker briefs. |
 | `Review-signal` | `status:<context>`, `label:<name>`, or `none` | Overrides `preferences.review.signal` (default `none`). Gates landing on the exact-head review. |
 | `Review-attest` | `reviewer` or `orchestrator-with-run-id` | Overrides `preferences.review.attest` (default `reviewer`). The latter lets an orchestrator relay a reviewer's evidence. |
+| `Prod` | `;`-separated host names or glob patterns | Defines production targets for `prod-check`. |
+| `Prod-changes` | `delegate`, `direct-on-incident`, or `ask` | Overrides `preferences.prod_changes` (default `delegate`). |
+| `Prod-window-override` | `ask` or `allow` | Overrides `preferences.prod_window_override` (default `ask`) when shortening an observation window. |
+| `Owner-language` | language tag, e.g. `es` | Reporting language when `preferences.owner_language` is absent. Then fall back to the owner's messages. |
+| `Report-acks` | `true` or `false` | Overrides `preferences.report_acks` (default `false`). `no-reply` always stays silent. |
+| `Retro` | JSON object with `max_groups_per_day` (positive integer), `min_gap_hours` (nonnegative integer), and `bypass_severity` (`critical`, `high`, `medium`, `low`, `off`), all optional | Overrides `preferences.retro` for this repo. |
 
 ### Descriptive fields
 
@@ -51,7 +57,7 @@ Only the typed format is accepted; free-text `Models`, `High risk`, and `Known f
 ## Precedence
 
 1. **User's explicit instruction** — overrides everything for the current request.
-2. **User's `assets.yaml` and harness rules** — keep authority over quota limits (`low_threshold`, `exhausted_threshold`, `exhausted_until`), `preferences.ui_fallback` when a preferred family is exhausted, `preferences.below_tier` when every tier-meeting model is out of quota (`references/fallbacks.md`), `preferences.evidence` (user-wide evidence priorities and deprioritized checks), `pay_per_use`, `policy: avoid`, and the ask-once gates in `SKILL.md` Step 7 (`preferences.new_conversations`, `preferences.design_checkpoints`, emergency spending). Assets and harness rules win on these, except new top-level conversations, where the stricter of `preferences.new_conversations` and the repo's `Conversations:` line applies.
+2. **User's `assets.yaml` and harness rules** — keep authority over quota limits (`low_threshold`, `exhausted_threshold`, `exhausted_until`), `preferences.ui_fallback` when a preferred family is exhausted, `preferences.below_tier` when every tier-meeting model is out of quota (`references/fallbacks.md`), `preferences.evidence` (user-wide evidence priorities and deprioritized checks), `preferences.owner_language`, `pay_per_use`, `policy: avoid`, and the ask-once gates in `SKILL.md` Step 7 (`preferences.new_conversations`, `preferences.design_checkpoints`, emergency spending). Assets and harness rules win on these, except new top-level conversations, where the stricter of `preferences.new_conversations` and the repo's `Conversations:` line applies.
 3. **Repository policy (`.agents/orchestration.md` or `AGENTS.md` `## Orchestration`)** — overrides process preferences and skill defaults for the fields above. Omitted keys in typed maps use `assets.yaml`, then skill defaults.
 4. **Skill defaults** — apply for any omitted line or when no policy is present.
 

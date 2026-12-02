@@ -133,6 +133,8 @@ def matrix():
                     for r, ref in (("shop", "retro-5"), ("project-c", "retro-14"), ("project-c", "retro-12"))]
     retro_check += [["retro-check", "--repo", "running", "--ledger", "<TMP>/ledger.jsonl", "--now", when]
                     for when in (NOW, "2026-11-21T02:30:00Z")]
+    retro_check += [["retro-check", "--repo", "running", "--claim", "fixture-claim", "--ledger", "<TMP>/ledger.jsonl", "--now", NOW, *flags]
+                    for flags in ([], ["--file", "group-1", "--rows", "21"])]
     tick = [["tick", "<TMP>/worker.threads.json", "--now", when] for when in (NOW, "2026-11-21T02:30:00Z")]
     ledger_check = [["ledger-check", "--ledger", "<TMP>/ledger.jsonl", "--plans-dir", "<TMP>", "--repo", repo, "--now", NOW]
                     for repo in ("shop", "demo", "workers")]
@@ -143,9 +145,15 @@ def matrix():
     review_round.append(["review-round", "--ref", "PR-2", "--text-only", "--result", "findings", *led])
     rebalance = [["rebalance", "<TMP>/rebalance.json", "--available", pairs, *common("rebalance.yaml")]
                  for pairs in ("reserve:claude-sonnet-5-5", "reserve:claude-sonnet-5-5,first:claude-sonnet-5-5", "invalid-pair")]
+    prod_check = [["prod-check", "--repo", "<TMP>/prod-policy", "--target", "deploy/live/app", "--now", NOW, *flags]
+                  for flags in ([], ["--landed"], ["--landed", "--observation-until", "2026-11-20T22:00:00Z"],
+                                ["--landed", "--observation-until", "2026-11-20T22:00:00"])]
+    report = [["report", "--ledger", "<TMP>/ledger.jsonl", "--event", "event-1", "--conversation-language", "es", "--kind", kind]
+              for kind in ("update", "ack", "resource-release", "no-reply")]
+    report.append(["report", "--repo", "<TMP>/missing", "--event", "event-2", "--kind", "update", "--now", NOW])
     return {"select": sel, "classify": classify, "history": history, "launch": launch, "escalate": escalate, "land-check": land_check,
             "plan-check": plan_check, "retro-check": retro_check, "exhaust": exhaust, "tick": tick, "ledger-check": ledger_check,
-            "review-round": review_round, "rebalance": rebalance,
+            "review-round": review_round, "rebalance": rebalance, "prod-check": prod_check, "report": report,
             "board": [["board", "--plans-dir", "<TMP>", *flags, "--now", NOW] for flags in ([], ["--json"], ["--publish", "<TMP>/board.json"])]
                      + [["board", "--assets", "<TMP>/quota.yaml"]]}
 

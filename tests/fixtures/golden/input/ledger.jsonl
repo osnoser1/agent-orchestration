@@ -19,4 +19,4 @@
 {"ts":"2026-11-20T11:00:00+00:00","event":"dispatch","repo":"project-c","ref":"retro-12"}
 {"ts":"2026-11-20T12:00:00+00:00","event":"dispatch","repo":"project-c","ref":"retro-13"}
 {"ts":"2026-11-20T20:00:00+00:00","event":"friction","repo":"running","ref":"task-1","category":"tool-economy","severity":"P1","note":"duplicate retro"}
-{"ts":"2026-11-20T20:30:00+00:00","event":"retro","repo":"running","phase":"start"}
+{"ts":"2026-11-20T20:30:00+00:00","event":"retro","repo":"running","phase":"start","claim":"fixture-claim"}
