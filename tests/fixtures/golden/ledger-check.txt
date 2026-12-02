@@ -1,0 +1,20 @@
+=== ledger-check --ledger <TMP>/ledger.jsonl --plans-dir <TMP> --repo shop
+rc: 0
+ok: no ledger gaps found
+=== ledger-check --ledger <TMP>/ledger.jsonl --plans-dir <TMP> --repo shop --full
+rc: 0
+ok: no ledger gaps found
+=== ledger-check --ledger <TMP>/ledger.jsonl --plans-dir <TMP> --repo demo
+rc: 0
+ok: no ledger gaps found
+=== ledger-check --ledger <TMP>/ledger.jsonl --plans-dir <TMP> --repo demo --full
+rc: 0
+ok: no ledger gaps found
+=== ledger-check --ledger <TMP>/ledger.jsonl --plans-dir <TMP> --repo workers
+rc: 0
+ledger: worker: delegation PR-2 (implementer) has no select
+action: backfill 1 ledger gap(s); use ledger-check --migrate for known repo aliases
+=== ledger-check --ledger <TMP>/ledger.jsonl --plans-dir <TMP> --repo workers --full
+rc: 0
+ledger: worker: delegation PR-2 (implementer) has no select
+action: backfill 1 ledger gap(s); use ledger-check --migrate for known repo aliases

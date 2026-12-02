@@ -29,7 +29,7 @@ Apply this flow on a user hold or a `scripts/orch.py defer` / `scripts/orch.py s
 
 ## Durable orchestration state
 
-Store multi-item batch and staged-run state in a user-local plan file (such as `~/.config/agent-orchestration/plans/<slug>.md`; keep it outside the target repository and public trackers), and keep a short state summary in the orchestrator's own context. A supervision tick's prompt names the plan file instead of carrying state. This applies whether the children notify or not.
+Store multi-item batch and staged-run state in a user-local plan file (such as `~/.config/agent-orchestration/plans/<slug>.md`; keep it outside the target repository and public trackers), and keep a short state summary in the orchestrator's own context. Keep the harness's live thread status in the sibling `<slug>.threads.json` snapshot described under [Supervision loop](#supervision-loop). This applies whether the children notify or not.
 
 Keep the plan file a snapshot, not a log: a `## Current state` section rewritten in place (about 150 lines), with dated history appended to `<slug>.log.md` next to it. After each refresh, run `scripts/orch.py plan-check <plan file>` and follow its `action:` line.
 
@@ -64,24 +64,16 @@ Before relaying a child's environment or "cannot" blocker to the user (a device 
 
 Scope the supervision loop strictly to children that do **not** send automatic completion wakeups to the orchestrator (top-level conversations, detached CLI runs, or harnesses without completion notices). Brief such children to message the orchestrator at each milestone where the harness lets them (`references/brief-template.md`), so the loop is a fallback for silence, not the main signal. Children that notify the orchestrator on completion rely on their completion wakeup alone (`references/harnesses.md`).
 
-When several non-notifying children run for long, schedule a recurring supervision tick using the harness's scheduler (`Scheduled resume` in `references/harnesses.md`) at the interval the user chose; in harnesses without a background scheduler, run the check on each user turn. Where the scheduler can, run the tick outside the orchestrator's conversation (T3 Code: unbound fresh session in the project) so it never reloads the orchestrator's context; its prompt names the plan file and the orchestrator's thread.
+Schedule `scripts/orch.py tick <slug>.threads.json` as a command at `preferences.tick.interval_minutes` (default 30). Refresh the snapshot from the harness on each observation. If the harness has no command scheduler, run the tick on the next eligible user turn.
 
-On each tick:
+Snapshot format: an object with the canonical `repo`, ISO `updated_at`, optional `signals` (names), and `threads`. Each thread has `id`, `ref` (the ledger item), `role`, and `state`. Use `quota` plus `run_id` for a quota stop and `closed` for a finished item. When available, include ISO `progress_at`, integer `review_rounds`, and ISO `held_at` while a PR is held. Keep provider messages and secrets out of the snapshot.
 
-1. **Read cheaply**: read the plan file's `Current state`, then the orchestrator's latest run and each open non-notifying child by thread ID with a small read limit (T3 Code: `t3_thread_read` `limit: 1`). When a child's latest item is a command or tool call, or it posted nothing since the previous tick, read its recent activity with a bounded limit (T3 Code: `view: activity`, `limit: 20`) to classify **Polling**.
-2. **Classify, then wake the orchestrator only for action**: a tick outside the orchestrator sends it one message (T3 Code: `t3_thread_send`, `mode: queue`, idempotency key from the child and its last turn) naming each child that needs action and why, and the orchestrator acts as below. A healthy tick sends nothing.
-   - **Healthy**: active run in progress, or waiting on an awaited task/subagent → run the scope check (`references/verification.md`) with `--repo <child worktree>` and the base, budget, and globs from durable state, and send only on `action: trim`.
-   - **Staged Phase 1 done**: apply the phase-boundary switch in `references/fallbacks.md`.
-   - **Stopped by quota**: run the quota-recovery decision order in `references/harnesses.md`.
-   - **Peer stopped by quota (`BLOCKED-ON-PEER`, including in completion notices)**: follow [peer quota recovery](harnesses.md#peer-quota-recovery).
-   - **Idle with pending work**: diagnose why it stopped and send one continuation message. When a Gemini child exhibits the `"ended turn while waiting"` quirk (`catalog.yaml`, `references/harnesses.md`), resend and instruct it to block in one foreground command.
-   - **Polling**: recent activity shows the same short command repeated (a loop of seconds, each a model turn) → steer it once to the harness wait (`WAITING` in `references/brief-template.md`) and, while an Antigravity Gemini child runs a long background command, check at least every 30 min (sized to the ~50 min drain reported in issue 14; *unverified* as a general figure).
-   - **Completed**: act on it as a completion notice (above).
-   - **Orchestrator stopped by quota** (its latest run ended on a quota error and no turn is running): when that `runId` is `processed` in the supervision handles, do nothing; when it is `pending`, retry the recorded decision with the same keys. Otherwise the tick itself runs `scripts/orch.py exhaust <provider> "<error>" --self --coordination <c> --available <pairs> --ref orchestrator-self --schedule <this schedule's ID>`, records the `runId` as `pending` with its `action:` line, and follows it. On a switch target, apply the idle-thread switch (`references/orchestrator.md`, own quota, step 3). On a hold, schedule one one-shot resume at the printed time (`clientRequestId` `resume-<runId>`), and once it is confirmed scheduled, pause this schedule (`enabled: false`). Mark the `runId` `processed` only after the switch or the scheduled resume is confirmed. The resume sends the orchestrator one continue message when it is still idle, and re-enables this schedule once that message is queued or a turn is running. Include [input replay](orchestrator.md#orchestrators-own-quota) in the continue message after a switch or a scheduled resume. The first usable turn also applies that step on automatic renewal.
-3. **Low-noise status**: when every open child is healthy and nothing needs attention, end the tick with one short `"all running"` line.
-4. **Wind down**: shrink the check list or widen the interval as children finish; disable or delete the recurring schedule as soon as the batch completes, and state in one line that supervision is off.
+- `action: none`: leave the run quiet. On `wake orchestrator`, send one message with the crossings and an idempotency key for the observation. Act on quota stops using `references/harnesses.md` or the orchestrator's own recovery in `references/orchestrator.md`. Use completion notices for stage transitions and completions.
+- `action: stop supervision`: remove the schedule. The command stops on closure or the quiet limit. It tracks crossings in the sibling `<slug>.tick.json`.
+- **Signals**: the plan and repo policy name checks from `preferences.tick.signals`. Configure each in user assets as a local command's argv. The command returns 0 when clear, 1 when tripped, or another exit code when the check failed.
+- **Board**: run `scripts/orch.py board --publish <file>` to atomically publish JSON from Items tables and snapshots. Set `preferences.board.stale_hours` (default 8) for the active-data age marker, and `preferences.board.language` (default `en`) for the dashboard language tag.
 
-*Done when*: each tick has classified every open non-notifying child and woken the orchestrator only for children needing action (applying the orchestrator's own quota decision itself), the orchestrator has acted on each and refreshed durable state, and the recurring schedule is removed once no such child remains.
+*Done when*: each crossing wakes the orchestrator once, and closure or the quiet limit removes the schedule.
 
 ## Failure-mode retries
 

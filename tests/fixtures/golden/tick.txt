@@ -1,0 +1,14 @@
+=== tick <TMP>/worker.threads.json --now 2026-11-20T21:00:00Z
+rc: 0
+action: none
+=== tick <TMP>/worker.threads.json --now 2026-11-20T21:00:00Z --full
+rc: 0
+action: none
+=== tick <TMP>/worker.threads.json --now 2026-11-21T02:30:00Z
+rc: 0
+crossing: worker-1: no progress for 60 minutes
+action: wake orchestrator for 1 threshold crossing(s)
+=== tick <TMP>/worker.threads.json --now 2026-11-21T02:30:00Z --full
+rc: 0
+crossing: worker-1: no progress for 60 minutes
+action: wake orchestrator for 1 threshold crossing(s)

@@ -242,7 +242,23 @@ class OrchContract(unittest.TestCase):
             Case(["board", "--plans-dir", plans], 13, re.compile(r"^(action|ok): \S"), last="p29: item", env=env, cwd=w.dir,
                  shows=("board: 30 plan(s), 150 item(s), 30 need the owner; skipped 30 file(s)", "action: bring the 30 owner decision(s)")),
             Case(["board", "--plans-dir", os.path.join(w.dir, "x" * 300)], 2, re.compile(r"^(action|ok): \S"), env=env, cwd=w.dir),
+            Case(["board", "--plans-dir", plans, "--publish", os.path.join(w.dir, "missing", "board.json")],
+                 1, CHECK_FINAL, rc=1, env=env, cwd=w.dir),
         ]
+        audit = w.write("".join(json.dumps({"event": "select", "repo": "app", "ref": f"audit-{i:02}"}) + "\n"
+                                for i in range(30)), "audit.jsonl")
+        cases["ledger-check"] = [
+            Case(["ledger-check", "--ledger", audit, "--assets", w.assets], 12, ORCH_FINAL,
+                 last="audit-29", env=env, cwd=w.dir),
+            Case(["ledger-check", "--ledger", os.path.join(w.dir, "absent.jsonl"), "--assets", w.assets],
+                 1, CHECK_FINAL, env=env, cwd=w.dir),
+        ]
+        threads = json.dumps({"repo": "app", "threads": [
+            {"id": f"worker-{i:02}", "ref": f"PR-{i}", "role": "implementer", "state": "quota", "run_id": "run-1"}
+            for i in range(30)]})
+        files = iter((w.write(threads, "compact.threads.json"), w.write(threads, "full.threads.json")))
+        cases["tick"] = [Case(lambda: ["tick", next(files), *w.common()], 12, ORCH_FINAL,
+                              last="worker-29", env=env, cwd=w.dir)]
         retro_ledger = os.path.join(w.dir, "retro-ledger.jsonl")
         with open(retro_ledger, "w", encoding="utf-8") as fh:  # a hand-edited ledger: more categories than the cap
             for i in range(500):

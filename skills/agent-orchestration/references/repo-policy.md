@@ -15,6 +15,10 @@ Start the section (recommended) with the prose intro line `Repository policy for
 | `Models` | `;`-separated `<task-type> → family:<catalog family>`, optional trailing `(<note>)` | `<catalog family>` must match a `family` in `catalog.yaml` (or `catalog.local.yaml`); relative links in `(<note>)` must resolve. Unmet preferences follow `references/fallbacks.md`. |
 | `High risk` | `;`-separated items: `<glob>` (`db/migrations/**`), `source:<repo-relative path>` (file defining risky paths), or `class:<short phrase>` (judgment class) | Additive to Step 2 (Classify) in `references/selection.md`. Globs must be repo-relative without spaces, commas, braces, or `..`; `source:` files must resolve inside the repo and exist. |
 | `Known failures` | `;`-separated `/regex/ => <action>` where `<action>` is `rerun` or a command in backticks | Matched before code investigation (`references/verification.md`, `references/supervision.md`). Regex must compile (always case-insensitive; flags unsupported). `orch.py failure` loads these from `--repo` automatically. |
+| `Repo-name` | canonical basename, e.g. `example-app` | `log` uses this for the repo before git inference. `--repo` overrides it. |
+| `Tick` | JSON object with optional positive integers `interval_minutes`, `stall_minutes`, `max_quiet_ticks`, `pr_hold_hours`, `signal_timeout_seconds`, and `signals` (array of local signal names) | Overrides the timing keys in `preferences.tick` and adds signals already defined in `preferences.tick.signals`. |
+| `Board` | JSON object with optional positive integer `stale_hours` and language tag `language` | Overrides `preferences.board` for `board` and `board --publish`. |
+| `Review-options` | JSON object with optional positive integer `max_rounds` | Overrides `preferences.review.max_rounds` for supervision. |
 
 ### Descriptive fields
 
@@ -41,7 +45,7 @@ Only the typed format is accepted; free-text `Models`, `High risk`, and `Known f
 
 1. **User's explicit instruction** — overrides everything for the current request.
 2. **User's `assets.yaml` and harness rules** — keep authority over quota limits (`low_threshold`, `exhausted_threshold`, `exhausted_until`), `preferences.ui_fallback` when a preferred family is exhausted, `preferences.below_tier` when every tier-meeting model is out of quota (`references/fallbacks.md`), `preferences.evidence` (user-wide evidence priorities and deprioritized checks), `pay_per_use`, `policy: avoid`, and the ask-once gates in `SKILL.md` Step 7 (`preferences.new_conversations`, `preferences.design_checkpoints`, emergency spending). Assets and harness rules win on these, except new top-level conversations, where the stricter of `preferences.new_conversations` and the repo's `Conversations:` line applies.
-3. **Repository policy (`.agents/orchestration.md` or `AGENTS.md` `## Orchestration`)** — overrides skill defaults for process (phase skills/commands), extra high-risk triggers, task-type model preferences (`Models:`), repo evidence expectations (`Evidence:`), checkpoint triggers (`Checkpoints:`), and known infrastructure remedies (`Known failures:`).
+3. **Repository policy (`.agents/orchestration.md` or `AGENTS.md` `## Orchestration`)** — overrides process preferences and skill defaults for the fields above. Omitted keys in typed maps use `assets.yaml`, then skill defaults.
 4. **Skill defaults** — apply for any omitted line or when no policy is present.
 
 ## Applying policy in briefs

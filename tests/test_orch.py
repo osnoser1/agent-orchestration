@@ -7829,7 +7829,7 @@ class TestLogInheritWarningsAndCapabilities(unittest.TestCase):
         self.assertNotIn("warning:", out)
         # Compact complete omits note: inherited; explicit --effort overrides select's effort
         rc, out = self.cli("log", "--ledger", self.ledger, "--event", "complete", "--ref", "PR-10",
-                           "--outcome", "ok", "--findings", "0", "--effort", "xhigh")
+                           "--outcome", "ok", "--findings", "0", "--effort", "xhigh", "--repo", "my-repo")
         self.assertEqual(rc, 0, out)
         self.assertNotIn("inherited", out)
         self.assertNotIn("warning:", out)
@@ -7845,7 +7845,7 @@ class TestLogInheritWarningsAndCapabilities(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         rc, out = self.cli("log", "--ledger", self.ledger, "--event", "complete", "--ref", "PR-11", "--outcome", "ok", "--full")
         self.assertEqual(rc, 0, out)
-        self.assertIn("note: inherited complexity, risk, provider, model, effort, surface, repo from the select of PR-11 (implementer)", out)
+        self.assertIn("note: inherited complexity, risk, provider, model, effort, surface from the select of PR-11 (implementer)", out)
 
     def test_missing_select_or_flags_errors_and_logs_nothing(self):
         rc, out = self.cli("log", "--ledger", self.ledger, "--event", "complete", "--ref", "NOPE", "--outcome", "ok")

@@ -1,0 +1,7 @@
+{
+  "repo": "workers",
+  "updated_at": "2026-11-20T20:50:00Z",
+  "threads": [
+    {"id": "worker-1", "ref": "PR-2", "role": "implementer", "state": "running", "progress_at": "2026-11-20T20:50:00Z"}
+  ]
+}
