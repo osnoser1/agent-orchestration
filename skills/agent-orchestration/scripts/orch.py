@@ -36,7 +36,7 @@
   orch.py retro-check --repo NAME [--dispatch ITEM] [--plans-dir DIR] [--ledger F] [--assets F] [--now ISO]
   orch.py tick      <plan.threads.json> [--repo DIR] [--assets F] [--now ISO]
   orch.py rebalance <plan.threads.json> --available provider:model[,...] [--repo DIR]
-  orch.py review-round --ref ITEM [--run-id ID --result RESULT | --text-only] [--head SHA --reviewer P:M@E --implementer M]
+  orch.py review-round --ref ITEM [--repo NAME] [--repo-dir DIR] [--run-id ID --result RESULT | --text-only]
   orch.py board     [--plans-dir DIR] [--publish F] [--json] [--repo DIR] [--assets F] [--now ISO]
 
 Exit codes (only the final `action:` line carries the decision):
@@ -3418,7 +3418,10 @@ def launch_cmd(a):
         return 1
 
     role = parsed["role"]
-    policy = _project_options(os.path.expanduser(parsed["repo"]) if parsed["repo"] else None)
+    if repo_dir := parsed["repo"]:
+        spec_dir = os.path.dirname(os.path.abspath(a.spec))
+        repo_dir = os.path.normpath(os.path.join(spec_dir, os.path.expanduser(repo_dir)))
+    policy = _project_options(repo_dir)
     excluded = set(_opt_list(a, "exclude_provider"))
     avail = [pair for pair in parsed["available"] if pair.partition(":")[0] not in excluded]
     if role == "reviewer":
@@ -3539,7 +3542,7 @@ def launch_cmd(a):
         return 1
 
     req_str = f"{prov}:{h_mid}@{cand['effort']}"
-    repo_base = os.path.basename(os.path.normpath((parsed["repo"] or os.getcwd()).rstrip("/\\"))) or "unknown"
+    repo_base = os.path.basename((repo_dir or os.getcwd()).rstrip("/\\")) or "unknown"
     print(role_head)
     print(f"requested: {req_str}")
     if role == "orchestrator":
@@ -5625,13 +5628,14 @@ def review_round_cmd(a):
     ap = _opt_str(a, "assets") or def_assets()
     assets = _assets_at(ap)
     aliases = _repo_aliases(assets)
-    target = os.path.expanduser(a.repo) if a.repo else None
-    if target and not os.path.isdir(target) and re.search(r"[/\\]", target):
-        _action("pass a readable target checkout or canonical name with --repo")
+    if a.repo is not None and not _typed_process_field("Repo-name", a.repo.strip()):
+        _action("pass a canonical name with --repo and a checkout with --repo-dir")
         return 1
-    repo_dir = target if target and os.path.isdir(target) else _default_repo_dir()
-    local_repo = _log_repo(None, aliases, repo_dir)
-    repo = _log_repo(a, aliases) if target and target != repo_dir else local_repo
+    repo_dir = os.path.expanduser(a.repo_dir) if a.repo_dir is not None else _default_repo_dir()
+    if a.repo_dir is not None and not os.path.isdir(repo_dir):
+        _action("pass a readable repository directory with --repo-dir")
+        return 1
+    repo = _log_repo(a, aliases, repo_dir)
     if not repo:
         _action("pass --repo with the canonical repository name")
         return 1
@@ -5657,7 +5661,8 @@ def review_round_cmd(a):
     except ValueError as exc:
         _action(str(exc))
         return 1
-    policy = _project_options(repo_dir) if repo == local_repo else {}
+    use_local_policy = a.repo_dir is not None or a.repo is None or repo == _log_repo(None, aliases, repo_dir)
+    policy = _project_options(repo_dir) if use_local_policy else {}
     cap, stop_regression = _review_max_rounds(assets, policy), _review_stop_on_regression(assets, policy)
     print(f"round: {n}/{cap} for {ref}")
     if result == "clean":
@@ -6558,7 +6563,8 @@ def _parse_known(items):
 
 
 _REFUSAL_FIELD = re.compile(
-    r'''(?<![\w.])["']?(?:finish_?reason|stop_?reason|block_?reason|(?:error_?)?code|(?:error_?)?type)["']?\s*[:=]\s*["']?([\w-]+)''',
+    r'''(?<!\w)["']?(?:finish_?reason|stop_?reason|block_?reason|(?:error_?)?code|(?:error_?)?type)["']?\s*[:=]\s*'''
+    r'''(?P<quote>["'])?(?P<value>[\w-]+)(?(quote)(?P=quote))(?=$|[\s,;)}\]])''',
     re.I,
 )
 
@@ -6568,7 +6574,7 @@ def classify_failure(text, now, known=(), refusals=()):
     for entry in known:
         if entry[0].search(text):
             return "infra", entry, None
-    values = _REFUSAL_FIELD.findall(text)
+    values = [match["value"] for match in _REFUSAL_FIELD.finditer(text)]
     if values and any(rx.fullmatch(value) for rx in refusals for value in values):
         return "refusal", None, None
     reset = parse_reset(text, now) if re.search(r"\bresets?\b", text, _I) else None
@@ -6650,7 +6656,7 @@ def _refusal_failure(a, path, repo_dir, assets, now, ref):
                                       "category": "refusal", "severity": "P2", "role": role, "provider": provider,
                                       "run_id": run, "note": "provider refused the task"})
                 earlier[provider] = attempts + 1
-    except OSError:
+    except (OSError, UnicodeError):
         _action("restore ledger access to record the refusal before retrying")
         return 1
     _failure_log_hint("failed", "refusal", f" --ref {ref} --role {role}")
@@ -8258,7 +8264,8 @@ def rebalance_cmd(a):
         provider, model, effort = selection
         if known := resolve_implementer(catalog, model):
             current.append((thread, f"{provider}:{known['id']}", effort))
-    overrides = _preference(assets, "tier_floors", {})
+    overrides = _preference(assets, "tier_floors")
+    overrides = {} if overrides is None else overrides
     if not isinstance(overrides, dict) or any(k not in FLOORS or type(v) not in (int, float) or not 0 <= v <= 100 for k, v in overrides.items()):
         print("error: 1 problem(s); action: fix preferences.tier_floors in assets.yaml")
         return 1
@@ -8767,7 +8774,8 @@ def build_parser():
             p.add_argument("--available", required=True, help="provider:model pairs (or @file)")
             p.add_argument("--repo", metavar="DIR", help="repository policy to use for rebalancing")
         if n == "review-round":
-            p.add_argument("--repo", metavar="DIR|NAME", help="target checkout or canonical repo name")
+            p.add_argument("--repo", metavar="NAME", help="canonical repo name")
+            p.add_argument("--repo-dir", metavar="DIR", help="target checkout for review policy")
             p.add_argument("--ref", required=True, help="stable item or PR label across rounds")
             p.add_argument("--run-id", help="independent reviewer run ID")
             p.add_argument("--result", choices=REVIEW_RESULTS, help="review result (default: findings)")

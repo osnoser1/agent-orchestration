@@ -378,6 +378,31 @@ class ReviewConvergenceTests(RetroWorkspace):
             self.assertEqual(rc, 0, out)
             self.assertEqual(self.rows()[-1]["category"], "refusal", out)
 
+    def test_refusals_match_complete_values_in_dotted_sdk_fields(self):
+        cases = (
+            ("codex", "choice.finish_reason=content_filter", True),
+            ("antigravity", "candidate.finishReason=PROHIBITED_CONTENT", True),
+            ("claudeAgent", 'message.stop_reason="refusal"', True),
+            ("codex", "error.code: content_policy_violation", True),
+            ("codex", 'code: "content_filter helper failed"', False),
+            ("codex", "type=content_filter.NotAllowed", False),
+            ("claudeAgent", "code=refusal()", False),
+            ("claudeAgent", "code='refusal\"", False),
+        )
+        for i, (provider, message, refusal) in enumerate(cases):
+            with self.subTest(message=message):
+                rc, out = self.orch("failure", message, "--provider", provider, "--ref", f"PR-{i}")
+                self.assertEqual(rc, 0, out)
+                self.assertEqual(self.rows()[-1]["category"] == "refusal", refusal, out)
+
+    def test_refusal_reports_unreadable_ledger(self):
+        original = b"\xff\xfe\xfd"
+        self.ledger.write_bytes(original)
+        rc, out = self.orch("failure", 'stop_reason: "refusal"', "--provider", "claudeAgent", "--ref", "PR-7")
+        self.assertEqual(rc, 1, out)
+        self.assertEqual(out.splitlines()[-1], "action: restore ledger access to record the refusal before retrying")
+        self.assertEqual(self.ledger.read_bytes(), original)
+
     def review_attempts(self, *, implementer="claude-sonnet-5-5", reviewer="gpt-6-2-sol"):
         for role, provider, model in (("implementer", "pool-a", implementer), ("reviewer", "pool-b", reviewer)):
             observed = f"{provider}:{model}@high"
@@ -452,7 +477,7 @@ class ReviewConvergenceTests(RetroWorkspace):
         target = self.root / "target"
         (target / ".agents").mkdir(parents=True)
         (target / ".agents/orchestration.md").write_text('- Repo-name: app\n- Review-options: {"max_rounds":1}\n')
-        args = ("review-round", "--repo", target, "--ref", "PR-2")
+        args = ("review-round", "--repo-dir", target, "--ref", "PR-2")
         self.assertEqual(self.orch(*args, "--text-only", "--run-id", "first", "--result", "findings")[0], 1)
         self.assertIn("stop-and-redesign", self.orch(*args, "--run-id", "first", "--result", "findings")[1])
         self.assertEqual(self.rows()[0]["repo"], "app")
@@ -465,15 +490,31 @@ class ReviewConvergenceTests(RetroWorkspace):
         self.orch(*args, "--run-id", "second", "--result", "clean")
         self.assertIn("action: none", self.orch("tick", snapshot, "--repo", target)[1])
 
+    def test_review_round_treats_repo_as_name_even_when_a_subdirectory_exists(self):
+        self.git("init", "-q")
+        self.git("remote", "add", "origin", "https://example.invalid/team/monorepo.git")
+        (self.root / "app").mkdir()
+        (self.root / ".agents").mkdir()
+        (self.root / ".agents/orchestration.md").write_text('- Review-options: {"max_rounds":1}\n')
+        args = ("review-round", "--ref", "PR-9", "--result", "findings", "--run-id", "review-1")
+        rc, out = self.orch(*args, "--repo", "app")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.rows()[0]["repo"], "app")
+        self.assertIn("round: 1/3", out)
+        self.assertIn("round: 1/1", self.orch(*args, "--repo", "monorepo")[1])
+        self.assertEqual(self.orch(*args, "--repo", "./app")[0], 1)
+
     def test_launch_targets_repo_for_worker_and_reviewer_policy(self):
         target = self.root / "target"
         (target / ".agents").mkdir(parents=True)
         (target / ".agents/orchestration.md").write_text("- Worker-self-review: full\n- Review-skip: claudeAgent -> auth/**\n")
-        spec = self.root / "example.launch.yaml"
+        specs = self.root / "specs"
+        specs.mkdir()
+        spec = specs / "example.launch.yaml"
         payload = self.root / "payload.json"
-        (self.root / "brief.md").write_text("A brief.\n")
+        (specs / "brief.md").write_text("A brief.\n")
         for role in ("implementer", "orchestrator", "reviewer"):
-            spec.write_text(f"version: 1\nrole: {role}\ntitle: Example\nrepo: {target}\nbrief: brief.md\n"
+            spec.write_text(f"version: 1\nrole: {role}\ntitle: Example\nrepo: ../target\nbrief: brief.md\n"
                             "rubric: {size: 0, uncertainty: 0, deps: 0, consequences: 0, verification: 0, coordination: 0}\n"
                             + ("implementer: gpt-6-2-sol\n" if role == "reviewer" else ""))
             args = ("launch", spec, "--out", payload, "--no-probe", "--available", "codex:gpt-6-2-sol,claudeAgent:claude-sonnet-5-5")
@@ -517,6 +558,9 @@ class ReviewConvergenceTests(RetroWorkspace):
         snapshot.write_text(json.dumps(data))
         self.assertIn("ok: no better instance", self.orch("rebalance", snapshot, "--available", "reserve:claude-sonnet-5-5")[1])
         self.assertEqual(self.orch("rebalance", snapshot, "--available", "not-a-pair")[0], 1)
+        self.assets.write_text("preferences: {tier_floors: null}\n")
+        rc, out = self.orch("rebalance", snapshot, "--available", available)
+        self.assertEqual(rc, 0, out)
         self.assets.write_text("preferences: {tier_floors: {T3: invalid}}\n")
         self.assertIn("fix preferences.tier_floors", self.orch("rebalance", snapshot, "--available", available)[1])
         policy.write_text("- Rebalance: off\n")
