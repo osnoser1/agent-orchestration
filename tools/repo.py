@@ -6,6 +6,7 @@ Stdlib only, Python 3.9+; run it as `python3 -I tools/repo.py <command>`.
 Commands:
   check [--base REF] [--root DIR]   repo-wide rules; exit 0 ok, 1 on any `error:` line
   check --self-test                 build broken fixture trees and assert every rule fires
+  check-pr --body-file FILE         validate required sections for PRs that change the skill
   bump X.Y.Z | --next PART          write a new, higher version to every file in tools/versions.json
   golden-diff [--base REF]          per-group count and decision changes of tests/fixtures/golden vs REF
   release [--publish]               verify release preconditions; dry run unless --publish
@@ -27,7 +28,7 @@ an effort suffix (`-high`, ...) on a catalog id needs no entry.
 Output: one line per problem, `error: <rule>: <message>` (fails the run);
 `note:` lines appear with --full, except when a check needs to report that it skipped optional input.
 Rules: version, version-git (git could not answer for --base), harness, links, pointers, budget,
-leak, private-terms, model, pinned, skills, cli, done-when.
+leak, private-terms, model, pinned, knobs, skills, cli, done-when.
 
 Rule `pointers`: in skills/**/*.md, README.md and AGENTS.md, a section pointer ``(`references/x.md`, **Heading**``
 (any `, step N` tail is ignored) must name a heading of that file, ignoring case, backticks, emphasis and a trailing
@@ -648,75 +649,75 @@ def check_pinned(root, report):
 
 
 # ---------- rule: knobs ----------
-def config_access(node, bindings):
-    """Resolve literal reads through local aliases and the usual `or {}` or type guards."""
-    if isinstance(node, ast.Name):
-        return bindings.get(node.id)
-    if isinstance(node, ast.BoolOp) and isinstance(node.op, ast.Or):
-        return next((path for value in node.values if (path := config_access(value, bindings))), None)
-    if isinstance(node, ast.IfExp):
-        return config_access(node.body, bindings) or config_access(node.orelse, bindings)
-    if isinstance(node, ast.Subscript):
-        receiver, key = node.value, node.slice
-    elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "get" and node.args:
-        receiver, key = node.func.value, node.args[0]
-    else:
-        return None
-    if isinstance(key, ast.Constant) and isinstance(key.value, str):
-        parent = config_access(receiver, bindings)
-        if parent:
-            return (*parent, key.value)
-        if key.value == "preferences":
-            return ("preferences",)
-    return None
+
+def knob_registry(tree, name):
+    node = next((n.value for n in tree.body if isinstance(n, ast.Assign) and any(
+        isinstance(t, ast.Name) and t.id == name for t in n.targets)), None)
+    if node is None:
+        raise ValueError(f"orch.py is missing {name}")
+    keys = ast.literal_eval(node)
+    if (not isinstance(keys, (list, tuple)) or not keys
+            or not all(isinstance(key, str) and key for key in keys) or len(keys) != len(set(keys))):
+        raise ValueError(f"{name} must list unique literal keys")
+    return set(keys)
 
 
-def preference_reads(tree):
-    keys = set()
+def preference_uses(tree, report):
+    """Check the registry accessor convention without attempting to track Python aliases."""
+    uses = set()
     for scope in tree.body:
-        nodes = list(ast.walk(scope))
-        bindings = {}
-        for node in sorted((n for n in nodes if isinstance(n, (ast.Assign, ast.AnnAssign))), key=lambda n: n.lineno):
-            path = config_access(node.value, bindings)
-            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            if path:
-                bindings.update((target.id, path) for target in targets if isinstance(target, ast.Name))
-        for node in nodes:
-            if isinstance(node, (ast.Call, ast.Subscript)) and (path := config_access(node, bindings)) and len(path) > 1:
-                keys.add(".".join(path[1:]))
-    return keys
+        if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)) and scope.name == "_preference":
+            continue
+        for node in ast.walk(scope):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "_preference":
+                key = node.args[1] if len(node.args) > 1 else None
+                if not isinstance(key, ast.Constant) or not isinstance(key.value, str):
+                    report.error("knobs", f"orch.py:{node.lineno}: pass a literal key to _preference")
+                else:
+                    uses.add(key.value)
+            elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "_preference_value"
+                  and getattr(scope, "name", "") != "_invalid_preference_namespaces"):
+                report.error("knobs", f"orch.py:{node.lineno}: use the registered _preference accessor")
+            elif (isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant) and node.slice.value == "preferences"
+                  or isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ("get", "setdefault", "pop")
+                  and node.args and isinstance(node.args[0], ast.Constant) and node.args[0].value == "preferences"):
+                report.error("knobs", f"orch.py:{node.lineno}: read assets preferences through _preference")
+    return uses
 
 
-def preference_examples(text):
-    """Read keys in the sample's preferences block, including optional commented keys."""
-    match = re.search(r"(?m)^preferences:[^\n]*\n((?:^[ \t].*\n|^\n)*)", text + "\n")
-    keys, parents = set(), []
-    for line in (match[1] if match else "").splitlines():
-        line = re.sub(r"^( +)# ?", r"\1", line)
-        field = re.match(r"^( +)([a-z][a-z0-9_]*):(?:\s|$)", line)
-        if field:
-            indent, name = len(field[1]), field[2]
-            while parents and parents[-1][0] >= indent:
-                parents.pop()
-            parents.append((indent, name))
-            keys.add(".".join(name for _, name in parents))
-    return keys
+def preference_examples(text, namespaces):
+    """YAML fields are defaults. Comment prose and examples are ignored by the same loader orch.py uses."""
+    config = load_orch().load_yaml(text)["preferences"]
+
+    def visit(group, prefix=""):
+        for key, val in group.items():
+            path = prefix + key
+            yield path
+            if path in namespaces and isinstance(val, dict):
+                yield from visit(val, path + ".")
+
+    return set(visit(config))
 
 
 def check_knobs(root, report):
     try:
         tree = ast.parse(read_text(root, SKILL_PATH + "scripts/orch.py"))
-        policy = next(n.value for n in tree.body if isinstance(n, ast.Assign) and any(
-            isinstance(t, ast.Name) and t.id == "POLICY_KEYS" for t in n.targets))
-        policies = set(ast.literal_eval(policy))
-        assets = read_text(root, SKILL_PATH + "assets/assets.example.yaml")
+        preferences = knob_registry(tree, "PREFERENCE_KEYS")
+        policies = knob_registry(tree, "POLICY_KEYS")
+        namespaces = {key.rsplit(".", i)[0] for key in preferences for i in range(1, key.count(".") + 1)}
+        examples = preference_examples(read_text(root, SKILL_PATH + "assets/assets.example.yaml"), namespaces)
         reference = read_text(root, SKILL_PATH + "references/repo-policy.md")
-    except (OSError, SyntaxError, ValueError, TypeError, StopIteration) as exc:
+    except (OSError, SyntaxError, ValueError, TypeError, AttributeError, KeyError) as exc:
         report.error("knobs", "cannot read preference or policy keys (%s)" % exc)
         return
-    fields = set(re.findall(r"(?m)^\|\s*`([^`]+)`\s*\|", reference))
-    for kind, used, documented in (("preference", preference_reads(tree), preference_examples(assets)),
-                                   ("policy field", policies, fields)):
+    uses = preference_uses(tree, report)
+    for key in sorted(uses - preferences):
+        report.error("knobs", "unregistered preference %s" % key)
+    for key in sorted(preferences - uses):
+        report.error("knobs", "unused registered preference %s" % key)
+    contract = next((b for h, _, b in md_sections(reference) if h == "## Contract"), "")
+    fields = set(re.findall(r"(?m)^\|\s*`([^`]+)`\s*\|", contract))
+    for kind, used, documented in (("preference", preferences | namespaces, examples), ("policy field", policies, fields)):
         for key in sorted(used - documented):
             report.error("knobs", "undocumented %s %s" % (kind, key))
         for key in sorted(documented - used):
@@ -878,16 +879,43 @@ def cmd_check(root, base, out=print, full=False):
 
 
 # ---------- check-pr ----------
+PR_HEADING = re.compile(r"^ {0,3}(#{1,2})[ \t]+(.*)$", re.M)
+PR_CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`)[^\n]*?(?<!`)\1(?!`)")
+
+
+def strip_pr_comments(body):
+    """Keep code examples intact and stop unclosed comments at the next top-level section."""
+    prose = blank_code(body, inline=False).split("\n")
+    scan = "\n".join(PR_CODE_SPAN.sub(lambda m: " " * len(m[0]), plain) if plain else " " * len(original)
+                     for original, plain in zip(body.split("\n"), prose))
+    parts, last = [], 0
+    last_close = scan.rfind("-->")
+    while (start := scan.find("<!--", last)) != -1:
+        close = scan.find("-->", start + 4) if start + 4 <= last_close else -1
+        next_comment = scan.find("<!--", start + 4)
+        if close != -1 and (next_comment == -1 or close < next_comment):
+            end = close + 3
+        else:
+            heading = PR_HEADING.search(scan, start + 4)
+            end = heading.start() if heading else len(scan)
+            if next_comment != -1:
+                end = min(end, next_comment)
+        parts.append(body[last:start])
+        parts.append("\n" * body[start:end].count("\n"))
+        last = end
+    return "".join(parts) + body[last:]
+
+
 def pr_body_errors(body):
     sections = {title: [] for title in PR_SECTIONS}
-    body = re.sub(r"<!--.*?(?:-->|\Z)", "", body, flags=re.S)
-    lines = body.split("\n")
-    headings = md_sections(body)
-    for i, (heading, line, _) in enumerate(headings):
-        title = heading[2:].strip().rstrip("#").strip()
-        if title in sections:
-            end = headings[i + 1][1] - 1 if i + 1 < len(headings) else len(lines)
-            sections[title].append("\n".join(lines[line:end]))
+    lines = strip_pr_comments(body).split("\n")
+    plain = blank_code("\n".join(lines), inline=False).split("\n")
+    headings = [(i, m) for i, line in enumerate(plain) if (m := PR_HEADING.match(line))]
+    for i, (line, heading) in enumerate(headings):
+        title = heading[2].strip().rstrip("#").strip()
+        if heading[1] == "##" and title in sections:
+            end = headings[i + 1][0] if i + 1 < len(headings) else len(lines)
+            sections[title].append("\n".join(lines[line + 1:end]))
     for title, entries in sections.items():
         if len(entries) != 1:
             yield "expected one ## %s section" % title
@@ -942,12 +970,11 @@ FIX_ORCH = """import argparse
 
 
 POLICY_KEYS = ("Demo",)
+PREFERENCE_KEYS = ("demo.limit",)
 
 
 def read_config(assets):
-    prefs = assets.get("preferences") or {}
-    group = prefs.get("demo") or {}
-    return group.get("limit", 3)
+    return _preference(assets, "demo.limit", 3)
 
 
 def build_parser():
@@ -965,8 +992,8 @@ FIX_FILES = {
     ".claude-plugin/plugin.json": '{\n  "name": "demo",\n  "version": "1.0.0"\n}\n',
     "skills/agent-orchestration/SKILL.md": FIX_SKILL,
     "skills/agent-orchestration/references/harnesses.md": "# Harnesses\n\n" + FIX_TABLE,
-    "skills/agent-orchestration/references/repo-policy.md": "| `Demo` | Example field |\n",
-    "skills/agent-orchestration/assets/assets.example.yaml": "preferences:\n  # demo:\n  #   limit: 3\nproviders: []\n",
+    "skills/agent-orchestration/references/repo-policy.md": "## Contract\n\n| `Demo` | Example field |\n",
+    "skills/agent-orchestration/assets/assets.example.yaml": "preferences:\n  demo:\n    limit: 3\nproviders: []\n",
     "skills/agent-orchestration/catalog.yaml": "version: 1\nmodels:\n  - id: claude-sonnet-9\n    name: Sonnet\n    family: anthropic\n",
     "skills/agent-orchestration/scripts/orch.py": FIX_ORCH,
     "tools/repo.py": FIX_REPO,
@@ -1089,9 +1116,21 @@ def self_test_cases():
         ("subcommand missing from README", "cli",
          lambda r: _edit(r, "README.md", ", `orch.py select --full`", ""), None),
         ("undocumented preference", "knobs",
-         lambda r: _edit(r, "skills/agent-orchestration/scripts/orch.py", 'group.get("limit", 3)', 'group.get("missing", 3)'), None),
+         lambda r: _edit(r, "skills/agent-orchestration/scripts/orch.py", '_preference(assets, "demo.limit", 3)', '_preference(assets, "demo.missing", 3)'), None),
+        ("raw access bypasses preference registry", "knobs",
+         lambda r: _append(r, "skills/agent-orchestration/scripts/orch.py", '\ndef defaults(data):\n    return data["preferences"]\n'), None),
+        ("dynamic preference key bypasses source check", "knobs",
+         lambda r: _append(r, "skills/agent-orchestration/scripts/orch.py", '\ndef lookup(data, key):\n    return _preference(data, key)\n'), None),
+        ("unchecked preference path access", "knobs",
+         lambda r: _append(r, "skills/agent-orchestration/scripts/orch.py", '\ndef lookup(data):\n    return _preference_value(data, "demo.anything")\n'), None),
+        ("registered preference is unused", "knobs",
+         lambda r: _edit(r, "skills/agent-orchestration/scripts/orch.py", 'PREFERENCE_KEYS = ("demo.limit",)', 'PREFERENCE_KEYS = ("demo.limit", "demo.unused")'), None),
         ("unused documented preference", "knobs",
-         lambda r: _edit(r, "skills/agent-orchestration/assets/assets.example.yaml", "  #   limit: 3", "  #   limit: 3\n  #   unused: false"), None),
+         lambda r: _edit(r, "skills/agent-orchestration/assets/assets.example.yaml", "    limit: 3", "    limit: 3\n    unused: false"), None),
+        ("preference example ignores prose comments", None,
+         lambda r: _edit(r, "skills/agent-orchestration/assets/assets.example.yaml", "    limit: 3", "    limit: 3\n  # note: prose"), None),
+        ("policy reference ignores fenced tables", None,
+         lambda r: _append(r, "skills/agent-orchestration/references/repo-policy.md", "```md\n| `Unused` | Code sample |\n```\n"), None),
         ("undocumented policy field", "knobs",
          lambda r: _edit(r, "skills/agent-orchestration/scripts/orch.py", 'POLICY_KEYS = ("Demo",)', 'POLICY_KEYS = ("Demo", "Missing")'), None),
         ("unused documented policy field", "knobs",
@@ -1118,6 +1157,11 @@ def pr_self_test_cases():
     return [
         ("PR outside published skill", "", "", 0),
         ("PR body is complete", complete, "orch.py", 0),
+        ("PR body can quote an HTML comment delimiter", "## Summary\nQuote `<!--` literally.\n" + complete, "orch.py", 0),
+        ("PR body can show a delimiter in fenced code", "## Summary\n```html\n<!--\n```\n" + complete, "orch.py", 0),
+        ("unclosed PR comment does not erase later sections", "## Summary\n<!-- draft\n" + complete + "\n<!-- note -->", "orch.py", 0),
+        ("PR ignores headings in HTML comments", "<!--\n" + complete + "\n-->", "orch.py", 1),
+        ("PR section ends at a level-one heading", complete.replace("`orch.py` counts rows.", "# Verification\nAll checks pass."), "orch.py", 1),
         ("PR section is missing", complete.replace("## Generality", "## Other"), "orch.py", 1),
         ("PR section is empty", complete.replace("Any provider.", ""), "orch.py", 1),
         ("PR section has template comment", complete.replace("Any provider.", "<!-- Describe generality. -->"), "orch.py", 1),
