@@ -9407,9 +9407,14 @@ PLAN_MAX_KB = 40  # about 10K tokens for the whole plan file
 PLAN_LINE_MAX = 350  # tests/test_output_contract.py LINE_CHARS
 _PLAN_HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 _THREAD_SNAPSHOT = ".threads.json"
+_CONVERSATION_STATE = ".conversations.tick.json"
 _OPEN_STATES = {"queued", "running", "waiting", "idle", "held", "quota"}
 _CLOSED_STATES = {"closed", "complete", "completed", "done", "landed", "merged", "cancelled", "canceled", "aborted"}
 _STALL_WAIT_KINDS = ("command", "approval", "provider-reset")
+
+
+def _thread_id(value):
+    return isinstance(value, str) and value.isprintable() and not any(c.isspace() or c in ",|" for c in value)
 
 
 def _plans_dir(a, assets_path):
@@ -9525,6 +9530,10 @@ def _tick_conditions(snapshot, threads, options, now):
     return conditions
 
 
+def _stall_limit(options, work):
+    return options["stall_bounds"].get(work, options["stall"])
+
+
 def _tick_stalls(threads, options, now, previous):
     crossings, clocks = {}, {}
     for thread in threads:
@@ -9550,7 +9559,7 @@ def _tick_stalls(threads, options, now, previous):
         if since is None:
             continue
         work = thread.get("work_type", thread["role"])
-        limit = options["stall_bounds"].get(work, options["stall"])
+        limit = _stall_limit(options, work)
         age = (now - since) // timedelta(minutes=1)
         if age >= limit:
             stamp = since.astimezone(timezone.utc).isoformat(timespec="seconds")
@@ -9629,6 +9638,256 @@ def _observe_tick(a, ap, now, options, snapshot, threads, plan_path, state_path)
     return [], "stop supervision; quiet tick limit reached" if quiet >= options["quiet"] else "none"
 
 
+_CONVERSATION_STATUSES = ("queued", "running", "waiting", "idle", "unknown")
+_CONVERSATION_OUTCOMES = ("unknown", "completed", "failed", "interrupted", "cancelled", "quota")
+_CONVERSATION_ALERTS = ("stalled", "failed", "interrupted", "cancelled", "quota", "finished-unreported", "no-thread")
+_CONTINUE_WORK = '"Continue the assigned work and report the outcome."'
+
+
+def _conversation_snapshot(path):
+    rows = _map(_read_json(path)).get("threads")
+    if not isinstance(rows, list):
+        raise ValueError("repair invalid conversation snapshot; provide a threads array")
+    threads, seen, duplicates = {}, set(), set()
+    invalid = 0
+    for row in rows:
+        t = _map(row)
+        tid = t.get("id")
+        if not _thread_id(tid):
+            invalid += 1
+            continue
+        if tid in seen:
+            duplicates.add(tid)
+            threads.pop(tid, None)
+            continue
+        seen.add(tid)
+        if (t.get("status") not in _CONVERSATION_STATUSES or t.get("last_run_outcome") not in _CONVERSATION_OUTCOMES
+                or "last_activity_at" not in t
+                or any(t.get(k) is not None and not _ts({"ts": t[k]}, require_offset=True)
+                       for k in ("last_activity_at", "reset_at"))
+                or t.get("wait_kind") not in (None, *_STALL_WAIT_KINDS)
+                or ("pending_background_work" in t and not _BOOL(t["pending_background_work"]))
+                or ("work_type" in t and (not isinstance(t["work_type"], str) or not _WORK_TYPE.fullmatch(t["work_type"])))):
+            invalid += 1
+            continue
+        threads[tid] = t
+    notes = []
+    if invalid:
+        notes.append(f"skipped {invalid} invalid snapshot row(s); check IDs, status, outcome, and timestamps")
+    if duplicates:
+        notes.append(f"ignored rows for {len(duplicates)} duplicate conversation ID(s); keep one observation per ID")
+    return threads, notes
+
+
+def _conversation_classification(thread, options, now):
+    status, outcome = thread["status"], thread["last_run_outcome"]
+    activity = _ts({"ts": thread["last_activity_at"]})
+    limit = _stall_limit(options, thread.get("work_type", "implementer"))
+    overdue = activity is not None and now - activity >= timedelta(minutes=limit)
+    if thread.get("wait_kind") or status in ("waiting", "queued"):
+        return "healthy"
+    if status == "unknown":
+        return "unobserved"
+    if status == "running":
+        return "slow" if overdue else "healthy"
+    if outcome == "cancelled":
+        return outcome
+    if not thread.get("pending_background_work"):
+        if outcome in ("failed", "interrupted", "quota"):
+            return outcome
+        if outcome == "completed":
+            return "finished-unreported"
+    if activity is None:
+        return "unobserved"
+    return "stalled" if overdue else "healthy"
+
+
+def _active_conversation_items(rows, options):
+    index = _item_index(rows)
+    return {r["id"]: r for r in rows if r["needs"] is False and _ITEM_ID.fullmatch(r["id"])
+            and len(index[r["id"]]) == 1 and _state_kind(r["state"], options) == "in-progress"}
+
+
+def _conversation_observations(pdir, threads, options, now):
+    for slug, path, legacy_path in _board_paths(pdir, os.listdir(pdir)):
+        if not path:
+            continue
+        plan = _read_plan(path)
+        items = _active_conversation_items(_item_rows(plan), options["board"])
+        if not items:
+            continue
+        owner = _owning_thread(plan, {}) or (_owning_thread(plan, _read_snapshot(legacy_path)) if legacy_path else None)
+        if owner and not _thread_id(owner):
+            owner = None
+        for item, row in items.items():
+            for tid in dict.fromkeys(row["threads"] or [None]):
+                thread = threads.get(tid)
+                if thread is not None:
+                    kind = _conversation_classification(thread, options, now)
+                else:
+                    kind = "no-thread" if tid is None else "unobserved"
+                record = {"plan": slug, "item": item, "thread": tid, "owning_thread": owner, "classification": kind}
+                if thread:
+                    record["last_activity_at"] = thread["last_activity_at"]
+                    if kind == "quota" and (reset := _ts({"ts": thread.get("reset_at")})):
+                        record["reset_at"] = reset.isoformat()
+                    if kind == "stalled":
+                        record["stall_minutes"] = _stall_limit(options, thread.get("work_type", "implementer"))
+                yield record
+
+
+def _conversation_item_action(a, pdir, alert, mode, *flags):
+    plan = os.path.join(pdir, alert["plan"] + ".md")
+    return _item_action(a, mode, plan, alert["item"], *flags, portable=True)
+
+
+def _conversation_steps(a, pdir, assignments):
+    alert = assignments[0]
+    kind = alert["classification"]
+    tid = shlex.quote(alert["thread"]) if alert["thread"] else None
+    if kind == "no-thread":
+        command = _conversation_item_action(a, pdir, alert, None, "--thread=<id>")
+        return [f"fill <id> with the dispatched conversation ID and run {command}"]
+    if kind == "cancelled":
+        owner = shlex.quote(alert["owning_thread"]) if alert["owning_thread"] else "the owning orchestrator"
+        return [f"ask {owner} whether to keep {tid} stopped or authorize a replacement"]
+    if kind == "finished-unreported":
+        command = _conversation_item_action(a, pdir, alert, None, "--state", "<state>")
+        return [f"collect the result from {tid}. Fill <state> with the item's resulting plan state and run {command}"]
+    if kind not in ("quota", "failed"):
+        return [f"resume {tid} with {_CONTINUE_WORK}"]
+
+    if kind == "quota":
+        reset = f" (reset {alert['reset_at']})" if "reset_at" in alert else ""
+        steps = [f"confirm {tid} is still stopped on quota{reset}. Re-select with the command below"]
+    else:
+        steps = [f"confirm {tid} is still stopped. If the failure reports quota, record the limit and prefer an in-place switch"]
+    assets = _opt_str(a, "assets")
+    assets_args = ["--assets", os.path.abspath(os.path.expanduser(assets))] if assets else []
+    exhaust = "orch.py exhaust " + shlex.join(["<provider>", "<error>", *assets_args])
+    steps.append("If the quota stop is unrecorded, fill <provider> with the provider instance and <error> with the run error.")
+    steps.append(f"Run {exhaust} before selecting, or omit the exhausted pairs from <available>.")
+    select_args = ["--role", "<role>", "--complexity", "<complexity>", "--risk", "<risk>",
+                   "--available", "<available>", "--ref", alert["item"], *assets_args]
+    steps.append("Select: orch.py select " + shlex.join(select_args))
+    steps.append("Fill <role>, <complexity>, and <risk> from the dispatch. Fill <available> with discovery's comma-separated "
+                 "provider:model pairs or @file. Carry over dispatch-specific flags and follow select's action.")
+    if kind == "quota":
+        steps.append(f"If select permits a switch in place, switch {tid} to the selected model and send {_CONTINUE_WORK}")
+    else:
+        steps.append(f"If the failure reports quota and select permits a switch in place, switch {tid} and send {_CONTINUE_WORK}")
+    steps.append("If select permits a launch and a new thread is needed, relaunch the assignment using the handoff below.")
+    for assignment in assignments[:None if _FULL else CAP]:
+        steps.append("Handoff: " + _conversation_item_action(a, pdir, assignment, "handoff", "--only", assignment["item"]))
+        record = _conversation_item_action(a, pdir, assignment, None, "--replace-thread=" + alert["thread"], "--thread=<new-id>")
+        steps.append(f"After relaunch, replace <new-id> with the new conversation ID and run {record}")
+    if not _FULL and len(assignments) > CAP:
+        steps.append(_more(len(assignments) - CAP))
+        steps.append(f"Find the remaining assignments to {tid} in board --json and repeat their handoff and replacement.")
+    return steps
+
+
+def _conversation_groups(alerts, claimed, day):
+    groups = {}
+    for alert in alerts:
+        owner, tid = alert["owning_thread"], alert["thread"]
+        # Missing associations have no thread to deduplicate, so claim by item.
+        recipient = owner or [alert["plan"]]
+        key = json.dumps([recipient, tid] if tid else [recipient, alert["plan"], alert["item"]])
+        if claimed.get(key) != day:
+            groups.setdefault(owner, {}).setdefault(key, []).append(alert)
+    return groups
+
+
+def _claim_conversations(state_path, alerts, now, day):
+    with _file_lock(state_path + ".lock"):
+        claimed = _read_nudge_days(state_path)
+        groups = _conversation_groups(alerts, claimed, day)
+        selected = {}
+        limit = None if _FULL else CAP
+        for owner, records in list(groups.items())[:limit]:
+            selected[owner] = dict(list(records.items())[:limit])
+            for key in selected[owner]:
+                claimed[key] = day
+        state = {"days": {k: d for k, d in claimed.items() if d >= day},
+                 "observed_at": now.isoformat(), "alerts": alerts}
+        _atomic_text(state_path, json.dumps(state, ensure_ascii=False) + "\n")
+    return groups, selected
+
+
+def _conversation_refresh(unobserved, budget):
+    labels = [shlex.quote(tid) for tid in unobserved]
+    prefix, suffix = "refresh the snapshot to include ", " and rerun tick"
+    if _FULL:
+        return prefix + ", ".join(labels) + suffix
+    for n in range(min(CAP, len(labels)), 0, -1):
+        extra = f" ({_more(len(labels) - n)})" if n < len(labels) else ""
+        message = prefix + ", ".join(labels[:n]) + extra + suffix
+        if len(message) <= budget:
+            return message
+    extra = f" ({_more(len(labels) - 1)})" if len(labels) > 1 else " (rerun with --full for the complete ID)"
+    width = max(1, budget - len(prefix + extra + suffix))
+    return prefix + _shown(labels[0], width) + extra + suffix
+
+
+def _batch_tick(a, pdir, options):
+    now = get_now(_opt_str(a, "now"))
+    try:
+        threads, notes = _conversation_snapshot(os.path.expanduser(a.batch_snapshot))
+    except (ValueError, OSError) as exc:
+        decision = str(exc) if type(exc) is ValueError else "provide readable conversation snapshot JSON"
+        print("error: 1 problem(s); action: " + decision)
+        return 1
+    try:
+        observations = list(_conversation_observations(pdir, threads, options, now))
+        alerts = [row for row in observations if row["classification"] in _CONVERSATION_ALERTS]
+        day = _nudge_day(now, options["board"])
+        groups, selected = _claim_conversations(os.path.join(pdir, _CONVERSATION_STATE), alerts, now, day)
+    except (ValueError, OSError, TypeError):
+        print("error: 1 problem(s); action: restore access to valid plan and conversation tick state")
+        return 1
+    summary = {}
+    for row in observations:
+        kind = row["classification"]
+        summary[kind] = summary.get(kind, 0) + 1
+    print("conversations: " + ", ".join(f"{count} {kind}" for kind, count in sorted(summary.items())) if summary else
+          "conversations: no in-progress items")
+    for note in notes:
+        print("note: " + note)
+    extra_owners = len(groups) - len(selected)
+    remaining = bool(extra_owners)
+    for owner, records in selected.items():
+        print(f"orchestrator: {owner or 'unassigned'}")
+        for assignments in records.values():
+            alert = assignments[0]
+            location = f"{_shown(alert['plan'], 60)}/{alert['item']}"
+            if len(assignments) > 1:
+                location += f" (+{len(assignments) - 1} assignments)"
+            evidence = ""
+            if alert["classification"] == "stalled":
+                evidence = f" (last activity {alert['last_activity_at']}; limit {alert['stall_minutes']} min)"
+            first, *steps = _conversation_steps(a, pdir, assignments)
+            print(f"  {alert['classification']}{evidence} for {location}: {first}")
+            for step in steps:
+                print("    " + step)
+        if overflow := len(groups[owner]) - len(records):
+            remaining = True
+            print("  " + _more(overflow))
+        print(f"  action: send these steps to {shlex.quote(owner)}" if owner else
+              "  action: add Owner thread: <id> to each listed plan with its orchestrator's ID and rerun tick")
+    if extra_owners:
+        print(_more(extra_owners))
+    decisions = ["route the listed blocks"] if selected else []
+    if remaining:
+        decisions.append("rerun with --full to claim the remaining blocks and steps")
+    unobserved = list(dict.fromkeys(r["thread"] for r in observations if r["classification"] == "unobserved"))
+    if unobserved:
+        budget = PLAN_LINE_MAX - len("action: " + "; ".join(decisions + [""]))
+        decisions.append(_conversation_refresh(unobserved, budget))
+    _action("; ".join(decisions) or "none")
+    return 0
+
+
 def tick_cmd(a):
     _begin(a)
     ap = _opt_str(a, "assets") or def_assets()
@@ -9637,6 +9896,14 @@ def tick_cmd(a):
     options = _tick_options(assets, policy)
     options["board"] = _board_options(assets, policy)
     options["ledger"] = def_ledger(ap)
+    if a.batch_snapshot:
+        if a.snapshot:
+            _action("use either tick <snapshot> or tick --snapshot <file> with --plans-dir")
+            return 1
+        return _batch_tick(a, _plans_dir(a, ap), options)
+    if not a.snapshot or a.plans_dir:
+        _action("pass tick <snapshot> or tick --plans-dir <dir> --snapshot <file>")
+        return 1
     path = os.path.realpath(os.path.expanduser(a.snapshot))
     state = path.removesuffix(_THREAD_SNAPSHOT) + ".tick.json"
     try:
@@ -9732,7 +9999,8 @@ def _state_span(lines):
 
 _ITEM_COLS = (("owner", r"needs owner"), ("id", r"^(?:id|item id)$"), ("item", r"item|program|work"),
               ("what", r"what|change"), ("state", r"state|status"), ("ref", r"pr|issue|ref|link"),
-              ("note", r"^notes?$"), ("after", r"^(?:after|depends on)$"), ("updated", r"^(?:updated|updated at)$"))
+              ("note", r"^notes?$"), ("after", r"^(?:after|depends on)$"), ("updated", r"^(?:updated|updated at)$"),
+              ("threads", r"^threads?$"))
 _ITEM_HEADERS = {"id": "ID", "item": "Item", "state": "State", "ref": "PR / issue", "owner": "Needs owner",
                  "note": "Note", "after": "After", "updated": "Updated"}
 _OWNER_RE = re.compile(r"(?i)^(?:(no)|yes\s*:\s*(\S.*))$")
@@ -9812,6 +10080,7 @@ def _items_layout(lines, start, end):
                 row = {k: _cell_value(cells[n]) if n < len(cells) else "" for k, n in columns.items()}
                 for k in _ITEM_HEADERS:
                     row.setdefault(k, "")
+                row["threads"] = _after_ids(row.get("threads", ""))
                 wide = len(cells) == len(head)
                 owner = _OWNER_RE.fullmatch(row["owner"]) if wide else None
                 label = row["item"] or ("" if "id" in columns else _cell_value(cells[0]) if cells else "")
@@ -9950,17 +10219,18 @@ def _item_action_path(value):
         return path
 
 
-def _item_action(a, mode, plan, selector=None, *flags):
+def _item_action(a, mode, plan, selector=None, *flags, portable=False):
     ap = _opt_str(a, "assets") or def_assets()
+    path_arg = os.path.abspath if portable else _item_action_path
     options = []
     if os.path.realpath(ap) != os.path.realpath(def_assets()):
-        options.extend(("--assets", _item_action_path(ap)))
-    for name in ("repo", "plans_dir"):
+        options.extend(("--assets", path_arg(os.path.expanduser(ap))))
+    for name in ("repo",) if portable else ("repo", "plans_dir"):
         if value := _opt_str(a, name):
-            options.extend(("--" + name.replace("_", "-"), _item_action_path(value)))
+            options.extend(("--" + name.replace("_", "-"), path_arg(os.path.expanduser(value))))
     slug = os.path.basename(plan).removesuffix(".md")
-    if slug in ("sync", "handoff") or slug.startswith("-") or _item_path(a, slug, ap) != os.path.realpath(plan):
-        target = _item_action_path(plan)
+    if portable or slug in ("sync", "handoff") or slug.startswith("-") or _item_path(a, slug, ap) != os.path.realpath(plan):
+        target = path_arg(plan)
         if os.path.basename(target) == target or target.startswith("-"):
             target = os.path.join(".", target)
     else:
@@ -9994,6 +10264,13 @@ def _item_target(plan, selector, *, new=False):
 
 def _item_changes(a):
     values = {"state": a.state, "note": a.note, "ref": a.ref, "after": a.after}
+    if a.replace_thread is not None and (not _thread_id(a.replace_thread) or not a.thread
+                                         or len(a.thread) != 1 or not _thread_id(a.thread[0])):
+        raise ValueError("pass --replace-thread=<old-id> and one --thread=<new-id>")
+    if a.thread is not None:
+        if a.thread != [""] and any(not _thread_id(t) for t in a.thread):
+            raise ValueError("give --thread a conversation ID or pass --thread '' to clear assignments")
+        values["threads"] = ", ".join(dict.fromkeys(t for t in a.thread if t))
     if a.needs_owner is not None:
         if not a.needs_owner.strip():
             raise ValueError("give --needs-owner a decision")
@@ -10005,12 +10282,14 @@ def _item_changes(a):
     return {k: v.strip() for k, v in values.items() if v is not None}
 
 
-def _apply_item(plan, selector, changes, options, *, new):
+def _apply_item(plan, selector, changes, options, *, new, replace_thread=None):
     rows = _item_rows(plan)
     row = _item_target(plan, selector, new=new)
     if "state" in changes and not _state_kind(changes["state"], options):
         raise ValueError("use a state from preferences.board.state_prefixes")
     if row is None:
+        if replace_thread is not None:
+            raise ValueError("use --replace-thread on an existing item")
         ids = _item_index(rows)
         row = {"id": _item_id(selector, ids), "title": selector, "line": None, "cells": [],
                "wide": True, "state": options["state_prefixes"]["pending"][0], "owner": "no", "after": []}
@@ -10018,6 +10297,12 @@ def _apply_item(plan, selector, changes, options, *, new):
     if not row["wide"] or not _ITEM_ID.fullmatch(row["id"]):
         raise ValueError("repair the item's column count or ID, then rerun item")
     changes = dict(changes)
+    if replace_thread is not None:
+        replacement = changes["threads"]
+        existing = row["threads"]
+        if replace_thread not in existing and replacement not in existing:
+            raise ValueError("the old conversation is no longer assigned. Read the item with --json before updating")
+        changes["threads"] = ", ".join(dict.fromkeys(replacement if tid == replace_thread else tid for tid in existing))
     if "after" in changes:
         deps = _after_ids(changes.pop("after"))
         ids = _item_index(rows)
@@ -10040,7 +10325,10 @@ def _write_items(plan, rows, now):
         start = end = plan["span"][1]
         head, columns = [], {}
     eol = next((chars for ln in lines if (chars := ln[len(ln.rstrip("\r\n")):])), "\n")
-    for key, heading in _ITEM_HEADERS.items():
+    headers = dict(_ITEM_HEADERS)
+    if any("threads" in (r.get("changes") or {}) for r in rows):
+        headers["threads"] = "Threads"
+    for key, heading in headers.items():
         if key not in columns:
             columns[key] = len(head)
             head.append(heading)
@@ -10334,12 +10622,17 @@ def _handoff_text(value):
     return _shown("".join(ch for ch in value if ch.isprintable()), 155)
 
 
-def _handoff(plan, options):
+def _handoff(plan, options, selector=None):
     state = _HANDOFF_PEM.sub("<redacted>", "\n".join(plan["plain"][slice(*plan["span"])]))
     fields = _plan_fields(state.split("\n"), _HANDOFF_FIELDS)
     head = next((v.strip("`") for v in reversed(fields.get("head", [])) if COMMIT_SHA.fullmatch(v.strip("`"))), "unrecorded")
     rows = _item_rows(plan)
     _project_items(rows, options)
+    if selector is not None:
+        row = _item_target(plan, selector)
+        if row is None:
+            raise ValueError("give --only an existing item ID")
+        rows = [row]
     ready = [row for row in rows if row["readiness"] == "ready"]
     active = [row for row in rows if row["readiness"] == "active"]
     decisions = [*fields.get("decisions", []), *[r["decision"] or "owner decision for " + r["id"] for r in rows if r["group"] == "needs-owner"]]
@@ -10373,7 +10666,7 @@ def _handoff(plan, options):
 def item_cmd(a):
     _begin(a)
     mode = a.plan if a.plan in ("sync", "handoff") else None
-    if not a.item or (a.apply and mode != "sync"):
+    if not a.item or (a.apply and mode != "sync") or (a.only is not None and mode != "handoff"):
         _action("pass a plan and item, or use item sync <plan> [--apply] or item handoff <plan>")
         return 1
     ap = _opt_str(a, "assets") or def_assets()
@@ -10382,8 +10675,8 @@ def item_cmd(a):
     path = _item_path(a, a.item if mode else a.plan, ap)
     try:
         changes = _item_changes(a)
-        if mode and (changes or a.new):
-            raise ValueError("pass item fields to item <plan> <id-or-title>")
+        if mode and (changes or a.new or a.json):
+            raise ValueError("pass item fields and --json to item <plan> <id-or-title>")
         # Read-only modes never take the Items lock. Sync re-reads under lock before an apply.
         if mode:
             plan = _read_plan(path)
@@ -10392,25 +10685,42 @@ def item_cmd(a):
             if mode == "sync":
                 _sync_items(a, plan, options, ap, now)
             else:
-                _handoff(plan, options)
+                _handoff(plan, options, a.only)
             return 0
         if not a.item.strip() or not a.item.isprintable():
             raise ValueError("give the item a single-line title or ID")
-        os.stat(path)
-        with _file_lock(path + ".items.lock"):
-            plan = _read_plan(path, strict=True)
-            if not plan["span"]:
-                raise ValueError("use a plan with a Current state section")
-            row = _apply_item(plan, a.item.strip(), changes, options, new=a.new)
-            _write_items(plan, _item_rows(plan) or [row], now)
+        if a.json and not (changes or a.new):
+            plan = _read_plan(path)
+            row = _item_target(plan, a.item.strip())
+            if row is None or not row["wide"]:
+                raise ValueError("use a readable item row or pass --new to create it")
+        else:
+            os.stat(path)
+            with _file_lock(path + ".items.lock"):
+                plan = _read_plan(path, strict=True)
+                if not plan["span"]:
+                    raise ValueError("use a plan with a Current state section")
+                row = _apply_item(plan, a.item.strip(), changes, options, new=a.new, replace_thread=a.replace_thread)
+                _write_items(plan, _item_rows(plan) or [row], now)
     except (OSError, UnicodeError):
         _action("use a readable plan file and grant write access for item updates")
         return 1
     except ValueError as exc:
         _action(str(exc))
         return 1
-    print(f"item: {_shown(row['id'], 40)} {_shown(row['title'], 130)} -> {_shown(changes.get('state', row['state']), 80)}")
-    _action("none")
+    state = changes.get("state", row["state"])
+    written = row.get("changes", {})
+    threads = _after_ids(written["threads"]) if "threads" in written else row.get("threads", [])
+    decision = "none"
+    if _state_kind(state, options) == "in-progress" and not threads:
+        decision = "fill <id> with the dispatched conversation ID and run " + _item_action(
+            a, None, path, row["id"], "--thread=<id>")
+    if a.json:
+        print(json.dumps({"id": row["id"], "title": row["title"], "state": state, "threads": threads,
+                          "decision": "action: " + decision}, ensure_ascii=False))
+        return 0
+    print(f"item: {_shown(row['id'], 40)} {_shown(row['title'], 130)} -> {_shown(state, 80)}")
+    _action(decision)
     return 0
 
 
@@ -10510,13 +10820,22 @@ def _plan_status(plan, snapshot, options, now, states):
         row["lagging"] = row["id"] in lag_ids
         row["effective_state"] = options["state_prefixes"]["done"][0] if row["lagging"] else row["state"]
     _project_items(rows, options)
-    owners = [t["id"] for t in threads if t["role"] == "orchestrator"]
-    explicit_owner = snapshot.get("owner_thread")
-    owner = (explicit_owner if any(t["id"] == explicit_owner for t in threads) else None) if explicit_owner else (
-        owners[0] if len(owners) == 1 else None)
     return {"rows": rows, "threads": threads, "last_updated_at": updated.isoformat(timespec="seconds"),
             "age_hours": round(age / 3600, 2), "stale": bool(active) and age >= options["stale_hours"] * 3600,
-            "lag_count": len(lagging), "forge_incomplete": incomplete, "owning_thread": owner}
+            "lag_count": len(lagging), "forge_incomplete": incomplete, "owning_thread": _owning_thread(plan, snapshot)}
+
+
+def _owning_thread(plan, snapshot):
+    if plan["span"]:
+        fields = _plan_fields(plan["plain"][:plan["span"][1]], {"owner thread": "owner"})
+        values = [v.strip("`") for v in fields.get("owner", [])]
+        if len(values) == 1 and _thread_id(values[0]):
+            return values[0]
+    threads = [t for t in snapshot.get("threads", []) if t["state"] not in _CLOSED_STATES]
+    if explicit := snapshot.get("owner_thread"):
+        return explicit if any(t["id"] == explicit for t in threads) else None
+    owners = [t["id"] for t in threads if t["role"] == "orchestrator"]
+    return owners[0] if len(owners) == 1 else None
 
 
 def _plan_refresh_reason(plan, snapshot, options, ap, now):
@@ -10627,9 +10946,33 @@ def _board_paths(pdir, names):
             os.path.join(pdir, n + _THREAD_SNAPSHOT) if n in snapshots else None)
 
 
+def _board_conversations(pdir, plans, notes, options):
+    try:
+        state = _read_json(os.path.join(pdir, _CONVERSATION_STATE))
+        alerts = _map(state).get("alerts")
+        stamp = _ts({"ts": _map(state).get("observed_at")}, require_offset=True)
+        if not isinstance(alerts, list) or not stamp:
+            raise ValueError("invalid conversation state")
+        active = {name: _active_conversation_items(plan["rows"], options) for name, plan in plans.items()}
+        records = []
+        for alert in alerts:
+            plan, item, tid, kind = (alert[k] for k in ("plan", "item", "thread", "classification"))
+            if kind not in _CONVERSATION_ALERTS:
+                raise ValueError("invalid conversation classification")
+            row = active.get(plan, {}).get(item)
+            if row is not None and tid in (row["threads"] or [None]):
+                records.append({**alert, "owning_thread": plans[plan]["owning_thread"], "observed_at": stamp.isoformat()})
+        return records
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError, TypeError, KeyError):
+        notes.append("conversation state unreadable; restore it and rerun tick --snapshot")
+        return []
+
+
 def _board_json(pdir, plans, nudges, skipped, unreadable, n_owner, options, decision, notes):
     item_keys = ("item", "title", "id", "state", "ref", "decision", "note", "after", "effective_state",
-                 "group", "lagging", "readiness", "blockers")
+                 "group", "lagging", "readiness", "blockers", "threads")
     plan_keys = ("plan", "has_items", "last_updated_at", "age_hours", "stale", "lag_count", "owning_thread", "forge_incomplete")
     return {
         "plans_dir": _safe_path(pdir), "skipped": skipped, "unreadable": unreadable, "needs_owner": n_owner,
@@ -10730,6 +11073,7 @@ def board_cmd(a):
                     for thread in threads[key]:
                         thread.update(surface=_rule_surface(rule), surface_rule=rule)
         data = _board_json(pdir, plans, nudges, skipped, unreadable, n_owner, options, decision, notes)
+        data["stalled_conversations"] = _board_conversations(pdir, plans, notes, options)
         rendered = json.dumps(data, ensure_ascii=False, indent=1) + "\n"
         if publish:
             try:
@@ -10828,7 +11172,7 @@ def build_parser():
             if n == "defer"
             else "orch.py exhaust [options] [--assets F] [--catalog F] [--now ISO]"
             if n == "exhaust"
-            else "orch.py item <plan> <id-or-title> [options] | item sync <plan> [--apply] | item handoff <plan>"
+            else "orch.py item <plan> <id-or-title> [options] | item sync <plan> [--apply] | item handoff <plan> [--only ID]"
             if n == "item"
             else "orch.py plan-check <plan.md> [options]"
             if n == "plan-check"
@@ -10846,8 +11190,8 @@ def build_parser():
             help=argparse.SUPPRESS if n == "log" else "print every detail line and remove the list caps",
         )
         if n not in ("scope", "policy", "classify", "plan-check"):
-            p.add_argument("--assets", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust") else None)
-            p.add_argument("--now", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust", "review-round", "select") else None)
+            p.add_argument("--assets", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust", "item") else None)
+            p.add_argument("--now", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust", "review-round", "select", "item") else None)
         elif n in ("policy", "classify"):
             p.add_argument("--assets")
         if n not in ("log", "scope", "surface", "classify", "plan-check", "ledger-check", "retro-check", "tick", "board", "item", "prod-check", "report"):
@@ -11029,7 +11373,11 @@ def build_parser():
             owner.add_argument("--needs-owner", metavar="TEXT", help="record a decision for the owner")
             owner.add_argument("--no-needs-owner", action="store_true", help="clear the owner decision")
             p.add_argument("--after", metavar="ID,...", help="replace prerequisites (empty clears them)")
+            p.add_argument("--thread", action="append", metavar="ID", help="replace assignments (repeatable; empty clears them)")
+            p.add_argument("--replace-thread", metavar="OLD-ID", help="replace only OLD-ID with the single --thread value")
+            p.add_argument("--json", action="store_true", help="output the item as JSON")
             p.add_argument("--apply", action="store_true", help="apply verified corrections from item sync")
+            p.add_argument("--only", metavar="ID", help="focus item handoff on one item")
         if n == "board":
             p.add_argument("--plans-dir", metavar="DIR", help="plan files (default: plans/ next to assets.yaml)")
             p.add_argument("--json", action="store_true", help="one JSON document for a dashboard, every row")
@@ -11038,7 +11386,9 @@ def build_parser():
             p.add_argument("--reconcile", action="store_true", help="check refs against the forge")
             p.add_argument("--nudge", action="store_true", help="claim daily nudges for delivery by the caller")
         if n == "tick":
-            p.add_argument("snapshot", help="user-local thread status snapshot (<slug>.threads.json)")
+            p.add_argument("snapshot", nargs="?", help="single-plan status snapshot (<slug>.threads.json)")
+            p.add_argument("--plans-dir", metavar="DIR", help="plans to join with --snapshot")
+            p.add_argument("--snapshot", dest="batch_snapshot", metavar="FILE", help="one conversation snapshot for all plans")
             p.add_argument("--repo", metavar="DIR", help="repository policy to use for supervision")
         if n == "rebalance":
             p.add_argument("snapshot", help="user-local thread snapshot (<slug>.threads.json)")

@@ -282,6 +282,27 @@ class OrchContract(unittest.TestCase):
         files = iter((w.write(threads, "compact.threads.json"), w.write(threads, "full.threads.json")))
         cases["tick"] = [Case(lambda: ["tick", next(files), *w.common()], 12, ORCH_FINAL,
                               last="worker-29", env=env, cwd=w.dir)]
+        batch = w.write(json.dumps({"threads": [
+            {"id": f"worker-{i:02}", "status": "idle", "last_activity_at": NOW, "last_run_outcome": "interrupted"}
+            for i in range(30)
+        ]}), "snapshot.json")
+        batch_dirs = []
+        for suffix in ("compact", "full"):
+            batch_dir = "batch-" + suffix
+            os.mkdir(os.path.join(w.dir, batch_dir))
+            w.write("## Current state\n- Owner thread: owner-a\n"
+                    "| ID | Item | State | Needs owner | Threads |\n|---|---|---|---|---|\n"
+                    + "".join(f"| item-{i:02} | Job {i} | in progress | no | worker-{i:02} |\n" for i in range(30)),
+                    os.path.join(batch_dir, "plan.md"))
+            batch_dirs.append(os.path.join(w.dir, batch_dir))
+        dirs = iter(batch_dirs)
+        cases["tick"].append(Case(lambda: ["tick", "--plans-dir", next(dirs), "--snapshot", batch, *w.common()],
+                                  15, ORCH_FINAL, last="worker-29", env=env, cwd=w.dir,
+                                  shows=("orchestrator: owner-a", "  action: send these steps to owner-a")))
+        empty_snapshot = w.write('{"threads": []}', "empty-snapshot.json")
+        cases["tick"].append(Case(["tick", "--plans-dir", batch_dirs[0], "--snapshot", empty_snapshot, *w.common()],
+                                  2, ORCH_FINAL, env=env, cwd=w.dir, hides=("worker-29",),
+                                  shows=("action: refresh the snapshot to include worker-00", "… 20 more")))
         review_paths = iter((w.write("", "round-compact.jsonl"), w.write("", "round-full.jsonl")))
         cap_assets = w.write("preferences: {review: {max_rounds: 1, max_self_passes: 1}}\n", "review-caps.yaml")
         cap_ledger = w.write("", "review-caps.jsonl")

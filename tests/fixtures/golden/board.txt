@@ -72,6 +72,7 @@ rc: 0
      "lagging": false,
      "readiness": "finished",
      "blockers": [],
+     "threads": [],
      "needs_owner": false,
      "updated_at": null
     },
@@ -91,6 +92,7 @@ rc: 0
      "blockers": [
       "approve the confirm-lane merge"
      ],
+     "threads": [],
      "needs_owner": true,
      "updated_at": null
     },
@@ -110,6 +112,7 @@ rc: 0
      "blockers": [
       "invalid Needs owner cell"
      ],
+     "threads": [],
      "needs_owner": null,
      "updated_at": null
     }
@@ -149,7 +152,8 @@ rc: 0
     }
    ]
   }
- ]
+ ],
+ "stalled_conversations": []
 }
 === board --plans-dir <TMP> --json --now 2026-11-20T21:00:00Z --full
 rc: 0
@@ -201,6 +205,7 @@ rc: 0
      "lagging": false,
      "readiness": "finished",
      "blockers": [],
+     "threads": [],
      "needs_owner": false,
      "updated_at": null
     },
@@ -220,6 +225,7 @@ rc: 0
      "blockers": [
       "approve the confirm-lane merge"
      ],
+     "threads": [],
      "needs_owner": true,
      "updated_at": null
     },
@@ -239,6 +245,7 @@ rc: 0
      "blockers": [
       "invalid Needs owner cell"
      ],
+     "threads": [],
      "needs_owner": null,
      "updated_at": null
     }
@@ -278,7 +285,8 @@ rc: 0
     }
    ]
   }
- ]
+ ],
+ "stalled_conversations": []
 }
 === board --plans-dir <TMP> --publish <TMP>/board.json --now 2026-11-20T21:00:00Z
 rc: 0

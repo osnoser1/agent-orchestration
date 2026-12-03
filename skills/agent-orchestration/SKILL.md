@@ -4,7 +4,7 @@ description: Orchestrate coding work across subagents and models by complexity, 
 license: MIT
 compatibility: Any harness with subagents. Optional helper script requires Python 3.9+ (stdlib only).
 metadata:
-  version: "0.39.0"
+  version: "0.40.0"
 ---
 
 # Agent orchestration
@@ -64,7 +64,7 @@ Execute routine choices yourself: in-place model switches, staged Phase 1 launch
 
 **Reporting to the user** uses one line per event to say what finished, what is next, and what the user must decide. Use `OWNER_LANGUAGE` for all owner-facing text, including interim notes, and restate it after compaction or handoff. Run `scripts/orch.py report --event <id> --kind <kind>` and follow its `action:` line. Handle acks and resource releases silently (`preferences.report_acks` defaults to `false`). Honor “no reply needed” by leaving the thread quiet. Name each change, then its PR or issue number. Use `orch.py history` and the plan file for model questions, and `orch.py board` for open work and owner decisions. Keep model details in the report unless the owner asks or needs them to decide.
 
-Update your plan with `orch.py item` at each state change and run `item sync` at batch boundaries.
+Update your plan with `orch.py item` at each state change and run `item sync` at batch boundaries. Record `--thread <id>` on dispatch. Run or schedule the [supervision tick](references/supervision.md#supervision-loop) and follow its actions.
 
 *Done when*: routine decisions are reported one line each and every listed high-impact or taste gate waits for one explicit approval.
 

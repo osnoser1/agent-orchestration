@@ -1,0 +1,11 @@
+{
+  "threads": [
+    {
+      "id": "worker-1",
+      "status": "idle",
+      "last_activity_at": "2026-11-20T19:45:00Z",
+      "last_run_outcome": "quota",
+      "reset_at": "2026-11-21T09:00:00Z"
+    }
+  ]
+}

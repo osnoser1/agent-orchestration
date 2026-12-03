@@ -29,7 +29,7 @@ Apply this flow on a user hold or a `scripts/orch.py defer` / `scripts/orch.py s
 
 ## Durable orchestration state
 
-Store multi-item batch and staged-run state in a user-local plan file (such as `~/.config/agent-orchestration/plans/<slug>.md`; keep it outside the target repository and public trackers), and keep a short state summary in the orchestrator's own context. Keep the harness's live thread status in the sibling `<slug>.threads.json` snapshot described under [Supervision loop](#supervision-loop). This applies whether the children notify or not.
+Store multi-item batch and staged-run state in a user-local plan file (such as `~/.config/agent-orchestration/plans/<slug>.md`; keep it outside the target repository and public trackers), and keep a short state summary in the orchestrator's own context. This applies whether the children notify or not.
 
 Keep the plan file a snapshot, not a log: a `## Current state` section rewritten in place (about 150 lines), with dated history appended to `<slug>.log.md` next to it. After each refresh, run `scripts/orch.py plan-check <plan file>` and follow its `action:` line.
 
@@ -53,7 +53,7 @@ Refresh durable state whenever a batch launches, a child switches models, comple
 
 ### Items table
 
-Create and update rows with `orch.py item` using a title or existing ID. Pass `--new` for a new single-token title. Without Python, maintain `| Item | State | PR / issue | Needs owner |` in `Current state`, with `no` or `yes: <decision>` in `Needs owner`. Optional columns are `ID`, `After`, `Note`, and `Updated`. Put the work's own forge refs in `PR / issue` and prerequisite IDs in `After`.
+Create and update rows with `orch.py item` using a title or existing ID. Pass `--new` for a new single-token title. Without Python, maintain `| Item | State | PR / issue | Needs owner |` in `Current state`, with `no` or `yes: <decision>` in `Needs owner`. Optional columns are `ID`, `After`, `Note`, and `Updated`. Put the work's own forge refs in `PR / issue` and prerequisite IDs in `After`. Repeat `--thread <id>` to replace the assignment list in `Threads`. Omit the flags to preserve the list or pass `--thread ''` to clear it. Use `--replace-thread=<old-id> --thread=<new-id>` to replace one assignment and preserve its peers.
 
 ## Context refresh at batch boundaries
 
@@ -71,7 +71,9 @@ Before relaying a child's environment or "cannot" blocker to the user (a device 
 
 Use supervision for orchestrator quota recovery and children without automatic wakeups (top-level conversations, detached CLI runs, or harnesses without completion notices). Ask children to report milestones as their harness allows (`references/brief-template.md`).
 
-Schedule `scripts/orch.py tick <slug>.threads.json` as a command at `preferences.tick.interval_minutes` (default 30). Refresh the snapshot from the harness on each observation. If the harness has no command scheduler, run the tick on the next eligible user turn.
+**All plans**. Run `scripts/orch.py tick --plans-dir <dir> --snapshot <file>` and follow the `action:` lines. A routine can collect the [conversation snapshot](conversation-snapshot.md) and route each block.
+
+**Single plan**. For quota replay, signals, review crossings, or rebalancing, schedule `scripts/orch.py tick <slug>.threads.json` at `preferences.tick.interval_minutes` (default 30) with a fresh snapshot. Without a scheduler, run it on the next eligible user turn.
 
 Snapshot keys are canonical `repo`, ISO `updated_at`, optional `signals` (names), and `threads`. Set optional `owner_thread` to the owning thread ID when multiple orchestrators share the plan. Each thread has `id`, `ref` (ledger item), `role` (`implementer`, `reviewer`, `orchestrator`), and `state`. Open states are `queued`, `running`, `waiting`, `idle`, `held`, and `quota`. Use `closed` for finished items (`complete`, `completed`, `done`, `landed`, `merged`, `cancelled`, `canceled`, and `aborted` also close them). Include `run_id` when known and integer `review_rounds` or ISO `held_at` when available. Keep errors and secrets out of the snapshot.
 
@@ -85,9 +87,9 @@ Snapshot keys are canonical `repo`, ISO `updated_at`, optional `signals` (names)
 - **Stall advisory**: `tick` reports one crossing per overdue run and progress milestone for `running`, `waiting`, or `idle` work eligible for polling with no `wait_kind`. When a known wait clears, age starts at the first runnable observation. Set `preferences.tick.stall_minutes_by_work_type` (default `{}`) for positive minute bounds, or `preferences.tick.stall_minutes` (default 60) for the fallback. `Tick` overrides individual entries. Confirm activity and follow [confirm stop before replacement](#confirm-stop-before-replacement) before replacing a child.
 - **Timing**: `preferences.tick` defaults are `jitter_seconds: 5` (early tolerance for quiet credit, at most half the interval), `max_quiet_ticks: 12`, `pr_hold_hours: 24`, and `signal_timeout_seconds: 5` (repo may lower it). `preferences.review.max_rounds` defaults to `3`. New crossings are evaluated at every tick.
 - **Signals**: `preferences.tick.signals` defaults to `{}`. Define each local check as a string argv list with numeric arguments quoted. The snapshot and `Tick.signals` name checks by key. Exit `0` means clear, `1` tripped, other codes failed.
-- **Board**: run `scripts/orch.py board --publish <file>` for a local JSON dashboard. Delivery routines run `scripts/orch.py board --nudge` and follow its closing `action:` line. Readiness uses recorded states and dependencies. See [Board policy](repo-policy.md#board-settings) for opt-in reconciliation and defaults.
+- **Board**: run `scripts/orch.py board --publish <file>` for a local JSON dashboard. Delivery routines run `scripts/orch.py board --nudge` and follow its closing `action:` line. The JSON includes `stalled_conversations` from the last all-plans tick, filtered against current item assignments. Readiness uses recorded states and dependencies. See [Board policy](repo-policy.md#board-settings) for opt-in reconciliation and defaults.
 
-*Done when*: each crossing wakes or recovers the orchestrator once. Closure or the quiet limit removes the schedule.
+*Done when*: each claimed all-plans block reaches its recipient. For a single plan, each crossing wakes or recovers its orchestrator once, and closure or the quiet limit removes its schedule.
 
 ## Failure-mode retries
 

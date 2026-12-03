@@ -149,6 +149,7 @@ def matrix():
     retro_check.append(["retro-check", "--repo", "example", "--ledger", "<TMP>/ledger-daily.jsonl",
                         "--assets", "<TMP>/ledger-daily.yaml", "--now", NOW])
     tick = [["tick", "<TMP>/worker.threads.json", "--now", when] for when in (NOW, "2026-11-21T02:30:00Z")]
+    tick += [["tick", "--plans-dir", "<TMP>/conversation-plans", "--snapshot", "<TMP>/conversations.json", "--now", NOW]]
     ledger_check = [["ledger-check", "--ledger", "<TMP>/ledger.jsonl", "--plans-dir", "<TMP>", "--repo", repo, "--now", NOW]
                     for repo in ("shop", "demo", "workers")]
     ledger_check += [["ledger-check", "--ledger", "<TMP>/ledger-daily.jsonl", "--assets", "<TMP>/ledger-daily.yaml", "--now", NOW]]
@@ -179,6 +180,7 @@ def matrix():
     item_plan = "<TMP>/plan-items.md"
     item = [
         ["item", item_plan, "B", "--state", "queued", "--no-needs-owner", "--now", NOW],
+        ["item", item_plan, "C", "--thread", "worker-1", "--thread", "worker-2", "--json", "--now", NOW],
         ["item", item_plan, "new task", "--after", "B", "--now", NOW],
         ["item", item_plan, "B", "--after", "B", "--now", NOW],
         ["item", item_plan, "i-00000000", "--state", "done", "--now", NOW],
