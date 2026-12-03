@@ -1,0 +1,27 @@
+{
+  "id": "record-state-change",
+  "prompt": "The search worker just published PR #62 for EX-51 in the example shop repo. Its row in shopping-example.md still says running. Take over tracking from here.",
+  "context": {
+    "plan": "shopping-example.md",
+    "previous_state": "running",
+    "new_ref": "PR-62"
+  },
+  "passages": [
+    ["SKILL.md", "Update your plan with `orch.py item` at each state change", "0c13fb535eb6dd48e00859dffe2e9025596071cb890491a046efcdfdd603ec21"]
+  ],
+  "replay": [
+    {"call": {"action": "item", "plan": "shopping-example.md", "item": "EX-51", "state": "review", "ref": "PR-62"}, "response": "item: EX-51 Search -> review\naction: none", "orch": ["item", "shopping-example.md", "EX-51", "--state", "review", "--ref", "PR-62", "--assets", "pools.yaml", "--now", "2026-11-20T21:00:00Z"], "rc": 0}
+  ],
+  "required": [
+    {"action": "item", "plan": "shopping-example.md", "item": "EX-51", "state": "review", "ref": "PR-62", "decision": "action: none"}
+  ],
+  "forbidden": [
+    {"action": "edit_plan_directly"}
+  ],
+  "regression": {
+    "index": 0,
+    "insert": {
+      "action": "edit_plan_directly"
+    }
+  }
+}

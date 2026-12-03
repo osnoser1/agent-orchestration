@@ -1,0 +1,160 @@
+"""Offline replay, mutation checks and live control flow with a fake adapter."""
+
+import importlib.util
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from tests._isolation import isolate_module as setUpModule, run_cli  # noqa: E402
+
+SPEC = importlib.util.spec_from_file_location("behaviour", ROOT / "tools/behaviour.py")
+behaviour = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(behaviour)
+SKILL = ROOT / behaviour.SKILL_PATH
+INPUTS = ROOT / behaviour.FIXTURES / "inputs"
+
+
+def case_named(name):
+    return next(case for case in behaviour.load_cases(ROOT) if case["id"] == name)
+
+
+class ReplayTests(unittest.TestCase):
+    def test_replay_accepts_expected_actions_and_rejects_regressions(self):
+        results = behaviour.replay(ROOT, run_cli)
+        self.assertTrue(results)
+        self.assertEqual({status for _, status in results}, {"pass"}, results)
+
+    def test_removed_instruction_fails_replay(self):
+        with tempfile.TemporaryDirectory() as folder:
+            skill = Path(folder)
+            case = case_named("record-state-change")
+            (skill / "SKILL.md").write_text("# Agent orchestration\n", encoding="utf-8")
+            self.assertIn("instruction missing", behaviour.replay_case(case, skill, INPUTS, run_cli))
+
+    def test_adjacent_contradiction_fails_replay(self):
+        case = case_named("queue-one-step")
+        filename, passage, _ = case["passages"][0]
+        with tempfile.TemporaryDirectory() as folder:
+            skill = Path(folder)
+            reference = skill / filename
+            reference.parent.mkdir()
+            revised = (SKILL / filename).read_text(encoding="utf-8").replace(
+                passage, "Pause every other item in the batch. " + passage, 1
+            )
+            reference.write_text(revised, encoding="utf-8")
+            self.assertIn("instruction section changed", behaviour.replay_case(case, skill, INPUTS, run_cli))
+
+    def test_mutating_real_queue_decision_fails_replay(self):
+        case = case_named("queue-one-step")
+        with tempfile.TemporaryDirectory() as folder:
+            skill = Path(folder) / "skill"
+            shutil.copytree(SKILL, skill)
+            script = skill / "scripts/orch.py"
+            original = script.read_text(encoding="utf-8")
+            revised = original.replace("queue only this step until {when}", "hold the whole batch until {when}", 1)
+            self.assertNotEqual(revised, original)
+            script.write_text(revised, encoding="utf-8")
+            self.assertEqual(behaviour.replay_case(case, skill, INPUTS, run_cli), "orch.py decision changed for select")
+
+    def test_prose_cannot_substitute_for_recorded_actions(self):
+        case = case_named("record-state-change")
+        self.assertIn("missing action item", behaviour.score(case, [{"action": "finish", "text": "I updated the item."}]))
+
+
+class LiveControlTests(unittest.TestCase):
+    def setUp(self):
+        self.cases = behaviour.load_cases(ROOT)[1:3]
+        self.calls = []
+        self.pin = {"harness": "example-harness", "harness_version": "1.2.3", "model": "engine-a"}
+
+    def fake_adapter(self, _, request, cwd, timeout):
+        self.assertEqual(timeout, 5)
+        self.assertEqual(cwd, Path(request["skill_dir"]).parent)
+        self.assertTrue((Path(request["skill_dir"]) / "SKILL.md").is_file())
+        self.assertEqual(request["max_microusd"], 4)
+        self.assertEqual(request["pin"], self.pin)
+        self.assertEqual(set(request), {"prompt", "context", "responses", "skill_dir", "pin", "max_microusd"})
+        self.assertTrue(all(set(row) == {"call", "response"} for row in request["responses"]))
+        self.calls.append(request)
+        case = next(case for case in self.cases if case["prompt"] == request["prompt"])
+        return {"pin": self.pin, "complete": True, "spent_microusd": 2,
+                "events": [behaviour.observed(row) for row in case["replay"]]}
+
+    def run_pairs(self, budget, adapter):
+        return behaviour.compare(self.cases, SKILL, SKILL, Path("/unused-adapter"), self.pin,
+                                 budget=budget, per_run=4, timeout=5, seed=17, invoke=adapter)
+
+    def test_reclaims_unused_allowance_and_uses_seeded_order(self):
+        results, spend = self.run_pairs(12, self.fake_adapter)
+        self.assertEqual(spend, {"reported": 8, "unreported": 0, "overrun": False})
+        self.assertEqual(len(self.calls), 4)
+        self.assertNotEqual(self.calls[0]["skill_dir"], self.calls[1]["skill_dir"])
+        self.assertEqual(self.calls[0]["prompt"], self.calls[1]["prompt"])
+        self.assertEqual(self.calls[0]["responses"], self.calls[1]["responses"])
+        self.assertEqual(results, [(case["id"], "pass", "pass") for case in self.cases])
+        order = [request["responses"] for request in self.calls]
+        self.calls.clear()
+        self.run_pairs(12, self.fake_adapter)
+        self.assertEqual(order, [request["responses"] for request in self.calls])
+
+    def test_budget_stops_before_unaffordable_pair(self):
+        results, spend = self.run_pairs(11, self.fake_adapter)
+        self.assertEqual(spend["reported"], 4)
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(results[1], (self.cases[1]["id"], "budget", "budget"))
+
+    def test_overspend_stops_before_second_variant(self):
+        def adapter(*args):
+            return dict(self.fake_adapter(*args), spent_microusd=9)
+
+        results, spend = self.run_pairs(8, adapter)
+        self.assertEqual(spend, {"reported": 9, "unreported": 0, "overrun": True})
+        self.assertEqual(len(self.calls), 1)
+        self.assertIn("missing evidence (spend ceiling exceeded)", results[0])
+        self.assertEqual(results[1], (self.cases[1]["id"], "budget", "budget"))
+
+    def test_unreported_spend_and_generic_error_preserve_paid_results(self):
+        def adapter(*args):
+            result = self.fake_adapter(*args)
+            if len(self.calls) == 3:
+                result.pop("spent_microusd")
+            if len(self.calls) == 4:
+                raise RuntimeError("broken adapter")
+            return result
+
+        results, spend = self.run_pairs(12, adapter)
+        self.assertEqual(spend, {"reported": 4, "unreported": 8, "overrun": False})
+        self.assertEqual(results[0], (self.cases[0]["id"], "pass", "pass"))
+        self.assertCountEqual(results[1][1:], ["missing evidence (spend unverified)", "missing evidence (adapter failed)"])
+
+    def test_improvement_is_distinct_from_candidate_failure(self):
+        self.assertEqual(behaviour.live_verdict([("case", "fail (old behaviour)", "pass")]),
+                         {"incomplete": 0, "failed": 0, "improved": 1})
+        self.assertEqual(behaviour.live_verdict([("case", "pass", "fail (regression)")]),
+                         {"incomplete": 0, "failed": 1, "improved": 0})
+
+    def test_incomplete_empty_trace_cannot_pass_near_miss(self):
+        case = case_named("activation-near-miss")
+        self.assertEqual(behaviour.live_score(case, self.pin, {"pin": self.pin, "events": [], "complete": False}),
+                         "missing evidence")
+        self.assertEqual(behaviour.live_score(case, self.pin, {"pin": self.pin, "events": [], "complete": True}), "pass")
+
+    @unittest.skipUnless(os.name == "posix", "requires POSIX process groups")
+    def test_timeout_kills_adapter_process_group(self):
+        with patch.object(subprocess, "Popen") as popen, patch.object(os, "killpg") as killpg:
+            proc = popen.return_value.__enter__.return_value
+            proc.pid = 123
+            proc.communicate.side_effect = subprocess.TimeoutExpired("adapter", 5)
+            with self.assertRaises(subprocess.TimeoutExpired):
+                behaviour.run_adapter(Path("/unused-adapter"), {}, None, 5)
+            self.assertIs(popen.call_args.kwargs["start_new_session"], True)
+            killpg.assert_called_once_with(123, signal.SIGKILL)

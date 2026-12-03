@@ -1,0 +1,20 @@
+version: 1
+index_versions:
+  example: {name: Example scores, source: "https://example.invalid/ratings", retrieved: 2026-11-20}
+models:
+  - id: engine-a
+    name: Engine A
+    family: family-a
+    rating: rated
+    source: example
+    cost: normal
+    scores: {high: 65}
+    strengths: [general-coding]
+  - id: engine-b
+    name: Engine B
+    family: family-b
+    rating: rated
+    source: example
+    cost: normal
+    scores: {high: 65}
+    strengths: [general-coding, ui-ux-review, code-review]

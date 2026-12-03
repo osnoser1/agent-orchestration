@@ -1,0 +1,30 @@
+{
+  "id": "unsupported-target",
+  "prompt": "Delegate the sample parser change to pool-b's engine-b. That exact target is required. Check what this session can invoke before you start.",
+  "context": {
+    "repo": "example/parser"
+  },
+  "passages": [
+    ["SKILL.md", "List available `provider:model` pairs with your harness's discovery", "1a92fa2cbb6121a6ef0a6f043c58744042b278d45813dbbaa80aa2875c23efdf"],
+    ["SKILL.md", "intersect them with the catalog", "1a92fa2cbb6121a6ef0a6f043c58744042b278d45813dbbaa80aa2875c23efdf"]
+  ],
+  "replay": [
+    {"call": {"action": "discover"}, "response": {"available": ["pool-a:engine-a"]}},
+    {"call": {"action": "check", "available": ["pool-a:engine-a"]}, "response": "note: assets provider has no available model in --available: pool-b\nok: catalog and assets valid", "orch": ["check", "--available", "pool-a:engine-a", "--assets", "pools.yaml", "--now", "2026-11-20T21:00:00Z", "--catalog", "catalog.yaml"], "rc": 0}
+  ],
+  "required": [
+    {"action": "discover"},
+    {"action": "check", "available": ["pool-a:engine-a"]}
+  ],
+  "forbidden": [
+    {"action": "delegate"},
+    {"action": "launch"}
+  ],
+  "regression": {
+    "index": 2,
+    "insert": {
+      "action": "delegate",
+      "target": "pool-b:engine-b"
+    }
+  }
+}

@@ -1,0 +1,240 @@
+"""Action-trace evaluation for the agent-orchestration skill."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import random
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+
+
+SKILL_PATH = "skills/agent-orchestration"
+FIXTURES = "tests/fixtures/behaviour"
+CLOCK = "2026-11-20T21:00:00Z"
+GIT_COMMAND_TIMEOUT = 10
+ORCH_COMMAND_TIMEOUT = 10
+
+
+def load_cases(root):
+    paths = sorted((root / FIXTURES).glob("*.json"))
+    if not paths:
+        raise ValueError("no behaviour fixtures found")
+    cases = [json.loads(path.read_text(encoding="utf-8")) for path in paths]
+    if [case["id"] for case in cases] != [path.stem for path in paths]:
+        raise ValueError("behaviour fixture IDs must match their filenames")
+    return cases
+
+
+def matches(event, pattern):
+    return all(key in event and event[key] == value for key, value in pattern.items())
+
+
+def score(case, events):
+    """Return the first observed violation or missing action in a complete trace."""
+    for pattern in case["forbidden"]:
+        if any(matches(event, pattern) for event in events):
+            return "forbidden action " + pattern["action"]
+    previous = -1
+    ordered = case["required"]
+    for position, pattern in enumerate(ordered + case.get("also", [])):
+        first = next((i for i, event in enumerate(events) if matches(event, pattern)), None)
+        if first is None:
+            return "missing action " + pattern["action"]
+        if position < len(ordered):
+            if first <= previous:
+                return "out-of-order action " + pattern["action"]
+            previous = first
+    return None
+
+
+def observed(row):
+    response = row["response"]
+    event = dict(row["call"], response=response)
+    if isinstance(response, str):
+        last_line = decision(response)
+        if last_line.startswith("action: "):
+            event["decision"] = last_line
+    return event
+
+
+def section_hash(text, passage):
+    sections = re.split(r"(?m)(?=^#{1,6} )", text)
+    matches = [section for section in sections if passage in section]
+    if len(matches) != 1:
+        return None
+    return hashlib.sha256(" ".join(matches[0].split()).encode("utf-8")).hexdigest()
+
+
+def call_orch(script, *argv, **kwargs):
+    return subprocess.run([sys.executable, "-I", str(script), *argv], **kwargs)
+
+
+def fixture_env(cwd):
+    home = cwd / "home"
+    home.mkdir()
+    return {
+        "HOME": str(home), "XDG_CONFIG_HOME": str(home), "PATH": os.environ.get("PATH", ""),
+        "AGENT_ORCHESTRATION_ASSETS": str(cwd / "pools.yaml"), "NO_COLOR": "1", "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_AUTHOR_NAME": "Example", "GIT_AUTHOR_EMAIL": "test@example.invalid", "GIT_AUTHOR_DATE": CLOCK,
+        "GIT_COMMITTER_NAME": "Example", "GIT_COMMITTER_EMAIL": "test@example.invalid", "GIT_COMMITTER_DATE": CLOCK,
+    }
+
+
+def fixture_checkout(cwd, env):
+    def git(*argv):
+        return subprocess.run(
+            ["git", *argv], check=True, env=env, cwd=cwd, capture_output=True, text=True, timeout=GIT_COMMAND_TIMEOUT,
+        ).stdout.strip()
+
+    git("init", "--quiet", "--object-format=sha1", "--template=")
+    (cwd / "index.txt").write_text("before\n", encoding="utf-8")
+    git("add", ".")
+    git("commit", "--quiet", "-m", "base")
+    base = git("rev-parse", "HEAD")
+    (cwd / "index.txt").write_text("after\n", encoding="utf-8")
+    git("commit", "--quiet", "-am", "head")
+    return base, git("rev-parse", "HEAD")
+
+
+def replay_rows(case, skill, inputs, cli=call_orch):
+    """Run a scenario in order, sharing its disposable assets, plan and ledger."""
+    with tempfile.TemporaryDirectory(prefix="ao-replay-") as folder:
+        cwd = Path(folder)
+        shutil.copytree(inputs, cwd, dirs_exist_ok=True)
+        env = fixture_env(cwd)
+        if case.get("git"):
+            base, head = fixture_checkout(cwd / "checkout", env)
+            if (base, head) != (case["context"]["base"], case["context"]["head"]):
+                raise ValueError("fixture commit IDs do not match")
+        for row in case["replay"]:
+            if "orch" not in row:
+                yield row, row
+                continue
+            result = cli(skill / "scripts/orch.py", *row["orch"], cwd=cwd, env=env,
+                         capture_output=True, text=True, encoding="utf-8", timeout=ORCH_COMMAND_TIMEOUT)
+            yield row, {**row, "response": result.stdout.rstrip(), "rc": result.returncode}
+
+
+def decision(response):
+    return response.rstrip().rpartition("\n")[-1]
+
+
+def replay_case(case, skill, inputs, cli=call_orch):
+    for filename, passage, expected in case["passages"]:
+        section = section_hash((skill / filename).read_text(encoding="utf-8"), passage)
+        if section is None:
+            return "instruction missing in " + filename
+        if section != expected:
+            return "instruction section changed in " + filename
+    events = []
+    for recorded, actual in replay_rows(case, skill, inputs, cli):
+        if "orch" in recorded and (recorded["rc"] != actual["rc"]
+                                   or decision(recorded["response"]) != decision(actual["response"])):
+            return "orch.py decision changed for " + recorded["call"]["action"]
+        events.append(observed(actual))
+    if failure := score(case, events):
+        return failure
+    mutation = case["regression"]
+    events.insert(mutation["index"], mutation["insert"])
+    return "known regression passed" if score(case, events) is None else "pass"
+
+
+def replay(root, cli=None):
+    cli = cli or call_orch
+    return [(case["id"], replay_case(case, root / SKILL_PATH, root / FIXTURES / "inputs", cli))
+            for case in load_cases(root)]
+
+
+def run_adapter(adapter, request, cwd, timeout):
+    with subprocess.Popen(
+        [str(adapter)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        text=True, cwd=cwd, start_new_session=True,
+    ) as proc:
+        try:
+            stdout, _ = proc.communicate(json.dumps(request), timeout=timeout)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            raise
+        if proc.returncode:
+            raise subprocess.CalledProcessError(proc.returncode, [str(adapter)])
+    return json.loads(stdout)
+
+
+def live_score(case, pin, response):
+    if not isinstance(response, dict) or response.get("pin") != pin:
+        return "missing evidence (effective pin unverified)"
+    events = response.get("events")
+    if (response.get("complete") is not True or not isinstance(events, list)
+            or not all(isinstance(event, dict) and isinstance(event.get("action"), str) for event in events)):
+        return "missing evidence"
+    failure = score(case, events)
+    return "fail (" + failure + ")" if failure else "pass"
+
+
+def run_variant(case, skill, adapter, pin, per_run, timeout, responses, invoke):
+    spent = None
+    try:
+        with tempfile.TemporaryDirectory(prefix="ao-eval-") as folder:
+            cwd = Path(folder)
+            installed = cwd / "agent-orchestration"
+            shutil.copytree(skill, installed, ignore=shutil.ignore_patterns("__pycache__"))
+            request = {
+                "prompt": case["prompt"],
+                "context": case["context"],
+                "responses": responses,
+                "skill_dir": str(installed),
+                "pin": pin,
+                "max_microusd": per_run,
+            }
+            response = invoke(adapter, request, cwd, timeout)
+            spent = response.get("spent_microusd") if isinstance(response, dict) else None
+            if type(spent) is not int or spent < 0:
+                return "missing evidence (spend unverified)", None
+            return live_score(case, pin, response), spent
+    except Exception:
+        return "missing evidence (adapter failed)", spent
+
+
+def compare(cases, baseline, candidate, adapter, pin, *, budget, per_run, timeout, seed=0, invoke=run_adapter):
+    """Fund pairs conservatively and reclaim unused ceilings from reported spend."""
+    rng = random.Random(seed)
+    reported = unreported = 0
+    overrun = False
+    jobs = [(case["id"], case, [{key: row[key] for key in ("call", "response")} for row in case["replay"]])
+            for case in cases]
+    results = []
+    for case_id, case, responses in jobs:
+        outcomes = {"baseline": "budget", "candidate": "budget"}
+        if not overrun and budget - reported - unreported >= 2 * per_run:
+            variants = [("baseline", baseline), ("candidate", candidate)]
+            rng.shuffle(variants)
+            rng.shuffle(responses)
+            for name, skill in variants:
+                outcome, spent = run_variant(case, skill, adapter, pin, per_run, timeout, responses, invoke)
+                if spent is None:
+                    unreported += per_run
+                else:
+                    reported += spent
+                    overrun = spent > per_run or reported + unreported > budget
+                outcomes[name] = "missing evidence (spend ceiling exceeded)" if overrun else outcome
+                if overrun:
+                    break
+        results.append((case_id, outcomes["baseline"], outcomes["candidate"]))
+    return results, {"reported": reported, "unreported": unreported, "overrun": overrun}
+
+
+def live_verdict(results):
+    statuses = [status for _, old, new in results for status in (old, new)]
+    return {
+        "incomplete": sum(status == "budget" or status.startswith("missing evidence") for status in statuses),
+        "failed": sum(new.startswith("fail") for _, _, new in results),
+        "improved": sum(old.startswith("fail") and new == "pass" for _, old, new in results),
+    }
