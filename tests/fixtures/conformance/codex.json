@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "harness": "codex",
+  "version": "0.173.0",
+  "provider": "pool-a",
+  "requested": "pool-a:engine-a@high",
+  "discovery": {
+    "id": 1,
+    "result": {
+      "data": [{"id": "engine-a", "model": "engine-a", "hidden": false, "supportedReasoningEfforts": [{"reasoningEffort": "high", "description": "Example effort"}]}],
+      "nextCursor": null
+    }
+  },
+  "dispatch": {"type": "thread.started", "thread_id": "00000000-0000-4000-8000-000000000001"},
+  "effective": {"timestamp": "2026-11-20T20:00:00Z", "type": "turn_context", "payload": {"turn_id": "turn-a", "model": "engine-a", "effort": "high"}},
+  "cancel": {
+    "request": {"id": 2, "method": "turn/interrupt", "params": {"threadId": "00000000-0000-4000-8000-000000000001", "turnId": "turn-a"}},
+    "response": {"id": 2, "result": {}}
+  },
+  "stop": {"timestamp": "2026-11-20T20:01:00Z", "type": "event_msg", "payload": {"type": "turn_aborted", "turn_id": "turn-a", "reason": "interrupted"}},
+  "pages": [
+    [
+      {"timestamp": "2026-11-20T20:00:00Z", "type": "session_meta", "payload": {"id": "00000000-0000-4000-8000-000000000001"}},
+      {"timestamp": "2026-11-20T20:00:00Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "turn-a"}}
+    ],
+    [
+      {"timestamp": "2026-11-20T20:00:00Z", "type": "session_meta", "payload": {"id": "00000000-0000-4000-8000-000000000002"}},
+      {"timestamp": "2026-11-20T20:00:00Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "turn-b"}}
+    ]
+  ]
+}

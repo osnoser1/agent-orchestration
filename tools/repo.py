@@ -9,6 +9,7 @@ Commands:
   check-pr --body-file FILE         validate required sections for PRs that change the skill
   bump X.Y.Z | --next PART          write a new, higher version to every file in tools/versions.json
   behaviour [--live ...]           replay action traces or opt into paired live evaluation
+  conformance [--harness ID ...]   replay versioned harness evidence offline
   golden-diff [--base REF]          per-group count and decision changes of tests/fixtures/golden vs REF
   release [--publish]               verify release preconditions; dry run unless --publish
 
@@ -1597,6 +1598,52 @@ def cmd_behaviour(args, out=print, *, cli=None):
     return 0
 
 
+def cmd_conformance(args, out=print):
+    root = Path(args.root).resolve()
+    directory = root / "tests/fixtures/conformance"
+    if not args.harness and args.harness_version:
+        out("error: 1 problem(s); action: pair --harness-version with --harness")
+        return 1
+    version_pattern = r"[0-9][a-zA-Z0-9.+-]*"
+    if args.harness_version is not None and not re.fullmatch(version_pattern, args.harness_version):
+        out("error: 1 problem(s); action: pass the exact harness version without a product prefix")
+        return 1
+    fixtures = [directory / f"{args.harness}.json"] if args.harness else sorted(directory.glob("*.json"))
+    if not fixtures or any(not path.is_file() for path in fixtures):
+        out("error: 1 problem(s); action: restore the harness conformance fixtures")
+        return 1
+    tests, versions = [], []
+    for path in fixtures:
+        try:
+            fixture = json.loads(path.read_text(encoding="utf-8"))
+            harness, version = fixture["harness"], fixture["version"]
+            if (fixture.get("schema") != 1 or harness != path.stem
+                    or not re.fullmatch(r"[a-z][a-z0-9_]*", harness)
+                    or not re.fullmatch(version_pattern, version)):
+                raise ValueError
+        except (KeyError, TypeError, ValueError, OSError):
+            out(f"error: invalid conformance manifest for {path.stem}")
+            out("error: 1 problem(s); action: repair the fixture schema, harness or version")
+            return 1
+        if args.harness_version is not None and args.harness_version != version:
+            out(f"unverified: {harness} {args.harness_version} (fixture: {version})")
+            out("action: capture sanitized evidence for the requested harness version")
+            return 0
+        tests.append(f"tests.test_harness_conformance.HarnessConformance.test_{harness}")
+        versions.append(f"{harness} {version}")
+    result = subprocess.run([sys.executable, "-m", "unittest", *tests], cwd=root, capture_output=True, text=True)
+    if result.returncode:
+        lines = [line for line in result.stderr.splitlines() if line.startswith(("FAIL:", "ERROR:", "AssertionError:"))]
+        for line in capped(lines, args.full):
+            out(line[:160] if not args.full else line)
+        out("error: 1 problem(s); action: rerun python3 -m unittest tests.test_harness_conformance for details")
+        return 1
+    for line in capped((f"fixture: {version}" for version in versions), args.full):
+        out(line)
+    out(f"ok: replayed {len(tests)} harness fixture(s) offline")
+    return 0
+
+
 def build_parser():
     exits = "exit codes: 0 ok; 1 any `error:` line (the last line says what to do)"
     ap = argparse.ArgumentParser(
@@ -1655,6 +1702,9 @@ def build_parser():
     e.add_argument("--per-run-microusd", metavar="N", type=int, help="enforced maximum cost per live run in millionths of USD")
     e.add_argument("--timeout-seconds", metavar="N", type=int, help="adapter timeout per live run")
     e.add_argument("--seed", type=int, help="shuffle seed (default: 0)")
+    f = add("conformance", "replay versioned harness fixtures offline", "conformance --harness t3 --harness-version 0.1.13")
+    f.add_argument("--harness", choices=("codex", "t3"), help="replay one harness (default: all fixtures)")
+    f.add_argument("--harness-version", metavar="VERSION", help="report unverified when the fixture version differs")
     r = add("release", "verify preconditions, then tag and publish a release", "release  # dry run before authorized --publish")
     r.add_argument("--publish", action="store_true", help="run the tag, push and gh release commands (default: dry run)")
     return ap
@@ -1682,6 +1732,8 @@ def main(argv=None):
         return cmd_golden_diff(os.path.abspath(a.root), a.base, full=a.full)
     if a.cmd == "behaviour":
         return cmd_behaviour(a)
+    if a.cmd == "conformance":
+        return cmd_conformance(a)
     return cmd_release(os.path.abspath(a.root), a.publish, full=a.full)
 
 

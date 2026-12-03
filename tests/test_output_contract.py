@@ -833,6 +833,13 @@ class RepoContract(unittest.TestCase):
                 Case(["behaviour"], 1, CHECK_FINAL, runner=self.behaviour_runner, shows=("replayed without model calls",)),
                 Case(["behaviour", "--live"], 1, CHECK_FINAL, rc=1, shows=("supply all live pins and limits",)),
             ],
+            "conformance": [
+                Case(["conformance"], 3, CHECK_FINAL, shows=("replayed 2 harness fixture(s) offline",)),
+                Case(["conformance", "--harness", "codex", "--harness-version", "0.0.0"], 2, ORCH_FINAL,
+                     shows=("unverified: codex 0.0.0",)),
+                Case(["conformance", "--harness-version", "0.0.0"], 1, CHECK_FINAL, rc=1,
+                     shows=("pair --harness-version with --harness",)),
+            ],
             "golden-diff": [self.golden_diff_case(), self.golden_diff_case(err=True)],
             "release": [self.release_case()],
             "perf": [Case(["perf", "--runs", "0"], 2, CHECK_FINAL, rc=1, shows=("--runs must be positive",))],
