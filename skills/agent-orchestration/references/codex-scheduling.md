@@ -4,7 +4,7 @@ Render a user timer with `scripts/orch.py schedule-codex`. Read `runs:` for the 
 
 ## Resume after quota renewal
 
-Confirm the session is stopped, run `exhaust` or `select`, and follow its action. Use the wakeup time supplied by the quota decision and the original working directory. In the launch spec, list offers for the account that owns the session.
+Confirm the session is stopped, run `exhaust` or `select`, and follow its action. Use the wakeup time supplied by the quota decision and the original working directory. In the launch spec, list offers for the account that owns the session. Use the block-form providers list from `assets.example.yaml` so the quota probe can update it.
 
 ```sh
 scripts/orch.py schedule-codex resume worker-quota --at "$resume_at" --spec worker.launch.yaml --session "$session_id"

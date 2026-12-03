@@ -33,7 +33,7 @@ class CodexScheduling(unittest.TestCase):
             "workspace: {strategy: root}\n",
             encoding="utf-8",
         )
-        self.assets.write_text("providers: [{id: codex, status: ok, service_tier: fast}]\n", encoding="utf-8")
+        self.assets.write_text("providers:\n  - id: codex\n    status: ok\n    service_tier: fast\n", encoding="utf-8")
         self.bin = self.root / "bin"
         self.bin.mkdir()
         self.codex = self.bin / "codex"
@@ -71,12 +71,13 @@ class CodexScheduling(unittest.TestCase):
         prompt = "It's 100% ready. Continue with $literal."
         runs, timer, _, decision = self.run_orch(
             "schedule-codex", "resume", "example", "--spec", self.spec, "--session", SESSION,
-            "--at", "2026-11-21T08:15:00-05:00", "--prompt", prompt,
+            "--at", "2026-11-21T08:15:00-05:00", "--prompt", prompt, "--catalog", "custom-catalog.yaml",
         )
         command = shlex.split(runs.removeprefix("runs: "))
         args = shlex.split(timer.removeprefix("timer: "))
         self.assertEqual(command[1:7], [str(ORCH), "launch", str(self.spec), "--harness", "codex", "--resume"])
         self.assertIn("--run-resume=" + prompt, command)
+        self.assertEqual(command[-2:], ["--catalog", str(self.root / "custom-catalog.yaml")])
         self.assertEqual(args[args.index("--") + 1:], command)
         self.assertIn("--on-calendar=2026-11-21 13:15:00 UTC", args)
         self.assertIn(f"--working-directory={self.root}", args)
@@ -86,7 +87,7 @@ class CodexScheduling(unittest.TestCase):
 
     def test_resume_schedule_can_render_on_exhaustion_and_checks_state_at_execution(self):
         self.assets.write_text(
-            "providers: [{id: codex, status: exhausted, exhausted_until: 2026-11-21T00:00:00Z}]\n",
+            "providers:\n  - id: codex\n    status: exhausted\n    exhausted_until: 2026-11-21T00:00:00Z\n",
             encoding="utf-8",
         )
         self.run_orch("schedule-codex", "resume", "example", "--spec", self.spec, "--session", SESSION,
@@ -95,14 +96,18 @@ class CodexScheduling(unittest.TestCase):
         self.run_orch(*runtime, expected=3)
 
         home = self.root / "quota pool"
-        sessions = home / "sessions"
+        sessions = home / "sessions" / "2026" / "11" / "20"
         sessions.mkdir(parents=True)
         row = ORCH.parents[3] / "tests" / "fixtures" / "golden" / "input" / "codex-sessions" / "2026" / "11" / "20"
         quota = next(row.glob(f"*{SESSION}.jsonl"))
         rollout = sessions / quota.name
         rollout.write_bytes(quota.read_bytes())
-        self.assets.write_text(f"providers: [{{id: codex, status: ok, probe: {{kind: codex, codex_home: '{home}'}}}}]\n",
-                               encoding="utf-8")
+        self.assets.write_text(
+            f"providers:\n  - id: codex\n    status: exhausted\n    exhausted_until: 2026-11-20T20:00:00Z\n"
+            f"    probe: {{kind: codex, codex_home: '{home}'}}\n",
+            encoding="utf-8",
+        )
+        runtime = runtime[:-1]  # Use the real local quota probe at wakeup.
         self.run_orch(*runtime, "--codex-profile", "example-profile", dispatched=True)
         self.assertEqual(self.log.read_text().splitlines()[:5],
                          [str(home), "exec", "--profile", "example-profile", "resume"])
@@ -123,6 +128,9 @@ class CodexScheduling(unittest.TestCase):
         runs, timer, _ = self.run_orch("schedule-codex", "board", "example", "--calendar", "hourly", "--publish", "board.json")
         self.assertIn("--reconcile --publish", runs)
         self.assertIn("--on-calendar=hourly", timer)
+        self.assets.write_text("providers: [{id: codex, status: ok}]\n", encoding="utf-8")
+        self.assertIn("block-form providers", self.run_orch("schedule-codex", "resume", "example", "--spec", self.spec,
+                                                          "--session", SESSION, "--at", "2026-11-21T00:02:00Z", expected=1)[-1])
         self.assertIn("explicit --calendar", self.run_orch("schedule-codex", "board", "example", expected=1)[-1])
         self.assertIn("session UUID", self.run_orch(*self.launch_args(), "--resume=--last", expected=1)[-1])
 

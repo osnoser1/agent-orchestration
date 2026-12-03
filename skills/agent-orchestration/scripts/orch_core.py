@@ -3933,17 +3933,19 @@ def launch_cmd(a):
     now = get_now(_opt_str(a, "now"))
     ap = _opt_str(a, "assets") or def_assets()
     cat_path = _opt_str(a, "catalog") or DEF_CATALOG
-    out_path = None if a.run_resume is not None else _opt_str(a, "out") or _default_payload_path(a.spec)
+    run_resume = _opt_str(a, "run_resume")
+    resume = _opt_str(a, "resume")
+    out_path = None if run_resume is not None else _opt_str(a, "out") or _default_payload_path(a.spec)
     conversation = _opt_str(a, "conversation_language")
-    is_codex = a.harness == "codex"
-    if a.run_resume is not None and (not is_codex or a.resume is None):
+    is_codex = _opt_str(a, "harness") == "codex"
+    if run_resume is not None and (not is_codex or resume is None):
         _action("pass --harness codex and the original UUID to run a scheduled resume")
         return 1
-    if not is_codex and (a.resume is not None or a.codex_profile is not None):
+    if not is_codex and (resume is not None or _opt_str(a, "codex_profile") is not None):
         _cleanup_stale_payload(out_path)
         _action("pass --harness codex with --resume or --codex-profile")
         return 1
-    if a.resume is not None and not _codex_session_id(a.resume):
+    if resume is not None and not _codex_session_id(resume):
         _cleanup_stale_payload(out_path)
         _action("pass the original Codex session UUID with --resume")
         return 1
@@ -3951,6 +3953,12 @@ def launch_cmd(a):
         _cleanup_stale_payload(out_path)
         _action("pass a language tag with --conversation-language")
         return 1
+    if run_resume is not None and not _opt_bool(a, "no_probe"):
+        try:
+            _validate_scheduled_codex_assets(ap)
+        except (ValueError, OSError) as exc:
+            _action(str(exc))
+            return 1
     catalog = load_catalog_with_local(cat_path, ap)
     errs, parsed = _validate_launch_spec(a.spec, _opt_str(a, "available"), catalog)
     if errs:
@@ -4113,8 +4121,8 @@ def launch_cmd(a):
             _cleanup_stale_payload(out_path)
             _action(str(exc))
             return 1
-        if a.run_resume is not None:
-            return _run_scheduled_codex_resume(a.resume, payload)
+        if run_resume is not None:
+            return _run_scheduled_codex_resume(resume, payload)
     try:
         if os.path.dirname(os.path.abspath(out_path)):
             os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
@@ -4175,6 +4183,14 @@ def launch_cmd(a):
                     "and verify model and effort in the rollout before running the log line" + deg_tail)
     _action(act_full)
     return 0
+
+
+def _validate_scheduled_codex_assets(path):
+    if os.path.isfile(path):
+        with open(path, encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+        if _providers_span(lines)[0] is None and _assets_at(path).get("providers"):
+            raise ValueError("use the block-form providers list from assets.example.yaml for a writable quota probe")
 
 
 def _run_scheduled_codex_resume(thread_id, payload):
@@ -4273,6 +4289,7 @@ def _codex_schedule(a):
         spec = os.path.abspath(os.path.expanduser(a.spec))
         if not os.path.isfile(spec):
             raise ValueError("pass a readable launch spec in --spec")
+        _validate_scheduled_codex_assets(ap)
         prompt = a.prompt if a.prompt is not None else shlex.split(_CONTINUE_WORK)[0]
         if not prompt.strip() or any(ord(char) < 32 for char in prompt):
             raise ValueError("pass a non-empty single-line --prompt for the scheduled continuation")
@@ -4280,8 +4297,12 @@ def _codex_schedule(a):
                    "--resume", a.session, "--assets", ap, "--run-resume=" + prompt]
         if a.codex_profile is not None:
             command.extend(("--codex-profile", a.codex_profile))
+        if a.catalog:
+            command.extend(("--catalog", os.path.abspath(os.path.expanduser(a.catalog))))
         return command, workdir, {"at": at}, codex_home
 
+    if a.catalog:
+        raise ValueError("use --catalog with resume only")
     if (a.at or a.spec or a.session or a.codex_profile or a.prompt is not None
             or (a.job == "board" and a.sessions) or (a.job == "tick" and a.publish)):
         raise ValueError("use --at, --spec, and --session for resume, --sessions for tick, or --publish for board")
