@@ -245,10 +245,10 @@ def _print_notes(notes):
         print(line)
 
 
-def _due_line(fu, usable):
+def _due_line(fu, usable, need):
     return (
         f"followup due: [{fu.get('kind', 'review')}] {fu.get('ref', '')} "
-        f"(needs {fu.get('needs')}; usable via {', '.join(usable)})"
+        f"(needs {need}; usable via {', '.join(usable)})"
     )
 
 
@@ -1283,10 +1283,12 @@ def pending_ready_followups(catalog, assets, now):
     return ready
 
 
-def _due_lines(due):
+def _due_lines(due, catalog, assets, available):
     """`followup due:` lines: one per follow-up under --full, else one per (kind, usable pool) listing its refs."""
-    if _FULL:
-        return [_due_line(fu, usable) for fu, usable in due]
+    if _FULL and due:
+        exposed = _exposed_review_models(catalog, assets, available)
+        return [_due_line(fu, usable, _review_need_label(str(fu.get("needs") or ""), exposed, available))
+                for fu, usable in due]
     groups = {}
     for fu, usable in due:
         groups.setdefault((fu.get("kind", "review"), ", ".join(usable)), []).append(str(fu.get("ref", "")))
@@ -1296,13 +1298,13 @@ def _due_lines(due):
 def _print_due(catalog, assets, now, available):
     """Print the due follow-ups (capped); return how many are due."""
     due = due_followups(catalog, assets, now, available=available)
-    for line in _due_lines(due):
+    for line in _due_lines(due, catalog, assets, available):
         print(line)
     return len(due)
 
 
-def _pending_line(fu, usable=None):
-    head = f"followup pending: needs {fu.get('needs')} — [{fu.get('kind', 'review')}] {fu.get('ref', '')} "
+def _pending_line(fu, usable=None, *, need=None):
+    head = f"followup pending: needs {need if need is not None else fu.get('needs')} — [{fu.get('kind', 'review')}] {fu.get('ref', '')} "
     if usable:
         return head + f"(usable in assets via {', '.join(usable)}; pass --available to check this harness)"
     return head + f"(after {fu.get('after') or 'next reset'})"
@@ -1312,14 +1314,22 @@ def print_followups_status(catalog, assets, now, available=None, due_only=True):
     """Print follow-up lines (capped); return how many are due for this harness (0 without `available`)."""
     all_fus = [x for x in (assets or {}).get("followups") or [] if isinstance(x, dict)]
     lines, n_due = [], 0
-    if available:
+    if available is not None:
         due = due_followups(catalog, assets, now, available=available)
         n_due = len(due)
-        due_ids = {id(fu) for fu, _ in due}
-        lines += _due_lines(due)
+        lines += _due_lines(due, catalog, assets, available)
         if not due_only:
-            lines += [_pending_line(fu) for fu in all_fus if id(fu) not in due_ids]
-            if not all_fus:
+            exposed = _exposed_review_models(catalog, assets, available)
+            due_ids = {id(fu) for fu, _ in due}
+            for fu in all_fus:
+                if id(fu) in due_ids:
+                    continue
+                need = str(fu.get("needs") or "")
+                matched, _ = _earliest_need_reset(catalog, assets, now, need, available=available,
+                                                  fail_on_low=fu.get("fail_on_low") is True)
+                if matched:
+                    lines.append(_pending_line(fu, need=_review_need_label(need, exposed, available)))
+            if not lines:
                 lines.append("no followups")
     else:
         ready_map = {id(fu): usable for fu, usable in pending_ready_followups(catalog, assets, now)}
@@ -2055,16 +2065,21 @@ def _review_discovery(a):
     return [pair.strip() for pair in raw.split(",") if pair.strip()] if raw is not None else None
 
 
-def _exposed_review_models(catalog, available):
+def _exposed_review_models(catalog, assets, available):
     if available is None:
         return None
     resolve = _catalog_model_resolver(catalog)
-    return [resolve(pair.partition(":")[2].strip())[0] for pair in available]
+    models = []
+    for pair in available:
+        provider, _, mid = pair.partition(":")
+        model, _, _ = _resolve_offer_model(resolve, mid, _provider_config(assets, provider))
+        if model is not None:
+            models.append(model)
+    return models
 
 
-def _single_review_family(models):
-    families = {model.get("family") if model else None for model in models or ()}
-    return next(iter(families)) if len(families) == 1 else None
+def _review_families(models):
+    return {model["family"] for model in models or () if model.get("family") and model.get("rating") != "unrated"}
 
 
 def _review_need_label(need, models, available=()):
@@ -2090,8 +2105,8 @@ def _eval_select_reviewer(
     """Evaluate the reviewer step without printing; return structured result dict."""
     lines = []
     detail = lambda s: lines.append(s) if _FULL else None
-    exposed = _exposed_review_models(catalog, _review_discovery(a))
-    native_review = bool(_single_review_family([offer for offer in exposed or () if offer]))
+    exposed = _exposed_review_models(catalog, assets, _review_discovery(a))
+    native_review = len(_review_families(exposed)) == 1
     m = resolve_implementer(catalog, impl_id)
     if not m:
         if exposed is None:
@@ -2928,7 +2943,7 @@ def _eval_selection(a, catalog, assets, now, ap, assets_exists, record_followups
     )
     cands.sort(key=lambda c: c["key"])
     detail(f"tier {tier} (>= {floors[tier]})")
-    native_review = bool(_single_review_family(_exposed_review_models(catalog, _review_discovery(a))))
+    native_review = len(_review_families(_exposed_review_models(catalog, assets, _review_discovery(a)))) == 1
     if not cands:
         below_cands, _, _ = candidates(
             catalog,
@@ -2999,7 +3014,7 @@ def _eval_selection(a, catalog, assets, now, ap, assets_exists, record_followups
                 detail(f"reviewer ({rt}): select when the review step starts in phase 2 (fallback order)")
             lines.extend(_picked_pace_notes(impl, len(below_cands)))
             lines.extend(_note_lines(notes))
-            lines.extend(_due_lines(due_followups(catalog, assets, now, available=avail)))
+            lines.extend(_due_lines(due_followups(catalog, assets, now, available=avail), catalog, assets, avail))
             act = (
                 f"stage: dispatch Phase 1 {_dispatch_ref(impl)} now; switch to "
                 + (_cand_ref(target) if target else f"the first usable {tier} model")
@@ -3046,7 +3061,7 @@ def _eval_selection(a, catalog, assets, now, ap, assets_exists, record_followups
                 )
             lines.extend(_picked_pace_notes(impl, len(below_cands)))
             lines.extend(_note_lines(notes))
-            lines.extend(_due_lines(due_followups(catalog, assets, now, available=avail)))
+            lines.extend(_due_lines(due_followups(catalog, assets, now, available=avail), catalog, assets, avail))
             act = (
                 f"dispatch {_dispatch_ref(impl)} now (below {tier}); choose the reviewer when its step starts; "
                 "mark it provisional (log --provisional)"
@@ -3223,7 +3238,7 @@ def _eval_selection(a, catalog, assets, now, ap, assets_exists, record_followups
         )
     lines.extend(_picked_pace_notes(impl, len(cands), short_reset=bool(target)))
     lines.extend(_note_lines(notes))
-    lines.extend(_due_lines(due_followups(catalog, assets, now, available=avail)))
+    lines.extend(_due_lines(due_followups(catalog, assets, now, available=avail), catalog, assets, avail))
     act = (
         f"dispatch {_dispatch_ref(impl)} now; choose the reviewer when its step starts"
         + ("; mark it provisional (log --provisional)" if provisional else "")
@@ -4180,8 +4195,8 @@ def launch_cmd(a):
     else:
         tier, rev_rt = TIER[complexity][risk], reviewer_tier(TIER[complexity][risk], risk)
         rev_impl = resolve_implementer(catalog, parsed["implementer"])
-        exposed = _exposed_review_models(catalog, _review_discovery(a))
-        native_review = bool(_single_review_family(exposed))
+        exposed = _exposed_review_models(catalog, assets, _review_discovery(a))
+        native_review = len(_review_families(exposed)) == 1
         impl_provider = _implementer_provider(catalog, parsed["implementer"], avail, rev_impl)
         _, emerg = _emergency_access(catalog, assets, rev_impl, impl_provider, now)
         impl_baseline = best_effort(rev_impl, floors[tier], emerg)
@@ -5177,7 +5192,7 @@ def _fmt_window_minutes(mins):
 
 
 def probe_codex(cfg, now):
-    codex_home = os.path.expanduser(cfg.get("codex_home") or os.environ.get("CODEX_HOME") or "~/.codex")
+    codex_home = _harness_config().probe_account_home(cfg, "codex")
     sessions_dir = os.path.join(codex_home, "sessions")
     if not os.path.isdir(sessions_dir):
         return None, f"unverified (no sessions dir at {sessions_dir})"
@@ -5342,9 +5357,7 @@ def probe_claude(cfg, now):
 
     Stale data never becomes a result: it only appears in the note, so callers treat the provider as unverified.
     """
-    config_dir = os.path.expanduser(
-        cfg.get("config_dir") or os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude"
-    )
+    config_dir = _harness_config().probe_account_home(cfg, "claude")
     token = _read_claude_token(config_dir)
     if not token:
         return None, f"unverified (no OAuth credentials in {config_dir})"
@@ -5643,18 +5656,7 @@ def probe_antigravity(cfg, now, catalog=None):
 
 
 def _infer_probe(p):
-    if isinstance(p.get("probe"), dict) and p["probe"].get("kind"):
-        return p["probe"]
-    if p.get("pay_per_use") or p.get("policy") == "avoid":
-        return None
-    pid = (p.get("id") or "").lower()
-    if pid == "codex":
-        return {"kind": "codex"}
-    if pid == "claude":
-        return {"kind": "claude", "config_dir": os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude"}
-    if pid == "antigravity":
-        return {"kind": "antigravity"}
-    return None
+    return _harness_config().infer_probe(p)
 
 
 def probe(a):
@@ -6050,8 +6052,7 @@ def followups_cmd(a):
     ap = _opt_str(a, "assets") or def_assets()
     catalog_path = _opt_str(a, "catalog") or DEF_CATALOG
     catalog = load_catalog_with_local(catalog_path, ap) if os.path.exists(catalog_path) else {"models": []}
-    avail_str = _opt_str(a, "available")
-    avail = [x.strip() for x in avail_str.split(",") if x.strip()] if avail_str else None
+    avail = _review_discovery(a)
 
     done_ref = _opt_str(a, "done")
     if done_ref:
@@ -6095,7 +6096,7 @@ def followups_cmd(a):
     n_due = print_followups_status(catalog, assets, now, available=avail, due_only=_opt_bool(a, "due"))
     _action(
         f"run the {n_due} due follow-up(s) above, then clear each with followups --done <ref>"
-        if n_due else "no follow-up is due" + ("" if avail else "; pass --available to check this harness")
+        if n_due else "no follow-up is due" + ("; pass --available to check this harness" if avail is None else "")
     )
     return 0
 
@@ -6147,7 +6148,8 @@ def _earliest_need_reset(catalog, assets, now, need, available=None, fail_on_low
         allowed, emerg = _emergency_access(catalog, assets, m, pid, now)
         if not allowed or m.get("rating") == "unrated":
             return
-        if not _model_matches_need(m, need, floors=floors, emerg=emerg, provider_id=pid, group_name=gname):
+        if not _model_matches_need(m, _pool_need(assets, need), floors=floors, emerg=emerg,
+                                   provider_id=_pool_id(assets, pid), group_name=gname):
             return
         matched = True
         dt = _cand_reset_dt(p, prov_st, g, mid, m, now, fail_on_low=fail_on_low)
@@ -6283,7 +6285,8 @@ def land_check_cmd(a):
     catalog = None
     if signal != "none":
         catalog = load_catalog_with_local(cpath, ap) if os.path.exists(cpath) else {"models": []}
-        single_family = _single_review_family(_exposed_review_models(catalog, available))
+        families = _review_families(_exposed_review_models(catalog, assets, available))
+        single_family = next(iter(families)) if len(families) == 1 else None
         same_family = None if required and options["scoped_cross_family_requirement"] is True else single_family
         attested = [row for row in ready if _valid_attestation(a, signal, policy, assets, catalog, ap, repo, row, head,
                                                                same_family=same_family)]
@@ -6311,7 +6314,7 @@ def land_check_cmd(a):
         return 0
     if catalog is None:
         catalog = load_catalog_with_local(cpath, ap) if os.path.exists(cpath) else {"models": []}
-    exposed = _exposed_review_models(catalog, available)
+    exposed = _exposed_review_models(catalog, assets, available)
     raw_hh = _preference(assets, "land_hold_hours")
     hold_hours = float(raw_hh) if (isinstance(raw_hh, (int, float)) and not isinstance(raw_hh, bool) and raw_hh >= 0) else DEFAULT_LAND_HOLD_HOURS
     all_fus = [fu for fu in (assets.get("followups") or []) if isinstance(fu, dict)]
@@ -6905,8 +6908,9 @@ def _landing_receipt(a, repo, path, aliases, catalog, assets, options, rows, rea
         if required:
             raise ValueError(f"record scope --base {base} --ref {ref} --author P:M@E --author-role ROLE at {head}")
         return
-    exposed = _exposed_review_models(catalog, available)
-    only_author_family = _single_review_family(exposed) == author_family
+    exposed = _exposed_review_models(catalog, assets, available)
+    families = _review_families(exposed)
+    only_author_family = families == {author_family}
     allow_same_family = only_author_family and not (required and options["scoped_cross_family_requirement"] is True)
     qualifying = _qualifying_review(rows, ready, catalog, author, author_family,
                                    same_family_range=(base, head) if allow_same_family else None)
@@ -6936,7 +6940,7 @@ def _landing_receipt(a, repo, path, aliases, catalog, assets, options, rows, rea
         exception = " or record an authorized exception for this range" if allow_exception else ""
         if allow_same_family:
             raise ValueError(f"request a fresh-context review of {base}..{head} in this harness{exception}")
-        if only_author_family or not available:
+        if only_author_family or not families:
             raise ValueError(f"defer this land until discovery exposes another family{exception}")
         raise ValueError(f"select --role reviewer with the current offers and record a cross-family review at {head}{exception}")
     raise ValueError(f"select --role reviewer --risk high --implementer {author['model']} --ref {ref} "
@@ -10037,7 +10041,10 @@ def _friction_defaults(assets, policy):
 def _review_options(assets, policy):
     project = _map(policy.get("Review-options"))
     scoped = _map(_map(project.get("by_harness")).get(getattr(assets, "harness", None)))
-    requirement = scoped.get("cross_family_high_risk", getattr(assets, "scoped_review_requirement", None))
+    user_scope = getattr(assets, "scoped_review_requirement", None)
+    if user_scope is False and project.get("cross_family_high_risk") is True:
+        user_scope = None
+    requirement = scoped.get("cross_family_high_risk", user_scope)
     global_requirement = _process_option(project, "cross_family_high_risk",
                                          _preference(assets, "review.cross_family_high_risk"), False, _BOOL)
     return {
@@ -12545,7 +12552,7 @@ def board_cmd(a):
         decision = f"ok: {len(rows)} item(s) across {len(plans)} plan(s); none needs the owner"
     if hidden := _board_model_labels(a, ap, assets):
         for _, row in rows:
-            for key in ("item", "title", "state", "note", "decision", "problem"):
+            for key in ("item", "title", "state", "effective_state", "note", "decision", "problem"):
                 if isinstance(row.get(key), str):
                     row[key] = hidden.sub("[unavailable in this harness]", row[key])
     if a.json or publish:
@@ -13089,9 +13096,9 @@ def main():
         except _AssetsReadError:
             _action("restore read access to assets.yaml and rerun")
             return 1
-        except _harness_config().AmbiguousProviderAlias:
+        except _harness_config().ProviderConfigurationError as exc:
             if a.cmd != "check":
-                _action("run orch.py check and fix provider aliases in assets.yaml before retrying")
+                _action(exc.action)
                 return 1
             offers = []
         a.available = ",".join(offers)
@@ -13137,6 +13144,6 @@ def main():
     except _AssetsProviderLayoutError:
         _action("write providers as a block list with each entry starting with an unquoted id in assets.yaml, then rerun")
         return 1
-    except _harness_config().AmbiguousProviderAlias:
-        _action("run orch.py check and fix provider aliases in assets.yaml before retrying")
+    except _harness_config().ProviderConfigurationError as exc:
+        _action(exc.action)
         return 1

@@ -10,6 +10,8 @@ On `STATUS: ESCALATE`, first rerun `orch.py classify` with the child's `ASSESSME
 
 After the switch, log the new rung with `log --event select` (`references/improvement.md`; an orchestrator switching itself verifies and logs per `references/orchestrator.md`, Orchestrator's own quota, step 3) and re-review the change as a delta (`references/review.md`, Re-reviews).
 
+Use a `--current` pair from discovery so the script can compare it against valid switch targets. If the pair has disappeared, run `select` with current discovery.
+
 *Done when*: every trigger went through `orch.py escalate` (or the rules above), its `action:` line was followed, the escalation is logged with its cause, and the change got a delta re-review.
 
 ## Rules without Python

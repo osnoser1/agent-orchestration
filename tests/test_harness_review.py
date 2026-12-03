@@ -103,7 +103,11 @@ class HarnessReview(unittest.TestCase):
         self.assertIn("review receipt: same-family;", receipt)
         self.assertNotIn("family-a", receipt)
         self.land(None, rc=3)
-        self.land(f"{self.NATIVE},unknown:unknown-model", rc=3)
+        with_unknown = f"{self.NATIVE},unknown:unknown-model"
+        chosen = self.select(with_unknown, "local:work-alias@medium")
+        self.assertIn("use a fresh review context", chosen)
+        self.assertIn("review receipt: same-family;", self.land(with_unknown))
+        self.assertIn("defer this land until discovery exposes another family", self.land("unknown:unknown-model", rc=3))
         self.land(f"{self.NATIVE},{self.OTHER}", rc=3)
         subprocess.run(["git", "-C", self.checkout, "commit", "--quiet", "--amend", "-m", "change message"],
                        env=self.env, capture_output=True, check=True)
@@ -126,6 +130,29 @@ class HarnessReview(unittest.TestCase):
         self.assets.write_text("harnesses: {native: {preferences: {review: {cross_family_high_risk: false}}}}\n")
         self.repo_policy(cross_family_high_risk=False, by_harness={"native": {"cross_family_high_risk": True}})
         self.land(self.NATIVE, harness="native", rc=3)
+
+    def test_user_scope_cannot_relax_the_repo_requirement(self):
+        self.scope()
+        self.assets.write_text("harnesses: {native: {preferences: {review: {cross_family_high_risk: false}}}}\n")
+        self.assertIn("request a fresh-context review", self.land(self.NATIVE, harness="native", rc=3))
+        self.review("independent", "peer:peer-alias@high", "--available", self.NATIVE)
+        multi_family = f"{self.NATIVE},{self.OTHER}"
+        self.assertIn("record a cross-family review", self.land(multi_family, harness="native", rc=3))
+        self.assertIn("review receipt: same-family;", self.land(self.NATIVE, harness="native"))
+        self.repo_policy(cross_family_high_risk=True, by_harness={"native": {"cross_family_high_risk": False}})
+        self.assertIn("action: land now", self.land(multi_family, harness="native"))
+
+    def test_t3_detection_preserves_the_multifamily_review_gate_for_codex_threads(self):
+        self.scope()
+        self.review("independent", "peer:peer-alias@high", "--available", self.NATIVE)
+        self.assets.write_text(
+            "providers: [{id: local}, {id: peer}, {id: remote}]\n"
+            "harnesses: {codex: {providers: {local: {}, peer: {}}}}\n"
+        )
+        self.env.update(CODEX_THREAD_ID="codex-thread", T3CODE_THREAD_ID="t3-thread")
+        multi_family = f"{self.NATIVE},{self.OTHER}"
+        self.assertIn("dispatch reviewer remote/engine-b", self.select(multi_family, "local:work-alias@medium"))
+        self.assertIn("record a cross-family review", self.land(multi_family, rc=3))
 
     def test_cross_family_historical_evidence_can_qualify_without_revealing_it(self):
         self.scope()

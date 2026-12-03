@@ -1,6 +1,7 @@
 """Exercise canonical pool state through the public commands."""
 
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -43,8 +44,10 @@ class HarnessCli(unittest.TestCase):
         )
 
     def run_orch(self, harness, *argv, want=0):
-        result = run_cli(ORCH, "--harness", harness, *argv, "--assets", str(self.assets), "--now", NOW,
-                         cwd=self.directory, capture_output=True, text=True)
+        harness_arg = ("--harness", harness) if harness else ()
+        env = {key: os.environ[key] for key in ("HOME", "PATH")}
+        result = run_cli(ORCH, *harness_arg, *argv, "--assets", str(self.assets), "--now", NOW,
+                         cwd=self.directory, env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, want, result.stdout + result.stderr)
         return result.stdout + result.stderr
 
@@ -68,6 +71,65 @@ class HarnessCli(unittest.TestCase):
         self.assertNotIn("- id: route-direct", data)
         self.assertNotIn("- id: route-gateway", data)
         self.assertIn("service_tier=default", self.select("gateway", "route-gateway:engine-a"))
+
+    def test_quota_writes_without_a_harness_resolve_global_and_unique_scoped_aliases(self):
+        fixture = self.assets.read_text().replace(
+            "    aliases: {direct: [route-hidden]}", "    aliases: [route-hidden]",
+        )
+        self.assets.write_text(fixture)
+        decision = self.run_orch(None, "exhaust", "route-direct", "Try again in 2 hours",
+                                 "--complexity", "standard", "--risk", "low",
+                                 "--available", "route-direct:engine-a", "--catalog", str(self.catalog), want=4)
+        self.assertNotIn("dispatch route-direct", decision)
+        self.assertIn("exhausted", self.select("gateway", "route-gateway:engine-a", want=4))
+        self.run_orch(None, "status", "route-gateway", "ok")
+        self.run_orch(None, "status", "route-hidden", "low")
+        self.assertIn("dispatch route-direct/engine-a", self.select("direct", "route-direct:engine-a"))
+        current = self.assets.read_text()
+        self.assertIn("status: low", current)
+        self.assertEqual(current.count("  - id:"), 2)
+
+    def test_quota_writes_without_a_harness_reject_ambiguous_scoped_aliases(self):
+        self.assets.write_text(
+            "providers:\n"
+            "  - id: pool-a\n"
+            "    aliases: {direct: route}\n"
+            "  - id: pool-b\n"
+            "    aliases: {gateway: route}\n",
+        )
+        original = self.assets.read_bytes()
+        result = self.run_orch(None, "status", "route", "ok", want=1)
+        self.assertIn("--harness", result)
+        self.assertEqual(self.assets.read_bytes(), original)
+
+    def test_duplicate_providers_without_aliases_name_the_duplicate(self):
+        self.assets.write_text("providers: [{id: pool-a}, {id: pool-a}]\n")
+        for command in ("select", "check"):
+            args = ("--complexity", "standard", "--risk", "low") if command == "select" else ()
+            result = self.run_orch("direct", command, *args, "--available", "pool-a:engine-a", want=1)
+            self.assertIn("duplicate canonical provider ID 'pool-a'", result)
+            self.assertNotIn("fix provider aliases", result)
+
+    def test_followup_listing_keeps_pending_matches_and_hides_unoffered_needs(self):
+        with self.assets.open("a", encoding="utf-8") as fixture:
+            fixture.write(
+                "followups:\n"
+                "  - {kind: preferred-review, ref: EX-1, needs: family-b/T3}\n"
+                "  - {kind: preferred-review, ref: EX-2, needs: engine-b/T3}\n"
+                "  - {kind: preferred-review, ref: EX-3, needs: 'provider:pool-hidden/T3'}\n"
+                "  - {kind: resume, ref: EX-4, needs: family-a, after: '2026-11-21T00:00:00Z'}\n"
+                "  - {kind: resume, ref: EX-5, needs: '!family-b/T3', after: '2026-11-21T00:00:00Z'}\n"
+            )
+        for flags in ((), ("--full",)):
+            result = self.run_orch("direct", "followups", *flags, "--catalog", str(self.catalog),
+                                   "--available", "route-direct:engine-a,route-hidden:engine-b")
+            self.assertIn("followup pending: needs family-a", result)
+            self.assertIn("needs another family at T3", result)
+            for hidden in ("family-b", "engine-b", "pool-hidden", "EX-1", "EX-2", "EX-3"):
+                self.assertNotIn(hidden, result)
+        result = self.run_orch("direct", "followups", "--catalog", str(self.catalog),
+                               "--available", "route-hidden:engine-b")
+        self.assertNotIn("followup pending:", result)
 
     def test_invalid_alias_cannot_dispatch_against_an_exhausted_pool(self):
         assets = "providers:\n  - id: pool-shared\n    aliases: route-direct\n    status: exhausted\n"
@@ -109,7 +171,7 @@ class HarnessCli(unittest.TestCase):
             "# Example\n\n## Current state\n\n"
             "| ID | Item | State | Needs owner | Note |\n"
             "|---|---|---|---|---|\n"
-            "| one | Compare Engine A and Engine B | pending | no | family-b engine-b |\n",
+            "| one | Compare Engine A and Engine B | pending Engine B | no | family-b engine-b |\n",
             encoding="utf-8",
         )
         out = self.run_orch("direct", "board", "--json", "--plans-dir", str(plans),

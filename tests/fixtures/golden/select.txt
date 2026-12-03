@@ -782,7 +782,6 @@ rc: 0
 tier T1 (>= 20)
 implementer: codex / gpt-6-1-terra @ none (score 30.52, policy ending)
 reviewer (T1, same model, fresh conversation): codex / gpt-6-1-terra @ medium (score 38.17, policy ending)
-[note] reviewer degraded: no other model meets T1; using the implementer's model in a fresh conversation. State this in the report.
   note: codex:gpt-6-2-astra: emergency, skipped
   note: codex:gpt-6-1-terra: pace unavailable
   note: antigravity:gemini-pro-orchestrator-neon: unrated -> research once (references/research-unrated.md)
@@ -810,7 +809,6 @@ rc: 0
 tier T1 (>= 20)
 implementer: codex / gpt-6-1-terra @ none (score 30.52, policy ending)
 reviewer (T1, same model, fresh conversation): codex / gpt-6-1-terra @ medium (score 38.17, policy ending)
-[note] reviewer degraded: no other model meets T1; using the implementer's model in a fresh conversation. State this in the report.
   note: codex:gpt-6-2-astra: emergency, skipped
   note: codex:gpt-6-1-terra: pace unavailable
   note: antigravity:gemini-pro-orchestrator-neon: unrated -> research once (references/research-unrated.md)
@@ -838,7 +836,6 @@ rc: 0
 tier T2 (>= 40)
 implementer: codex / gpt-6-1-terra @ high (score 42.43, policy ending)
 reviewer (T3, same model, fresh conversation, below tier): codex / gpt-6-1-terra @ xhigh (score 45.25, policy ending)
-[note] reviewer degraded: no candidate meets T3 and no different-family candidate is usable; using the best same-family score (below T3: score 45.25 < 50). State this in the report.
   note: codex:gpt-6-2-astra: emergency, skipped
   note: codex:gpt-6-1-terra: pace unavailable
   note: antigravity:gemini-pro-orchestrator-neon: unrated -> research once (references/research-unrated.md)
@@ -866,7 +863,6 @@ rc: 0
 tier T2 (>= 40)
 implementer: codex / gpt-6-1-terra @ high (score 42.43, policy ending)
 reviewer (T2, same model, fresh conversation): codex / gpt-6-1-terra @ xhigh (score 45.25, policy ending)
-[note] reviewer degraded: no other model meets T2; using the implementer's model in a fresh conversation. State this in the report.
   note: codex:gpt-6-2-astra: emergency, skipped
   note: codex:gpt-6-1-terra: pace unavailable
   note: antigravity:gemini-pro-orchestrator-neon: unrated -> research once (references/research-unrated.md)
@@ -894,7 +890,6 @@ rc: 0
 tier T2 (>= 40)
 implementer: codex / gpt-6-1-terra @ high (score 42.43, policy ending)
 reviewer (T2, same model, fresh conversation): codex / gpt-6-1-terra @ xhigh (score 45.25, policy ending)
-[note] reviewer degraded: no other model meets T2; using the implementer's model in a fresh conversation. State this in the report.
   note: codex:gpt-6-2-astra: emergency, skipped
   note: codex:gpt-6-1-terra: pace unavailable
   note: antigravity:gemini-pro-orchestrator-neon: unrated -> research once (references/research-unrated.md)

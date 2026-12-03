@@ -1,6 +1,7 @@
 """Resolve harness settings while keeping quota and approvals on shared provider IDs."""
 
 from copy import deepcopy
+import os
 import re
 
 
@@ -17,10 +18,11 @@ def detect_harness(explicit, environ, capabilities=False):
     for name in (explicit, environ.get("AGENT_ORCHESTRATION_HARNESS")):
         if isinstance(name, str) and name.strip():
             return name.strip()
-    thread = environ.get("CODEX_THREAD_ID")
-    if isinstance(thread, str) and thread.strip():
-        return "codex"
-    return "t3" if capabilities is True else None
+    t3_thread = environ.get("T3CODE_THREAD_ID")
+    if capabilities is True or (isinstance(t3_thread, str) and t3_thread.strip()):
+        return "t3"
+    codex_thread = environ.get("CODEX_THREAD_ID")
+    return "codex" if isinstance(codex_thread, str) and codex_thread.strip() else None
 
 
 def _map(value):
@@ -168,8 +170,24 @@ def _adapters(scope, path, issues):
     return {}
 
 
-class AmbiguousProviderAlias(ValueError):
+class ProviderConfigurationError(ValueError):
+    """A provider configuration could not be used safely."""
+
+
+class AmbiguousProviderAlias(ProviderConfigurationError):
     """An input provider alias does not identify a single shared pool."""
+
+    action = "run orch.py check and fix provider aliases in assets.yaml before retrying"
+
+
+class DuplicateProviderId(ProviderConfigurationError):
+    def __init__(self, provider):
+        self.action = f"duplicate canonical provider ID {provider!r} in assets.yaml; keep one entry for this ID and retry"
+        super().__init__(self.action)
+
+
+class UnscopedProviderAlias(AmbiguousProviderAlias):
+    action = "pass --harness with the provider alias's scope and rerun"
 
 
 class HarnessAssets(dict):
@@ -179,12 +197,18 @@ class HarnessAssets(dict):
         super().__init__(deepcopy(_map(assets)))
         self.harness = harness
         pools = _pool_rows(self)
-        pool_ids = {pool["id"] for pool in pools}
+        self._pool_ids = pool_ids = set()
+        self._duplicate_id = None
+        for pool in pools:
+            pid = pool["id"]
+            if pid in pool_ids and self._duplicate_id is None:
+                self._duplicate_id = pid
+            pool_ids.add(pid)
         issues = []
-        targets = _alias_targets(pools, issues)
+        self._alias_targets = targets = _alias_targets(pools, issues)
         self._aliases = {}
         self._ambiguous_aliases = set()
-        self._invalid_aliases = bool(issues) or len(pool_ids) != len(pools)
+        self._invalid_aliases = bool(issues)
         for alias, options in _alias_options(targets, harness, pool_ids):
             if len(options) == 1:
                 self._aliases[alias] = next(iter(options))
@@ -211,18 +235,32 @@ class HarnessAssets(dict):
         if self.routines or preferences:
             self["preferences"] = _merge(_map(self.get("preferences")), _merge(self.routines, preferences))
 
-    def canonical_provider(self, provider):
-        """Map a discovered provider ID to the shared account used to read or write state."""
+    def _validate_provider_ids(self):
+        if self._duplicate_id is not None:
+            raise DuplicateProviderId(self._duplicate_id)
         if self._invalid_aliases:
             raise AmbiguousProviderAlias("provider alias configuration is invalid")
+
+    def canonical_provider(self, provider):
+        """Map a discovered provider ID to the shared account used to read or write state."""
+        self._validate_provider_ids()
         if provider in self._ambiguous_aliases:
             raise AmbiguousProviderAlias(f"provider alias {provider!r} points to more than one shared pool")
-        return self._aliases.get(provider, provider)
+        if provider in self._aliases:
+            return self._aliases[provider]
+        if self.harness is None and provider not in self._pool_ids:
+            scoped_targets = set()
+            for aliases in self._alias_targets.values():
+                scoped_targets.update(aliases.get(provider, ()))
+            if len(scoped_targets) > 1:
+                raise UnscopedProviderAlias(provider)
+            if scoped_targets:
+                return scoped_targets.pop()
+        return provider
 
     def offers(self, available):
         """Intersect discovery with the allowlist and keep original dispatch spellings."""
-        if self._invalid_aliases:
-            raise AmbiguousProviderAlias("provider alias configuration is invalid")
+        self._validate_provider_ids()
         if isinstance(available, str):
             available = [part.strip() for part in available.split(",") if part.strip()]
         pairs = []
@@ -242,17 +280,44 @@ def effective_assets(assets, harness):
     return HarnessAssets(assets, harness)
 
 
+def infer_probe(pool):
+    if isinstance(pool.get("probe"), dict) and pool["probe"].get("kind"):
+        return pool["probe"]
+    if pool.get("pay_per_use") or pool.get("policy") == "avoid":
+        return None
+    kind = (pool.get("id") or "").lower()
+    if kind in ("antigravity", "claude", "codex"):
+        return {"kind": kind}
+    return None
+
+
+def probe_account_home(probe, kind):
+    key, env, default = {
+        "claude": ("config_dir", "CLAUDE_CONFIG_DIR", "~/.claude"),
+        "codex": ("codex_home", "CODEX_HOME", "~/.codex"),
+    }[kind]
+    path = probe.get(key)
+    return os.path.expanduser((path if isinstance(path, str) else None) or os.environ.get(env) or default)
+
+
 def _duplicate_probe_notes(pools):
     seen, notes = [], []
     for pool in pools:
-        probe = _map(pool.get("probe"))
-        if not isinstance(probe.get("kind"), str) or not probe["kind"].strip():
+        probe = _map(infer_probe(pool))
+        kind = probe.get("kind")
+        if not isinstance(kind, str) or not kind.strip():
             continue
-        previous = next((provider for config, provider in seen if config == probe), None)
+        if kind in ("claude", "codex"):
+            account = (kind, os.path.realpath(probe_account_home(probe, kind)))
+        elif kind == "antigravity":
+            account = (kind,)
+        else:
+            account = (kind, probe)
+        previous = next((provider for key, provider in seen if key == account), None)
         if previous is None:
-            seen.append((probe, pool["id"]))
+            seen.append((account, pool["id"]))
         elif previous != pool["id"]:
-            notes.append(f"assets providers {previous} and {pool['id']} share an explicit probe configuration; use aliases for one pool")
+            notes.append(f"assets providers {previous} and {pool['id']} share a probe account; use aliases for one pool")
     return notes
 
 

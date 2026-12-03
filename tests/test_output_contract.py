@@ -138,7 +138,8 @@ class OrchWorld:
 class OrchContract(unittest.TestCase):
     def cases(self):
         w = OrchWorld(self)
-        pairs = ["claude:claude-opus-5-5"] + ["ex%02d:model-%d" % (i, i) for i in range(40)] + ["un%02d:mystery-%d" % (i, i) for i in range(9)]
+        pairs = ["claude:claude-opus-5-5", "ex00:gpt-6-2-sol"]
+        pairs += ["ex%02d:model-%d" % (i, i) for i in range(1, 40)] + ["un%02d:mystery-%d" % (i, i) for i in range(9)]
         avail = ",".join(pairs)  # 50 models
         assets = w.select_assets()
         env = w.env

@@ -16,7 +16,10 @@ class TestHarnessDetection(unittest.TestCase):
         env = {"AGENT_ORCHESTRATION_HARNESS": "configured", "CODEX_THREAD_ID": "session"}
         self.assertEqual(HARNESS.detect_harness(" chosen ", env, True), "chosen")
         self.assertEqual(HARNESS.detect_harness(None, env, True), "configured")
-        self.assertEqual(HARNESS.detect_harness(None, {"CODEX_THREAD_ID": "session"}, True), "codex")
+        self.assertEqual(HARNESS.detect_harness(None, {"CODEX_THREAD_ID": "session"}), "codex")
+        self.assertEqual(HARNESS.detect_harness(None, {"CODEX_THREAD_ID": "session"}, True), "t3")
+        env = {"CODEX_THREAD_ID": "session", "T3CODE_THREAD_ID": "thread"}
+        self.assertEqual(HARNESS.detect_harness(None, env), "t3")
         self.assertEqual(HARNESS.detect_harness(None, {}, True), "t3")
 
     def test_generic_environment_does_not_identify_the_active_harness(self):
@@ -74,11 +77,15 @@ class TestEffectiveAssets(unittest.TestCase):
             ],
         }
         self.assertEqual(HARNESS.configuration_issues(assets), ([], []))
-        for harness, provider in (("first", "pool-a"), ("second", "pool-b"), (None, "account")):
+        for harness, provider in (("first", "pool-a"), ("second", "pool-b")):
             with self.subTest(harness=harness):
                 view = HARNESS.effective_assets(assets, harness)
                 self.assertEqual(view.canonical_provider("account"), provider)
                 self.assertEqual(view.canonical_provider("common"), "pool-c")
+        unscoped = HARNESS.effective_assets(assets, None)
+        self.assertEqual(unscoped.canonical_provider("common"), "pool-c")
+        with self.assertRaises(HARNESS.UnscopedProviderAlias):
+            unscoped.canonical_provider("account")
 
     def test_nested_preferences_preserve_shared_approvals_and_base_keys(self):
         assets = {
@@ -205,11 +212,11 @@ class TestHarnessConfigurationChecks(unittest.TestCase):
         with self.assertRaises(HARNESS.AmbiguousProviderAlias):
             view.canonical_provider("route")
 
-    def test_duplicate_explicit_probe_warning_omits_probe_values(self):
+    def test_shared_probe_account_warning_omits_probe_values(self):
         private_path = "/private/account-path"
         assets = {"providers": [
             {"id": "pool-a", "probe": {"kind": "claude", "config_dir": private_path}},
-            {"id": "pool-b", "probe": {"config_dir": private_path, "kind": "claude"}},
+            {"id": "pool-b", "probe": {"config_dir": private_path, "kind": "claude", "stale_minutes": 1}},
             {"id": "pool-c", "probe": {"kind": "claude", "config_dir": "/private/other"}},
             {"id": "pool-d"},
             {"id": "pool-e"},
@@ -221,6 +228,16 @@ class TestHarnessConfigurationChecks(unittest.TestCase):
         self.assertIn("use aliases", notes[0])
         self.assertNotIn(private_path, notes[0])
         self.assertNotIn("claude", notes[0])
+
+    def test_implicit_and_explicit_probes_of_the_same_account_warn(self):
+        assets = {"providers": [
+            {"id": "codex"},
+            {"id": "pool-a", "probe": {"kind": "codex", "stale_minutes": 1}},
+        ]}
+        errors, notes = HARNESS.configuration_issues(assets)
+        self.assertEqual(errors, [])
+        self.assertEqual(len(notes), 1)
+        self.assertIn("codex and pool-a share a probe account", notes[0])
 
 
 if __name__ == "__main__":
