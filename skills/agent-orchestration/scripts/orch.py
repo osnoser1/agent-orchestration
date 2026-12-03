@@ -4,6 +4,7 @@
   orch.py check     [--available provider:model[,...]] [--catalog F] [--assets F] [--now ISO] [--lockfile F]
   orch.py probe     [--fresh] [--provider P] [--low-threshold N] [--exhausted-threshold N] [--available ...] [--assets F] [--now ISO]
   orch.py classify  --size N --uncertainty N --deps N --consequences N --verification N --coordination N [--assets F]
+  orch.py surface   [--phases N] [--children N] [--repo NAME] [--expected-hours N] [--stacked] [--owner-steers]
   orch.py select    --available provider:model[,...] [--role R] [--complexity C --risk R | --coordination 0|1|2]
                     [--ref TEXT] [--implementer M] [--phase plan|review|supervise --current P:M@E] (see select --help)
   orch.py launch    <spec> [--available provider:model[,...]] [--no-probe] [--out FILE] [--assets F] [--catalog F] [--now ISO]
@@ -34,8 +35,7 @@
   orch.py retro-check --repo NAME [--dispatch ITEM | --file GROUP --claim ID [--rows N,... | --issue REF | --release]]
   orch.py tick      <plan.threads.json> [--repo DIR] [--assets F] [--now ISO]
   orch.py rebalance <plan.threads.json> --available provider:model[,...] [--repo DIR]
-  orch.py review-round --ref ITEM [--run-id ID [--self | --result RESULT] | --text-only]
-                    [--base SHA --head SHA [--delta-from SHA] --evidence RESULT]
+  orch.py review-round --ref ITEM [--run-id ID --result RESULT --base SHA --head SHA --evidence RESULT | --self --run-id ID | --text-only]
   orch.py prod-check --target PATH_OR_HOST [--landed | --active-incident ID | --plan-exception] [--observation-until ISO]
   orch.py report    --event ID --kind update|ack|resource-release|no-reply [--conversation-language TAG]
   orch.py board     [--plans-dir DIR] [--publish F] [--json] [--repo DIR] [--assets F] [--now ISO]
@@ -44,7 +44,7 @@ Exit codes (only the final `action:` line carries the decision):
   0  ok;  1  validation or invocation error
   2  no candidate meets the required tier (select / exhaust with selection args), no reviewer is usable, or no higher rung (escalate)
   3  blocked by pre-flight quota threshold (probe >= low_threshold, or select / exhaust blocked on low/gated/fallback policy),
-     escalate stops or asks the user, land-check holds landing, or prod-check holds a production change
+     escalation, conversation authorization, or a landing or production hold
   4  quota hit (probe >= exhausted_threshold, or select / exhaust found only exhausted providers)
   5  defer refused: a usable model exists (dispatch or stage now)
 
@@ -103,7 +103,19 @@ RETRO_MIN_ROWS = 3  # minimum new friction rows when the configured severity byp
 RETRO_DAILY_CAP = 3  # default shared filing and dispatch cap per repo
 RETRO_START_TIMEOUT = timedelta(hours=6)
 NOTE_MAX = 160
+SURFACE_DEFAULTS = {
+    "orchestrator_min_phases": 3,
+    "orchestrator_min_children": 4,
+    "orchestrator_min_hours": 4,
+    "orchestrator_on_stacked": True,
+    "orchestrator_on_other_repo": True,
+    "orchestrator_on_owner_steers": True,
+}
+CONVERSATION_RULES = ("owner-steers", "other-repo", "stacked", "phases", "children", "hours")
+SURFACE_RULES = (*CONVERSATION_RULES, "bounded-work", "harness")
 PREFERENCE_KEYS = (
+    "surface.orchestrator_min_phases", "surface.orchestrator_min_children", "surface.orchestrator_min_hours",
+    "surface.orchestrator_on_stacked", "surface.orchestrator_on_other_repo", "surface.orchestrator_on_owner_steers",
     "approved_emergency", "approved_fast", "below_tier", "design_checkpoints", "escalation.findings", "escalation.max",
     "evidence", "exhausted_threshold", "implementer_family", "land_hold_hours", "low_threshold", "new_conversations",
     "orchestrator.defaults", "orchestrator.ladder", "orchestrator.max_effort", "orchestrator.max_escalations",
@@ -3105,9 +3117,73 @@ def _eval_selection(a, catalog, assets, now, ap, assets_exists, record_followups
     }
 
 
+def _rule_surface(rule):
+    return "conversation" if rule in CONVERSATION_RULES else "subagent"
+
+
+def _surface_preferences(assets):
+    return {
+        "orchestrator_min_phases": _preference(assets, "surface.orchestrator_min_phases"),
+        "orchestrator_min_children": _preference(assets, "surface.orchestrator_min_children"),
+        "orchestrator_min_hours": _preference(assets, "surface.orchestrator_min_hours"),
+        "orchestrator_on_stacked": _preference(assets, "surface.orchestrator_on_stacked"),
+        "orchestrator_on_other_repo": _preference(assets, "surface.orchestrator_on_other_repo"),
+        "orchestrator_on_owner_steers": _preference(assets, "surface.orchestrator_on_owner_steers"),
+    }
+
+
+def surface_cmd(a):
+    _begin(a)
+    if a.phases < 0 or a.children < 0 or not 0 <= a.expected_hours < float("inf"):
+        _action("pass non-negative counts and finite expected hours")
+        return 1
+    if a.repo is not None and not _typed_process_field("Repo-name", a.repo):
+        _action("pass a canonical repository name or alias with --repo")
+        return 1
+    root = _default_repo_dir()
+    assets = _assets_at(a.assets or def_assets())
+    loaded = _load_repo_policy(root, check_fs=False, decode_errors="strict")
+    policy = loaded["parsed"]
+    if loaded.get("read_error") or "Surface" in loaded["invalid_fields"]:
+        _action("repair the repository's surface policy and rerun surface")
+        return 1
+    project = _map(policy.get("Surface"))
+    options = {key: _process_option(project, key, value, SURFACE_DEFAULTS[key], _PROCESS_MAPS["Surface"][key])
+               for key, value in _surface_preferences(assets).items()}
+    aliases = _repo_aliases(assets)
+    target = _alias_repo(a.repo, aliases) if a.repo else None
+    other_repo = target is not None and target != _log_repo(None, aliases, root)
+    triggers = (
+        a.owner_steers and options["orchestrator_on_owner_steers"],
+        other_repo and options["orchestrator_on_other_repo"],
+        a.stacked and options["orchestrator_on_stacked"],
+        a.phases >= options["orchestrator_min_phases"],
+        a.children >= options["orchestrator_min_children"],
+        a.expected_hours >= options["orchestrator_min_hours"],
+    )
+    rule = ("harness" if a.no_conversations else
+            next((rule for rule, fires in zip(CONVERSATION_RULES, triggers) if fires), "bounded-work"))
+    surface = _rule_surface(rule)
+    print(f"surface: {surface}")
+    print("role: orchestrator" if surface == "conversation" else "role: worker")
+    print(f"rule: {rule}")
+    if surface == "subagent":
+        _action("delegate as subagent")
+        return 0
+    if not a.approved and (_preference(assets, "new_conversations") != "allow"
+                           or policy.get("Conversations", "allow") != "allow"
+                           or "Conversations" in loaded["invalid_fields"]):
+        _action("ask the owner to authorize a new orchestrator conversation; then rerun surface with --approved")
+        return 3
+    _action("launch orchestrator conversation via orch.py launch <spec>")
+    return 0
+
+
 def select(a):
     _begin(a)
     res = _eval_select(a, record_followups=True, manual_reset=True, note_pending=True)
+    if rule := _opt_str(a, "surface_rule"):
+        print(f"surface: {_rule_surface(rule)} ({rule})")
     for line in res["lines"]:
         print(line)
     _action(res["action"])
@@ -5684,25 +5760,37 @@ def land_check_cmd(a):
         return 3
     signal = policy.get("Review-signal", preference_signal)
     aliases = _repo_aliases(assets)
-    repo = _log_repo(None, aliases, repo_dir)
+    explicit = _opt_str(a, "repo_name")
+    if explicit is not None and not _typed_process_field("Repo-name", explicit.strip()):
+        _action("hold landing; pass a canonical repository name or alias with --repo-name")
+        return 3
+    repo = _alias_repo(_repo_key(explicit), aliases) if explicit else _log_repo(None, aliases, repo_dir)
     path = _opt_str(a, "ledger") or def_ledger(ap)
     strict = signal != "none" or _opt_str(a, "base") is not None
     try:
         rows = _review_rows(path, repo, _clean_ref(a.ref), aliases=aliases, strict=strict) if repo else []
-        rounds, review, head = _landing_review(a, repo_dir, rows)
+        reviews, head = _landing_review(a, repo_dir, rows)
     except (OSError, UnicodeError):
         _action("hold landing; restore access to the review ledger")
         return 3
     except ValueError as exc:
         _action(f"hold landing; {exc}")
         return 3
-    outcome = _review_outcome(review, rounds, _review_options(assets, policy))
-    if review.get("base") and outcome not in ("clean", "nonblocking"):
+    options = _review_options(assets, policy)
+    ready, blocked = [], []
+    for n, row in reviews:
+        if _review_outcome(row, n, options) in ("clean", "nonblocking"):
+            ready.append(row)
+        elif row.get("base"):
+            blocked.append(row)
+    if blocked:
+        for line in _capped([f"review findings: {_shown(row.get('run_id') or 'unrecorded', 100)}" for row in blocked]):
+            print(line)
         _action("hold landing; follow review-round for the findings on this range")
         return 3
     if signal != "none":
         catalog = load_catalog_with_local(cpath, ap) if os.path.exists(cpath) else {"models": []}
-        if outcome not in ("clean", "nonblocking") or not _valid_attestation(a, signal, policy, assets, catalog, ap, repo, review, head):
+        if not any(_valid_attestation(a, signal, policy, assets, catalog, ap, repo, row, head) for row in ready):
             _action("hold landing; verify the cross-family review attestation for this exact head")
             return 3
     if a.risk in ("low", "medium"):
@@ -5844,6 +5932,13 @@ def log_cmd(a):
         _action("rerun log with --outcome " + "|".join(VALID_OUTCOMES))
         return 1
     raw_surface = _opt_str(a, "surface")
+    surface_rule = _opt_str(a, "surface_rule")
+    if surface_rule:
+        decided_surface = _rule_surface(surface_rule)
+        if event != "select" or (raw_surface and raw_surface != decided_surface):
+            _action("use --surface-rule with a matching --surface on log --event select")
+            return 1
+        raw_surface = decided_surface
     if raw_surface is not None and raw_surface not in VALID_SURFACES:
         print(f"error: invalid surface: {raw_surface}")
         _action("rerun log with a valid --surface subagent|conversation")
@@ -5925,6 +6020,8 @@ def log_cmd(a):
         "outcome": outcome,
         "findings": _opt_int(a, "findings"),
     }
+    if surface_rule:
+        entry["surface_rule"] = surface_rule
     if _opt_bool(a, "provisional"):
         entry["provisional"] = True
     if _opt_int(a, "unflagged") is not None:  # orchestrator: findings exposing a gap in its brief or plan (references/escalation.md)
@@ -6140,32 +6237,88 @@ def _review_range(a, repo_dir):
             "evidence": pointers, **({"delta_from": delta} if delta else {})}
 
 
+def _review_patch_id(root, base, head):
+    if not _review_commit(root, base) or not _review_commit(root, head):
+        return None
+    try:
+        diff = subprocess.run(
+            ["git", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames",
+             "--binary", "--full-index", "--src-prefix=a/", "--dst-prefix=b/", "--unified=3",
+             "--submodule=short", "--ignore-submodules=none", base, head, "--"],
+            cwd=root, capture_output=True, check=True,
+        ).stdout
+        # Stable patch IDs normally ignore whitespace. Verbatim mode retains it.
+        out = subprocess.run(["git", "patch-id", "--verbatim"], input=diff, cwd=root,
+                             capture_output=True, check=True).stdout.split()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    if len(out) != 2:
+        return None
+    # Git omits some patch detail even in verbatim mode, such as EOF markers.
+    # Compare it too, ignoring blob IDs and hunk positions that can change on rebase.
+    normalized = re.sub(rb"(?m)^index [0-9a-f]+\.\.[0-9a-f]+(?: [0-7]+)?\n", b"", diff)
+    normalized = re.sub(rb"(?m)^@@ -[0-9]+(,[0-9]+)? \+[0-9]+(,[0-9]+)? @@", rb"@@ -0\1 +0\2 @@", normalized)
+    return out[0], hashlib.sha256(normalized).digest()
+
+
+def _unresolved_reviews(reviews):
+    resolved = {run for _, row in reviews for run in row.get("resolves", ())}
+    return [(n, row) for n, row in reviews if row.get("run_id") not in resolved]
+
+
 def _landing_review(a, repo_dir, rows):
-    latest = rows[-1] if rows else {}
     bound = [(i, row) for i, row in enumerate(rows, 1) if row.get("base")]
     base_arg = _opt_str(a, "base")
     head_arg = _opt_str(a, "head")
     if base_arg is None and not bound:
-        return len(rows), latest, (head_arg or "").lower()
+        return [(len(rows), rows[-1])] if rows else [], (head_arg or "").lower()
     base = _review_commit(repo_dir, base_arg) if base_arg != "HEAD" else None
     head = _review_commit(repo_dir, head_arg or "HEAD")
     if not base or not head:
         raise ValueError("pass the current merge-base SHA with --base and a checkout containing the head")
-    matching = [(i, row) for i, row in bound if row["base"] == base and row.get("head") == head]
+    patch_ids = {}
+
+    def patch_id(examined):
+        if examined not in patch_ids:
+            patch_ids[examined] = _review_patch_id(repo_dir, *examined)
+        return patch_ids[examined]
+
+    matching, exact, equivalent_ranges = [], [], set()
+    last_range = None
+    for n, row in bound:
+        examined = row["base"], row.get("head")
+        if examined == (base, head):
+            exact.append(row)
+        if row.get("dirty") is not False:
+            continue
+        last_range = examined
+        if examined == (base, head):
+            matching.append((n, row))
+        else:
+            current_patch = patch_id((base, head))
+            if current_patch and patch_id(examined) == current_patch:
+                matching.append((n, row))
+                equivalent_ranges.add(examined)
+    if exact and exact[-1].get("dirty") is not False:
+        raise ValueError(f"review the committed range {base}..{head}; current evidence is from a dirty tree")
     if matching:
-        rounds, review = matching[-1]
-        if review.get("dirty") is not False:
-            raise ValueError(f"review the committed range {base}..{head}; current evidence is from a dirty tree")
-        if any(not row.get("base") for row in rows[rounds:]):
+        if any(not row.get("base") for row in rows[matching[-1][0]:]):
             raise ValueError("record range evidence for the latest unbound review before landing")
-        return rounds, review, head
+        for line in _capped([f"review evidence: equivalent patch {old_base}..{old_head}"
+                             for old_base, old_head in sorted(equivalent_ranges)]):
+            print(line)
+        return _unresolved_reviews(matching), head
     if not bound:
-        raise ValueError(f"record a full review of {base}..{head}")
+        raise ValueError(f"record a full review of {base}..{head}; if already recorded, pass --repo-name or set Repo-name")
     prior = next((row for _, row in reversed(bound)
                   if row["base"] == base and row.get("dirty") is False and _review_commit(repo_dir, row.get("head"))), None)
     if prior:
         print(f"review evidence: stale {base}..{prior['head']}")
         raise ValueError(f"re-review the delta {prior['head']}..{head}; record with --delta-from {prior['head']}")
+    if (last_range and base != head and last_range[0] != last_range[1]
+            and all(_review_commit(repo_dir, commit) for commit in last_range)):
+        print(f"review evidence: stale {last_range[0]}..{last_range[1]}")
+        raise ValueError(f"re-review the changed patch with git range-diff {last_range[0]}..{last_range[1]} {base}..{head}")
     print("review evidence: stale for the current range")
     raise ValueError(f"re-review the full range {base}..{head}")
 
@@ -6186,7 +6339,7 @@ def _review_finding_counts(values):
     return counts
 
 
-def _record_review(path, record, now, self_limit, aliases):
+def _record_review(path, record, now, self_limit, aliases, repo_dir):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with _file_lock(os.path.realpath(path) + ".reviews.lock"):
         event, run_id = record["event"], record["run_id"]
@@ -6208,6 +6361,23 @@ def _record_review(path, record, now, self_limit, aliases):
             if result == "clean" and "finding_classes" in record:
                 raise ValueError("pass --finding-class for a review with findings")
             effective["result"] = result
+            if resolves := effective.get("resolves"):
+                examined = effective.get("base"), effective.get("head")
+                if result != "clean" or not examined[0] or effective.get("dirty"):
+                    raise ValueError("record --resolves with a clean result on a committed range")
+                candidates = {row.get("run_id"): row for row in rows[:n - 1]
+                              if row.get("base") and row.get("dirty") is False and row.get("result") != "clean"}
+                current_patch = None
+                for run in resolves:
+                    prior = candidates.get(run, {})
+                    previous_range = prior.get("base"), prior.get("head")
+                    if previous_range == examined:
+                        continue
+                    if prior:
+                        current_patch = current_patch or _review_patch_id(repo_dir, *examined)
+                        if current_patch and _review_patch_id(repo_dir, *previous_range) == current_patch:
+                            continue
+                    raise ValueError("pass an earlier findings run ID on the same or an equivalent range to --resolves")
             if result != "clean":
                 # A null map lets a later call classify this round with the same ID.
                 effective.setdefault("finding_classes", None)
@@ -6219,7 +6389,7 @@ def _record_review(path, record, now, self_limit, aliases):
 
 def review_round_cmd(a):
     _begin(a)
-    review_fields = (a.result, a.head, a.reviewer, a.implementer, a.report, a.finding_class, a.base, a.delta_from, a.evidence, a.dirty)
+    review_fields = (a.result, a.head, a.reviewer, a.implementer, a.report, a.finding_class, a.base, a.delta_from, a.evidence, a.dirty, a.resolves)
     if a.text_only:
         if a.run_id or a.self_review or any(review_fields):
             _action("use --text-only by itself or record a review run with its result and evidence")
@@ -6267,7 +6437,9 @@ def review_round_cmd(a):
                 row["result"] = a.result
             if counts:
                 row["finding_classes"] = counts
-        n, recorded = _record_review(path, row, get_now(_opt_str(a, "now")), self_limit, aliases)
+            if a.resolves:
+                row["resolves"] = list(dict.fromkeys(a.resolves))
+        n, recorded = _record_review(path, row, get_now(_opt_str(a, "now")), self_limit, aliases, repo_dir)
     except (OSError, UnicodeError):
         _action("restore ledger access before recording the review round")
         return 1
@@ -6948,6 +7120,8 @@ def history_line(ref, run, followups, role="implementer", has_reviewer=False):
     parts.append(outcome)
     if sel.get("provisional"):
         parts.append("provisional")
+    if sel.get("surface_rule") in SURFACE_RULES:
+        parts.append(f"surface {_rule_surface(sel['surface_rule'])} ({sel['surface_rule']})")
     if followups:
         parts.append("pending " + ", ".join(str(fu.get("kind", "review")) for fu in followups))
     if role != "implementer":
@@ -8242,6 +8416,7 @@ POLICY_KEYS = (
     "High risk",
     "Models",
     "Conversations",
+    "Surface",
     "Evidence",
     "Checkpoints",
     "Known failures",
@@ -8392,6 +8567,8 @@ _PROCESS_MAPS = {
              "stall_minutes_by_work_type": _stall_bounds, "max_quiet_ticks": _POSITIVE_INT,
              "pr_hold_hours": _POSITIVE_INT, "signal_timeout_seconds": _POSITIVE_INT, "signals": _NAMES},
     "Board": {key: valid for key, (_, valid, _) in _BOARD_OPTIONS.items()},
+    "Surface": {key: _BOOL if isinstance(default, bool) else _POSITIVE_INT
+                for key, default in SURFACE_DEFAULTS.items()},
     "Review-options": {"max_rounds": _POSITIVE_INT, "stop_on_regression": _BOOL,
                        "after_cap_blocking": _review_blocking_classes,
                        "after_cap_nonblocking": _review_nonblocking_classes, "max_self_passes": _RETRY_COUNT},
@@ -8464,7 +8641,10 @@ def _process_preference_errors(assets):
     )
     board = ((f"board.{key}", value, _BOARD_OPTIONS[key][1], _BOARD_OPTIONS[key][2])
              for key, value in _board_preferences(assets).items())
-    return [f"assets preferences.{key}: expected {expected}" for key, value, valid, expected in (*fields, *board)
+    surface = ((f"surface.{key}", value, _PROCESS_MAPS["Surface"][key],
+                "boolean" if isinstance(SURFACE_DEFAULTS[key], bool) else "positive integer")
+               for key, value in _surface_preferences(assets).items())
+    return [f"assets preferences.{key}: expected {expected}" for key, value, valid, expected in (*fields, *board, *surface)
             if (value is not None or key == "review.signal") and not valid(value)]
 
 
@@ -9311,10 +9491,17 @@ def _tick_conditions(snapshot, threads, options, now):
         if t["state"] == "quota":
             kind = "orchestrator-quota" if t["role"] == "orchestrator" else "quota"
             conditions[f"{kind}:{t['id']}:{t.get('run_id', '')}"] = f"{label}: stopped on quota"
-        rounds, review = options["rounds"].get(_clean_ref(t["ref"]), (0, {}))
+        recorded = options["rounds"].get(_clean_ref(t["ref"]), [])
+        reviews = recorded[-1:]
+        rounds = len(recorded)
         if _is_int(t.get("review_rounds")) and t["review_rounds"] > rounds:
-            rounds, review = t["review_rounds"], {"result": t.get("review_result")}
-        if _review_outcome(review, rounds, options["review"]) == "redesign":
+            rounds = t["review_rounds"]
+            reviews = [(rounds, {"result": t.get("review_result")})]
+        elif recorded and (base := recorded[-1][1].get("base")):
+            head = recorded[-1][1].get("head")
+            reviews = _unresolved_reviews([(n, row) for n, row in recorded
+                                           if row.get("base") == base and row.get("head") == head])
+        if any(_review_outcome(row, n, options["review"]) == "redesign" for n, row in reviews):
             conditions[f"review:{t['id']}"] = f"{label}: {rounds} review rounds require redesign (cap {options['review']['max_rounds']})"
         held = _ts({"ts": t.get("held_at")})
         if held and now - held >= timedelta(hours=options["hold"]):
@@ -9400,8 +9587,8 @@ def _observe_tick(a, ap, now, options, snapshot, threads, plan_path, state_path)
     options["rounds"] = {}
     for row in _review_rows(options["ledger"], snapshot["repo"]):
         ref = row.get("ref")
-        rounds, _ = options["rounds"].get(ref, (0, None))
-        options["rounds"][ref] = rounds + 1, row
+        recorded = options["rounds"].setdefault(ref, [])
+        recorded.append((len(recorded) + 1, row))
     active = _tick_conditions(snapshot, threads, options, now)
     stalls, clocks = _tick_stalls(threads, options, now, _map(state.get("stall_clocks")))
     active.update(stalls)
@@ -9955,6 +10142,7 @@ _FORGE_MD_LINK = re.compile(
 )
 _FORGE_CACHE = ".forge-states.json"
 _FORGE_STATES = ("open", "closed", "merged")
+_WAITING_FOR_REVIEW = re.compile(r"\b(?:awaiting|wait(?:ing)? for) (?:a )?review(?=\s*(?:$|[).,;]))", re.I)
 _STATE_BLOCKER = re.compile(r"\b(?:after|awaiting|blocked|depend(?:s|ent)? on|dependency|prerequisite|requires|until|wait(?:ing)? (?:for|on))\b", re.I)
 _FORGE_NOTE = "note: forge reconciliation incomplete (unresolved refs or unavailable access)"
 
@@ -10059,7 +10247,8 @@ def _collect_plan_refs(plans, options):
         default_repo = _plan_repo(plan, options) if plan["span"] else None
         for row in _item_rows(plan):
             kind = _state_kind(row["state"], options)
-            if not row["wide"] or kind in (None, "done", "blocked") or _STATE_BLOCKER.search(row["state"]):
+            if not row["wide"] or kind in ("done", "blocked") or _STATE_BLOCKER.search(
+                    _WAITING_FOR_REVIEW.sub("", row["state"])):
                 continue
             refs, row["refs_complete"] = _forge_refs(row["ref"], default_repo, options["forge_batch_size"])
             row["forge_refs"] = refs
@@ -10118,10 +10307,9 @@ def _sync_items(a, plan, options, ap, now):
 
 _HANDOFF_SECRET_FIELD = re.compile(
     r"(?i)\b(?:[\w.-]*(?:api[ _-]*key|(?:access|private)[ _-]*key|password|passwd|pwd|secret|token|credential|cookie|session)"
-    r"[\w.-]*|(?:[\w.-]+[._-])?auth|pass)[\"'*`]*\s*[:=].*$"
+    r"[\w.-]*|(?:[\w.-]+[._-])?auth|pass)[\"'*`]*\s*[:=]\s*\S.*$"
 )
 _HANDOFF_AUTH_HEADER = re.compile(r"(?i)^\s*[\"'*`]*authorization[\"'*`]*\s*[:=].*$|\bauthorization\s*:\s*Basic\s+\S+")
-_HANDOFF_PASSWORD_WORD = re.compile(r"(?i)\b(password|passwd|pwd)(\s+)(?:\"[^\"]*\"|'[^']*'|\S+)")
 _HANDOFF_CREDENTIAL_URL = re.compile(r"(?<=://)[^\s/@]+@")
 _HANDOFF_BEARER = re.compile(r"(?i)\bBearer\s+\S+")
 _HANDOFF_TOKEN = re.compile(
@@ -10134,7 +10322,6 @@ def _handoff_text(value):
     value = _HANDOFF_PEM.sub("<redacted>", value)
     value = _HANDOFF_SECRET_FIELD.sub("<redacted>", value)
     value = _HANDOFF_AUTH_HEADER.sub("<redacted>", value)
-    value = _HANDOFF_PASSWORD_WORD.sub(r"\1\2<redacted>", value)
     value = _HANDOFF_CREDENTIAL_URL.sub("<redacted>@", value)
     value = _HANDOFF_BEARER.sub("Bearer <redacted>", value)
     value = _HANDOFF_TOKEN.sub("<redacted>", value)
@@ -10448,7 +10635,8 @@ def _board_json(pdir, plans, nudges, skipped, unreadable, n_owner, options, deci
             {**{k: p[k] for k in plan_keys}, "nudge": nudges.get(p["plan"]),
              "items": [{**{k: row[k] for k in item_keys}, "needs_owner": row["needs"],
                         "updated_at": row["updated"] or None} for row in p["rows"]],
-             "threads": [{k: t[k] for k in ("id", "ref", "role", "state")} for t in p["threads"]]}
+             "threads": [{k: t[k] for k in ("id", "ref", "role", "state", "surface", "surface_rule") if k in t}
+                         for t in p["threads"]]}
             for p in plans.values()
         ],
     }
@@ -10459,7 +10647,8 @@ def board_cmd(a):
     ap = _opt_str(a, "assets") or def_assets()
     pdir = _plans_dir(a, ap)
     now = get_now(_opt_str(a, "now"))
-    options = _board_options(_assets_at(ap), _project_options(a.repo))
+    assets = _assets_at(ap)
+    options = _board_options(assets, _project_options(a.repo))
     publish = _opt_str(a, "publish")
     if a.nudge and publish:
         print("error: 1 problem(s); action: run --nudge separately from --publish")
@@ -10518,6 +10707,23 @@ def board_cmd(a):
     else:
         decision = f"ok: {len(rows)} item(s) across {len(plans)} plan(s); none needs the owner"
     if a.json or publish:
+        aliases = _repo_aliases(assets)
+        threads = {}
+        for name, plan in plans.items():
+            repo = _alias_repo(records[name][1].get("repo"), aliases)
+            for thread in plan["threads"]:
+                key = repo, _clean_ref(thread["ref"]), thread["role"]
+                threads.setdefault(key, []).append(thread)
+        if threads:
+            selections = {}
+            for _, entry in _ledger_entries(def_ledger(ap)):
+                key = _alias_repo(entry.get("repo"), aliases), entry.get("ref"), _entry_role(entry)
+                if key in threads and entry.get("event") == "select":
+                    selections[key] = entry.get("surface_rule")
+            for key, rule in selections.items():
+                if rule in SURFACE_RULES:
+                    for thread in threads[key]:
+                        thread.update(surface=_rule_surface(rule), surface_rule=rule)
         data = _board_json(pdir, plans, nudges, skipped, unreadable, n_owner, options, decision, notes)
         rendered = json.dumps(data, ensure_ascii=False, indent=1) + "\n"
         if publish:
@@ -10573,6 +10779,7 @@ def board_cmd(a):
 EXAMPLES = {  # one example per subcommand, shown at the end of `<command> --help`
     "check": "check --available claude:claude-opus-5-5",
     "probe": "probe --available claude:claude-opus-5-5",
+    "surface": "surface --phases 3 --children 4",
     "classify": "classify --size 2 --uncertainty 1 --deps 2 --consequences 1 --verification 1 --coordination 2",
     "select": "select --complexity standard --risk low --available claude:claude-opus-5-5,codex:gpt-6-2-sol",
     "launch": "launch task.launch.yaml --available codex:gpt-6.2-sol,claudeAgent:claude-opus-5-5",
@@ -10608,7 +10815,7 @@ def build_parser():
     sub = ap.add_subparsers(dest="cmd", required=True, metavar="<command>")  # the docstring lists the commands
     for n in EXAMPLES:
         usage = (
-            "orch.py log [options] [--event select|complete|friction|retro] [--category SLUG --severity P0-P3 --note TEXT] [--phase start [--if-due [--closed-issue REF]] | --claim ID [--defer-rows N,...]] [--ui] [--surface subagent|conversation] [--service-tier default|fast] [--repo NAME] [--repo-dir DIR] [--assets F] [--catalog F] [--ledger F] [--now ISO] [--full]"
+            "orch.py log [options] [--event select|complete|friction|retro] [--category SLUG --severity P0-P3 --note TEXT] [--phase start [--if-due [--closed-issue REF]] | --claim ID [--defer-rows N,...]] [--ui] [--surface subagent|conversation] [--surface-rule RULE] [--service-tier default|fast] [--repo NAME] [--repo-dir DIR] [--assets F] [--catalog F] [--ledger F] [--now ISO] [--full]"
             if n == "log"
             else "orch.py launch <spec> [options]"
             if n == "launch"
@@ -10635,10 +10842,10 @@ def build_parser():
         )
         if n not in ("scope", "policy", "classify", "plan-check"):
             p.add_argument("--assets", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust") else None)
-            p.add_argument("--now", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust", "review-round") else None)
+            p.add_argument("--now", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust", "review-round", "select") else None)
         elif n in ("policy", "classify"):
             p.add_argument("--assets")
-        if n not in ("log", "scope", "classify", "plan-check", "ledger-check", "retro-check", "tick", "board", "item", "prod-check", "report"):
+        if n not in ("log", "scope", "surface", "classify", "plan-check", "ledger-check", "retro-check", "tick", "board", "item", "prod-check", "report"):
             p.add_argument("--catalog", help=argparse.SUPPRESS if n in ("defer", "exhaust", "review-round") else None)
         if n == "check":
             p.add_argument("--lockfile")
@@ -10653,6 +10860,18 @@ def build_parser():
         if n == "classify":
             for k in RUBRIC_KEYS:
                 p.add_argument(f"--{k}", type=int, required=True, choices=[0, 1, 2])
+        if n == "surface":
+            p.add_argument("--phases", type=int, default=0)
+            p.add_argument("--children", type=int, default=0)
+            p.add_argument("--repo", metavar="NAME", help="target repository name or alias")
+            p.add_argument("--expected-hours", type=float, default=0)
+            p.add_argument("--stacked", action="store_true")
+            p.add_argument("--owner-steers", action="store_true")
+            p.add_argument("--no-conversations", action="store_true", help="harness cannot launch top-level conversations")
+            p.add_argument("--approved", action="store_true", help="owner already authorized this conversation")
+        if n in ("select", "log"):
+            p.add_argument("--surface-rule", choices=SURFACE_RULES, metavar="RULE",
+                           help=argparse.SUPPRESS if n == "log" else "rule returned by surface")
         if n == "select":
             p.add_argument("--role", choices=list(VALID_ROLES), default=None, help="implementer (default), reviewer, or orchestrator")
             p.add_argument("--complexity", choices=list(TIER))
@@ -10769,6 +10988,7 @@ def build_parser():
             p.add_argument("--expect", action="extend", nargs="+", metavar="GLOB", help="paths the task should touch")
             p.add_argument("--repo", help="repository directory (default: the current directory)")
         if n == "land-check":
+            p.add_argument("--repo-name", metavar="NAME", help="repository name or alias used in the review ledger")
             p.add_argument("--ref", required=True, help="item or PR label")
             p.add_argument("--risk", required=True, choices=["low", "medium", "high"], help="task risk level")
             p.add_argument("--available", help="comma-separated provider:model pairs (or @file)")
@@ -10824,13 +11044,14 @@ def build_parser():
             p.add_argument("--repo-dir", metavar="DIR", help="target checkout for review policy")
             p.add_argument("--ref", required=True, help="stable item or PR label across rounds")
             p.add_argument("--run-id", help="reviewer run ID or unique self-review pass ID")
-            p.add_argument("--result", choices=REVIEW_RESULTS, help="review result (default: findings)")
+            p.add_argument("--result", choices=REVIEW_RESULTS, metavar="RESULT", help="clean, findings (default), regression, or design-gap")
             p.add_argument("--finding-class", action="append", default=[], metavar="CLASS[=COUNT]", help="blocker, follow-up, or accepted-risk (repeatable)")
             p.add_argument("--self", dest="self_review", action="store_true", help="record an implementer's self-review pass")
             p.add_argument("--text-only", action="store_true", help="use a diff check for a text-only change")
             p.add_argument("--base", metavar="SHA", help="full reviewed merge-base")
             p.add_argument("--head", metavar="SHA", help="exact reviewed commit")
             p.add_argument("--delta-from", metavar="SHA", help="previous reviewed head for a delta review")
+            p.add_argument("--resolves", action="append", default=[], metavar="RUN_ID", help="earlier findings resolved by this clean review (repeatable)")
             p.add_argument("--evidence", action="append", default=[], metavar="RESULT", help="command result label or URL (repeatable)")
             p.add_argument("--dirty", action="store_true", help="mark evidence from an uncommitted tree")
             p.add_argument("--reviewer", metavar="P:M@E", help="reviewer's effective instance, model, and effort")
@@ -10971,6 +11192,7 @@ def main():
         "retro-check": retro_check_cmd,
         "tick": tick_cmd,
         "rebalance": rebalance_cmd,
+        "surface": surface_cmd,
         "review-round": review_round_cmd,
         "prod-check": prod_check_cmd,
         "report": report_cmd,

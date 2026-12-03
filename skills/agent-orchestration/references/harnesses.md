@@ -4,9 +4,11 @@ Reach this file for the delegation surface, the quota recovery order, and each h
 
 ## Delegation surface
 
-- **Default (`subagent`)**: delegate as a child task in the current project/checkout so results return to the orchestrator.
-- **New top-level conversation (`conversation`)**: open a separate top-level conversation when the work belongs to a different project/repo than the current one, the user should follow or steer it directly, it is long-lived with its own PR lifecycle, or it would bloat the orchestrator's context. These conversations send no completion wakeup, so they fall under the supervision loop (`references/supervision.md`).
-- **Authorization**: governed by `preferences.new_conversations: ask|allow` in `assets.yaml` (default `ask`: ask once per `SKILL.md` Step 7, then proceed) and any `Conversations:` line in repo policy (`references/repo-policy.md`). In-place model switches, scheduled resumes, and supervision checks inside the same conversation stay on the current thread as routine choices (`SKILL.md` Step 7).
+Run `scripts/orch.py surface` and follow its `action:` line. Count distinct execution phases and anticipated children. Estimate elapsed hours for the whole request. Pass `--stacked` for a chain of dependent PRs, `--repo NAME` for the target repo, and `--owner-steers` when the owner wants to direct the work from the new conversation. Use the **New conversation** column to determine whether to pass `--no-conversations`. Use `--approved` after the owner authorizes this launch.
+
+Carry the printed `rule:` into `select` and `log --event select` with `--surface-rule` (append it to the log command printed by `launch`). Follow [supervision](supervision.md) for conversations without completion notifications. Without Python, compare the inputs with the [surface settings](repo-policy.md#surface-settings) and apply the conversation authorization gate in `SKILL.md` Step 7.
+
+*Done when*: the surface and its rule are recorded with the selection, or the authorization decision is pending.
 
 ## Quota recovery: switch in place, new child, or scheduled resume
 

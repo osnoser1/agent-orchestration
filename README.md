@@ -64,6 +64,7 @@ When a child hits a quota error mid-run, the skill parses the reset time (`orch.
 ```bash
 python3 skills/agent-orchestration/scripts/orch.py probe
 python3 skills/agent-orchestration/scripts/orch.py classify --size 2 --uncertainty 1 --deps 2 --consequences 1 --verification 1 --coordination 2
+python3 skills/agent-orchestration/scripts/orch.py surface --phases 3 --children 4
 python3 skills/agent-orchestration/scripts/orch.py select --complexity hard --risk high \
   --available antigravity:gemini-4-neon,claude:claude-opus-5-5,codex:gpt-6-2-sol
 python3 skills/agent-orchestration/scripts/orch.py select --role orchestrator --coordination 2 \

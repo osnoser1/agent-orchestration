@@ -252,6 +252,12 @@ class PlanItems(unittest.TestCase):
         self.assertFalse(calls.exists())
         self.assertEqual(before, self.plan.read_bytes())
 
+    def test_sync_flags_closed_refs_while_waiting_for_review(self):
+        env, _ = self.fake_forge({"demo/app": {45: {"pullState": "MERGED"}}})
+        self.plan.write_text("Repo: demo/app\n" + HEADER)
+        self.run_orch("item", self.plan, "Review pending", "--ref", "#45", "--state", "running, waiting for review")
+        self.assertIn("1 lagging", self.run_orch("item", "sync", self.plan, env=env))
+
     def test_unknown_id_requires_correct_id_or_explicit_creation(self):
         self.run_orch("item", self.plan, "Existing work")
         foreign = self.plans / "foreign.md"
@@ -302,15 +308,16 @@ class PlanItems(unittest.TestCase):
             ("GitLab token", "glpat-fixture-12345678", "{}"),
             ("Slack token", "xapp-fixture-12345678", "{}"),
             ("pass label", "fixture-pass-567", "pass: {}"),
-            ("password without separator", "fixture-password-567", "password {}"),
+            ("password assignment", "fixture-password-567", "password={}"),
             ("basic header", "fixture-basic-123", "Authorization: Basic {}"),
             ("PEM", "fixture-pem-value", "-----BEGIN RSA PRIVATE KEY-----\n  - {}\n  - -----END RSA PRIVATE KEY-----"),
         ]
         approvals = "- Approvals:\n  - merge authorization: owner\n"
-        self.plan.write_text(HEADER + approvals + "".join("  - " + fmt.format(seed) + "\n" for _, seed, fmt in seeds),
+        self.plan.write_text(HEADER + approvals + "- Phase: password reset flow ships next\n" + "".join("  - " + fmt.format(seed) + "\n" for _, seed, fmt in seeds),
                              encoding="utf-8")
         out = self.run_orch("item", "handoff", self.plan)
         self.assertIn("approval: merge authorization: owner", out)
+        self.assertIn("phase: password reset flow ships next", out)
         for name, seed, _ in seeds:
             with self.subTest(name=name):
                 self.assertNotIn(seed, out)
