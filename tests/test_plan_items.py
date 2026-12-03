@@ -84,6 +84,27 @@ class PlanItems(unittest.TestCase):
         self.run_orch("item", "sample", entry["id"], "--replace-thread", worker, "--thread", "different", want=1)
         self.assertEqual(self.board()["items"][0]["threads"], [new, "-é"])
 
+    def test_thread_id_length_and_empty_replacements(self):
+        self.run_orch("item", "sample", "Analyze changes", "--thread=worker-a", "--thread=worker-b")
+        item = self.board()["items"][0]["id"]
+        original = self.plan.read_bytes()
+        for bad in ("", "x" * 201):
+            with self.subTest(length=len(bad)):
+                self.run_orch("item", "sample", item, "--replace-thread=worker-a", "--thread=" + bad, want=1)
+                self.assertEqual(self.plan.read_bytes(), original)
+        limit = "x" * 200
+        self.run_orch("item", "sample", item, "--thread=" + limit)
+        self.assertEqual(self.board()["items"][0]["threads"], [limit])
+        self.assets.write_text("preferences: {board: {thread_id_max_chars: 250}}\n", encoding="utf-8")
+        override = "x" * 250
+        self.run_orch("item", "sample", item, "--thread=" + override)
+        self.assertEqual(self.board()["items"][0]["threads"], [override])
+        self.run_orch("item", "sample", item, "--thread=" + override + "x", want=1)
+        (self.root / ".agents").mkdir()
+        (self.root / ".agents/orchestration.md").write_text(
+            '- Board: {"thread_id_max_chars": 260}\n', encoding="utf-8")
+        self.run_orch("item", "sample", item, "--repo", self.root, "--thread=" + "x" * 260)
+
     def test_batch_tick_classifies_and_routes_once_per_day(self):
         self.plan.write_text(HEADER + "- Owner thread: owner-a\n", encoding="utf-8")
         other = self.plans / "second.md"
@@ -126,15 +147,15 @@ class PlanItems(unittest.TestCase):
         self.assertIn("orchestrator: owner-b", first)
         self.assertEqual(first.count("  action: send these steps"), 2)
         self.assertIn("If the failure reports quota", first)
-        self.assertIn("ask owner-a whether to keep cancelled stopped", first)
-        self.assertNotIn("resume cancelled", first)
+        self.assertIn("decide whether to keep the worker stopped or authorize a replacement", first)
+        self.assertIn("Worker ID: cancelled", first)
         self.assertIn("orch.py select --role '<role>' --complexity '<complexity>' --risk '<risk>'", first)
         self.assertIn("--available '<available>'", first)
-        self.assertIn("--replace-thread=failed '--thread=<new-id>'", first)
-        self.assertIn("--replace-thread=quota '--thread=<new-id>'", first)
-        self.assertIn("replace <new-id>", first)
-        self.assertIn("resume stalled", first)
-        self.assertIn("resume interrupted", first)
+        self.assertIn("'--replace-thread=<worker-id>' '--thread=<new-id>'", first)
+        self.assertIn("fill <worker-id> from Worker ID", first)
+        self.assertIn("Worker ID: stalled", first)
+        self.assertIn("Worker ID: interrupted", first)
+        self.assertIn("resume the worker", first)
         self.assertIn("select", first)
         self.assertIn(reset.replace("Z", "+00:00"), first)
         self.assertIn("collect", first)
@@ -154,7 +175,7 @@ class PlanItems(unittest.TestCase):
         self.run_orch("item", "sample", rows["finished"], "--state", "done")
         alerts = json.loads(self.run_orch("board", "--json"))["stalled_conversations"]
         self.assertFalse(any(r["thread"] in ("stalled", "finished") for r in alerts))
-        self.assertIn("resume interrupted", self.run_orch("tick", *args, now="2026-11-21T21:00:00Z"))
+        self.assertIn("Worker ID: interrupted", self.run_orch("tick", *args, now="2026-11-21T21:00:00Z"))
 
     def test_batch_tick_uses_work_type_bounds_and_skips_bad_snapshot_rows(self):
         worker = "thread:delegated-task:command%3Amcp%3Aabc%3Adelegate-task%3Areview-1"
@@ -170,14 +191,16 @@ class PlanItems(unittest.TestCase):
             {"id": "other", **idle},
             {"id": "other", **idle, "last_run_outcome": "failed"},
             {"id": "id,with|delimiters", **idle},
+            {"id": "", **idle},
+            {"id": "x" * 201, **idle},
             {"id": "bad-status", **idle, "status": "invalid"},
         ]
         args = ("--plans-dir", self.plans, "--snapshot", snapshot)
         snapshot.write_text(json.dumps({"threads": threads}), encoding="utf-8")
         out = self.run_orch("tick", *args)
-        self.assertIn("resume " + worker, out)
-        self.assertNotIn("--replace-thread=other", out)
-        self.assertIn("note: skipped 2 invalid snapshot row(s)", out)
+        self.assertIn("Worker ID: " + worker, out)
+        self.assertNotIn("Worker ID: other", out)
+        self.assertIn("note: skipped 4 invalid snapshot row(s)", out)
         self.assertIn("duplicate conversation ID", out)
         self.assertIn("refresh the snapshot to include other, bad-status", out.splitlines()[-1])
         snapshot.write_text("{}", encoding="utf-8")
@@ -471,14 +494,23 @@ class PlanItems(unittest.TestCase):
                              + "- Phase: password reset flow ships next\n"
                              + "- Phase: password reset-flow starts today\n"
                              + "- Phase: fixture --password mockpass42\n"
+                             + "- Phase: fixture --password sampleword\n"
+                             + "- Phase: fixture --pwd sample_word\n"
+                             + "- Phase: fixture --passwd -p otherword\n"
+                             + "- Phase: fixture --password anotherword -p extra_word\n"
+                             + "- Phase: fixture --pwd 'quoted sample'\n"
+                             + "- Phase: fixture -p public\n"
                              + "- Phase: password mockpass73\n"
                              + "- Phase: pwd 'sample words'\n"
                              + "- Phase: passwd mock!value\n", encoding="utf-8")
-        out = self.run_orch("item", "handoff", self.plan)
+        out = self.run_orch("item", "handoff", self.plan, "--full")
         for text in ("password reset flow ships next", "password reset-flow starts today",
-                     "fixture --password <redacted>", "password <redacted>", "pwd <redacted>", "passwd <redacted>"):
+                     "fixture --password <redacted>", "fixture --pwd <redacted>", "fixture --passwd -p <redacted>",
+                     "fixture --password <redacted> -p <redacted>", "fixture -p public",
+                     "password <redacted>", "pwd <redacted>", "passwd <redacted>"):
             self.assertIn(f"phase: {text}\n", out)
-        for secret in ("mockpass42", "mockpass73", "sample words", "mock!value"):
+        for secret in ("mockpass42", "mockpass73", "sample words", "mock!value", "sampleword", "sample_word",
+                       "otherword", "anotherword", "extra_word", "quoted sample"):
             self.assertNotIn(secret, out)
 
     def test_item_and_board_share_checkout_policy_and_allow_localized_prefixes(self):

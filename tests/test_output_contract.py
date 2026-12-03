@@ -299,12 +299,31 @@ class OrchContract(unittest.TestCase):
             batch_dirs.append(os.path.join(w.dir, batch_dir))
         dirs = iter(batch_dirs)
         cases["tick"].append(Case(lambda: ["tick", "--plans-dir", next(dirs), "--snapshot", batch, *w.common()],
-                                  15, ORCH_FINAL, last="worker-29", env=env, cwd=w.dir,
+                                  25, ORCH_FINAL, last="worker-29", env=env, cwd=w.dir,
                                   shows=("orchestrator: owner-a", "  action: send these steps to owner-a")))
         empty_snapshot = w.write('{"threads": []}', "empty-snapshot.json")
         cases["tick"].append(Case(["tick", "--plans-dir", batch_dirs[0], "--snapshot", empty_snapshot, *w.common()],
                                   2, ORCH_FINAL, env=env, cwd=w.dir, hides=("worker-29",),
                                   shows=("action: refresh the snapshot to include worker-00", "… 20 more")))
+        # All three portable paths together exceed the compact line limit.
+        long_path = "fixture path " * 9
+        long_plans = os.path.join(w.dir, long_path + "plans")
+        os.mkdir(long_plans)
+        long_assets = w.write("preferences: {}\n", long_path + "assets.yaml")
+        long_repo = os.path.join(w.dir, long_path + "repo")
+        os.mkdir(long_repo)
+        worker = ("thread:delegated-task:command%3Amcp%3Afixture-environment%3Adelegate-task%3A"
+                  "01234567-89ab-4cde-8123-456789abcdef%3Aworker")
+        w.write("## Current state\n- Owner thread: owner-a\n"
+                "| ID | Item | State | Needs owner | Threads |\n|---|---|---|---|---|\n"
+                f"| item-01 | Job | in progress | no | {worker} |\n", os.path.join(long_plans, "plan.md"))
+        long_snapshot = w.write(json.dumps({"threads": [
+            {"id": worker, "status": "idle", "last_activity_at": NOW, "last_run_outcome": "failed"}
+        ]}), "long-snapshot.json")
+        cases["tick"].append(Case(["tick", "--plans-dir", long_plans, "--snapshot", long_snapshot,
+                                   "--assets", long_assets, "--repo", long_repo, "--now", NOW],
+                                  21, ORCH_FINAL, env=env, cwd=w.dir,
+                                  shows=(f"Worker ID: {worker}", "'--replace-thread=<worker-id>'", long_repo)))
         review_paths = iter((w.write("", "round-compact.jsonl"), w.write("", "round-full.jsonl")))
         cap_assets = w.write("preferences: {review: {max_rounds: 1, max_self_passes: 1}}\n", "review-caps.yaml")
         cap_ledger = w.write("", "review-caps.jsonl")

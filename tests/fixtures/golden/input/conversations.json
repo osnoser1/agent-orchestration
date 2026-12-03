@@ -1,7 +1,7 @@
 {
   "threads": [
     {
-      "id": "worker-1",
+      "id": "thread:delegated-task:command%3Amcp%3Afixture-environment%3Adelegate-task%3A01234567-89ab-4cde-8123-456789abcdef%3Aworker",
       "status": "idle",
       "last_activity_at": "2026-11-20T19:45:00Z",
       "last_run_outcome": "quota",
