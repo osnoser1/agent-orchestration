@@ -694,7 +694,7 @@ def quality_events(ledger, mapping):
         matches = {signal for fields, signal in selectors[event]
                    if all(row.get(field) == value for field, value in fields)}
         yield (stamp.timestamp(), _identity(row, "thread_key"), _identity(row, "repo"),
-               _identity(row, "ref"), event, configured[event], matches)
+               _identity(row, "ref"), configured[event], matches)
 
 
 def _thread_scopes(thread, ref):
@@ -702,9 +702,9 @@ def _thread_scopes(thread, ref):
 
 
 def _quality_index(events, now, canonical_repo, owners):
-    # A record establishes coverage for its type even when its fields do not match a selector.
-    recorded, positives = defaultdict(lambda: defaultdict(list)), defaultdict(list)
-    for stamp, thread, repo, ref, event, configured, matches in events:
+    # Every configured type can establish coverage for its signal, including clean outcomes.
+    recorded, positives = defaultdict(list), defaultdict(list)
+    for stamp, thread, repo, ref, configured, matches in events:
         if stamp > now:
             continue
         repo = canonical_repo(repo)
@@ -718,14 +718,12 @@ def _quality_index(events, now, canonical_repo, owners):
             continue
         for scope in scopes:
             for signal in configured:
-                recorded[scope, signal][event].append(stamp)
+                recorded[scope, signal].append(stamp)
             for signal in matches:
-                positives[scope, signal, event].append(stamp)
-    for by_type in recorded.values():
-        for stamps in by_type.values():
+                positives[scope, signal].append(stamp)
+    for index in (recorded, positives):
+        for stamps in index.values():
             stamps.sort()
-    for stamps in positives.values():
-        stamps.sort()
     return recorded, positives
 
 
@@ -759,17 +757,19 @@ def _derived_quality(rows, events, now, window_minutes, canonical_repo, ref_repo
         end = start + window_seconds
         for signal in QUALITY:
             for scope in scopes:
-                for event, timestamps in recorded.get((scope, signal), {}).items():
-                    since = timestamps[0]
-                    pos = bisect_left(timestamps, start)
-                    if pos < len(timestamps) and timestamps[pos] <= end:
-                        in_range.add(signal)
-                    coverage_start[signal] = min(coverage_start.get(signal, since), since)
-                    if start < since:
-                        continue
-                    stamps = positives.get((scope, signal, event), ())
-                    pos = bisect_left(stamps, start)
-                    signals[signal] = signals.get(signal, False) or (pos < len(stamps) and stamps[pos] <= end)
+                key = scope, signal
+                if not (timestamps := recorded.get(key)):
+                    continue
+                since = timestamps[0]
+                pos = bisect_left(timestamps, start)
+                if pos < len(timestamps) and timestamps[pos] <= end:
+                    in_range.add(signal)
+                coverage_start[signal] = min(coverage_start.get(signal, since), since)
+                if start < since:
+                    continue
+                stamps = positives.get(key, ())
+                pos = bisect_left(stamps, start)
+                signals[signal] = signals.get(signal, False) or (pos < len(stamps) and stamps[pos] <= end)
     return derived, coverage_start, in_range, unlinked
 
 

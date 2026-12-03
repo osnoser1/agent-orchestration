@@ -8200,7 +8200,7 @@ def usage_cmd(a):
         return 0
     root, policy = _usage_project_policy(a.repo)
     if policy is None:
-        _action("pass a readable checkout and validate its Ledger policy before capturing usage")
+        print("error: 1 problem(s); action: pass a readable checkout with a valid UTF-8 Ledger policy")
         return 1
     project = _map(policy.get("Ledger"))
     if project.get("usage_enabled") is False:

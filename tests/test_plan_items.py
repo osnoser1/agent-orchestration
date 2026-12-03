@@ -987,7 +987,8 @@ class PlanItems(unittest.TestCase):
                 now = f"2026-11-{day}T21:00:00Z"
                 usage = self.run_orch("usage", "--from", "manual", "--role", "orchestrator",
                                       "--run-id", "sample-run", now=now, want=1)
-                self.assertIn("validate its Ledger policy", usage)
+                self.assertTrue(usage.startswith("error: 1 problem(s); action: "), usage)
+                self.assertIn("valid UTF-8 Ledger policy", usage)
                 board = self.board("--nudge", now=now)
                 self.assertIsNotNone(board["nudge"])
                 self.assertFalse(ledger.exists())

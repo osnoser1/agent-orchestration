@@ -216,6 +216,37 @@ class UsageTests(unittest.TestCase):
         self.assertEqual(out.count("missed notice observed 0/0 derived n/a"), 4, out)
         self.assertIn("quality coverage from (UTC): rework 2026-11-19, stall n/a, missed notice 2026-11-20", out)
 
+    def test_context_counts_first_positive_of_another_type_after_signal_coverage_starts(self):
+        plans = self.root / "plans"
+        plans.mkdir()
+        (plans / "sample.md").write_text(
+            "## Current state\n- Owner thread: owner-a\n- Repo: sample/project\n\n### Items\n"
+            "| ID | Item | State | PR / issue | Needs owner |\n"
+            "|---|---|---|---|---|\n"
+            "| work | Task | in progress | #7 | no |\n",
+            encoding="utf-8",
+        )
+        thread = sha256(b"owner-a").hexdigest()
+        turns = [
+            {"event": "usage", "thread_key": thread, "repo": "project", "role": "orchestrator",
+             "observed_at": START, "usage": {"context_input_tokens": {"value": amount},
+                                             "context_window": {"value": 1000}}}
+            for amount in (200, 800) for _ in range(3)
+        ]
+        item = {"repo": "project", "ref": "#7"}
+        clean = {"event": "review-round", **item, "result": "clean"}
+        covered = [{**clean, "ts": "2026-11-19T20:00:00Z"}, {**clean, "ts": END}]
+        args = ("history", "--role", "orchestrator", "--context")
+        for positive in ({"event": "escalate", "cause": "rework"}, {"event": "complete", "outcome": "rework"}):
+            with self.subTest(event=positive["event"]):
+                first = {**positive, **item, "ts": END}
+                for evidence, rate in ((covered, "3/3"), ([], "n/a")):
+                    self.ledger.write_text("".join(json.dumps(row) + "\n" for row in [*turns, *evidence, first]),
+                                           encoding="utf-8")
+                    rc, out = self.run_cli(*args)
+                    self.assertEqual(rc, 0, out)
+                    self.assertEqual(out.count(f"rework observed 0/0 derived {rate}"), 2, out)
+
     def test_context_actions_advance_from_recapture_to_event_collection_to_sparse_ok(self):
         history = "\n  history:\n    quality_signals: {review-round.result.findings: rework}\n"
         self.assets.write_text(self.assets.read_text(encoding="utf-8") + history, encoding="utf-8")
