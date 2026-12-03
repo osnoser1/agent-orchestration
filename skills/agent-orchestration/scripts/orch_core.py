@@ -33,7 +33,7 @@
   orch.py ledger-check [--repo NAME] [--repo-dir DIR] [--migrate] [--plans-dir DIR] [--ledger F] [--assets F] [--now ISO]
   orch.py retro-check --repo NAME [--dispatch ITEM | --file GROUP --claim ID [--rows N,... | --issue REF | --release]]
   orch.py snapshot  --from t3 <listing.json>... [--out F]
-  orch.py tick      <plan.threads.json> | [--plans-dir DIR] (--snapshot F | --from t3 <listing.json>...) [--mine THREAD]
+  orch.py tick      <plan.threads.json> [--repo DIR] [--assets F] [--now ISO] | [--plans-dir DIR] (--snapshot F | --from t3 <listing.json>...) [--mine THREAD]
   orch.py rebalance <plan.threads.json> --available provider:model[,...] [--repo DIR]
   orch.py review-round --ref ITEM [--run-id ID --result RESULT --base SHA --head SHA --evidence RESULT | --self --run-id ID | --text-only]
   orch.py prod-check --target PATH_OR_HOST [--landed | --active-incident ID | --plan-exception] [--observation-until ISO]
@@ -9753,7 +9753,7 @@ def _adapt_listing_row(thread, adapter):
 
 def _adapt_listings(harness, paths, max_id_chars):
     adapter = _LISTING_ADAPTERS[harness]
-    rows = {}
+    observations, invalid_ids = {}, []
     for path in paths:
         data = _map(_read_json(os.path.expanduser(path)))
         page = _map(data.get("structuredContent", data)).get(adapter["rows"])
@@ -9761,8 +9761,17 @@ def _adapt_listings(harness, paths, max_id_chars):
             raise ValueError(f"provide {harness} listing JSON with a {adapter['rows']} array")
         for thread in page:
             row = _adapt_listing_row(_map(thread), adapter)
-            rows.setdefault(json.dumps(row, sort_keys=True), row)
-    return _conversation_snapshot({"threads": list(rows.values())}, max_id_chars)
+            tid = row["id"]
+            if not _thread_id(tid, max_id_chars):
+                invalid_ids.append(row)
+                continue
+            activity = row["last_activity_at"]
+            stamp = _ts({"ts": activity}, require_offset=True)
+            order = (stamp is not None, stamp, activity is None)
+            if tid not in observations or order > observations[tid][0]:
+                observations[tid] = (order, row)
+    rows = [row for _, row in observations.values()]
+    return _conversation_snapshot({"threads": rows + invalid_ids}, max_id_chars)
 
 
 def snapshot_cmd(a):

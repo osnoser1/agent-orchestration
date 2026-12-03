@@ -227,6 +227,28 @@ class PlanItems(unittest.TestCase):
         self.assertIn("orchestrator: owner-b", remaining)
         self.assertNotIn("orchestrator: owner-a", remaining)
 
+    def test_t3_snapshot_keeps_the_latest_observation_across_pages(self):
+        pages = [self.root / "page1.json", self.root / "page2.json"]
+        snapshot = self.root / "snapshot.json"
+        newer = "2026-11-20T19:30:00-01:00"
+        pages[0].write_text(json.dumps({"threads": [
+            {"threadId": "worker-a", "status": "interrupted", "updatedAt": "2026-11-20T20:00:00Z"},
+            {"threadId": "worker-b", "status": "starting"},
+        ], "nextCursor": 1}), encoding="utf-8")
+        pages[1].write_text(json.dumps({"threads": [
+            {"threadId": "worker-a", "status": "running", "updatedAt": newer},
+            {"threadId": "worker-b", "status": "waiting", "updatedAt": newer},
+        ], "nextCursor": None}), encoding="utf-8")
+        expected = [
+            {"id": "worker-a", "status": "running", "last_activity_at": newer, "last_run_outcome": "unknown"},
+            {"id": "worker-b", "status": "waiting", "last_activity_at": newer, "last_run_outcome": "unknown"},
+        ]
+        for order in (pages, pages[::-1]):
+            with self.subTest(first_page=order[0].name):
+                out = self.run_orch("snapshot", "--from", "t3", *order, "--out", snapshot)
+                self.assertNotIn("duplicate conversation ID", out)
+                self.assertEqual(json.loads(snapshot.read_text(encoding="utf-8"))["threads"], expected)
+
     def test_batch_tick_uses_work_type_bounds_and_skips_bad_snapshot_rows(self):
         worker = "thread:delegated-task:command%3Amcp%3Aabc%3Adelegate-task%3Areview-1"
         self.plan.write_text(HEADER + "- Owner thread: owner-a\n", encoding="utf-8")
