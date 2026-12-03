@@ -1961,20 +1961,24 @@ def _known_window_blocker(scope, now):
     return bool(blocking)
 
 
+def _confirmed_short_blocker(scope, reset, now):
+    return (_is_error_exhaustion(scope) and not scope.get("unparsed")
+            and parse_time(scope.get("exhausted_until"), now) == reset)
+
+
 def _short_reset_target(catalog, assets, avail, meet, pick, tier, floor, now, *, ui=False, prefer_family=None,
                         implementer=None, allow_unknown_pace=False):
     """An equivalent tier-meeting spend-first offer whose current window limits clear soon."""
     family = pick["model"]["family"]
     unknown = allow_unknown_pace and len(meet) == 1 and pick["pace_missing"]
-    if not meet or any(c["policy"] != "preserve" or c["model"]["family"] != family or not (c["over_pace"] or unknown)
-                       for c in meet):
+    if not meet or any(c["policy"] != "preserve" or c["model"]["family"] != family for c in meet):
         return None
     if (ui and not _model_matches_need(pick["model"], "ui-ux-review")) or (prefer_family and not _model_matches_need(pick["model"], prefer_family)):
         return None
     _, _, _, blocked = exhausted_tier_candidates(catalog, assets, avail, tier, floor, now)
     for c in blocked:
         reset, model = c["reset_dt"], c["model"]
-        if c["policy"] != "spend-first" or model["family"] != family or not reset or reset - now > SHORT_RESET_WAIT:
+        if model["family"] != family or not reset or reset - now > SHORT_RESET_WAIT:
             continue
         if ui and not _model_matches_need(model, "ui-ux-review"):
             continue
@@ -1990,7 +1994,12 @@ def _short_reset_target(catalog, assets, avail, meet, pick, tier, floor, now, *,
         mirrors_group = scopes and partitions_quota(p) and not _sampled_windows(p) and not _is_error_exhaustion(p)
         if st == "exhausted" and not mirrors_group:
             scopes.append(p)
-        if scopes and all(_known_window_blocker(scope, now) for scope in scopes):
+        if (scopes and all(x["over_pace"] or x["pace_missing"] for x in meet)
+                and all(_confirmed_short_blocker(scope, reset, now) for scope in scopes)):
+            return {**c, "confirmed_short_reset": True}
+        if (scopes and c["policy"] == "spend-first"
+                and all(x["over_pace"] or unknown for x in meet)
+                and all(_confirmed_short_blocker(scope, reset, now) or _known_window_blocker(scope, now) for scope in scopes)):
             return c
     return None
 
@@ -2165,7 +2174,7 @@ def _eval_select_reviewer(
             if not fail_on_low:
                 target = _short_reset_target(catalog, assets, avail, meet, pick[1], rt, floors[rt], now,
                                              implementer=m, allow_unknown_pace=True)
-                if target and all(c["over_pace"] for c in meet):
+                if target and (target.get("confirmed_short_reset") or all(c["over_pace"] for c in meet)):
                     return _queue_short_reset(target, lines, ap, ref, now, record_followups)
         lines.extend(_picked_pace_notes(pick[1], len(meet), short_reset=bool(target)))
         lines.extend(_reviewer_lines(rt, pick, m, floors[rt], always=True, native_review=native_review))
@@ -3152,7 +3161,7 @@ def _eval_selection(a, catalog, assets, now, ap, assets_exists, record_followups
     if not a.fail_on_low:
         target = _short_reset_target(catalog, assets, avail, cands, impl, tier, floors[tier], now, ui=a.ui,
                                      prefer_family=prefer_family, allow_unknown_pace=True)
-        if target and all(c["over_pace"] for c in cands):
+        if target and (target.get("confirmed_short_reset") or all(c["over_pace"] for c in cands)):
             lines.extend(_note_lines(notes))
             return _queue_short_reset(target, lines, ap, _resume_ref(ref_arg, assets_exists), now, record_followups)
 
@@ -4526,6 +4535,11 @@ def _relative_reset(msg, now):
     return None
 
 
+def _valid_local_instants(wall, tz):
+    instants = [wall.replace(tzinfo=tz, fold=fold).astimezone(timezone.utc) for fold in (0, 1)]
+    return [instant for instant in instants if instant.astimezone(tz).replace(tzinfo=None) == wall]
+
+
 def _absolute_reset(msg, now):
     tzm = re.search(r"\((UTC|GMT|[A-Za-z_][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+)+)\)", msg)
     try:
@@ -4588,6 +4602,37 @@ def _absolute_reset(msg, now):
             t = t.replace(year=year + 1)
         return t
 
+    # A time without a date is meaningful only with an explicit valid zone.
+    if tzm:
+        try:
+            from zoneinfo import ZoneInfo
+            tz = ZoneInfo(tzm.group(1))
+        except Exception:
+            return None
+        m = re.search(r"\bresets?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*([ap]m)?\s*\(", msg, re.IGNORECASE)
+        if m:
+            hour, minute, meridiem = m.groups()
+            if minute is None and meridiem is None:
+                return None
+            hour, minute = int(hour), int(minute or 0)
+            if minute > 59 or (meridiem and not 1 <= hour <= 12) or (not meridiem and hour > 23):
+                return None
+            if meridiem:
+                hour = hour % 12 + (12 if meridiem.lower() == "pm" else 0)
+            local = now.astimezone(tz)
+            # Round-trip each fold; nonexistent wall times advance to the first valid minute.
+            for day_offset in range(3):
+                day = local.date() + timedelta(days=day_offset)
+                wall = datetime(day.year, day.month, day.day, hour, minute)
+                for offset in range(1441):
+                    current = wall + timedelta(minutes=offset)
+                    valid = _valid_local_instants(current, tz)
+                    future = [instant for instant in valid if instant > now]
+                    if future:
+                        return min(future).astimezone(tz)
+                    # A valid time that has passed belongs to today, not a later minute.
+                    if valid:
+                        break
     return None
 
 

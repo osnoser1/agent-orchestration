@@ -3268,6 +3268,59 @@ class TestQuotaPace(unittest.TestCase):
                 self.assertEqual((resume["ref"], resume["needs"], resume["after"]),
                                  ("step-1", f"provider:subscription-b/{self.MODEL}", "2026-11-20T22:02:00+00:00"))
 
+    def test_time_only_reset_with_zone(self):
+        cases = (
+            ("2026-12-03T07:59:00Z", "resets 3am (America/Bogota)", "2026-12-03T08:00:00+00:00"),
+            ("2026-11-20T20:50:00Z", "reset at 4pm (America/Bogota)", "2026-11-20T21:00:00+00:00"),
+            ("2026-12-03T08:29:00Z", "resets 3:40am (America/Bogota)", "2026-12-03T08:40:00+00:00"),
+            ("2026-12-03T08:41:00Z", "resets 3:40am (America/Bogota)", "2026-12-04T08:40:00+00:00"),
+            ("2026-12-03T08:29:00Z", "resets Dec 3, 3:40am (America/Bogota)", "2026-12-03T08:40:00+00:00"),
+            ("2026-03-08T07:30:00Z", "resets 2:30am (America/New_York)", "2026-03-09T06:30:00+00:00"),
+            ("2026-03-08T06:00:00Z", "resets 2:30am (America/New_York)", "2026-03-08T07:00:00+00:00"),
+            ("2026-11-01T04:00:00Z", "resets 1:30am (America/New_York)", "2026-11-01T05:30:00+00:00"),
+            ("2026-11-01T05:45:00Z", "resets 1:30am (America/New_York)", "2026-11-01T06:30:00+00:00"),
+        )
+        for now, message, expected in cases:
+            with self.subTest(message=message, now=now):
+                self.assertEqual(orch.parse_reset(message, orch.get_now(now)).astimezone(orch.timezone.utc).isoformat(), expected)
+        self.assertIsNone(orch.parse_reset("resets 3:40am (Invalid/Zone)", orch.get_now(cases[0][0])))
+
+    def test_confirmed_limit_without_sample_queues_instead_of_reserve(self):
+        reserve = {**self.RESERVE, "observed_at": "2026-11-20T08:00:00Z"}
+        for policy in ("normal", "spend-first", "preserve"):
+            for reviewer in (False, True):
+                pool = {"id": "subscription-b", "policy": policy, "status": "ok"}
+                rc, out = self.select(reserve, pool, reviewer=reviewer, command="exhaust",
+                                      command_args=(pool["id"], "resets 4:10pm (America/Bogota)"),
+                                      now="2026-11-20T21:00:00Z")
+                self.assertEqual(rc, 0, out)
+                self.assertIn("action: queue only this step until 2026-11-20T16:12:00-05:00", out)
+
+    def test_hour_only_confirmed_limit_and_healthy_reserve(self):
+        pool = {"id": "subscription-b", "policy": "normal", "status": "ok"}
+        for used, expected in ((43, "queue only this step"), (1, "dispatch provider-a")):
+            with self.subTest(used=used):
+                reserve = {**self.RESERVE, "used_percent": used, "observed_at": "2026-11-20T08:00:00Z"}
+                rc, out = self.select(reserve, pool, command="exhaust",
+                                      command_args=(pool["id"], "resets 4pm (America/Bogota)"),
+                                      now="2026-11-20T20:50:00Z")
+                self.assertEqual(rc, 0, out)
+                self.assertIn("action: " + expected, out)
+                if used == 43:
+                    self.assertIn("until 2026-11-20T16:02:00-05:00", out)
+
+    def test_confirmed_limit_with_missing_reserve_usage_and_fallback(self):
+        reserve = {"id": "provider-a", "policy": "preserve", "status": "ok"}
+        pool = {"id": "subscription-b", "policy": "normal", "status": "ok"}
+        for message, expected in (("resets 4:10pm (America/Bogota)", "queue only this step"),
+                                  ("resets 7:10pm (America/Bogota)", "dispatch provider-a"),
+                                  ("quota reached without a reset", "dispatch provider-a"),
+                                  ("resets 4:10pm (Invalid/Zone)", "dispatch provider-a")):
+            with self.subTest(message=message):
+                rc, out = self.select(reserve, pool, command="exhaust", command_args=(pool["id"], message))
+                self.assertEqual(rc, 0, out)
+                self.assertIn("action: " + expected, out)
+
     def test_confirmed_limit_matches_a_window_and_queues_this_step(self):
         first = {"window": "5h", "status": "ok", "used_percent": 70, "resets_at": "2026-11-20T22:00:37Z",
                  "observed_at": "2026-11-20T20:35:00Z"}
@@ -3323,7 +3376,10 @@ class TestQuotaPace(unittest.TestCase):
                         reset = orch.parse_reset(message, orch.get_now(now))
                         self.assertEqual(scope["exhausted_until"], reset.isoformat())
                         self.assertEqual(scope["windows"], samples)
-                        self.assertIn("action: dispatch provider-a/", out)
+                        if reset - orch.get_now(now) <= orch.SHORT_RESET_WAIT:
+                            self.assertIn("action: queue only this step", out)
+                        else:
+                            self.assertIn("action: dispatch provider-a/", out)
 
     def test_relative_reset_lag_is_configurable(self):
         pool = {**self.EXTRA, "status": "ok", "used_percent": 70}
