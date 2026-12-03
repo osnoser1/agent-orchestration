@@ -99,7 +99,7 @@
         "--dispatch",
         "implementation"
       ],
-      "response": "action: dispatch with the printed request ID, then record the child with item --dispatch and --thread",
+      "response": "action: dispatch with the printed request ID, then record the child with item --dispatch plus --thread and --thread-harness",
       "rc": 0
     },
     {
@@ -163,7 +163,7 @@
         "--dispatch",
         "next-step"
       ],
-      "response": "action: dispatch with the printed request ID, then record the child with item --dispatch and --thread",
+      "response": "action: dispatch with the printed request ID, then record the child with item --dispatch plus --thread and --thread-harness",
       "rc": 0
     },
     {

@@ -25,11 +25,11 @@ orchestrator: thread:delegated-task:command%3Amcp%3Afixture-environment%3Adelega
     Fill <role>, <complexity>, and <risk> from the dispatch. Fill <available> with discovery's comma-separated provider:model pairs or @file. Carry over dispatch-specific flags and follow select's action.
     If select permits a switch in place, switch the worker to the selected model and send "Continue the assigned work and report the outcome."
     If select permits a launch and a new thread is needed, relaunch the assignment using the handoff below.
-    After relaunch, fill <worker-id> from Worker ID and <new-id> with the replacement ID.
+    After relaunch, fill <worker-id> from Worker ID and <new-id> and <harness> from the replacement.
     Handoff: orch.py item handoff <TMP>/conversation-plans/worker.md --only first
-    Record: orch.py item <TMP>/conversation-plans/worker.md first '--replace-thread=<worker-id>' '--thread=<new-id>'
-  no-thread for worker/second: fill <id> with the dispatched conversation ID
-    Run: orch.py item <TMP>/conversation-plans/worker.md second '--thread=<id>'
+    Record: orch.py item <TMP>/conversation-plans/worker.md first '--replace-thread=<worker-id>' '--thread=<new-id>' '--thread-harness=<harness>'
+  no-thread for worker/second: fill <id> and <harness> from the dispatch
+    Run: orch.py item <TMP>/conversation-plans/worker.md second '--thread=<id>' '--thread-harness=<harness>'
   action: send these steps to thread:delegated-task:command%3Amcp%3Afixture-environment%3Adelegate-task%3Afedcba98-7654-4321-8123-456789abcdef%3Aowner
 action: route the listed blocks
 === tick --plans-dir <TMP>/conversation-plans --snapshot <TMP>/conversations.json --now 2026-11-20T21:00:00Z --full
@@ -45,10 +45,10 @@ orchestrator: thread:delegated-task:command%3Amcp%3Afixture-environment%3Adelega
     Fill <role>, <complexity>, and <risk> from the dispatch. Fill <available> with discovery's comma-separated provider:model pairs or @file. Carry over dispatch-specific flags and follow select's action.
     If select permits a switch in place, switch the worker to the selected model and send "Continue the assigned work and report the outcome."
     If select permits a launch and a new thread is needed, relaunch the assignment using the handoff below.
-    After relaunch, fill <worker-id> from Worker ID and <new-id> with the replacement ID.
+    After relaunch, fill <worker-id> from Worker ID and <new-id> and <harness> from the replacement.
     Handoff: orch.py item handoff <TMP>/conversation-plans/worker.md --only first
-    Record: orch.py item <TMP>/conversation-plans/worker.md first '--replace-thread=<worker-id>' '--thread=<new-id>'
-  no-thread for worker/second: fill <id> with the dispatched conversation ID
-    Run: orch.py item <TMP>/conversation-plans/worker.md second '--thread=<id>'
+    Record: orch.py item <TMP>/conversation-plans/worker.md first '--replace-thread=<worker-id>' '--thread=<new-id>' '--thread-harness=<harness>'
+  no-thread for worker/second: fill <id> and <harness> from the dispatch
+    Run: orch.py item <TMP>/conversation-plans/worker.md second '--thread=<id>' '--thread-harness=<harness>'
   action: send these steps to thread:delegated-task:command%3Amcp%3Afixture-environment%3Adelegate-task%3Afedcba98-7654-4321-8123-456789abcdef%3Aowner
 action: route the listed blocks

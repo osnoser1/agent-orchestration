@@ -1,8 +1,8 @@
 # Conversation snapshot
 
-Run `scripts/orch.py tick --plans-dir <dir> --snapshot <file>` with one local JSON file covering every visible worker. Follow the closing `action:` line. For each block, send the listed steps, including each `Worker ID` line, to the conversation named on its indented `action:` line. The tick claims displayed alerts once per recipient and worker per day using `preferences.board.nudge_timezone` (default `UTC`, project override `Board.nudge_timezone`). A repeat stall on the same day stays claimed. An item without a worker or with a worker missing from a complete open listing is claimed by plan and item. Use `--full` to claim beyond the compact caps in one pass.
+Run `scripts/orch.py tick --plans-dir <dir> --snapshot <file>` with one local JSON file covering every visible worker. Follow the closing `action:` line. For each block, send the listed steps, including each `Worker ID` line, to the conversation named on its indented `action:` line. The tick claims displayed alerts once per recipient and worker per day using `preferences.board.nudge_timezone` (default `UTC`, project override `Board.nudge_timezone`). A repeat stall on the same day stays claimed. An item without a worker or with a worker missing from a complete open listing for its recorded harness is claimed by plan and item. Use `--full` to claim beyond the compact caps in one pass.
 
-**Routing**. Record `Owner thread: <id>` in the plan or use the owner already recorded in its sibling `<slug>.threads.json` (`owner_thread` or a sole open thread with role `orchestrator`). An unassigned block goes to the tick caller for routing setup. Worker IDs come from the plan's Items table. Dashboards use each alert's `observed_at` to show its age even if the tick stops running.
+**Routing**. Record `Owner thread: <id>` in the plan or use the owner already recorded in its sibling `<slug>.threads.json` (`owner_thread` or a sole open thread with role `orchestrator`). An unassigned block goes to the tick caller for routing setup. Record worker IDs and harnesses with [item](supervision.md#items-table). Verify untagged workers individually or update their assignment before checking listing coverage. Dashboards use each alert's `observed_at` to show its age even if the tick stops running.
 
 ## Input
 
@@ -24,6 +24,7 @@ Run `scripts/orch.py tick --plans-dir <dir> --snapshot <file>` with one local JS
 | Key | Value |
 | --- | --- |
 | `id` | Unique non-empty printable conversation ID without whitespace, commas or pipes. Use the same ID in `item --thread=<id>`. See [Board settings](repo-policy.md#board-settings) for the length limit. |
+| `harness` | Source harness ID, such as `codex` or `t3`. Include it when combining listings from several harnesses. |
 | `status` | `queued`, `running`, `waiting`, `idle` (no active run), or `unknown`. |
 | `last_activity_at` | Latest activity or known wait clearance, as a timestamp with a UTC offset, or `null` if unknown. |
 | `last_run_outcome` | `unknown`, `completed`, `failed`, `interrupted`, `cancelled`, or `quota`. Use the terminal outcome even when a newer run is active. The tick evaluates the current state first. |
@@ -38,7 +39,7 @@ Use status and timestamps from the same observation. For a normalized snapshot f
 
 Run `scripts/orch.py board --mine <your-thread-id>` for your plans' alerts from the latest tick. Follow its action to see recovery steps, and confirm the worker's current status before applying them. The board keeps displaying current assignments after tick has claimed their alerts. Use a fresh listing when you need a new observation.
 
-**T3 Code**. Call `t3_thread_list` with `allProjects: true`, `includeSubagents: true`, `settled: false`, and `limit: 100`. Save each page as JSON and pass its `nextCursor` as `cursor` on the next call until it is null. The adapter accepts the structured result or the tool envelope containing `structuredContent`.
+**T3 Code**. Call `t3_thread_list` with `allProjects: true`, `includeSubagents: true`, `settled: false`, and `limit: 100`. Save each JSON page with the request cursor as a top-level `cursor` field (use `0` for the first request). Pass each response's `nextCursor` to the next call until it is null. The adapter accepts a structured result or a tool envelope containing `structuredContent`. For a single result, a null `nextCursor` and a `total` equal to the row count also establish coverage.
 
 ```sh
 scripts/orch.py tick --from t3 page-1.json page-2.json --mine owner-thread
@@ -47,7 +48,7 @@ scripts/orch.py snapshot --from t3 page-1.json page-2.json --out snapshot.json
 
 Replace `owner-thread` with your conversation ID. Use the first command to refresh the global board and claim recovery blocks for your plans. Omit `--mine` when routing blocks for all owners. Use the second command when you need reusable snapshot JSON for `tick --snapshot snapshot.json` or need to enrich observations with verified quota and reset details. Without `--out`, capture the JSON from stdout. Read notes and the decision line on stderr. Follow the closing action. A refresh action means more open pages are needed. A complete open listing routes missing workers to their item owners for outcome confirmation. The adapter keeps the newest `updatedAt` per ID and the first observation when timestamps tie. The listing's generic failed status maps to `failed`.
 
-**Codex CLI**. Record the UUID from `codex exec --json` event `thread.started` in `item --thread=<id>`. Run the adapter on the open sessions directory for coverage of recorded Codex IDs, or pass individual rollout JSONL files for targeted observations, including archived or renamed rollouts.
+**Codex CLI**. Record the UUID from `codex exec --json` event `thread.started` in `item --thread=<id> --thread-harness=codex`. Run the adapter on the open sessions directory for coverage of recorded Codex IDs, or pass individual rollout JSONL files for targeted observations, including archived or renamed rollouts.
 
 ```sh
 scripts/orch.py tick --from codex "${CODEX_HOME:-$HOME/.codex}/sessions" --mine <owner-id>

@@ -1,10 +1,10 @@
 === snapshot --from t3 <TMP>/listing.json
 rc: 0
-{"threads": [{"id": "thread:delegated-task:command%3Amcp%3Afixture-environment%3Adelegate-task%3A01234567-89ab-4cde-8123-456789abcdef%3Aworker", "status": "idle", "last_activity_at": "2026-11-20T19:45:00Z", "last_run_outcome": "interrupted"}], "listing": {"harness": "t3", "coverage": "open"}}
+{"threads": [{"id": "thread:delegated-task:command%3Amcp%3Afixture-environment%3Adelegate-task%3A01234567-89ab-4cde-8123-456789abcdef%3Aworker", "status": "idle", "last_activity_at": "2026-11-20T19:45:00Z", "last_run_outcome": "interrupted", "harness": "t3"}], "listing": {"harness": "t3", "coverage": "partial"}}
 action: use the normalized JSON with tick --snapshot
 === snapshot --from t3 <TMP>/listing.json --full
 rc: 0
-{"threads": [{"id": "thread:delegated-task:command%3Amcp%3Afixture-environment%3Adelegate-task%3A01234567-89ab-4cde-8123-456789abcdef%3Aworker", "status": "idle", "last_activity_at": "2026-11-20T19:45:00Z", "last_run_outcome": "interrupted"}], "listing": {"harness": "t3", "coverage": "open"}}
+{"threads": [{"id": "thread:delegated-task:command%3Amcp%3Afixture-environment%3Adelegate-task%3A01234567-89ab-4cde-8123-456789abcdef%3Aworker", "status": "idle", "last_activity_at": "2026-11-20T19:45:00Z", "last_run_outcome": "interrupted", "harness": "t3"}], "listing": {"harness": "t3", "coverage": "partial"}}
 action: use the normalized JSON with tick --snapshot
 === snapshot --from codex <TMP>/codex-sessions
 rc: 0

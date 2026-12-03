@@ -4,7 +4,7 @@ description: Orchestrate coding work across subagents and models by complexity, 
 license: MIT
 compatibility: Any harness with subagents. Optional helper script requires Python 3.9+ (stdlib only).
 metadata:
-  version: "0.50.0"
+  version: "0.50.1"
 ---
 
 # Agent orchestration
@@ -68,7 +68,7 @@ Execute routine choices yourself: in-place model switches, staged Phase 1 launch
 
 **Owner decisions**. [Record and route answers](references/supervision.md#owner-decisions) from any thread in the same turn. Check before re-asking.
 
-Update your plan with `orch.py item` at each state change and run `item sync` at batch boundaries. Record `--thread <id>` on dispatch. Run or schedule [tick](references/supervision.md#supervision-loop). Follow `action:`.
+Update your plan with `orch.py item` at each state change and run `item sync` at batch boundaries. Record `--thread <id> --thread-harness <harness>`. Run or schedule [tick](references/supervision.md#supervision-loop). Follow `action:`.
 Phase boundary: run `orch.py board --mine <your-thread-id>` and follow its `action:` lines.
 
 *Done when*: routine decisions are reported one line each and every listed high-impact or taste gate waits for one explicit approval.

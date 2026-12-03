@@ -86,6 +86,51 @@ class PlanItems(unittest.TestCase):
         self.assertEqual(result.splitlines()[-1], "action: send the message above to owner-a")
         self.assertEqual(self.plan.read_bytes(), before)
 
+    def test_decide_routes_when_decisions_cell_is_corrupt_or_plan_is_missing(self):
+        self.plan.write_text(HEADER + "- Owner thread: owner-a\n"
+                             "| ID | Item | State | Needs owner | Decisions |\n"
+                             "|---|---|---|---|---|\n"
+                             "| task | Task | blocked | yes: When? | broken |\n")
+        before = self.plan.read_bytes()
+        result = self.run_orch("decide", "sample", "task", "Tomorrow", want=1)
+        self.assertIn("repair the item's Decisions cell", result)
+        self.assertIn("message: Owner decision for sample.md/task: Tomorrow", result)
+        self.assertEqual(result.splitlines()[-1], "action: send the message above to owner-a")
+        self.assertEqual(self.plan.read_bytes(), before)
+        result = self.run_orch("decide", "missing", "task", "Tomorrow", want=1)
+        self.assertIn("note: plan not found.", result)
+        self.assertIn("message: Owner decision for missing.md/task: Tomorrow", result)
+
+    def test_decide_prints_the_full_unsaved_decision_in_compact_output(self):
+        decision = "Use the current scope. " * 30 + "End."
+        result = self.run_orch("decide", "missing", "task", decision, want=1)
+        message = "".join([result.splitlines()[1], *(line[2:] for line in result.splitlines()[2:-1])])
+        self.assertIn(decision, message)
+
+    def test_tick_requires_matching_assignment_harness_and_contiguous_t3_pages(self):
+        self.plan.write_text(HEADER + "- Owner thread: owner-a\n")
+        workers = ["00000000-0000-4000-8000-00000000000" + str(i) for i in range(1, 4)]
+        for tag, worker in zip(("t3", "codex", None), workers):
+            flags = ("--thread-harness", tag) if tag else ()
+            self.run_orch("item", "sample", worker, "--new", "--state", "running", "--thread", worker, *flags)
+        pages = []
+        for cursor, next_cursor in ((0, 10), (10, 20), (20, None)):
+            page = self.root / f"page-{cursor}.json"
+            page.write_text(json.dumps({"cursor": cursor, "structuredContent": {"threads": [], "nextCursor": next_cursor}}))
+            pages.append(page)
+        for incomplete in ((pages[0], pages[2]), (pages[2],)):
+            output = self.run_orch("tick", "--from", "t3", *incomplete)
+            self.assertIn("3 unobserved", output)
+            self.assertNotIn("not open", output)
+        output = self.run_orch("tick", "--from", "t3", *reversed(pages))
+        self.assertIn("1 not open, 2 unobserved", output)
+        self.assertIn("Worker ID: " + workers[0], output)
+        sessions = self.root / "sessions"
+        sessions.mkdir()
+        output = self.run_orch("tick", "--from", "codex", sessions)
+        self.assertIn("1 not open, 2 unobserved", output)
+        self.assertIn("Worker ID: " + workers[1], output)
+
     def test_decide_uses_configured_blocked_state_for_an_owner_wait(self):
         self.plan.write_text(HEADER + "- Owner thread: owner-a\n", encoding="utf-8")
         self.assets.write_text("preferences: {board: {state_prefixes: {needs-owner: [ask], blocked: [paused]}}}\n",
@@ -96,6 +141,25 @@ class PlanItems(unittest.TestCase):
         self.assertEqual((updated["state"], updated["readiness"]), ("paused", "blocked"))
         self.assertFalse(updated["needs_owner"])
 
+    def test_dispatch_replays_and_replacement_preserve_peer_harnesses(self):
+        codex_id = "00000000-0000-4000-8000-000000000001"
+        self.run_orch("item", "sample", "Task", "--new")
+        item = self.board()["items"][0]["id"]
+        for step, worker, tag in (("first", "worker-a", "t3"), ("second", codex_id, "codex")):
+            command = ("item", "sample", item, "--dispatch", step)
+            self.run_orch(*command)
+            record = (*command, "--thread", worker)
+            self.run_orch(*record)
+            self.run_orch(*record, "--thread-harness", tag)
+            self.assertIn("dispatch already recorded", self.run_orch(*record, "--thread-harness", tag))
+        self.assertEqual(self.board()["items"][0]["thread_harnesses"], {"worker-a": "t3", codex_id: "codex"})
+        updated = json.loads(self.run_orch("item", "sample", item, "--replace-thread", "worker-a",
+                                          "--thread", "worker-b", "--thread-harness", "t3", "--json"))
+        self.assertEqual(updated["thread_harnesses"], {"worker-b": "t3", codex_id: "codex"})
+        updated = json.loads(self.run_orch("item", "sample", item, "--thread", "", "--json"))
+        self.assertEqual(updated["threads"], [])
+        self.assertNotIn("thread_harnesses", updated)
+
     def test_open_listings_route_missing_workers_per_item_and_day(self):
         worker = "00000000-0000-4000-8000-000000000009"
         for harness in ("t3", "codex"):
@@ -105,16 +169,18 @@ class PlanItems(unittest.TestCase):
                 plan = plans / "plan.md"
                 plan.write_text(HEADER + "- Owner thread: owner-a\n"
                                 "| ID | Item | State | Needs owner | Threads |\n|---|---|---|---|---|\n"
-                                f"| first | First | running | no | {worker}, second-worker |\n"
-                                f"| second | Second | running | no | {worker} |\n"
+                                "| first | First | running | no | |\n"
+                                "| second | Second | running | no | |\n"
                                 "| done | Done | done | no | done-worker |\n", encoding="utf-8")
+                for item in ("first", "second"):
+                    self.run_orch("item", plan, item, "--thread", worker, "--thread-harness", harness)
                 if harness == "t3":
                     listing = self.root / "listing.json"
-                    listing.write_text(json.dumps({"threads": [], "nextCursor": "next-page"}))
+                    listing.write_text(json.dumps({"threads": [], "nextCursor": 1, "total": 1}))
                     partial = self.run_orch("tick", "--plans-dir", plans, "--from", harness, listing)
                     self.assertIn("refresh the snapshot", partial)
                     self.assertNotIn("not open", partial)
-                    listing.write_text(json.dumps({"threads": [], "nextCursor": None}))
+                    listing.write_text(json.dumps({"threads": [], "nextCursor": None, "total": 0}))
                 else:
                     listing = self.root / "sessions"
                     listing.mkdir()
@@ -606,8 +672,8 @@ class PlanItems(unittest.TestCase):
             {"threadId": "worker-b", "status": "waiting", "updatedAt": newer},
         ], "nextCursor": None}), encoding="utf-8")
         expected = [
-            {"id": "worker-a", "status": "running", "last_activity_at": newer, "last_run_outcome": "unknown"},
-            {"id": "worker-b", "status": "waiting", "last_activity_at": newer, "last_run_outcome": "unknown"},
+            {"id": "worker-a", "status": "running", "last_activity_at": newer, "last_run_outcome": "unknown", "harness": "t3"},
+            {"id": "worker-b", "status": "waiting", "last_activity_at": newer, "last_run_outcome": "unknown", "harness": "t3"},
         ]
         for order in (pages, pages[::-1]):
             with self.subTest(first_page=order[0].name):
