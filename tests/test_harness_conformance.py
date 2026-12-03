@@ -6,6 +6,7 @@ import tempfile
 import unittest
 
 from tests._isolation import isolate_module as setUpModule, run_cli
+from tests.harness_fixture_evidence import harness_fixture_evidence
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "skills/agent-orchestration/scripts"
@@ -17,19 +18,17 @@ NOW = "2026-11-20T20:02:00Z"
 
 class HarnessConformance(unittest.TestCase):
     def replay(self, harness, root):
-        from orch_core import _harness_fixture_evidence
-
         fixture = json.loads((FIXTURES / f"{harness}.json").read_text(encoding="utf-8"))
         self.assertEqual((fixture["schema"], fixture["harness"]), (1, harness))
-        evidence = _harness_fixture_evidence(fixture)
+        evidence = harness_fixture_evidence(fixture)
         self.assertTrue(evidence["stopped"])
-        self.assertFalse(_harness_fixture_evidence({**fixture, "stop": {}})["stopped"])
-        self.assertFalse(_harness_fixture_evidence({**fixture, "cancel": {}})["stopped"])
+        self.assertFalse(harness_fixture_evidence({**fixture, "stop": {}})["stopped"])
+        self.assertFalse(harness_fixture_evidence({**fixture, "cancel": {}})["stopped"])
         if harness == "t3":
             self.assertEqual(evidence["capability"], {
                 "pool-a": "supported", "pool-b": "supported", "pool-c": "unsupported", "pool-d": "unknown",
             })
-            self.assertFalse(_harness_fixture_evidence({
+            self.assertFalse(harness_fixture_evidence({
                 **fixture, "stop": {**fixture["stop"], "hasPendingChildRuns": True},
             })["stopped"])
             self.assertEqual(evidence["effective"], "pool-a:engine-b@high")
@@ -38,18 +37,18 @@ class HarnessConformance(unittest.TestCase):
             available = "@" + str(discovery)
         else:
             self.assertEqual(evidence["capability"], {"high": "supported"})
-            self.assertEqual(_harness_fixture_evidence({
+            self.assertEqual(harness_fixture_evidence({
                 **fixture, "requested": "pool-a:engine-a@low",
             })["capability"], {"low": "unsupported"})
-            self.assertEqual(_harness_fixture_evidence({
+            self.assertEqual(harness_fixture_evidence({
                 **fixture, "discovery": {},
             })["capability"], {"high": "unknown"})
-            self.assertFalse(_harness_fixture_evidence({
+            self.assertFalse(harness_fixture_evidence({
                 **fixture, "stop": {**fixture["stop"], "payload": {**fixture["stop"]["payload"], "turn_id": "another-turn"}},
             })["stopped"])
             self.assertEqual(evidence["effective"], fixture["requested"])
             available = ",".join(evidence["available"])
-        self.assertIsNone(_harness_fixture_evidence({**fixture, "effective": {}})["effective"])
+        self.assertIsNone(harness_fixture_evidence({**fixture, "effective": {}})["effective"])
         assets = root / "assets.yaml"
         assets.write_text(
             "providers:\n  - id: pool-a\n    status: ok\n  - id: pool-b\n    status: exhausted\n"

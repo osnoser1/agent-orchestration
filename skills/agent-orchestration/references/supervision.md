@@ -75,9 +75,11 @@ On a reconciliation action, recover the child by request ID or replay the same r
 
 ## Context refresh at batch boundaries
 
-At a batch boundary, when this conversation's context exceeds about 300K tokens (the harness's context meter, or the latest call's input tokens), refresh durable state and restart from the plan file: on T3 Code, `t3_thread_send` to this thread with `freshContext: true`, `mode: queue`, and a message naming the plan file; elsewhere, a new conversation from the plan file (`references/orchestrator.md`). Above that size, every child message and notice costs more than rebuilding from the plan file.
+At a batch boundary, refresh when the harness reports that the remaining context budget has reached its reserve. If the harness gives a compaction or context warning, use that signal even without a meter. With only a usage estimate (such as the latest call's input tokens), refresh above about 300K tokens. After compaction, reload the durable plan before resuming work.
 
-*Done when*: past about 300K tokens at a batch boundary, the conversation has restarted from a plan file that `plan-check` passes.
+To refresh, checkpoint the plan and restart from it: on T3 Code, `t3_thread_send` to this thread with `freshContext: true`, `mode: queue`, and a message naming the plan file; elsewhere, follow the new-conversation route in `references/orchestrator.md`.
+
+*Done when*: any refresh trigger at the boundary has led to a fresh context (or compacted turn) using a plan file that `plan-check` passes.
 
 ## Completion notices
 

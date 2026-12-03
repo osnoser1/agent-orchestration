@@ -4,7 +4,7 @@ description: Orchestrate coding work across subagents and models by complexity, 
 license: MIT
 compatibility: Any harness with subagents. Optional helper script requires Python 3.9+ (stdlib only).
 metadata:
-  version: "0.51.0"
+  version: "0.51.1"
 ---
 
 # Agent orchestration
@@ -35,7 +35,7 @@ Run `scripts/orch.py select` (`--role implementer|reviewer|orchestrator`) and fo
 ## 4. Brief
 Orchestrators: [route implementation before editing](references/orchestrator.md#route-implementation).
 
-Send one outcome per worker with the selected provider instance, model, and effort (`references/harnesses.md`). Fill `references/brief-template.md`, then verify the effective selection. A `retro` brief includes its publish lane (`references/improvement.md`). Persist staged or multi-item state, supervise non-notifying children, and act on each completion notice in the same turn (`references/supervision.md`).
+Send one outcome per worker with the selected provider instance, model, and effort (`references/harnesses.md`). Fill `references/brief-template.md`, then verify the effective selection. Retro briefs follow the [dispatch and landing lanes](references/improvement.md#friction-and-the-retro-loop). Persist staged or multi-item state, supervise non-notifying children, and act on each completion notice in the same turn (`references/supervision.md`).
 
 *Done when*: all applicable brief fields are filled, effective settings are verified, staged and multi-item state persists locally, and every non-notifying child has active supervision.
 
@@ -72,19 +72,3 @@ Update your plan with `orch.py item` at each state change and run `item sync` at
 Phase boundary: run `orch.py board --mine <your-thread-id>` and follow its `action:` lines.
 
 *Done when*: routine decisions are reported one line each and every listed high-impact or taste gate waits for one explicit approval.
-
-## References (load on demand)
-- `references/selection.md` — every run: rubric, tier floors, risk triggers, effort knee, filter and ranking.
-- `references/fallbacks.md` — unavailable model: `ui_fallback`, `below_tier` staging, follow-ups.
-- `references/review.md` — reviewer step: tier, fallback order, rounds, attestation, evidence pack.
-- `references/orchestrator.md` — orchestrator or launch: ladder, own quota, production changes, `orch.py launch`.
-- `references/escalation.md` — escalation: `rework`, findings, `STATUS: ESCALATE`.
-- `references/supervision.md` — batches and children: deferred launch, durable state, supervision, rebalance, refusal, retries, replacements.
-- `references/verification.md` — quality gates: evidence, scope, doc review, design checkpoints, pre-landing, infra reruns.
-- `references/harnesses.md` — harness: delegation surface, quota recovery order, requested-vs-effective check, command matrix.
-- `references/brief-template.md` — brief: layout and report sections.
-- `references/repo-policy.md` — repo policy: contract, precedence, brief forwarding.
-- `references/quota-errors.md` — quota error: probe thresholds, exit codes, reset parsing.
-- `references/assets-updates.md` — user-reported facts: plain-language `assets.yaml` edits.
-- `references/research-unrated.md` — unrated model: one-time scoring.
-- `references/improvement.md` — ledger and retros: logging, friction and retro dispatch, ladder calibration, upstream findings, updates.

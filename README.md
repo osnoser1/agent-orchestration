@@ -156,6 +156,18 @@ Run `python3 tools/repo.py perf` and paste its summary in the PR body. It interl
 
 Run `repo.py perf --suite` for slow-test timings and a 60 s wall budget (`--suite-seconds`). CI runs three partitions with a 90 s budget each and selects them with `--shard INDEX/COUNT` (default `1/1`). The `check-pr` line delta warns above +250 lines (`--orch-line-warning`).
 
+Run `python3 tools/repo.py load --full` to inspect the [route map](tools/workflow-load.json).
+It models representative branches with working Python and available tooling. Each estimate counts
+the full entrypoint and the selected Markdown files or sections (including subsections), counting
+overlapping lines once. The shared harness matrix is counted as one section. Extra branches,
+dynamic assets, tool output, and conversation history are outside the estimate. Approximate tokens
+round up at four characters per token.
+
+Update the route map when a workflow changes its reading route. `check-pr` verifies that each
+selection is reachable from the entrypoint or another selected section and prints signed deltas
+between the merge base and committed head. A base that predates the map uses the head's map for
+both estimates.
+
 Run `python3 tools/repo.py behaviour` to replay the skill’s behavioural fixtures offline. The [behaviour evaluation guide](tests/fixtures/behaviour/README.md) covers fixtures and opt-in paired model runs.
 
 Run `python3 tools/repo.py conformance` to replay versioned harness evidence offline. The [harness fixture guide](tests/fixtures/conformance/README.md) covers version checks and opt-in live capture.

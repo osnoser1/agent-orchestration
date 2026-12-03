@@ -6,7 +6,8 @@ Stdlib only, Python 3.9+; run it as `python3 -I tools/repo.py <command>`.
 Commands:
   check [--base REF] [--root DIR]   repo-wide rules; exit 0 ok, 1 on any `error:` line
   check --self-test                 build broken fixture trees and assert every rule fires
-  check-pr --body-file FILE         validate required sections for PRs that change the skill
+  check-pr --body-file FILE         report workflow deltas and validate skill PR bodies
+  load                             estimate Markdown loaded by common workflows
   bump X.Y.Z | --next PART          write a new, higher version to every file in tools/versions.json
   behaviour [--live ...]           replay action traces or opt into paired live evaluation
   conformance [--harness ID ...]   replay versioned harness evidence offline
@@ -56,6 +57,7 @@ import glob
 import importlib.util
 import json
 import os
+import posixpath
 from pathlib import Path
 import re
 import shutil
@@ -104,6 +106,7 @@ FENCE_OPEN_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
 FENCE_CLOSE_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})\s*$")  # a closing fence carries no info string
 SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 SKILL_PATH = "skills/agent-orchestration/"
+LOAD_ROUTES = "tools/workflow-load.json"
 ORCH_ENTRY = SKILL_PATH + "scripts/orch.py"
 ORCH_CORE = SKILL_PATH + "scripts/orch_core.py"
 ORCH_SOURCES = {ORCH_ENTRY, ORCH_CORE}
@@ -254,23 +257,26 @@ def blank_code(text, inline=True):
     return "\n".join(out)
 
 
-def heading_slugs(text):
-    """GitHub-style anchors: ATX headings (emphasis markers dropped) and `<a id|name>` tags. Setext headings are not read."""
-    slugs, seen = set(), {}
-    body = blank_code(text, inline=False)
-    slugs.update(a.lower() for a in ANCHOR_TAG_RE.findall(body))
-    for line in body.split("\n"):
-        m = re.match(r"^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$", line)
+def markdown_headings(body):
+    """Yield (line, depth, GitHub slug) from Markdown with fenced blocks blanked."""
+    seen = {}
+    for index, line in enumerate(body.split("\n")):
+        m = re.match(r"^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$", line)
         if not m:
             continue
-        title = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", m.group(1))
+        title = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", m.group(2))
         title = re.sub(r"[`*]", "", title)
         title = re.sub(r"(?<![A-Za-z0-9])_+(\S.*?)_+(?![A-Za-z0-9])", r"\1", title)  # _emphasis_, not snake_case
         slug = re.sub(r"[^\w\- ]", "", title.lower()).replace(" ", "-")
         n = seen.get(slug, 0)
         seen[slug] = n + 1
-        slugs.add(slug if n == 0 else "%s-%d" % (slug, n))
-    return slugs
+        yield index, len(m.group(1)), slug if n == 0 else "%s-%d" % (slug, n)
+
+
+def heading_slugs(text):
+    """GitHub-style ATX and explicit HTML anchors."""
+    body = blank_code(text, inline=False)
+    return {a.lower() for a in ANCHOR_TAG_RE.findall(body)} | {slug for _, _, slug in markdown_headings(body)}
 
 
 # ---------- rule: version ----------
@@ -888,6 +894,144 @@ def cmd_check(root, base, out=print, full=False):
     return 1 if report.errors else 0
 
 
+# ---------- workflow load ----------
+LOAD_PATH = re.compile(r"references/[\w.-]+\.md")
+LOAD_ANCHOR = re.compile(r"[\w-]+")
+LOAD_BARE = re.compile(r"`(references/[\w.-]+\.md(?:#[\w-]+)?)`")
+
+
+def load_pointers(file, prose):
+    """Resolve the skill's inline links and code-form reference pointers."""
+    for match in INLINE_LINK_RE.finditer(prose):
+        path, _, anchor = match[1].partition("#")
+        if path and not SCHEME_RE.match(path):
+            yield posixpath.normpath(posixpath.join(posixpath.dirname(file), path)), anchor
+        elif not path and anchor:
+            yield file, anchor
+    for match in LOAD_BARE.finditer(prose):
+        path, _, anchor = match[1].partition("#")
+        yield path, anchor
+
+
+def load_counts(text):
+    return len(text.split()), (len(text) + 3) // 4
+
+
+def workflow_load(read, manifest):
+    """Return entrypoint budget and (words, approximate tokens, selected routes) per workflow."""
+    if not isinstance(manifest, dict) or not manifest:
+        raise ValueError(f"{LOAD_ROUTES} must map workflow names to routes")
+    documents = {}
+
+    def document(file):
+        if file not in documents:
+            text = read(SKILL_PATH + file)
+            prose = blank_code(text, inline=False)
+            lines = text.splitlines(keepends=True)
+            headings = list(markdown_headings(prose))
+            sections = {
+                slug: range(start, next((line for line, level, _ in headings[i + 1:] if level <= depth), len(lines)))
+                for i, (start, depth, slug) in enumerate(headings)
+            }
+            documents[file] = (text, prose.split("\n"), lines, sections)
+        return documents[file]
+
+    entry, prose, _, _ = document("SKILL.md")
+    entry_points = set(load_pointers("SKILL.md", "\n".join(prose)))
+    result = {}
+    for name, routes in manifest.items():
+        if (not name.strip() or not name.isprintable() or not isinstance(routes, list) or not routes
+                or any(not isinstance(route, str) for route in routes) or len(set(routes)) != len(routes)):
+            raise ValueError(f"{LOAD_ROUTES}: {name!r} needs a nonempty list of unique routes")
+        pending = {}
+        for route in routes:
+            file, _, anchor = route.partition("#")
+            if not LOAD_PATH.fullmatch(file) or ("#" in route and not LOAD_ANCHOR.fullmatch(anchor)):
+                raise ValueError(f"{name}: invalid route {route!r}")
+            _, _, lines, sections = document(file)
+            if anchor and anchor not in sections:
+                raise ValueError(f"{name}: route {route} has no such section")
+            pending[(file, anchor)] = sections[anchor] if anchor else range(len(lines))
+
+        reachable = set(entry_points)
+        selected = {}
+        while pending:
+            ready = [key for key in pending if key in reachable or (key[0], "") in reachable]
+            if not ready:
+                file, anchor = next(iter(pending))
+                route = file + ("#" + anchor if anchor else "")
+                raise ValueError(f"{name}: {route} is not routed from SKILL.md or a selected section")
+            for file, anchor in ready:
+                span = pending.pop((file, anchor))
+                _, prose, _, sections = document(file)
+                selected.setdefault(file, set()).update(span)
+                reachable.update(load_pointers(file, "\n".join(prose[span.start:span.stop])))
+                reachable.update((file, slug) for slug, child in sections.items()
+                                 if span.start <= child.start and child.stop <= span.stop)
+
+        loaded = "\n".join("".join(document(file)[2][i] for i in sorted(indices))
+                           for file, indices in selected.items())
+        result[name] = (*load_counts(entry + "\n" + loaded), routes)
+    return len(split_frontmatter(entry)[1].split()), result
+
+
+def cmd_load(root, full=False, out=print):
+    def read(path):
+        return read_text(root, path)
+
+    try:
+        words, workflows = workflow_load(read, json.loads(read(LOAD_ROUTES)))
+    except (OSError, ValueError) as exc:
+        out(f"error: load: {exc}")
+        out(f"error: 1 problem(s); action: fix {LOAD_ROUTES} or its Markdown targets and rerun load")
+        return 1
+    out(f"SKILL.md body: {words}/{SKILL_WORD_BUDGET} words")
+    summaries = []
+    for name, (words, tokens, routes) in workflows.items():
+        summaries.append(f"{name}: {words} words, ~{tokens} tokens ({len(routes)} reference selections)")
+        if full:
+            summaries.extend(f"  {route}" for route in routes)
+    for line in capped(summaries, full):
+        out(line)
+    out(f"ok: estimated {len(workflows)} workflows (SKILL.md included; 4 characters per approximate token)")
+    return 0
+
+
+def pr_load_deltas(root, base, run):
+    """Compare committed docs and route maps, seeded by HEAD before the map existed."""
+    def git(*args):
+        rc, output = run(["git", *args], root)
+        if rc:
+            raise ValueError(f"cannot read workflow load evidence with git {args[0]} ({args[1]})")
+        return output
+
+    def measure(ref, routes):
+        def read(path):
+            return git("show", f"{ref}:{path}")
+
+        return workflow_load(read, routes)
+
+    # Old repositories and isolated PR-check fixtures have no report to compare.
+    if LOAD_ROUTES not in git("ls-tree", "--name-only", "HEAD", "--", LOAD_ROUTES).splitlines():
+        if LOAD_ROUTES in git("ls-tree", "--name-only", base, "--", LOAD_ROUTES).splitlines():
+            raise ValueError(f"restore {LOAD_ROUTES} in HEAD")
+        return []
+    merge_base = git("merge-base", base, "HEAD").strip()
+    head_routes = json.loads(git("show", f"HEAD:{LOAD_ROUTES}"))
+    base_routes = head_routes
+    if LOAD_ROUTES in git("ls-tree", "--name-only", merge_base, "--", LOAD_ROUTES).splitlines():
+        base_routes = json.loads(git("show", f"{merge_base}:{LOAD_ROUTES}"))
+    _, before = measure(merge_base, base_routes)
+    _, after = measure("HEAD", head_routes)
+    empty = (0, 0, [])
+    deltas = []
+    for name in dict.fromkeys([*after, *before]):
+        words, tokens, _ = after.get(name, empty)
+        old_words, old_tokens, _ = before.get(name, empty)
+        deltas.append(f"load delta {name}: {words - old_words:+d} words, {tokens - old_tokens:+d} approx tokens")
+    return deltas
+
+
 # ---------- check-pr ----------
 PR_HEADING = re.compile(r"^ {0,3}(#{1,2})[ \t]+(.*)$", re.M)
 PR_CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`)[^\n]*?(?<!`)\1(?!`)")
@@ -936,7 +1080,7 @@ def pr_body_errors(body):
             yield "fill in ## %s" % title
 
 
-def cmd_check_pr(root, base, body_file, out=print, run=sh, orch_line_warning=ORCH_LINE_WARNING):
+def cmd_check_pr(root, base, body_file, out=print, run=sh, orch_line_warning=ORCH_LINE_WARNING, full=False):
     if not base or base.startswith("-"):
         rc, diff = 1, ""
     else:
@@ -952,6 +1096,14 @@ def cmd_check_pr(root, base, body_file, out=print, run=sh, orch_line_warning=ORC
             delta += int(fields[0]) - int(fields[1])
     warning = f" (warning: exceeds +{orch_line_warning}; explain the growth in the PR)" if delta > orch_line_warning else ""
     out(f"orch.py line delta (entry + implementation): {delta:+d}{warning}")
+    try:
+        load_deltas = pr_load_deltas(root, base, run)
+    except ValueError as exc:
+        out(f"error: check-pr: {exc}")
+        out(f"error: 1 problem(s); action: fix {LOAD_ROUTES} or its Markdown targets and rerun check-pr")
+        return 1
+    for line in capped(load_deltas, full):
+        out(line)
     if not diff:
         out("ok: PR does not change the published skill")
         return 0
@@ -1666,11 +1818,12 @@ def build_parser():
     c = add("check", "run repo-wide rules", "check --base origin/main")
     c.add_argument("--base", help="git ref (e.g. origin/main): shipped changes since the merge-base need a version bump")
     c.add_argument("--self-test", action="store_true", help="assert every rule fires on a broken fixture tree")
-    p = add("check-pr", "require three PR body sections when the published skill changes", "check-pr --body-file pr.md")
+    p = add("check-pr", "report workflow deltas and validate required skill PR body sections", "check-pr --body-file pr.md")
     p.add_argument("--base", default="origin/main", help="PR base ref (default: origin/main)")
     p.add_argument("--body-file", required=True, help="file containing the PR body in Markdown")
     p.add_argument("--orch-line-warning", type=int, default=ORCH_LINE_WARNING,
                    help=f"warn above this net increase in lines (default: {ORCH_LINE_WARNING})")
+    add("load", "estimate Markdown loaded by common workflows", "load --full")
     perf = add("perf", "guard offline CLI latency or unit suite wall time", "perf --runs 7")
     perf.add_argument("--runs", type=int, default=7, help="samples per command after one warmup (default: 7)")
     perf.add_argument("--tolerance-percent", type=float, default=20, help="baseline tolerance percent (default: 20)")
@@ -1723,7 +1876,10 @@ def main(argv=None):
     if a.cmd == "check":
         return cmd_self_test(full=a.full) if a.self_test else cmd_check(os.path.abspath(a.root), a.base, full=a.full)
     if a.cmd == "check-pr":
-        return cmd_check_pr(os.path.abspath(a.root), a.base, a.body_file, orch_line_warning=a.orch_line_warning)
+        return cmd_check_pr(os.path.abspath(a.root), a.base, a.body_file,
+                            orch_line_warning=a.orch_line_warning, full=a.full)
+    if a.cmd == "load":
+        return cmd_load(os.path.abspath(a.root), full=a.full)
     if a.cmd == "perf":
         return cmd_perf(a)
     if a.cmd == "bump":

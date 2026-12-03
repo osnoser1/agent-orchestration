@@ -807,6 +807,10 @@ class RepoContract(unittest.TestCase):
         self.repo._append(skill_pr, "skills/agent-orchestration/SKILL.md", "\nSkill change\n")
         subprocess.run(["git", *self.repo.GIT_FIXTURE_CFG, "commit", "-qam", "skill change"], cwd=skill_pr, check=True)
         self.repo._write(skill_pr, "body.md", "## Generality\n<!-- Fill in -->\n## Configurability\nTBD\n")
+        load_root = self.fixture()
+        self.repo._write(load_root, self.repo.LOAD_ROUTES, json.dumps({
+            f"workflow {i:02d}": ["references/harnesses.md#harnesses"] for i in range(12)
+        }))
         return {
             "check": [
                 Case(["check", "--root", broken], 25, CHECK_FINAL, rc=1, last="missing099", env=missing_terms),
@@ -821,6 +825,11 @@ class RepoContract(unittest.TestCase):
                 Case(["check-pr", "--body-file", "unused.md", "--root", private, "--base", "HEAD"], 2, CHECK_FINAL),
                 Case(["check-pr", "--body-file", "body.md", "--base", "HEAD~1", "--root", skill_pr], 5, CHECK_FINAL, rc=1,
                      cwd=skill_pr, shows=("fill in ## Generality", "fill in ## Configurability", "expected one ## Determinism")),
+            ],
+            "load": [
+                Case(["load", "--root", load_root], 13, CHECK_FINAL, last="workflow 11:",
+                     shows=("… 2 more (rerun with --full)",), hides=("  references/harnesses.md#harnesses",)),
+                Case(["load", "--root", clean], 2, CHECK_FINAL, rc=1),
             ],
             "bump": [
                 Case(lambda: ["bump", "1.1.0", "--root", self.fixture()], 1, CHECK_FINAL),
