@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from hashlib import sha256
 import json
 import os
 import shlex
@@ -538,6 +539,7 @@ class PlanItems(unittest.TestCase):
         self.run_orch("item", "sample", item, "--repo", self.root, "--thread=" + "x" * 260)
 
     def test_batch_tick_classifies_and_routes_once_per_day(self):
+        self.assets.write_text("preferences:\n  ledger: {usage_enabled: true}\n", encoding="utf-8")
         self.plan.write_text(HEADER + "- Owner thread: owner-a\n", encoding="utf-8")
         other = self.plans / "second.md"
         other.write_text(HEADER, encoding="utf-8")
@@ -595,6 +597,11 @@ class PlanItems(unittest.TestCase):
         for count in ("4 healthy", "1 slow", "1 unobserved"):
             self.assertIn(count, first)
         same_day = self.run_orch("tick", *args)
+        ledger = self.root / "ledger.jsonl"
+        claim, = [json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual((claim["event"], claim["classification"], claim["ref"]),
+                         ("stalled-tick", "stalled", rows["stalled"]))
+        self.assertEqual(claim["thread_key"], sha256(b"owner-a").hexdigest())
         self.assertNotIn("orchestrator:", same_day)
         self.assertIn("provide verified observations for unlisted", same_day.splitlines()[-1])
         board = json.loads(self.run_orch("board", "--json"))
@@ -911,6 +918,8 @@ class PlanItems(unittest.TestCase):
         self.assertEqual(self.plan.read_bytes(), before)
 
     def test_nudge_age_tracks_plan_even_with_fresh_threads_and_claims_once_per_day(self):
+        self.assets.write_text("preferences:\n  ledger: {usage_enabled: true}\n", encoding="utf-8")
+        ledger = self.root / "ledger.jsonl"
         self.run_orch("item", self.plan, "Item one")
         ts = datetime.fromisoformat("2026-11-19T21:00:00+00:00").timestamp()
         os.utime(self.plan, (ts, ts))
@@ -921,11 +930,16 @@ class PlanItems(unittest.TestCase):
         self.assertFalse(self.board(now="2026-11-20T20:59:59Z")["stale"])
         display = self.board()
         self.assertEqual((display["age_hours"], display["stale"], display["owning_thread"]), (24, True, "owner-thread"))
+        self.assertFalse(ledger.exists())
         claim = self.board("--nudge")
         self.assertEqual(claim["nudge"]["key"], display["nudge"]["key"])
         self.assertEqual(claim["nudge"]["thread"], "owner-thread")
         self.assertIsNone(self.board("--nudge")["nudge"])
         self.assertIsNone(self.board()["nudge"])
+        event, = [json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual((event["event"], event["reason"], event["ts"]),
+                         ("board-nudge", "stale", "2026-11-20T21:00:00+00:00"))
+        self.assertEqual(event["thread_key"], sha256(b"owner-thread").hexdigest())
         tomorrow = self.board("--nudge", now="2026-11-21T00:00:00Z")
         self.assertNotEqual(tomorrow["nudge"]["key"], claim["nudge"]["key"])
         out = self.run_orch("tick", snapshot)
@@ -933,6 +947,51 @@ class PlanItems(unittest.TestCase):
         self.assertIn("orch.py item", out.splitlines()[-1])
         self.assertNotIn("item sync", out)
         self.assertNotIn("orch.py item", self.run_orch("tick", snapshot))
+
+    def test_quality_claim_io_failure_preserves_board_and_tick_decisions(self):
+        self.assets.write_text("preferences:\n  ledger: {usage_enabled: true}\n", encoding="utf-8")
+        (self.root / "ledger.jsonl").mkdir()
+        self.plan.write_text(HEADER + "- Owner thread: owner-a\n", encoding="utf-8")
+        self.run_orch("item", self.plan, "Stalled task", "--state", "in progress", "--thread", "idle-worker")
+        old = "2026-11-19T20:00:00Z"
+        stamp = datetime.fromisoformat(old).timestamp()
+        os.utime(self.plan, (stamp, stamp))
+        board = json.loads(self.run_orch("board", "--nudge", "--json"))
+        self.assertIsNotNone(board["plans"][0]["nudge"])
+        self.assertIn("send the listed daily nudges", board["decision"])
+        self.assertTrue(any("quality claim telemetry could not be written" in note for note in board["notes"]))
+        self.assertIsNone(self.board("--nudge")["nudge"])
+
+        snapshot = self.root / "snapshot.json"
+        snapshot.write_text(json.dumps({"threads": [
+            {"id": "idle-worker", "status": "idle", "last_activity_at": old,
+             "last_run_outcome": "completed", "pending_background_work": True},
+        ]}), encoding="utf-8")
+        out = self.run_orch("tick", "--plans-dir", self.plans, "--snapshot", snapshot)
+        self.assertIn("quality claim telemetry could not be written", out)
+        self.assertIn("action: route the listed blocks", out.splitlines()[-1])
+        self.assertNotIn("quality claim telemetry", self.run_orch("tick", "--plans-dir", self.plans, "--snapshot", snapshot))
+
+    def test_quality_claims_follow_usage_for_invalid_or_unreadable_ledger_policy(self):
+        self.assets.write_text("preferences:\n  ledger: {usage_enabled: true}\n", encoding="utf-8")
+        self.plan.write_text(HEADER + "- Owner thread: owner-a\n", encoding="utf-8")
+        self.run_orch("item", self.plan, "Stalled task", "--state", "in progress", "--thread", "idle-worker")
+        stamp = datetime.fromisoformat("2026-11-19T20:00:00Z").timestamp()
+        os.utime(self.plan, (stamp, stamp))
+        (self.root / ".agents").mkdir()
+        policy = self.root / ".agents" / "orchestration.md"
+        ledger = self.root / "ledger.jsonl"
+        for day, contents in enumerate((b'- Ledger: {"usage_enabled":"no"}\n', b"\xff"), 20):
+            with self.subTest(day=day):
+                policy.write_bytes(contents)
+                now = f"2026-11-{day}T21:00:00Z"
+                usage = self.run_orch("usage", "--from", "manual", "--role", "orchestrator",
+                                      "--run-id", "sample-run", now=now, want=1)
+                self.assertTrue(usage.startswith("error: 1 problem(s); action: "), usage)
+                self.assertIn("valid UTF-8 Ledger policy", usage)
+                board = self.board("--nudge", now=now)
+                self.assertIsNotNone(board["nudge"])
+                self.assertFalse(ledger.exists())
 
     def test_report_repeats_item_hint_until_state_is_recorded(self):
         (self.root / ".agents").mkdir()

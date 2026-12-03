@@ -1,7 +1,8 @@
 """Normalize numeric run observations and compare recorded context refreshes."""
 
+from bisect import bisect_left
 from collections import Counter, defaultdict, deque
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from io import BytesIO
 import json
@@ -53,6 +54,30 @@ T3_FIELDS = {
 COUNTERS = ("input_tokens", "output_tokens", "cached_input_tokens", "cache_write_input_tokens")
 METRICS = tuple(T3_FIELDS)
 QUALITY = {"rework": "rework", "stall": "stall", "missed_notice": "missed notice"}
+QUALITY_WINDOW_MINUTES = 30
+QUALITY_MIN_TURNS = 5
+QUALITY_EVENT_FIELDS = {
+    "review-round": ("result",),
+    "friction": ("category", "severity", "failure_class"),
+    "escalate": ("cause",),
+    "complete": ("outcome",),
+    "stalled-tick": ("classification",),
+    "board-nudge": ("reason",),
+}
+QUALITY_SIGNALS = {
+    "review-round.result.findings": "rework",
+    "review-round.result.regression": "rework",
+    "review-round.result.design-gap": "rework",
+    "escalate.cause.rework": "rework",
+    "escalate.cause.findings": "rework",
+    "complete.outcome.rework": "rework",
+    "complete.outcome.stall": "stall",
+    "friction.failure_class.context-cap": "stall",
+    "stalled-tick.classification.stalled": "missed_notice",
+    "board-nudge.reason.lag": "missed_notice",
+    "board-nudge.reason.stale": "missed_notice",
+}
+_QUALITY_VALUE = re.compile(r"[A-Za-z0-9_-]+")
 MAX_INTEGER = 2**63 - 1
 PRICES = ("uncached_input_tokens", "cached_input_tokens", "output_tokens")
 CACHE_WRITE = "cache_write_input_tokens"
@@ -82,6 +107,26 @@ def _run_key(source, run_id):
     if source not in SOURCES or not RUN_ID.fullmatch(run_id):
         raise UsageError("pass a harness run or turn ID of 1–200 letters, digits, dots, underscores, colons or dashes")
     return sha256(json.dumps([source, run_id]).encode()).hexdigest()
+
+
+def thread_key(thread):
+    if isinstance(thread, str) and thread.isprintable() and thread.strip():
+        return sha256(thread.encode()).hexdigest()
+    return None
+
+
+def valid_quality_signals(mapping):
+    if not isinstance(mapping, dict):
+        return False
+    for selector, signal in mapping.items():
+        parts = selector.split(".")
+        event, *fields = parts
+        if not isinstance(signal, str) or signal not in QUALITY or event not in QUALITY_EVENT_FIELDS or not fields or len(fields) % 2:
+            return False
+        if any(field not in QUALITY_EVENT_FIELDS[event] or not _QUALITY_VALUE.fullmatch(value)
+               for field, value in zip(fields[::2], fields[1::2])):
+            return False
+    return True
 
 
 def _assignments(items, fields, flag):
@@ -394,7 +439,7 @@ def _cost(usage, prices):
     return round(usd, 12) if _rate(usd) else None
 
 
-def _entry(source, observation, role, ref, resolve_model, estimates=None, model=None):
+def _entry(source, observation, role, ref, resolve_model, estimates=None, model=None, *, repo=None, thread=None):
     values = observation.metrics
     for total, cached in TOTAL_AND_CACHE:
         if values.get(total) is not None and values.get(cached) is not None and values[cached] > values[total]:
@@ -415,6 +460,11 @@ def _entry(source, observation, role, ref, resolve_model, estimates=None, model=
     usage["usd"] = _field(_cost(usage, catalog_model.get("usage_usd_per_million")), "estimated")
     entry = {"event": "usage", "run_key": _run_key(source, observation.run_id), "source": source,
              "role": role, "usage": usage}
+    if role == "orchestrator":
+        if key := thread_key(thread or observation.thread_id):
+            entry["thread_key"] = key
+        if repo:
+            entry["repo"] = repo
     if ref:
         entry["ref"] = ref
     if model:
@@ -426,7 +476,7 @@ def _entry(source, observation, role, ref, resolve_model, estimates=None, model=
     return entry
 
 
-def prepare(a, limit, resolve_model, attribution):
+def prepare(a, limit, resolve_model, attribution, repo):
     if not a.run_id or not a.role:
         raise UsageError("pass --run-id and --role for a single run, --sessions for bulk Claude or Codex, or --input without --run-id for bulk T3")
     run = _run_key(a.source, a.run_id)
@@ -461,8 +511,9 @@ def prepare(a, limit, resolve_model, attribution):
         except (ValueError, RecursionError):
             raise UsageError("pass a valid T3 JSON thread read or Codex JSONL rollout for the selected source") from None
 
-    _, ref = attribution(observation.thread_id)
-    entry = _entry(a.source, observation, a.role, a.ref or ref, resolve_model, estimates, a.model)
+    _, ref, plan_repo = attribution(observation.thread_id)
+    entry = _entry(a.source, observation, a.role, a.ref or ref, resolve_model, estimates, a.model,
+                   repo=repo or plan_repo)
     if a.refresh or previous:
         entry["refresh"] = True
     if previous:
@@ -482,8 +533,8 @@ def bulk_entries(a, limit, resolve_model, attribution, counts, mapped_attributio
         raise UsageError("use --map-from only with bulk Claude or Codex session capture")
 
     def native_attribute(observation):
-        role, ref = attribution(observation.thread_id)
-        return role, ref, False
+        role, ref, repo = attribution(observation.thread_id)
+        return role, ref, repo, None
 
     if a.source == "t3" and a.input and a.sessions is None:
         try:
@@ -525,12 +576,14 @@ def bulk_entries(a, limit, resolve_model, attribution, counts, mapped_attributio
         aliases = _session_aliases(a.map_from, limit, scan)
 
         def attribute(observation):
-            role, ref, _ = native_attribute(observation)
-            if (role, ref) != ("unknown", None) or observation.sidechain:
-                return role, ref, False
-            if isinstance(observation.thread_id, str) and (alias := aliases.get(observation.thread_id)):
-                role, ref = mapped_attribution(alias)
-            return role, ref, (role, ref) != ("unknown", None)
+            role, ref, repo, _ = native_attribute(observation)
+            alias = aliases.get(observation.thread_id) if isinstance(observation.thread_id, str) else None
+            if observation.sidechain or not alias:
+                return role, ref, repo, None
+            if (role, ref) != ("unknown", None):
+                return role, ref, repo, None
+            role, ref, repo = mapped_attribution(alias)
+            return role, ref, repo, alias if (role, ref) != ("unknown", None) else None
 
         spool.seek(0)
         buffered = (Observation(*json.loads(line)) for line in spool)
@@ -588,8 +641,8 @@ def _bulk_rows(observations, source, since, resolve_model, attribution, counts):
                 continue
             if stamp < since:
                 continue
-        role, ref, used_mapping = attribution(observation)
-        yield _entry(source, observation, role, ref, resolve_model), used_mapping
+        role, ref, repo, alias = attribution(observation)
+        yield _entry(source, observation, role, ref, resolve_model, repo=repo, thread=alias), alias is not None
 
 
 def _uncached(usage):
@@ -623,21 +676,137 @@ def _context_bucket(row, window):
     return (0, quartile), label
 
 
-def _format_quality(rows, windows, hide):
+def _identity(row, key):
+    value = row.get(key)
+    return value if isinstance(value, str) and value else None
+
+
+def quality_events(ledger, mapping):
+    selectors, configured = defaultdict(list), defaultdict(set)
+    for selector, signal in mapping.items():
+        event, *fields = selector.split(".")
+        selectors[event].append((tuple(zip(fields[::2], fields[1::2])), signal))
+        configured[event].add(signal)
+    for row in ledger:
+        event = _identity(row, "event")
+        if event not in selectors or not (stamp := _stamp(row.get("ts"))):
+            continue
+        matches = {signal for fields, signal in selectors[event]
+                   if all(row.get(field) == value for field, value in fields)}
+        yield (stamp.timestamp(), _identity(row, "thread_key"), _identity(row, "repo"),
+               _identity(row, "ref"), configured[event], matches)
+
+
+def _thread_scopes(thread, ref):
+    return [("thread", thread, ref), ("any-item", thread)]
+
+
+def _quality_index(events, now, canonical_repo, owners):
+    # Every configured type can establish coverage for its signal, including clean outcomes.
+    recorded, positives = defaultdict(list), defaultdict(list)
+    for stamp, thread, repo, ref, configured, matches in events:
+        if stamp > now:
+            continue
+        repo = canonical_repo(repo)
+        if thread:
+            scopes = _thread_scopes(thread, ref)
+        elif ref and repo:
+            scopes = [("item", repo, ref)]
+            if owner := owners.get((repo, ref)):
+                scopes.extend(_thread_scopes(owner, ref))
+        else:
+            continue
+        for scope in scopes:
+            for signal in configured:
+                recorded[scope, signal].append(stamp)
+            for signal in matches:
+                positives[scope, signal].append(stamp)
+    for index in (recorded, positives):
+        for stamps in index.values():
+            stamps.sort()
+    return recorded, positives
+
+
+def _derived_quality(rows, events, now, window_minutes, canonical_repo, ref_repos, owners):
+    recorded, positives = _quality_index(events, now, canonical_repo, owners)
+    coverage_start, in_range, unlinked = {}, set(), 0
+    derived = []
+    window_seconds = window_minutes * 60
+    for row in rows:
+        when = _stamp(row.get("observed_at"))
+        thread, ref = _identity(row, "thread_key"), _identity(row, "ref")
+        repo = canonical_repo(_identity(row, "repo"))
+        scopes = []
+        if thread:
+            scopes.extend((("thread", thread, ref), ("thread", thread, None)) if ref else (("any-item", thread),))
+        if ref and not repo:
+            candidates = ref_repos.get(ref, ())
+            if len(candidates) == 1:
+                repo = next(iter(candidates))
+        if ref and repo:
+            scopes.append(("item", repo, ref))
+        signals = {}
+        derived.append(signals)
+        if not scopes:
+            unlinked += 1
+        if when is None or not scopes:
+            continue
+        start = when.timestamp()
+        if window_seconds > now - start:
+            continue
+        end = start + window_seconds
+        for signal in QUALITY:
+            for scope in scopes:
+                key = scope, signal
+                if not (timestamps := recorded.get(key)):
+                    continue
+                since = timestamps[0]
+                pos = bisect_left(timestamps, start)
+                if pos < len(timestamps) and timestamps[pos] <= end:
+                    in_range.add(signal)
+                coverage_start[signal] = min(coverage_start.get(signal, since), since)
+                if start < since:
+                    continue
+                stamps = positives.get(key, ())
+                pos = bisect_left(stamps, start)
+                signals[signal] = signals.get(signal, False) or (pos < len(stamps) and stamps[pos] <= end)
+    return derived, coverage_start, in_range, unlinked
+
+
+def _format_quality(rows, windows, derived, hide, minimum):
     buckets = defaultdict(list)
-    for row, window in zip(rows, windows):
-        buckets[_context_bucket(row, window)].append(row)
-    for (_, label), group in sorted(buckets.items()):
+    for row, window, signals in zip(rows, windows, derived):
+        buckets[_context_bucket(row, window)].append((row, signals))
+    coverage = defaultdict(list)
+    assessed = Counter()
+    lines = []
+    for ((kind, _), label), group in sorted(buckets.items()):
         metrics = []
         for key, name in QUALITY.items():
-            values = [_metric(_map(row.get("quality")).get(key)) for row in group]
-            known = [value for value in values if value is not None]
-            metrics.append(f"{name} {sum(value > 0 for value in known)}/{len(known)}" if known else f"{name} unknown")
-        usages = [_map(row.get("usage")) for row in group]
+            eligible = sum(key in signals for _, signals in group)
+            assessed[key] += eligible
+            known = [value for row, _ in group
+                     if (value := _metric(_map(row.get("quality")).get(key))) is not None]
+            observed = sum(value > 0 for value in known)
+            inferred = sum(signals.get(key, False) for _, signals in group)
+            if kind == 0:
+                coverage[key, "observed"].append((observed, len(known)))
+                coverage[key, "derived"].append((inferred, eligible))
+            derived_rate = f"{inferred}/{eligible}" if eligible else "n/a"
+            metrics.append(f"{name} observed {observed}/{len(known)} derived {derived_rate}")
+        usages = [_map(row.get("usage")) for row, _ in group]
         contexts = [value for usage in usages if (value := _value(usage, "context_input_tokens")) is not None]
         estimated = sum(_map(usage.get("context_input_tokens")).get("provenance") == "estimated" for usage in usages)
         size = f"; mean context {_average(contexts)} tokens ({estimated} estimated)" if contexts and not hide else ""
-        yield f"{label}: {len(group)} turn(s){size}; " + ", ".join(metrics)
+        lines.append(f"{label}: {len(group)} turn(s){size}; " + ", ".join(metrics))
+
+    def comparable(rates):
+        positives = [positive for positive, total in rates if total >= minimum]
+        return len(positives) >= 2 and sum(positives) >= minimum
+
+    sparse = [key for key in QUALITY
+              if not any(comparable(coverage[key, provenance]) for provenance in ("observed", "derived"))]
+    return lines, sparse, assessed
 
 
 def _format_comparison(pairs, hide):
@@ -674,7 +843,8 @@ def _format_models(rows, hide):
         yield "; ".join(parts)
 
 
-def context_report(rows, hide, cap, resolve_model, unknown_ratio):
+def context_report(rows, hide, cap, resolve_model, unknown_ratio, *, events, now, window_minutes,
+                   minimum, canonical_repo, ref_repos, owners, enabled):
     windows, unknown = [], Counter()
     for row in rows:
         model = row.get("model")
@@ -687,7 +857,19 @@ def context_report(rows, hide, cap, resolve_model, unknown_ratio):
             unknown[model] += 1
     named = [model for model in unknown if model is not None]
     model = min(named, key=lambda name: (-unknown[name], name)) if named else None
-    return _report_context(rows, windows, hide, cap), sum(unknown.values()) > len(rows) * unknown_ratio, model
+    derived, starts, in_range, unlinked = _derived_quality(rows, events, now.timestamp(), window_minutes,
+                                                 canonical_repo, ref_repos, owners)
+    lines, sparse, assessed = _report_context(rows, windows, derived, hide, cap, minimum)
+    dates = ", ".join(f"{name} {datetime.fromtimestamp(starts[key], timezone.utc).date() if key in starts else 'n/a'}"
+                      for key, name in QUALITY.items())
+    lines.append(f"quality coverage from (UTC): {dates}")
+    if sparse:
+        names = ", ".join(QUALITY[key] for key in sparse)
+        lines.append(f"quality coverage: sparse {names} (minimum {minimum} turns in each of two buckets "
+                     f"and {minimum} positives across covered buckets)")
+    lines.append(f"ok: {len(rows)} orchestrator turn(s)")
+    missing = [QUALITY[key] for key in sparse if key in enabled and (not assessed[key] or key not in in_range)]
+    return lines, sum(unknown.values()) > len(rows) * unknown_ratio, model, missing, unlinked
 
 
 def report(rows, hide, cap, by=None):
@@ -697,9 +879,7 @@ def report(rows, hide, cap, by=None):
             f"ok: {len(rows)} usage row(s)"]
 
 
-def _report_context(rows, windows, hide, cap):
-    if not rows:
-        return ["ok: no matching usage rows"]
+def _report_context(rows, windows, derived, hide, cap, minimum):
     by_run = {row["run_key"]: row for row in rows if isinstance(row.get("run_key"), str)}
     refreshed = [row for row in rows if row.get("refresh") is True]
     pairs = [(by_run[key], row) for row in refreshed if isinstance(key := row.get("refresh_from"), str) and key in by_run]
@@ -707,6 +887,7 @@ def _report_context(rows, windows, hide, cap):
     if pairs:
         parts = list(_format_comparison(pairs, hide))
         lines.extend(["mean cost per turn (before -> after; tokens unless USD):", *cap(parts)])
-    lines.extend(["quality by context window share (turns with signal / turns assessed):",
-                  *cap(_format_quality(rows, windows, hide)), f"ok: {len(rows)} orchestrator turn(s)"])
-    return lines
+    quality, sparse, assessed = _format_quality(rows, windows, derived, hide, minimum)
+    lines.extend(["quality by context window share (positive turns / observed assessments or eligible turns):",
+                  *cap(quality)])
+    return lines, sparse, assessed

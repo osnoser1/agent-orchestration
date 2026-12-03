@@ -77,7 +77,7 @@ models:
   - id: claude-opus-5-5
     name: Claude Opus 5.5
     family: anthropic
-    # API context window: https://platform.claude.com/docs/en/build-with-claude/context-windows
+    # Models API max_input_tokens: https://platform.claude.com/docs/en/api/models/list
     context_window: 1000000
     cost: expensive
     rating: rated
@@ -89,7 +89,7 @@ models:
   - id: claude-sonnet-5-5
     name: Claude Sonnet 5.5
     family: anthropic
-    # API context window: https://platform.claude.com/docs/en/build-with-claude/context-windows
+    # Models API max_input_tokens: https://platform.claude.com/docs/en/api/models/list
     context_window: 1000000
     cost: normal
     rating: rated
@@ -101,7 +101,7 @@ models:
   - id: claude-haiku-5-5
     name: Claude Haiku 5.5
     family: anthropic
-    # API context window: https://platform.claude.com/docs/en/build-with-claude/context-windows
+    # Models API max_input_tokens: https://platform.claude.com/docs/en/api/models/list
     context_window: 1000000
     cost: cheap
     rating: rated
@@ -113,7 +113,7 @@ models:
   - id: claude-fable-5-2
     name: Claude Fable 5.2
     family: anthropic
-    # API context window: https://platform.claude.com/docs/en/build-with-claude/context-windows
+    # Models API max_input_tokens: https://platform.claude.com/docs/en/api/models/list
     context_window: 1000000
     cost: emergency
     rating: unrated
