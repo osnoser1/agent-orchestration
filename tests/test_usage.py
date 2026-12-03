@@ -127,7 +127,11 @@ class UsageTests(unittest.TestCase):
         ):
             rc, out = self.capture("t3", run, "--input", str(path), *extra)
             self.assertEqual(rc, 0, out)
-        missing = self.rows()[1]["usage"]
+        requested_only = self.rows()[1]
+        self.assertEqual(requested_only["requested_model"], "engine-a")
+        self.assertNotIn("model", requested_only)
+        missing = requested_only["usage"]
+        self.assertEqual(missing["context_window"], {"provenance": "unknown"})
         self.assertEqual(missing["duration_ms"], {"value": 60000, "provenance": "observed"})
         self.assertEqual(missing["input_tokens"], {"provenance": "unknown"})
         self.assertEqual(missing["output_tokens"], {"value": 15, "provenance": "estimated"})
@@ -212,6 +216,7 @@ class UsageTests(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         entry, = self.rows()
         self.assertEqual((entry["role"], entry["ref"], entry["model"]), ("unknown", "#24", "engine-a"))
+        self.assertEqual(entry["requested_model"], "requested-a")
         self.assertEqual(entry["usage"]["context_window"]["source"], "harness")
 
         source.write_text(json.dumps({"thread": {"threadId": "worker-a"}, "recentRuns": [run]}), encoding="utf-8")
@@ -250,6 +255,11 @@ class UsageTests(unittest.TestCase):
         rc, out = self.capture("manual", "after", "--refresh-from", "typo:before")
         self.assertEqual(rc, 1, out)
         self.assertIn("--refresh-from source must be codex, manual, or t3", out)
+        for missing in ("codex", "codex:", ""):
+            with self.subTest(missing=missing):
+                rc, out = self.capture("manual", "after", "--refresh-from", missing)
+                self.assertEqual(rc, 1, out)
+                self.assertIn("--refresh-from SOURCE:ID", out)
         rc, out = self.capture("manual", "before", "--ref", "PR-3", "--model", "engine-a")
         self.assertEqual(rc, 0, out)
         entry, = self.rows()

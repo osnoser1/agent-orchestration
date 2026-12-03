@@ -162,7 +162,7 @@ class HarnessCli(unittest.TestCase):
                             "--repo", str(ROOT), "--available", "route-direct:engine-a")
         self.assertIn("report once in es", out)
         self.assertIn("--available route-direct:engine-a", out)
-        self.assertIn("fill <your-thread-id> with your conversation ID", out)
+        self.assertIn("board --mine '<your-thread-id>'", out)
 
     def test_board_masks_recognized_unavailable_labels_in_item_cells(self):
         self.directory.joinpath("catalog.local.yaml").write_text(CATALOG.read_text(encoding="utf-8"), encoding="utf-8")

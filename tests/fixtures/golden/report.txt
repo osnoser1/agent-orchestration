@@ -1,9 +1,9 @@
 === report --ledger <TMP>/ledger.jsonl --event event-1 --conversation-language es --kind update
 rc: 0
-action: report once in es; then fill <your-thread-id> with your conversation ID and run python3 <REPO>/skills/agent-orchestration/scripts/orch.py board --mine '<your-thread-id>'
+action: report once in es; then run orch.py board --mine '<your-thread-id>'
 === report --ledger <TMP>/ledger.jsonl --event event-1 --conversation-language es --kind update --full
 rc: 0
-action: report once in es; then fill <your-thread-id> with your conversation ID and run python3 <REPO>/skills/agent-orchestration/scripts/orch.py board --mine '<your-thread-id>'
+action: report once in es; then run orch.py board --mine '<your-thread-id>'
 === report --ledger <TMP>/ledger.jsonl --event event-1 --conversation-language es --kind ack
 rc: 0
 action: none

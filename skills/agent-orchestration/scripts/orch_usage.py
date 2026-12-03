@@ -25,6 +25,7 @@ class Observation(NamedTuple):
     metrics: dict
     model: str
     window: int
+    requested_model: str = None
 
 TOTAL_AND_CACHE = (("input_tokens", "cached_input_tokens"), ("context_input_tokens", "context_cached_input_tokens"))
 T3_FIELDS = {
@@ -129,7 +130,7 @@ def _t3_observation(thread, run):
     if values["duration_ms"] is None:
         values["duration_ms"] = _duration(run.get("startedAt"), run.get("completedAt"))
     return Observation(run.get("runId"), run.get("threadId") or thread, run.get("completedAt"), values,
-                       run.get("executedModel") or run.get("model"), _metric(usage.get("contextWindow"), positive=True))
+                       run.get("executedModel"), _metric(usage.get("contextWindow"), positive=True), run.get("model"))
 
 
 def _t3(data, run_id):
@@ -262,6 +263,8 @@ def _entry(source, observation, role, ref, resolve_model, estimates=None, model=
         entry["ref"] = ref
     if model:
         entry["model"] = model
+    if isinstance(observation.requested_model, str) and MODEL_ID.fullmatch(observation.requested_model):
+        entry["requested_model"] = observation.requested_model
     if stamp := _stamp(observation.ended):
         entry["observed_at"] = stamp.isoformat()
     return entry
@@ -272,11 +275,16 @@ def prepare(a, limit, resolve_model, attribution):
         raise UsageError("pass --run-id and --role for a single run, --sessions for bulk Codex, or --input without --run-id for bulk T3")
     run = _run_key(a.source, a.run_id)
     previous = None
-    if a.refresh_from:
+    if a.refresh_from is not None:
         source, _, run_id = a.refresh_from.partition(":")
+        if not run_id:
+            raise UsageError("pass --refresh-from SOURCE:ID with the preceding turn ID")
         if source not in SOURCES:
             raise UsageError("--refresh-from source must be codex, manual, or t3 (use SOURCE:ID)")
-        previous = _run_key(source, run_id)
+        try:
+            previous = _run_key(source, run_id)
+        except UsageError:
+            raise UsageError("pass --refresh-from SOURCE:ID with a valid preceding turn ID") from None
         if previous == run:
             raise UsageError("link the refresh to a different run")
     quality = _assignments(a.quality, QUALITY, "--quality")
@@ -309,7 +317,7 @@ def prepare(a, limit, resolve_model, attribution):
 
 
 def bulk_entries(a, limit, resolve_model, attribution, counts):
-    if any((a.run_id is not None, a.role, a.ref, a.model, a.estimate, a.quality, a.refresh, a.refresh_from)):
+    if any((a.run_id is not None, a.role, a.ref, a.model, a.estimate, a.quality, a.refresh, a.refresh_from is not None)):
         raise UsageError("omit --run-id, --role, --ref, --model, --estimate, --quality and refresh flags for bulk capture")
     since = _stamp(a.since)
     if a.since is not None and (a.source != "codex" or since is None):

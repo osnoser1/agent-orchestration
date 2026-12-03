@@ -24,7 +24,7 @@
         "--dispatch",
         "implementation"
       ],
-      "response": "action: dispatch with the printed request ID; fill <child-id> and <harness> from the dispatch, then run python3 <orch> item <cwd>/dispatch-plan.md api --dispatch implementation '--thread=<child-id>' '--thread-harness=<harness>'",
+      "response": "action: dispatch with the printed request ID; fill <child-id> and <harness> from the dispatch, then run orch.py item <cwd>/dispatch-plan.md api --dispatch implementation '--thread=<child-id>' '--thread-harness=<harness>'",
       "rc": 0
     },
     {

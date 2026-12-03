@@ -5,6 +5,7 @@
   orch.py classify  --size N --uncertainty N --deps N --consequences N --verification N --coordination N [--assets F]
   orch.py surface   [--phases N] [--children N] [--repo NAME] [--expected-hours N] [--stacked] [--owner-steers]
   orch.py [--harness NAME] select --available provider:model[,...] [--role R] [--complexity C --risk R | --coordination 0|1|2]
+                    [--ref TEXT] [--implementer M] [--phase plan|review|supervise --current P:M@E] (see select --help)
   orch.py launch    <spec> [--harness t3|codex] [--resume UUID] [--available provider:model[,...]] [--no-probe] [--out FILE] [--assets F] [--catalog F] [--now ISO]
   orch.py schedule-codex <resume|board|tick> <unit> [--at ISO | --calendar EXPR] [--spec FILE --session UUID]
   orch.py defer     --ref ITEM [--role implementer|reviewer|orchestrator] [--complexity C --risk R | --coordination 0|1|2]
@@ -48,8 +49,7 @@ Exit codes (only the final `action:` line carries the decision):
      escalation, conversation authorization, or a landing or production hold
   4  quota hit (probe >= exhausted_threshold, or select / exhaust found only exhausted providers)
   5  defer refused: a usable model exists (dispatch or stage now)
-Each command ends with a decision line. Compact output caps lists at 10. Use `--full` for every detail.
-`<command> --help` shows one example (tests/test_output_contract.py).
+Output caps lists at 10 by default. Use `--full` for every detail. `<command> --help` shows one example (tests/test_output_contract.py).
 """
 import argparse, fnmatch, glob, hashlib, json, os, re, shutil, subprocess, sys, tempfile
 import posixpath
@@ -1752,7 +1752,7 @@ def _orch_command(a, command, *args, preserve=()):
         if (value := _opt_str(a, name)) is not None:
             values.extend(("--" + name.replace("_", "-"), value))
     harness = ["--harness", current] if (current := _opt_str(a, "current_harness")) else []
-    return shlex.join(["python3", os.path.join(HERE, "orch.py"), *harness, command, *values])
+    return shlex.join(["orch.py", *harness, command, *values])
 
 
 def _plus_margin(when):
@@ -6385,17 +6385,20 @@ def land_check_cmd(a):
     counts = {}
     for line in lines:
         counts[line] = counts.get(line, 0) + 1
-    for line in _capped([f"{line} (×{n})" if n > 1 else line for line, n in counts.items()]):
+    details = [f"{line} (×{n})" if n > 1 else line for line, n in counts.items()]
+    if usable_pick is not None and not _FULL and len(details) > 1:
+        first = next(line for line in details if " — usable now" in line)
+        details = [f"{first}; {_more(len(details) - 1)}"]
+    for line in _capped(details):
         print(line)
     if usable_pick is not None:
-        print("review: fill <complexity> from classify and <implementer-model> with the implementing model ID"
-              + ("" if _opt_str(a, "available") else "; fill <available> with discovered provider:model pairs"))
-        print("run: " + _orch_command(
+        discovery = _opt_str(a, "available")
+        command = _orch_command(
             a, "select", "--role", "reviewer", "--ref", a.ref, "--complexity", "<complexity>", "--risk", a.risk,
-            "--implementer", "<implementer-model>", "--available", _opt_str(a, "available") or "<available>",
-            preserve=("assets", "catalog")))
-        _action(f"hold landing; run the cross-family review (needs {usable_pick}), "
-                f"{_done_hint(a, all_fus, usable_refs)}{stale_tail}")
+            "--implementer", "<implementer-model>", "--available", discovery or "<available>",
+            preserve=("assets", "catalog"))
+        print("run: " + command + ("" if discovery else " # fill <available> with discovered provider:model pairs"))
+        _action(f"hold landing; run the cross-family review, {_done_hint(a, all_fus, usable_refs)}{stale_tail}")
         return 3
     if soon_dts:
         _action(f"hold landing until {_plus_margin(min(soon_dts))}; schedule a wakeup, run the cross-family review, then land; at the wakeup, rerun land-check{stale_tail}")
@@ -8739,8 +8742,8 @@ def report_cmd(a):
     report = None if seen or silent else f"report once in {language}"
     board_hint = None
     if report and a.kind == "update":
-        command = _orch_command(a, "board", "--mine", "<your-thread-id>", preserve=("available", "assets", "repo"))
-        board_hint = f"fill <your-thread-id> with your conversation ID and run {command}"
+        board_hint = "run " + _orch_command(a, "board", "--mine", "<your-thread-id>",
+                                            preserve=("available", "assets", "repo"))
     _action("; then ".join(filter(None, (item_hint, report, board_hint))) or "none")
     return 0
 
