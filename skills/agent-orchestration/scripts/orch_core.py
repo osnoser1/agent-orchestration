@@ -11033,6 +11033,7 @@ def _sync_items(a, plan, options, ap, now):
                 row["changes"] = {"state": state}
             if lagging:
                 _write_items(plan, _item_rows(plan), now)
+                _retire_item_dispatches(plan["path"], {row["id"] for row in lagging})
     for line in _capped(
         f"applied: {row['id']} -> {state}" if a.apply else _item_action(a, None, plan["path"], row["id"], "--state", state)
         for row in lagging
@@ -11133,6 +11134,7 @@ def _dispatch_receipts(path):
         not re.fullmatch(r"launch-[0-9a-f]{32}", key) or not isinstance(record, dict)
         or any(not isinstance(record.get(field), str) for field in ("item", "step", "state"))
         or ("thread" in record and not isinstance(record["thread"], str))
+        or ("retired" in record and record["retired"] not in ("item closed", "no child found"))
         for key, record in receipts.items()
     ):
         raise ValueError("restore the plan's dispatch receipts before retrying")
@@ -11148,9 +11150,25 @@ def _dispatch_key(path, item, step):
     return "launch-" + digest[:32]
 
 
-def _pending_dispatch(receipts, item=None):
+def _unsettled_dispatch(record):
+    return "thread" not in record and "retired" not in record
+
+
+def _pending_dispatch(receipts, plan, options, item=None):
+    closed = {row["id"] for row in _item_rows(plan) if _state_kind(row["state"], options) == "done"}
     return [(key, record) for key, record in receipts.items()
-            if "thread" not in record and (item is None or record["item"] == item)]
+            if _unsettled_dispatch(record) and record["item"] not in closed
+            and (item is None or record["item"] == item)]
+
+
+def _retire_item_dispatches(path, items):
+    receipts = _dispatch_receipts(path)
+    retired = [r for r in receipts.values() if r["item"] in items and _unsettled_dispatch(r)]
+    if retired:
+        for record in retired:
+            record["retired"] = "item closed"
+        _write_dispatch_receipts(path, receipts)
+    return len(retired)
 
 
 def _reconcile_dispatch(key):
@@ -11163,14 +11181,26 @@ def _item_dispatch(a, plan, row, changes, options, now):
     key = _dispatch_key(path, item, a.dispatch)
     receipts = _dispatch_receipts(path)
     record = receipts.get(key)
+    if a.abandon_dispatch:
+        if not record or "thread" in record:
+            raise ValueError("abandon a prepared dispatch without a recorded child")
+        if "retired" not in record:
+            record["retired"] = "no child found"
+            _write_dispatch_receipts(path, receipts)
+        return "none; dispatch retired (" + record["retired"] + ")"
+    if record and record.get("retired") == "no child found" and a.thread is not None:
+        raise ValueError("use a non-abandoned dispatch when recording a child")
     if record is not None and "thread" in record:
         if a.thread is not None and a.thread != [record["thread"]]:
             raise ValueError("use the child ID already recorded for this dispatch")
         return "none; dispatch already recorded"
     if a.thread is None:
+        closed = _state_kind(row["state"], options) == "done"
         if record is not None:
+            if reason := record.get("retired") or ("item closed" if closed else None):
+                return f"none; dispatch retired ({reason})"
             return _reconcile_dispatch(key)
-        if pending := _pending_dispatch(receipts, item):
+        if pending := _pending_dispatch(receipts, plan, options, item):
             return _reconcile_dispatch(pending[0][0])
         _project_items(_item_rows(plan), options)
         if row["readiness"] not in ("ready", "active"):
@@ -11184,7 +11214,8 @@ def _item_dispatch(a, plan, row, changes, options, now):
     thread = a.thread[0]
     if thread not in row["threads"]:
         update = {"threads": ", ".join([*row["threads"], thread])}
-        if row["state"] == record["state"] and row["needs"] is False:
+        if (row["state"] == record["state"] and row["needs"] is False and "retired" not in record
+                and _state_kind(row["state"], options) != "done"):
             update["state"] = changes.get("state", options["state_prefixes"]["in-progress"][0])
         _apply_item(plan, item, update, options, new=False)
         _write_items(plan, _item_rows(plan), now)
@@ -11206,6 +11237,9 @@ def item_cmd(a):
     path = _item_path(a, a.item if mode else a.plan, ap)
     try:
         changes = _item_changes(a, options["thread_id_max_chars"])
+        retired = 0
+        if a.abandon_dispatch and (a.dispatch is None or changes):
+            raise ValueError("pass --dispatch STEP --abandon-dispatch after confirming no child was created")
         if mode and (changes or a.new or a.json or a.dispatch is not None):
             raise ValueError("pass item fields and --json to item <plan> <id-or-title>")
         # Read-only modes never take the Items lock. Sync re-reads under lock before an apply.
@@ -11218,7 +11252,7 @@ def item_cmd(a):
             if mode == "sync":
                 _sync_items(a, plan, options, ap, now)
             else:
-                pending = _pending_dispatch(_dispatch_receipts(path), a.only)
+                pending = _pending_dispatch(_dispatch_receipts(path), plan, options, a.only)
                 if pending:
                     key, record = pending[0]
                     print(f"dispatch: {_shown(record['item'], 60)} --dispatch {_shown(record['step'], 80)}")
@@ -11258,6 +11292,8 @@ def item_cmd(a):
                     raise ValueError("use a plan with a Current state section")
                 row = _apply_item(plan, a.item.strip(), changes, options, new=a.new, replace_thread=a.replace_thread)
                 _write_items(plan, _item_rows(plan) or [row], now)
+                if "state" in changes and _state_kind(changes["state"], options) == "done":
+                    retired = _retire_item_dispatches(path, {row["id"]})
     except (OSError, UnicodeError):
         _action("use a readable plan file and grant write access for item updates")
         return 1
@@ -11275,6 +11311,8 @@ def item_cmd(a):
         print(json.dumps({"id": row["id"], "title": row["title"], "state": state, "threads": threads,
                           "decision": "action: " + decision}, ensure_ascii=False))
         return 0
+    if retired:
+        print(f"note: retired {retired} pending dispatch receipt(s) for the closed item")
     print(f"item: {_shown(row['id'], 40)} {_shown(row['title'], 130)} -> {_shown(state, 80)}")
     _action(decision)
     return 0
@@ -12007,7 +12045,8 @@ def build_parser():
             p.add_argument("--json", action="store_true", help="output the item as JSON")
             p.add_argument("--apply", action="store_true", help="apply verified corrections from item sync")
             p.add_argument("--only", metavar="ID", help="focus item handoff on one item")
-            p.add_argument("--dispatch", metavar="STEP", help="prepare a stable dispatch, or record its child with --thread")
+            p.add_argument("--dispatch", metavar="STEP", help="prepare a dispatch, or use --thread / --abandon-dispatch")
+            p.add_argument("--abandon-dispatch", action="store_true", help=argparse.SUPPRESS)
             p.add_argument("--multi-item", action="store_true", help=argparse.SUPPRESS)
             p.add_argument("--check-plan", action="store_true", help=argparse.SUPPRESS)
         if n in ("board", "tick"):

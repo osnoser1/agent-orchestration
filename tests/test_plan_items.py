@@ -95,6 +95,35 @@ class PlanItems(unittest.TestCase):
         self.run_orch(*prepare, "--thread", "worker-api")
         self.assertEqual(self.plan.read_bytes(), terminal)
 
+    def test_closed_item_retires_orphan_dispatch_and_unblocks_handoff(self):
+        api, ui = [json.loads(self.run_orch("item", "sample", title, "--new", "--json"))["id"]
+                   for title in ("API", "UI")]
+        prepare = ("item", "sample", api, "--dispatch", "implementation")
+        self.run_orch(*prepare)
+        receipt = self.plan.with_name(self.plan.name + ".dispatch.json")
+        pending = receipt.read_bytes()
+        closed = self.run_orch("item", "sample", api, "--state", "cancelled")
+        self.assertIn("retired 1 pending dispatch receipt", closed)
+        settled = json.loads(receipt.read_text())
+        self.assertEqual(next(iter(settled.values()))["retired"], "item closed")
+        self.assertIn("dispatch retired (item closed)", self.run_orch(*prepare))
+        self.assertIn(f"action: take {ui}", self.run_orch("item", "handoff", "sample", "--multi-item"))
+        receipt.write_bytes(pending)
+        self.assertIn(f"action: take {ui}", self.run_orch("item", "handoff", "sample", "--multi-item"))
+        self.assertIn("dispatch retired (item closed)", self.run_orch(*prepare))
+
+    def test_abandon_dispatch_keeps_item_ready_for_a_new_step(self):
+        item = json.loads(self.run_orch("item", "sample", "API", "--new", "--json"))["id"]
+        prepare = ("item", "sample", item, "--dispatch", "before")
+        original = self.run_orch(*prepare).splitlines()[0]
+        for _ in range(2):
+            self.assertIn("dispatch retired (no child found)", self.run_orch(*prepare, "--abandon-dispatch"))
+        self.assertIn(f"action: take {item}", self.run_orch("item", "handoff", "sample"))
+        self.run_orch(*prepare, "--thread", "worker", want=1)
+        new = self.run_orch("item", "sample", item, "--dispatch", "after")
+        self.assertNotIn(original, new)
+        self.assertIn("dispatch with the printed request ID", new)
+
     def test_termination_between_plan_write_and_receipt_ack(self):
         item = json.loads(self.run_orch("item", "sample", "API", "--new", "--json"))["id"]
         prepare = ("item", "sample", item, "--dispatch", "implementation")
