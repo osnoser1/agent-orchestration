@@ -79,9 +79,9 @@ At a batch boundary, refresh on whichever comes first:
 
 - The harness reports that its own context reserve has been reached or warns that its context limit is near.
 - The harness warns of compaction.
-- Context reaches about 300K input tokens, using the harness's context meter or the latest call's input-token count.
+- Input tokens reach `preferences.context.refresh_tokens`. Pass the harness meter or latest call's input-token count to `orch.py policy --context-tokens <count>` and follow its `action:` line. Pass `--repo` when the plan targets another checkout. Without Python, use the repo's [`Context.refresh_tokens` override](repo-policy.md#typed-fields) if set, otherwise use the assets preference or its default.
 
-Above about 300K input tokens, each child message and notice costs more than rebuilding from the plan file. After compaction, reload the durable plan before resuming work.
+The default of `300000` is provisional pending [calibration](https://github.com/osnoser1/agent-orchestration/issues/125). The threshold aims to refresh before carrying the accumulated context through child messages and notices costs more than rebuilding from the plan. After compaction, reload the durable plan before resuming work.
 
 To refresh, checkpoint the plan and restart from it: on T3 Code, `t3_thread_send` to this thread with `freshContext: true`, `mode: queue`, and a message naming the plan file; elsewhere, follow the new-conversation route in `references/orchestrator.md`.
 

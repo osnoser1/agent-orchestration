@@ -28,7 +28,7 @@
   orch.py failure   "<error text>" --ref ITEM [--provider P --model M --run-id ID] [--known REGEX=>ACTION ...] [--repo DIR] [--ledger F]
   orch.py scope     --base REF [--max-files N] [--max-lines N] [--expect GLOB ...] [--repo DIR]
   orch.py land-check --ref R --risk low|medium|high [--base SHA [--head SHA]] [--available ...]
-  orch.py policy    [--repo DIR] [--check] [--catalog F] [--assets F]
+  orch.py policy    [--repo DIR] [--check | --context-tokens N] [--catalog F] [--assets F]
   orch.py item      <plan> <id-or-title> [--state STATE] | item sync <plan> [--apply] | item handoff <plan>
   orch.py decide    <plan> <id> "<decision>" [--source THREAD]
   orch.py plan-check <plan.md> [--max-lines N] [--max-kb N]
@@ -117,7 +117,7 @@ PREFERENCE_KEYS = (
     "surface.orchestrator_min_phases", "surface.orchestrator_min_children", "surface.orchestrator_min_hours",
     "surface.delegate_high_risk", "surface.orchestrator_on_stacked", "surface.orchestrator_on_other_repo", "surface.orchestrator_on_owner_steers",
     "approved_emergency", "approved_fast", "below_tier", "design_checkpoints", "escalation.findings", "escalation.max",
-    "evidence", "exhausted_threshold", "implementer_family", "land_hold_hours", "low_threshold", "new_conversations",
+    "context.refresh_tokens", "evidence", "exhausted_threshold", "implementer_family", "land_hold_hours", "low_threshold", "new_conversations",
     "orchestrator.defaults", "orchestrator.ladder", "orchestrator.max_effort", "orchestrator.max_escalations",
     "orchestrator.phase_effort", "orchestrator.tiers", "orchestrator.unflagged_findings", "pay_per_use", "tier_floors",
     "ui_fallback", "usage_cache_ttl_seconds",
@@ -9285,6 +9285,7 @@ POLICY_KEYS = (
     "Retro land",
     "Repo-name",
     "Ledger",
+    "Context",
     "Tick",
     "Board",
     "Review-options",
@@ -9432,7 +9433,11 @@ def _review_harness_scopes(value):
     )
 
 
+CONTEXT_REFRESH_TOKENS = 300000
+
+
 _PROCESS_MAPS = {
+    "Context": {"refresh_tokens": _POSITIVE_INT},
     "Ledger": {"daily_min_ratio": _RATIO, "daily_min_baseline_rows": _POSITIVE_INT, "daily_timezone": _timezone_valid,
                "friction_default_category": _FRICTION_CATEGORY, "friction_default_severity": _FRICTION_SEVERITY},
     "Tick": {"interval_minutes": _POSITIVE_INT, "jitter_seconds": _NONNEGATIVE_INT, "stall_minutes": _POSITIVE_INT,
@@ -9477,6 +9482,7 @@ def _board_options(assets, policy):
 def _process_preference_errors(assets):
     retro = _PROCESS_MAPS["Retro"]
     fields = (
+        ("context.refresh_tokens", _preference(assets, "context.refresh_tokens"), _POSITIVE_INT, "positive integer"),
         ("ledger.repo_aliases", _preference(assets, "ledger.repo_aliases"), _repo_alias_map, "map of old names to canonical repo names"),
         ("ledger.daily_min_ratio", _preference(assets, "ledger.daily_min_ratio"), _RATIO, "number in [0, 1]"),
         ("ledger.daily_min_baseline_rows", _preference(assets, "ledger.daily_min_baseline_rows"), _POSITIVE_INT, "positive integer"),
@@ -10216,6 +10222,24 @@ def _fmt_known_failure_item(it):
     return f"/{it['display_regex']}/ => {act}"
 
 
+def _context_refresh_action(repo_dir, assets_path, input_tokens):
+    if input_tokens < 0:
+        _action("pass a non-negative input-token count")
+        return 1
+    policy = _load_repo_policy(repo_dir, check_fs=False)
+    if "Context" in policy["invalid_fields"] or policy.get("read_error"):
+        print("warn: context policy unavailable; check it with orch.py policy --check")
+    local = _preference(_assets_at(assets_path), "context.refresh_tokens")
+    if local is not None and not _POSITIVE_INT(local):
+        print("warn: invalid context.refresh_tokens in assets; check it with orch.py check")
+    threshold = _process_option(_map(policy["parsed"].get("Context")), "refresh_tokens", local, CONTEXT_REFRESH_TOKENS)
+    if input_tokens >= threshold:
+        _action(f"refresh context (reached {threshold} input tokens)")
+    else:
+        _action(f"keep context (below {threshold} input tokens)")
+    return 0
+
+
 def policy_cmd(a):
     _begin(a)
     explicit_repo = _opt_str(a, "repo")
@@ -10225,6 +10249,8 @@ def policy_cmd(a):
         print("error: 1 problem(s); action: proceed with skill defaults and pass an existing path with --repo DIR")
         return 1
     ap = _opt_str(a, "assets") or def_assets()
+    if (input_tokens := _opt_int(a, "context_tokens")) is not None:
+        return _context_refresh_action(repo_dir, ap, input_tokens)
     cat_path = _opt_str(a, "catalog") or DEF_CATALOG
     catalog = load_catalog_with_local(cat_path, ap) if os.path.exists(cat_path) else {"models": []}
     res = _load_repo_policy(
@@ -13255,7 +13281,9 @@ def build_parser():
             p.add_argument("--ledger")
         if n == "policy":
             p.add_argument("--repo", help="repository directory (default: the current directory)")
-            p.add_argument("--check", action="store_true", help="verify relative links and linked SKILL.md files exist")
+            mode = p.add_mutually_exclusive_group()
+            mode.add_argument("--check", action="store_true", help="verify relative links and linked SKILL.md files exist")
+            mode.add_argument("--context-tokens", type=int, metavar="N", help="compare observed input tokens with the effective refresh threshold")
         if n in ("exhaust", "status"):
             p.add_argument("provider")
         if n == "exhaust":

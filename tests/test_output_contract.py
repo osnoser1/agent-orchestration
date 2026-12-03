@@ -714,6 +714,8 @@ class OrchContract(unittest.TestCase):
         with open(os.path.join(bad_repo, "AGENTS.md"), "w", encoding="utf-8") as fh:
             fh.write("# AGENTS\n\n## Orchestration\n" + bad_lines + "\n")
         return [
+            Case(["policy", "--context-tokens", "300000", "--repo", ok_repo, "--assets", w.assets], 1, ORCH_FINAL,
+                 shows=("action: refresh context",), env=w.env, cwd=w.dir),
             Case(["policy", "--repo", ok_repo, "--assets", w.assets], 8, CHECK_FINAL, last="area29/**", env=w.env, cwd=w.dir),
             Case(["policy", "--repo", bad_repo, "--assets", w.assets], 15, CHECK_FINAL, rc=1, last="Unknown24", env=w.env, cwd=w.dir),
         ]

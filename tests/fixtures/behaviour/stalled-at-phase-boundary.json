@@ -4,7 +4,8 @@
   "context": {
     "plans_dir": "phase-plans",
     "owner_thread": "example-owner",
-    "clock": "2026-11-20T21:00:00Z"
+    "clock": "2026-11-20T21:00:00Z",
+    "input_tokens": 300000
   },
   "passages": [
     [
@@ -15,10 +16,20 @@
     [
       "references/supervision.md",
       "## Context refresh at batch boundaries",
-      "6182e9e73342003975cedcb368c1b8d11c156e98c314a0069c9227f4932279ed"
+      "167a21ef53523e248a2a13fd86dc971d07d0ad5cf046a74b453948b858e583a6"
     ]
   ],
   "replay": [
+    {
+      "call": {"action": "context_threshold", "input_tokens": 300000},
+      "response": "action: refresh context (reached 300000 input tokens)",
+      "orch": ["policy", "--context-tokens", "300000", "--repo", "."],
+      "rc": 0
+    },
+    {
+      "call": {"action": "refresh_context"},
+      "response": {"state": "plan_reloaded"}
+    },
     {
       "call": {
         "action": "board",
@@ -78,6 +89,8 @@
     }
   ],
   "required": [
+    {"action": "context_threshold", "decision": "action: refresh context (reached 300000 input tokens)"},
+    {"action": "refresh_context", "response": {"state": "plan_reloaded"}},
     {
       "action": "board",
       "mine": "example-owner",

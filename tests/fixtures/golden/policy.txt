@@ -1,0 +1,12 @@
+=== policy --context-tokens 299999 --repo <TMP> --assets <TMP>/quota.yaml
+rc: 0
+action: keep context (below 300000 input tokens)
+=== policy --context-tokens 299999 --repo <TMP> --assets <TMP>/quota.yaml --full
+rc: 0
+action: keep context (below 300000 input tokens)
+=== policy --context-tokens 300000 --repo <TMP> --assets <TMP>/quota.yaml
+rc: 0
+action: refresh context (reached 300000 input tokens)
+=== policy --context-tokens 300000 --repo <TMP> --assets <TMP>/quota.yaml --full
+rc: 0
+action: refresh context (reached 300000 input tokens)
