@@ -2918,9 +2918,14 @@ class TestClaudeUsageCache(unittest.TestCase):
     def err(self, msg):
         return urllib.error.URLError(msg)
 
+    def http_error(self, status, message, headers):
+        response = urllib.error.HTTPError("u", status, message, headers, None)
+        self.addCleanup(response.close)
+        return response
+
     def err429(self, retry_after=None):
         hdrs = {"Retry-After": retry_after} if retry_after else {}
-        return urllib.error.HTTPError("u", 429, "Too Many", hdrs, None)
+        return self.http_error(429, "Too Many", hdrs)
 
     def probe(self, seconds, effects, **kw):
         with mock.patch("urllib.request.urlopen", side_effect=effects) as m:
@@ -3002,7 +3007,7 @@ class TestClaudeUsageCache(unittest.TestCase):
 
     def test_non_429_error_reports_last_known_without_backoff(self):
         self.probe(0, [self.ok()])
-        for err in (self.err("boom"), urllib.error.HTTPError("u", 500, "x", {}, None)):
+        for err in (self.err("boom"), self.http_error(500, "x", {})):
             (res, note), n = self.probe(400, [err])
             self.assertEqual((res, n), (None, 1))
             self.assertIn("last known 31% of 5h at 04:55Z", note)
@@ -8607,7 +8612,8 @@ class TestBoard(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         lines = out.strip().splitlines()
         self.assertEqual(lines[0], "board: 2 plan(s), 3 item(s), 1 need the owner; skipped 1 file(s) without Current state")
-        self.assertEqual(lines[1], "shop: B checkout copy fixes | ready, held | #751 | needs owner: yes, approve the merge | B: needs-owner, blocked")
+        self.assertEqual(lines[1], "shop: B checkout copy fixes | ready, held | #751 | needs owner: yes, approve the merge | B: needs-owner, blocked"
+                         f" | plan {os.path.join(self.plans, 'shop.md')} | item B")
         self.assertIn("shop: A cart badge count fix | landed | #748 | needs owner: no | A: done, finished", lines)
         self.assertIn("shop: C price rounding | review | #752 | needs owner: ? (maybe) | C: in-progress, blocked (invalid Needs owner cell)", lines)
         self.assertIn("project-c: no Items table in Current state", lines)

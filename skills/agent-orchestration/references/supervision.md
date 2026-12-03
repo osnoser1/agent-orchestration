@@ -57,6 +57,14 @@ Refresh durable state whenever a batch launches, a child switches models, comple
 
 Create and update rows with `orch.py item` using a title or existing ID. Pass `--new` for a new single-token title. Without Python, maintain `| Item | State | PR / issue | Needs owner |` in `Current state`, with `no` or `yes: <decision>` in `Needs owner`. Optional columns are `ID`, `After`, `Note`, and `Updated`. Put the work's own forge refs in `PR / issue` and prerequisite IDs in `After`. Repeat `--thread <id>` to replace the assignment list in `Threads`. Omit the flags to preserve the list or pass `--thread ''` to clear it. Use `--replace-thread=<old-id> --thread=<new-id>` to replace one assignment and preserve its peers.
 
+### Owner decisions
+
+Find the plan path and item ID on the `board` row. Run `orch.py decide <plan> <id> "<decision>" --source <receiving-thread>` and follow its `action:` line in the same turn. Send the generated message to the owning thread even if the plan write fails. Without Python, clear `Needs owner`, append the timestamped answer and its source to the item note when writable, and notify the owning thread.
+
+Before repeating a question, read `orch.py item <plan> <id> --json` for the current item and its recorded answers. If the latest answer covers the question, act on it. A state that explicitly waits for the owner moves to the configured blocked state until the owning thread applies the answer. Other states are preserved.
+
+*Done when*: the answer is recorded on the item and the owning thread has it. If the plan is unwritable, the owning thread has the answer and the request to record it.
+
 ### Dispatch receipt
 
 Before sending a managed child launch, run `orch.py item <plan> <id> --dispatch <step>` and follow `action:`. Choose a stable step ID for this logical launch. Pass the printed request ID to the harness and record its returned child in the same turn with the same item and step plus `--thread <child-id>`. Pass `--state` for a custom in-progress state. Keep the adjacent `.dispatch.json` with the plan.

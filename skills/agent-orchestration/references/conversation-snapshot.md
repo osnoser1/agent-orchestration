@@ -1,6 +1,6 @@
 # Conversation snapshot
 
-Run `scripts/orch.py tick --plans-dir <dir> --snapshot <file>` with one local JSON file covering every visible worker. Follow the closing `action:` line. For each block, send the listed steps, including each `Worker ID` line, to the conversation named on its indented `action:` line. The tick claims displayed alerts once per recipient and worker per day using `preferences.board.nudge_timezone` (default `UTC`, project override `Board.nudge_timezone`). A repeat stall on the same day stays claimed. An item without a worker is claimed by plan and item. Use `--full` to claim beyond the compact caps in one pass.
+Run `scripts/orch.py tick --plans-dir <dir> --snapshot <file>` with one local JSON file covering every visible worker. Follow the closing `action:` line. For each block, send the listed steps, including each `Worker ID` line, to the conversation named on its indented `action:` line. The tick claims displayed alerts once per recipient and worker per day using `preferences.board.nudge_timezone` (default `UTC`, project override `Board.nudge_timezone`). A repeat stall on the same day stays claimed. An item without a worker or with a worker missing from a complete open listing is claimed by plan and item. Use `--full` to claim beyond the compact caps in one pass.
 
 **Routing**. Record `Owner thread: <id>` in the plan or use the owner already recorded in its sibling `<slug>.threads.json` (`owner_thread` or a sole open thread with role `orchestrator`). An unassigned block goes to the tick caller for routing setup. Worker IDs come from the plan's Items table. Dashboards use each alert's `observed_at` to show its age even if the tick stops running.
 
@@ -32,7 +32,7 @@ Run `scripts/orch.py tick --plans-dir <dir> --snapshot <file>` with one local JS
 | `wait_kind` | Optional `command`, `approval`, or `provider-reset` for a known active wait. |
 | `work_type` | Optional lowercase slug for the inactivity bound. Defaults to `implementer`. See [stall bounds](supervision.md#supervision-loop). |
 
-Use status and timestamps from the same observation. For a normalized snapshot file, tick skips invalid rows and ignores conflicting duplicate IDs. Its closing action names workers that need an observation. A known wait suppresses recovery. Active runs beyond the bound are slow. An idle worker past the bound is stalled while its assignment is in progress. A terminal outcome supplies the recovery step when background work is clear. A cancellation goes to the owning orchestrator for a decision.
+Use status and timestamps from the same observation. For a normalized snapshot file, tick skips invalid rows and ignores conflicting duplicate IDs. Its closing action names workers that need a verified observation. Adapter-generated `listing` metadata preserves open-listing coverage. Keep it only when the observations still cover that listing. A known wait suppresses recovery. Active runs beyond the bound are slow. An idle worker past the bound is stalled while its assignment is in progress. A terminal outcome supplies the recovery step when background work is clear. A cancellation goes to the owning orchestrator for a decision.
 
 ## Refresh on demand
 
@@ -45,15 +45,15 @@ scripts/orch.py tick --from t3 page-1.json page-2.json --mine owner-thread
 scripts/orch.py snapshot --from t3 page-1.json page-2.json --out snapshot.json
 ```
 
-Replace `owner-thread` with your conversation ID. Use the first command to refresh the global board and claim recovery blocks for your plans. Omit `--mine` when routing blocks for all owners. Use the second command when you need reusable snapshot JSON for `tick --snapshot snapshot.json` or need to enrich observations with verified quota and reset details. Without `--out`, capture the JSON from stdout. Read notes and the decision line on stderr. Follow the closing action. If tick names an unobserved ID, gather the missing observations with `settled: true` and rerun with those pages as well. The adapter keeps the newest `updatedAt` per ID and the first observation when timestamps tie. The listing's generic failed status maps to `failed`.
+Replace `owner-thread` with your conversation ID. Use the first command to refresh the global board and claim recovery blocks for your plans. Omit `--mine` when routing blocks for all owners. Use the second command when you need reusable snapshot JSON for `tick --snapshot snapshot.json` or need to enrich observations with verified quota and reset details. Without `--out`, capture the JSON from stdout. Read notes and the decision line on stderr. Follow the closing action. A refresh action means more open pages are needed. A complete open listing routes missing workers to their item owners for outcome confirmation. The adapter keeps the newest `updatedAt` per ID and the first observation when timestamps tie. The listing's generic failed status maps to `failed`.
 
-**Codex CLI**. Record the UUID from `codex exec --json` event `thread.started` in `item --thread=<id>`. Run the adapter on the worker's session directory or individual rollout JSONL files. Pass the relevant files directly for archived or renamed rollouts.
+**Codex CLI**. Record the UUID from `codex exec --json` event `thread.started` in `item --thread=<id>`. Run the adapter on the open sessions directory for coverage of recorded Codex IDs, or pass individual rollout JSONL files for targeted observations, including archived or renamed rollouts.
 
 ```sh
 scripts/orch.py tick --from codex "${CODEX_HOME:-$HOME/.codex}/sessions" --mine <owner-id>
 scripts/orch.py snapshot --from codex /path/to/rollout.jsonl --out snapshot.json
 ```
 
-Follow the tick action. Directory inputs to tick scan rollout names for in-progress assignments. Snapshot scans all rollout files in the supplied directories. For mixed harness plans, combine normalized observations from each harness into one file, then pass it to `tick --snapshot`.
+Follow the tick action. Directory inputs to tick scan rollout names for in-progress assignments. Snapshot scans all rollout files in the supplied directories. For mixed harness plans, combine the normalized `threads` arrays into one file and pass it to `tick --snapshot`.
 
 An unmatched start only indicates that the rollout lacks a terminal event. Confirm liveness through the worker process or App Server before resuming. For sessions without rollouts, supply normalized App Server observations with `tick --snapshot`. Only use a quota reset supported by the error record or an independent quota probe.
