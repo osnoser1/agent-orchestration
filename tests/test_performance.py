@@ -128,6 +128,16 @@ class PerformanceGuard(unittest.TestCase):
         self.assertIn("test_slow", lines[1])
         self.assertTrue(lines[-1].startswith("action:"))
 
+    def test_suite_shards_partition_discovery_in_order(self):
+        cases = [unittest.FunctionTestCase(lambda: None) for _ in range(11)]
+        suite = unittest.TestSuite([unittest.TestSuite(cases[:5]), unittest.TestSuite(cases[5:])])
+        self.assertEqual(performance.shard_spec("2/3"), (2, 3))
+        for invalid in ("0/3", "4/3", "1/0", "2", "1/two"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                performance.shard_spec(invalid)
+        for index in range(1, 4):
+            self.assertEqual(list(performance.suite_shard(suite, index, 3)), cases[index - 1 :: 3])
+
     def test_check_pr_prints_net_line_growth_and_warns_softly(self):
         with tempfile.TemporaryDirectory() as tmp:
             body = Path(tmp) / "body.md"

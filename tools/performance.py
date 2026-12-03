@@ -85,7 +85,9 @@ def run(args, out, *, benchmark=measure, suite=None):
         if args.suite:
             if not math.isfinite(args.suite_seconds) or args.suite_seconds <= 0:
                 raise ValueError("--suite-seconds must be positive and finite")
-            return report_suite(args.root, args.suite_seconds, out, suite or (lambda root: run_suite(root, full=args.full)))
+            index, count = shard_spec(args.shard)
+            run = suite or (lambda root: run_suite(root, index, count, full=args.full))
+            return report_suite(args.root, args.suite_seconds, out, run)
         if args.runs < 1:
             raise ValueError("--runs must be positive")
         if not math.isfinite(args.tolerance_percent) or args.tolerance_percent < 0:
@@ -155,9 +157,33 @@ class TimedResult(unittest.TextTestResult):
         super().stopTest(test)
 
 
-def run_suite(root, *, full=False):
-    # A distinct interpreter matches unittest discovery, including its import and shutdown costs.
-    result = subprocess.run([sys.executable, "-I", __file__, "--profile"], cwd=root, capture_output=True, text=True)
+def shard_spec(value):
+    index, separator, count = value.partition("/")
+    if separator and index.isascii() and index.isdecimal() and count.isascii() and count.isdecimal():
+        first, total = int(index), int(count)
+        if 1 <= first <= total:
+            return first, total
+    raise ValueError("--shard needs INDEX/COUNT with 1 <= INDEX <= COUNT")
+
+
+def test_cases(suite):
+    for test in suite:
+        if isinstance(test, unittest.TestSuite):
+            yield from test_cases(test)
+        else:
+            yield test
+
+
+def suite_shard(suite, index, count):
+    if count == 1:
+        return suite
+    return unittest.TestSuite(test for offset, test in enumerate(test_cases(suite)) if offset % count == index - 1)
+
+
+def run_suite(root, index, count, *, full=False):
+    # A distinct interpreter includes discovery, import and shutdown costs for this shard.
+    argv = [sys.executable, "-I", __file__, str(index), str(count)]
+    result = subprocess.run(argv, cwd=root, capture_output=True, text=True)
     if result.returncode:
         if full:
             print(result.stderr, file=sys.stderr, end="")
@@ -165,14 +191,14 @@ def run_suite(root, *, full=False):
     return json.loads(result.stdout)
 
 
-def profile_suite():
+def profile_suite(index, count):
     import contextlib
     import io
 
     cpu = process_time()
     stream = io.StringIO()
     with contextlib.redirect_stdout(stream):
-        suite = unittest.defaultTestLoader.discover("tests")
+        suite = suite_shard(unittest.defaultTestLoader.discover("tests"), index, count)
         result = unittest.TextTestRunner(stream=stream, resultclass=TimedResult).run(suite)
     if not result.wasSuccessful():
         print(stream.getvalue(), file=sys.stderr)
@@ -185,4 +211,4 @@ def profile_suite():
 
 
 if __name__ == "__main__":
-    sys.exit(profile_suite())
+    sys.exit(profile_suite(*map(int, sys.argv[1:])))

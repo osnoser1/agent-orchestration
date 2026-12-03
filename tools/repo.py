@@ -1629,6 +1629,8 @@ def build_parser():
     mode = perf.add_mutually_exclusive_group()
     mode.add_argument("--record-baseline", action="store_true", help="write measured medians to the baseline file")
     mode.add_argument("--suite", action="store_true", help="profile the full unittest suite instead of CLI calls")
+    perf.add_argument("--shard", default="1/1", metavar="INDEX/COUNT",
+                      help="one-based test partition with --suite (default: 1/1)")
     perf.add_argument("--suite-seconds", type=float, default=60, help="suite wall budget in seconds (default: 60)")
     b = add("bump", "write a higher X.Y.Z to every version file", "bump --next patch  # or: bump 1.2.0")
     b.add_argument("version", nargs="?", help="explicit X.Y.Z (or use --next)")
