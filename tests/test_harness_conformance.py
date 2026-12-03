@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import shlex
 import tempfile
 import unittest
 
@@ -184,7 +185,10 @@ class HarnessConformance(unittest.TestCase):
 
         args = ("--from", source, "--sessions", sessions, "--ledger", ledger, "--map-from", "t3", *paths)
         (sessions / "rollout-copy.jsonl").write_bytes((sessions / "rollout-0.jsonl").read_bytes())
-        self.assertIn("4 recorded, 1 already recorded, 2 matched to plan threads", cli("usage", *args))
+        first = cli("usage", *args)
+        self.assertIn("4 recorded, 0 already recorded, 2 matched to plan threads", first)
+        self.assertIn("1 duplicate input row(s) skipped", first)
+        self.assertEqual(first.splitlines()[-1], "action: none")
         before = ledger.read_bytes()
         replay = cli("usage", *args)
         self.assertIn("0 recorded, 5 already recorded, 0 matched to plan threads", replay)
@@ -192,6 +196,12 @@ class HarnessConformance(unittest.TestCase):
         self.assertTrue(action.startswith("action: already-recorded rows keep their first attribution"))
         self.assertIn(f"usage --from {source} --map-from t3", action)
         self.assertIn('--ledger "$usage_ledger"', action)
+        replay_command = action.split("usage_ledger=$(mktemp) && ", 1)[1]
+        python, script, *replay_args = shlex.split(replay_command)
+        self.assertEqual((python, Path(script)), ("python3", ORCH))
+        self.assertEqual(replay_args[-2:], ["--ledger", "$usage_ledger"])
+        fresh = cli(*replay_args[:-1], root / "fresh.jsonl")
+        self.assertEqual(fresh, first)
         self.assertEqual(ledger.read_bytes(), before)
         raw = ledger.read_text(encoding="utf-8")
         self.assertNotIn("/example/shared", raw)

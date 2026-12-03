@@ -28,9 +28,9 @@ usage: 1 recorded, 1 already recorded
 action: none
 === usage --from claude --map-from t3 <TMP>/t3-usage.json --now 2026-11-20T21:00:00Z --ledger <TMP>/new-usage.jsonl --assets <TMP>/usage-assets.yaml
 rc: 0
-usage: 1 recorded, 1 already recorded, 1 matched to plan threads
-action: already-recorded rows keep their first attribution; re-import into a fresh ledger with usage_ledger=$(mktemp) && python3 <REPO>/skills/agent-orchestration/scripts/orch.py usage --from claude --map-from t3 <TMP>/t3-usage.json --assets <TMP>/usage-assets.yaml --now 2026-11-20T21:00:00Z --ledger "$usage_ledger"
+usage: 1 recorded, 0 already recorded, 1 matched to plan threads, 1 duplicate input row(s) skipped
+action: none
 === usage --from claude --map-from t3 <TMP>/t3-usage.json --now 2026-11-20T21:00:00Z --ledger <TMP>/new-usage.jsonl --assets <TMP>/usage-assets.yaml --full
 rc: 0
-usage: 1 recorded, 1 already recorded, 1 matched to plan threads
-action: already-recorded rows keep their first attribution; re-import into a fresh ledger with usage_ledger=$(mktemp) && python3 <REPO>/skills/agent-orchestration/scripts/orch.py usage --from claude --map-from t3 <TMP>/t3-usage.json --assets <TMP>/usage-assets.yaml --now 2026-11-20T21:00:00Z --ledger "$usage_ledger"
+usage: 1 recorded, 0 already recorded, 1 matched to plan threads, 1 duplicate input row(s) skipped
+action: none

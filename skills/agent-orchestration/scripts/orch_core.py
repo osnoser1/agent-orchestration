@@ -6435,28 +6435,32 @@ def _append_ledger(ledger_path, entry, dedup_keys=()):
 def _append_usage(ledger, entries, limit, timestamp):
     os.makedirs(os.path.dirname(os.path.abspath(ledger)), exist_ok=True)
     with _file_lock(os.path.realpath(ledger) + ".lock"):
-        count, seen = 0, set()
+        count, recorded = 0, set()
         for _, row in _ledger_entries(ledger, strict=True):
             if row.get("event") == "usage":
                 count += 1
                 if isinstance(key := row.get("run_key"), str):
-                    seen.add(key)
-        pending, duplicates, matched, over_limit = [], 0, 0, False
+                    recorded.add(key)
+        pending, new_keys = [], set()
+        already_recorded, input_duplicates, matched, over_limit = 0, 0, 0, False
         for entry, used_mapping in entries:
             key = entry["run_key"]
-            if key in seen:
-                duplicates += 1
+            if key in recorded:
+                already_recorded += 1
+                continue
+            if key in new_keys:
+                input_duplicates += 1
                 continue
             if count + len(pending) >= limit:
                 over_limit = True
                 break
-            seen.add(key)
+            new_keys.add(key)
             pending.append(json.dumps({**entry, "ts": timestamp}, separators=(",", ":")) + "\n")
             matched += used_mapping
         if pending:
             with open(ledger, "a", encoding="utf-8") as fh:
                 fh.writelines(pending)
-    return len(pending), duplicates, matched, over_limit
+    return len(pending), already_recorded, input_duplicates, matched, over_limit
 
 
 def _ledger_archives(path):
@@ -8081,7 +8085,7 @@ def usage_cmd(a):
                               if a.map_from and a.source in module.DIRECTORY_SOURCES else None)
         entries = (module.bulk_entries(a, source_bytes, resolve_model, attribution, counts, mapped_attribution) if bulk
                    else ((module.prepare(a, source_bytes, resolve_model, attribution), False),))
-        added, duplicates, matched, over_limit = _append_usage(
+        added, already_recorded, input_duplicates, matched, over_limit = _append_usage(
             a.ledger or def_ledger(ap), entries, max_rows, get_now(a.now).isoformat(timespec="seconds"))
     except module.UsageError as exc:
         _action(str(exc))
@@ -8090,9 +8094,12 @@ def usage_cmd(a):
         _action("restore catalog, plans and ledger access, then retry usage")
         return 1
     if bulk:
+        duplicates = already_recorded if a.map_from else already_recorded + input_duplicates
         summary = [f"{added} recorded", f"{duplicates} already recorded"]
         if a.map_from:
             summary.append(f"{matched} matched to plan threads")
+            if input_duplicates:
+                summary.append(f"{input_duplicates} duplicate input row(s) skipped")
         for key, label in (("files", "incomplete file(s)"), ("oversized", "oversized file(s) skipped"),
                            ("invalid", "invalid ID(s)"),
                            ("undated", "without a response timestamp" if a.source == "claude" else "without a terminal timestamp")):
@@ -8111,9 +8118,9 @@ def usage_cmd(a):
             fixes.append("raise preferences.ledger.usage_source_bytes and any lower repo Ledger limit")
         if over_limit:
             fixes.append("review preferences.ledger.usage_max_rows and repo Ledger policy (usage row limit reached)")
-        if a.map_from and (fixes or duplicates):
+        if a.map_from and (fixes or already_recorded):
             reasons = ", ".join(fixes)
-            if duplicates:
+            if already_recorded:
                 reasons += ("; " if reasons else "") + "already-recorded rows keep their first attribution"
             _action(f"{reasons}; re-import into a fresh ledger with {_usage_replay(a)}")
         else:
