@@ -1,0 +1,28 @@
+# Codex CLI scheduling
+
+Render a user timer with `scripts/orch.py schedule-codex`. Read `runs:` for the command the service will execute and follow the final `action:` line. Rendering is a dry run. Install by running the printed `timer:` command only when authorized.
+
+## Resume after quota renewal
+
+Confirm the session is stopped, run `exhaust` or `select`, and follow its action. Use the wakeup time supplied by the quota decision. Render a resume payload using the original working directory and the selected provider, model, effort, and tier. Use a file outside the repository for the payload.
+
+```sh
+scripts/orch.py launch worker.launch.yaml --harness codex --resume "$session_id" --out resume.json
+scripts/orch.py schedule-codex resume worker-quota --at "$resume_at" --payload resume.json
+```
+
+The service runs `codex exec resume --json --model <model> -c 'model_reasoning_effort="<effort>"' -c 'service_tier="<tier>"' -- <uuid> '<prompt>'`, with the selected profile when supplied. It uses the saved working directory. The default prompt is “Continue the assigned work and report the outcome.” Use `--prompt` to override it. Cancel the timer with `systemctl --user stop worker-quota.timer` if the session resumes before the scheduled turn.
+
+## Refresh board and supervise workers
+
+```sh
+scripts/orch.py schedule-codex board orchestration-board --calendar hourly --publish board.json
+scripts/orch.py schedule-codex tick orchestration-stalls --calendar hourly --mine "$owner_id"
+scripts/orch.py schedule-codex tick orchestration-supervision --mine "$owner_id"
+```
+
+Board runs `orch.py board --reconcile`. Tick runs `orch.py tick --from codex <sessions>` against the configured Codex home, or the input directory passed with `--sessions`. Supply `--plans-dir`, `--assets`, and `--repo` for a different plan or policy workspace. For mixed harness plans, schedule collection into a shared normalized snapshot and run `tick --snapshot` on that snapshot. The third command uses `preferences.tick.interval_minutes` (default 30, override `Tick.interval_minutes`) after each service exit. Pass `--calendar` to set a wall-clock schedule. Follow tick actions via the journal or the owner-scoped board. Sending an alert into a conversation requires a separate delivery step.
+
+## Timer lifecycle
+
+Use a user systemd manager with `systemd-run` 254+ and run the printed timer command from an authenticated shell with a stable PATH. Read its output with `journalctl --user -u <unit>.service`. The transient timer lasts as long as the user manager. For recurring work that must survive a restart, configure persistent user units or use the printed `runs:` command in cron with an explicit working directory, PATH, and log destination. Cron treats `%` specially, so put the command in a script before referencing it from crontab. Where `at` is installed, it can run that script once. Confirm its timezone and daemon before relying on it.

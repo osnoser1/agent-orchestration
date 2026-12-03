@@ -1,0 +1,26 @@
+=== schedule-codex board example-board --calendar hourly --repo <TMP> --now 2026-11-20T21:00:00Z --full
+rc: 0
+runs: <PYTHON> <REPO>/skills/agent-orchestration/scripts/orch.py board --assets <TMP>/quota.yaml --repo <TMP> --reconcile
+timer: systemd-run --user --expand-environment=no --service-type=exec --unit=example-board --working-directory=<TMP> --on-calendar=hourly --setenv=CODEX_HOME=<TMP>/home/.codex --setenv=PATH -- <PYTHON> <REPO>/skills/agent-orchestration/scripts/orch.py board --assets <TMP>/quota.yaml --repo <TMP> --reconcile
+action: review the timer command and run it only when installation is authorized
+=== schedule-codex board example-board --calendar hourly --repo <TMP> --now 2026-11-20T21:00:00Z --full --full
+rc: 0
+runs: <PYTHON> <REPO>/skills/agent-orchestration/scripts/orch.py board --assets <TMP>/quota.yaml --repo <TMP> --reconcile
+timer: systemd-run --user --expand-environment=no --service-type=exec --unit=example-board --working-directory=<TMP> --on-calendar=hourly --setenv=CODEX_HOME=<TMP>/home/.codex --setenv=PATH -- <PYTHON> <REPO>/skills/agent-orchestration/scripts/orch.py board --assets <TMP>/quota.yaml --repo <TMP> --reconcile
+action: review the timer command and run it only when installation is authorized
+=== schedule-codex tick example-tick --sessions <TMP>/codex-sessions --mine owner --now 2026-11-20T21:00:00Z --full
+rc: 0
+runs: <PYTHON> <REPO>/skills/agent-orchestration/scripts/orch.py tick --assets <TMP>/quota.yaml --repo <TMP> --from codex <TMP>/codex-sessions --mine owner
+timer: systemd-run --user --expand-environment=no --service-type=exec --unit=example-tick --working-directory=<TMP> --on-active=30m --on-unit-inactive=30m --setenv=CODEX_HOME=<TMP>/home/.codex --setenv=PATH -- <PYTHON> <REPO>/skills/agent-orchestration/scripts/orch.py tick --assets <TMP>/quota.yaml --repo <TMP> --from codex <TMP>/codex-sessions --mine owner
+action: review the timer command and run it only when installation is authorized
+=== schedule-codex tick example-tick --sessions <TMP>/codex-sessions --mine owner --now 2026-11-20T21:00:00Z --full --full
+rc: 0
+runs: <PYTHON> <REPO>/skills/agent-orchestration/scripts/orch.py tick --assets <TMP>/quota.yaml --repo <TMP> --from codex <TMP>/codex-sessions --mine owner
+timer: systemd-run --user --expand-environment=no --service-type=exec --unit=example-tick --working-directory=<TMP> --on-active=30m --on-unit-inactive=30m --setenv=CODEX_HOME=<TMP>/home/.codex --setenv=PATH -- <PYTHON> <REPO>/skills/agent-orchestration/scripts/orch.py tick --assets <TMP>/quota.yaml --repo <TMP> --from codex <TMP>/codex-sessions --mine owner
+action: review the timer command and run it only when installation is authorized
+=== schedule-codex resume example-resume --at 2026-11-20T21:00:00Z --payload missing.json --now 2026-11-20T21:00:00Z
+rc: 1
+error: 1 problem(s); action: pass a future --at timestamp with a UTC offset
+=== schedule-codex resume example-resume --at 2026-11-20T21:00:00Z --payload missing.json --now 2026-11-20T21:00:00Z --full
+rc: 1
+error: 1 problem(s); action: pass a future --at timestamp with a UTC offset

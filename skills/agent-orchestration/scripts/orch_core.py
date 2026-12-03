@@ -6,7 +6,8 @@
   orch.py surface   [--phases N] [--children N] [--repo NAME] [--expected-hours N] [--stacked] [--owner-steers]
   orch.py select    --available provider:model[,...] [--role R] [--complexity C --risk R | --coordination 0|1|2]
                     [--ref TEXT] [--implementer M] [--phase plan|review|supervise --current P:M@E] (see select --help)
-  orch.py launch    <spec> [--available provider:model[,...]] [--no-probe] [--out FILE] [--assets F] [--catalog F] [--now ISO]
+  orch.py launch    <spec> [--harness t3|codex] [--resume UUID] [--available provider:model[,...]] [--no-probe] [--out FILE] [--assets F] [--catalog F] [--now ISO]
+  orch.py schedule-codex <resume|board|tick> <unit> [--at ISO | --calendar EXPR] [--payload FILE]
   orch.py defer     --ref ITEM [--role implementer|reviewer|orchestrator] [--complexity C --risk R | --coordination 0|1|2]
                     --available ... [--implementer M] [--ui] [--prefer-family F] [--below-tier M]
                     [--pool-busy POOL=N[,...]] [--pool-cap N]
@@ -47,8 +48,7 @@ Exit codes (only the final `action:` line carries the decision):
   4  quota hit (probe >= exhausted_threshold, or select / exhaust found only exhausted providers)
   5  defer refused: a usable model exists (dispatch or stage now)
 
-Each command ends with a decision line (`action:`, `ok:`, or `error:`).
-Compact output caps lists at 10 and groups repeated notes. Use `--full` for every detail.
+Each command ends with a decision line. Compact output caps lists at 10. Use `--full` for every detail.
 `<command> --help` shows one example (tests/test_output_contract.py).
 """
 import argparse, fnmatch, glob, hashlib, json, os, re, shutil, subprocess, sys, tempfile
@@ -3888,6 +3888,41 @@ def _build_launch_header(role, cand, same_rungs, switch_rung, max_esc, caps, ws,
     return lines
 
 
+def _codex_launch(a, payload, cand, assets, now, repo_dir):
+    ws = payload["workspaceStrategy"]
+    provider, _, _ = provider_state(assets, cand["provider"], now)
+    profile = a.codex_profile
+    if cand["model"].get("family") != "openai" and _map(_infer_probe(provider or {"id": cand["provider"]})).get("kind") != "codex":
+        raise ValueError("use the selected provider's CLI with item handoff, or rerun launch with Codex discovery")
+    if cand["provider"] != "codex" and not profile:
+        raise ValueError("pass --codex-profile for the selected Codex instance, or rerun with the active instance's offers")
+    if ws["type"] == "worktree":
+        raise ValueError("create the requested Git worktree and set workspace.strategy to existing_worktree before launching Codex")
+    workdir = repo_dir or os.getcwd()
+    if ws["type"] == "existing_worktree":
+        workdir = os.path.join(workdir, os.path.expanduser(ws["worktreePath"]))
+    workdir = os.path.abspath(workdir)
+    if not os.path.isdir(workdir):
+        raise ValueError("pass an existing repository or worktree directory in the launch spec")
+    argv = ["codex", "exec"]
+    if a.resume:
+        argv.append("resume")
+    else:
+        argv.extend(("-C", workdir))
+    if profile:
+        argv.extend(("--profile", profile))
+    argv.extend(("--json", "--model", _harness_mid(cand),
+                 "-c", "model_reasoning_effort=" + json.dumps(cand["effort"]),
+                 "-c", "service_tier=" + json.dumps(cand["service_tier"]), "--"))
+    if a.resume:
+        argv.append(a.resume)
+    argv.append(payload["message"])
+    payload.update(harness="codex", cwd=workdir, argv=argv,
+                   command="cd " + shlex.quote(workdir) + " && " + shlex.join(argv) + " < /dev/null")
+    if codex_home := os.environ.get("CODEX_HOME"):
+        payload["codexHome"] = os.path.abspath(os.path.expanduser(codex_home))
+
+
 def launch_cmd(a):
     _begin(a)
     now = get_now(_opt_str(a, "now"))
@@ -3895,6 +3930,15 @@ def launch_cmd(a):
     cat_path = _opt_str(a, "catalog") or DEF_CATALOG
     out_path = _opt_str(a, "out") or _default_payload_path(a.spec)
     conversation = _opt_str(a, "conversation_language")
+    is_codex = a.harness == "codex"
+    if not is_codex and (a.resume is not None or a.codex_profile is not None):
+        _cleanup_stale_payload(out_path)
+        _action("pass --harness codex with --resume or --codex-profile")
+        return 1
+    if a.resume is not None and not _codex_session_id(a.resume):
+        _cleanup_stale_payload(out_path)
+        _action("pass the original Codex session UUID with --resume")
+        return 1
     if conversation is not None and not _LANGUAGE(conversation):
         _cleanup_stale_payload(out_path)
         _action("pass a language tag with --conversation-language")
@@ -3994,7 +4038,7 @@ def launch_cmd(a):
         cand, role_head = rev_pick[1], f"role: reviewer · {complexity}/{risk} · tier {rev_rt} (implementer {rev_impl['id']})"
 
     prov = cand["provider"]
-    effort_key = _effort_option_key(assets, prov)
+    effort_key = "model_reasoning_effort" if is_codex else _effort_option_key(assets, prov)
     if not effort_key:
         print(f"error: no effort option key for {prov}: set effort_key on it in assets.yaml")
         _cleanup_stale_payload(out_path)
@@ -4054,6 +4098,13 @@ def launch_cmd(a):
         "workspaceStrategy": ws_strat,
         "clientRequestId": request_id,
     }
+    if is_codex:
+        try:
+            _codex_launch(a, payload, cand, assets, now, repo_dir)
+        except ValueError as exc:
+            _cleanup_stale_payload(out_path)
+            _action(str(exc))
+            return 1
     try:
         if os.path.dirname(os.path.abspath(out_path)):
             os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
@@ -4109,8 +4160,121 @@ def launch_cmd(a):
     act_full = f"call t3_thread_launch with the JSON in {out_path}; then read the new thread's model (t3_thread_configure with only threadId) and run the log: line above with --effective <P:M@E> filled in{deg_tail}"
     if len("action: " + act_full) > 350:
         act_full = f"call t3_thread_launch with the JSON in the payload: path above; then read the new thread's model (t3_thread_configure with only threadId) and run the log: line above with --effective <P:M@E> filled in{deg_tail}"
+    if is_codex:
+        act_full = ("run command from the payload, record thread.started.thread_id, "
+                    "and verify model and effort in the rollout before running the log line" + deg_tail)
     _action(act_full)
     return 0
+
+
+def _codex_timer_argv(command, *, unit, workdir, at=None, calendar=None, interval_minutes=None,
+                     codex_home=None):
+    """Return the systemd-run argument vector. Creating the timer is a separate step."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", unit) or unit.endswith((".service", ".timer")):
+        raise ValueError("pass a timer unit name without the .service or .timer suffix")
+    if sum(trigger is not None for trigger in (at, calendar, interval_minutes)) != 1:
+        raise ValueError("pass exactly one of an absolute time, a calendar, or a tick interval")
+    if at is not None:
+        if at.utcoffset() is None:
+            raise ValueError("pass a time with a UTC offset")
+        instant = at.astimezone(timezone.utc)
+        stamp = instant.isoformat(sep=" ").removesuffix("+00:00")
+        trigger_args = [f"--on-calendar={stamp} UTC", "--timer-property=RemainAfterElapse=no"]
+    elif calendar is not None:
+        if not calendar.strip():
+            raise ValueError("pass a systemd calendar expression, such as hourly")
+        trigger_args = [f"--on-calendar={calendar}"]
+    else:
+        if type(interval_minutes) is not int or interval_minutes <= 0:
+            raise ValueError("pass a positive tick interval in minutes")
+        interval = f"{interval_minutes}m"
+        trigger_args = [f"--on-active={interval}", f"--on-unit-inactive={interval}"]
+
+    # Transient ExecStart takes literal argv via D-Bus. Disable its separate dollar expansion.
+    args = [
+        "systemd-run", "--user", "--expand-environment=no", "--service-type=exec",
+        f"--unit={unit}", f"--working-directory={os.path.abspath(os.path.expanduser(workdir))}",
+        *trigger_args,
+    ]
+    if codex_home is not None:
+        args.append(f"--setenv=CODEX_HOME={os.path.abspath(os.path.expanduser(codex_home))}")
+    if "PATH" in os.environ:
+        args.append("--setenv=PATH")
+    return [*args, "--", *command]
+
+
+def schedule_codex_cmd(a):
+    _begin(a)
+    try:
+        command, workdir, trigger, codex_home = _codex_schedule(a)
+        timer = _codex_timer_argv(command, unit=a.unit, workdir=workdir, codex_home=codex_home, **trigger)
+    except (ValueError, OSError) as exc:
+        message = str(exc) if type(exc) is ValueError else "provide a readable launch payload and working directory"
+        print("error: 1 problem(s); action: " + message)
+        return 1
+    lines = _conversation_command("runs: ", shlex.join(command)) + _conversation_command("timer: ", shlex.join(timer))
+    if not _FULL and any(len(line) > PLAN_LINE_MAX for line in lines):
+        _action("rerun with --full to render a timer command with long arguments")
+        return 0
+    for line in lines:
+        print(line)
+    if a.job == "resume":
+        print("note: cancel the timer if the same session resumes before it fires")
+    _action("review the timer command and run it only when installation is authorized")
+    return 0
+
+
+def _codex_schedule(a):
+    codex_home = os.environ.get("CODEX_HOME")
+    if a.job == "resume":
+        if not a.payload or not a.at or any((a.calendar, a.sessions, a.mine, a.plans_dir, a.publish, a.repo, a.assets)):
+            raise ValueError("pass --at and --payload from launch --harness codex --resume for a one-shot resume")
+        at = _ts({"ts": a.at}, require_offset=True)
+        if at is None or at <= get_now(a.now):
+            raise ValueError("pass a future --at timestamp with a UTC offset")
+        payload = _map(_read_json(os.path.expanduser(a.payload)))
+        argv, workdir = payload.get("argv"), payload.get("cwd")
+        if (payload.get("harness") != "codex" or not isinstance(argv, list)
+                or any(not isinstance(arg, str) for arg in argv)
+                or len(argv) < 7 or argv[:3] != ["codex", "exec", "resume"]
+                or argv[-3] != "--" or not _codex_session_id(argv[-2])
+                or not isinstance(workdir, str) or not os.path.isabs(workdir) or not os.path.isdir(workdir)):
+            raise ValueError("provide a Codex resume launch payload for an existing working directory")
+        prompt = a.prompt if a.prompt is not None else shlex.split(_CONTINUE_WORK)[0]
+        if not prompt.strip() or any(ord(char) < 32 for char in prompt):
+            raise ValueError("pass a non-empty single-line --prompt for the scheduled continuation")
+        codex = shutil.which("codex")
+        if codex is None:
+            raise ValueError("make the Codex CLI available on PATH before rendering a resume timer")
+        command = [os.path.abspath(codex), *argv[1:-1], prompt]
+        home = payload.get("codexHome", codex_home)
+        if home is not None and not isinstance(home, str):
+            raise ValueError("use the Codex resume payload generated by launch")
+        return command, workdir, {"at": at}, home
+
+    if a.at or a.payload or a.prompt is not None or (a.job == "board" and a.sessions) or (a.job == "tick" and a.publish):
+        raise ValueError("use --at and --payload for resume, --sessions for tick, or --publish for board")
+    if a.job == "board" and not a.calendar:
+        raise ValueError("pass an explicit --calendar expression for board refresh, such as hourly")
+    ap = os.path.abspath(os.path.expanduser(a.assets or def_assets()))
+    workdir = os.path.abspath(os.path.expanduser(a.repo or os.getcwd()))
+    if not os.path.isdir(workdir):
+        raise ValueError("pass an existing working directory in --repo")
+    command = [sys.executable, os.path.join(HERE, "orch.py"), a.job, "--assets", ap, "--repo", workdir]
+    if a.job == "board":
+        command.append("--reconcile")
+    else:
+        sessions = a.sessions or os.path.join(codex_home or "~/.codex", "sessions")
+        command.extend(("--from", "codex", os.path.abspath(os.path.expanduser(sessions))))
+    if a.mine:
+        command.extend(("--mine", a.mine))
+    for option, path in (("--plans-dir", a.plans_dir), ("--publish", a.publish)):
+        if path:
+            command.extend((option, os.path.abspath(os.path.expanduser(path))))
+    trigger = {"calendar": a.calendar} if a.calendar is not None else {
+        "interval_minutes": _tick_options(_assets_at(ap), _project_options(workdir))["interval"],
+    }
+    return command, workdir, trigger, codex_home
 
 
 # ---------- assets edits & reset parsing ----------
@@ -12144,6 +12308,7 @@ EXAMPLES = {  # one example per subcommand, shown at the end of `<command> --hel
     "classify": "classify --size 2 --uncertainty 1 --deps 2 --consequences 1 --verification 1 --coordination 2",
     "select": "select --complexity standard --risk low --available claude:claude-opus-5-5,codex:gpt-6-2-sol",
     "launch": "launch task.launch.yaml --available codex:gpt-6.2-sol,claudeAgent:claude-opus-5-5",
+    "schedule-codex": "schedule-codex board orchestration-board --calendar hourly",
     "defer": "defer --ref PR-42 --role implementer --complexity standard --risk low --available claude:claude-opus-5-5,codex:gpt-6-2-sol",
     "followups": "followups --due --available claude:claude-opus-5-5",
     "log": "log --complexity standard --risk low --provider claude --model claude-opus-5-5 --effort high",
@@ -12257,6 +12422,21 @@ def build_parser():
             p.add_argument("--no-probe", action="store_true", help="skip quota refresh before resolving the model")
             p.add_argument("--out", metavar="FILE", help="output JSON path (default: <spec without .launch.yaml>.payload.json)")
             p.add_argument("--conversation-language", metavar="TAG", help="owner language when assets omit it")
+            p.add_argument("--harness", choices=("codex", "t3"), default="t3", help="payload format (default: t3)")
+            p.add_argument("--resume", metavar="UUID", help="continue an idle Codex session")
+            p.add_argument("--codex-profile", metavar="PROFILE", help="Codex profile for the selected provider instance")
+        if n == "schedule-codex":
+            p.add_argument("job", choices=("resume", "board", "tick"))
+            p.add_argument("unit", help="systemd unit name without a suffix")
+            p.add_argument("--at", metavar="ISO", help="one-shot resume time with a UTC offset")
+            p.add_argument("--payload", metavar="FILE", help="Codex resume payload from launch")
+            p.add_argument("--prompt", help="override the default one-line continuation")
+            p.add_argument("--calendar", metavar="EXPR", help="systemd calendar for board or tick")
+            p.add_argument("--sessions", metavar="DIR", help="Codex sessions directory for tick")
+            p.add_argument("--mine", metavar="ID", help="limit board or tick to an owner conversation")
+            p.add_argument("--plans-dir", metavar="DIR", help="plan directory for board or tick")
+            p.add_argument("--publish", metavar="FILE", help="write board JSON to a file")
+            p.add_argument("--repo", metavar="DIR", help="working directory and repo policy for board or tick")
         if n in ("select", "launch"):
             p.add_argument("--paths", action="extend", nargs="+", metavar="PATH", help="changed paths for Review-skip rules")
             p.add_argument("--exclude-provider", action="append", metavar="P", help=argparse.SUPPRESS if n == "select" else "exclude this provider instance")
@@ -12575,6 +12755,7 @@ def main():
         "classify": classify_cmd,
         "select": select,
         "launch": launch_cmd,
+        "schedule-codex": schedule_codex_cmd,
         "defer": defer_cmd,
         "followups": followups_cmd,
         "log": log_cmd,

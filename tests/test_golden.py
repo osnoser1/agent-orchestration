@@ -191,6 +191,11 @@ def matrix():
     )]
     snapshot = [["snapshot", "--from", "t3", "<TMP>/listing.json"],
                 ["snapshot", "--from", "codex", "<TMP>/codex-sessions"]]
+    schedule = [
+        ["schedule-codex", "board", "example-board", "--calendar", "hourly", "--repo", "<TMP>", "--now", NOW, "--full"],
+        ["schedule-codex", "tick", "example-tick", "--sessions", "<TMP>/codex-sessions", "--mine", "owner", "--now", NOW, "--full"],
+        ["schedule-codex", "resume", "example-resume", "--at", NOW, "--payload", "missing.json", "--now", NOW],
+    ]
     receipt_assets = ["--assets", "<REPO>/tests/fixtures/behaviour/inputs/receipts.yaml"]
     scope = [["scope", "--base", "main", "--role", "orchestrator", "--task", "implementation", "--risk", "high",
               "--outcome", "Update the index", "--stop", "Index counts agree", *receipt_assets]]
@@ -198,7 +203,7 @@ def matrix():
                        "--risk", "high", *receipt_assets])
     review_round.append([*ranged_review, "--catalog", "<REPO>/tests/fixtures/behaviour/inputs/catalog.yaml",
                          "--reviewer", "pool-b:engine-b@high", "--implementer", "engine-a"])
-    return {"snapshot": snapshot, "scope": scope, "select": sel, "classify": classify, "surface": surface, "history": history, "launch": launch, "escalate": escalate, "land-check": land_check,
+    return {"schedule-codex": schedule, "snapshot": snapshot, "scope": scope, "select": sel, "classify": classify, "surface": surface, "history": history, "launch": launch, "escalate": escalate, "land-check": land_check,
             "item": item, "plan-check": plan_check, "retro-check": retro_check, "exhaust": exhaust, "tick": tick, "ledger-check": ledger_check,
             "review-round": review_round, "rebalance": rebalance, "prod-check": prod_check, "report": report,
             "board": [["board", "--plans-dir", "<TMP>", *flags, "--now", NOW] for flags in ([], ["--json"], ["--publish", "<TMP>/board.json"])]
@@ -254,6 +259,8 @@ def run_case(argv):
         # the bare temp folder name too: commands that hide absolute paths print only a folder's last segment
         for src, dst in ((os.path.realpath(tmp), "<TMP>"), (tmp, "<TMP>"), (REPO_ROOT, "<REPO>"), (os.path.basename(tmp), "<TMP>")):
             body = body.replace(src, dst)
+        if argv[0] == "schedule-codex":
+            body = body.replace(sys.executable, "<PYTHON>")
         for placeholder, commit in revisions.items():
             body = body.replace(commit, placeholder)
         return body
