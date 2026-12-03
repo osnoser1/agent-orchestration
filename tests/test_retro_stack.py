@@ -45,6 +45,33 @@ class LedgerAndSupervisionTests(RetroWorkspace):
     SELECT = ("log", "--event", "select", "--ref", "PR-4", "--complexity", "standard", "--risk", "low",
               "--provider", "pool-a", "--model", "example", "--effort", "medium")
 
+    def test_context_refresh_resolves_threshold_and_checks_the_boundary(self):
+        def refresh(tokens):
+            rc, out = self.orch("policy", "--context-tokens", tokens)
+            self.assertEqual(rc, 0, out)
+            return out.splitlines()[-1]
+
+        disabled = "action: keep context (no token threshold configured; refresh on harness signals)"
+        self.assertEqual(refresh(900000), disabled)
+        self.assets.write_text("preferences: {context: {refresh_tokens: null}}\n", encoding="utf-8")
+        self.assertEqual(refresh(900000), disabled)
+        self.assets.write_text("preferences: {context: {refresh_tokens: 200000}}\n", encoding="utf-8")
+        self.assertEqual(refresh(200000), "action: refresh context (reached 200000 input tokens)")
+        policy = self.root / ".agents" / "orchestration.md"
+        policy.parent.mkdir()
+        policy.write_text('- Context: {"refresh_tokens": 220000}\n', encoding="utf-8")
+        self.assertEqual(refresh(200000), "action: keep context (below 220000 input tokens)")
+        self.assertEqual(refresh(220000), "action: refresh context (reached 220000 input tokens)")
+        policy.write_text('- Context: {"refresh_tokens": 0}\n', encoding="utf-8")
+        self.assertEqual(self.orch("policy", "--check")[0], 1)
+        self.assertEqual(refresh(200000), "action: refresh context (reached 200000 input tokens)")
+        self.assets.write_text("preferences: {context: {refresh_tokens: true}}\n", encoding="utf-8")
+        rc, out = self.orch("check")
+        self.assertEqual(rc, 1)
+        self.assertIn("assets preferences.context.refresh_tokens: expected positive integer", out)
+        self.assertEqual(refresh(900000), disabled)
+        self.assertEqual(self.orch("policy", "--context-tokens", -1)[0], 1)
+
     def test_rotation_preserves_history_row_numbers_and_alias_migration(self):
         def audit():
             rc, output = self.orch("ledger-check", "--plans-dir", self.plans, "--migrate")

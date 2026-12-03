@@ -1,0 +1,40 @@
+{
+  "ordinary dispatch": [
+    "references/harnesses.md#harness-matrix",
+    "references/selection.md#classification-rubric-orchpy-classify",
+    "references/selection.md#required-tier-complexity--risk",
+    "references/selection.md#risk-triggers-any-one--high",
+    "references/selection.md#tool-needs",
+    "references/harnesses.md#delegation-surface",
+    "references/brief-template.md",
+    "references/verification.md#evidence-proportional-to-user-priorities",
+    "references/harnesses.md#requested-vs-effective-model-after-every-dispatch",
+    "references/improvement.md#decision-ledger-scriptsorchpy-log"
+  ],
+  "quota recovery": [
+    "references/quota-errors.md#reactive-error-parsing-scriptsorchpy-exhaust",
+    "references/harnesses.md#quota-recovery-switch-in-place-new-child-or-scheduled-resume",
+    "references/harnesses.md#harness-matrix",
+    "references/improvement.md#decision-ledger-scriptsorchpy-log"
+  ],
+  "re-review": [
+    "references/review.md#re-reviews-and-evidence-packs",
+    "references/review.md#review-receipts",
+    "references/verification.md#final-check-before-landing-step-54",
+    "references/harnesses.md#harness-matrix"
+  ],
+  "orchestrator launch": [
+    "references/orchestrator.md#orchestrator-ladder-select---role-orchestrator",
+    "references/orchestrator.md#spec-keys-namelaunchyaml",
+    "references/orchestrator.md#launch-and-header-contract",
+    "references/harnesses.md#delegation-surface",
+    "references/harnesses.md#harness-matrix",
+    "references/harnesses.md#requested-vs-effective-model-after-every-dispatch"
+  ],
+  "stalled-conversation check": [
+    "references/supervision.md#supervision-loop",
+    "references/supervision.md#confirm-stop-before-replacement",
+    "references/harnesses.md#harness-matrix",
+    "references/conversation-snapshot.md#refresh-on-demand"
+  ]
+}

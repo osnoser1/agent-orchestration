@@ -45,6 +45,8 @@ preferences:
     daily_timezone: local                        # local | IANA time zone, e.g. UTC
     friction_default_category: unknown
     friction_default_severity: P3
+  context:
+    refresh_tokens: null                        # null disables; set a positive input-token threshold to opt in
   tick:
     interval_minutes: 30                        # schedule cadence and quiet tick spacing
     jitter_seconds: 5                            # early tolerance for quiet credit, capped at half an interval

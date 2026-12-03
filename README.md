@@ -102,6 +102,7 @@ python3 skills/agent-orchestration/scripts/orch.py item queue.md "Write deployme
 python3 skills/agent-orchestration/scripts/orch.py decide queue.md review "Use the current scope" --source coordinator
 python3 skills/agent-orchestration/scripts/orch.py board --mine owner-thread   # your plans, decisions, and conversation alerts
 python3 skills/agent-orchestration/scripts/orch.py policy --check
+python3 skills/agent-orchestration/scripts/orch.py policy --context-tokens 310000  # compare a reading with an optional configured threshold
 python3 skills/agent-orchestration/scripts/orch.py check
 python3 skills/agent-orchestration/scripts/orch.py check --available claude:claude-opus-5-5,codex:gpt-6-2-sol  # grouped note: lines for assets providers, local models, and follow-ups this harness does not offer
 ```
@@ -155,6 +156,18 @@ To add or re-rate models, edit `skills/agent-orchestration/catalog.yaml` (scores
 Run `python3 tools/repo.py perf` and paste its summary in the PR body. It interleaves seven samples per command (`--runs`) with the same fixtures and Python against `--base REF` (default `origin/main` when available). If the default ref is unavailable, it uses `tools/perf-baseline.json`. Pass `--baseline FILE` to select a file explicitly or `--record-baseline` to refresh it. The allowed increase is the larger of 20% (`--tolerance-percent`) and 10 ms (`--noise-ms`), capped by the 150 ms absolute budget (`--absolute-ms`). CI compares latency with the PR base.
 
 Run `repo.py perf --suite` for slow-test timings and a 60 s wall budget (`--suite-seconds`). CI runs three partitions with a 90 s budget each and selects them with `--shard INDEX/COUNT` (default `1/1`). The `check-pr` line delta warns above +250 lines (`--orch-line-warning`).
+
+Run `python3 tools/repo.py load --full` to inspect the [route map](tools/workflow-load.json).
+It models representative branches with working Python and available tooling. Each estimate counts
+the full entrypoint and the selected Markdown files or sections (including subsections), counting
+overlapping lines once. The shared harness matrix is counted as one section. Extra branches,
+dynamic assets, tool output, and conversation history are outside the estimate. Approximate tokens
+round up at four characters per token.
+
+Update the route map when a workflow changes its reading route. `check-pr` verifies that each
+selection is reachable from the entrypoint or another selected section and prints signed deltas
+between the merge base and committed head. A base that predates the map uses the head's map for
+both estimates.
 
 Run `python3 tools/repo.py behaviour` to replay the skill’s behavioural fixtures offline. The [behaviour evaluation guide](tests/fixtures/behaviour/README.md) covers fixtures and opt-in paired model runs.
 

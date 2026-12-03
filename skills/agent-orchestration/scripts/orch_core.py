@@ -28,7 +28,7 @@
   orch.py failure   "<error text>" --ref ITEM [--provider P --model M --run-id ID] [--known REGEX=>ACTION ...] [--repo DIR] [--ledger F]
   orch.py scope     --base REF [--max-files N] [--max-lines N] [--expect GLOB ...] [--repo DIR]
   orch.py land-check --ref R --risk low|medium|high [--base SHA [--head SHA]] [--available ...]
-  orch.py policy    [--repo DIR] [--check] [--catalog F] [--assets F]
+  orch.py policy    [--repo DIR] [--check | --context-tokens N] [--catalog F] [--assets F]
   orch.py item      <plan> <id-or-title> [--state STATE] | item sync <plan> [--apply] | item handoff <plan>
   orch.py decide    <plan> <id> "<decision>" [--source THREAD]
   orch.py plan-check <plan.md> [--max-lines N] [--max-kb N]
@@ -117,7 +117,7 @@ PREFERENCE_KEYS = (
     "surface.orchestrator_min_phases", "surface.orchestrator_min_children", "surface.orchestrator_min_hours",
     "surface.delegate_high_risk", "surface.orchestrator_on_stacked", "surface.orchestrator_on_other_repo", "surface.orchestrator_on_owner_steers",
     "approved_emergency", "approved_fast", "below_tier", "design_checkpoints", "escalation.findings", "escalation.max",
-    "evidence", "exhausted_threshold", "implementer_family", "land_hold_hours", "low_threshold", "new_conversations",
+    "context.refresh_tokens", "evidence", "exhausted_threshold", "implementer_family", "land_hold_hours", "low_threshold", "new_conversations",
     "orchestrator.defaults", "orchestrator.ladder", "orchestrator.max_effort", "orchestrator.max_escalations",
     "orchestrator.phase_effort", "orchestrator.tiers", "orchestrator.unflagged_findings", "pay_per_use", "tier_floors",
     "ui_fallback", "usage_cache_ttl_seconds",
@@ -9285,6 +9285,7 @@ POLICY_KEYS = (
     "Retro land",
     "Repo-name",
     "Ledger",
+    "Context",
     "Tick",
     "Board",
     "Review-options",
@@ -9433,6 +9434,7 @@ def _review_harness_scopes(value):
 
 
 _PROCESS_MAPS = {
+    "Context": {"refresh_tokens": _POSITIVE_INT},
     "Ledger": {"daily_min_ratio": _RATIO, "daily_min_baseline_rows": _POSITIVE_INT, "daily_timezone": _timezone_valid,
                "friction_default_category": _FRICTION_CATEGORY, "friction_default_severity": _FRICTION_SEVERITY},
     "Tick": {"interval_minutes": _POSITIVE_INT, "jitter_seconds": _NONNEGATIVE_INT, "stall_minutes": _POSITIVE_INT,
@@ -9477,6 +9479,7 @@ def _board_options(assets, policy):
 def _process_preference_errors(assets):
     retro = _PROCESS_MAPS["Retro"]
     fields = (
+        ("context.refresh_tokens", _preference(assets, "context.refresh_tokens"), _POSITIVE_INT, "positive integer"),
         ("ledger.repo_aliases", _preference(assets, "ledger.repo_aliases"), _repo_alias_map, "map of old names to canonical repo names"),
         ("ledger.daily_min_ratio", _preference(assets, "ledger.daily_min_ratio"), _RATIO, "number in [0, 1]"),
         ("ledger.daily_min_baseline_rows", _preference(assets, "ledger.daily_min_baseline_rows"), _POSITIVE_INT, "positive integer"),
@@ -10216,6 +10219,26 @@ def _fmt_known_failure_item(it):
     return f"/{it['display_regex']}/ => {act}"
 
 
+def _context_refresh_action(repo_dir, assets_path, input_tokens):
+    if input_tokens < 0:
+        _action("pass a non-negative input-token count")
+        return 1
+    policy = _load_repo_policy(repo_dir, check_fs=False)
+    if "Context" in policy["invalid_fields"] or policy.get("read_error"):
+        print("warn: context policy unavailable; check it with orch.py policy --check")
+    local = _preference(_assets_at(assets_path), "context.refresh_tokens")
+    if local is not None and not _POSITIVE_INT(local):
+        print("warn: invalid context.refresh_tokens in assets; check it with orch.py check")
+    threshold = _process_option(_map(policy["parsed"].get("Context")), "refresh_tokens", local, None)
+    if threshold is None:
+        _action("keep context (no token threshold configured; refresh on harness signals)")
+    elif input_tokens >= threshold:
+        _action(f"refresh context (reached {threshold} input tokens)")
+    else:
+        _action(f"keep context (below {threshold} input tokens)")
+    return 0
+
+
 def policy_cmd(a):
     _begin(a)
     explicit_repo = _opt_str(a, "repo")
@@ -10225,6 +10248,8 @@ def policy_cmd(a):
         print("error: 1 problem(s); action: proceed with skill defaults and pass an existing path with --repo DIR")
         return 1
     ap = _opt_str(a, "assets") or def_assets()
+    if (input_tokens := _opt_int(a, "context_tokens")) is not None:
+        return _context_refresh_action(repo_dir, ap, input_tokens)
     cat_path = _opt_str(a, "catalog") or DEF_CATALOG
     catalog = load_catalog_with_local(cat_path, ap) if os.path.exists(cat_path) else {"models": []}
     res = _load_repo_policy(
@@ -13255,7 +13280,9 @@ def build_parser():
             p.add_argument("--ledger")
         if n == "policy":
             p.add_argument("--repo", help="repository directory (default: the current directory)")
-            p.add_argument("--check", action="store_true", help="verify relative links and linked SKILL.md files exist")
+            mode = p.add_mutually_exclusive_group()
+            mode.add_argument("--check", action="store_true", help="verify relative links and linked SKILL.md files exist")
+            mode.add_argument("--context-tokens", type=int, metavar="N", help="compare observed input tokens with the effective refresh threshold")
         if n in ("exhaust", "status"):
             p.add_argument("provider")
         if n == "exhaust":
@@ -13303,85 +13330,6 @@ def _t3_available_pairs(discovery):
                 model = entry.get("id") if isinstance(entry, dict) else entry
                 if isinstance(model, str) and model.strip():
                     yield f"{pid}:{model.strip()}"
-
-
-def _harness_evidence_ref(provider, model, effort):
-    if all(isinstance(value, str) and value.strip() for value in (provider, model, effort)):
-        return f"{provider}:{model}@{effort}"
-    return None
-
-
-def _t3_fixture_evidence(fixture):
-    discovery, dispatch, effective, cancel, stop = (
-        _map(fixture.get(key)) for key in ("discovery", "dispatch", "effective", "cancel", "stop"))
-    task = dispatch.get("taskId")
-    thread = dispatch.get("childThreadId")
-    observed = None
-    if task and thread and effective.get("taskId") == task and effective.get("childThreadId") == thread:
-        effort = next((_map(option).get("value") for option in effective.get("options") or []
-                       if _map(option).get("id") in ("effort", "reasoningEffort", "thought_level")), None)
-        observed = _harness_evidence_ref(effective.get("providerInstanceId"),
-                                        effective.get("executedModel") or effective.get("model"), effort)
-    stopped = (bool(task) and cancel.get("taskId") == stop.get("taskId") == task
-               and cancel.get("status") in ("cancel_requested", "cancelled", "interrupted")
-               and stop.get("status") in ("cancelled", "interrupted") and stop.get("hasPendingChildRuns") is False)
-    return {"capability": {pid: _t3_child_capability(provider) for pid, provider in _t3_discovered_providers(discovery)},
-            "available": list(_t3_available_pairs(discovery)), "effective": observed, "thread": thread, "stopped": stopped}
-
-
-def _codex_fixture_evidence(fixture):
-    discovery, dispatch, effective, stop = (
-        _map(fixture.get(key)) for key in ("discovery", "dispatch", "effective", "stop"))
-    provider = fixture.get("provider")
-    models = [_map(entry) for entry in _map(discovery.get("result")).get("data") or []]
-    available = [f"{provider}:{entry['model']}" for entry in models
-                 if provider and entry.get("hidden") is False and isinstance(entry.get("model"), str)]
-    settings = _map(effective.get("payload")) if effective.get("type") == "turn_context" else {}
-    requested_model, _, requested_effort = fixture.get("requested", "").partition(":")[2].rpartition("@")
-    observed = _harness_evidence_ref(provider, settings.get("model"), settings.get("effort"))
-    offered = next((entry.get("supportedReasoningEfforts") for entry in models
-                    if entry.get("model") and entry["model"] == requested_model), None)
-    if isinstance(offered, list):
-        efforts = {_map(entry).get("reasoningEffort") for entry in offered}
-        capability = "supported" if requested_effort in efforts else "unsupported"
-    else:
-        capability = "unknown"
-    thread = dispatch.get("thread_id") if dispatch.get("type") == "thread.started" else None
-    stopped = False
-    cancel = _map(fixture.get("cancel"))
-    request, response = _map(cancel.get("request")), _map(cancel.get("response"))
-    params = _map(request.get("params"))
-    acknowledged = (request.get("method") == "turn/interrupt" and request.get("id") is not None
-                    and request["id"] == response.get("id") and response.get("result") == {})
-    if _codex_session_id(thread):
-        for page in fixture.get("pages") or []:
-            records = [_map(record) for record in page]
-            session = next((_map(record.get("payload")).get("id")
-                            for record in records if record.get("type") == "session_meta"), None)
-            if session != thread:
-                continue
-            last_start = next((_map(record.get("payload")).get("turn_id") for record in reversed(records)
-                               if record.get("type") == "event_msg"
-                               and _map(record.get("payload")).get("type") in ("task_started", "turn_started")), None)
-            terminal = _map(stop.get("payload"))
-            stopped = (acknowledged and bool(last_start) and params.get("threadId") == thread
-                       and params.get("turnId") == terminal.get("turn_id") == last_start
-                       and stop.get("type") == "event_msg" and terminal.get("type") == "turn_aborted"
-                       and terminal.get("reason") in ("interrupted", "user_interrupted"))
-            if last_start != settings.get("turn_id"):
-                observed = None
-            break
-        else:
-            observed = None
-    else:
-        observed = None
-    return {"capability": {requested_effort: capability}, "available": available, "effective": observed,
-            "thread": thread, "stopped": stopped}
-
-
-def _harness_fixture_evidence(fixture):
-    adapters = {"codex": _codex_fixture_evidence, "t3": _t3_fixture_evidence}
-    return adapters[fixture["harness"]](fixture)
 
 
 def _expand_available(a):

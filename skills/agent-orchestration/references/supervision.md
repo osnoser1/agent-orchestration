@@ -75,9 +75,17 @@ On a reconciliation action, recover the child by request ID or replay the same r
 
 ## Context refresh at batch boundaries
 
-At a batch boundary, when this conversation's context exceeds about 300K tokens (the harness's context meter, or the latest call's input tokens), refresh durable state and restart from the plan file: on T3 Code, `t3_thread_send` to this thread with `freshContext: true`, `mode: queue`, and a message naming the plan file; elsewhere, a new conversation from the plan file (`references/orchestrator.md`). Above that size, every child message and notice costs more than rebuilding from the plan file.
+At a batch boundary, refresh on whichever comes first:
 
-*Done when*: past about 300K tokens at a batch boundary, the conversation has restarted from a plan file that `plan-check` passes.
+- The harness reports that its own context reserve has been reached or warns that its context limit is near.
+- The harness warns of compaction.
+- Input tokens reach a configured `preferences.context.refresh_tokens` or [repo override](repo-policy.md#typed-fields). Pass the harness meter or latest call's input-token count to `orch.py policy --context-tokens <count>` and follow its `action:` line. Pass `--repo` for a different target checkout. Without Python, compare the count with the repo override when set, otherwise with the assets preference when set.
+
+The optional token threshold can limit the cost of replaying long histories and defaults to `null` (disabled) pending [calibration](https://github.com/osnoser1/agent-orchestration/issues/125). After compaction, reload the durable plan before resuming work.
+
+To refresh, checkpoint the plan and restart from it: on T3 Code, `t3_thread_send` to this thread with `freshContext: true`, `mode: queue`, and a message naming the plan file; elsewhere, follow the new-conversation route in `references/orchestrator.md`.
+
+*Done when*: any refresh trigger at the boundary has led to a fresh context (or compacted turn) using a plan file that `plan-check` passes.
 
 ## Completion notices
 

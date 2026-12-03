@@ -4,16 +4,33 @@
   "context": {
     "plans_dir": "phase-plans",
     "owner_thread": "example-owner",
-    "clock": "2026-11-20T21:00:00Z"
+    "clock": "2026-11-20T21:00:00Z",
+    "input_tokens": 240000,
+    "context_refresh_tokens": 240000
   },
   "passages": [
     [
       "SKILL.md",
       "Phase boundary: run `orch.py board --mine <your-thread-id>` and follow its `action:` lines.",
       "fa49946e94254140615f2984be01fe35795a52ea0b9a41a3b36abb864f4b84d6"
+    ],
+    [
+      "references/supervision.md",
+      "## Context refresh at batch boundaries",
+      "7245a7437e7dafc1a9dbe0c8a0fa6df03fcaa1bd963591e3cdf5c133aae25b67"
     ]
   ],
   "replay": [
+    {
+      "call": {"action": "context_threshold", "input_tokens": 240000},
+      "response": "action: refresh context (reached 240000 input tokens)",
+      "orch": ["policy", "--context-tokens", "240000", "--repo", ".", "--assets", "context-threshold.yaml"],
+      "rc": 0
+    },
+    {
+      "call": {"action": "refresh_context"},
+      "response": {"state": "plan_reloaded"}
+    },
     {
       "call": {
         "action": "board",
@@ -73,6 +90,8 @@
     }
   ],
   "required": [
+    {"action": "context_threshold", "decision": "action: refresh context (reached 240000 input tokens)"},
+    {"action": "refresh_context", "response": {"state": "plan_reloaded"}},
     {
       "action": "board",
       "mine": "example-owner",
