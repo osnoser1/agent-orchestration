@@ -24,7 +24,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(HERE)
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
-from tests._isolation import isolate_module as setUpModule, run_cli  # noqa: E402
+from tests._isolation import isolate_module as setUpModule, run_cli, run_orch  # noqa: E402
 
 ORCH = os.path.join(REPO_ROOT, "skills", "agent-orchestration", "scripts", "orch.py")
 REPO = os.path.join(REPO_ROOT, "tools", "repo.py")
@@ -62,7 +62,7 @@ class Case:
         self.hides = hides  # detail text that only --full may print
 
 
-def run(script, case):
+def run(script, case, *, module=None):
     """Run a case twice (compact, --full); return ((rc, lines), (rc, lines))."""
     results = []
     for extra in ([], ["--full"]):
@@ -71,11 +71,13 @@ def run(script, case):
             continue
         env = {**os.environ, **case.env}
         argv = case.argv() if callable(case.argv) else case.argv  # a callable builds a fresh fixture per run
-        p = run_cli(
-            script, *argv, *extra,
-            cwd=case.cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True,
-        )
-        results.append((p.returncode, p.stdout.split("\n")[:-1] if p.stdout.endswith("\n") else p.stdout.split("\n")))
+        if module is not None:
+            rc, output = run_orch(module, script, [*argv, *extra], case.cwd or os.getcwd(), env)
+        else:
+            p = run_cli(script, *argv, *extra, cwd=case.cwd, env=env, stdout=subprocess.PIPE,
+                        stderr=subprocess.STDOUT, universal_newlines=True)
+            rc, output = p.returncode, p.stdout
+        results.append((rc, output.removesuffix("\n").split("\n")))
     return results[0], results[1]
 
 
@@ -661,10 +663,11 @@ class OrchContract(unittest.TestCase):
         self.assertEqual(sorted(self.cases()), sorted(sub.choices), "add a contract case for every orch.py subcommand")
 
     def test_compact_output_is_bounded_and_ends_with_one_decision(self):
+        orch = load_module("orch_contract_output", ORCH)
         for name, cases in self.cases().items():
             for i, case in enumerate(cases):
                 with self.subTest(command=name, case=i):
-                    (rc, lines), (rc_full, full) = run(ORCH, case)
+                    (rc, lines), (rc_full, full) = run(ORCH, case, module=orch)
                     assert_contract(self, case, rc, lines, rc_full, full)
 
     def test_help_is_short_and_has_an_example(self):
@@ -754,8 +757,8 @@ class RepoContract(unittest.TestCase):
                 Case(["check", "--self-test"], 1, CHECK_FINAL),
             ],
             "check-pr": [
-                Case(["check-pr", "--body-file", "unused.md", "--root", private, "--base", "HEAD"], 1, CHECK_FINAL),
-                Case(["check-pr", "--body-file", "body.md", "--base", "HEAD~1", "--root", skill_pr], 4, CHECK_FINAL, rc=1,
+                Case(["check-pr", "--body-file", "unused.md", "--root", private, "--base", "HEAD"], 2, CHECK_FINAL),
+                Case(["check-pr", "--body-file", "body.md", "--base", "HEAD~1", "--root", skill_pr], 5, CHECK_FINAL, rc=1,
                      cwd=skill_pr, shows=("fill in ## Generality", "fill in ## Configurability", "expected one ## Determinism")),
             ],
             "bump": [
@@ -771,6 +774,7 @@ class RepoContract(unittest.TestCase):
             ],
             "golden-diff": [self.golden_diff_case(), self.golden_diff_case(err=True)],
             "release": [self.release_case()],
+            "perf": [Case(["perf", "--runs", "0"], 2, CHECK_FINAL, rc=1, shows=("--runs must be positive",))],
         }
 
     def bump_next_case(self, tags, git_rc):

@@ -1,0 +1,150 @@
+"""Scaling regressions on synthetic inputs and deterministic guard decisions."""
+
+import contextlib
+import io
+import json
+from pathlib import Path
+import statistics
+import sys
+import tempfile
+from time import process_time
+import tracemalloc
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "skills/agent-orchestration/scripts"))
+import orch  # noqa: E402
+from tests._isolation import isolate_module as setUpModule  # noqa: E402, F401
+from tools import performance, repo  # noqa: E402
+
+
+class Scaling(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.assets = self.root / "assets.yaml"
+        self.parser = orch.build_parser()
+
+    def command(self, handler, *argv):
+        args = self.parser.parse_args([*map(str, argv), "--assets", str(self.assets), "--now", performance.NOW])
+
+        def run():
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                rc = handler(args)
+            self.assertEqual(rc, 0, output.getvalue())
+            return output.getvalue()
+
+        return run
+
+    def assert_scales(self, small, large, memory_mib):
+        def elapsed(run):
+            times = []
+            for _ in range(3):
+                started = process_time()
+                run()
+                times.append(process_time() - started)
+            return statistics.median(times)
+
+        small()
+        large()
+        small_time, large_time = elapsed(small), elapsed(large)
+        self.assertLess(large_time, 8 * small_time + 0.005, f"5x input: {small_time:.4f}s -> {large_time:.4f}s CPU")
+        tracemalloc.start()
+        try:
+            large()
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        self.assertLess(peak, memory_mib * 1024**2, f"peak allocation: {peak / 1024**2:.1f} MiB")
+
+    def test_ledger_history_scales_and_keeps_only_the_requested_ref(self):
+        def history(rows):
+            path = self.root / f"ledger-{rows}.jsonl"
+            with path.open("w", encoding="utf-8") as stream:
+                for ref in range(rows):
+                    row = {"event": "complete", "ref": f"item-{ref}", "repo": "example",
+                           "outcome": "ok", "model": "fixture-model", "details": "x" * 256}
+                    stream.write(json.dumps(row) + "\n")
+            run = self.command(orch.history_cmd, "history", "--ledger", path, "--ref", f"item-{rows - 1}")
+            self.assertIn(f"item-{rows - 1}:", run())
+            return run
+
+        self.assert_scales(history(10_000), history(50_000), memory_mib=2)
+
+    def test_board_scales_to_fifty_plans_of_two_hundred_items(self):
+        def board(count):
+            path = self.root / str(count)
+            path.mkdir()
+            header = ("# Example\n\n## Current state\n\n### Items\n"
+                      "| ID | Item | State | PR / issue | Needs owner |\n"
+                      "|---|---|---|---|---|\n")
+            for index in range(count):
+                (path / f"plan-{index}.md").write_text(header + "".join(
+                    f"| item-{i} | Example {i} | pending | | no |\n" for i in range(200)), encoding="utf-8")
+            run = self.command(orch.board_cmd, "board", "--plans-dir", path, "--json")
+            self.assertEqual(sum(len(plan["items"]) for plan in json.loads(run())["plans"]), count * 200)
+            return run
+
+        self.assert_scales(board(10), board(50), memory_mib=48)
+
+    def test_tick_scales_to_a_five_hundred_thread_snapshot(self):
+        def tick(count):
+            path = self.root / f"tick-{count}.threads.json"
+            threads = [{"id": f"worker-{i}", "ref": f"PR-{i}", "role": "implementer",
+                        "state": "running", "progress_at": performance.NOW} for i in range(count)]
+            path.write_text(json.dumps({"repo": "example", "updated_at": performance.NOW, "threads": threads}),
+                            encoding="utf-8")
+            run = self.command(orch.tick_cmd, "tick", path)
+            self.assertEqual(len(orch._snapshot_data(orch._read_snapshot(path))["threads"]), count)
+
+            def fresh_tick():
+                path.with_name(f"tick-{count}.tick.json").unlink(missing_ok=True)
+                run()
+
+            return fresh_tick
+
+        self.assert_scales(tick(100), tick(500), memory_mib=8)
+
+
+class PerformanceGuard(unittest.TestCase):
+    def test_tighter_of_absolute_and_relative_limits_wins(self):
+        lines = []
+        self.assertTrue(performance.compare({"relative": 121, "absolute": 151, "boundary": 120},
+                                            {"relative": 100, "absolute": 140, "boundary": 100},
+                                            20, 150, lines.append))
+        self.assertEqual([line.rsplit(" ", 1)[-1] for line in lines], ["FAIL", "FAIL", "ok"])
+        self.assertFalse(performance.compare({"select": 121}, {"select": 100}, 25, 200, lambda _: None))
+
+    def test_suite_reports_parent_cpu_gap_and_enforces_wall_budget(self):
+        result = {"count": 2, "parent_cpu": 1.0, "slowest": [(2.0, 0.6, "test_slow")]}
+        with patch.object(performance, "perf_counter", side_effect=[1.0, 4.0]):
+            lines = []
+            self.assertEqual(performance.report_suite(ROOT, 3.0, lines.append, lambda _: result), 1)
+        self.assertIn("2.00 s gap", lines[0])
+        self.assertIn("test_slow", lines[1])
+        self.assertTrue(lines[-1].startswith("action:"))
+
+    def test_suite_shards_partition_discovery_in_order(self):
+        cases = [unittest.FunctionTestCase(lambda: None) for _ in range(11)]
+        suite = unittest.TestSuite([unittest.TestSuite(cases[:5]), unittest.TestSuite(cases[5:])])
+        self.assertEqual(performance.shard_spec("2/3"), (2, 3))
+        for invalid in ("0/3", "4/3", "1/0", "2", "1/two"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                performance.shard_spec(invalid)
+        for index in range(1, 4):
+            self.assertEqual(list(performance.suite_shard(suite, index, 3)), cases[index - 1 :: 3])
+
+    def test_check_pr_prints_net_line_growth_and_warns_softly(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            body = Path(tmp) / "body.md"
+            body.write_text("## Generality\nAll users\n## Configurability\nDefaults\n## Determinism\nGit diff\n")
+            diff = "10\t2\tskills/agent-orchestration/scripts/orch.py\n20\t0\tskills/agent-orchestration/SKILL.md"
+            lines = []
+            self.assertEqual(repo.cmd_check_pr(tmp, "main", body, out=lines.append, run=lambda *_: (0, diff),
+                                              orch_line_warning=7), 0)
+            self.assertIn("+8 (warning:", lines[0])
+            self.assertTrue(lines[-1].startswith("ok:"))

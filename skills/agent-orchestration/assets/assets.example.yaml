@@ -37,6 +37,7 @@ preferences:
     unflagged_findings: 3                           # findings exposing a gap in the brief or plan that trigger orch.py escalate
     phase_effort: off                               # on | off: select --phase shifts effort per phase (off until ~10 ledger runs)
   ledger:
+    rotate_bytes: 0                              # 0 disables rotation during a ledger audit
     repo_aliases: {}                             # old worktree basename -> canonical repo
     daily_min_ratio: 0.5                         # compare with yesterday at the same local time; 0 disables
     daily_min_baseline_rows: 20                  # minimum prior-day rows per metric for drop detection

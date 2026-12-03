@@ -6,7 +6,6 @@ tests/fixtures/golden/input and are copied to a fresh temp dir per run (HOME poi
 read; paths print as <TMP>/<REPO>.
 Regenerate only when a change intends to alter output: GOLDEN_UPDATE=1 python3 -m unittest tests.test_golden
 """
-import concurrent.futures
 import contextlib
 import difflib
 import io
@@ -23,7 +22,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(HERE)
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
-from tests._isolation import isolate_module as setUpModule, run_cli  # noqa: E402
+from tests._isolation import isolate_module as setUpModule, run_orch  # noqa: E402
 
 SCRIPTS = os.path.join(REPO_ROOT, "skills", "agent-orchestration", "scripts")
 ORCH = os.path.join(SCRIPTS, "orch.py")
@@ -235,9 +234,8 @@ def run_case(argv):
                "CLAUDE_CONFIG_DIR": os.path.join(tmp, "home", ".claude"), "CODEX_HOME": os.path.join(tmp, "home", ".codex")}
         revisions = review_revisions(tmp, env) if any(x.startswith("<REVIEW_") for x in argv) else {}
         real = [revisions.get(x, x).replace("<TMP>", tmp).replace("<REPO>", REPO_ROOT) for x in argv]
-        p = run_cli(ORCH, *real, cwd=tmp, env=env, stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT, universal_newlines=True, encoding="utf-8", timeout=60)
-        body = "rc: %d\n%s" % (p.returncode, p.stdout)
+        rc, stdout = run_orch(orch, ORCH, real, tmp, env)
+        body = "rc: %d\n%s" % (rc, stdout)
         for extra, path in (("select", "quota.yaml"), ("select", "quota-orch.yaml"), ("select", "quota-pace.yaml"), ("launch", "payload.json")):
             if argv[0] == extra and "<TMP>/" + path in argv and os.path.exists(os.path.join(tmp, path)):
                 with open(os.path.join(tmp, path), encoding="utf-8") as fh:
@@ -254,9 +252,7 @@ def run_case(argv):
 
 def render(argvs):
     runs = [(a + extra) for a in argvs for extra in ([], ["--full"])]
-    with concurrent.futures.ThreadPoolExecutor(max_workers=min(16, (os.cpu_count() or 2) * 2)) as pool:
-        bodies = list(pool.map(run_case, runs))
-    return [("=== " + " ".join(a), b) for a, b in zip(runs, bodies)]
+    return [("=== " + " ".join(a), run_case(a)) for a in runs]
 
 
 def parse(text):

@@ -1,19 +1,13 @@
 """Temporary orchestration state and a filesystem guard for unittest and its CLI runs."""
 
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
 import json
 import os
-from pathlib import Path
-import runpy
-import subprocess
 import sys
-import tempfile
-import unittest
-from unittest.mock import patch
 
 
 _CHILD_STATE = "AO_TEST_PROTECTED_STATE"
-_BOOTSTRAP = str(Path(__file__).resolve())
+_BOOTSTRAP = os.path.realpath(__file__)
 _BLOCKED = 125
 _MESSAGE = "test attempted to access user orchestration state"
 _protected = ()
@@ -68,6 +62,11 @@ def protect_paths(*paths):
 
 
 def isolate_module():
+    from pathlib import Path
+    import tempfile
+    import unittest
+    from unittest.mock import patch
+
     original_home = Path.home()
     config_dirs = [original_home / ".config/agent-orchestration"]
     if xdg := os.environ.get("XDG_CONFIG_HOME"):
@@ -94,6 +93,8 @@ def isolate_module():
 
 
 def run_cli(script, *args, env=None, **kwargs):
+    import subprocess
+
     if not _protected:
         raise AssertionError("register isolate_module as setUpModule before running a CLI test")
     child_env = dict(os.environ if env is None else env)
@@ -107,11 +108,46 @@ def run_cli(script, *args, env=None, **kwargs):
     return result
 
 
+def run_orch(module, script, args, cwd, env):
+    """Run a fixture through orch.main without recompiling the CLI for each snapshot."""
+    import io
+    from unittest.mock import patch
+
+    if not _protected:
+        raise AssertionError("register isolate_module as setUpModule before running a CLI test")
+    output = io.StringIO()
+    old_cwd = os.getcwd()
+    try:
+        os.chdir(cwd)
+        with ExitStack() as stack:
+            stack.enter_context(patch.dict(os.environ, env, clear=True))
+            stack.enter_context(patch.object(sys, "argv", [script, *args]))
+            stack.enter_context(patch.object(module, "_FULL", False))
+            stack.enter_context(redirect_stdout(output))
+            stack.enter_context(redirect_stderr(output))
+            try:
+                rc = module.main()
+            except SystemExit as exc:
+                rc = exc.code
+    finally:
+        os.chdir(old_cwd)
+    return rc or 0, output.getvalue()
+
+
 if __name__ == "__main__":
+    from importlib.machinery import SourceFileLoader
+
     sys.argv.pop(0)
     try:
         with protect_paths(*json.loads(os.environ[_CHILD_STATE])):
-            runpy.run_path(sys.argv[0], run_name="__main__")
+            # Preserve a separate interpreter and the real entry point while reusing compiled fixture code.
+            loader = SourceFileLoader("__main__", sys.argv[0])
+            entry = type(sys)("__main__")
+            entry.__file__ = sys.argv[0]
+            entry.__loader__ = loader
+            entry.__package__ = ""
+            sys.modules["__main__"] = entry
+            exec(loader.get_code("__main__"), vars(entry))
     except UserStateAccess as exc:
         print(exc, file=sys.stderr)
         sys.exit(_BLOCKED)
