@@ -2922,7 +2922,7 @@ class TestClaudeUsageCache(unittest.TestCase):
         return urllib.error.HTTPError("u", 429, "Too Many", hdrs, None)
 
     def probe(self, seconds, effects, **kw):
-        with mock.patch("orch.urllib.request.urlopen", side_effect=effects) as m:
+        with mock.patch("urllib.request.urlopen", side_effect=effects) as m:
             out = orch.probe_claude(self.cfg(**kw), self.at(seconds))
         return out, m.call_count
 
@@ -2941,7 +2941,7 @@ class TestClaudeUsageCache(unittest.TestCase):
         orch.edit_provider(ap, "provider-a", {"status": "ok"}, now=self.T0)
         cfg = {"kind": "claude", "config_dir": self.cdir}
         with mock.patch.object(orch, "_infer_probe", return_value=cfg), mock.patch(
-            "orch.urllib.request.urlopen", return_value=self.ok()
+            "urllib.request.urlopen", return_value=self.ok()
         ):
             rc, out = _run(orch.probe, _probe(ap, now=self.T0.isoformat(), provider="provider-a"))
         self.assertEqual(rc, 4, out)
@@ -3055,7 +3055,7 @@ class TestClaudeUsageCache(unittest.TestCase):
         args = _probe(ap, now="2026-11-21T04:55:00Z", provider="claude")
         args.fresh = False
         with mock.patch.object(orch, "_infer_probe", return_value=cfg), mock.patch(
-            "orch.urllib.request.urlopen", side_effect=[self.ok()]
+            "urllib.request.urlopen", side_effect=[self.ok()]
         ) as m:
             _, first = _run(orch.probe, args)
             _, second = _run(orch.probe, args)

@@ -142,7 +142,9 @@ class PerformanceGuard(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             body = Path(tmp) / "body.md"
             body.write_text("## Generality\nAll users\n## Configurability\nDefaults\n## Determinism\nGit diff\n")
-            diff = "10\t2\tskills/agent-orchestration/scripts/orch.py\n20\t0\tskills/agent-orchestration/SKILL.md"
+            diff = ("30\t100\tskills/agent-orchestration/scripts/orch.py\n"
+                    "78\t0\tskills/agent-orchestration/scripts/orch_core.py\n"
+                    "20\t0\tskills/agent-orchestration/SKILL.md")
             lines = []
             self.assertEqual(repo.cmd_check_pr(tmp, "main", body, out=lines.append, run=lambda *_: (0, diff),
                                               orch_line_warning=7), 0)
