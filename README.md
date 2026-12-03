@@ -158,6 +158,8 @@ Run `repo.py perf --suite` for slow-test timings and a 60 s wall budget (`--suit
 
 Run `python3 tools/repo.py behaviour` to replay the skill’s behavioural fixtures offline. The [behaviour evaluation guide](tests/fixtures/behaviour/README.md) covers fixtures and opt-in paired model runs.
 
+Run `python3 tools/repo.py conformance` to replay versioned harness evidence offline. The [harness fixture guide](tests/fixtures/conformance/README.md) covers version checks and opt-in live capture.
+
 ## Standards followed
 
 - [Agent Skills specification](https://agentskills.io/specification) (validated with `skills-ref`)

@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "harness": "t3",
+  "version": "0.1.13",
+  "provider": "pool-a",
+  "requested": "pool-a:engine-a@high",
+  "discovery": {
+    "providers": [
+      {"providerInstanceId": "pool-a", "canRunChildTask": true, "models": [{"id": "engine-a"}]},
+      {"providerInstanceId": "pool-b", "canRunChildTask": true, "models": [{"id": "engine-a"}]},
+      {"providerInstanceId": "pool-c", "canRunChildTask": false, "models": [{"id": "engine-b"}]},
+      {"providerInstanceId": "pool-d", "models": [{"id": "engine-b"}]}
+    ]
+  },
+  "dispatch": {"taskId": "task-a", "childThreadId": "worker-a", "providerInstanceId": "pool-a", "model": "engine-a", "options": [{"id": "effort", "value": "high"}]},
+  "effective": {"taskId": "task-a", "childThreadId": "worker-a", "providerInstanceId": "pool-a", "model": "engine-a", "executedModel": "engine-b", "options": [{"id": "effort", "value": "high"}]},
+  "cancel": {"taskId": "task-a", "status": "cancel_requested"},
+  "stop": {"taskId": "task-a", "status": "cancelled", "hasPendingChildRuns": false},
+  "pages": [
+    {"cursor": 0, "threads": [{"threadId": "worker-b", "status": "waiting", "updatedAt": "2026-11-20T20:00:00Z"}], "nextCursor": 1, "total": 2},
+    {"cursor": 1, "threads": [{"threadId": "worker-a", "status": "cancelled", "updatedAt": "2026-11-20T20:01:00Z"}], "nextCursor": null, "total": 2}
+  ]
+}

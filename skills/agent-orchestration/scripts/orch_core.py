@@ -13281,6 +13281,109 @@ def build_parser():
     return ap
 
 
+def _t3_discovered_providers(discovery):
+    for entry in discovery.get("providers") or []:
+        provider = _map(entry)
+        pid = provider.get("providerInstanceId") or provider.get("id")
+        if isinstance(pid, str) and pid.strip():
+            yield pid.strip(), provider
+
+
+def _t3_child_capability(provider):
+    supported = provider.get("canRunChildTask")
+    if supported is False or provider.get("disabled") or provider.get("enabled") is False:
+        return "unsupported"
+    return "supported" if supported is True else "unknown"
+
+
+def _t3_available_pairs(discovery):
+    for pid, provider in _t3_discovered_providers(discovery):
+        if _t3_child_capability(provider) == "supported":
+            for entry in provider.get("models") or []:
+                model = entry.get("id") if isinstance(entry, dict) else entry
+                if isinstance(model, str) and model.strip():
+                    yield f"{pid}:{model.strip()}"
+
+
+def _harness_evidence_ref(provider, model, effort):
+    if all(isinstance(value, str) and value.strip() for value in (provider, model, effort)):
+        return f"{provider}:{model}@{effort}"
+    return None
+
+
+def _t3_fixture_evidence(fixture):
+    discovery, dispatch, effective, cancel, stop = (
+        _map(fixture.get(key)) for key in ("discovery", "dispatch", "effective", "cancel", "stop"))
+    task = dispatch.get("taskId")
+    thread = dispatch.get("childThreadId")
+    observed = None
+    if task and thread and effective.get("taskId") == task and effective.get("childThreadId") == thread:
+        effort = next((_map(option).get("value") for option in effective.get("options") or []
+                       if _map(option).get("id") in ("effort", "reasoningEffort", "thought_level")), None)
+        observed = _harness_evidence_ref(effective.get("providerInstanceId"),
+                                        effective.get("executedModel") or effective.get("model"), effort)
+    stopped = (bool(task) and cancel.get("taskId") == stop.get("taskId") == task
+               and cancel.get("status") in ("cancel_requested", "cancelled", "interrupted")
+               and stop.get("status") in ("cancelled", "interrupted") and stop.get("hasPendingChildRuns") is False)
+    return {"capability": {pid: _t3_child_capability(provider) for pid, provider in _t3_discovered_providers(discovery)},
+            "available": list(_t3_available_pairs(discovery)), "effective": observed, "thread": thread, "stopped": stopped}
+
+
+def _codex_fixture_evidence(fixture):
+    discovery, dispatch, effective, stop = (
+        _map(fixture.get(key)) for key in ("discovery", "dispatch", "effective", "stop"))
+    provider = fixture.get("provider")
+    models = [_map(entry) for entry in _map(discovery.get("result")).get("data") or []]
+    available = [f"{provider}:{entry['model']}" for entry in models
+                 if provider and entry.get("hidden") is False and isinstance(entry.get("model"), str)]
+    settings = _map(effective.get("payload")) if effective.get("type") == "turn_context" else {}
+    requested_model, _, requested_effort = fixture.get("requested", "").partition(":")[2].rpartition("@")
+    observed = _harness_evidence_ref(provider, settings.get("model"), settings.get("effort"))
+    offered = next((entry.get("supportedReasoningEfforts") for entry in models
+                    if entry.get("model") and entry["model"] == requested_model), None)
+    if isinstance(offered, list):
+        efforts = {_map(entry).get("reasoningEffort") for entry in offered}
+        capability = "supported" if requested_effort in efforts else "unsupported"
+    else:
+        capability = "unknown"
+    thread = dispatch.get("thread_id") if dispatch.get("type") == "thread.started" else None
+    stopped = False
+    cancel = _map(fixture.get("cancel"))
+    request, response = _map(cancel.get("request")), _map(cancel.get("response"))
+    params = _map(request.get("params"))
+    acknowledged = (request.get("method") == "turn/interrupt" and request.get("id") is not None
+                    and request["id"] == response.get("id") and response.get("result") == {})
+    if _codex_session_id(thread):
+        for page in fixture.get("pages") or []:
+            records = [_map(record) for record in page]
+            session = next((_map(record.get("payload")).get("id")
+                            for record in records if record.get("type") == "session_meta"), None)
+            if session != thread:
+                continue
+            last_start = next((_map(record.get("payload")).get("turn_id") for record in reversed(records)
+                               if record.get("type") == "event_msg"
+                               and _map(record.get("payload")).get("type") in ("task_started", "turn_started")), None)
+            terminal = _map(stop.get("payload"))
+            stopped = (acknowledged and bool(last_start) and params.get("threadId") == thread
+                       and params.get("turnId") == terminal.get("turn_id") == last_start
+                       and stop.get("type") == "event_msg" and terminal.get("type") == "turn_aborted"
+                       and terminal.get("reason") in ("interrupted", "user_interrupted"))
+            if last_start != settings.get("turn_id"):
+                observed = None
+            break
+        else:
+            observed = None
+    else:
+        observed = None
+    return {"capability": {requested_effort: capability}, "available": available, "effective": observed,
+            "thread": thread, "stopped": stopped}
+
+
+def _harness_fixture_evidence(fixture):
+    adapters = {"codex": _codex_fixture_evidence, "t3": _t3_fixture_evidence}
+    return adapters[fixture["harness"]](fixture)
+
+
 def _expand_available(a):
     """`--available @path`: read pairs from a file (T3 `orchestrator_capabilities` JSON, or comma/newline-separated pairs
     with `#` comments) into `a.available` for every command. Returns the unreadable path, else None."""
@@ -13301,17 +13404,7 @@ def _expand_available(a):
     if looks_json and data is None:
         return f"{path} (not valid JSON)"
     if isinstance(data, dict) and isinstance(data.get("providers"), list):
-        pairs = []
-        for p in data["providers"]:
-            if not isinstance(p, dict) or not p.get("canRunChildTask") or p.get("disabled") or p.get("enabled") is False:
-                continue
-            pid = p.get("providerInstanceId") or p.get("id")
-            if not isinstance(pid, str) or not pid.strip():
-                continue
-            for m in p.get("models") or []:
-                mid = m.get("id") if isinstance(m, dict) else m
-                if isinstance(mid, str) and mid.strip():
-                    pairs.append(f"{pid.strip()}:{mid.strip()}")
+        pairs = list(_t3_available_pairs(data))
         if not pairs:
             return f"{path} (capabilities JSON lists no provider that can run a child task)"
         a.available = ",".join(pairs)
