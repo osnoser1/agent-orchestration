@@ -41,25 +41,26 @@ Evaluate rated efforts in order (`none < low < medium < high < xhigh < max < ult
 3. **Missing efforts**: evaluate only rated efforts during selection. When no rated effort meets the floor and higher non-emergency efforts are missing, skip the model and note those efforts for one-time research (`references/research-unrated.md`).
 
 ## Filter and ranking order
-When `assets.yaml` is missing, default every discovered provider to `status: ok` and `policy: normal`. Expired `exhausted_until` / `resets_at` timestamps (provider or group) clear to `ok` automatically. `--available` takes the discovery pairs inline or as `@<file>` (commas or newlines; `#` comments ignored).
+Expired `exhausted_until` / `resets_at` timestamps (provider or group) clear to `ok` automatically. `--available` takes the discovery pairs inline or as `@<file>` (commas or newlines; `#` comments ignored). It accepts catalog IDs, names, aliases, and vendor-qualified IDs. Use the provider and model spelling from the dispatch action. For an ambiguous spelling, rerun with an unambiguous discovery ID or alias.
 
 **Quota pools**: a pool is one provider entry in `assets.yaml` (an account or subscription shared by all its models and by every conversation on that account), or one `groups[]` entry when the provider declares quota groups (e.g. Antigravity reports one group for its Gemini models including `Orchestrator (Neon)`, one for Claude/GPT, and one for Argon). A per-model cap that a subscription enforces apart from the shared pool (e.g. a top model's weekly limit) locks only that model (`orch.py exhaust` scope rules in `references/quota-errors.md`). On exhaustion, pick a fallback whose pool still has quota for that model; when the whole pool is exhausted, the fallback comes from another pool. Same-pool upgrades at a `stage` phase boundary are not fallbacks and stay valid.
 
 1. **Filter** (in this exact order):
    1. Exclude providers with `pay_per_use: true` or `policy: avoid`.
    2. Exclude providers with `status: exhausted`, and models whose quota group has `status: exhausted` (and `status: low` at provider or group level when running with `--fail-on-low`). Providers without `groups` use provider-level status alone.
-   3. Exclude models missing from the catalog (note for one-time research).
+   3. Exclude models missing from the catalog (note for one-time research). Offers inferred from the suffix of a vendor-qualified ID require a provider entry in `assets.yaml`. Direct catalog matches on unlisted providers use `status: ok` and `policy: normal`.
    4. Require an active model or provider approval for `cost: emergency`.
    5. Exclude models with `rating: unrated` (note for one-time research).
    6. Exclude models whose eligible rated efforts fall below the tier floor.
 2. **Rank** remaining candidates by:
-   1. **Preferred strength/family (primary worker only)**: `--ui` sorts models with `ui-ux-review` in `strengths` (Anthropic) first; `--prefer-family <family>` (from repo `Models:` in `references/repo-policy.md`) sorts that family first.
+   1. **Preferred strength/family (implementer)**. `--ui` ranks `ui-ux-review` strengths first. `--prefer-family <family>` sets a task-specific family, including repo `Models:` preferences. For non-UI work without that flag, `preferences.implementer_family` ranks a catalog family first among usable, tier-meeting offers. It defaults to `null` (pool ranking). When the configured family has no eligible offer, proceed with the best eligible offer.
    2. **Quota health**: on T3+ work, `low` lowers rank. Over pace also lowers rank for `normal` and `preserve` pools. `manual_reset: true` skips both ranking penalties.
    3. **Weak score**: on T3+ work, a model with `confidence: low` or a best eligible rated score within the role's max effort less than 3 points above the tier floor sorts after the others; it stays a candidate.
    4. **Policy**: `ending` > `spend-first` > `normal` > `preserve`.
    5. **Sooner reset/renewal**: earliest future timestamp from `renews` (when `policy: ending`) or the model group's `resets_at` (when present) / provider `resets_at` / `resets` / `renews` (ISO time, date-only as end of day, or cadence `5h`/`daily`/`weekly`/`monthly`).
    6. **Lower cost class**: `cheap` < `normal` < `expensive` < `emergency`.
    7. **Lower effort** in the order above, then lower score.
+   8. **Direct catalog match** breaks a tie between offers for the same model in one provider pool. Discovery order breaks ties across pools.
 
 `status: low` and `policy: preserve` only rank a pool lower; neither holds work. Follow the `select` action line, including a manual-reset request when all tier-meeting offers on a provider with `manual_reset: true` are exhausted and restoring that provider would win the selection (`references/assets-updates.md`). Do not add `--fail-on-low` to avoid a `low` pool; it is a pre-flight check that blocks with exit `3` (`references/harnesses.md`, step 5).
 

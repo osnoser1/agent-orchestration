@@ -1,13 +1,13 @@
 === escalate --role implementer --ref item-9 --current codex:gpt-6-2-sol@medium --cause rework --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --complexity hard --risk low --dry-run --ledger <TMP>/ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-escalate: implementer codex/gpt-6-2-sol @ medium -> codex/gpt-6-2-sol @ high (cause rework; escalation 1 of 2)
+escalate: implementer codex/gpt-6.2-sol @ medium -> codex/gpt-6.2-sol @ high (cause rework; escalation 1 of 2)
 note: dry run: nothing logged
-action: switch the implementer in place to codex/gpt-6-2-sol @ high (references/harnesses.md, Switch model in place) and continue; re-review after the change
+action: switch the implementer in place to codex/gpt-6.2-sol @ high (references/harnesses.md, Switch model in place) and continue; re-review after the change
 === escalate --role implementer --ref item-9 --current codex:gpt-6-2-sol@medium --cause rework --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --complexity hard --risk low --dry-run --ledger <TMP>/ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
-escalate: implementer codex/gpt-6-2-sol @ medium -> codex/gpt-6-2-sol @ high (cause rework; escalation 1 of 2)
+escalate: implementer codex/gpt-6.2-sol @ medium -> codex/gpt-6.2-sol @ high (cause rework; escalation 1 of 2)
 note: dry run: nothing logged
-action: switch the implementer in place to codex/gpt-6-2-sol @ high (references/harnesses.md, Switch model in place) and continue; re-review after the change
+action: switch the implementer in place to codex/gpt-6.2-sol @ high (references/harnesses.md, Switch model in place) and continue; re-review after the change
 === escalate --role implementer --ref item-9 --current claudeAgent:claude-haiku-5-5@xhigh --cause rework --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --complexity standard --risk low --dry-run --ledger <TMP>/ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
 note: --current pair added to --available
@@ -79,14 +79,14 @@ note: dry run: nothing logged
 action: switch the reviewer in place to antigravity/gemini-4-neon @ xhigh (references/harnesses.md, Switch model in place) and continue; re-review after the change
 === escalate --role reviewer --ref item-9 --current claudeAgent:claude-sonnet-5-5@xhigh --cause rework --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --complexity hard --risk low --implementer claude-opus-5-5 --dry-run --ledger <TMP>/ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-escalate: reviewer claudeAgent/claude-sonnet-5-5 @ xhigh -> codex/gpt-6-2-sol @ medium (cause rework; escalation 1 of 2)
+escalate: reviewer claudeAgent/claude-sonnet-5-5 @ xhigh -> codex/gpt-6.2-sol @ medium (cause rework; escalation 1 of 2)
 note: dry run: nothing logged
-action: switch the reviewer in place to codex/gpt-6-2-sol @ medium (references/harnesses.md, Switch model in place) and continue; re-review after the change
+action: switch the reviewer in place to codex/gpt-6.2-sol @ medium (references/harnesses.md, Switch model in place) and continue; re-review after the change
 === escalate --role reviewer --ref item-9 --current claudeAgent:claude-sonnet-5-5@xhigh --cause rework --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --complexity hard --risk low --implementer claude-opus-5-5 --dry-run --ledger <TMP>/ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
-escalate: reviewer claudeAgent/claude-sonnet-5-5 @ xhigh -> codex/gpt-6-2-sol @ medium (cause rework; escalation 1 of 2)
+escalate: reviewer claudeAgent/claude-sonnet-5-5 @ xhigh -> codex/gpt-6.2-sol @ medium (cause rework; escalation 1 of 2)
 note: dry run: nothing logged
-action: switch the reviewer in place to codex/gpt-6-2-sol @ medium (references/harnesses.md, Switch model in place) and continue; re-review after the change
+action: switch the reviewer in place to codex/gpt-6.2-sol @ medium (references/harnesses.md, Switch model in place) and continue; re-review after the change
 === escalate --role orchestrator --ref item-9 --current claudeAgent:claude-opus-5-5@medium --cause rework --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --coordination 1 --dry-run --ledger <TMP>/ledger.jsonl --assets <TMP>/quota-orch.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
 escalate: orchestrator claudeAgent/claude-opus-5-5 @ medium -> claudeAgent/claude-opus-5-5 @ high (cause rework; escalation 1 of 1)
@@ -105,10 +105,10 @@ rc: 3
 action: ask the user once before switching the orchestrator's provider to antigravity/gemini-4-neon @ medium (phase boundary only); once approved, rerun this escalate with --approved --to antigravity:gemini-4-neon@medium
 === escalate --role orchestrator --ref item-9 --current codex:gpt-6-2-sol@high --cause findings --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --coordination 2 --findings 9 --dry-run --ledger <TMP>/ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-action: no same-provider rung above codex/gpt-6-2-sol @ high: continue on it (the findings trigger asks for a provider switch only when the user requests one)
+action: no same-provider rung above codex/gpt-6.2-sol @ high: continue on it (the findings trigger asks for a provider switch only when the user requests one)
 === escalate --role orchestrator --ref item-9 --current codex:gpt-6-2-sol@high --cause findings --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --coordination 2 --findings 9 --dry-run --ledger <TMP>/ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
-action: no same-provider rung above codex/gpt-6-2-sol @ high: continue on it (the findings trigger asks for a provider switch only when the user requests one)
+action: no same-provider rung above codex/gpt-6.2-sol @ high: continue on it (the findings trigger asks for a provider switch only when the user requests one)
 === escalate --role orchestrator --ref item-9 --current antigravity:gemini-pro-orchestrator-neon@high --cause rework --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --coordination 0 --dry-run --ledger <TMP>/ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 3
 note: --current pair added to --available
@@ -134,20 +134,20 @@ rc: 3
 action: escalation cap reached (2 of 2) for PR-1: report it to the user with the evidence
 === escalate --role implementer --ref item-9 --current codex:gpt-6-2-sol@medium --cause findings --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --complexity hard --risk low --findings 1 --dry-run --ledger <TMP>/ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-action: no escalation (findings below threshold: 1 < 3); continue on codex/gpt-6-2-sol @ medium
+action: no escalation (findings below threshold: 1 < 3); continue on codex/gpt-6.2-sol @ medium
 === escalate --role implementer --ref item-9 --current codex:gpt-6-2-sol@medium --cause findings --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --complexity hard --risk low --findings 1 --dry-run --ledger <TMP>/ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
-action: no escalation (findings below threshold: 1 < 3); continue on codex/gpt-6-2-sol @ medium
+action: no escalation (findings below threshold: 1 < 3); continue on codex/gpt-6.2-sol @ medium
 === escalate --role implementer --ref item-9 --current codex:gpt-6-2-sol@medium --cause findings --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --complexity hard --risk low --findings 4 --dry-run --ledger <TMP>/ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-escalate: implementer codex/gpt-6-2-sol @ medium -> codex/gpt-6-2-sol @ high (cause findings; escalation 1 of 2)
+escalate: implementer codex/gpt-6.2-sol @ medium -> codex/gpt-6.2-sol @ high (cause findings; escalation 1 of 2)
 note: dry run: nothing logged
-action: switch the implementer in place to codex/gpt-6-2-sol @ high (references/harnesses.md, Switch model in place) and continue; re-review after the change
+action: switch the implementer in place to codex/gpt-6.2-sol @ high (references/harnesses.md, Switch model in place) and continue; re-review after the change
 === escalate --role implementer --ref item-9 --current codex:gpt-6-2-sol@medium --cause findings --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --complexity hard --risk low --findings 4 --dry-run --ledger <TMP>/ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
-escalate: implementer codex/gpt-6-2-sol @ medium -> codex/gpt-6-2-sol @ high (cause findings; escalation 1 of 2)
+escalate: implementer codex/gpt-6.2-sol @ medium -> codex/gpt-6.2-sol @ high (cause findings; escalation 1 of 2)
 note: dry run: nothing logged
-action: switch the implementer in place to codex/gpt-6-2-sol @ high (references/harnesses.md, Switch model in place) and continue; re-review after the change
+action: switch the implementer in place to codex/gpt-6.2-sol @ high (references/harnesses.md, Switch model in place) and continue; re-review after the change
 === escalate --role implementer --ref item-9 --current claudeAgent:claude-sonnet-5-5@high --cause status --available claudeAgent_secondary_01:claude-opus-5-5,claudeAgent_secondary_01:claude-haiku-5-5,spent:gpt-6-2-sol,antigravity:gemini-4-hydrogen,antigravity:claude-sonnet-5-5,openai-api:gpt-6-2-sol --complexity hard --risk low --dry-run --ledger <TMP>/ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
 note: --current pair added to --available

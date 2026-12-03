@@ -626,7 +626,8 @@ class TestPrivateTerms(unittest.TestCase):
         write(root, "synthetic-terms.txt", f"\n# ignored comment\n{term}\n")
         write(root, "skills/agent-orchestration/assets.txt", f"prefix\n{term.upper()}\n")
         write(root, "tools/data.txt", f"{term}\n")
-        extra = (".agents/note.txt", ".github/workflows/settings.txt", "tests/test_guard.py", "tools/test_rule.py")
+        extra = (".agents/note.txt", ".claude-plugin/manifest.json", ".github/workflows/settings.txt",
+                 "tests/test_guard.py", "tools/test_rule.py")
         for rel in extra:
             write(root, rel, f"{term}\n")
         rc, out = repo.sh(["git", "add", "skills/agent-orchestration/assets.txt", "tools/data.txt", *extra], root)
@@ -640,6 +641,7 @@ class TestPrivateTerms(unittest.TestCase):
             self.assertEqual(repo.cmd_check(root, None, out=lines.append), 1)
         self.assertEqual([line for line in lines if line.startswith("error: private-terms:")], [
             "error: private-terms: .agents/note.txt:1: private term",
+            "error: private-terms: .claude-plugin/manifest.json:1: private term",
             "error: private-terms: .github/workflows/settings.txt:1: private term",
             "error: private-terms: AGENTS.md:5: private term",
             "error: private-terms: skills/agent-orchestration/assets.txt:2: private term",

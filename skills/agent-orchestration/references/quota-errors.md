@@ -13,16 +13,17 @@ Run `python3 scripts/orch.py probe` during discovery to refresh `used_percent`, 
 
 ## Reactive error parsing (`scripts/orch.py exhaust`)
 
-Trigger on messages containing `"hit your (weekly|usage) limit"`, `"quota reached"`, `"rate limit"`, `"try again at"`, or `"resets"`. A parsed reset close to a recorded window's reset marks that window exhausted and preserves its usage reading.
+Run `orch.py exhaust` on a quota error and follow its `action:` line. A matched reset marks the recorded window exhausted and preserves its usage reading.
 
 | Message | Parse | Write |
 |---|---|---|
 | `You've hit your weekly limit · resets Nov 23, 3am (America/New_York)` | absolute date + IANA zone | `exhausted_until: 2026-11-23T03:00:00-05:00` |
 | `Quota limit reached · resets Nov 23, 3am (America/Argentina/Buenos_Aires)` | multi-segment IANA zone | `exhausted_until: 2026-11-23T03:00:00-03:00` |
-| `Individual quota reached… Resets in 4h29m1s` / `Resets in 2 hours 30 minutes` | relative duration | `now + duration` |
+| `Resets in 4h29m1s` / `Resets in 2 hours 30 minutes` | relative duration | matched recorded reset, or `now + duration` |
 | `You've hit your usage limit… try again at Nov 26th, 2026 8:01 AM` | absolute (local tz if omitted) | `2026-11-26T08:01:00<tz>` |
 | `Weekly limit resets Dec 1` / `resets 2026-12-01` | date-only | end of that day (`23:59:59`) |
 
 Rules:
+- **Late relative messages**. For a provider or group lockout, `exhaust` uses the recorded reset when exactly one active window resets between `preferences.relative_reset_lag_minutes` before the parsed time (default 60) and two minutes after it. Set the preference to `0` to use the same two-minute tolerance as absolute messages.
 - Missing year resolves to the next future occurrence; missing time resolves to `23:59:59` of that day; unparseable messages default to `now + 1h` with `unparsed: true`.
 - Scope: on a provider whose quota is split into groups (Antigravity, or any provider whose `groups` come from a usage probe and carry a `window`), pass `--model <id>` for the model that hit the limit (mapped to its group via `groups[].models` and `catalog.yaml`) or `--group <name>`; `exhaust` marks only that group (`status: exhausted`, `exhausted_until`, `status_note`) and recomputes the provider's summary `status`. Without either flag it exits `1` and lists the groups. On any other provider, `--model <id>` records a per-model cap (e.g. a top model's weekly limit) as that model's own one-model group, one per capped model, and leaves the account status untouched; without `--model`, `exhaust` locks the whole account. A message containing `individual quota` with `--model` (and no `--group`) locks only that model inside its group (`exhausted_models: {<id>: <until>}`) until the reset: its siblings stay usable, `probe` keeps the lock until it expires, and `select` notes it as `model individually exhausted`. Update top-level `updated`, then resume work on the next candidate per `references/harnesses.md`.

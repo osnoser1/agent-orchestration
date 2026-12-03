@@ -574,7 +574,7 @@ def check_private_terms(root, report, run, terms_file=None):
     if not terms:
         return
 
-    rc, paths = run(["git", "ls-files", "--cached", "-z", "--", "skills/", "tools/", "tests/", ".github/", ".agents/",
+    rc, paths = run(["git", "ls-files", "--cached", "-z", "--", "skills/", "tools/", "tests/", ".github/", ".agents/", ".claude-plugin/",
                      "AGENTS.md", "README.md"], root)
     if rc:
         report.error("private-terms", "cannot list tracked files in this checkout")
