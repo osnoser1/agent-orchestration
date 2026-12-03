@@ -717,6 +717,13 @@ def _catalog_model_resolver(catalog):
     return resolve
 
 
+def _resolve_offer_model(resolve, mid, pool):
+    """Suffix-only matches require a configured pool before they are eligible to dispatch."""
+    model, ambiguous = resolve(mid)
+    suffix_match = model is not None and resolve(mid, allow_prefixes=False)[0] is None
+    return (None if suffix_match and not pool else model), ambiguous, suffix_match
+
+
 def _catalog_family(catalog, value):
     if not isinstance(value, str) or not (family := value.strip().lower()):
         return None
@@ -726,7 +733,15 @@ def _catalog_family(catalog, value):
 
 def _match_catalog_offer(available, resolve, provider, mid):
     """An exact route, or the single offer of the requested catalog model in this provider."""
-    offers = {raw.strip(): pair for pair in available for p, _, raw in [pair.partition(":")] if p == provider}
+    offers = {}
+    provider_key = provider.casefold()
+    for pair in available:
+        advertised, _, raw = pair.partition(":")
+        if advertised.casefold() != provider_key:
+            continue
+        raw = raw.strip()
+        if advertised == provider or raw not in offers:
+            offers[raw] = pair
     if mid in offers:
         return offers[mid], False
     model, ambiguous = resolve(mid, allow_prefixes=False)
@@ -1069,11 +1084,11 @@ def find_usable_in_available(catalog, assets, now, need, available, fail_on_low=
 
     for pair in available:
         prov, _, mid = pair.partition(":")
-        m, _ = resolve(mid)
+        p, prov_st, _ = provider_state(assets, prov, now)
+        m, _, _ = _resolve_offer_model(resolve, mid, p)
         allowed, emerg = _emergency_access(catalog, assets, m, prov, now)
         if not allowed or m.get("rating") == "unrated":
             continue
-        p, prov_st, _ = provider_state(assets, prov, now)
         blocked = ("exhausted", "low") if fail_on_low else ("exhausted",)
         if p.get("pay_per_use") or p.get("policy") == "avoid" or prov_st in blocked:
             continue
@@ -1265,7 +1280,8 @@ def classify_unmet_preference(catalog, assets, available, need, floor, now, fail
 
     for pair in available:
         prov, _, mid = pair.partition(":")
-        m, _ = resolve(mid)
+        p, prov_st, _ = provider_state(assets, prov, now)
+        m, _, _ = _resolve_offer_model(resolve, mid, p)
         allowed, emerg = _emergency_access(catalog, assets, m, prov, now)
         if not allowed or m.get("rating") == "unrated":
             continue
@@ -1273,7 +1289,6 @@ def classify_unmet_preference(catalog, assets, available, need, floor, now, fail
             continue
         if best_effort(m, floor, emerg) is None:
             continue
-        p, prov_st, _ = provider_state(assets, prov, now)
         if p.get("pay_per_use") or p.get("policy") == "avoid":
             continue
         g = model_group(p, mid, m)
@@ -1317,14 +1332,14 @@ def exhausted_tier_candidates(
 
     for pair in available:
         prov, _, mid = pair.partition(":")
-        m, _ = resolve(mid)
+        p, prov_st, _ = provider_state(assets, prov, now)
+        m, _, suffix_match = _resolve_offer_model(resolve, mid, p)
         allowed, emerg = _emergency_access(catalog, assets, m, prov, now)
         if not allowed or (exclude_coordinator and m.get("coordinator") is True) or m.get("rating") == "unrated":
             continue
         be = best_effort(m, floor, emerg, max_effort=max_effort)
         if be is None:
             continue
-        p, prov_st, _ = provider_state(assets, prov, now)
         if p.get("pay_per_use") or p.get("policy") == "avoid":
             continue
         g = model_group(p, mid, m)
@@ -1353,6 +1368,7 @@ def exhausted_tier_candidates(
             {
                 "pair": pair,
                 "provider": prov,
+                "suffix_match": suffix_match,
                 "group": g.get("name") if isinstance(g, dict) and not _is_lock_carrier(g) else None,
                 "individual_only": bool(lock_until and prov_st != "exhausted" and gst != "exhausted"),
                 "model": m,
@@ -1366,6 +1382,7 @@ def exhausted_tier_candidates(
             }
         )
 
+    _prefer_direct_routes_in_ties(ex_cands)
     ex_cands.sort(key=lambda c: c["key"])
     dts_all = [c["reset_dt"] for c in ex_cands if c["reset_dt"] is not None]
     earliest_dt = min(dts_all) if dts_all else None
@@ -1416,6 +1433,19 @@ def _quota_pace(p, g, now):
     return None, None
 
 
+def _prefer_direct_routes_in_ties(rows):
+    """Prefer direct catalog spellings within tied routes while keeping each pool's discovery positions."""
+    slots = {}
+    for i, row in enumerate(rows):
+        key = (row["provider"], row["model"]["id"], row["key"])
+        slots.setdefault(key, []).append(i)
+    for positions in slots.values():
+        if len(positions) > 1:
+            ranked = sorted((rows[i] for i in positions), key=lambda row: row["suffix_match"])
+            for i, row in zip(positions, ranked):
+                rows[i] = row
+
+
 def candidates(
     catalog,
     assets,
@@ -1457,7 +1487,7 @@ def candidates(
             reasons["exhausted"] += 1
             continue
 
-        m, ambiguous = resolve(mid)
+        m, ambiguous, suffix_match = _resolve_offer_model(resolve, mid, p)
         g = model_group(p, mid, m)
         if g is not None:
             st, g_expired = group_state(g, now)
@@ -1487,8 +1517,12 @@ def candidates(
                 continue
 
         if not m:
-            reason = ("ambiguous catalog model; use an unambiguous catalog id or alias" if ambiguous else
-                      "not in catalog -> research once (references/research-unrated.md)")
+            if suffix_match:
+                reason = "vendor-qualified route requires a pool; declare the provider in assets.yaml"
+            elif ambiguous:
+                reason = "ambiguous catalog model; use an unambiguous catalog id or alias"
+            else:
+                reason = "not in catalog -> research once (references/research-unrated.md)"
             notes.append(f"{pair}: {reason}")
             reasons["tier"] += 1
             continue
@@ -1553,6 +1587,7 @@ def candidates(
             {
                 "pair": pair,
                 "provider": prov,
+                "suffix_match": suffix_match,
                 "group": g.get("name") if isinstance(g, dict) else None,
                 "model": m,
                 "effort": be[0],
@@ -1571,6 +1606,7 @@ def candidates(
         )
     if _FULL and len(out) == 1 and out[0]["policy"] == "preserve" and (missing := out[0]["pace_missing"]):
         notes.remove(f"{out[0]['pair']}: {missing}")
+    _prefer_direct_routes_in_ties(out)
     return out, notes, reasons
 
 
@@ -5568,8 +5604,8 @@ def _earliest_need_reset(catalog, assets, now, need, available=None, fail_on_low
         resolve = _catalog_model_resolver(catalog)
         for pair in available:
             prov, _, mid = pair.partition(":")
-            m, _ = resolve(mid)
             p, prov_st, _ = provider_state(assets, prov, now)
+            m, _, _ = _resolve_offer_model(resolve, mid, p)
             if not p.get("pay_per_use") and p.get("policy") != "avoid":
                 _check(p, prov_st, model_group(p, mid, m), prov, mid, m)
     else:
@@ -7054,8 +7090,9 @@ def _effort_step(usable, current, m_cur, cur_sc, max_effort=None, floor=0):
     """The next higher rated non-emergency effort (<= max_effort) of the current pair, when that pair is in `usable`, scoring
     above `cur_sc` (any rated score when `cur_sc` is unknown) and meeting `floor`; None otherwise."""
     prov, mid, eff = current
-    offers = [c for c in usable if c["provider"] == prov and c["model"]["id"] == m_cur["id"]]
-    cur_c = next((c for c in offers if _harness_mid(c) == mid), None)
+    offers = [c for c in usable if c["provider"].casefold() == prov.casefold() and c["model"]["id"] == m_cur["id"]]
+    matching = [c for c in offers if _harness_mid(c) == mid]
+    cur_c = next((c for c in matching if c["provider"] == prov), matching[0] if matching else None)
     if cur_c is None and len(offers) == 1 and "/" not in mid and ":" not in mid:
         cur_c = offers[0]
     hit = next(((e, v) for e, v in _rated_efforts(m_cur, cur_c["blocked_efforts"], max_effort=max_effort)
@@ -7116,7 +7153,7 @@ def _emergency_higher(catalog, assets, avail, now, cur_sc, exclude_model=None):
     for pair in avail:
         prov, _, mid = pair.partition(":")
         p, st, _ = provider_state(assets, prov, now)
-        m, _ = resolve(mid)
+        m, _, _ = _resolve_offer_model(resolve, mid, p)
         if not m or st == "exhausted" or p.get("pay_per_use") or p.get("policy") == "avoid" or (exclude_model and m["id"] == exclude_model["id"]):
             continue
         g = model_group(p, mid, m)
@@ -7224,6 +7261,16 @@ def escalate_cmd(a):
             if not impl:
                 return fix("--implementer (the implementing model) is required for --role reviewer and must be in the catalog",
                            "--implementer (required for --role reviewer; the implementing <model-id>)")
+    cur_offer, ambiguous = _match_catalog_offer(avail, resolve, cur[0], cur[1])
+    if ambiguous:
+        return fix(f"--current pair {cur[0]}:{cur[1]} is ambiguous", "--current (an exact provider:model@effort from --available)")
+    added_current = cur_offer is None
+    if added_current:
+        cur_offer = f"{cur[0]}:{cur[1]}"
+        avail.append(cur_offer)
+    provider, _, raw_mid = cur_offer.partition(":")
+    cur = (provider, raw_mid.strip(), cur[2])
+    here = _offer_ref(*cur)
     cur_sc = _rung_score(m_cur, cur[2])
     to_offer = None
     if m_to:
@@ -7232,26 +7279,22 @@ def escalate_cmd(a):
             return fix(f"--to {_show_entry(to_raw)} scores {to_sc}, not above the current {cur_sc}", "--to (a rung scoring above --current)")
         if m_to["id"] == m_cur["id"] and EFFORT_ORDER[to[2]] <= EFFORT_ORDER[cur[2]]:
             return fix(f"--to {_show_entry(to_raw)} is the current model at the same or a lower effort", "--to (a higher effort or another model)")
-        offered = avail + [f"{cur[0]}:{cur[1]}"]
-        to_offer, ambiguous = _match_catalog_offer(offered, resolve, to[0], to[1])
+        to_offer, ambiguous = _match_catalog_offer(avail, resolve, to[0], to[1])
         if not to_offer:
             reason = "is ambiguous" if ambiguous else "is not in --available"
             return fix(f"--to pair {to[0]}:{to[1]} {reason}", "--to (an exact provider:model@effort from --available)")
+        target_provider, _, target_mid = to_offer.partition(":")
+        pool, _, _ = provider_state(assets, target_provider, now)
+        if _resolve_offer_model(resolve, target_mid, pool)[0] is None:
+            return fix(f"--to pair {to_offer} needs a provider entry in assets.yaml", "assets.yaml and --to")
         if impl and m_to["id"] == impl["id"]:
             return fix("--to is the implementer's model", "--to (a model other than the implementer's)")
     cross_role = {"implementer": ("coordination", "implementer"), "reviewer": ("coordination",), "orchestrator": ("complexity", "risk", "implementer")}
     ignored = [f"--{k}" for k in cross_role[role] if (_opt_int(a, k) is not None if k == "coordination" else _opt_str(a, k))]
     if ignored:
         print(f"note: ignored for --role {role}: {', '.join(ignored)}")
-    cur_offer, ambiguous = _match_catalog_offer(avail, resolve, cur[0], cur[1])
-    if ambiguous:
-        return fix(f"--current pair {cur[0]}:{cur[1]} is ambiguous", "--current (an exact provider:model@effort from --available)")
-    if not cur_offer:
-        cur_offer = f"{cur[0]}:{cur[1]}"
-        avail.append(cur_offer)
+    if added_current:
         print("note: --current pair added to --available")
-    here = _offer_ref(cur[0], cur[1], cur[2])
-    cur = (cur[0], cur_offer.partition(":")[2].strip(), cur[2])
 
     oprefs, eprefs = _orchestrator_prefs(assets)[0], _escalation_prefs(assets)
     threshold = oprefs["unflagged_findings"] if role == "orchestrator" else eprefs["findings"]
@@ -7269,10 +7312,9 @@ def escalate_cmd(a):
 
     rerun = "; once approved, rerun this escalate with --approved --to "
     if to_offer:
-        target_mid = to_offer.partition(":")[2].strip()
-        target_ref = _offer_ref(to[0], target_mid, to[2])
+        target_ref = _offer_ref(target_provider, target_mid.strip(), to[2])
         target_canon = _canon_pme(f"{to_offer}@{to[2]}", catalog)
-        cross = role == "orchestrator" and norm(to[0]) != norm(cur[0])
+        cross = role == "orchestrator" and target_provider.casefold() != cur[0].casefold()
     else:
         if role == "orchestrator":
             target, cross, notes = _orchestrator_escalation(catalog, assets, avail, floors, coord, now, cur, m_cur, cur_sc)
@@ -7314,7 +7356,7 @@ def escalate_cmd(a):
         print("note: dry run: nothing logged")
     else:
         entry = {"ts": now.isoformat(timespec="seconds"), "event": "escalate", "repo": repo, "role": role, "ref": ref,
-                 "from": _canon_pme(cur_raw, catalog), "to": target_canon, "cause": cause}
+                 "from": _canon_pme(f"{cur_offer}@{cur[2]}", catalog), "to": target_canon, "cause": cause}
         if findings is not None:
             entry["findings"] = findings
         if approved:
@@ -8199,9 +8241,13 @@ POLICY_KEYS = (
 )
 POLICY_KEY_MAP = {k.lower(): k for k in POLICY_KEYS}
 REVIEW_GATE_FIELDS = ("Review-signal", "Review-attest", "Review-options")
-_POLICY_GATE_DECLARATION = re.compile(
-    r"^\s*(?:[-*+]\s+)?(?:\*\*|__|`)?(" + "|".join(REVIEW_GATE_FIELDS) + r")(?:\*\*|__|`)?(?=\s|:|$)", re.I
+_POLICY_GATE_NAME = (
+    r"(?<![a-z0-9])review[\s_*`-]*("
+    + "|".join(re.escape(field.removeprefix("Review-")) for field in REVIEW_GATE_FIELDS)
+    + r")(?![a-z0-9])"
 )
+_POLICY_GATE_MENTION = re.compile(_POLICY_GATE_NAME, re.I)
+_POLICY_GATE_DECLARATION = re.compile(r"^\s*(?:\|\s*)?[*_`]*" + _POLICY_GATE_NAME + r"[*_`]*\s*[:|]", re.I)
 POLICY_LINK_RE = re.compile(r"!?\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
 POLICY_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 _NONNEGATIVE_INT = lambda v: _is_int(v) and 0 <= v <= 2**31 - 1  # noqa: E731 (bounded for timedelta conversions)
@@ -8439,8 +8485,7 @@ def _parse_policy_bullets(lines):
 
     def reject(line, message):
         errors.append(message)
-        if match := _POLICY_GATE_DECLARATION.match(line):
-            invalid_fields.add(POLICY_KEY_MAP[match[1].lower()])
+        invalid_fields.update(POLICY_KEY_MAP[f"review-{match[1].lower()}"] for match in _POLICY_GATE_MENTION.finditer(line))
 
     for line in lines:
         if fence:
@@ -8468,8 +8513,7 @@ def _parse_policy_bullets(lines):
             reject(line, f"unsupported '+' bullet (use '- Key: value'): {line.strip()}")
             continue
         if re.match(r"^[ \t]+\S", line):
-            gate = _POLICY_GATE_DECLARATION.match(line)
-            if last_key is None or (gate and line[gate.end():].lstrip().startswith(":")):
+            if last_key is None or _POLICY_GATE_DECLARATION.match(line):
                 reject(line, f"unexpected indented line in policy: {line.strip()}")
                 last_key = None
             else:
@@ -8500,8 +8544,7 @@ def _parse_policy_bullets(lines):
             last_key = key
             continue
         last_key = None
-        gate = _POLICY_GATE_DECLARATION.match(line)
-        if not seen_bullet and (not gate or not line[gate.end():].lstrip().startswith(":")):
+        if not seen_bullet and not _POLICY_GATE_DECLARATION.match(line):
             continue
         reject(line, f"non-bullet line in policy section (expected '- Key: value'): {line.strip()}")
     return fields, warnings, errors, invalid_fields

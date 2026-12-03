@@ -4723,6 +4723,7 @@ class TestSelectIdFormats(unittest.TestCase):
         self.assertNotIn("fable", last)
 
     def test_select_dispatches_the_raw_offer_for_each_catalog_spelling(self):
+        _write(self.assets, "providers: [{id: pool-a}]\n")
         catalog = os.path.join(self.tmp.name, "catalog.yaml")
         with open(CATALOG_PATH, encoding="utf-8") as source:
             _write(catalog, source.read().replace("name: GPT-6.2 Sol\n", "name: GPT-6.2 Sol\n    aliases: [sample-model]\n"))
@@ -4784,6 +4785,61 @@ class TestSelectIdFormats(unittest.TestCase):
         pools[0].update(pay_per_use=True, groups=[])
         rows, _, _ = orch.candidates(self.catalog, assets, [first, second], 40, orch.FLOORS, now)
         self.assertEqual([r["pair"] for r in rows], [second])
+
+    def test_plain_route_breaks_rank_ties_only_within_the_same_pool(self):
+        _write(self.assets, "providers: [{id: pool-a}, {id: pool-b}]\n")
+        plain = "pool-a:gpt-6-2-sol"
+        qualified = "pool-a:vendor/gpt-6-2-sol"
+        other_pool = "pool-b:vendor/gpt-6-2-sol"
+        cases = (
+            ([qualified, plain], "pool-a/gpt-6-2-sol"),
+            ([plain, qualified], "pool-a/gpt-6-2-sol"),
+            ([qualified, other_pool, plain], "pool-a/gpt-6-2-sol"),
+            ([other_pool, qualified, plain], "pool-b/vendor/gpt-6-2-sol"),
+        )
+        for offers, dispatch in cases:
+            with self.subTest(offers=offers):
+                rc, out = self.select(",".join(offers))
+                self.assertEqual(rc, 0, out)
+                self.assertIn(f"action: dispatch {dispatch} @ ", out)
+
+    def test_quota_health_ranks_before_the_route_tie_breaker(self):
+        _write(self.assets, """providers:
+  - id: pool-a
+    groups:
+      - name: Alternate
+        models: [vendor/gpt-6-2-sol]
+        status: ok
+      - name: Primary
+        models: [gpt-6-2-sol]
+        status: low
+""")
+        rc, out = self.select("pool-a:gpt-6-2-sol,pool-a:vendor/gpt-6-2-sol", complexity="hard")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("action: dispatch pool-a/vendor/gpt-6-2-sol @ ", out)
+
+    def test_suffix_only_offer_requires_pool_configuration(self):
+        pools = "providers:\n  - id: pool-a\n    policy: preserve\n"
+        _write(self.assets, pools)
+        reserve, unknown = "pool-a:gpt-6-2-sol", "pool-b:vendor/gpt-6-2-sol"
+        for offers in ([unknown, reserve], [reserve, unknown]):
+            with self.subTest(offers=offers):
+                rc, out = self.select(",".join(offers))
+                self.assertEqual(rc, 0, out)
+                self.assertIn("action: dispatch pool-a/gpt-6-2-sol @ ", out)
+                self.assertIn("declare the provider in assets.yaml", out)
+        rc, out = self.select(unknown)
+        self.assertEqual(rc, 2, out)
+        self.assertNotIn("action: dispatch", out)
+        assets, now = orch.load_file(self.assets), orch.get_now("2026-11-23T14:00:00Z")
+        self.assertEqual(orch.find_usable_in_available(self.catalog, assets, now, "openai", [unknown]), [])
+        rc, out = self.select(unknown + ",pool-b:gpt-6-2-sol")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("action: dispatch pool-b/gpt-6-2-sol @ ", out)
+        _write(self.assets, pools + "  - id: pool-b\n    policy: spend-first\n")
+        rc, out = self.select(f"{reserve},{unknown}")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("action: dispatch pool-b/vendor/gpt-6-2-sol @ ", out)
 
     def test_configured_implementer_family_ranks_before_spend_policy_except_ui(self):
         good = "pool-a:gpt-6-2-sol,pool-b:claude-opus-5-5"
@@ -4900,7 +4956,7 @@ class TestClassifyAndOrchestratorRole(unittest.TestCase):
         )
 
     def test_explicit_ladder_matches_an_offer_in_its_own_pool(self):
-        _write(self.assets, "preferences: {orchestrator: {ladder: [pool-a:gpt-6-2-sol@medium]}}\nproviders: []\n")
+        _write(self.assets, "preferences: {orchestrator: {ladder: [pool-a:gpt-6-2-sol@medium]}}\nproviders: [{id: pool-a}]\n")
         rc, out = self._orch_sel("pool-b:gpt-6-2-sol,pool-a:vendor/gpt-6-2-sol")
         self.assertEqual(rc, 0, out)
         self.assertIn("ladder: pool-a/vendor/gpt-6-2-sol @ medium", out)
@@ -6873,6 +6929,8 @@ class TestQualityEscalation(unittest.TestCase):
         }])
 
     def test_escalation_keeps_the_actual_offer_and_rejects_an_unoffered_route(self):
+        with open(self.assets, "a", encoding="utf-8") as fh:
+            fh.write("  - id: pool-a\n")
         current = "pool-a:vendor-b/gpt-6-2-sol@medium"
         offers = "pool-a:vendor-a/gpt-6-2-sol,pool-a:vendor-b/gpt-6-2-sol"
         rc, lines = self.esc(current, offers)
@@ -6883,6 +6941,24 @@ class TestQualityEscalation(unittest.TestCase):
         rc, lines = self.esc(current, offers, approved=True, to="pool-a:unlisted/gpt-6-2-sol@high")
         self.assertEqual(rc, 1, lines)
         self.assertIn("is not in --available", lines[0])
+
+    def test_escalate_matches_provider_case_and_uses_the_advertised_pair(self):
+        current, offers = "Codex:gpt-6-2-sol@medium", "codex:gpt-6.2-sol,claude:claude-opus-5-5"
+        for approved in (False, True):
+            with self.subTest(approved=approved):
+                rc, lines = self.esc(current, offers, dry_run=True, approved=approved,
+                                     to="CODEX:gpt-6-2-sol@high" if approved else None)
+                self.assertEqual(rc, 0, lines)
+                self.assertIn("switch the implementer in place to codex/gpt-6.2-sol @ high", lines[-1])
+                self.assertNotIn("note: --current pair added to --available", lines)
+
+    def test_escalate_approved_suffix_route_requires_a_configured_pool(self):
+        current = "codex:gpt-6-2-sol@medium"
+        target = "pool-a:vendor/gpt-6-2-sol"
+        rc, lines = self.esc(current, f"codex:gpt-6-2-sol,{target}", approved=True, to=f"{target}@high")
+        self.assertEqual(rc, 1, lines)
+        self.assertIn("needs a provider entry in assets.yaml", lines[0])
+        self.assertEqual(self.rows(), [])
 
     def test_model_step_prefers_the_same_provider_then_crosses_providers(self):
         # sonnet@xhigh has no higher non-emergency effort: the same-provider opus@high (51.84 > 49.92) beats the better-ranked neon
@@ -7878,6 +7954,30 @@ class TestLandCheck(unittest.TestCase):
                 _write(policy, f"## Orchestration\n{fields}")
                 self.assertEqual(self.run_lc(risk="low"),
                                  (3, f"action: hold landing; repair {key} in repo policy\n"))
+
+    def test_rejected_gate_spellings_block_both_policy_locations(self):
+        self.write_assets("  - id: pool\n", followups="", prefs="  review: {signal: none}\n")
+        cases = (
+            ("Review-signal", "- *Review-signal*: status:ci\n"),
+            ("Review-signal", "- _Review-signal_: status:ci\n"),
+            ("Review-signal", "- *Review-signal* status:ci\n"),
+            ("Review-signal", "- Review signal: status:ci\n"),
+            ("Review-signal", "- Review_signal: status:ci\n"),
+            ("Review-signal", "- Land: apply policy\n| Review-signal | status:ci |\n"),
+            ("Review-signal", "*Review-signal*: status:ci\n"),
+            ("Review-attest", "| _Review attest_ | reviewer |\n"),
+            ("Review-options", "- Land: apply policy\n  Review_options: {}\n"),
+        )
+        os.mkdir(os.path.join(self.tmp.name, ".agents"))
+        for location, intro in (("AGENTS.md", "## Orchestration\n"), (".agents/orchestration.md", "")):
+            policy = os.path.join(self.tmp.name, location)
+            for key, line in cases:
+                with self.subTest(location=location, line=line):
+                    _write(policy, intro + line)
+                    rc, out = _run(orch.policy_cmd, _Args(repo=self.tmp.name, assets=self.assets, catalog=CATALOG_PATH))
+                    self.assertEqual(rc, 1, out)
+                    self.assertEqual(self.run_lc(risk="low"), (3, f"action: hold landing; repair {key} in repo policy\n"))
+            os.unlink(policy)
 
     def test_unreadable_repo_policy_holds_even_with_permissive_assets(self):
         self.write_assets("  - id: pool\n", followups="")
