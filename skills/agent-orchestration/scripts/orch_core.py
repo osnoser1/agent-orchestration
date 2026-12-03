@@ -119,7 +119,7 @@ PREFERENCE_KEYS = (
     "orchestrator.phase_effort", "orchestrator.tiers", "orchestrator.unflagged_findings", "pay_per_use", "tier_floors",
     "ui_fallback", "usage_cache_ttl_seconds",
     "board.language", "board.stale_hours", "board.state_prefixes", "board.default_repo", "board.reconcile",
-    "board.forge_cache_ttl_seconds", "board.forge_batch_size", "board.forge_timeout_seconds", "board.nudge_timezone", "ledger.repo_aliases", "review.max_rounds", "tick.interval_minutes",
+    "board.forge_cache_ttl_seconds", "board.forge_batch_size", "board.forge_timeout_seconds", "board.nudge_timezone", "board.thread_id_max_chars", "ledger.repo_aliases", "review.max_rounds", "tick.interval_minutes",
     "tick.max_quiet_ticks", "tick.pr_hold_hours", "tick.signal_timeout_seconds", "tick.signals", "tick.stall_minutes",
     "tick.stall_minutes_by_work_type",
     "ledger.daily_min_baseline_rows", "ledger.daily_min_ratio", "ledger.daily_timezone", "tick.jitter_seconds",
@@ -8633,6 +8633,7 @@ _BOARD_OPTIONS = {
     "forge_batch_size": (100, _POSITIVE_INT, "positive integer"),
     "forge_timeout_seconds": (10, _POSITIVE_INT, "positive integer"),
     "nudge_timezone": ("UTC", _timezone_valid, "local or an IANA time zone"),
+    "thread_id_max_chars": (200, _POSITIVE_INT, "positive integer"),
 }
 
 _PROCESS_MAPS = {
@@ -8664,6 +8665,7 @@ def _board_preferences(assets):
         "forge_batch_size": _preference(assets, "board.forge_batch_size"),
         "forge_timeout_seconds": _preference(assets, "board.forge_timeout_seconds"),
         "nudge_timezone": _preference(assets, "board.nudge_timezone"),
+        "thread_id_max_chars": _preference(assets, "board.thread_id_max_chars"),
     }
 
 
@@ -9487,8 +9489,9 @@ _CLOSED_STATES = {"closed", "complete", "completed", "done", "landed", "merged",
 _STALL_WAIT_KINDS = ("command", "approval", "provider-reset")
 
 
-def _thread_id(value):
-    return isinstance(value, str) and value.isprintable() and not any(c.isspace() or c in ",|" for c in value)
+def _thread_id(value, max_chars):
+    return (isinstance(value, str) and 0 < len(value) <= max_chars and value.isprintable()
+            and not any(c.isspace() or c in ",|" for c in value))
 
 
 def _plans_dir(a, assets_path):
@@ -9718,7 +9721,7 @@ _CONVERSATION_ALERTS = ("stalled", "failed", "interrupted", "cancelled", "quota"
 _CONTINUE_WORK = '"Continue the assigned work and report the outcome."'
 
 
-def _conversation_snapshot(path):
+def _conversation_snapshot(path, max_id_chars):
     rows = _map(_read_json(path)).get("threads")
     if not isinstance(rows, list):
         raise ValueError("repair invalid conversation snapshot; provide a threads array")
@@ -9727,7 +9730,7 @@ def _conversation_snapshot(path):
     for row in rows:
         t = _map(row)
         tid = t.get("id")
-        if not _thread_id(tid):
+        if not _thread_id(tid, max_id_chars):
             invalid += 1
             continue
         if tid in seen:
@@ -9790,9 +9793,10 @@ def _conversation_observations(pdir, threads, options, now):
         items = _active_conversation_items(_item_rows(plan), options["board"])
         if not items:
             continue
-        owner = _owning_thread(plan, {}) or (_owning_thread(plan, _read_snapshot(legacy_path)) if legacy_path else None)
-        if owner and not _thread_id(owner):
-            owner = None
+        max_id_chars = options["board"]["thread_id_max_chars"]
+        owner = _owning_thread(plan, {}, max_id_chars)
+        if owner is None and legacy_path:
+            owner = _owning_thread(plan, _read_snapshot(legacy_path), max_id_chars)
         for item, row in items.items():
             for tid in dict.fromkeys(row["threads"] or [None]):
                 thread = threads.get(tid)
@@ -9815,49 +9819,69 @@ def _conversation_item_action(a, pdir, alert, mode, *flags):
     return _item_action(a, mode, plan, alert["item"], *flags, portable=True)
 
 
+def _conversation_command(label, command):
+    # Keep portable paths intact. Break long commands between shell arguments so they can still be copied.
+    width = PLAN_LINE_MAX - 4
+    if _FULL or len(label + command) <= width:
+        return [label + command]
+    lines = []
+    line = label.rstrip()
+    for arg in shlex.split(command):
+        word = shlex.quote(arg)
+        if len(line) + len(word) + 3 > width:
+            lines.append(line + " \\")
+            line = "  " + word
+        else:
+            line += " " + word
+    return lines + [line]
+
+
 def _conversation_steps(a, pdir, assignments):
     alert = assignments[0]
     kind = alert["classification"]
-    tid = shlex.quote(alert["thread"]) if alert["thread"] else None
     if kind == "no-thread":
         command = _conversation_item_action(a, pdir, alert, None, "--thread=<id>")
-        return [f"fill <id> with the dispatched conversation ID and run {command}"]
+        return ["fill <id> with the dispatched conversation ID", *_conversation_command("Run: ", command)]
     if kind == "cancelled":
-        owner = shlex.quote(alert["owning_thread"]) if alert["owning_thread"] else "the owning orchestrator"
-        return [f"ask {owner} whether to keep {tid} stopped or authorize a replacement"]
+        decision = "whether to keep the worker stopped or authorize a replacement"
+        return [f"decide {decision}" if alert["owning_thread"] else f"ask the owning orchestrator {decision}"]
     if kind == "finished-unreported":
         command = _conversation_item_action(a, pdir, alert, None, "--state", "<state>")
-        return [f"collect the result from {tid}. Fill <state> with the item's resulting plan state and run {command}"]
+        return ["collect the worker's result and fill <state> with the resulting plan state",
+                *_conversation_command("Run: ", command)]
     if kind not in ("quota", "failed"):
-        return [f"resume {tid} with {_CONTINUE_WORK}"]
+        return [f"resume the worker with {_CONTINUE_WORK}"]
 
     if kind == "quota":
         reset = f" (reset {alert['reset_at']})" if "reset_at" in alert else ""
-        steps = [f"confirm {tid} is still stopped on quota{reset}. Re-select with the command below"]
+        steps = [f"confirm the worker is still stopped on quota{reset}. Re-select with the command below"]
     else:
-        steps = [f"confirm {tid} is still stopped. If the failure reports quota, record the limit and prefer an in-place switch"]
+        steps = ["confirm the worker is still stopped. If the failure reports quota, record the limit and prefer an in-place switch"]
     assets = _opt_str(a, "assets")
     assets_args = ["--assets", os.path.abspath(os.path.expanduser(assets))] if assets else []
     exhaust = "orch.py exhaust " + shlex.join(["<provider>", "<error>", *assets_args])
     steps.append("If the quota stop is unrecorded, fill <provider> with the provider instance and <error> with the run error.")
-    steps.append(f"Run {exhaust} before selecting, or omit the exhausted pairs from <available>.")
+    steps.append("Run exhaust before selecting, or omit the exhausted pairs from <available>.")
+    steps.extend(_conversation_command("Exhaust: ", exhaust))
     select_args = ["--role", "<role>", "--complexity", "<complexity>", "--risk", "<risk>",
                    "--available", "<available>", "--ref", alert["item"], *assets_args]
-    steps.append("Select: orch.py select " + shlex.join(select_args))
+    steps.extend(_conversation_command("Select: ", "orch.py select " + shlex.join(select_args)))
     steps.append("Fill <role>, <complexity>, and <risk> from the dispatch. Fill <available> with discovery's comma-separated "
                  "provider:model pairs or @file. Carry over dispatch-specific flags and follow select's action.")
     if kind == "quota":
-        steps.append(f"If select permits a switch in place, switch {tid} to the selected model and send {_CONTINUE_WORK}")
+        steps.append(f"If select permits a switch in place, switch the worker to the selected model and send {_CONTINUE_WORK}")
     else:
-        steps.append(f"If the failure reports quota and select permits a switch in place, switch {tid} and send {_CONTINUE_WORK}")
+        steps.append(f"If the failure reports quota and select permits a switch in place, switch the worker and send {_CONTINUE_WORK}")
     steps.append("If select permits a launch and a new thread is needed, relaunch the assignment using the handoff below.")
+    steps.append("After relaunch, fill <worker-id> from Worker ID and <new-id> with the replacement ID.")
     for assignment in assignments[:None if _FULL else CAP]:
-        steps.append("Handoff: " + _conversation_item_action(a, pdir, assignment, "handoff", "--only", assignment["item"]))
-        record = _conversation_item_action(a, pdir, assignment, None, "--replace-thread=" + alert["thread"], "--thread=<new-id>")
-        steps.append(f"After relaunch, replace <new-id> with the new conversation ID and run {record}")
+        handoff = _conversation_item_action(a, pdir, assignment, "handoff", "--only", assignment["item"])
+        steps.extend(_conversation_command("Handoff: ", handoff))
+        record = _conversation_item_action(a, pdir, assignment, None, "--replace-thread=<worker-id>", "--thread=<new-id>")
+        steps.extend(_conversation_command("Record: ", record))
     if not _FULL and len(assignments) > CAP:
         steps.append(_more(len(assignments) - CAP))
-        steps.append(f"Find the remaining assignments to {tid} in board --json and repeat their handoff and replacement.")
+        steps.append("Find the remaining assignments to the worker in board --json and repeat their handoff and replacement.")
     return steps
 
 
@@ -9907,7 +9931,7 @@ def _conversation_refresh(unobserved, budget):
 def _batch_tick(a, pdir, options):
     now = get_now(_opt_str(a, "now"))
     try:
-        threads, notes = _conversation_snapshot(os.path.expanduser(a.batch_snapshot))
+        threads, notes = _conversation_snapshot(os.path.expanduser(a.batch_snapshot), options["board"]["thread_id_max_chars"])
     except (ValueError, OSError) as exc:
         decision = str(exc) if type(exc) is ValueError else "provide readable conversation snapshot JSON"
         print("error: 1 problem(s); action: " + decision)
@@ -9942,6 +9966,8 @@ def _batch_tick(a, pdir, options):
                 evidence = f" (last activity {alert['last_activity_at']}; limit {alert['stall_minutes']} min)"
             first, *steps = _conversation_steps(a, pdir, assignments)
             print(f"  {alert['classification']}{evidence} for {location}: {first}")
+            if alert["thread"]:
+                print(f"    Worker ID: {alert['thread']}")
             for step in steps:
                 print("    " + step)
         if overflow := len(groups[owner]) - len(records):
@@ -10336,14 +10362,14 @@ def _item_target(plan, selector, *, new=False):
     return None
 
 
-def _item_changes(a):
+def _item_changes(a, max_id_chars):
     values = {"state": a.state, "note": a.note, "ref": a.ref, "after": a.after}
-    if a.replace_thread is not None and (not _thread_id(a.replace_thread) or not a.thread
-                                         or len(a.thread) != 1 or not _thread_id(a.thread[0])):
+    if a.replace_thread is not None and (not _thread_id(a.replace_thread, max_id_chars) or not a.thread
+                                         or len(a.thread) != 1 or not _thread_id(a.thread[0], max_id_chars)):
         raise ValueError("pass --replace-thread=<old-id> and one --thread=<new-id>")
     if a.thread is not None:
-        if a.thread != [""] and any(not _thread_id(t) for t in a.thread):
-            raise ValueError("give --thread a conversation ID or pass --thread '' to clear assignments")
+        if a.thread != [""] and any(not _thread_id(t, max_id_chars) for t in a.thread):
+            raise ValueError(f"give --thread a valid ID (up to {max_id_chars} characters) or pass --thread '' to clear assignments")
         values["threads"] = ", ".join(dict.fromkeys(t for t in a.thread if t))
     if a.needs_owner is not None:
         if not a.needs_owner.strip():
@@ -10675,6 +10701,11 @@ _HANDOFF_SECRET_FIELD = re.compile(
     r"[\w.-]*|(?:[\w.-]+[._-])?auth|pass)[\"'*`]*\s*[:=]\s*\S.*$"
 )
 _HANDOFF_AUTH_HEADER = re.compile(r"(?i)^\s*[\"'*`]*authorization[\"'*`]*\s*[:=].*$|\bauthorization\s*:\s*Basic\s+\S+")
+_HANDOFF_OPTION_VALUE = r"""(?:"[^"]*"|'[^']*'|\S+)"""
+_HANDOFF_PASSWORD_OPTION = re.compile(
+    rf"(?i)(?<![\w-])(--?(?:password|passwd|pwd)[ \t]+(?:-p[ \t]+)?){_HANDOFF_OPTION_VALUE}"
+    rf"(?:([ \t]+-p[ \t]+){_HANDOFF_OPTION_VALUE})?"
+)
 _HANDOFF_PASSWORD_WORD = re.compile(r"""(?i)\b(password|passwd|pwd)([ \t]+)(?:"[^"]*"|'[^']*'|(?=\S*(?:\d|[^\w\s-]))\S+)""")
 _HANDOFF_CREDENTIAL_URL = re.compile(r"(?<=://)[^\s/@]+@")
 _HANDOFF_BEARER = re.compile(r"(?i)\bBearer\s+\S+")
@@ -10688,6 +10719,8 @@ def _handoff_text(value):
     value = _HANDOFF_PEM.sub("<redacted>", value)
     value = _HANDOFF_SECRET_FIELD.sub("<redacted>", value)
     value = _HANDOFF_AUTH_HEADER.sub("<redacted>", value)
+    value = _HANDOFF_PASSWORD_OPTION.sub(
+        lambda match: match[1] + "<redacted>" + (match[2] + "<redacted>" if match[2] else ""), value)
     value = _HANDOFF_PASSWORD_WORD.sub(r"\1\2<redacted>", value)
     value = _HANDOFF_CREDENTIAL_URL.sub("<redacted>@", value)
     value = _HANDOFF_BEARER.sub("Bearer <redacted>", value)
@@ -10748,7 +10781,7 @@ def item_cmd(a):
     now = get_now(a.now)
     path = _item_path(a, a.item if mode else a.plan, ap)
     try:
-        changes = _item_changes(a)
+        changes = _item_changes(a, options["thread_id_max_chars"])
         if mode and (changes or a.new or a.json):
             raise ValueError("pass item fields and --json to item <plan> <id-or-title>")
         # Read-only modes never take the Items lock. Sync re-reads under lock before an apply.
@@ -10896,16 +10929,17 @@ def _plan_status(plan, snapshot, options, now, states):
     _project_items(rows, options)
     return {"rows": rows, "threads": threads, "last_updated_at": updated.isoformat(timespec="seconds"),
             "age_hours": round(age / 3600, 2), "stale": bool(active) and age >= options["stale_hours"] * 3600,
-            "lag_count": len(lagging), "forge_incomplete": incomplete, "owning_thread": _owning_thread(plan, snapshot)}
+            "lag_count": len(lagging), "forge_incomplete": incomplete, "owning_thread": _owning_thread(plan, snapshot, options["thread_id_max_chars"])}
 
 
-def _owning_thread(plan, snapshot):
+def _owning_thread(plan, snapshot, max_id_chars):
     if plan["span"]:
         fields = _plan_fields(plan["plain"][:plan["span"][1]], {"owner thread": "owner"})
         values = [v.strip("`") for v in fields.get("owner", [])]
-        if len(values) == 1 and _thread_id(values[0]):
+        if len(values) == 1 and _thread_id(values[0], max_id_chars):
             return values[0]
-    threads = [t for t in snapshot.get("threads", []) if t["state"] not in _CLOSED_STATES]
+    threads = [t for t in snapshot.get("threads", [])
+               if t["state"] not in _CLOSED_STATES and _thread_id(t["id"], max_id_chars)]
     if explicit := snapshot.get("owner_thread"):
         return explicit if any(t["id"] == explicit for t in threads) else None
     owners = [t["id"] for t in threads if t["role"] == "orchestrator"]

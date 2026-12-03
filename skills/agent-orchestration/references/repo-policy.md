@@ -63,6 +63,7 @@ Set these keys under `preferences.board` in assets or in the project policy's `B
 - `forge_batch_size` (default `100`). Positive integer. Maximum refs per GitHub GraphQL request or inclusive range.
 - `forge_timeout_seconds` (default `10`). Positive integer. Seconds allowed per forge request.
 - `nudge_timezone` (default `UTC`). `local` or an IANA timezone. Day boundary for `board --nudge` claims per plan and all-plans `tick` claims per recipient and conversation.
+- `thread_id_max_chars` (default `200`). Positive integer. Maximum conversation ID length for item assignments, owner routing, and batch tick snapshots.
 - `state_prefixes`. Map of `needs-owner`, `in-progress`, `pending`, `done`, or `blocked` to distinct non-empty prefix lists. See [example assets](../assets/assets.example.yaml) for the English defaults and a localized override. The first `pending` and `done` prefixes supply the new-item and synced states.
 
 Configure a plan-specific repo in its header when plans cover different repositories. GitHub reconciliation uses `gh` and recognizes `#N`, `owner/repo#N`, `owner/repo #N`, their inclusive ranges, and GitHub issue and pull request links.
