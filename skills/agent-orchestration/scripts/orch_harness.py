@@ -184,9 +184,8 @@ class HarnessAssets(dict):
         targets = _alias_targets(pools, issues)
         self._aliases = {}
         self._ambiguous_aliases = set()
+        self._invalid_aliases = bool(issues) or len(pool_ids) != len(pools)
         for alias, options in _alias_options(targets, harness, pool_ids):
-            if alias in pool_ids:
-                continue
             if len(options) == 1:
                 self._aliases[alias] = next(iter(options))
             else:
@@ -214,12 +213,16 @@ class HarnessAssets(dict):
 
     def canonical_provider(self, provider):
         """Map a discovered provider ID to the shared account used to read or write state."""
+        if self._invalid_aliases:
+            raise AmbiguousProviderAlias("provider alias configuration is invalid")
         if provider in self._ambiguous_aliases:
             raise AmbiguousProviderAlias(f"provider alias {provider!r} points to more than one shared pool")
         return self._aliases.get(provider, provider)
 
     def offers(self, available):
         """Intersect discovery with the allowlist and keep original dispatch spellings."""
+        if self._invalid_aliases:
+            raise AmbiguousProviderAlias("provider alias configuration is invalid")
         if isinstance(available, str):
             available = [part.strip() for part in available.split(",") if part.strip()]
         pairs = []

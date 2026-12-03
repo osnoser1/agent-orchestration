@@ -146,10 +146,11 @@ class TestHarnessConfigurationChecks(unittest.TestCase):
         self.assertTrue(any("for gateway" in error and "'global'" in error for error in errors), errors)
         self.assertTrue(any("for gateway" in error and "'local'" in error for error in errors), errors)
         view = HARNESS.effective_assets(assets, "gateway")
-        self.assertEqual(view.canonical_provider("pool-b"), "pool-b")
+        with self.assertRaises(HARNESS.AmbiguousProviderAlias):
+            view.canonical_provider("pool-b")
         with self.assertRaises(HARNESS.AmbiguousProviderAlias):
             view.canonical_provider("global")
-        self.assertEqual(view.offers(["global:model", "local:model", "pool-b:model"]), ["pool-b:model"])
+        self.assertEqual(view.offers(["global:model", "local:model", "pool-b:model"]), [])
         self.assertEqual(HARNESS.effective_assets(assets, "direct").canonical_provider("global"), "pool-a")
 
     def test_invalid_local_settings_cannot_override_shared_provider_state(self):
@@ -183,16 +184,26 @@ class TestHarnessConfigurationChecks(unittest.TestCase):
 
     def test_reports_invalid_shapes_without_using_them(self):
         assets = {
-            "providers": [{"id": "pool-a", "aliases": {"bad harness": "route", "local": 23}}],
+            "providers": [{"id": "pool-a"}],
             "harnesses": {"local": {"providers": [], "preferences": [], "other": {}}, "secondary": None},
         }
         errors, notes = HARNESS.configuration_issues(assets)
-        self.assertEqual(len(errors), 6, errors)
+        self.assertEqual(len(errors), 4, errors)
         self.assertEqual(notes, [])
         self.assertEqual(HARNESS.effective_assets(assets, "local").offers(["pool-a:model"]), [])
         self.assertEqual(HARNESS.effective_assets(assets, "secondary").offers(["pool-a:model"]), [])
         self.assertEqual(HARNESS.effective_assets({**assets, "harnesses": []}, "local").offers(["pool-a:model"]), [])
         self.assertEqual(HARNESS.effective_assets(assets, "unspecified").offers(["pool-a:model"]), ["pool-a:model"])
+
+    def test_malformed_alias_configuration_blocks_discovery_and_quota_writes(self):
+        assets = {"providers": [{"id": "pool-a", "aliases": "route"}]}
+        errors, _ = HARNESS.configuration_issues(assets)
+        self.assertEqual(len(errors), 1)
+        view = HARNESS.effective_assets(assets, "local")
+        with self.assertRaises(HARNESS.AmbiguousProviderAlias):
+            view.offers(["route:model"])
+        with self.assertRaises(HARNESS.AmbiguousProviderAlias):
+            view.canonical_provider("route")
 
     def test_duplicate_explicit_probe_warning_omits_probe_values(self):
         private_path = "/private/account-path"

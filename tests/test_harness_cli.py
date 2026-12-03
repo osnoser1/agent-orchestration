@@ -69,6 +69,16 @@ class HarnessCli(unittest.TestCase):
         self.assertNotIn("- id: route-gateway", data)
         self.assertIn("service_tier=default", self.select("gateway", "route-gateway:engine-a"))
 
+    def test_invalid_alias_cannot_dispatch_against_an_exhausted_pool(self):
+        assets = "providers:\n  - id: pool-shared\n    aliases: route-direct\n    status: exhausted\n"
+        self.assets.write_text(assets, encoding="utf-8")
+        out = self.select("direct", "route-direct:engine-a", want=1)
+        self.assertIn("action: run orch.py check and fix provider aliases", out)
+        self.assertNotIn("dispatch", out)
+        out = self.run_orch("direct", "check", "--available", "route-direct:engine-a", want=1)
+        self.assertIn("expected a list of provider IDs", out)
+        self.assertEqual(self.assets.read_text(encoding="utf-8"), assets)
+
     def test_flow_pool_alias_write_fails_without_creating_a_second_pool(self):
         for providers in (
             "providers:\n  - {id: pool-shared, aliases: {direct: [route-direct]}}\n",

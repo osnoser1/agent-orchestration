@@ -13089,6 +13089,11 @@ def main():
         except _AssetsReadError:
             _action("restore read access to assets.yaml and rerun")
             return 1
+        except _harness_config().AmbiguousProviderAlias:
+            if a.cmd != "check":
+                _action("run orch.py check and fix provider aliases in assets.yaml before retrying")
+                return 1
+            offers = []
         a.available = ",".join(offers)
         if not offers and a.cmd in ("select", "escalate"):
             _action("discover a model in a pool exposed by this harness and rerun")
@@ -13133,5 +13138,5 @@ def main():
         _action("write providers as a block list with each entry starting with an unquoted id in assets.yaml, then rerun")
         return 1
     except _harness_config().AmbiguousProviderAlias:
-        _action("fix ambiguous provider aliases in assets.yaml and rerun")
+        _action("run orch.py check and fix provider aliases in assets.yaml before retrying")
         return 1
