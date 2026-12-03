@@ -177,6 +177,56 @@ class PlanItems(unittest.TestCase):
         self.assertFalse(any(r["thread"] in ("stalled", "finished") for r in alerts))
         self.assertIn("Worker ID: interrupted", self.run_orch("tick", *args, now="2026-11-21T21:00:00Z"))
 
+    def test_owner_can_inspect_alerts_without_claiming_another_owners_work(self):
+        worker = "thread:delegated-task:command%3Amcp%3A" + "1234567890abcdef" * 8 + "%3Adelegate-task%3Aworker"
+        self.plan.write_text(HEADER + "- Owner thread: owner-a\n", encoding="utf-8")
+        second = self.plans / "other.md"
+        second.write_text(HEADER + "- Owner thread: owner-b\n", encoding="utf-8")
+        self.run_orch("item", self.plan, "First task", "--state", "running", "--thread", worker)
+        self.run_orch("item", second, "Second task", "--state", "running", "--thread", "worker-b")
+        pages = [self.root / "page1.json", self.root / "page2.json"]
+        old = "2026-11-20T19:00:00Z"
+        first_row = dict(threadId=worker, status="idle", updatedAt=old)
+        pages[0].write_text(json.dumps({"threads": [first_row], "nextCursor": 1}))
+        pages[1].write_text(json.dumps({"structuredContent": {"threads": [
+            first_row, dict(threadId="worker-b", status="rolled_back", updatedAt=old),
+            dict(threadId="waiting", status="idle", updatedAt=old, pendingBackgroundTasks=[{"awaited": True}]),
+            dict(threadId="blocked", status="failed", updatedAt=old, blockedOnThreadWait=True),
+            dict(threadId="starting", status="starting", updatedAt=old, pendingBackgroundTasks=[]),
+        ], "nextCursor": None}}))
+        snapshot = self.root / "snapshot.json"
+        self.run_orch("snapshot", "--from", "t3", *pages, "--out", snapshot)
+        streamed = run_cli(ORCH, "snapshot", "--from", "t3", *map(str, pages), "--assets", str(self.assets),
+                           cwd=self.root, check=True, capture_output=True, text=True)
+        payload = json.loads(snapshot.read_text())
+        self.assertEqual(json.loads(streamed.stdout), payload)
+        self.assertIn("action:", streamed.stderr)
+        rows = {t["id"]: t for t in payload["threads"]}
+        self.assertEqual(len(rows), 5)
+        self.assertEqual(rows[worker]["last_activity_at"], old)
+        self.assertEqual(rows["worker-b"]["last_run_outcome"], "interrupted")
+        self.assertEqual(rows["waiting"]["status"], "waiting")
+        self.assertTrue(rows["waiting"]["pending_background_work"])
+        self.assertEqual(rows["blocked"]["status"], "waiting")
+        self.assertEqual(rows["starting"]["status"], "queued")
+        self.assertFalse(rows["starting"]["pending_background_work"])
+
+        focused = self.run_orch("tick", "--from", "t3", *pages, "--mine", "owner-a")
+        self.assertIn("Worker ID: " + worker, focused)
+        self.assertNotIn("owner-b", focused)
+        view = self.run_orch("board", "--mine", "owner-a")
+        self.assertIn("stalled | activity 120m ago | recipient owner-a", view)
+        self.assertNotIn("Second task", view)
+        full = self.run_orch("board", "--mine", "owner-a", "--full")
+        self.assertIn("Worker ID: " + worker, full)
+        self.assertIn("resume the worker", full)
+        board = json.loads(self.run_orch("board", "--mine", "owner-b", "--json"))
+        self.assertEqual([p["plan"] for p in board["plans"]], ["other"])
+        self.assertEqual([r["thread"] for r in board["stalled_conversations"]], ["worker-b"])
+        remaining = self.run_orch("tick", "--snapshot", snapshot)
+        self.assertIn("orchestrator: owner-b", remaining)
+        self.assertNotIn("orchestrator: owner-a", remaining)
+
     def test_batch_tick_uses_work_type_bounds_and_skips_bad_snapshot_rows(self):
         worker = "thread:delegated-task:command%3Amcp%3Aabc%3Adelegate-task%3Areview-1"
         self.plan.write_text(HEADER + "- Owner thread: owner-a\n", encoding="utf-8")
@@ -381,6 +431,7 @@ class PlanItems(unittest.TestCase):
         first = self.run_orch("report", *args)
         self.assertIn("orch.py item", first)
         self.assertIn("report once", first)
+        self.assertIn("orch.py board --mine", first)
         self.assertIn("orch.py item", self.run_orch("report", *args))
         self.run_orch("item", self.plan, row["id"], "--state", "queued")
         self.assertEqual(self.run_orch("report", *args), "action: none\n")
