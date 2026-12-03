@@ -102,7 +102,7 @@ python3 skills/agent-orchestration/scripts/orch.py item queue.md "Write deployme
 python3 skills/agent-orchestration/scripts/orch.py decide queue.md review "Use the current scope" --source coordinator
 python3 skills/agent-orchestration/scripts/orch.py board --mine owner-thread   # your plans, decisions, and conversation alerts
 python3 skills/agent-orchestration/scripts/orch.py policy --check
-python3 skills/agent-orchestration/scripts/orch.py policy --context-tokens 310000
+python3 skills/agent-orchestration/scripts/orch.py policy --context-tokens 310000  # compare a reading with an optional configured threshold
 python3 skills/agent-orchestration/scripts/orch.py check
 python3 skills/agent-orchestration/scripts/orch.py check --available claude:claude-opus-5-5,codex:gpt-6-2-sol  # grouped note: lines for assets providers, local models, and follow-ups this harness does not offer
 ```

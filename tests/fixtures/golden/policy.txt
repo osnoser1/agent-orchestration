@@ -1,12 +1,18 @@
-=== policy --context-tokens 299999 --repo <TMP> --assets <TMP>/quota.yaml
+=== policy --context-tokens 900000 --repo <TMP> --assets <TMP>/quota.yaml
 rc: 0
-action: keep context (below 300000 input tokens)
-=== policy --context-tokens 299999 --repo <TMP> --assets <TMP>/quota.yaml --full
+action: keep context (no token threshold configured; refresh on harness signals)
+=== policy --context-tokens 900000 --repo <TMP> --assets <TMP>/quota.yaml --full
 rc: 0
-action: keep context (below 300000 input tokens)
-=== policy --context-tokens 300000 --repo <TMP> --assets <TMP>/quota.yaml
+action: keep context (no token threshold configured; refresh on harness signals)
+=== policy --context-tokens 239999 --repo <TMP> --assets <TMP>/quota-context.yaml
 rc: 0
-action: refresh context (reached 300000 input tokens)
-=== policy --context-tokens 300000 --repo <TMP> --assets <TMP>/quota.yaml --full
+action: keep context (below 240000 input tokens)
+=== policy --context-tokens 239999 --repo <TMP> --assets <TMP>/quota-context.yaml --full
 rc: 0
-action: refresh context (reached 300000 input tokens)
+action: keep context (below 240000 input tokens)
+=== policy --context-tokens 240000 --repo <TMP> --assets <TMP>/quota-context.yaml
+rc: 0
+action: refresh context (reached 240000 input tokens)
+=== policy --context-tokens 240000 --repo <TMP> --assets <TMP>/quota-context.yaml --full
+rc: 0
+action: refresh context (reached 240000 input tokens)

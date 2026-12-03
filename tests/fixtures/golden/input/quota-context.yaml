@@ -1,0 +1,3 @@
+preferences:
+  context:
+    refresh_tokens: 240000

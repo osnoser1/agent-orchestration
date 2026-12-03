@@ -51,8 +51,10 @@ class LedgerAndSupervisionTests(RetroWorkspace):
             self.assertEqual(rc, 0, out)
             return out.splitlines()[-1]
 
-        self.assertEqual(refresh(299999), "action: keep context (below 300000 input tokens)")
-        self.assertEqual(refresh(300000), "action: refresh context (reached 300000 input tokens)")
+        disabled = "action: keep context (no token threshold configured; refresh on harness signals)"
+        self.assertEqual(refresh(900000), disabled)
+        self.assets.write_text("preferences: {context: {refresh_tokens: null}}\n", encoding="utf-8")
+        self.assertEqual(refresh(900000), disabled)
         self.assets.write_text("preferences: {context: {refresh_tokens: 200000}}\n", encoding="utf-8")
         self.assertEqual(refresh(200000), "action: refresh context (reached 200000 input tokens)")
         policy = self.root / ".agents" / "orchestration.md"
@@ -67,7 +69,7 @@ class LedgerAndSupervisionTests(RetroWorkspace):
         rc, out = self.orch("check")
         self.assertEqual(rc, 1)
         self.assertIn("assets preferences.context.refresh_tokens: expected positive integer", out)
-        self.assertEqual(refresh(300000), "action: refresh context (reached 300000 input tokens)")
+        self.assertEqual(refresh(900000), disabled)
         self.assertEqual(self.orch("policy", "--context-tokens", -1)[0], 1)
 
     def test_rotation_preserves_history_row_numbers_and_alias_migration(self):

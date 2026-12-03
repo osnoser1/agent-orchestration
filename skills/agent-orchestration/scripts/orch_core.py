@@ -9433,9 +9433,6 @@ def _review_harness_scopes(value):
     )
 
 
-CONTEXT_REFRESH_TOKENS = 300000
-
-
 _PROCESS_MAPS = {
     "Context": {"refresh_tokens": _POSITIVE_INT},
     "Ledger": {"daily_min_ratio": _RATIO, "daily_min_baseline_rows": _POSITIVE_INT, "daily_timezone": _timezone_valid,
@@ -10232,8 +10229,10 @@ def _context_refresh_action(repo_dir, assets_path, input_tokens):
     local = _preference(_assets_at(assets_path), "context.refresh_tokens")
     if local is not None and not _POSITIVE_INT(local):
         print("warn: invalid context.refresh_tokens in assets; check it with orch.py check")
-    threshold = _process_option(_map(policy["parsed"].get("Context")), "refresh_tokens", local, CONTEXT_REFRESH_TOKENS)
-    if input_tokens >= threshold:
+    threshold = _process_option(_map(policy["parsed"].get("Context")), "refresh_tokens", local, None)
+    if threshold is None:
+        _action("keep context (no token threshold configured; refresh on harness signals)")
+    elif input_tokens >= threshold:
         _action(f"refresh context (reached {threshold} input tokens)")
     else:
         _action(f"keep context (below {threshold} input tokens)")

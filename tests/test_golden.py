@@ -211,8 +211,8 @@ def matrix():
                        "--risk", "high", *receipt_assets])
     review_round.append([*ranged_review, "--catalog", "<REPO>/tests/fixtures/behaviour/inputs/catalog.yaml",
                          "--reviewer", "pool-b:engine-b@high", "--implementer", "engine-a"])
-    policy = [["policy", "--context-tokens", tokens, "--repo", "<TMP>", "--assets", "<TMP>/quota.yaml"]
-              for tokens in ("299999", "300000")]
+    policy = [["policy", "--context-tokens", tokens, "--repo", "<TMP>", "--assets", "<TMP>/" + assets]
+              for tokens, assets in (("900000", "quota.yaml"), ("239999", "quota-context.yaml"), ("240000", "quota-context.yaml"))]
     return {"policy": policy, "decide": decide, "schedule-codex": schedule, "snapshot": snapshot, "scope": scope, "select": sel, "classify": classify, "surface": surface, "history": history, "launch": launch, "escalate": escalate, "land-check": land_check,
             "item": item, "plan-check": plan_check, "retro-check": retro_check, "exhaust": exhaust, "tick": tick, "ledger-check": ledger_check,
             "review-round": review_round, "rebalance": rebalance, "prod-check": prod_check, "report": report,
