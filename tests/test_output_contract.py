@@ -193,6 +193,9 @@ class OrchContract(unittest.TestCase):
                   "--ledger", usage_ledger, *w.common(usage_assets)], 2, ORCH_FINAL, env=env, cwd=w.dir),
             Case(["usage", "--from", "claude", "--sessions", w.dir, "--since", "2026-11-20",
                   "--ledger", usage_ledger, *w.common(usage_assets)], 1, ORCH_FINAL, rc=1, env=env, cwd=w.dir),
+            Case(["usage", "--from", "claude", "--sessions", w.dir, "--map-from", "t3",
+                  "--ledger", usage_ledger, *w.common(usage_assets)], 1, ORCH_FINAL, rc=1,
+                 shows=("--map-from t3 FILE",), env=env, cwd=w.dir),
         ]
         hist = os.path.join(w.dir, "history-ledger.jsonl")
         with open(hist, "w", encoding="utf-8") as fh:

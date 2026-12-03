@@ -8049,7 +8049,7 @@ def usage_cmd(a):
     source_bytes = bound("usage_source_bytes", _preference(assets, "ledger.usage_source_bytes"), USAGE_SOURCE_BYTES)
     max_rows = bound("usage_max_rows", _preference(assets, "ledger.usage_max_rows"), USAGE_MAX_ROWS)
     module = _usage_module()
-    bulk = (a.source == "claude" or a.sessions is not None or a.since is not None
+    bulk = (a.source == "claude" or a.sessions is not None or a.since is not None or a.map_from is not None
             or a.source == "t3" and a.run_id is None and a.input is not None)
 
     @lru_cache(maxsize=1)
@@ -8061,13 +8061,15 @@ def usage_cmd(a):
         resolved, _ = catalog_resolver()(model)
         return resolved or {}
 
-    counts = dict(files=0, oversized=0, invalid=0, undated=0)
+    counts = dict(files=0, oversized=0, invalid=0, undated=0, mapped=0)
     try:
         if a.ref:
             a.ref = _clean_ref(a.ref)
         thread_id_max_chars = _board_options(assets, policy["parsed"])["thread_id_max_chars"]
         attribution = _usage_attribution(_plans_dir(a, ap), a.source, thread_id_max_chars)
-        entries = (module.bulk_entries(a, source_bytes, resolve_model, attribution, counts) if bulk
+        mapped_attribution = (_usage_attribution(_plans_dir(a, ap), "t3", thread_id_max_chars)
+                              if a.map_from and a.source in module.DIRECTORY_SOURCES else None)
+        entries = (module.bulk_entries(a, source_bytes, resolve_model, attribution, counts, mapped_attribution) if bulk
                    else (module.prepare(a, source_bytes, resolve_model, attribution),))
         added, duplicates, over_limit = _append_usage(
             a.ledger or def_ledger(ap), entries, max_rows, get_now(a.now).isoformat(timespec="seconds"))
@@ -8079,6 +8081,8 @@ def usage_cmd(a):
         return 1
     if bulk:
         summary = [f"{added} recorded", f"{duplicates} already recorded"]
+        if a.map_from:
+            summary.append(f"{counts['mapped']} matched to plan threads")
         for key, label in (("files", "incomplete file(s)"), ("oversized", "oversized file(s) skipped"),
                            ("invalid", "invalid ID(s)"),
                            ("undated", "without a response timestamp" if a.source == "claude" else "without a terminal timestamp")):
@@ -8095,7 +8099,10 @@ def usage_cmd(a):
             fixes.append(f"restore readable {label} JSONL")
         if counts["oversized"]:
             fixes.append("raise preferences.ledger.usage_source_bytes and any lower repo Ledger limit")
-        _action(" and ".join(fixes) + ", then retry usage" if fixes else "none")
+        retry = ", then retry usage"
+        if a.map_from:
+            retry += " with a fresh --ledger FILE to recompute attribution"
+        _action(" and ".join(fixes) + retry if fixes else "none")
         return int(bool(counts["files"]))
     else:
         print("ok: usage recorded" if added else "ok: usage already recorded")
@@ -13330,6 +13337,8 @@ def build_parser():
             p.add_argument("--input", metavar="FILE", help="local Codex rollout or T3 thread read/list")
             p.add_argument("--sessions", metavar="DIR", help="Claude projects or Codex sessions directory")
             p.add_argument("--since", metavar="ISO", help="bulk Claude or Codex: earliest timestamp, with UTC offset")
+            p.add_argument("--map-from", nargs="+", metavar=("HARNESS", "FILE"),
+                           help="bulk Claude or Codex: t3 FILE [FILE ...]")
             p.add_argument("--plans-dir", metavar="DIR", help="thread attribution (default: plans/ next to assets)")
             p.add_argument("--ref", metavar="ITEM", help="item label for single-run capture")
             p.add_argument("--model", help="model ID when the source omits it")
@@ -13339,7 +13348,7 @@ def build_parser():
             refresh.add_argument("--refresh", action="store_true", help="first turn after a refresh with no measured predecessor")
             refresh.add_argument("--refresh-from", metavar="SOURCE:ID", help="link the turn immediately before the refresh")
             p.add_argument("--repo", metavar="DIR", help="checkout for Ledger policy")
-            p.add_argument("--ledger", metavar="FILE")
+            p.add_argument("--ledger", metavar="FILE", help=argparse.SUPPRESS)
         if n == "history":
             p.add_argument("--ledger")
             usage_view = p.add_mutually_exclusive_group()

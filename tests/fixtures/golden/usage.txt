@@ -26,3 +26,11 @@ action: none
 rc: 0
 usage: 1 recorded, 1 already recorded
 action: none
+=== usage --from claude --map-from t3 <TMP>/t3-usage.json --now 2026-11-20T21:00:00Z --ledger <TMP>/new-usage.jsonl --assets <TMP>/usage-assets.yaml
+rc: 0
+usage: 1 recorded, 1 already recorded, 1 matched to plan threads
+action: none
+=== usage --from claude --map-from t3 <TMP>/t3-usage.json --now 2026-11-20T21:00:00Z --ledger <TMP>/new-usage.jsonl --assets <TMP>/usage-assets.yaml --full
+rc: 0
+usage: 1 recorded, 1 already recorded, 1 matched to plan threads
+action: none

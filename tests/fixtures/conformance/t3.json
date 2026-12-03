@@ -16,6 +16,30 @@
   "effective": {"taskId": "task-a", "childThreadId": "worker-a", "providerInstanceId": "pool-a", "model": "engine-a", "executedModel": "engine-b", "options": [{"id": "effort", "value": "high"}]},
   "cancel": {"taskId": "task-a", "status": "cancel_requested"},
   "stop": {"taskId": "task-a", "status": "cancelled", "hasPendingChildRuns": false},
+  "usageAttribution": {
+    "listing": {
+      "threads": [
+        {"threadId":"owner-example","providerInstanceId":"pool-a","model":"engine-a"},
+        {"threadId":"worker-example","providerInstanceId":"pool-b","model":"engine-a"},
+        {"threadId":"ambiguous-example","providerInstanceId":"pool-a","model":"engine-a"}
+      ],
+      "nextCursor":null
+    },
+    "reads": [
+      {
+        "thread":{"threadId":"owner-example","worktreePath":"/example/shared","providerInstanceId":"pool-a","model":"engine-a","createdAt":"2026-11-20T19:00:00Z","updatedAt":"2026-11-20T20:01:00Z"},
+        "recentRuns":[{"startedAt":"2026-11-20T20:00:00Z","completedAt":"2026-11-20T20:01:00Z","executedModel":"engine-a"}]
+      },
+      {
+        "thread":{"threadId":"worker-example","worktreePath":"/example/shared","providerInstanceId":"pool-b","model":"engine-a","createdAt":"2026-11-20T19:00:00Z","updatedAt":"2026-11-20T20:02:00Z"},
+        "recentRuns":[{"startedAt":"2026-11-20T20:01:01Z","completedAt":"2026-11-20T20:02:00Z","executedModel":"engine-a"}]
+      },
+      {
+        "thread":{"threadId":"ambiguous-example","worktreePath":"/example/shared","providerInstanceId":"pool-a","model":"engine-a","createdAt":"2026-11-20T19:00:00Z","updatedAt":"2026-11-20T20:03:00Z"},
+        "recentRuns":[{"startedAt":"2026-11-20T20:02:01Z","completedAt":"2026-11-20T20:03:00Z","executedModel":"engine-a"}]
+      }
+    ]
+  },
   "pages": [
     {"cursor": 0, "threads": [{"threadId": "worker-b", "status": "waiting", "updatedAt": "2026-11-20T20:00:00Z"}], "nextCursor": 1, "total": 2},
     {"cursor": 1, "threads": [{"threadId": "worker-a", "status": "cancelled", "updatedAt": "2026-11-20T20:01:00Z"}], "nextCursor": null, "total": 2}
