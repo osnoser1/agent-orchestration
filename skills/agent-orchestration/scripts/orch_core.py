@@ -101,6 +101,7 @@ RETRO_DAILY_CAP = 3  # default shared filing and dispatch cap per repo
 RETRO_START_TIMEOUT = timedelta(hours=6)
 NOTE_MAX = 160
 SURFACE_DEFAULTS = {
+    "delegate_high_risk": False,
     "orchestrator_min_phases": 3,
     "orchestrator_min_children": 4,
     "orchestrator_min_hours": 4,
@@ -112,7 +113,7 @@ CONVERSATION_RULES = ("owner-steers", "other-repo", "stacked", "phases", "childr
 SURFACE_RULES = (*CONVERSATION_RULES, "bounded-work", "harness")
 PREFERENCE_KEYS = (
     "surface.orchestrator_min_phases", "surface.orchestrator_min_children", "surface.orchestrator_min_hours",
-    "surface.orchestrator_on_stacked", "surface.orchestrator_on_other_repo", "surface.orchestrator_on_owner_steers",
+    "surface.delegate_high_risk", "surface.orchestrator_on_stacked", "surface.orchestrator_on_other_repo", "surface.orchestrator_on_owner_steers",
     "approved_emergency", "approved_fast", "below_tier", "design_checkpoints", "escalation.findings", "escalation.max",
     "evidence", "exhausted_threshold", "implementer_family", "land_hold_hours", "low_threshold", "new_conversations",
     "orchestrator.defaults", "orchestrator.ladder", "orchestrator.max_effort", "orchestrator.max_escalations",
@@ -126,11 +127,12 @@ PREFERENCE_KEYS = (
     "ledger.friction_default_category", "ledger.friction_default_severity", "ledger.rotate_bytes",
     "rebalance", "refusal.retries", "review.attest", "review.signal", "review.stop_on_regression", "worker_self_review",
     "review.after_cap_blocking", "review.after_cap_nonblocking", "review.max_self_passes",
+    "review.cross_family_high_risk", "review.allow_authorized_exception", "review.authorized_exceptions",
     "owner_language", "prod_changes", "prod_window_override", "report_acks",
     "retro.bypass_severity", "retro.max_groups_per_day", "retro.min_gap_hours",
     "relative_reset_lag_minutes",
 )
-NON_ATTEMPT_EVENTS = ("escalate", "friction", "retro", "dispatch", "filing", "review-round", "self-review", "report")
+NON_ATTEMPT_EVENTS = ("escalate", "friction", "retro", "dispatch", "filing", "review-round", "self-review", "report", "implementation")
 REVIEW_RESULTS = ("clean", "findings", "regression", "design-gap")
 REVIEW_BLOCKING_CLASSES = ("regression-vs-base", "security", "data-loss")
 REVIEW_NONBLOCKING_CLASSES = ("follow-up", "accepted-risk")
@@ -3120,6 +3122,7 @@ def _rule_surface(rule):
 
 def _surface_preferences(assets):
     return {
+        "delegate_high_risk": _preference(assets, "surface.delegate_high_risk"),
         "orchestrator_min_phases": _preference(assets, "surface.orchestrator_min_phases"),
         "orchestrator_min_children": _preference(assets, "surface.orchestrator_min_children"),
         "orchestrator_min_hours": _preference(assets, "surface.orchestrator_min_hours"),
@@ -5772,17 +5775,33 @@ def land_check_cmd(a):
         return 3
     repo = _alias_repo(_repo_key(explicit), aliases) if explicit else _log_repo(None, aliases, repo_dir)
     path = _opt_str(a, "ledger") or def_ledger(ap)
+    options = _review_options(assets, policy)
+    cross_family_pref = _preference(assets, "review.cross_family_high_risk", False)
+    if not isinstance(cross_family_pref, bool) and "cross_family_high_risk" not in _map(policy.get("Review-options")):
+        _action("hold landing; repair preferences.review.cross_family_high_risk in assets.yaml")
+        return 3
+    if options["cross_family_high_risk"] and "High risk" in loaded["invalid_fields"]:
+        _action("hold landing; repair High risk in repo policy")
+        return 3
+    try:
+        required = options["cross_family_high_risk"] and _landing_high_risk(a, repo_dir, policy)
+    except ValueError as exc:
+        _action(f"hold landing; {exc}")
+        return 3
+    if required and (not repo or not _opt_str(a, "base")):
+        _action("hold landing; pass the current --base and a checkout with a canonical repo name")
+        return 3
     strict = signal != "none" or _opt_str(a, "base") is not None
     try:
-        rows = _review_rows(path, repo, _clean_ref(a.ref), aliases=aliases, strict=strict) if repo else []
-        reviews, head = _landing_review(a, repo_dir, rows)
+        rows = _review_rows(path, repo, _clean_ref(a.ref), aliases=aliases, strict=strict,
+                            validate=required) if repo else []
+        reviews, head = _landing_review(a, repo_dir, rows, allow_empty=required and signal == "none")
     except (OSError, UnicodeError):
         _action("hold landing; restore access to the review ledger")
         return 3
     except ValueError as exc:
         _action(f"hold landing; {exc}")
         return 3
-    options = _review_options(assets, policy)
     ready, blocked = [], []
     for n, row in reviews:
         if _review_outcome(row, n, options) in ("clean", "nonblocking"):
@@ -5794,12 +5813,25 @@ def land_check_cmd(a):
             print(line)
         _action("hold landing; follow review-round for the findings on this range")
         return 3
+    catalog = None
     if signal != "none":
         catalog = load_catalog_with_local(cpath, ap) if os.path.exists(cpath) else {"models": []}
-        if not any(_valid_attestation(a, signal, policy, assets, catalog, ap, repo, row, head) for row in ready):
+        attested = [row for row in ready if _valid_attestation(a, signal, policy, assets, catalog, ap, repo, row, head)]
+        if not attested:
             _action("hold landing; verify the cross-family review attestation for this exact head")
             return 3
-    if a.risk in ("low", "medium"):
+        ready = attested
+    if required or any(row.get("family") for row in ready):
+        try:
+            catalog = catalog if catalog is not None else load_catalog_with_local(cpath, ap)
+            _landing_receipt(a, repo, path, aliases, catalog, assets, options, rows, ready, head, required, signal)
+        except (OSError, UnicodeError):
+            _action("hold landing; restore access to the implementation ledger and catalog")
+            return 3
+        except ValueError as exc:
+            _action(f"hold landing; {exc}")
+            return 3
+    if required or a.risk in ("low", "medium"):
         _action("land now")
         return 0
     catalog = load_catalog_with_local(cpath, ap) if os.path.exists(cpath) else {"models": []}
@@ -5925,25 +5957,30 @@ def _ledger_lines(path):
                 continue
             for archive in archives:
                 with open(archive, encoding="utf-8") as fh:
-                    yield from fh
+                    for number, line in enumerate(fh, 1):
+                        yield archive, number, line
             if active is not None:
-                yield from active
+                for number, line in enumerate(active, 1):
+                    yield path, number, line
             return
         finally:
             if active is not None:
                 active.close()
 
 
-def _ledger_entries(ledger_path, strict=False):
+def _ledger_entries(ledger_path, strict=False, validate=False):
     """Yield object rows and their physical positions across archived and active segments."""
     try:
-        for pos, line in enumerate(_ledger_lines(ledger_path)):
+        for pos, (segment, number, line) in enumerate(_ledger_lines(ledger_path)):
             try:
                 e = json.loads(line)
             except ValueError:
-                continue
+                e = None
             if isinstance(e, dict):
                 yield pos, e
+            elif validate and line.strip():
+                name = _shown(os.path.basename(segment), 100)
+                raise ValueError(f"repair malformed review ledger row in {name} line {number} and rerun land-check")
     except (OSError, UnicodeError):
         if strict:
             raise
@@ -6234,10 +6271,12 @@ def _ledger_attempt(path, repo, ref, role, aliases, *, strict=False):
     return current
 
 
-def _review_rows(path, repo, ref=None, *, event="review-round", aliases=None, strict=False):
+def _review_rows(path, repo, ref=None, *, event="review-round", aliases=None, strict=False, validate=False):
     rounds = {}
-    for pos, row in _ledger_entries(path, strict=strict):
+    for pos, row in _ledger_entries(path, strict=strict, validate=validate):
         if row.get("event") == event and _alias_repo(row.get("repo"), aliases or {}) == repo and (ref is None or row.get("ref") == ref):
+            if validate and not _review_row_shape(row):
+                raise ValueError("repair the malformed review round and rerun land-check")
             key = (str(row.get("ref")), str(row.get("run_id")) if row.get("run_id") else pos)
             rounds[key] = row  # an evidence update preserves the round's original position
     return list(rounds.values())
@@ -6253,10 +6292,11 @@ def _review_identity(a, assets_path):
     implemented = resolve_implementer(catalog, a.implementer) if a.implementer else None
     if not COMMIT_SHA.fullmatch(head) or not reviewed or not implemented:
         raise ValueError("pass --head SHA --reviewer P:M@E --implementer MODEL to record review evidence")
-    if a.report and not re.fullmatch(r"[a-z][a-z0-9+.-]*://\S+", a.report):
+    if a.report and not _review_report(a.report):
         raise ValueError("pass the reviewer's report link with --report URL")
     return {"head": head, "provider": selection[0], "model": reviewed["id"], "effort": selection[2],
-            "implementer": implemented["id"], **({"report": a.report} if a.report else {})}
+            "implementer": implemented["id"], "family": reviewed["family"], "author_family": implemented["family"],
+            **({"report": a.report} if a.report else {})}
 
 
 def _review_commit(root, revision):
@@ -6268,6 +6308,127 @@ def _review_commit(root, revision):
     rc, out = _git(root, "rev-parse", "--verify", "--end-of-options", value + "^{commit}")
     commit = out.strip()
     return commit if rc == 0 and COMMIT_SHA.fullmatch(commit) and value in ("HEAD", commit) else None
+
+
+def _review_pointer(value):
+    return isinstance(value, str) and bool(re.fullmatch(
+        r"(?:[A-Za-z0-9][A-Za-z0-9._:-]*|https?://[^\s/@?#]+(?:/[^\s?#]*)?)", value))
+
+
+def _review_report(value):
+    return isinstance(value, str) and bool(re.fullmatch(r"[a-z][a-z0-9+.-]*://\S+", value))
+
+
+def _review_row_shape(row):
+    def sha(value):
+        return isinstance(value, str) and COMMIT_SHA.fullmatch(value)
+
+    resolves = row.get("resolves", [])
+    if not isinstance(resolves, list) or not all(isinstance(run, str) and RUN_ID.fullmatch(run) for run in resolves):
+        return False
+    if row.get("base") is None:
+        return row.get("delta_from") is None
+    return (sha(row["base"]) and sha(row.get("head")) and isinstance(row.get("dirty"), bool)
+            and (row.get("delta_from") is None or sha(row["delta_from"])))
+
+
+def _landing_high_risk(a, root, policy):
+    if a.risk == "high":
+        return True
+    rules = policy.get("High risk", [])
+    patterns = [_glob_re(rule["value"]) for rule in rules if rule["kind"] == "glob"]
+    sources = {rule["value"] for rule in rules if rule["kind"] == "source"}
+    if not (patterns or sources):
+        return False
+    base = _review_commit(root, _opt_str(a, "base"))
+    head = _review_commit(root, _opt_str(a, "head") or "HEAD")
+    if not base or not head:
+        raise ValueError("pass the current --base and --head to classify changed paths")
+    rc, changed = _git(root, "diff", "--name-only", "--no-renames", "-z", base, head, "--")
+    if rc:
+        raise ValueError("restore access to the committed diff and rerun land-check")
+    return any(path in sources or any(pattern.fullmatch(path) for pattern in patterns)
+               for path in changed.split("\0") if path)
+
+
+def _implementation_receipt(path, repo, ref, aliases, base, head):
+    rows = [row for _, row in _ledger_entries(path, strict=True)
+            if row.get("event") == "implementation" and _alias_repo(row.get("repo"), aliases) == repo
+            and row.get("ref") == ref and row.get("base") == base and row.get("head") == head]
+    if rows and any(row != rows[0] for row in rows):
+        raise ValueError("reconcile conflicting scope author receipts for the current range")
+    return rows[0] if rows else {}
+
+
+def _receipt_family(catalog, row):
+    name = row.get("model")
+    model = resolve_implementer(catalog, name) if isinstance(name, str) else None
+    if (model and model["family"] == row.get("family") and isinstance(row.get("provider"), str)
+            and POOL_ID.fullmatch(row["provider"]) and isinstance(row.get("effort"), str)
+            and _parse_pme(f"{row['provider']}:{name}@{row['effort']}")):
+        return model["family"]
+    return None
+
+
+def _qualifying_review(rows, ready, catalog, author, author_family):
+    # A qualifying delta extends earlier qualifying coverage of the same base.
+    covered, selected = set(), None
+    ready_ids = {id(row) for row in ready}
+    for row in rows:
+        delta, pointers = row.get("delta_from"), row.get("evidence")
+        family = _receipt_family(catalog, row)
+        if (not family or family == author_family or row.get("author_family") != author_family
+                or row.get("implementer") != author["model"] or row.get("dirty") is not False
+                or not isinstance(row.get("run_id"), str) or not RUN_ID.fullmatch(row["run_id"])
+                or not isinstance(pointers, list) or not all(_review_pointer(p) for p in pointers)
+                or (row.get("report") is not None and not _review_report(row["report"]))
+                or not (pointers or row.get("report")) or not _review_row_shape(row) or not row.get("base")
+                or (delta is not None and (delta == row["head"] or (row["base"], delta) not in covered))):
+            continue
+        if row.get("result") == "clean" and row.get("base"):
+            covered.add((row["base"], row["head"]))
+        if id(row) in ready_ids:
+            selected = row
+    return selected
+
+
+def _landing_receipt(a, repo, path, aliases, catalog, assets, options, rows, ready, head, required, signal):
+    ref, base = _clean_ref(a.ref), _opt_str(a, "base")
+    author = _implementation_receipt(path, repo, ref, aliases, base.lower() if base else base, head)
+    author_family = _receipt_family(catalog, author)
+    if not author_family or author.get("role") not in ("implementer", "orchestrator"):
+        if required:
+            raise ValueError(f"record scope --base {base} --ref {ref} --author P:M@E --author-role ROLE at {head}")
+        return
+    qualifying = _qualifying_review(rows, ready, catalog, author, author_family)
+    if qualifying:
+        print(f"review receipt: cross-family {author_family} -> {qualifying['family']}; "
+              f"run {_shown(qualifying['run_id'], 100)}; author role {author['role']}; head {head}")
+        return
+    if not required and signal == "none":
+        fallback = next((row for row in reversed(ready) if _receipt_family(catalog, row) == author_family
+                         and row.get("implementer") == author["model"]), None)
+        if fallback:
+            print(f"review receipt: same-family fallback ({author_family}); run {_shown(str(fallback.get('run_id')), 100)}; head {head}")
+        return
+    approvals = _preference(assets, "review.authorized_exceptions")
+    if signal == "none" and options["allow_authorized_exception"] and isinstance(approvals, list):
+        for row in approvals:
+            if (_authorized_review_exception(row) and
+                    _alias_repo(row["repo"], aliases) == repo and
+                    (row["ref"], row["base"], row["head"]) == (ref, base.lower(), head)):
+                print(f"review receipt: authorized exception {row['approval']}; head {head}")
+                return
+    raise ValueError(f"select --role reviewer --risk high --implementer {author['model']} --ref {ref} "
+                     f"with the current offers; record a review from outside {author_family} at {head}, or rerun on quota recovery")
+
+
+def _authorized_review_exception(row):
+    return (isinstance(row, dict) and set(row) == {"repo", "ref", "base", "head", "approval"}
+            and all(isinstance(value, str) for value in row.values())
+            and _typed_process_field("Repo-name", row["repo"]) and row["ref"] == _clean_ref(row["ref"])
+            and COMMIT_SHA.fullmatch(row["base"]) and COMMIT_SHA.fullmatch(row["head"])
+            and _review_report(row["approval"]))
 
 
 def _review_range(a, repo_dir):
@@ -6286,7 +6447,7 @@ def _review_range(a, repo_dir):
     pointers = list(dict.fromkeys(a.evidence))
     if not pointers and not a.report:
         raise ValueError("pass --evidence with a result label or URL, or link the review report")
-    if any(not re.fullmatch(r"(?:[A-Za-z0-9][A-Za-z0-9._:-]*|https?://[^\s/@?#]+(?:/[^\s?#]*)?)", p) for p in pointers):
+    if any(not _review_pointer(p) for p in pointers):
         raise ValueError("pass --evidence with a result label or HTTP(S) URL without credentials, query or fragment")
     dirty = a.dirty
     if not dirty and _review_commit(repo_dir, "HEAD") == head:
@@ -6327,7 +6488,7 @@ def _unresolved_reviews(reviews):
     return [(n, row) for n, row in reviews if row.get("run_id") not in resolved]
 
 
-def _landing_review(a, repo_dir, rows):
+def _landing_review(a, repo_dir, rows, *, allow_empty=False):
     bound = [(i, row) for i, row in enumerate(rows, 1) if row.get("base")]
     base_arg = _opt_str(a, "base")
     head_arg = _opt_str(a, "head")
@@ -6337,6 +6498,8 @@ def _landing_review(a, repo_dir, rows):
     head = _review_commit(repo_dir, head_arg or "HEAD")
     if not base or not head:
         raise ValueError("pass the current merge-base SHA with --base and a checkout containing the head")
+    if allow_empty and not rows:
+        return [], head
     patch_ids = {}
 
     def patch_id(examined):
@@ -6513,6 +6676,8 @@ def review_round_cmd(a):
                 else "continue self-review if needed or request the cross-family review")
         return 0
     print(f"round: {n}/{options['max_rounds']} for {ref}")
+    if recorded.get("family") and recorded.get("base"):
+        print(f"review families: {recorded['author_family']} -> {recorded['family']}; run {a.run_id}")
     if recorded.get("base"):
         delta = recorded.get("delta_from")
         scope = "delta" if delta else "full"
@@ -6526,7 +6691,8 @@ def review_round_cmd(a):
         counts = recorded["finding_classes"]
         accepted = counts.get("accepted-risk", 0) if "accepted-risk" in options["after_cap_nonblocking"] else 0
         issues = sum(counts.values()) - accepted
-        _action(f"file {issues} follow-up issue(s) and add {accepted} line(s) to Accepted risk in the PR body, then land")
+        next_step = "run land-check" if options["cross_family_high_risk"] else "land"
+        _action(f"file {issues} follow-up issue(s) and add {accepted} line(s) to Accepted risk in the PR body, then {next_step}")
         return 0
     actions = {
         "clean": "review complete",
@@ -8036,10 +8202,69 @@ def _scope_fail(msg):
     return 1
 
 
+def _scope_route(a, root):
+    if not _opt_str(a, "task"):
+        return None
+    if a.role is None or a.risk is None:
+        _action("pass --role and --risk with --task")
+        return 1
+    if (a.task, a.role, a.risk) != ("implementation", "orchestrator", "high"):
+        return None
+    ap = _opt_str(a, "assets") or def_assets()
+    assets = _assets_at(ap)
+    loaded = _load_repo_policy(_default_repo_dir(root), check_fs=False, decode_errors="strict")
+    if loaded.get("read_error") or "Surface" in loaded["invalid_fields"]:
+        _action("repair the repository's surface policy and rerun scope")
+        return 1
+    policy = loaded["parsed"]
+    if not _process_option(_map(policy.get("Surface")), "delegate_high_risk",
+                           _preference(assets, "surface.delegate_high_risk"), SURFACE_DEFAULTS["delegate_high_risk"], _BOOL):
+        return None
+    if not all(value and value.strip() and value.isprintable() for value in (a.outcome, a.stop)):
+        _action("pass a one-line --outcome and --stop criterion for the implementation brief")
+        return 1
+    print(f"Outcome: {a.outcome.strip()}\nStop criterion: {a.stop.strip()}")
+    print(f"OWNER_LANGUAGE: {_owner_language(assets, policy, None)}")
+    if implement := policy.get("Implement"):
+        print(f"Implement: {implement}")
+    print("Review: return the committed range, effective author setting and verification evidence")
+    if review := policy.get("Review"):
+        print(f"Review policy: {review}")
+    print(f"Supervision: handle completion in the delivery turn; tick every {_tick_options(assets, policy)['interval']} min if needed")
+    _action("select --role implementer and dispatch the worker with this brief")
+    return 0
+
+
+def _scope_author(a, root, base, head):
+    ap = _opt_str(a, "assets") or def_assets()
+    catalog = load_catalog_with_local(_opt_str(a, "catalog") or DEF_CATALOG, ap)
+    aliases = _repo_aliases(_assets_at(ap))
+    repo = _log_repo(None, aliases, root)
+    effective = _parse_pme(a.author, allow_slash=True)
+    model = resolve_implementer(catalog, effective[1]) if effective else None
+    if not model or not repo or not a.ref or not a.author_role or not head:
+        raise ValueError("pass --ref, --author P:M@E and --author-role from the effective author of the committed range")
+    ref = _clean_ref(a.ref)
+    path = _opt_str(a, "ledger") or def_ledger(ap)
+    row = {"event": "implementation", "repo": repo, "ref": ref, "base": base, "head": head,
+           "role": a.author_role, "provider": effective[0], "model": model["id"],
+           "effort": effective[2], "family": model["family"]}
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with _file_lock(os.path.realpath(path) + ".reviews.lock"):
+        previous = _implementation_receipt(path, repo, ref, aliases, base, head)
+        if previous and any(previous.get(key) != value for key, value in row.items()):
+            raise ValueError("use the original effective author for this range or reconcile its scope receipt")
+        if not previous:
+            _append_ledger(path, {**row, "ts": get_now(_opt_str(a, "now")).isoformat(timespec="seconds")})
+    print(f"implementation receipt: {ref} {base}..{head}; {row['role']} {row['family']}")
+
+
 def scope_cmd(a):
     _begin(a)
     root = _opt_str(a, "repo") or os.getcwd()
     base = _opt_str(a, "base")
+    if (route := _scope_route(a, root)) is not None:
+        return route
     max_files, max_lines = _opt_int(a, "max_files"), _opt_int(a, "max_lines")
     expect = [e for e in (getattr(a, "expect", None) or []) if isinstance(e, str)]
     rc, out = _git(root, "rev-parse", "--is-inside-work-tree")
@@ -8051,6 +8276,18 @@ def scope_cmd(a):
     mb = mb.strip()
     if rc != 0 or not mb:
         return _scope_fail(f"cannot find a merge-base with {base} (run: git fetch origin; on a shallow clone run: git fetch --unshallow)")
+    if any(_opt_str(a, key) is not None for key in ("author", "author_role", "ref")):
+        try:
+            rc, status = _git(root, "status", "--porcelain=v1", "--untracked-files=no")
+            if rc or status:
+                raise ValueError("record the implementation receipt from a clean tracked tree")
+            _scope_author(a, root, mb, _review_commit(root, "HEAD"))
+        except (OSError, UnicodeError):
+            _action("restore access to the implementation ledger")
+            return 1
+        except ValueError as exc:
+            _action(str(exc))
+            return 1
     rc, num = _git(root, "diff", "--numstat", "-z", "-M", mb)
     if rc != 0:
         return _scope_fail(f"git diff against merge-base {mb[:7]} failed: {num.strip() or 'no output'}")
@@ -8649,7 +8886,8 @@ _PROCESS_MAPS = {
                 for key, default in SURFACE_DEFAULTS.items()},
     "Review-options": {"max_rounds": _POSITIVE_INT, "stop_on_regression": _BOOL,
                        "after_cap_blocking": _review_blocking_classes,
-                       "after_cap_nonblocking": _review_nonblocking_classes, "max_self_passes": _RETRY_COUNT},
+                       "after_cap_nonblocking": _review_nonblocking_classes, "max_self_passes": _RETRY_COUNT,
+                       "cross_family_high_risk": _BOOL, "allow_authorized_exception": _BOOL},
     "Refusal": {"retries": _RETRY_COUNT},
     "Retro": {"max_groups_per_day": _POSITIVE_INT, "min_gap_hours": lambda v: _RETRY_COUNT(v) and v <= 2**31 - 1,
               "bypass_severity": lambda v: isinstance(v, str) and v in RETRO_BYPASS},
@@ -8704,6 +8942,11 @@ def _process_preference_errors(assets):
         ("review.after_cap_nonblocking", _preference(assets, "review.after_cap_nonblocking"), _review_nonblocking_classes,
          "list containing follow-up and optionally accepted-risk"),
         ("review.max_self_passes", _preference(assets, "review.max_self_passes"), _RETRY_COUNT, "non-negative integer"),
+        ("review.cross_family_high_risk", _preference(assets, "review.cross_family_high_risk"), _BOOL, "boolean"),
+        ("review.allow_authorized_exception", _preference(assets, "review.allow_authorized_exception"), _BOOL, "boolean"),
+        ("review.authorized_exceptions", _preference(assets, "review.authorized_exceptions"),
+         lambda values: isinstance(values, list) and all(_authorized_review_exception(row) for row in values),
+         "list of approved repository, item, range and approval links"),
         ("review.signal", _preference(assets, "review.signal", "none"), _review_signal, "status:<context>, label:<name>, or none"),
         ("review.attest", _preference(assets, "review.attest"), _PROCESS_CHOICES["Review-attest"].__contains__, "reviewer or orchestrator-with-run-id"),
         ("relative_reset_lag_minutes", _preference(assets, "relative_reset_lag_minutes"), _NONNEGATIVE_INT, "non-negative integer"),
@@ -9248,6 +9491,10 @@ def _review_options(assets, policy):
         "after_cap_nonblocking": _process_option(project, "after_cap_nonblocking", _preference(assets, "review.after_cap_nonblocking"),
                                                  REVIEW_NONBLOCKING_CLASSES, _review_nonblocking_classes),
         "max_self_passes": _process_option(project, "max_self_passes", _preference(assets, "review.max_self_passes"), 2, _RETRY_COUNT),
+        "cross_family_high_risk": _process_option(project, "cross_family_high_risk",
+                                                  _preference(assets, "review.cross_family_high_risk"), False, _BOOL),
+        "allow_authorized_exception": _process_option(project, "allow_authorized_exception",
+                                                      _preference(assets, "review.allow_authorized_exception"), False, _BOOL),
     }
 
 
@@ -9326,6 +9573,8 @@ def _load_repo_policy(repo_dir, catalog=None, check_links=False, check_fs=True, 
             parsed[key] = items
             warnings.extend(w)
             errors.extend(e)
+            if e:
+                invalid_fields.add(key)
         elif key == "Known failures":
             items, w, e = _parse_known_failures_field(val)
             parsed[key] = items
@@ -11415,12 +11664,12 @@ def build_parser():
             action="store_true",
             help=argparse.SUPPRESS if n == "log" else "print every detail line and remove the list caps",
         )
-        if n not in ("scope", "policy", "classify", "plan-check"):
+        if n not in ("policy", "classify", "plan-check"):
             p.add_argument("--assets", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust", "item") else None)
-            p.add_argument("--now", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust", "review-round", "select", "item") else None)
+            p.add_argument("--now", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust", "review-round", "select", "item", "scope") else None)
         elif n in ("policy", "classify"):
             p.add_argument("--assets")
-        if n not in ("log", "scope", "surface", "classify", "plan-check", "ledger-check", "retro-check", "tick", "snapshot", "board", "item", "prod-check", "report"):
+        if n not in ("log", "surface", "classify", "plan-check", "ledger-check", "retro-check", "tick", "snapshot", "board", "item", "prod-check", "report"):
             p.add_argument("--catalog", help=argparse.SUPPRESS if n in ("defer", "exhaust", "review-round") else None)
         if n == "check":
             p.add_argument("--lockfile")
@@ -11562,6 +11811,15 @@ def build_parser():
             p.add_argument("--max-lines", type=int)
             p.add_argument("--expect", action="extend", nargs="+", metavar="GLOB", help="paths the task should touch")
             p.add_argument("--repo", help="repository directory (default: the current directory)")
+            p.add_argument("--role", choices=VALID_ROLES, help="current role when routing --task")
+            p.add_argument("--task", choices=("implementation", "confirmation"), help="route work before editing")
+            p.add_argument("--risk", choices=("low", "medium", "high"))
+            p.add_argument("--outcome", help="one-line intended outcome")
+            p.add_argument("--stop", help="one-line measurement or stop criterion")
+            p.add_argument("--ref", help="stable item reference for the author receipt")
+            p.add_argument("--author", metavar="P:M@E", help="effective author of the committed range")
+            p.add_argument("--author-role", choices=("implementer", "orchestrator"))
+            p.add_argument("--ledger", help=argparse.SUPPRESS)
         if n == "land-check":
             p.add_argument("--repo-name", metavar="NAME", help="repository name or alias used in the review ledger")
             p.add_argument("--ref", required=True, help="item or PR label")

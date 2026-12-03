@@ -11,6 +11,7 @@ preferences:
   below_tier: stage                               # stage | wait | proceed (when every tier-meeting model is out of quota)
   new_conversations: ask                          # ask | allow (authorization to open new top-level conversations)
   surface:
+    delegate_high_risk: false                  # route classified high-risk implementation from declared orchestrators
     orchestrator_min_phases: 3
     orchestrator_min_children: 4
     orchestrator_min_hours: 4
@@ -71,6 +72,9 @@ preferences:
       done: [done, closed, complete, completed, landed, merged, cancelled, canceled, aborted]
       blocked: [blocked, failed, held, quota]
   review:
+    cross_family_high_risk: false              # require separate author and cross-family review receipts on high risk
+    allow_authorized_exception: false          # allow owner-recorded approval under the repo's existing exception process
+    authorized_exceptions: []                  # [{repo: example-app, ref: PR-1, base: FULL_SHA, head: FULL_SHA, approval: APPROVAL_URL}]
     max_rounds: 3                               # apply the remaining-finding rule from this round
     stop_on_regression: true                    # stop on a regression of the previous fix
     after_cap_blocking: [regression-vs-base, security, data-loss]

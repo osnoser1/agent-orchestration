@@ -635,6 +635,10 @@ class OrchContract(unittest.TestCase):
         return [
             Case(base, 3, ORCH_FINAL, last="f199", env=w.env, cwd=w.dir),
             Case(["scope", "--base", "no-such-ref", "--repo", repo], 4, ORCH_FINAL, rc=1, env=w.env, cwd=w.dir),
+            Case(["scope", "--base", "main", "--repo", repo, "--role", "orchestrator", "--task", "implementation",
+                  "--risk", "high", "--outcome", "Update the index", "--stop", "Index counts agree",
+                  "--assets", w.write("preferences: {surface: {delegate_high_risk: true}}\n", "scope-assets.yaml")],
+                 6, ORCH_FINAL, env=w.env, cwd=w.dir, shows=("Stop criterion: Index counts agree",)),
         ]
 
     def check_cases(self, w):

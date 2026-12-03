@@ -18,9 +18,9 @@ Start the section (recommended) with the prose intro line `Repository policy for
 | `Repo-name` | canonical basename, e.g. `example-app` | `log` uses this for the repo before git inference. `--repo` overrides it. |
 | `Ledger` | JSON object with optional `daily_min_ratio` (number 0–1), `daily_min_baseline_rows` (positive integer), `daily_timezone` (`local` or IANA name), `friction_default_category` (category), `friction_default_severity` (`P0` through `P3`) | Defaults `0.5`, `20`, `local`, `unknown`, `P3` via `preferences.ledger` (`references/improvement.md`). Pass `--repo-dir DIR` for the repo's daily thresholds. |
 | `Tick` | JSON object with optional positive integers `interval_minutes`, `stall_minutes`, `max_quiet_ticks`, `pr_hold_hours`, `signal_timeout_seconds`, non-negative `jitter_seconds` (integer), `stall_minutes_by_work_type` (lowercase slug to positive minutes), and `signals` (array of local signal names) | Overrides `preferences.tick`. The repo can only lower the user timeout. Work type overrides merge by type. Defaults in `references/supervision.md`. |
-| `Surface` | JSON object with optional [surface settings](#surface-settings) | Overrides `preferences.surface` for `orch.py surface`. |
+| `Surface` | JSON object with optional [surface settings](#surface-settings) | Overrides `preferences.surface` for `orch.py surface` and implementation routing with `scope`. |
 | `Board` | JSON object with the optional [board settings](#board-settings) below | Overrides `preferences.board` for `board`, `item`, `report`, and `tick` in the current checkout or `--repo DIR`. |
-| `Review-options` | JSON object with optional positive integer `max_rounds`, boolean `stop_on_regression`, `after_cap_blocking` array of distinct `regression-vs-base`, `security`, or `data-loss` values, `after_cap_nonblocking` array containing `follow-up` and optionally `accepted-risk`, and non-negative integer `max_self_passes` | Overrides `preferences.review`. Use `[]` for an empty blocking list and `["follow-up"]` to require issues. |
+| `Review-options` | JSON object with optional positive integer `max_rounds`, boolean `stop_on_regression`, `after_cap_blocking` array of distinct `regression-vs-base`, `security`, or `data-loss` values, `after_cap_nonblocking` array containing `follow-up` and optionally `accepted-risk`, and non-negative integer `max_self_passes` | Overrides `preferences.review`. Use `[]` for an empty blocking list and `["follow-up"]` to require issues. Also accepts booleans `cross_family_high_risk` and `allow_authorized_exception` (both default `false`, see [review receipts](review.md#review-receipts)). |
 | `Refusal` | JSON object with optional nonnegative integer `retries` | Overrides `preferences.refusal.retries`. |
 | `Review-skip` | `;`-separated `provider-instance -> repo-relative-glob` entries | Excludes instances from reviewer selection for matching `--paths`. Omitted means no skips. |
 | `Rebalance` | `auto`, `suggest`, or `off` | Overrides `preferences.rebalance`. Auto moves require a harness that can reconfigure the idle thread. |
@@ -70,10 +70,11 @@ Configure a plan-specific repo in its header when plans cover different reposito
 
 ## Surface settings
 
-Set these keys in `preferences.surface` or override them with `Surface`. Each enabled trigger can route work to an orchestrator conversation.
+Set these keys in `preferences.surface` or override them with `Surface`. The orchestrator triggers route work to a coordinating conversation. `delegate_high_risk` routes implementation from that conversation to a worker.
 
 | Key | Type | Default |
 |---|---|---|
+| `delegate_high_risk` | boolean | false |
 | `orchestrator_min_phases` | positive integer | 3 |
 | `orchestrator_min_children` | positive integer | 4 |
 | `orchestrator_min_hours` | positive integer | 4 |

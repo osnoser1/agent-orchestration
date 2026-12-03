@@ -128,3 +128,15 @@ rc: 0
 round: 2/3 for PR-2
 evidence: <REVIEW_BASE>..<REVIEW_HEAD> (full, dirty tree)
 action: review the committed range from a clean tree before landing
+=== review-round --repo-dir <TMP>/review-tree --ref PR-2 --run-id review-next --base <REVIEW_BASE> --head <REVIEW_HEAD> --evidence unit:passed --result clean --ledger <TMP>/evidence.jsonl --now 2026-11-20T21:00:00Z --catalog <REPO>/tests/fixtures/behaviour/inputs/catalog.yaml --reviewer pool-b:engine-b@high --implementer engine-a
+rc: 0
+round: 2/3 for PR-2
+review families: family-a -> family-b; run review-next
+evidence: <REVIEW_BASE>..<REVIEW_HEAD> (full)
+action: review complete
+=== review-round --repo-dir <TMP>/review-tree --ref PR-2 --run-id review-next --base <REVIEW_BASE> --head <REVIEW_HEAD> --evidence unit:passed --result clean --ledger <TMP>/evidence.jsonl --now 2026-11-20T21:00:00Z --catalog <REPO>/tests/fixtures/behaviour/inputs/catalog.yaml --reviewer pool-b:engine-b@high --implementer engine-a --full
+rc: 0
+round: 2/3 for PR-2
+review families: family-a -> family-b; run review-next
+evidence: <REVIEW_BASE>..<REVIEW_HEAD> (full)
+action: review complete
