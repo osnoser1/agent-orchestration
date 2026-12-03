@@ -207,7 +207,7 @@ class OrchContract(unittest.TestCase):
             Case(["history", "--context", "--role", "orchestrator", "--ledger", hist, *w.common(assets)],
                  1, CHECK_FINAL, shows=("no matching usage rows",), env=env, cwd=w.dir),
             Case(["history", "--context", "--role", "orchestrator", "--ledger", sparse_usage],
-                 5, ORCH_FINAL, shows=("quality coverage: sparse", "cannot bucket rows", "rerun python3"), env=env, cwd=w.dir),
+                 9, ORCH_FINAL, shows=("quality coverage: sparse", "cannot bucket rows", "usage_ledger=$(mktemp)"), env=env, cwd=w.dir),
             Case(["history", "--ledger", hist, *w.common(assets)], 14, re.compile(r"^ok: 40 ref\(s\); 30 pending follow-up\(s\)$"),
                  last="item-00", env=env, cwd=w.dir),
             Case(["history", "--ledger", hist, "--role", "implementer", *w.common(assets)], 14, re.compile(r"^ok: 40 ref\(s\); 30 pending follow-up\(s\)$"),

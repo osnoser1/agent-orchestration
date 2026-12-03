@@ -84,7 +84,7 @@ class Scaling(unittest.TestCase):
                     "repo": "example", "observed_at": "2026-11-20T20:00:00Z",
                     "usage": {"context_input_tokens": {"value": 200}, "context_window": {"value": 1000}}}
             signal = {"event": "review-round", "repo": "example", "ref": "item", "result": "findings",
-                      "ts": "2026-11-20T20:10:00Z"}
+                      "ts": "2026-11-20T20:00:00Z"}
             path.write_text((json.dumps(turn) + "\n" + json.dumps(signal) + "\n") * count, encoding="utf-8")
             run = self.command(orch.history_cmd, "history", "--ledger", path, "--role", "orchestrator", "--context")
             self.assertIn(f"rework observed 0/0 derived {count}/{count}", run())

@@ -2,7 +2,7 @@
 
 from bisect import bisect_left
 from collections import Counter, defaultdict, deque
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from io import BytesIO
 import json
@@ -682,39 +682,58 @@ def _identity(row, key):
 
 
 def quality_events(ledger, mapping):
-    selectors = defaultdict(list)
+    selectors, configured = defaultdict(list), defaultdict(set)
     for selector, signal in mapping.items():
         event, *fields = selector.split(".")
         selectors[event].append((tuple(zip(fields[::2], fields[1::2])), signal))
+        configured[event].add(signal)
     for row in ledger:
         event = _identity(row, "event")
-        if event not in selectors:
+        if event not in selectors or not (stamp := _stamp(row.get("ts"))):
             continue
-        if stamp := _stamp(row.get("ts")):
-            signals = {signal for fields, signal in selectors[event]
-                       if all(row.get(field) == value for field, value in fields)}
-            if signals:
-                yield stamp.timestamp(), _identity(row, "thread_key"), _identity(row, "repo"), _identity(row, "ref"), signals
+        matches = {signal for fields, signal in selectors[event]
+                   if all(row.get(field) == value for field, value in fields)}
+        yield (stamp.timestamp(), _identity(row, "thread_key"), _identity(row, "repo"),
+               _identity(row, "ref"), event, configured[event], matches)
 
 
-def _derived_quality(rows, events, now, window_minutes, canonical_repo, ref_repos):
-    # Index each signal by scope for bounded searches even when many turns share one item.
-    index = defaultdict(list)
-    for stamp, thread, repo, ref, signals in events:
+def _thread_scopes(thread, ref):
+    return [("thread", thread, ref), ("any-item", thread)]
+
+
+def _quality_index(events, now, canonical_repo, owners):
+    # A record establishes coverage for its type even when its fields do not match a selector.
+    recorded, positives = defaultdict(lambda: defaultdict(list)), defaultdict(list)
+    for stamp, thread, repo, ref, event, configured, matches in events:
         if stamp > now:
             continue
         repo = canonical_repo(repo)
-        if not thread and ref and repo:
+        if thread:
+            scopes = _thread_scopes(thread, ref)
+        elif ref and repo:
             scopes = [("item", repo, ref)]
-        elif thread:
-            scopes = [("thread", thread, ref), ("any-item", thread)]
+            if owner := owners.get((repo, ref)):
+                scopes.extend(_thread_scopes(owner, ref))
         else:
             continue
         for scope in scopes:
-            for signal in signals:
-                index[scope, signal].append(stamp)
-    for stamps in index.values():
+            for signal in configured:
+                recorded[scope, signal][event].append(stamp)
+            for signal in matches:
+                positives[scope, signal, event].append(stamp)
+    for by_type in recorded.values():
+        for stamps in by_type.values():
+            stamps.sort()
+    for stamps in positives.values():
         stamps.sort()
+    return recorded, positives
+
+
+def _derived_quality(rows, events, now, window_minutes, canonical_repo, ref_repos, owners):
+    recorded, positives = _quality_index(events, now, canonical_repo, owners)
+    coverage_start, in_range, unlinked = {}, set(), 0
+    derived = []
+    window_seconds = window_minutes * 60
     for row in rows:
         when = _stamp(row.get("observed_at"))
         thread, ref = _identity(row, "thread_key"), _identity(row, "ref")
@@ -728,43 +747,53 @@ def _derived_quality(rows, events, now, window_minutes, canonical_repo, ref_repo
                 repo = next(iter(candidates))
         if ref and repo:
             scopes.append(("item", repo, ref))
+        signals = {}
+        derived.append(signals)
+        if not scopes:
+            unlinked += 1
         if when is None or not scopes:
-            yield None
             continue
         start = when.timestamp()
-        window_seconds = window_minutes * 60
         if window_seconds > now - start:
-            yield None
             continue
         end = start + window_seconds
+        for signal in QUALITY:
+            for scope in scopes:
+                for event, timestamps in recorded.get((scope, signal), {}).items():
+                    since = timestamps[0]
+                    pos = bisect_left(timestamps, start)
+                    if pos < len(timestamps) and timestamps[pos] <= end:
+                        in_range.add(signal)
+                    coverage_start[signal] = min(coverage_start.get(signal, since), since)
+                    if start < since:
+                        continue
+                    stamps = positives.get((scope, signal, event), ())
+                    pos = bisect_left(stamps, start)
+                    signals[signal] = signals.get(signal, False) or (pos < len(stamps) and stamps[pos] <= end)
+    return derived, coverage_start, in_range, unlinked
 
-        def match(scope, signal):
-            stamps = index.get((scope, signal), ())
-            pos = bisect_left(stamps, start)
-            return pos < len(stamps) and stamps[pos] <= end
 
-        yield {signal for signal in QUALITY if any(match(scope, signal) for scope in scopes)}
-
-
-def _format_quality(rows, windows, derived, hide, minimum, enabled):
+def _format_quality(rows, windows, derived, hide, minimum):
     buckets = defaultdict(list)
     for row, window, signals in zip(rows, windows, derived):
         buckets[_context_bucket(row, window)].append((row, signals))
     coverage = defaultdict(list)
+    assessed = Counter()
     lines = []
     for ((kind, _), label), group in sorted(buckets.items()):
         metrics = []
-        linked = sum(signals is not None for _, signals in group)
         for key, name in QUALITY.items():
-            eligible = linked if key in enabled else 0
+            eligible = sum(key in signals for _, signals in group)
+            assessed[key] += eligible
             known = [value for row, _ in group
                      if (value := _metric(_map(row.get("quality")).get(key))) is not None]
             observed = sum(value > 0 for value in known)
-            inferred = sum(signals is not None and key in signals for _, signals in group)
+            inferred = sum(signals.get(key, False) for _, signals in group)
             if kind == 0:
                 coverage[key, "observed"].append((observed, len(known)))
                 coverage[key, "derived"].append((inferred, eligible))
-            metrics.append(f"{name} observed {observed}/{len(known)} derived {inferred}/{eligible}")
+            derived_rate = f"{inferred}/{eligible}" if eligible else "n/a"
+            metrics.append(f"{name} observed {observed}/{len(known)} derived {derived_rate}")
         usages = [_map(row.get("usage")) for row, _ in group]
         contexts = [value for usage in usages if (value := _value(usage, "context_input_tokens")) is not None]
         estimated = sum(_map(usage.get("context_input_tokens")).get("provenance") == "estimated" for usage in usages)
@@ -775,9 +804,9 @@ def _format_quality(rows, windows, derived, hide, minimum, enabled):
         positives = [positive for positive, total in rates if total >= minimum]
         return len(positives) >= 2 and sum(positives) >= minimum
 
-    sparse = [name for key, name in QUALITY.items()
+    sparse = [key for key in QUALITY
               if not any(comparable(coverage[key, provenance]) for provenance in ("observed", "derived"))]
-    return lines, sparse
+    return lines, sparse, assessed
 
 
 def _format_comparison(pairs, hide):
@@ -815,7 +844,7 @@ def _format_models(rows, hide):
 
 
 def context_report(rows, hide, cap, resolve_model, unknown_ratio, *, events, now, window_minutes,
-                   minimum, canonical_repo, ref_repos, enabled):
+                   minimum, canonical_repo, ref_repos, owners, enabled):
     windows, unknown = [], Counter()
     for row in rows:
         model = row.get("model")
@@ -828,9 +857,19 @@ def context_report(rows, hide, cap, resolve_model, unknown_ratio, *, events, now
             unknown[model] += 1
     named = [model for model in unknown if model is not None]
     model = min(named, key=lambda name: (-unknown[name], name)) if named else None
-    derived = _derived_quality(rows, events, now.timestamp(), window_minutes, canonical_repo, ref_repos)
-    lines, sparse = _report_context(rows, windows, derived, hide, cap, minimum, enabled)
-    return lines, sum(unknown.values()) > len(rows) * unknown_ratio, model, sparse
+    derived, starts, in_range, unlinked = _derived_quality(rows, events, now.timestamp(), window_minutes,
+                                                 canonical_repo, ref_repos, owners)
+    lines, sparse, assessed = _report_context(rows, windows, derived, hide, cap, minimum)
+    dates = ", ".join(f"{name} {datetime.fromtimestamp(starts[key], timezone.utc).date() if key in starts else 'n/a'}"
+                      for key, name in QUALITY.items())
+    lines.append(f"quality coverage from (UTC): {dates}")
+    if sparse:
+        names = ", ".join(QUALITY[key] for key in sparse)
+        lines.append(f"quality coverage: sparse {names} (minimum {minimum} turns in each of two buckets "
+                     f"and {minimum} positives across covered buckets)")
+    lines.append(f"ok: {len(rows)} orchestrator turn(s)")
+    missing = [QUALITY[key] for key in sparse if key in enabled and (not assessed[key] or key not in in_range)]
+    return lines, sum(unknown.values()) > len(rows) * unknown_ratio, model, missing, unlinked
 
 
 def report(rows, hide, cap, by=None):
@@ -840,7 +879,7 @@ def report(rows, hide, cap, by=None):
             f"ok: {len(rows)} usage row(s)"]
 
 
-def _report_context(rows, windows, derived, hide, cap, minimum, enabled):
+def _report_context(rows, windows, derived, hide, cap, minimum):
     by_run = {row["run_key"]: row for row in rows if isinstance(row.get("run_key"), str)}
     refreshed = [row for row in rows if row.get("refresh") is True]
     pairs = [(by_run[key], row) for row in refreshed if isinstance(key := row.get("refresh_from"), str) and key in by_run]
@@ -848,7 +887,7 @@ def _report_context(rows, windows, derived, hide, cap, minimum, enabled):
     if pairs:
         parts = list(_format_comparison(pairs, hide))
         lines.extend(["mean cost per turn (before -> after; tokens unless USD):", *cap(parts)])
-    quality, sparse = _format_quality(rows, windows, derived, hide, minimum, enabled)
+    quality, sparse, assessed = _format_quality(rows, windows, derived, hide, minimum)
     lines.extend(["quality by context window share (positive turns / observed assessments or eligible turns):",
-                  *cap(quality), f"ok: {len(rows)} orchestrator turn(s)"])
-    return lines, sparse
+                  *cap(quality)])
+    return lines, sparse, assessed

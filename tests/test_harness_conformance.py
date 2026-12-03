@@ -211,7 +211,7 @@ class HarnessConformance(unittest.TestCase):
         self.assertEqual([(row["role"], row.get("ref")) for row in rows],
                          [("orchestrator", None), ("unknown", "#10"), ("unknown", None), ("unknown", None)])
         report = cli("history", "--ledger", ledger, "--role", "orchestrator", "--context")
-        self.assertIn("context_window for engine-a", report.splitlines()[-1])
+        self.assertIn("context_window for engine-a", report)
         self.assertTrue(report.splitlines()[-1].startswith("action: "))
 
         (root / "catalog.local.yaml").write_text(

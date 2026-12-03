@@ -948,6 +948,50 @@ class PlanItems(unittest.TestCase):
         self.assertNotIn("item sync", out)
         self.assertNotIn("orch.py item", self.run_orch("tick", snapshot))
 
+    def test_quality_claim_io_failure_preserves_board_and_tick_decisions(self):
+        self.assets.write_text("preferences:\n  ledger: {usage_enabled: true}\n", encoding="utf-8")
+        (self.root / "ledger.jsonl").mkdir()
+        self.plan.write_text(HEADER + "- Owner thread: owner-a\n", encoding="utf-8")
+        self.run_orch("item", self.plan, "Stalled task", "--state", "in progress", "--thread", "idle-worker")
+        old = "2026-11-19T20:00:00Z"
+        stamp = datetime.fromisoformat(old).timestamp()
+        os.utime(self.plan, (stamp, stamp))
+        board = json.loads(self.run_orch("board", "--nudge", "--json"))
+        self.assertIsNotNone(board["plans"][0]["nudge"])
+        self.assertIn("send the listed daily nudges", board["decision"])
+        self.assertTrue(any("quality claim telemetry could not be written" in note for note in board["notes"]))
+        self.assertIsNone(self.board("--nudge")["nudge"])
+
+        snapshot = self.root / "snapshot.json"
+        snapshot.write_text(json.dumps({"threads": [
+            {"id": "idle-worker", "status": "idle", "last_activity_at": old,
+             "last_run_outcome": "completed", "pending_background_work": True},
+        ]}), encoding="utf-8")
+        out = self.run_orch("tick", "--plans-dir", self.plans, "--snapshot", snapshot)
+        self.assertIn("quality claim telemetry could not be written", out)
+        self.assertIn("action: route the listed blocks", out.splitlines()[-1])
+        self.assertNotIn("quality claim telemetry", self.run_orch("tick", "--plans-dir", self.plans, "--snapshot", snapshot))
+
+    def test_quality_claims_follow_usage_for_invalid_or_unreadable_ledger_policy(self):
+        self.assets.write_text("preferences:\n  ledger: {usage_enabled: true}\n", encoding="utf-8")
+        self.plan.write_text(HEADER + "- Owner thread: owner-a\n", encoding="utf-8")
+        self.run_orch("item", self.plan, "Stalled task", "--state", "in progress", "--thread", "idle-worker")
+        stamp = datetime.fromisoformat("2026-11-19T20:00:00Z").timestamp()
+        os.utime(self.plan, (stamp, stamp))
+        (self.root / ".agents").mkdir()
+        policy = self.root / ".agents" / "orchestration.md"
+        ledger = self.root / "ledger.jsonl"
+        for day, contents in enumerate((b'- Ledger: {"usage_enabled":"no"}\n', b"\xff"), 20):
+            with self.subTest(day=day):
+                policy.write_bytes(contents)
+                now = f"2026-11-{day}T21:00:00Z"
+                usage = self.run_orch("usage", "--from", "manual", "--role", "orchestrator",
+                                      "--run-id", "sample-run", now=now, want=1)
+                self.assertIn("validate its Ledger policy", usage)
+                board = self.board("--nudge", now=now)
+                self.assertIsNotNone(board["nudge"])
+                self.assertFalse(ledger.exists())
+
     def test_report_repeats_item_hint_until_state_is_recorded(self):
         (self.root / ".agents").mkdir()
         (self.root / ".agents/orchestration.md").write_text("- Repo-name: sample\n", encoding="utf-8")

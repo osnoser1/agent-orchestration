@@ -6482,27 +6482,33 @@ def _append_ledger(ledger_path, entry, dedup_keys=()):
     return True
 
 
-def _append_quality_claims(path, state_path, event, claims, now, day):
-    if not path or not claims:
-        return
+_QUALITY_CLAIM_WARNING = "quality claim telemetry could not be written; restore usage ledger access for future claims"
+
+
+def _quality_claim_rows(state_path, event, claims, now, day):
     module = _usage_module()
-    rows = []
     namespace = os.path.realpath(state_path)
+    rows = {}
     for key, thread, fields in claims:
         if identity := module.thread_key(thread):
             claim = hashlib.sha256(json.dumps([namespace, event, identity, key, day]).encode()).hexdigest()
-            rows.append({"event": event, "ts": now.isoformat(timespec="seconds"),
-                         "thread_key": identity, "claim": claim, **fields})
+            rows[claim] = {"event": event, "ts": now.isoformat(timespec="seconds"),
+                           "thread_key": identity, "claim": claim, **fields}
+    return rows
+
+
+def _append_quality_claims(path, rows):
     if not rows:
-        return
-    path = os.path.realpath(path)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with _file_lock(path + ".lock"):
-        seen = {row.get("claim") for _, row in _ledger_entries(path, strict=True)
-                if row.get("event") == event and isinstance(row.get("claim"), str)}
-        with open(path, "a", encoding="utf-8") as handle:
-            handle.write("".join(json.dumps(row, separators=(",", ":")) + "\n"
-                                 for row in rows if row["claim"] not in seen))
+        return None
+    try:
+        path = os.path.realpath(path)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with _file_lock(path + ".lock"):
+            with open(path, "a", encoding="utf-8") as handle:
+                handle.writelines(json.dumps(row, separators=(",", ":")) + "\n" for row in rows)
+    except (OSError, UnicodeError):
+        return _QUALITY_CLAIM_WARNING
+    return None
 
 
 def _append_usage(ledger, entries, limit, timestamp):
@@ -8121,6 +8127,51 @@ def _usage_attribution(pdir, source, board, aliases):
     return attribute
 
 
+def _quality_item_owners(pdir, board, canonical_repo, ref_repos):
+    module = _usage_module()
+    owners = {}
+    try:
+        names = os.listdir(pdir)
+    except FileNotFoundError:
+        return {}
+    for _, path, snapshot_path in _board_paths(pdir, names):
+        if not path:
+            continue
+        with suppress(OSError, ValueError):
+            plan = _read_plan(path)
+            if not plan["span"]:
+                continue
+            snapshot = {}
+            if snapshot_path:
+                with suppress(OSError, ValueError):
+                    snapshot = _read_snapshot(snapshot_path)
+            owner = module.thread_key(_owning_thread(plan, snapshot, board["thread_id_max_chars"]))
+            if not owner:
+                continue
+            forge_repo = _plan_repo(plan, board)
+            repo = canonical_repo(_repo_key(forge_repo)) if forge_repo else canonical_repo(snapshot.get("repo"))
+            for item in _item_rows(plan):
+                scopes = [(repo, _clean_ref(item["id"]))]
+                matches = list(_forge_matches(item["ref"]))
+                if not matches:
+                    scopes.append((repo, _clean_ref(_usage_item_label(item))))
+                for match in matches:
+                    if match["last"]:
+                        continue
+                    explicit = match["url"] or match["repo"]
+                    item_repo = canonical_repo(_repo_key(explicit)) if explicit else repo
+                    number = match["first"]
+                    scopes.extend(((item_repo, f"#{number}"), (item_repo, f"PR-{number}")))
+                for item_repo, label in scopes:
+                    if not item_repo:
+                        candidates = ref_repos.get(label, ())
+                        if len(candidates) != 1:
+                            continue
+                        item_repo = next(iter(candidates))
+                    owners.setdefault((item_repo, label), set()).add(owner)
+    return {scope: next(iter(keys)) for scope, keys in owners.items() if len(keys) == 1}
+
+
 def _usage_replay(a, skip_incomplete):
     command = _orch_command(
         a, "usage", "--from", a.source, "--map-from", *a.map_from,
@@ -8131,18 +8182,27 @@ def _usage_replay(a, skip_incomplete):
     return f'usage_ledger=$(mktemp) && {command} --ledger "$usage_ledger"'
 
 
+def _usage_project_policy(repo):
+    root = _default_repo_dir(repo)
+    if not os.path.isdir(root):
+        return root, None
+    policy = _load_repo_policy(root, check_fs=False, decode_errors="strict")
+    if "Ledger" in policy["invalid_fields"] or policy.get("read_error"):
+        return root, None
+    return root, policy["parsed"]
+
+
 def usage_cmd(a):
     ap = a.assets or def_assets()
     assets = _assets_at(ap)
     if _preference(assets, "ledger.usage_enabled") is not True:
         print("ok: usage telemetry disabled (preferences.ledger.usage_enabled)")
         return 0
-    root = _default_repo_dir(a.repo)
-    policy = _load_repo_policy(root, check_fs=False)
-    if not os.path.isdir(root) or "Ledger" in policy["invalid_fields"] or policy.get("read_error"):
+    root, policy = _usage_project_policy(a.repo)
+    if policy is None:
         _action("pass a readable checkout and validate its Ledger policy before capturing usage")
         return 1
-    project = _map(policy["parsed"].get("Ledger"))
+    project = _map(policy.get("Ledger"))
     if project.get("usage_enabled") is False:
         print("ok: usage telemetry disabled (repo Ledger policy)")
         return 0
@@ -8169,7 +8229,7 @@ def usage_cmd(a):
     try:
         if a.ref:
             a.ref = _clean_ref(a.ref)
-        board = _board_options(assets, policy["parsed"])
+        board = _board_options(assets, policy)
         aliases = _repo_aliases(assets)
         attribution = _usage_attribution(_plans_dir(a, ap), a.source, board, aliases)
         mapped_attribution = (_usage_attribution(_plans_dir(a, ap), "t3", board, aliases)
@@ -8241,6 +8301,23 @@ def _usage_model_resolver(a, assets_path):
     return resolve_model
 
 
+def _quality_recapture(a, rows, lines):
+    sources = {row.get("source") for row in rows if isinstance(row.get("source"), str)}
+    defaults = {
+        "claude": "--from claude",
+        "codex": '--from codex --sessions "${CODEX_HOME:-$HOME/.codex}/sessions"',
+        "t3": '--from t3 --input "${AO_USAGE_T3_INPUT:?set AO_USAGE_T3_INPUT to your T3 export}"',
+    }
+    source = next(iter(sources)) if len(sources) == 1 else None
+    command = _orch_command(a, "usage", preserve=("assets", "catalog", "plans_dir"),
+                            executable=("python3", os.path.join(HERE, "orch.py")))
+    lines.append("note: set -- to reuse the original capture flags, including --map-from when needed")
+    if source in defaults:
+        lines.append(f'run: if [ "$#" -eq 0 ]; then set -- {defaults[source]}; fi')
+    lines.append(f'run: usage_ledger=$(mktemp) && {command} "$@" --ledger "$usage_ledger"')
+    return 'recapture in a fresh ledger with the command above, then report on "$usage_ledger"'
+
+
 def _usage_history(a, ledger, role, last, assets_path):
     if a.context and role != "orchestrator":
         _action("use history --role orchestrator --context")
@@ -8259,8 +8336,7 @@ def _usage_history(a, ledger, role, last, assets_path):
     def ledger_rows():
         for _, row in _ledger_entries(ledger, strict=True):
             label = row.get("ref")
-            if (a.context and isinstance(label, str) and (ref is None or label == ref)
-                    and (repo := canonical_repo(row.get("repo")))):
+            if a.context and isinstance(label, str) and (repo := canonical_repo(row.get("repo"))):
                 ref_repos.setdefault(label, set()).add(repo)
             if row.get("event") == "usage":
                 if (role is None or row.get("role") == role) and (ref is None or row.get("ref") == ref):
@@ -8291,31 +8367,39 @@ def _usage_history(a, ledger, role, last, assets_path):
                                      module.QUALITY_WINDOW_MINUTES, _POSITIVE_INT)
             minimum = _process_option({}, "quality_min_turns", _preference(assets, "history.quality_min_turns"),
                                       module.QUALITY_MIN_TURNS, _POSITIVE_INT)
-            lines, warn, model, sparse = module.context_report(
+            owners = _quality_item_owners(_plans_dir(a, assets_path), _board_options(assets, {}),
+                                           canonical_repo, ref_repos) if events else {}
+            lines, warn, model, missing, unlinked = module.context_report(
                 rows, a.hide_amounts, _capped, _usage_model_resolver(a, assets_path), ratio,
                 events=events, now=get_now(a.now), window_minutes=window, minimum=minimum,
-                canonical_repo=canonical_repo, ref_repos=ref_repos, enabled=set(mapping.values()))
+                canonical_repo=canonical_repo, ref_repos=ref_repos, owners=owners, enabled=set(mapping.values()))
         except (OSError, ValueError, _AssetsReadError):
-            _action("restore catalog and assets access, then retry history --context")
+            _action("restore access to the catalog, plans and assets, then retry history --context")
             return 1
-        actions = []
-        if warn:
-            if model:
-                local = os.path.join(os.path.dirname(os.path.abspath(assets_path)), "catalog.local.yaml")
-                actions.append(f"add context_window for {model} in {shlex.quote(local)}")
-            else:
-                actions.append("cannot bucket rows without a model or stored window, capture with usage --model and a fresh ledger")
-        if sparse:
-            lines.insert(-1, f"quality coverage: sparse {', '.join(sparse)} (minimum {minimum} turns in each "
-                         f"of two buckets and {minimum} positives across covered buckets)")
-            actions.append("collect more quality evidence before comparing buckets")
-        if actions:
+        closing = lines.pop()
+        if warn and model:
+            local = os.path.join(os.path.dirname(os.path.abspath(assets_path)), "catalog.local.yaml")
+            lines.append(f"note: add context_window for {model} in {shlex.quote(local)}")
+        if warn and not model:
+            lines.append("note: cannot bucket rows without a model or stored window; recapture with the effective model")
+        if missing and unlinked == len(rows):
+            closing = "action: " + _quality_recapture(a, rows, lines)
+        elif missing:
+            names = ", ".join(missing)
+            lines.append(f"note: no eligible events for {names}; see preferences.history.quality_signals")
+            closing = (f"action: log configured events with review-round, escalate or log, or enable "
+                       f"preferences.ledger.usage_enabled for claims; capture {minimum} new eligible turns per bucket")
+        elif warn and model:
             command = _orch_command(a, "history", "--role", role, "--context",
                                     *(("--hide-amounts",) if a.hide_amounts else ()),
                                     *(("--last", last) if last else ()),
-                                    preserve=("ledger", "assets", "catalog", "ref"),
+                                    preserve=("ledger", "assets", "catalog", "ref", "plans_dir"),
                                     executable=("python3", os.path.join(HERE, "orch.py")))
-            lines[-1] = f"action: {'; '.join(actions)}; rerun {command}"
+            lines.append("run: " + command)
+            closing = "action: update the local catalog as above, then run the report command"
+        elif warn:
+            closing = "action: recapture model-less turns with usage --model when the source omits the effective model"
+        lines.append(closing)
     else:
         lines = module.report(rows, a.hide_amounts, _capped, by=a.by)
     for line in lines:
@@ -11011,13 +11095,22 @@ def _observe_tick(a, ap, now, options, snapshot, threads, plan_path, state_path,
         new_state["stall_clocks"] = clocks
     if stale_reminded or (plan_reason == "stale" and plan_key in crossings):
         new_state["stale_hint_day"] = day
+    claim_rows = {}
+    if quality_ledger := options["quality_ledger"]:
+        owner = _owning_thread(plan, snapshot, options["board"]["thread_id_max_chars"])
+        claims = [(key, owner, {"classification": "stalled", "ref": stall_labels[key]})
+                  for key in crossings if key in stall_labels]
+        if claims:
+            claim_rows = _quality_claim_rows(state_path, "stalled-tick", claims, now, day)
+        seen = _map(state.get("quality_claims")).get(day, ())
+        seen = {key for key in seen if isinstance(key, str)} if isinstance(seen, list) else set()
+        if seen or claim_rows:
+            new_state["quality_claims"] = {day: sorted(seen | claim_rows.keys())}
+        claim_rows = {key: row for key, row in claim_rows.items() if key not in seen}
     if new_state != state:
-        if quality_ledger := options["quality_ledger"]:
-            owner = _owning_thread(plan, snapshot, options["board"]["thread_id_max_chars"])
-            claims = [(key, owner, {"classification": "stalled", "ref": stall_labels[key]})
-                      for key in crossings if key in stall_labels]
-            _append_quality_claims(quality_ledger, state_path, "stalled-tick", claims, now, day)
         _atomic_text(state_path, json.dumps(new_state) + "\n")
+        if note := _append_quality_claims(quality_ledger, claim_rows.values()):
+            print("note: " + note)
     ready = bool(crossings.pop(ready_key, None))
     plan_hint = "; " + _plan_refresh_action(a, plan_path, plan_reason) if plan_key in crossings else ""
     actions = []
@@ -11493,15 +11586,18 @@ def _claim_conversations(state_path, alerts, now, day, mine, quality_ledger=None
             selected[owner] = dict(list(records.items())[:limit])
             for key in selected[owner]:
                 claimed[key] = day
+        state = {"days": {k: d for k, d in claimed.items() if d >= day},
+                 "observed_at": now.isoformat(), "alerts": alerts}
+        _atomic_text(state_path, json.dumps(state, ensure_ascii=False) + "\n")
         if quality_ledger:
             claims = [(f"{key}:{alert['plan']}:{alert['item']}", owner,
                        {"classification": "stalled", "ref": item_labels[alert["plan"], alert["item"]]})
                       for owner, records in selected.items() for key, assignments in records.items()
                       for alert in assignments if alert["classification"] == "stalled"]
-            _append_quality_claims(quality_ledger, state_path, "stalled-tick", claims, now, day)
-        state = {"days": {k: d for k, d in claimed.items() if d >= day},
-                 "observed_at": now.isoformat(), "alerts": alerts}
-        _atomic_text(state_path, json.dumps(state, ensure_ascii=False) + "\n")
+            if claims:
+                rows = _quality_claim_rows(state_path, "stalled-tick", claims, now, day)
+                if note := _append_quality_claims(quality_ledger, rows.values()):
+                    print("note: " + note)
     return groups, selected
 
 
@@ -11552,7 +11648,7 @@ def _batch_tick(a, pdir, options):
         groups, selected = _claim_conversations(os.path.join(pdir, _CONVERSATION_STATE), alerts, now, day, a.mine,
                                                  options["quality_ledger"], item_labels)
     except (ValueError, OSError, TypeError):
-        print("error: 1 problem(s); action: restore access to valid plan and conversation tick state or the usage ledger")
+        print("error: 1 problem(s); action: restore access to valid plan and conversation tick state")
         return 1
     if a.mine is not None:
         observations = [r for r in observations if r["owning_thread"] == a.mine]
@@ -11616,7 +11712,7 @@ def tick_cmd(a):
     options = _tick_options(assets, policy)
     options["board"] = _board_options(assets, policy)
     options["ledger"] = def_ledger(ap)
-    options["quality_ledger"] = _quality_claim_ledger(ap, assets, policy)
+    options["quality_ledger"] = _quality_claim_ledger(ap, assets, _opt_str(a, "repo"))
     if a.mine is not None and not _thread_id(a.mine, options["board"]["thread_id_max_chars"]):
         _action("pass a valid owner conversation ID with --mine")
         return 1
@@ -11640,7 +11736,7 @@ def tick_cmd(a):
         print("error: 1 problem(s); action: " + (str(exc) if type(exc) is ValueError else "repair invalid tick or thread JSON"))
         return 1
     except (OSError, TypeError):
-        print("error: 1 problem(s); action: restore access to valid tick and thread state files or the usage ledger")
+        print("error: 1 problem(s); action: restore access to valid tick and thread state files")
         return 1
     for detail in _capped(crossings):
         print("crossing: " + detail)
@@ -13029,9 +13125,11 @@ def _read_nudge_days(path):
     return days
 
 
-def _quality_claim_ledger(assets_path, assets, policy):
-    if _preference(assets, "ledger.usage_enabled") is True and _map(policy.get("Ledger")).get("usage_enabled") is not False:
-        return def_ledger(assets_path)
+def _quality_claim_ledger(assets_path, assets, repo):
+    if _preference(assets, "ledger.usage_enabled") is True:
+        _, policy = _usage_project_policy(repo)
+        if policy is not None and _map(policy.get("Ledger")).get("usage_enabled") is not False:
+            return def_ledger(assets_path)
     return None
 
 
@@ -13055,13 +13153,15 @@ def _board_nudges(nudges, day, pdir, claim, line_limit, quality_ledger=None, now
     with _file_lock(path + ".lock"):
         days = _read_nudge_days(path)
         emitted, extra = unclaimed(days)
+        note = None
         if emitted:
+            _atomic_text(path, json.dumps({"days": {**days, **dict.fromkeys(emitted, day)}}) + "\n")
             if quality_ledger:
                 claims = [(name, plans[name]["owning_thread"], {"reason": "lag" if plans[name]["lag_count"] else "stale"})
                           for name in emitted]
-                _append_quality_claims(quality_ledger, path, "board-nudge", claims, now, day)
-            _atomic_text(path, json.dumps({"days": {**days, **dict.fromkeys(emitted, day)}}) + "\n")
-        return emitted, extra, None
+                rows = _quality_claim_rows(path, "board-nudge", claims, now, day)
+                note = _append_quality_claims(quality_ledger, rows.values())
+        return emitted, extra, note
 
 
 def _board_paths(pdir, names):
@@ -13232,13 +13332,13 @@ def board_cmd(a):
         candidates = _nudge_candidates(a, pdir, plans, day)
         limit = None if (_FULL or a.json or publish) else CAP
         nudges, extra, nudge_note = _board_nudges(candidates, day, pdir, a.nudge, limit,
-                                                 _quality_claim_ledger(ap, assets, policy), now, plans)
+                                                 _quality_claim_ledger(ap, assets, a.repo) if a.nudge else None, now, plans)
     except (OSError, ValueError):
-        print("error: 1 problem(s); action: restore access to valid board nudge state or the usage ledger")
+        print("error: 1 problem(s); action: restore access to valid board nudge state")
         return 1
     board_filters = ("mine", "plans_dir", "assets", "repo", "available", "now")
     board_flags = ["--reconcile"] if a.reconcile else []
-    if nudges and not nudge_note:
+    if nudges and nudge_note != _BOARD_NUDGE_NOTE:
         claim = _orch_command(a, "board", "--nudge", *board_flags, *(["--full"] if _FULL else []),
                               preserve=board_filters)
         parts.append("send the listed daily nudges" if a.nudge else "claim nudges with " + claim)
@@ -13599,6 +13699,7 @@ def build_parser():
             usage_view.add_argument("--usage", action="store_true", help="summarize the recorded usage metrics and provenance")
             usage_view.add_argument("--context", action="store_true", help="compare refresh costs and quality for orchestrator turns")
             p.add_argument("--hide-amounts", action="store_true", help="show coverage without usage amounts")
+            p.add_argument("--plans-dir", metavar="DIR", help="plan ownership for --context")
             p.add_argument("--ref", help="one item label (no paths)")
             p.add_argument("--last", type=int, metavar="N", help="only the N most recent refs or usage rows")
             p.add_argument("--role", choices=(*VALID_ROLES, "unknown"), help="filter to this role")

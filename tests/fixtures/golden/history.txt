@@ -143,10 +143,12 @@ cache write: unknown (0/1 pair(s))
 output: 10 -> 10 (1/1 pair(s))
 estimated USD: unknown (0/1 pair(s))
 quality by context window share (positive turns / observed assessments or eligible turns):
-0–<25%: 1 turn(s); mean context 200 tokens (0 estimated); rework observed 0/1 derived 0/0, stall observed 0/0 derived 0/0, missed notice observed 0/1 derived 0/0
-75–<100%: 1 turn(s); mean context 800 tokens (0 estimated); rework observed 1/1 derived 1/1, stall observed 1/1 derived 0/1, missed notice observed 0/0 derived 0/1
+0–<25%: 1 turn(s); mean context 200 tokens (0 estimated); rework observed 0/1 derived n/a, stall observed 0/0 derived n/a, missed notice observed 0/1 derived n/a
+75–<100%: 1 turn(s); mean context 800 tokens (0 estimated); rework observed 1/1 derived 1/1, stall observed 1/1 derived n/a, missed notice observed 0/0 derived n/a
+quality coverage from (UTC): rework 2026-11-19, stall n/a, missed notice n/a
 quality coverage: sparse rework, stall, missed notice (minimum 5 turns in each of two buckets and 5 positives across covered buckets)
-action: collect more quality evidence before comparing buckets; rerun python3 <REPO>/skills/agent-orchestration/scripts/orch.py history --role orchestrator --context --ledger <TMP>/usage-ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml
+note: no eligible events for stall, missed notice; see preferences.history.quality_signals
+action: log configured events with review-round, escalate or log, or enable preferences.ledger.usage_enabled for claims; capture 5 new eligible turns per bucket
 === history --role orchestrator --context --ledger <TMP>/usage-ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
 refreshes: 1; matched pairs: 1
@@ -158,21 +160,31 @@ cache write: unknown (0/1 pair(s))
 output: 10 -> 10 (1/1 pair(s))
 estimated USD: unknown (0/1 pair(s))
 quality by context window share (positive turns / observed assessments or eligible turns):
-0–<25%: 1 turn(s); mean context 200 tokens (0 estimated); rework observed 0/1 derived 0/0, stall observed 0/0 derived 0/0, missed notice observed 0/1 derived 0/0
-75–<100%: 1 turn(s); mean context 800 tokens (0 estimated); rework observed 1/1 derived 1/1, stall observed 1/1 derived 0/1, missed notice observed 0/0 derived 0/1
+0–<25%: 1 turn(s); mean context 200 tokens (0 estimated); rework observed 0/1 derived n/a, stall observed 0/0 derived n/a, missed notice observed 0/1 derived n/a
+75–<100%: 1 turn(s); mean context 800 tokens (0 estimated); rework observed 1/1 derived 1/1, stall observed 1/1 derived n/a, missed notice observed 0/0 derived n/a
+quality coverage from (UTC): rework 2026-11-19, stall n/a, missed notice n/a
 quality coverage: sparse rework, stall, missed notice (minimum 5 turns in each of two buckets and 5 positives across covered buckets)
-action: collect more quality evidence before comparing buckets; rerun python3 <REPO>/skills/agent-orchestration/scripts/orch.py history --role orchestrator --context --ledger <TMP>/usage-ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml
+note: no eligible events for stall, missed notice; see preferences.history.quality_signals
+action: log configured events with review-round, escalate or log, or enable preferences.ledger.usage_enabled for claims; capture 5 new eligible turns per bucket
 === history --role orchestrator --context --ledger <TMP>/missing-window.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
 refreshes: 0; matched pairs: 0
 quality by context window share (positive turns / observed assessments or eligible turns):
-unknown window: 1 turn(s); mean context 800 tokens (0 estimated); rework observed 0/0 derived 0/0, stall observed 0/0 derived 0/0, missed notice observed 0/0 derived 0/0
+unknown window: 1 turn(s); mean context 800 tokens (0 estimated); rework observed 0/0 derived n/a, stall observed 0/0 derived n/a, missed notice observed 0/0 derived n/a
+quality coverage from (UTC): rework n/a, stall n/a, missed notice n/a
 quality coverage: sparse rework, stall, missed notice (minimum 5 turns in each of two buckets and 5 positives across covered buckets)
-action: add context_window for example-model in <TMP>/catalog.local.yaml; collect more quality evidence before comparing buckets; rerun python3 <REPO>/skills/agent-orchestration/scripts/orch.py history --role orchestrator --context --ledger <TMP>/missing-window.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml
+note: add context_window for example-model in <TMP>/catalog.local.yaml
+note: set -- to reuse the original capture flags, including --map-from when needed
+run: usage_ledger=$(mktemp) && python3 <REPO>/skills/agent-orchestration/scripts/orch.py usage --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml "$@" --ledger "$usage_ledger"
+action: recapture in a fresh ledger with the command above, then report on "$usage_ledger"
 === history --role orchestrator --context --ledger <TMP>/missing-window.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
 refreshes: 0; matched pairs: 0
 quality by context window share (positive turns / observed assessments or eligible turns):
-unknown window: 1 turn(s); mean context 800 tokens (0 estimated); rework observed 0/0 derived 0/0, stall observed 0/0 derived 0/0, missed notice observed 0/0 derived 0/0
+unknown window: 1 turn(s); mean context 800 tokens (0 estimated); rework observed 0/0 derived n/a, stall observed 0/0 derived n/a, missed notice observed 0/0 derived n/a
+quality coverage from (UTC): rework n/a, stall n/a, missed notice n/a
 quality coverage: sparse rework, stall, missed notice (minimum 5 turns in each of two buckets and 5 positives across covered buckets)
-action: add context_window for example-model in <TMP>/catalog.local.yaml; collect more quality evidence before comparing buckets; rerun python3 <REPO>/skills/agent-orchestration/scripts/orch.py history --role orchestrator --context --ledger <TMP>/missing-window.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml
+note: add context_window for example-model in <TMP>/catalog.local.yaml
+note: set -- to reuse the original capture flags, including --map-from when needed
+run: usage_ledger=$(mktemp) && python3 <REPO>/skills/agent-orchestration/scripts/orch.py usage --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml "$@" --ledger "$usage_ledger"
+action: recapture in a fresh ledger with the command above, then report on "$usage_ledger"
