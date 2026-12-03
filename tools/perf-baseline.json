@@ -1,12 +1,12 @@
 {
-  "--help": 113.1,
-  "select": 119.5,
-  "board": 111.3,
-  "item": 105.0,
-  "item sync": 114.4,
-  "tick": 115.5,
-  "report": 115.3,
-  "land-check": 116.1,
-  "plan-check": 120.2,
-  "check": 116.3
+  "--help": 31.3,
+  "select": 33.3,
+  "board": 32.3,
+  "item": 32.9,
+  "item sync": 32.0,
+  "tick": 33.5,
+  "report": 31.9,
+  "land-check": 33.7,
+  "plan-check": 32.3,
+  "check": 34.2
 }

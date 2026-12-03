@@ -44,9 +44,9 @@ TOP_HELP_LINES = 60
 def load_module(name, path):
     spec = importlib.util.spec_from_file_location(name, path)
     mod = importlib.util.module_from_spec(spec)
-    sys.modules.setdefault(name, mod)
+    sys.modules[name] = mod
     spec.loader.exec_module(mod)
-    return mod
+    return sys.modules[name]
 
 
 class Case:

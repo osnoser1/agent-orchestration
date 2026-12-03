@@ -102,9 +102,11 @@ ANCHOR_TAG_RE = re.compile(r"<a\s[^>]*?\b(?:id|name)=[\"']([^\"']+)[\"']", re.I)
 FENCE_OPEN_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
 FENCE_CLOSE_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})\s*$")  # a closing fence carries no info string
 SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
-CLI_SCRIPTS = (("orch", "skills/agent-orchestration/scripts/orch.py"), ("repo", "tools/repo.py"))
 SKILL_PATH = "skills/agent-orchestration/"
-ORCH_SOURCES = {SKILL_PATH + "scripts/orch.py"}
+ORCH_ENTRY = SKILL_PATH + "scripts/orch.py"
+ORCH_CORE = SKILL_PATH + "scripts/orch_core.py"
+ORCH_SOURCES = {ORCH_ENTRY, ORCH_CORE}
+CLI_SCRIPTS = (("orch", ORCH_ENTRY), ("repo", "tools/repo.py"))
 ORCH_LINE_WARNING = 250
 PR_SECTIONS = ("Generality", "Configurability", "Determinism")
 CLI_MENTION_RE = re.compile(r"\b(orch|repo)\.py[ \t]+([a-z][a-z-]*)\b")
@@ -414,7 +416,7 @@ def check_harnesses(root, report):
 # ---------- rule: links, budget, leak, model ----------
 def load_orch():
     """Import orch.py (its YAML loader reads catalog.yaml)."""
-    path = os.path.join(REPO_ROOT, "skills", "agent-orchestration", "scripts", "orch.py")
+    path = os.path.join(REPO_ROOT, ORCH_ENTRY)
     spec = importlib.util.spec_from_file_location("orch_for_repo_tools", path)
     orch = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(orch)
@@ -705,7 +707,8 @@ def preference_examples(text, namespaces):
 
 def check_knobs(root, report):
     try:
-        tree = ast.parse(read_text(root, SKILL_PATH + "scripts/orch.py"))
+        source = ORCH_CORE if os.path.isfile(os.path.join(root, ORCH_CORE)) else ORCH_ENTRY
+        tree = ast.parse(read_text(root, source))
         preferences = knob_registry(tree, "PREFERENCE_KEYS")
         policies = knob_registry(tree, "POLICY_KEYS")
         namespaces = {key.rsplit(".", i)[0] for key in preferences for i in range(1, key.count(".") + 1)}
@@ -947,7 +950,7 @@ def cmd_check_pr(root, base, body_file, out=print, run=sh, orch_line_warning=ORC
         if len(fields) == 3 and fields[2] in ORCH_SOURCES and all(n.isdecimal() for n in fields[:2]):
             delta += int(fields[0]) - int(fields[1])
     warning = f" (warning: exceeds +{orch_line_warning}; explain the growth in the PR)" if delta > orch_line_warning else ""
-    out(f"orch.py line delta: {delta:+d}{warning}")
+    out(f"orch.py line delta (entry + implementation): {delta:+d}{warning}")
     if not diff:
         out("ok: PR does not change the published skill")
         return 0
@@ -1624,8 +1627,11 @@ def build_parser():
     perf = add("perf", "guard offline CLI latency or unit suite wall time", "perf --runs 7")
     perf.add_argument("--runs", type=int, default=7, help="samples per command after one warmup (default: 7)")
     perf.add_argument("--tolerance-percent", type=float, default=20, help="baseline tolerance percent (default: 20)")
-    perf.add_argument("--absolute-ms", type=float, default=300, help="per-command median budget in ms (default: 300)")
-    perf.add_argument("--baseline", default="tools/perf-baseline.json", help="baseline file relative to --root")
+    perf.add_argument("--absolute-ms", type=float, default=150, help="per-command median budget in ms (default: 150)")
+    perf.add_argument("--noise-ms", type=float, default=10, help="minimum latency margin in ms (default: 10)")
+    comparison = perf.add_mutually_exclusive_group()
+    comparison.add_argument("--base", metavar="REF", help="interleave with this ref (default: origin/main when available)")
+    comparison.add_argument("--baseline", metavar="FILE", help="use this file instead of a Git ref (fallback: tools/perf-baseline.json)")
     mode = perf.add_mutually_exclusive_group()
     mode.add_argument("--record-baseline", action="store_true", help="write measured medians to the baseline file")
     mode.add_argument("--suite", action="store_true", help="profile the full unittest suite instead of CLI calls")

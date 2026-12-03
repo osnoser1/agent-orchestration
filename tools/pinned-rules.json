@@ -1,7 +1,7 @@
 [
   {"file": "AGENTS.md", "phrase": "the skill serves any user and any mix of providers and subscriptions", "source": "v0.28.0: general-purpose orchestration"},
   {"file": "AGENTS.md", "phrase": "every new threshold, limit, cadence or on/off behavior ships with a documented default and an override key.", "source": "#65: configurable behavior"},
-  {"file": "AGENTS.md", "phrase": "**Tooling first**: before writing a rule, check whether a script can decide it from known inputs. Put user-facing decisions in `skills/agent-orchestration/scripts/orch.py` and maintainer checks in `tools/repo.py`, with unit tests.", "source": "#65: tooling first"},
+  {"file": "AGENTS.md", "phrase": "**Tooling first**: before writing a rule, check whether a script can decide it from known inputs. Put user-facing decisions behind `skills/agent-orchestration/scripts/orch.py` and maintainer checks in `tools/repo.py`, with unit tests.", "source": "#65: tooling first"},
   {"file": "skills/agent-orchestration/references/selection.md", "phrase": "`status: low` and `policy: preserve` only rank a pool lower; neither holds work.", "source": "#16 v0.7.3: low or preserve quota never holds work"},
   {"file": "skills/agent-orchestration/references/selection.md", "phrase": "Do not add `--fail-on-low` to avoid a `low` pool", "source": "#16 v0.7.3: --fail-on-low is a pre-flight check, not a way around a low pool"},
   {"file": "skills/agent-orchestration/references/brief-template.md", "phrase": "Every poll is a full model turn that carries the whole conversation and spends quota", "source": "#15 v0.7.2: forbid short polling loops"},

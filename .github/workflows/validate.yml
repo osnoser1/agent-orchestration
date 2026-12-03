@@ -21,7 +21,7 @@ jobs:
         with: { fetch-depth: 0, persist-credentials: false }
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: "3.12" }
-      - run: python3 -I tools/repo.py perf --suite --full --shard "$AO_SUITE_SHARD"
+      - run: python3 -I tools/repo.py perf --suite --full --suite-seconds 90 --shard "$AO_SUITE_SHARD"
         env:
           AO_SUITE_SHARD: ${{ matrix.shard }}
 
@@ -73,6 +73,11 @@ jobs:
           else
             python3 -I tools/repo.py check
           fi
+      - name: Compare CLI latency with the PR base
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: python3 -I tools/repo.py perf --base "origin/$BASE_REF"
       - name: Only agent-orchestration is installable
         run: |
           rc=0
