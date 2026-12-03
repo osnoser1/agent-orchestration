@@ -364,6 +364,55 @@ class UsageTests(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertIn("engine-a: 1 run(s)", out)
 
+    def test_mapping_preserves_exact_ids_on_incomplete_input_and_leaves_sidechains_native(self):
+        sessions = self.root / "sessions"
+        sessions.mkdir()
+        plans = self.root / "plans"
+        plans.mkdir()
+        for i, role in enumerate(("orchestrator", "reviewer", "implementer")):
+            (plans / f"plan-{i}.threads.json").write_text(json.dumps({
+                "repo": "example", "threads": [
+                    {"id": f"thread-{i}", "ref": f"PR-{i}", "state": "closed", "role": role, "harness": "t3"},
+                ],
+            }), encoding="utf-8")
+        evidence = self.root / "thread.json"
+        evidence.write_text(json.dumps({"threads": [
+            {"threadId": "thread-0", "providerThreadId": "session-a"},
+            {"threadId": "thread-1", "providerThreadId": "session-b"},
+            {"threadId": "thread-2", "worktreePath": "/example/work", "model": "engine-a",
+             "createdAt": START, "updatedAt": END},
+        ]}), encoding="utf-8")
+
+        def request(session, request_id, **extra):
+            return dict(type="assistant", sessionId=session, requestId=request_id, timestamp=END, cwd="/example/work",
+                        message={"model": "engine-a", "usage": {"output_tokens": 1}}, **extra)
+
+        rows = [request("session-a", "request-a"),
+                request("session-a", "request-side", agentId="session-b", isSidechain=True),
+                request("session-c", "request-c")]
+        (sessions / "transcript.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows) + "{\n",
+                                                 encoding="utf-8")
+        args = ("--from", "claude", "--sessions", str(sessions), "--map-from", "t3", str(evidence))
+        rc, out = self.run_cli("usage", *args)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("1 matched to plan threads, 1 incomplete file(s)", out)
+        self.assertIn('re-import into a fresh ledger with usage_ledger=$(mktemp)', out)
+        self.assertEqual([(entry["role"], entry.get("ref")) for entry in self.rows()],
+                         [("orchestrator", "PR-0"), ("unknown", None), ("unknown", None)])
+
+        transcript = sessions / "transcript.jsonl"
+        content = transcript.read_text(encoding="utf-8").removesuffix("{\n")
+        transcript.write_text(content, encoding="utf-8")
+        limit = max(transcript.stat().st_size, evidence.stat().st_size)
+        self.configure(usage_source_bytes=limit)
+        (sessions / "oversized.jsonl").write_text(" " * (limit + 1), encoding="utf-8")
+        with patch.object(self, "ledger", self.root / "fresh.jsonl"):
+            rc, out = self.run_cli("usage", *args)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("1 matched to plan threads, 1 oversized file(s) skipped", out)
+        self.assertIn("action: raise preferences.ledger.usage_source_bytes and any lower repo Ledger limit", out)
+        self.assertIn('--ledger "$usage_ledger"', out)
+
     def test_bulk_capacity_and_partial_rollout_retry(self):
         sessions = self.root / "sessions"
         sessions.mkdir()

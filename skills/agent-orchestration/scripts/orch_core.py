@@ -1746,13 +1746,13 @@ def _action(text):
     print("action: " + text)
 
 
-def _orch_command(a, command, *args, preserve=()):
+def _orch_command(a, command, *args, preserve=(), executable=("orch.py",)):
     values = [str(value) for value in args]
     for name in preserve:
         if (value := _opt_str(a, name)) is not None:
             values.extend(("--" + name.replace("_", "-"), value))
     harness = ["--harness", current] if (current := _opt_str(a, "current_harness")) else []
-    return shlex.join(["orch.py", *harness, command, *values])
+    return shlex.join([*executable, *harness, command, *values])
 
 
 def _plus_margin(when):
@@ -6435,27 +6435,32 @@ def _append_ledger(ledger_path, entry, dedup_keys=()):
 def _append_usage(ledger, entries, limit, timestamp):
     os.makedirs(os.path.dirname(os.path.abspath(ledger)), exist_ok=True)
     with _file_lock(os.path.realpath(ledger) + ".lock"):
-        count, seen = 0, set()
+        count, recorded = 0, set()
         for _, row in _ledger_entries(ledger, strict=True):
             if row.get("event") == "usage":
                 count += 1
                 if isinstance(key := row.get("run_key"), str):
-                    seen.add(key)
-        pending, duplicates, over_limit = [], 0, False
-        for entry in entries:
+                    recorded.add(key)
+        pending, new_keys = [], set()
+        already_recorded, input_duplicates, matched, over_limit = 0, 0, 0, False
+        for entry, used_mapping in entries:
             key = entry["run_key"]
-            if key in seen:
-                duplicates += 1
+            if key in recorded:
+                already_recorded += 1
+                continue
+            if key in new_keys:
+                input_duplicates += 1
                 continue
             if count + len(pending) >= limit:
                 over_limit = True
                 break
-            seen.add(key)
+            new_keys.add(key)
             pending.append(json.dumps({**entry, "ts": timestamp}, separators=(",", ":")) + "\n")
+            matched += used_mapping
         if pending:
             with open(ledger, "a", encoding="utf-8") as fh:
                 fh.writelines(pending)
-    return len(pending), duplicates, over_limit
+    return len(pending), already_recorded, input_duplicates, matched, over_limit
 
 
 def _ledger_archives(path):
@@ -8026,6 +8031,15 @@ def _usage_attribution(pdir, source, thread_id_max_chars):
     return attribute
 
 
+def _usage_replay(a):
+    command = _orch_command(
+        a, "usage", "--from", a.source, "--map-from", *a.map_from,
+        preserve=("sessions", "since", "repo", "assets", "plans_dir", "catalog", "now"),
+        executable=("python3", os.path.join(HERE, "orch.py")),
+    )
+    return f'usage_ledger=$(mktemp) && {command} --ledger "$usage_ledger"'
+
+
 def usage_cmd(a):
     ap = a.assets or def_assets()
     assets = _assets_at(ap)
@@ -8049,7 +8063,7 @@ def usage_cmd(a):
     source_bytes = bound("usage_source_bytes", _preference(assets, "ledger.usage_source_bytes"), USAGE_SOURCE_BYTES)
     max_rows = bound("usage_max_rows", _preference(assets, "ledger.usage_max_rows"), USAGE_MAX_ROWS)
     module = _usage_module()
-    bulk = (a.source == "claude" or a.sessions is not None or a.since is not None
+    bulk = (a.source == "claude" or a.sessions is not None or a.since is not None or a.map_from is not None
             or a.source == "t3" and a.run_id is None and a.input is not None)
 
     @lru_cache(maxsize=1)
@@ -8067,9 +8081,11 @@ def usage_cmd(a):
             a.ref = _clean_ref(a.ref)
         thread_id_max_chars = _board_options(assets, policy["parsed"])["thread_id_max_chars"]
         attribution = _usage_attribution(_plans_dir(a, ap), a.source, thread_id_max_chars)
-        entries = (module.bulk_entries(a, source_bytes, resolve_model, attribution, counts) if bulk
-                   else (module.prepare(a, source_bytes, resolve_model, attribution),))
-        added, duplicates, over_limit = _append_usage(
+        mapped_attribution = (_usage_attribution(_plans_dir(a, ap), "t3", thread_id_max_chars)
+                              if a.map_from and a.source in module.DIRECTORY_SOURCES else None)
+        entries = (module.bulk_entries(a, source_bytes, resolve_model, attribution, counts, mapped_attribution) if bulk
+                   else ((module.prepare(a, source_bytes, resolve_model, attribution), False),))
+        added, already_recorded, input_duplicates, matched, over_limit = _append_usage(
             a.ledger or def_ledger(ap), entries, max_rows, get_now(a.now).isoformat(timespec="seconds"))
     except module.UsageError as exc:
         _action(str(exc))
@@ -8078,14 +8094,19 @@ def usage_cmd(a):
         _action("restore catalog, plans and ledger access, then retry usage")
         return 1
     if bulk:
+        duplicates = already_recorded if a.map_from else already_recorded + input_duplicates
         summary = [f"{added} recorded", f"{duplicates} already recorded"]
+        if a.map_from:
+            summary.append(f"{matched} matched to plan threads")
+            if input_duplicates:
+                summary.append(f"{input_duplicates} duplicate input row(s) skipped")
         for key, label in (("files", "incomplete file(s)"), ("oversized", "oversized file(s) skipped"),
                            ("invalid", "invalid ID(s)"),
                            ("undated", "without a response timestamp" if a.source == "claude" else "without a terminal timestamp")):
             if counts[key]:
                 summary.append(f"{counts[key]} {label}")
         print("usage: " + ", ".join(summary))
-    if over_limit:
+    if over_limit and not a.map_from:
         _action("usage row limit reached; review preferences.ledger.usage_max_rows and repo Ledger policy")
         return 1
     if bulk:
@@ -8095,8 +8116,16 @@ def usage_cmd(a):
             fixes.append(f"restore readable {label} JSONL")
         if counts["oversized"]:
             fixes.append("raise preferences.ledger.usage_source_bytes and any lower repo Ledger limit")
-        _action(" and ".join(fixes) + ", then retry usage" if fixes else "none")
-        return int(bool(counts["files"]))
+        if over_limit:
+            fixes.append("review preferences.ledger.usage_max_rows and repo Ledger policy (usage row limit reached)")
+        if a.map_from and (fixes or already_recorded):
+            reasons = ", ".join(fixes)
+            if already_recorded:
+                reasons += ("; " if reasons else "") + "already-recorded rows keep their first attribution"
+            _action(f"{reasons}; re-import into a fresh ledger with {_usage_replay(a)}")
+        else:
+            _action(" and ".join(fixes) + ", then retry usage" if fixes else "none")
+        return int(bool(counts["files"] or over_limit))
     else:
         print("ok: usage recorded" if added else "ok: usage already recorded")
     return 0
@@ -13330,6 +13359,8 @@ def build_parser():
             p.add_argument("--input", metavar="FILE", help="local Codex rollout or T3 thread read/list")
             p.add_argument("--sessions", metavar="DIR", help="Claude projects or Codex sessions directory")
             p.add_argument("--since", metavar="ISO", help="bulk Claude or Codex: earliest timestamp, with UTC offset")
+            p.add_argument("--map-from", nargs="+", metavar=("HARNESS", "FILE"),
+                           help="bulk Claude or Codex: t3 FILE [FILE ...]")
             p.add_argument("--plans-dir", metavar="DIR", help="thread attribution (default: plans/ next to assets)")
             p.add_argument("--ref", metavar="ITEM", help="item label for single-run capture")
             p.add_argument("--model", help="model ID when the source omits it")
@@ -13339,7 +13370,7 @@ def build_parser():
             refresh.add_argument("--refresh", action="store_true", help="first turn after a refresh with no measured predecessor")
             refresh.add_argument("--refresh-from", metavar="SOURCE:ID", help="link the turn immediately before the refresh")
             p.add_argument("--repo", metavar="DIR", help="checkout for Ledger policy")
-            p.add_argument("--ledger", metavar="FILE")
+            p.add_argument("--ledger", metavar="FILE", help=argparse.SUPPRESS)
         if n == "history":
             p.add_argument("--ledger")
             usage_view = p.add_mutually_exclusive_group()

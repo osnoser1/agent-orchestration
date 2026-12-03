@@ -220,6 +220,8 @@ def matrix():
              ["usage", "--from", "codex", "--sessions", "<TMP>/codex-sessions", "--since", "2026-11-20T19:00:00Z",
               "--ledger", "<TMP>/new-usage.jsonl", "--assets", "<TMP>/usage-assets.yaml"],
              ["usage", "--from", "claude", "--since", "2026-11-20T19:00:00Z", "--now", NOW,
+              "--ledger", "<TMP>/new-usage.jsonl", "--assets", "<TMP>/usage-assets.yaml"],
+             ["usage", "--from", "claude", "--map-from", "t3", "<TMP>/t3-usage.json", "--now", NOW,
               "--ledger", "<TMP>/new-usage.jsonl", "--assets", "<TMP>/usage-assets.yaml"]]
     history += [["history", *flags, "--ledger", "<TMP>/usage-ledger.jsonl", *common()]
                 for flags in (["--usage", "--hide-amounts"], ["--role", "orchestrator", "--context"])]
@@ -275,6 +277,12 @@ def run_case(argv):
             for name, rows in transcripts.items():
                 with open(os.path.join(projects, f"{name}.jsonl"), "w", encoding="utf-8") as stream:
                     stream.writelines(json.dumps(row) + "\n" for row in rows)
+            if "--map-from" in argv:
+                with open(os.path.join(tmp, "t3-usage.json"), "w", encoding="utf-8") as stream:
+                    json.dump({"threads": [{"threadId": "thread-example", "providerThreadId": "session-example"}]}, stream)
+                os.mkdir(os.path.join(tmp, "plans"))
+                with open(os.path.join(tmp, "plans", "usage.md"), "w", encoding="utf-8") as stream:
+                    stream.write("## Current state\n- Owner thread: thread-example\n")
         revisions = review_revisions(tmp, env) if any(x.startswith("<REVIEW_") for x in argv) else {}
         real = [revisions.get(x, x).replace("<TMP>", tmp).replace("<REPO>", REPO_ROOT) for x in argv]
         rc, stdout = run_orch(orch, ORCH, real, tmp, env)

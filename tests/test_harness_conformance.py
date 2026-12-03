@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import shlex
 import tempfile
 import unittest
 
@@ -132,6 +133,85 @@ class HarnessConformance(unittest.TestCase):
 
     def test_t3(self):
         self.run_fixture("t3")
+        fixture = json.loads((FIXTURES / "t3.json").read_text(encoding="utf-8"))["usageAttribution"]
+        for source in ("claude", "codex"):
+            with self.subTest(source=source), tempfile.TemporaryDirectory() as tmp:
+                self.replay_usage_attribution(fixture, source, Path(tmp))
+
+    def replay_usage_attribution(self, fixture, source, root):
+        paths = []
+        for i, payload in enumerate([fixture["listing"], *fixture["reads"]]):
+            path = root / f"thread-{i}.json"
+            path.write_text(json.dumps({"structuredContent": payload}), encoding="utf-8")
+            paths.append(path)
+        assets = root / "assets.yaml"
+        assets.write_text("preferences:\n  ledger:\n    usage_enabled: true\n", encoding="utf-8")
+        ledger = root / "ledger.jsonl"
+        plans = root / "plans"
+        plans.mkdir()
+        plan = plans / "example.md"
+        plan.write_text(
+            "## Current state\n- Owner thread: owner-example\n\n### Items\n"
+            "| ID | Item | State | PR / issue | Needs owner | Threads | Thread harnesses |\n"
+            "|---|---|---|---|---|---|---|\n"
+            '| work | Task | running | #10 | no | worker-example | {"worker-example":"t3"} |\n'
+            '| other | Other | running | #11 | no | ambiguous-example | {"ambiguous-example":"t3"} |\n',
+            encoding="utf-8",
+        )
+        sessions = root / "sessions"
+        sessions.mkdir()
+
+        def cli(*args):
+            result = run_cli(ORCH, *args, "--assets", assets, "--now", NOW, cwd=root, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            return result.stdout
+
+        for i, stamp in enumerate(("20:00:30", "20:01:30", "20:02:20", "20:02:40")):
+            timestamp = f"2026-11-20T{stamp}Z"
+            session, turn = f"session-example-{i}", f"turn-example-{i}"
+            cwd = "/example/shared"
+            if source == "claude":
+                rows = [dict(type="assistant", sessionId=session, cwd=cwd, timestamp=timestamp, requestId=turn,
+                             message={"model": "engine-a", "usage": {"output_tokens": i + 1}})]
+            else:
+                rows = [
+                    dict(type="session_meta", payload={"id": session, "cwd": cwd}),
+                    dict(type="event_msg", timestamp=timestamp, payload={"type": "task_started", "turn_id": turn}),
+                    dict(type="turn_context", payload={"model": "engine-a", "turn_id": turn}),
+                    dict(type="event_msg", timestamp=timestamp, payload={"type": "task_complete", "turn_id": turn}),
+                ]
+            (sessions / f"rollout-{i}.jsonl").write_text(
+                "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+
+        args = ("--from", source, "--sessions", sessions, "--ledger", ledger, "--map-from", "t3", *paths)
+        (sessions / "rollout-copy.jsonl").write_bytes((sessions / "rollout-0.jsonl").read_bytes())
+        first = cli("usage", *args)
+        self.assertIn("4 recorded, 0 already recorded, 2 matched to plan threads", first)
+        self.assertIn("1 duplicate input row(s) skipped", first)
+        self.assertEqual(first.splitlines()[-1], "action: none")
+        before = ledger.read_bytes()
+        replay = cli("usage", *args)
+        self.assertIn("0 recorded, 5 already recorded, 0 matched to plan threads", replay)
+        action = replay.splitlines()[-1]
+        self.assertTrue(action.startswith("action: already-recorded rows keep their first attribution"))
+        self.assertIn(f"usage --from {source} --map-from t3", action)
+        self.assertIn('--ledger "$usage_ledger"', action)
+        replay_command = action.split("usage_ledger=$(mktemp) && ", 1)[1]
+        python, script, *replay_args = shlex.split(replay_command)
+        self.assertEqual((python, Path(script)), ("python3", ORCH))
+        self.assertEqual(replay_args[-2:], ["--ledger", "$usage_ledger"])
+        fresh = cli(*replay_args[:-1], root / "fresh.jsonl")
+        self.assertEqual(fresh, first)
+        self.assertEqual(ledger.read_bytes(), before)
+        raw = ledger.read_text(encoding="utf-8")
+        self.assertNotIn("/example/shared", raw)
+        self.assertNotIn("session-example", raw)
+        self.assertNotIn("worker-example", raw)
+        rows = [json.loads(row) for row in raw.splitlines()]
+        self.assertEqual([(row["role"], row.get("ref")) for row in rows],
+                         [("orchestrator", None), ("unknown", "#10"), ("unknown", None), ("unknown", None)])
+        report = cli("history", "--ledger", ledger, "--role", "orchestrator", "--context")
+        self.assertIn("ok: 1 orchestrator turn(s)", report)
 
     def run_fixture(self, harness):
         import sys

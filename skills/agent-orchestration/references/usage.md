@@ -12,7 +12,21 @@ Set `preferences.ledger.usage_enabled: true` in user assets to opt in (default `
 | Codex | `python3 scripts/orch.py usage --from codex --sessions ~/.codex/sessions` scans rollout JSONL recursively. Each terminal turn supplies one row. |
 | T3 Code | `python3 scripts/orch.py usage --from t3 --input FILE` accepts a thread read or a thread list with per-thread `recentRuns`. Each terminal run supplies one row. |
 
-Add `--since ISO` with a UTC offset to keep Claude responses or Codex turns at or after the cutoff. Role and item labels come from recorded plan threads when identifiable, with role `unknown` otherwise. Claude uses the session ID for the main conversation and the agent ID for a sidechain. For Claude Code hosted in T3, record the Claude transcript’s `sessionId` in the plan for main-session attribution. See [item assignments](supervision.md#items-table) to record the Claude ID with `--thread-harness=claude`. Use `--plans-dir DIR` if the plans live outside the assets directory.
+Add `--since ISO` with a UTC offset to keep Claude responses or Codex turns at or after the cutoff. Role and item labels come from recorded plan threads when identifiable, with role `unknown` otherwise. Claude uses the session ID for the main conversation and the agent ID for a sidechain. Use `--plans-dir DIR` if the plans live outside the assets directory.
+
+**T3 attribution.** Save `t3_thread_read` results as local JSON files for the plan threads and other threads sharing their worktrees. Use `t3_thread_list` to discover those threads. Include all relevant pages and thread reads. The ordinary listing omits worktree paths. Import with `python3 scripts/orch.py usage --from claude --map-from t3 thread-*.json` or add the same flag to the Codex command above. Mapping is off when `--map-from` is absent. Follow the final `action:` line and check the count matched to plan threads.
+
+An exported `providerThreadId` supplies an exact session ID when present. Otherwise, the adapter requires a unique pairing by exact worktree path and model ID within the supplied time windows. It uses run start and completion times from thread reads, or thread creation and update times from exports without run data. The Claude timestamp is the main assistant response time. The Codex timestamp is the turn start, with the rollout's session working directory. Ambiguous pairings leave attribution unknown. Any incomplete or oversized source file suppresses all inferred matches. Existing native plan attribution takes precedence.
+
+**Fresh-ledger replay.** The summary counts newly written matches and reports input repeats separately from rows already in the ledger. Previously imported rows keep their first attribution. Run the replay command in the final `action:` line, then pass the same `--ledger` to `history`. Run this Claude Code example in one shell call.
+
+```sh
+usage_ledger=$(mktemp) &&
+  python3 scripts/orch.py usage --from claude --map-from t3 thread-*.json --ledger "$usage_ledger" &&
+  python3 scripts/orch.py history --role orchestrator --context --ledger "$usage_ledger"
+```
+
+The replay appends only to the selected ledger. *Done when*: the replay reports the newly matched rows and the context report uses the same file.
 
 A bulk import can record usable runs before reporting an incomplete JSONL file or a full ledger. Claude and Codex skip files above the byte limit. To include them, follow the final action to raise the limit and rerun.
 

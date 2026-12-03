@@ -7,8 +7,9 @@ from io import BytesIO
 import json
 import math
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
+from tempfile import TemporaryFile
 from typing import NamedTuple
 
 
@@ -28,6 +29,16 @@ class Observation(NamedTuple):
     model: str
     window: int
     requested_model: str = None
+    sidechain: bool = False
+
+
+class SessionWindow(NamedTuple):
+    thread: str
+    cwd: str
+    model: str
+    start: datetime
+    end: datetime
+
 
 TOTAL_AND_CACHE = (("input_tokens", "cached_input_tokens"), ("context_input_tokens", "context_cached_input_tokens"))
 T3_FIELDS = {
@@ -84,7 +95,7 @@ def _assignments(items, fields, flag):
     return result
 
 
-def _read_source(path, limit):
+def _read_source(path, limit, flag="--input"):
     try:
         path = os.path.expanduser(path)
         if not os.path.isfile(path):
@@ -95,7 +106,7 @@ def _read_source(path, limit):
                 raise OversizedSource("use a smaller source file or adjust preferences.ledger.usage_source_bytes")
             return stream.read(size)
     except (OSError, OverflowError):
-        raise UsageError("pass an accessible regular local source file with --input") from None
+        raise UsageError(f"pass an accessible regular local source file with {flag}") from None
 
 
 def _stamp(value):
@@ -149,6 +160,98 @@ def _t3(data, run_id):
     return _t3_observation(thread, run)
 
 
+def _t3_session_evidence(data):
+    payload = _map(json.loads(data))
+    payload = _map(payload.get("structuredContent", payload))
+    if isinstance(payload.get("threads"), list):
+        nodes = payload["threads"]
+    elif isinstance(payload.get("thread"), dict):
+        nodes = [payload]
+    else:
+        raise UsageError("save T3 thread reads or listing pages as JSON for --map-from t3")
+    for node in map(_map, nodes):
+        thread = _map(node.get("thread", node))
+        tid = thread.get("threadId")
+        if not isinstance(tid, str) or not tid:
+            continue
+        provider_id = thread.get("providerThreadId")
+        cwd = thread.get("worktreePath")
+        runs = node.get("recentRuns")
+        windows = []
+        fallback = None
+        bounded_runs = isinstance(runs, list)
+        if isinstance(cwd, str) and cwd and (cwd.startswith("/") or PureWindowsPath(cwd).is_absolute()):
+            if bounded_runs:
+                for run in map(_map, runs):
+                    window = _session_window(tid, cwd, run.get("executedModel") or run.get("model"),
+                                             run.get("startedAt"), run.get("completedAt"))
+                    if window:
+                        windows.append(window)
+            else:
+                fallback = _session_window(tid, cwd, thread.get("model"),
+                                           thread.get("createdAt"), thread.get("updatedAt"))
+        yield tid, provider_id, bounded_runs, windows, fallback
+
+
+def _session_window(tid, cwd, model, start, end):
+    start, end = _stamp(start), _stamp(end)
+    if start is not None and end is not None and start <= end and isinstance(model, str) and model:
+        return SessionWindow(tid, cwd, model, start, end)
+    return None
+
+
+def _session_aliases(mapping, limit, scan):
+    if len(mapping) < 2 or mapping[0] != "t3":
+        raise UsageError("pass --map-from t3 FILE [FILE ...] with local T3 thread reads")
+    explicit, runs, broad = defaultdict(set), defaultdict(set), defaultdict(set)
+    for path in mapping[1:]:
+        try:
+            for tid, provider_id, bounded_runs, windows, fallback in _t3_session_evidence(
+                _read_source(path, limit, "--map-from")
+            ):
+                if isinstance(provider_id, str) and RUN_ID.fullmatch(provider_id):
+                    explicit[tid].add(provider_id)
+                if bounded_runs:
+                    runs[tid].update(windows)
+                if fallback:
+                    broad[tid].add(fallback)
+        except UsageError:
+            raise
+        except (ValueError, RecursionError):
+            raise UsageError("save valid T3 thread JSON for --map-from t3") from None
+    windows_by_key = defaultdict(set)
+    for tid in (runs.keys() | broad.keys()) - explicit.keys():
+        for window in runs.get(tid, broad.get(tid, ())):
+            windows_by_key[window.cwd, window.model].add(window)
+    if not (explicit or windows_by_key):
+        raise UsageError("save t3_thread_read results with worktreePath and timestamps, then retry --map-from t3")
+
+    exact = _unique_aliases(explicit)
+    explicit_ids = set().union(*explicit.values())
+    candidates = defaultdict(set)
+
+    def record(session, cwd, model, when):
+        if not (isinstance(session, str) and RUN_ID.fullmatch(session)) or session in explicit_ids:
+            return
+        if isinstance(cwd, str) and isinstance(model, str) and (stamp := _stamp(when)):
+            for window in windows_by_key.get((cwd, model), ()):
+                if window.start <= stamp <= window.end:
+                    candidates[window.thread].add(session)
+
+    if not scan(record):
+        return exact
+    return {**_unique_aliases(candidates), **exact}
+
+
+def _unique_aliases(candidates):
+    threads = defaultdict(set)
+    for tid, sessions in candidates.items():
+        for session in sessions:
+            threads[session].add(tid)
+    return {session: tid for session, ids in threads.items() if len(ids) == 1
+            for tid in ids if len(candidates[tid]) == 1}
+
+
 def _delta(current, previous, last):
     if current is None:
         return None
@@ -157,10 +260,10 @@ def _delta(current, previous, last):
     return current if current == last else None
 
 
-def _codex_turns(data):
+def _codex_turns(data, record=None):
     previous = {}
     values, latest = {}, {}
-    active, thread, started, model, window = None, None, None, None, None
+    active, thread, started, model, window, cwd = None, None, None, None, None, None
     for line in BytesIO(data):
         if not line.strip():
             continue
@@ -168,8 +271,11 @@ def _codex_turns(data):
         payload = _map(row.get("payload"))
         if row.get("type") == "session_meta":
             thread = payload.get("id")
+            cwd = payload.get("cwd")
         if row.get("type") == "turn_context" and active and payload.get("turn_id") == active:
             model = payload.get("model")
+            if record is not None:
+                record(thread, cwd, model, started)
         if row.get("type") != "event_msg":
             continue
         kind = payload.get("type")
@@ -208,7 +314,7 @@ def _codex_turns(data):
             active = None
 
 
-def _claude_requests(data):
+def _claude_requests(data, record=None):
     seen = set()
     for line in BytesIO(data):
         if not line.strip():
@@ -220,13 +326,16 @@ def _claude_requests(data):
         model = message.get("model")
         if model == "<synthetic>":
             continue
+        session = row.get("sessionId")
+        sidechain = row.get("isSidechain") is True
+        if record is not None and not sidechain:
+            record(session, row.get("cwd"), model, row.get("timestamp"))
         usage = _map(message.get("usage"))
         fresh, cache_read, cache_write, output = (_metric(usage.get(key)) for key in (
             "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens",
         ))
         if all(value is None for value in (fresh, cache_read, cache_write, output)):
             continue
-        session = row.get("sessionId")
         kind, request = "request", row.get("requestId")
         if request is None:
             kind, request = "message", message.get("id")
@@ -239,10 +348,10 @@ def _claude_requests(data):
         total = _metric(fresh + cache_read + cache_write) if None not in (fresh, cache_read, cache_write) else None
         metrics = {"input_tokens": total, "cached_input_tokens": cache_read, "cache_write_input_tokens": cache_write,
                    "output_tokens": output, "context_input_tokens": total, "context_cached_input_tokens": cache_read}
-        thread = row.get("agentId") if row.get("isSidechain") is True else session
+        thread = row.get("agentId") if sidechain else session
         if not isinstance(model, str) or "/" in model:
             model = None
-        yield Observation(run, thread, row.get("timestamp"), metrics, model, None)
+        yield Observation(run, thread, row.get("timestamp"), metrics, model, None, sidechain=sidechain)
 
 
 def _codex(data, run_id):
@@ -359,12 +468,19 @@ def prepare(a, limit, resolve_model, attribution):
     return entry
 
 
-def bulk_entries(a, limit, resolve_model, attribution, counts):
+def bulk_entries(a, limit, resolve_model, attribution, counts, mapped_attribution=None):
     if any((a.run_id is not None, a.role, a.ref, a.model, a.estimate, a.quality, a.refresh, a.refresh_from is not None)):
         raise UsageError("omit --run-id, --role, --ref, --model, --estimate, --quality and refresh flags for bulk capture")
     since = _stamp(a.since)
     if a.since is not None and (a.source not in DIRECTORY_SOURCES or since is None):
         raise UsageError("pass an ISO timestamp with a UTC offset to --since for bulk Claude or Codex")
+    if a.map_from and (a.source not in DIRECTORY_SOURCES or a.input is not None):
+        raise UsageError("use --map-from only with bulk Claude or Codex session capture")
+
+    def native_attribute(observation):
+        role, ref = attribution(observation.thread_id)
+        return role, ref, False
+
     if a.source == "t3" and a.input and a.sessions is None:
         try:
             runs = [(thread, run) for thread, run in _t3_rows(_read_source(a.input, limit))
@@ -374,7 +490,7 @@ def bulk_entries(a, limit, resolve_model, attribution, counts):
         except (ValueError, RecursionError):
             raise UsageError("pass valid T3 JSON with --input") from None
         observations = (_t3_observation(thread, run) for thread, run in runs)
-        yield from _bulk_rows(observations, a.source, since, resolve_model, attribution, counts)
+        yield from _bulk_rows(observations, a.source, since, resolve_model, native_attribute, counts)
         return
     if a.source not in DIRECTORY_SOURCES or a.input is not None:
         raise UsageError("use --from claude or codex with --sessions DIR, or --from t3 --input FILE for bulk capture")
@@ -384,8 +500,38 @@ def bulk_entries(a, limit, resolve_model, attribution, counts):
         sessions = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude", "projects")
     if not sessions or not (root := Path(sessions).expanduser()).is_dir():
         raise UsageError("pass a readable sessions directory with --sessions")
-    parse = _claude_requests if claude else _codex_turns
 
+    def observations(record=None):
+        parse = _claude_requests if claude else _codex_turns
+        for data in _session_files(root, limit, claude, counts):
+            yield from _bulk_jsonl(lambda blob: parse(blob, record), data, counts)
+
+    if not a.map_from:
+        yield from _bulk_rows(observations(), a.source, since, resolve_model, native_attribute, counts)
+        return
+
+    with TemporaryFile(mode="w+t", encoding="utf-8") as spool:
+        def scan(record):
+            for observation in observations(record):
+                spool.write(json.dumps(observation) + "\n")
+            return not (counts["files"] or counts["oversized"])
+
+        aliases = _session_aliases(a.map_from, limit, scan)
+
+        def attribute(observation):
+            role, ref, _ = native_attribute(observation)
+            if (role, ref) != ("unknown", None) or observation.sidechain:
+                return role, ref, False
+            if isinstance(observation.thread_id, str) and (alias := aliases.get(observation.thread_id)):
+                role, ref = mapped_attribution(alias)
+            return role, ref, (role, ref) != ("unknown", None)
+
+        spool.seek(0)
+        buffered = (Observation(*json.loads(line)) for line in spool)
+        yield from _bulk_rows(buffered, a.source, since, resolve_model, attribute, counts)
+
+
+def _session_files(root, limit, claude, counts):
     def raise_error(error):
         raise error
 
@@ -402,7 +548,7 @@ def bulk_entries(a, limit, resolve_model, attribution, counts):
             except UsageError:
                 counts["files"] += 1
                 continue
-            yield from _bulk_rows(_bulk_jsonl(parse, data, counts), a.source, since, resolve_model, attribution, counts)
+            yield data
 
 
 def _bulk_jsonl(parse, data, counts):
@@ -424,8 +570,8 @@ def _bulk_rows(observations, source, since, resolve_model, attribution, counts):
                 continue
             if stamp < since:
                 continue
-        role, ref = attribution(observation.thread_id)
-        yield _entry(source, observation, role, ref, resolve_model)
+        role, ref, used_mapping = attribution(observation)
+        yield _entry(source, observation, role, ref, resolve_model), used_mapping
 
 
 def _uncached(usage):
