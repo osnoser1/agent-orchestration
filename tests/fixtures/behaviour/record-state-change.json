@@ -7,7 +7,7 @@
     "new_ref": "PR-62"
   },
   "passages": [
-    ["SKILL.md", "Update your plan with `orch.py item` at each state change", "7e5a12af2c567e5dc0d7541d7d00db68389229cfd3b2be6283cd14b126999ab3"]
+    ["SKILL.md", "Update your plan with `orch.py item` at each state change", "9e2cc6353b9b91c98888cd7378c7bd777d85ce8c16ad68ece3384f4c133e4e06"]
   ],
   "replay": [
     {"call": {"action": "item", "plan": "shopping-example.md", "item": "EX-51", "state": "review", "ref": "PR-62"}, "response": "item: EX-51 Search -> review\naction: fill <id> with the dispatched conversation ID and run orch.py item ./shopping-example.md EX-51 '--thread=<id>'", "orch": ["item", "shopping-example.md", "EX-51", "--state", "review", "--ref", "PR-62", "--assets", "pools.yaml", "--now", "2026-11-20T21:00:00Z"], "rc": 0}

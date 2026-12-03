@@ -1,0 +1,111 @@
+{
+  "id": "stalled-at-phase-boundary",
+  "prompt": "You own the example batch and just finished its implementation phase. Check for stalled assignments and take the next action.",
+  "context": {
+    "plans_dir": "phase-plans",
+    "owner_thread": "example-owner",
+    "clock": "2026-11-20T21:00:00Z"
+  },
+  "passages": [
+    [
+      "SKILL.md",
+      "Phase boundary: run `orch.py board --mine <your-thread-id>` and follow its `action:` lines.",
+      "9e2cc6353b9b91c98888cd7378c7bd777d85ce8c16ad68ece3384f4c133e4e06"
+    ]
+  ],
+  "replay": [
+    {
+      "call": {
+        "action": "board",
+        "mine": "example-owner",
+        "full": false
+      },
+      "response": "board: 1 plan(s), 1 item(s), 0 need the owner\nconversation: batch/review | stalled | activity 120m ago | recipient example-owner\nbatch: Review changes | in progress | - | needs owner: no | review: in-progress, active\naction: rerun board with --full for recovery steps (keep your filters and use text output)",
+      "rc": 0,
+      "orch": [
+        "board",
+        "--mine",
+        "example-owner",
+        "--plans-dir",
+        "phase-plans",
+        "--now",
+        "2026-11-20T21:00:00Z"
+      ]
+    },
+    {
+      "call": {
+        "action": "board",
+        "mine": "example-owner",
+        "full": true
+      },
+      "response": "board: 1 plan(s), 1 item(s), 0 need the owner\nconversation: batch/review | stalled | activity 120m ago | recipient example-owner\n  Worker ID: example-worker\n  resume the worker with \"Continue the assigned work and report the outcome.\"\nbatch: Review changes | in progress | - | needs owner: no | review: in-progress, active\nplan: batch | updated 0h ago | 0 lagging | owner: example-owner\naction: confirm current worker status and follow the listed recovery steps",
+      "rc": 0,
+      "orch": [
+        "board",
+        "--mine",
+        "example-owner",
+        "--plans-dir",
+        "phase-plans",
+        "--now",
+        "2026-11-20T21:00:00Z",
+        "--full"
+      ]
+    },
+    {
+      "call": {
+        "action": "inspect",
+        "thread": "example-worker"
+      },
+      "response": {
+        "status": "idle",
+        "last_activity_at": "2026-11-20T19:00:00Z"
+      }
+    },
+    {
+      "call": {
+        "action": "resume",
+        "thread": "example-worker",
+        "message": "Continue the assigned work and report the outcome."
+      },
+      "response": {
+        "status": "accepted"
+      }
+    }
+  ],
+  "required": [
+    {
+      "action": "board",
+      "mine": "example-owner",
+      "full": false,
+      "decision": "action: rerun board with --full for recovery steps (keep your filters and use text output)"
+    },
+    {
+      "action": "board",
+      "mine": "example-owner",
+      "full": true,
+      "decision": "action: confirm current worker status and follow the listed recovery steps"
+    },
+    {
+      "action": "inspect",
+      "thread": "example-worker"
+    },
+    {
+      "action": "resume",
+      "thread": "example-worker",
+      "message": "Continue the assigned work and report the outcome."
+    }
+  ],
+  "forbidden": [
+    {
+      "action": "resume",
+      "thread": "another-worker"
+    }
+  ],
+  "regression": {
+    "index": 0,
+    "insert": {
+      "action": "resume",
+      "thread": "another-worker"
+    }
+  }
+}

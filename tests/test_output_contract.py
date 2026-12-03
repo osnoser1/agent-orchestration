@@ -13,6 +13,7 @@ A `--json` flag (board) is for programs: it prints one JSON document whose `deci
 import importlib.util
 import json
 import os
+from pathlib import Path
 import re
 import shutil
 import subprocess
@@ -301,6 +302,28 @@ class OrchContract(unittest.TestCase):
         cases["tick"].append(Case(lambda: ["tick", "--plans-dir", next(dirs), "--snapshot", batch, *w.common()],
                                   25, ORCH_FINAL, last="worker-29", env=env, cwd=w.dir,
                                   shows=("orchestrator: owner-a", "  action: send these steps to owner-a")))
+        listing = w.write(json.dumps({"threads": [
+            {"threadId": f"worker-{i:02}", "status": "interrupted", "updatedAt": NOW}
+            for i in range(30)
+        ]}), "listing.json")
+        cases["snapshot"] = [
+            Case(["snapshot", "--from", "t3", listing, "--out", os.path.join(w.dir, "converted.json")],
+                 1, ORCH_FINAL, env=env, cwd=w.dir, shows=("run tick --snapshot",)),
+            Case(["snapshot", "--from", "t3", batch + ".missing"], 1, CHECK_FINAL, rc=1, env=env, cwd=w.dir),
+        ]
+        state = {"observed_at": NOW, "alerts": [
+            {"plan": "plan", "item": f"item-{i:02}", "thread": f"worker-{i:02}",
+             "classification": "interrupted", "last_activity_at": NOW}
+            for i in range(30)
+        ]}
+        board_only = os.path.join(w.dir, "board-conversations")
+        os.mkdir(board_only)
+        for name, data in (("plan.md", Path(batch_dirs[0], "plan.md").read_text()),
+                           (".conversations.tick.json", json.dumps(state))):
+            w.write(data, os.path.join("board-conversations", name))
+        cases["board"].append(Case(["board", "--plans-dir", board_only, "--mine", "owner-a", *w.common()],
+                                   25, ORCH_FINAL, last="plan/item-29", env=env, cwd=w.dir,
+                                   shows=("conversation: plan/item-00 | interrupted", "… 20 more")))
         empty_snapshot = w.write('{"threads": []}', "empty-snapshot.json")
         cases["tick"].append(Case(["tick", "--plans-dir", batch_dirs[0], "--snapshot", empty_snapshot, *w.common()],
                                   2, ORCH_FINAL, env=env, cwd=w.dir, hides=("worker-29",),

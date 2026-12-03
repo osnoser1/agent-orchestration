@@ -32,13 +32,13 @@
   orch.py plan-check <plan.md> [--max-lines N] [--max-kb N]
   orch.py ledger-check [--repo NAME] [--repo-dir DIR] [--migrate] [--plans-dir DIR] [--ledger F] [--assets F] [--now ISO]
   orch.py retro-check --repo NAME [--dispatch ITEM | --file GROUP --claim ID [--rows N,... | --issue REF | --release]]
-  orch.py tick      <plan.threads.json> [--repo DIR] [--assets F] [--now ISO]
+  orch.py snapshot  --from t3 <listing.json>... [--out F]
+  orch.py tick      <plan.threads.json> [--repo DIR] [--assets F] [--now ISO] | [--plans-dir DIR] (--snapshot F | --from t3 <listing.json>...) [--mine THREAD]
   orch.py rebalance <plan.threads.json> --available provider:model[,...] [--repo DIR]
   orch.py review-round --ref ITEM [--run-id ID --result RESULT --base SHA --head SHA --evidence RESULT | --self --run-id ID | --text-only]
   orch.py prod-check --target PATH_OR_HOST [--landed | --active-incident ID | --plan-exception] [--observation-until ISO]
   orch.py report    --event ID --kind update|ack|resource-release|no-reply [--conversation-language TAG]
-  orch.py board     [--plans-dir DIR] [--publish F] [--json] [--repo DIR] [--assets F] [--now ISO]
-
+  orch.py board     [--mine THREAD] [--plans-dir DIR] [--publish F] [--json] [--repo DIR] [--assets F] [--now ISO]
 Exit codes (only the final `action:` line carries the decision):
   0  ok;  1  validation or invocation error
   2  no candidate meets the required tier (select / exhaust with selection args), no reviewer is usable, or no higher rung (escalate)
@@ -3805,6 +3805,7 @@ def _cleanup_stale_payload(out_path):
 def _build_launch_header(role, cand, same_rungs, switch_rung, max_esc, caps, ws, rubric_str, complexity, risk, deg_line=None, thresholds=(3, 3)):
     lines = [f"{role.upper()} — repeat this block, updated, at every phase boundary"]
     if role == "orchestrator":
+        lines.append("supervision: run orch.py board --mine <your-thread-id> at each phase boundary and follow its action")
         lines.append(f"model: {_cand_ref(cand)} (rung 1 of {len(same_rungs)})")
         lines.append("ladder: " + " -> ".join(_cand_ref(r) for r in same_rungs))
         if switch_rung:
@@ -7837,7 +7838,8 @@ def report_cmd(a):
         _action("restore ledger access to record this reporting event")
         return 1
     report = None if seen or silent else f"report once in {language}"
-    _action("; then ".join(filter(None, (item_hint, report))) or "none")
+    board_hint = "run orch.py board --mine <your-thread-id> and follow its action" if report and a.kind == "update" else None
+    _action("; then ".join(filter(None, (item_hint, report, board_hint))) or "none")
     return 0
 
 
@@ -9721,8 +9723,82 @@ _CONVERSATION_ALERTS = ("stalled", "failed", "interrupted", "cancelled", "quota"
 _CONTINUE_WORK = '"Continue the assigned work and report the outcome."'
 
 
-def _conversation_snapshot(path, max_id_chars):
-    rows = _map(_read_json(path)).get("threads")
+_LISTING_ADAPTERS = {
+    "t3": {
+        "rows": "threads", "id": "threadId", "activity": "updatedAt", "status": "status",
+        "blocked": "blockedOnThreadWait", "tasks": "pendingBackgroundTasks", "awaited": "awaited",
+        "statuses": {"preparing": "queued", "starting": "queued", "queued": "queued",
+                     "running": "running", "waiting": "waiting", "idle": "idle"},
+        "outcomes": {"completed": "completed", "failed": "failed", "interrupted": "interrupted",
+                     "cancelled": "cancelled", "rolled_back": "interrupted"},
+    },
+}
+
+
+def _adapt_listing_row(thread, adapter):
+    status = thread.get(adapter["status"])
+    if not isinstance(status, str):
+        status = "unknown"
+    outcome = adapter["outcomes"].get(status, "unknown")
+    tasks = thread.get(adapter["tasks"])
+    waiting = thread.get(adapter["blocked"]) is True or (
+        isinstance(tasks, list) and any(_map(task).get(adapter["awaited"]) is True for task in tasks))
+    row = {"id": thread.get(adapter["id"]),
+           "status": "waiting" if waiting else adapter["statuses"].get(status, "idle" if outcome != "unknown" else "unknown"),
+           "last_activity_at": thread.get(adapter["activity"]), "last_run_outcome": outcome}
+    if isinstance(tasks, list):
+        row["pending_background_work"] = bool(tasks)
+    return row
+
+
+def _adapt_listings(harness, paths, max_id_chars):
+    adapter = _LISTING_ADAPTERS[harness]
+    observations, invalid_ids = {}, []
+    for path in paths:
+        data = _map(_read_json(os.path.expanduser(path)))
+        page = _map(data.get("structuredContent", data)).get(adapter["rows"])
+        if not isinstance(page, list):
+            raise ValueError(f"provide {harness} listing JSON with a {adapter['rows']} array")
+        for thread in page:
+            row = _adapt_listing_row(_map(thread), adapter)
+            tid = row["id"]
+            if not _thread_id(tid, max_id_chars):
+                invalid_ids.append(row)
+                continue
+            activity = row["last_activity_at"]
+            stamp = _ts({"ts": activity}, require_offset=True)
+            order = (stamp is not None, stamp, activity is None)
+            if tid not in observations or order > observations[tid][0]:
+                observations[tid] = (order, row)
+    rows = [row for _, row in observations.values()]
+    return _conversation_snapshot({"threads": rows + invalid_ids}, max_id_chars)
+
+
+def snapshot_cmd(a):
+    _begin(a)
+    assets = _assets_at(_opt_str(a, "assets") or def_assets())
+    options = _board_options(assets, _project_options(a.repo))
+    try:
+        threads, notes = _adapt_listings(a.harness, a.listings, options["thread_id_max_chars"])
+        payload = json.dumps({"threads": list(threads.values())}, ensure_ascii=False) + "\n"
+        if a.out:
+            _atomic_text(os.path.expanduser(a.out), payload)
+        else:
+            print(payload, end="", flush=True)
+    except (ValueError, OSError) as exc:
+        decision = str(exc) if type(exc) is ValueError else "provide readable listing JSON and a writable --out file"
+        print("error: 1 problem(s); action: " + decision)
+        return 1
+    diagnostics = sys.stdout if a.out else sys.stderr
+    for note in notes:
+        print("note: " + note, file=diagnostics)
+    print("action: run tick --snapshot with the saved snapshot" if a.out
+          else "action: use the normalized JSON with tick --snapshot", file=diagnostics)
+    return 0
+
+
+def _conversation_snapshot(data, max_id_chars):
+    rows = _map(data).get("threads")
     if not isinstance(rows, list):
         raise ValueError("repair invalid conversation snapshot; provide a threads array")
     threads, seen, duplicates = {}, set(), set()
@@ -9897,10 +9973,11 @@ def _conversation_groups(alerts, claimed, day):
     return groups
 
 
-def _claim_conversations(state_path, alerts, now, day):
+def _claim_conversations(state_path, alerts, now, day, mine):
     with _file_lock(state_path + ".lock"):
         claimed = _read_nudge_days(state_path)
-        groups = _conversation_groups(alerts, claimed, day)
+        eligible = (r for r in alerts if mine is None or r["owning_thread"] == mine)
+        groups = _conversation_groups(eligible, claimed, day)
         selected = {}
         limit = None if _FULL else CAP
         for owner, records in list(groups.items())[:limit]:
@@ -9931,7 +10008,11 @@ def _conversation_refresh(unobserved, budget):
 def _batch_tick(a, pdir, options):
     now = get_now(_opt_str(a, "now"))
     try:
-        threads, notes = _conversation_snapshot(os.path.expanduser(a.batch_snapshot), options["board"]["thread_id_max_chars"])
+        max_id_chars = options["board"]["thread_id_max_chars"]
+        if a.harness:
+            threads, notes = _adapt_listings(a.harness, a.snapshot, max_id_chars)
+        else:
+            threads, notes = _conversation_snapshot(_read_json(os.path.expanduser(a.batch_snapshot)), max_id_chars)
     except (ValueError, OSError) as exc:
         decision = str(exc) if type(exc) is ValueError else "provide readable conversation snapshot JSON"
         print("error: 1 problem(s); action: " + decision)
@@ -9940,10 +10021,12 @@ def _batch_tick(a, pdir, options):
         observations = list(_conversation_observations(pdir, threads, options, now))
         alerts = [row for row in observations if row["classification"] in _CONVERSATION_ALERTS]
         day = _nudge_day(now, options["board"])
-        groups, selected = _claim_conversations(os.path.join(pdir, _CONVERSATION_STATE), alerts, now, day)
+        groups, selected = _claim_conversations(os.path.join(pdir, _CONVERSATION_STATE), alerts, now, day, a.mine)
     except (ValueError, OSError, TypeError):
         print("error: 1 problem(s); action: restore access to valid plan and conversation tick state")
         return 1
+    if a.mine is not None:
+        observations = [r for r in observations if r["owning_thread"] == a.mine]
     summary = {}
     for row in observations:
         kind = row["classification"]
@@ -9973,11 +10056,12 @@ def _batch_tick(a, pdir, options):
         if overflow := len(groups[owner]) - len(records):
             remaining = True
             print("  " + _more(overflow))
-        print(f"  action: send these steps to {shlex.quote(owner)}" if owner else
+        print("  action: follow these recovery steps" if a.mine else
+              f"  action: send these steps to {shlex.quote(owner)}" if owner else
               "  action: add Owner thread: <id> to each listed plan with its orchestrator's ID and rerun tick")
     if extra_owners:
         print(_more(extra_owners))
-    decisions = ["route the listed blocks"] if selected else []
+    decisions = (["follow the listed recovery steps"] if a.mine else ["route the listed blocks"]) if selected else []
     if remaining:
         decisions.append("rerun with --full to claim the remaining blocks and steps")
     unobserved = list(dict.fromkeys(r["thread"] for r in observations if r["classification"] == "unobserved"))
@@ -9996,15 +10080,18 @@ def tick_cmd(a):
     options = _tick_options(assets, policy)
     options["board"] = _board_options(assets, policy)
     options["ledger"] = def_ledger(ap)
-    if a.batch_snapshot:
-        if a.snapshot:
-            _action("use either tick <snapshot> or tick --snapshot <file> with --plans-dir")
+    if a.mine is not None and not _thread_id(a.mine, options["board"]["thread_id_max_chars"]):
+        _action("pass a valid owner conversation ID with --mine")
+        return 1
+    if a.harness or a.batch_snapshot:
+        if (a.harness and (a.batch_snapshot or not a.snapshot)) or (a.batch_snapshot and a.snapshot):
+            _action("choose tick --snapshot FILE or tick --from HARNESS LISTING...")
             return 1
         return _batch_tick(a, _plans_dir(a, ap), options)
-    if not a.snapshot or a.plans_dir:
+    if len(a.snapshot) != 1 or a.plans_dir or a.mine is not None:
         _action("pass tick <snapshot> or tick --plans-dir <dir> --snapshot <file>")
         return 1
-    path = os.path.realpath(os.path.expanduser(a.snapshot))
+    path = os.path.realpath(os.path.expanduser(a.snapshot[0]))
     state = path.removesuffix(_THREAD_SNAPSHOT) + ".tick.json"
     try:
         crossings, decision = _run_tick(a, ap, get_now(_opt_str(a, "now")), options, path, state)
@@ -11078,6 +11165,26 @@ def _board_conversations(pdir, plans, notes, options):
         return []
 
 
+def _board_conversation_lines(a, pdir, alerts, now):
+    for alert in alerts[:None if _FULL else CAP]:
+        activity = _ts({"ts": alert.get("last_activity_at")})
+        stamp = activity or _ts({"ts": alert["observed_at"]})
+        age = max(0, int((now - stamp).total_seconds() // 60))
+        label = "activity" if activity else "observed"
+        plan = alert["plan"]
+        recipient = alert["owning_thread"] or "unassigned"
+        if not _FULL:
+            plan, recipient = _shown(plan, 40), _shown(recipient, 40)
+        yield f"conversation: {plan}/{alert['item']} | {alert['classification']} | {label} {age}m ago | recipient {recipient}"
+        if _FULL:
+            if alert["thread"]:
+                yield f"  Worker ID: {alert['thread']}"
+            for step in _conversation_steps(a, pdir, [alert]):
+                yield "  " + step
+    if not _FULL and len(alerts) > CAP:
+        yield _more(len(alerts) - CAP)
+
+
 def _board_json(pdir, plans, nudges, skipped, unreadable, n_owner, options, decision, notes):
     item_keys = ("item", "title", "id", "state", "ref", "decision", "note", "after", "effective_state",
                  "group", "lagging", "readiness", "blockers", "threads")
@@ -11105,6 +11212,9 @@ def board_cmd(a):
     now = get_now(_opt_str(a, "now"))
     assets = _assets_at(ap)
     options = _board_options(assets, _project_options(a.repo))
+    if a.mine is not None and not _thread_id(a.mine, options["thread_id_max_chars"]):
+        _action("pass a valid owner conversation ID with --mine")
+        return 1
     publish = _opt_str(a, "publish")
     if a.nudge and publish:
         print("error: 1 problem(s); action: run --nudge separately from --publish")
@@ -11127,7 +11237,8 @@ def board_cmd(a):
         except (OSError, ValueError):
             unreadable.append(n)
             continue
-        records[n] = plan, snapshot
+        if a.mine is None or _owning_thread(plan, snapshot, options["thread_id_max_chars"]) == a.mine:
+            records[n] = plan, snapshot
 
     states = {}
     if a.reconcile or options["reconcile"]:
@@ -11156,6 +11267,10 @@ def board_cmd(a):
     notes = [_FORGE_NOTE.removeprefix("note: ")] if any(p["forge_incomplete"] for p in plans.values()) else []
     if nudge_note:
         notes.append(nudge_note)
+    alerts = _board_conversations(pdir, plans, notes, options) if names is not None else []
+    if alerts:
+        parts.append("confirm current worker status and follow the listed recovery steps" if _FULL and not a.json
+                     else "rerun board with --full for recovery steps (keep your filters and use text output)")
     if names is None:
         decision = f"ok: no plans folder at {_shown(_safe_path(pdir), 120)}; pass --plans-dir"
     elif parts:
@@ -11181,7 +11296,7 @@ def board_cmd(a):
                     for thread in threads[key]:
                         thread.update(surface=_rule_surface(rule), surface_rule=rule)
         data = _board_json(pdir, plans, nudges, skipped, unreadable, n_owner, options, decision, notes)
-        data["stalled_conversations"] = _board_conversations(pdir, plans, notes, options)
+        data["stalled_conversations"] = alerts
         rendered = json.dumps(data, ensure_ascii=False, indent=1) + "\n"
         if publish:
             try:
@@ -11206,6 +11321,8 @@ def board_cmd(a):
     print(f"board: {len(plans)} plan(s), {len(rows)} item(s), {n_owner} need the owner"
           + (f"; {n_threads} open thread(s)" if n_threads else "")
           + (f"; {len(unreadable)} unreadable" if unreadable else "") + (f"; skipped {skipped} file(s) without Current state" if skipped else ""))
+    for line in _board_conversation_lines(a, pdir, alerts, now):
+        print(line)
     owner = lambda r: "yes, " + cell(r["decision"]) if r["needs"] else "no" if r["needs"] is False else f"? ({cell(r['problem'])})"
     lines = [f"{cell(pl)}: {cell(r['item'])} | {cell(r['state'])} | {cell(r['ref'])} | needs owner: {owner(r)}"
              f" | {cell(r['id'])}: {r['group']}, {r['readiness']}"
@@ -11255,12 +11372,13 @@ EXAMPLES = {  # one example per subcommand, shown at the end of `<command> --hel
     "plan-check": "plan-check ~/.config/agent-orchestration/plans/queue.md",
     "ledger-check": "ledger-check --repo my-app",
     "retro-check": "retro-check --repo my-app",
-    "tick": "tick ~/.config/agent-orchestration/plans/queue.threads.json",
+    "snapshot": "snapshot --from t3 page-1.json page-2.json --out snapshot.json",
+    "tick": "tick --from t3 page-1.json page-2.json --mine owner-thread",
     "rebalance": "rebalance queue.threads.json --available pool-1:claude-sonnet-5-5,pool-2:claude-sonnet-5-5",
     "review-round": 'review-round --ref PR-42 --run-id review-1 --base "$base" --head "$head" --evidence unit:passed --result clean',
     "prod-check": "prod-check --target deploy/live/app --landed",
     "report": "report --event resource-42 --kind resource-release --conversation-language es",
-    "board": "board --plans-dir ~/.config/agent-orchestration/plans",
+    "board": "board --mine owner-thread",
 }
 
 
@@ -11302,7 +11420,7 @@ def build_parser():
             p.add_argument("--now", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust", "review-round", "select", "item") else None)
         elif n in ("policy", "classify"):
             p.add_argument("--assets")
-        if n not in ("log", "scope", "surface", "classify", "plan-check", "ledger-check", "retro-check", "tick", "board", "item", "prod-check", "report"):
+        if n not in ("log", "scope", "surface", "classify", "plan-check", "ledger-check", "retro-check", "tick", "snapshot", "board", "item", "prod-check", "report"):
             p.add_argument("--catalog", help=argparse.SUPPRESS if n in ("defer", "exhaust", "review-round") else None)
         if n == "check":
             p.add_argument("--lockfile")
@@ -11486,6 +11604,15 @@ def build_parser():
             p.add_argument("--json", action="store_true", help="output the item as JSON")
             p.add_argument("--apply", action="store_true", help="apply verified corrections from item sync")
             p.add_argument("--only", metavar="ID", help="focus item handoff on one item")
+        if n in ("board", "tick"):
+            p.add_argument("--mine", metavar="THREAD", help="show work owned by this conversation")
+        if n in ("snapshot", "tick"):
+            p.add_argument("--from", dest="harness", choices=_LISTING_ADAPTERS, required=n == "snapshot",
+                           help="normalize saved harness listing pages")
+        if n == "snapshot":
+            p.add_argument("listings", nargs="+", metavar="LISTING", help="JSON listing page files")
+            p.add_argument("--out", metavar="FILE", help="write reusable snapshot JSON")
+            p.add_argument("--repo", metavar="DIR", help="repository policy to use for conversation IDs")
         if n == "board":
             p.add_argument("--plans-dir", metavar="DIR", help="plan files (default: plans/ next to assets.yaml)")
             p.add_argument("--json", action="store_true", help="one JSON document for a dashboard, every row")
@@ -11494,7 +11621,7 @@ def build_parser():
             p.add_argument("--reconcile", action="store_true", help="check refs against the forge")
             p.add_argument("--nudge", action="store_true", help="claim daily nudges for delivery by the caller")
         if n == "tick":
-            p.add_argument("snapshot", nargs="?", help="single-plan status snapshot (<slug>.threads.json)")
+            p.add_argument("snapshot", nargs="*", metavar="FILE", help="single-plan snapshot or listing pages with --from")
             p.add_argument("--plans-dir", metavar="DIR", help="plans to join with --snapshot")
             p.add_argument("--snapshot", dest="batch_snapshot", metavar="FILE", help="one conversation snapshot for all plans")
             p.add_argument("--repo", metavar="DIR", help="repository policy to use for supervision")
@@ -11653,6 +11780,7 @@ def main():
         "plan-check": plan_check_cmd,
         "ledger-check": ledger_check_cmd,
         "retro-check": retro_check_cmd,
+        "snapshot": snapshot_cmd,
         "tick": tick_cmd,
         "rebalance": rebalance_cmd,
         "surface": surface_cmd,

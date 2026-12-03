@@ -6646,6 +6646,7 @@ class TestLaunchSpec(unittest.TestCase):
             hlines,
             [
                 "ORCHESTRATOR — repeat this block, updated, at every phase boundary",
+                "supervision: run orch.py board --mine <your-thread-id> at each phase boundary and follow its action",
                 "model: codex/gpt-6.2-sol @ medium (rung 1 of 2)",
                 "ladder: codex/gpt-6.2-sol @ medium -> codex/gpt-6.2-sol @ high",
                 "provider switch (phase boundary, ask the user first): claudeAgent/claude-opus-5-5 @ high",

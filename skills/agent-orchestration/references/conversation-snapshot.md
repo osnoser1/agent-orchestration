@@ -32,51 +32,17 @@ Run `scripts/orch.py tick --plans-dir <dir> --snapshot <file>` with one local JS
 | `wait_kind` | Optional `command`, `approval`, or `provider-reset` for a known active wait. |
 | `work_type` | Optional lowercase slug for the inactivity bound. Defaults to `implementer`. See [stall bounds](supervision.md#supervision-loop). |
 
-Use status and timestamps from the same observation. The tick skips invalid rows and ignores conflicting duplicate IDs. Its closing action names workers that need an observation. A known wait suppresses recovery. Active runs beyond the bound are slow. An idle worker past the bound is stalled while its assignment is in progress. A terminal outcome supplies the recovery step when background work is clear. A cancellation goes to the owning orchestrator for a decision.
+Use status and timestamps from the same observation. For a normalized snapshot file, tick skips invalid rows and ignores conflicting duplicate IDs. Its closing action names workers that need an observation. A known wait suppresses recovery. Active runs beyond the bound are slow. An idle worker past the bound is stalled while its assignment is in progress. A terminal outcome supplies the recovery step when background work is clear. A cancellation goes to the owning orchestrator for a decision.
 
-## T3 Code adapter example
+## Refresh on demand
 
-Collect unsettled threads across projects with `t3_thread_list`. If the tick names an unobserved ID, run a second listing pass with `settled: true`. Add the normalized rows for the missing IDs to the snapshot, then rerun the tick.
+Run `scripts/orch.py board --mine <your-thread-id>` for your plans' alerts from the latest tick. Follow its action to see recovery steps, and confirm the worker's current status before applying them. The board keeps displaying current assignments after tick has claimed their alerts. Use a fresh listing when you need a new observation.
 
-```javascript
-const outcomes = {
-  completed: "completed", failed: "failed", interrupted: "interrupted",
-  cancelled: "cancelled", rolled_back: "interrupted",
-};
-const statuses = {
-  preparing: "queued", starting: "queued", queued: "queued",
-  running: "running", waiting: "waiting", idle: "idle",
-};
+**T3 Code**. Call `t3_thread_list` with `allProjects: true`, `includeSubagents: true`, `settled: false`, and `limit: 100`. Save each page as JSON and pass its `nextCursor` as `cursor` on the next call until it is null. The adapter accepts the structured result or the tool envelope containing `structuredContent`.
 
-function normalize(thread) {
-  const outcome = outcomes[thread.status] ?? "unknown";
-  const tasks = thread.pendingBackgroundTasks;
-  const waiting = thread.blockedOnThreadWait || tasks?.some(task => task.awaited);
-  return {
-    id: thread.threadId,
-    status: waiting ? "waiting" : statuses[thread.status] ?? (outcome === "unknown" ? "unknown" : "idle"),
-    last_activity_at: thread.updatedAt ?? null,
-    last_run_outcome: outcome,
-    ...(Array.isArray(tasks) && {pending_background_work: tasks.length > 0}),
-  };
-}
-
-async function collectSnapshot(listThreads, settled = false) {
-  const threads = new Map();
-  let cursor;
-  do {
-    // listThreads calls t3_thread_list and returns its structured response.
-    const page = await listThreads({
-      allProjects: true, includeSubagents: true, settled, limit: 100,
-      ...(cursor != null && {cursor}),
-    });
-    for (const thread of page.threads) {
-      if (!threads.has(thread.threadId)) threads.set(thread.threadId, normalize(thread));
-    }
-    cursor = page.nextCursor;
-  } while (cursor != null);
-  return {threads: [...threads.values()]};
-}
+```sh
+scripts/orch.py tick --from t3 page-1.json page-2.json --mine owner-thread
+scripts/orch.py snapshot --from t3 page-1.json page-2.json --out snapshot.json
 ```
 
-Save the returned snapshot as JSON and run the tick. Use structured evidence to set `quota` and `reset_at`. The listing's generic failed status maps to `failed`.
+Replace `owner-thread` with your conversation ID. Use the first command to refresh the global board and claim recovery blocks for your plans. Omit `--mine` when routing blocks for all owners. Use the second command when you need reusable snapshot JSON for `tick --snapshot snapshot.json` or need to enrich observations with verified quota and reset details. Without `--out`, capture the JSON from stdout. Read notes and the decision line on stderr. Follow the closing action. If tick names an unobserved ID, gather the missing observations with `settled: true` and rerun with those pages as well. The adapter keeps the newest `updatedAt` per ID and the first observation when timestamps tie. The listing's generic failed status maps to `failed`.

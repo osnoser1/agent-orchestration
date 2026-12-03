@@ -1,0 +1,15 @@
+{
+  "days": {},
+  "observed_at": "2026-11-20T20:55:00+00:00",
+  "alerts": [
+    {
+      "plan": "batch",
+      "item": "review",
+      "thread": "example-worker",
+      "owning_thread": "example-owner",
+      "classification": "stalled",
+      "last_activity_at": "2026-11-20T19:00:00Z",
+      "stall_minutes": 60
+    }
+  ]
+}
