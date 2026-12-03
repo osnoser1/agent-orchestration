@@ -37,18 +37,18 @@ class CodexScheduling(unittest.TestCase):
         self.bin = self.root / "bin"
         self.bin.mkdir()
         self.codex = self.bin / "codex"
-        self.codex.write_text("#!/bin/sh\ntouch installed-unexpectedly\nexit 1\n", encoding="utf-8")
+        self.log = self.root / "codex-argv.txt"
+        self.codex.write_text('#!/bin/sh\nprintf "%s\\n" "$CODEX_HOME" "$@" > "$AO_CODEX_TEST_LOG"\n', encoding="utf-8")
         self.codex.chmod(0o700)
 
-    def run_orch(self, *argv, expected=0):
-        env = {**os.environ, "PATH": str(self.bin), "CODEX_HOME": str(self.root / "another home")}
-        assets = () if argv[:2] == ("schedule-codex", "resume") else ("--assets", str(self.assets))
-        proc = run_cli(ORCH, *map(str, argv), *assets, "--now", NOW, "--full",
+    def run_orch(self, *argv, expected=0, dispatched=False):
+        env = {**os.environ, "PATH": str(self.bin), "CODEX_HOME": str(self.root / "another home"),
+               "AO_CODEX_TEST_LOG": str(self.log)}
+        proc = run_cli(ORCH, *map(str, argv), "--assets", str(self.assets), "--now", NOW, "--full",
                        cwd=self.root, env=env, capture_output=True, text=True)
         self.assertEqual(proc.returncode, expected, proc.stdout + proc.stderr)
         self.assertEqual(proc.stderr, "")
-        self.assertFalse((self.root / "installed-unexpectedly").exists())
-        self.assertFalse((self.repo / "installed-unexpectedly").exists())
+        self.assertEqual(self.log.exists(), dispatched)
         return proc.stdout.splitlines()
 
     def launch_args(self):
@@ -61,7 +61,8 @@ class CodexScheduling(unittest.TestCase):
         self.assertEqual(payload["argv"][-2], "--")
         self.assertIn("100%", payload["argv"][-1])
         self.assertIn('service_tier="fast"', payload["argv"])
-        self.assertEqual(shlex.split(payload["command"])[3:-2], payload["argv"])
+        self.assertEqual(shlex.split(payload["command"])[5:-2], payload["argv"])
+        self.assertIn(f"CODEX_HOME={payload['codexHome']}", shlex.split(payload["command"]))
 
         self.run_orch(*self.launch_args(), "--resume", SESSION)
         payload = json.loads(self.payload.read_text())
@@ -69,18 +70,49 @@ class CodexScheduling(unittest.TestCase):
         self.assertEqual(payload["argv"][-3:-1], ["--", SESSION])
         prompt = "It's 100% ready. Continue with $literal."
         runs, timer, _, decision = self.run_orch(
-            "schedule-codex", "resume", "example", "--payload", self.payload,
+            "schedule-codex", "resume", "example", "--spec", self.spec, "--session", SESSION,
             "--at", "2026-11-21T08:15:00-05:00", "--prompt", prompt,
         )
         command = shlex.split(runs.removeprefix("runs: "))
         args = shlex.split(timer.removeprefix("timer: "))
-        self.assertEqual(command, [str(self.codex), *payload["argv"][1:-1], prompt])
+        self.assertEqual(command[1:7], [str(ORCH), "launch", str(self.spec), "--harness", "codex", "--resume"])
+        self.assertIn("--run-resume=" + prompt, command)
         self.assertEqual(args[args.index("--") + 1:], command)
         self.assertIn("--on-calendar=2026-11-21 13:15:00 UTC", args)
-        self.assertIn(f"--working-directory={self.repo}", args)
+        self.assertIn(f"--working-directory={self.root}", args)
         self.assertIn("--setenv=CODEX_HOME=" + payload["codexHome"], args)
         self.assertIn("--expand-environment=no", args)
         self.assertIn("installation is authorized", decision)
+
+    def test_resume_schedule_can_render_on_exhaustion_and_checks_state_at_execution(self):
+        self.assets.write_text(
+            "providers: [{id: codex, status: exhausted, exhausted_until: 2026-11-21T00:00:00Z}]\n",
+            encoding="utf-8",
+        )
+        self.run_orch("schedule-codex", "resume", "example", "--spec", self.spec, "--session", SESSION,
+                      "--at", "2026-11-21T00:02:00Z")
+        runtime = ("launch", self.spec, "--harness", "codex", "--resume", SESSION, "--run-resume=Continue.", "--no-probe")
+        self.run_orch(*runtime, expected=3)
+
+        home = self.root / "quota pool"
+        sessions = home / "sessions"
+        sessions.mkdir(parents=True)
+        row = ORCH.parents[3] / "tests" / "fixtures" / "golden" / "input" / "codex-sessions" / "2026" / "11" / "20"
+        quota = next(row.glob(f"*{SESSION}.jsonl"))
+        rollout = sessions / quota.name
+        rollout.write_bytes(quota.read_bytes())
+        self.assets.write_text(f"providers: [{{id: codex, status: ok, probe: {{kind: codex, codex_home: '{home}'}}}}]\n",
+                               encoding="utf-8")
+        self.run_orch(*runtime, "--codex-profile", "example-profile", dispatched=True)
+        self.assertEqual(self.log.read_text().splitlines()[:5],
+                         [str(home), "exec", "--profile", "example-profile", "resume"])
+        self.log.unlink()
+        lines = rollout.read_text().splitlines()
+        terminal = json.loads(lines[-1])
+        del terminal["payload"]["error"]
+        terminal["timestamp"] = "2026-11-20T20:00:00Z"
+        rollout.write_text("\n".join([*lines[:-1], json.dumps(terminal)]))
+        self.assertIn("check the session's current status", self.run_orch(*runtime)[-1])
 
     def test_routines_and_invalid_combinations(self):
         self.assets.write_text("preferences: {tick: {interval_minutes: 17}}\n", encoding="utf-8")

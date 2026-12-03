@@ -194,7 +194,7 @@ def matrix():
     schedule = [
         ["schedule-codex", "board", "example-board", "--calendar", "hourly", "--repo", "<TMP>", "--now", NOW, "--full"],
         ["schedule-codex", "tick", "example-tick", "--sessions", "<TMP>/codex-sessions", "--mine", "owner", "--now", NOW, "--full"],
-        ["schedule-codex", "resume", "example-resume", "--at", NOW, "--payload", "missing.json", "--now", NOW],
+        ["schedule-codex", "resume", "example-resume", "--at", NOW, "--spec", "missing.json", "--session", "00000000-0000-4000-8000-000000000001", "--now", NOW],
     ]
     receipt_assets = ["--assets", "<REPO>/tests/fixtures/behaviour/inputs/receipts.yaml"]
     scope = [["scope", "--base", "main", "--role", "orchestrator", "--task", "implementation", "--risk", "high",

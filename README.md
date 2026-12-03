@@ -70,6 +70,7 @@ python3 skills/agent-orchestration/scripts/orch.py select --complexity hard --ri
 python3 skills/agent-orchestration/scripts/orch.py select --role orchestrator --coordination 2 \
   --available antigravity:gemini-4-argon,antigravity:gemini-4-neon,claude:claude-opus-5-5
 python3 skills/agent-orchestration/scripts/orch.py launch task.launch.yaml
+python3 skills/agent-orchestration/scripts/orch.py schedule-codex board orchestration-board --calendar hourly  # dry run
 python3 skills/agent-orchestration/scripts/orch.py select --complexity standard --risk low --ui --ref "PR #42" \
   --available claude:claude-sonnet-5-5,antigravity:gemini-4-neon
 python3 skills/agent-orchestration/scripts/orch.py defer --ref PR-42 --role implementer --complexity standard --risk low \

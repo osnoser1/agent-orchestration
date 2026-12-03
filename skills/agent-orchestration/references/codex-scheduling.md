@@ -4,14 +4,13 @@ Render a user timer with `scripts/orch.py schedule-codex`. Read `runs:` for the 
 
 ## Resume after quota renewal
 
-Confirm the session is stopped, run `exhaust` or `select`, and follow its action. Use the wakeup time supplied by the quota decision. Render a resume payload using the original working directory and the selected provider, model, effort, and tier. Use a file outside the repository for the payload.
+Confirm the session is stopped, run `exhaust` or `select`, and follow its action. Use the wakeup time supplied by the quota decision and the original working directory. In the launch spec, list offers for the account that owns the session.
 
 ```sh
-scripts/orch.py launch worker.launch.yaml --harness codex --resume "$session_id" --out resume.json
-scripts/orch.py schedule-codex resume worker-quota --at "$resume_at" --payload resume.json
+scripts/orch.py schedule-codex resume worker-quota --at "$resume_at" --spec worker.launch.yaml --session "$session_id"
 ```
 
-The service runs `codex exec resume --json --model <model> -c 'model_reasoning_effort="<effort>"' -c 'service_tier="<tier>"' -- <uuid> '<prompt>'`, with the selected profile when supplied. It uses the saved working directory. The default prompt is “Continue the assigned work and report the outcome.” Use `--prompt` to override it. Cancel the timer with `systemctl --user stop worker-quota.timer` if the session resumes before the scheduled turn.
+The timer runs the printed launch command. At wakeup, launch probes and selects again. It resumes only if the local rollout still shows a stopped quota turn. For a session without a readable rollout, verify the stop and continue manually. Codex receives `codex exec resume --json --model <model> -c 'model_reasoning_effort="<effort>"' -c 'service_tier="<tier>"' -- <uuid> '<prompt>'` with the selected values. Pass the original `--codex-profile` when the session uses a profile. The default prompt is “Continue the assigned work and report the outcome.” Use `--prompt` to override it. Cancel the timer with `systemctl --user stop worker-quota.timer` after a manual resume.
 
 ## Refresh board and supervise workers
 

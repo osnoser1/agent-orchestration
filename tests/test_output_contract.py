@@ -214,7 +214,7 @@ class OrchContract(unittest.TestCase):
         cases["schedule-codex"] = [
             Case(["schedule-codex", "board", "example-board", "--calendar", "hourly", *w.common()],
                  8, ORCH_FINAL, env=env, cwd=w.dir, shows=("runs:", "timer:", "--on-calendar=hourly")),
-            Case(["schedule-codex", "resume", "example-resume", "--at", NOW, "--payload", "missing.json", "--now", NOW],
+            Case(["schedule-codex", "resume", "example-resume", "--at", NOW, "--spec", "missing.json", "--session", "00000000-0000-4000-8000-000000000001", "--now", NOW],
                  1, CHECK_FINAL, rc=1, env=env, cwd=w.dir, shows=("future --at",)),
         ]
         cases["status"] = [Case(["status", "claude", "low", *w.common()], 3, re.compile(r"^claude: low$"), env=env, cwd=w.dir)]

@@ -86,7 +86,7 @@ Use a `<name>.launch.yaml` spec (`assets/orchestrator.launch.example.yaml`) when
 
 ## Codex CLI dispatch and scheduling
 
-Run `scripts/orch.py launch <spec> --harness codex` for a CLI conversation. Follow its `action:` line and use the generated `command` field from the payload. Use the active CLI provider in discovery. For a named provider instance, pass its `--codex-profile` and verify the account before dispatch. A spec requesting a particular worktree base or branch requires an existing worktree. Create it first and set `workspace.strategy: existing_worktree`.
+Run `scripts/orch.py launch <spec> --harness codex` for a CLI conversation. Follow its `action:` line and use the generated `command` field from the payload. Use the active CLI provider in discovery. Match the account used for quota probing. For a named provider instance, configure its existing `probe.codex_home` or pass `--codex-profile`, then verify the account before dispatch. A spec requesting a particular worktree base or branch requires an existing worktree. Create it first and set `workspace.strategy: existing_worktree`.
 
 Record `thread.started.thread_id` from JSON output with `item --thread=<id>`. Compare the rollout's `turn_context` model and effort with the selection. For a provider change, use `item handoff` and launch that provider's CLI.
 
