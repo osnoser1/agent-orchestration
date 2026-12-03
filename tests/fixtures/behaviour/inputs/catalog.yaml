@@ -18,3 +18,11 @@ models:
     cost: normal
     scores: {high: 65}
     strengths: [general-coding, ui-ux-review, code-review]
+  - id: engine-a-review
+    name: Engine A Review
+    family: family-a
+    rating: rated
+    source: example
+    cost: normal
+    scores: {high: 64}
+    strengths: [code-review]

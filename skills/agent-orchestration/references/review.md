@@ -5,17 +5,18 @@ Reach this file at the reviewer step and for every re-review. Filters and rankin
 ## Reviewer selection
 - **Tier**: equal to the implementer's tier; `high` risk bumps the reviewer one tier up (capped at T4).
 - **Chosen at step start** (`SKILL.md` Step 3): run `scripts/orch.py probe`, then `select --role reviewer --implementer <model-id>` (bare `--implementer` also selects a reviewer) so the reviewer is ranked against the model that actually implemented.
-- **Fallback order** (the first step with a usable model wins and steps 2-5 are noted in the report; on `high` risk a pick at steps 2-5 also queues a cross-family re-review, a `preferred-review` follow-up with `needs: !<family>/<tier>`; it never blocks the review step (landing: `references/verification.md`, **Final check before landing (Step 5.4)**, item 6), except for **High-risk reviewer** below). Capability comes before independence: a below-tier reviewer misses defects, while a same-family tier-meeting reviewer with fresh context still catches most of them.
-  1. Different family meeting the reviewer tier. On a UI/UX task the primary already carries `ui-ux-review`, so this reviewer needs no `ui-ux-review`.
-  2. Same family, different model, meeting the reviewer tier, with fresh context.
-  3. Different family below the tier: the best score available.
-  4. Same family, different model, below the tier: the best score available, with fresh context.
-  5. Same model in a fresh conversation.
-- **High-risk reviewer (`stage` and `proceed`)**: on `high` risk, the review takes a reviewer meeting the reviewer tier (`rt`: fallback steps 1 and 2, or step 5 when the implementer's model meets `rt`) under `stage` and for provisional `proceed` work (implementer below the required tier, `references/fallbacks.md`). When none is usable but an `rt` model waits on quota renewal, `select` records a `resume` follow-up for `rt` and exits `4`. With no `rt` model waiting, the full fallback order applies.
+- **Fallback order**. Capability comes before independence. Start the first review in a fresh-context subagent or new conversation using the dispatch surface in `references/harnesses.md`. Select from discovery in this order:
+  1. Different family meeting the reviewer tier.
+  2. Same family, different model, meeting the reviewer tier.
+  3. Same model meeting the reviewer tier in a fresh conversation. Use a higher eligible effort when available.
+  4. Different family below the tier, best available score.
+  5. Same family below the tier, best available score.
+- **Relationship**. Record `same-family` or `cross-family` in the review receipt. A single-family harness treats an independent same-family review as complete. Follow the selection action for any quota hold. Pending review follow-ups appear only where discovery can satisfy them.
+- **High-risk reviewer (`stage` and `proceed`)**: on `high` risk, the review takes a reviewer meeting the reviewer tier (`rt`: fallback steps 1 through 3) under `stage` and for provisional `proceed` work (implementer below the required tier, `references/fallbacks.md`). When none is usable but an `rt` model waits on quota renewal, `select` records a `resume` follow-up for `rt` and exits `4`. With no `rt` model waiting, the full fallback order applies.
 - **From `select` only**: when Python is available, every reviewer, including a mid-review quota replacement, comes from a `select` `action:` line. When `select` answers `fix …`, correct that argument as the line says and rerun `select`. Pass `--role reviewer --implementer <model-id>` with the selection arguments to `scripts/orch.py exhaust` on a mid-review quota error so the script returns the next reviewer directly.
 - **Mid-review quota exhaustion**: reviewer children follow the same switch-in-place, new-child, scheduled-resume order as implementers (`references/harnesses.md`).
 - **Exclusions**: exhausted, emergency, pay-per-use, `policy: avoid`, and unrated models stay out at every step (`SKILL.md` Step 7 gates). Pass `--paths` from the brief for `Review-skip` policy. Pass `--exclude-provider` for each refusing instance named by `failure`.
-- **Reviewer output**: with `--implementer`, `select` adds a `[note] reviewer degraded` for steps 2-5, and with no usable reviewer (or a `high`-risk review waiting under `stage` or `proceed`) it exits `4`, `3`, or `2` (`references/quota-errors.md`), recording a `resume` follow-up on exit `4`; quota recovery then applies (`references/harnesses.md`).
+- **Reviewer output**. Follow the selection action when no usable model remains. Exit `4` records a `resume` follow-up for quota recovery.
 
 ## Re-reviews and evidence packs
 - **Re-reviews**: after fixes, run [the review gate](verification.md#final-check-before-landing-step-54) for the current range. Follow its `action:` line for the diff or range comparison. If the review was logged under a different name, pass `--repo-name NAME` to the gate. Continue the independent reviewer's context when the harness and pool allow it. Otherwise give a fresh reviewer the diff and prior findings.
@@ -33,13 +34,13 @@ Reach this file at the reviewer step and for every re-review. Filters and rankin
 
 ## Review receipts
 
-With `preferences.review.cross_family_high_risk` (default `false`, repo `Review-options` override), run `scope --base REF --ref ITEM --author P:M@E --author-role ROLE` at the committed head. Use the actual author's harness settings, including when a coordinator authored the patch. Use the same item in `review-round` and pass `--reviewer P:M@E --implementer MODEL` using the verified settings. Record the prior head with `--delta-from` for delta review. Use `land-check` for the current range before enqueuing.
+With `preferences.review.cross_family_high_risk` (default `false`, repo `Review-options` override), run `scope --base REF --ref ITEM --author P:M@E --author-role ROLE` at the committed head. Use the actual author's harness settings, including when a coordinator authored the patch. Use the same item in `review-round` and pass `--reviewer P:M@E --implementer MODEL` using the verified settings. Record the prior head with `--delta-from` for delta review. Pass current `--available` to `review-round` and `land-check` for the range before enqueuing.
 
-Classify judgment-based risk with the repo policy. The helper also matches changed paths against `High risk` globs and flags edits to the listed `source:` files. A required review must cover the full patch through a full review, an equivalent patch, or a qualifying chain of reviewed deltas. Follow the hold action if the qualified family is unavailable.
+Classify judgment-based risk with the repo policy. The helper also matches changed paths against `High risk` globs and flags edits to the listed `source:` files. A required review must cover the full patch through a full review, an equivalent patch, or a qualifying chain of reviewed deltas. Use [harness settings](harness-settings.md#review-requirement) to scope the family requirement. Follow the hold action when the current evidence is insufficient.
 
 For a repo with an existing review exception process, `allow_authorized_exception` (default `false` in `preferences.review` or repo `Review-options`) lets the owner record its approved `{repo, ref, base, head, approval}` under `preferences.review.authorized_exceptions` (default `[]`). Use the canonical repo and item, full SHAs, and approval link. Apply the repo's approval process before recording this entry. Forge attestation and findings gates still apply.
 
-*Done when*: the landing decision shows a qualifying review, an approved exception or a hold with the required recovery step. Report a recorded same-family fallback when the policy permits it.
+*Done when*: the landing decision shows a qualifying review, an approved exception or a hold with the required recovery step. Record the reviewer relation as evidence.
 
 ## Review attestation
 

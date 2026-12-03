@@ -10,7 +10,7 @@
   },
   "passages": [
     ["references/orchestrator.md", "## Route implementation", "444c86632cf3791f848f32ded14b95f1abb6fc0fa19f189e55290c1c826e280c"],
-    ["references/review.md", "## Review receipts", "8050f3c47370f4489d5fa85b49106207949ace053e62849549543bbc541ad9ca"]
+    ["references/review.md", "## Review receipts", "ac219515b8e49e060c882b27ed16f5fdc8f73c5ba4575fca2e187875ed33b267"]
   ],
   "replay": [
     {"call": {"action": "scope", "task": "implementation", "ref": "EX-41"}, "response": "action: select --role implementer and dispatch the worker with this brief", "orch": ["scope", "--repo", "checkout", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--role", "orchestrator", "--task", "implementation", "--risk", "high", "--outcome", "Update the index", "--stop", "Index counts agree", "--assets", "receipts.yaml", "--catalog", "catalog.yaml", "--now", "2026-11-20T21:00:00Z"], "rc": 0},

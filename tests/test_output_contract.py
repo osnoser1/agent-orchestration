@@ -138,7 +138,8 @@ class OrchWorld:
 class OrchContract(unittest.TestCase):
     def cases(self):
         w = OrchWorld(self)
-        pairs = ["claude:claude-opus-5-5"] + ["ex%02d:model-%d" % (i, i) for i in range(40)] + ["un%02d:mystery-%d" % (i, i) for i in range(9)]
+        pairs = ["claude:claude-opus-5-5", "ex00:gpt-6-2-sol"]
+        pairs += ["ex%02d:model-%d" % (i, i) for i in range(1, 40)] + ["un%02d:mystery-%d" % (i, i) for i in range(9)]
         avail = ",".join(pairs)  # 50 models
         assets = w.select_assets()
         env = w.env
@@ -431,7 +432,7 @@ class OrchContract(unittest.TestCase):
         return [
             Case(["land-check", "--ref", "PR-37", "--risk", "low", *w.common(lc_assets)], 2, ORCH_FINAL, env=w.env, cwd=w.dir, shows=("action: land now",)),
             Case(["land-check", "--ref", "PR-37", "--risk", "high", "--available", avail, *w.common(lc_assets)], 13, ORCH_FINAL, rc=3,
-                 last="need-14", env=w.env, cwd=w.dir, shows=("followup: preferred-review PR-37", "hold landing until")),
+                 env=w.env, cwd=w.dir, shows=("followup: preferred-review PR-37", "hold landing until")),
         ]
 
     def exhaust_cases(self, w, avail):
@@ -555,7 +556,7 @@ class OrchContract(unittest.TestCase):
             case(base(ui["proceed"], ui_avail, "--complexity", "standard", "--risk", "low", "--ui", "--ref", "a-ui"), 0,
                  r"^action: dispatch \S+ @ \S+ \(service_tier=default\) now; .*mark it provisional", "followup recorded: [ui-review] a-ui"),
             case(base(exhausted, both, "--complexity", "hard", "--risk", "medium", "--implementer", "gpt-6-2-sol"), 0,
-                 r"^action: dispatch reviewer \S+ @ \S+ \(service_tier=default\) now; state the reviewer degradation in the report", "[note] reviewer degraded"),
+                 r"^action: dispatch reviewer \S+ @ \S+ \(service_tier=default\) now; use a fresh review context; state the reviewer degradation in the report", "[note] reviewer degraded"),
             case(base(exhausted, both, "--complexity", "hard", "--risk", "high", "--implementer", "gpt-6-2-sol", "--ref", "a-rev-wait"), 4,
                  r"^action: hold the review until \S+; follow-up (?:recorded|in place): schedule its wakeup$",
                  "followup recorded: [resume] a-rev-wait"),
@@ -675,13 +676,13 @@ class OrchContract(unittest.TestCase):
             lines = ["preferences:", "  approved_emergency:"]
             lines.extend(f'    - {{target: "pool-{i:02d}:*", until: 2026-11-20T00:00:00Z}}' for i in range(19))
             lines.append("providers:")
-            return ["probe", *w.common(w.write("\n".join(lines) + "\n", "expired-approvals.yaml"))]
+            return ["--harness", "t3", "probe", *w.common(w.write("\n".join(lines) + "\n", "expired-approvals.yaml"))]
 
         return [
             Case(expired_approvals, 12, ORCH_FINAL, last="pool-18:*", env=w.env, cwd=w.dir,
                  shows=("expired approval: approved_emergency pool-00:*",)),
-            Case(["probe", *w.common(assets)], 12, ORCH_FINAL, rc=4, last="ex29", env=w.env, cwd=w.dir),
-            Case(["probe", *w.common(grouped)], 5, ORCH_FINAL, shows=("[not ok: Claude and GPT models]",), env=w.env, cwd=w.dir),
+            Case(["--harness", "t3", "probe", *w.common(assets)], 12, ORCH_FINAL, rc=4, last="ex29", env=w.env, cwd=w.dir),
+            Case(["--harness", "t3", "probe", *w.common(grouped)], 5, ORCH_FINAL, shows=("[not ok: Claude and GPT models]",), env=w.env, cwd=w.dir),
             Case(["probe", *w.common(unsaved)], 4, re.compile(r"^action: .*results not saved .*offer probe --init to the user"),
                  shows=("[note] no assets file",), env=w.env, cwd=w.dir),
         ]
