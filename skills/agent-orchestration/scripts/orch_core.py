@@ -1961,6 +1961,11 @@ def _known_window_blocker(scope, now):
     return bool(blocking)
 
 
+def _confirmed_short_blocker(scope, reset, now):
+    return (_is_error_exhaustion(scope) and not scope.get("unparsed")
+            and parse_time(scope.get("exhausted_until"), now) == reset)
+
+
 def _short_reset_target(catalog, assets, avail, meet, pick, tier, floor, now, *, ui=False, prefer_family=None,
                         implementer=None, allow_unknown_pace=False):
     """An equivalent tier-meeting spend-first offer whose current window limits clear soon."""
@@ -1989,13 +1994,12 @@ def _short_reset_target(catalog, assets, avail, meet, pick, tier, floor, now, *,
         mirrors_group = scopes and partitions_quota(p) and not _sampled_windows(p) and not _is_error_exhaustion(p)
         if st == "exhausted" and not mirrors_group:
             scopes.append(p)
-        confirmed = lambda scope: (_is_error_exhaustion(scope) and not scope.get("unparsed")
-                                   and parse_time(scope.get("exhausted_until"), now) == reset)
-        if scopes and all(confirmed(scope) for scope in scopes):
+        if (scopes and all(x["over_pace"] or x["pace_missing"] for x in meet)
+                and all(_confirmed_short_blocker(scope, reset, now) for scope in scopes)):
             return {**c, "confirmed_short_reset": True}
         if (scopes and c["policy"] == "spend-first"
                 and all(x["over_pace"] or unknown for x in meet)
-                and all(confirmed(scope) or _known_window_blocker(scope, now) for scope in scopes)):
+                and all(_confirmed_short_blocker(scope, reset, now) or _known_window_blocker(scope, now) for scope in scopes)):
             return c
     return None
 
@@ -4531,6 +4535,11 @@ def _relative_reset(msg, now):
     return None
 
 
+def _valid_local_instants(wall, tz):
+    instants = [wall.replace(tzinfo=tz, fold=fold).astimezone(timezone.utc) for fold in (0, 1)]
+    return [instant for instant in instants if instant.astimezone(tz).replace(tzinfo=None) == wall]
+
+
 def _absolute_reset(msg, now):
     tzm = re.search(r"\((UTC|GMT|[A-Za-z_][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+)+)\)", msg)
     try:
@@ -4600,10 +4609,12 @@ def _absolute_reset(msg, now):
             tz = ZoneInfo(tzm.group(1))
         except Exception:
             return None
-        m = re.search(r"\bresets?\s+(?:at\s+)?(\d{1,2}):(\d{2})\s*([ap]m)?\s*\(", msg, re.IGNORECASE)
+        m = re.search(r"\bresets?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*([ap]m)?\s*\(", msg, re.IGNORECASE)
         if m:
             hour, minute, meridiem = m.groups()
-            hour, minute = int(hour), int(minute)
+            if minute is None and meridiem is None:
+                return None
+            hour, minute = int(hour), int(minute or 0)
             if minute > 59 or (meridiem and not 1 <= hour <= 12) or (not meridiem and hour > 23):
                 return None
             if meridiem:
@@ -4615,16 +4626,12 @@ def _absolute_reset(msg, now):
                 wall = datetime(day.year, day.month, day.day, hour, minute)
                 for offset in range(1441):
                     current = wall + timedelta(minutes=offset)
-                    valid = []
-                    for fold in (0, 1):
-                        candidate = current.replace(tzinfo=tz, fold=fold)
-                        utc = candidate.astimezone(timezone.utc)
-                        if utc.astimezone(tz).replace(tzinfo=None) == current and utc > now:
-                            valid.append(utc)
-                    if valid:
-                        return min(valid).astimezone(tz)
+                    valid = _valid_local_instants(current, tz)
+                    future = [instant for instant in valid if instant > now]
+                    if future:
+                        return min(future).astimezone(tz)
                     # A valid time that has passed belongs to today, not a later minute.
-                    if any(current.replace(tzinfo=tz, fold=f).astimezone(timezone.utc).astimezone(tz).replace(tzinfo=None) == current for f in (0, 1)):
+                    if valid:
                         break
     return None
 

@@ -3270,9 +3270,12 @@ class TestQuotaPace(unittest.TestCase):
 
     def test_time_only_reset_with_zone(self):
         cases = (
+            ("2026-12-03T07:59:00Z", "resets 3am (America/Bogota)", "2026-12-03T08:00:00+00:00"),
+            ("2026-11-20T20:50:00Z", "reset at 4pm (America/Bogota)", "2026-11-20T21:00:00+00:00"),
             ("2026-12-03T08:29:00Z", "resets 3:40am (America/Bogota)", "2026-12-03T08:40:00+00:00"),
             ("2026-12-03T08:41:00Z", "resets 3:40am (America/Bogota)", "2026-12-04T08:40:00+00:00"),
             ("2026-12-03T08:29:00Z", "resets Dec 3, 3:40am (America/Bogota)", "2026-12-03T08:40:00+00:00"),
+            ("2026-03-08T07:30:00Z", "resets 2:30am (America/New_York)", "2026-03-09T06:30:00+00:00"),
             ("2026-03-08T06:00:00Z", "resets 2:30am (America/New_York)", "2026-03-08T07:00:00+00:00"),
             ("2026-11-01T04:00:00Z", "resets 1:30am (America/New_York)", "2026-11-01T05:30:00+00:00"),
             ("2026-11-01T05:45:00Z", "resets 1:30am (America/New_York)", "2026-11-01T06:30:00+00:00"),
@@ -3282,7 +3285,7 @@ class TestQuotaPace(unittest.TestCase):
                 self.assertEqual(orch.parse_reset(message, orch.get_now(now)).astimezone(orch.timezone.utc).isoformat(), expected)
         self.assertIsNone(orch.parse_reset("resets 3:40am (Invalid/Zone)", orch.get_now(cases[0][0])))
 
-    def test_confirmed_limit_without_sample_queues_reserve(self):
+    def test_confirmed_limit_without_sample_queues_instead_of_reserve(self):
         reserve = {**self.RESERVE, "observed_at": "2026-11-20T08:00:00Z"}
         for policy in ("normal", "spend-first", "preserve"):
             for reviewer in (False, True):
@@ -3292,6 +3295,19 @@ class TestQuotaPace(unittest.TestCase):
                                       now="2026-11-20T21:00:00Z")
                 self.assertEqual(rc, 0, out)
                 self.assertIn("action: queue only this step until 2026-11-20T16:12:00-05:00", out)
+
+    def test_hour_only_confirmed_limit_and_healthy_reserve(self):
+        pool = {"id": "subscription-b", "policy": "normal", "status": "ok"}
+        for used, expected in ((43, "queue only this step"), (1, "dispatch provider-a")):
+            with self.subTest(used=used):
+                reserve = {**self.RESERVE, "used_percent": used, "observed_at": "2026-11-20T08:00:00Z"}
+                rc, out = self.select(reserve, pool, command="exhaust",
+                                      command_args=(pool["id"], "resets 4pm (America/Bogota)"),
+                                      now="2026-11-20T20:50:00Z")
+                self.assertEqual(rc, 0, out)
+                self.assertIn("action: " + expected, out)
+                if used == 43:
+                    self.assertIn("until 2026-11-20T16:02:00-05:00", out)
 
     def test_confirmed_limit_with_missing_reserve_usage_and_fallback(self):
         reserve = {"id": "provider-a", "policy": "preserve", "status": "ok"}
