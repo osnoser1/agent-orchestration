@@ -10139,6 +10139,7 @@ _CODEX_QUOTA_ERRORS = {
     "usage_limit_exceeded", "rate_limit_exceeded", "api_key_spend_limit_exceeded",
     "project_spend_limit_exceeded", "organization_spend_limit_exceeded",
 }
+_CODEX_ZONED_RESET = re.compile(r"\b\d{4}-\d{2}-\d{2}[T ]\d{1,2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})\b")
 _CODEX_QUOTA_MESSAGE = re.compile(r"\b(?:usage limit|rate limit|quota)\s+(?:reached|exceeded)\b|\b(?:hit|exceeded) your usage limit\b", re.I)
 
 
@@ -10155,19 +10156,29 @@ def _codex_run_error(error, timestamp):
     reset = _ts({"ts": error.get("reset_at")}, require_offset=True)
     if reset is None and timestamp is not None:
         with suppress(ValueError, OverflowError):
-            reset = parse_reset(message, timestamp)
+            # Codex can localize absolute reset text without including its time zone.
+            reset = _relative_reset(message, timestamp)
+            if reset is None and (explicit := _CODEX_ZONED_RESET.search(message)):
+                reset = _absolute_reset(explicit.group(), timestamp)
     return "quota", reset.isoformat() if reset else None
+
+
+def _codex_session_id(value):
+    try:
+        return isinstance(value, str) and str(uuid.UUID(value)) == value
+    except ValueError:
+        return False
 
 
 def _codex_rollout(path):
     thread_id, turn_id, activity, reset = None, None, None, None
     status, outcome, turn_outcome = "unknown", "unknown", None
-    with open(path, encoding="utf-8") as rollout:
+    with open(path, "rb") as rollout:
         for line in rollout:
             try:
                 record = _map(json.loads(line))
-            except json.JSONDecodeError:
-                if not line.endswith("\n"):
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                if not line.endswith(b"\n"):
                     break  # Open writers may leave a partial final record.
                 raise
             payload = _map(record.get("payload"))
@@ -10194,12 +10205,13 @@ def _codex_rollout(path):
                 elif turn_outcome is not None:
                     continue  # A trailing completion must preserve the prior error or abort.
                 else:
-                    result, new_reset = ("interrupted" if kind == "turn_aborted" else "completed"), None
+                    interrupted = kind == "turn_aborted" and payload.get("reason") not in ("replaced", "review_ended")
+                    result, new_reset = ("interrupted" if interrupted else "completed"), None
             else:
                 continue
             if result is not None:
                 status, outcome, turn_outcome, reset = "idle", result, result, new_reset
-    if not isinstance(thread_id, str) or str(uuid.UUID(thread_id)) != thread_id:
+    if not _codex_session_id(thread_id):
         raise ValueError("missing canonical Codex session ID")
     row = {"id": thread_id, "harness": "codex", "status": status, "last_run_outcome": outcome,
            "last_activity_at": activity.isoformat() if activity else None}
@@ -10218,7 +10230,9 @@ def _codex_listing_rows(paths, _max_id_chars, wanted_ids=None):
             for folder, dirs, names in os.walk(path):
                 dirs.sort()
                 for name in sorted(fnmatch.filter(names, "rollout-*.jsonl")):
-                    if wanted_ids is None or name[-len(".jsonl") - 36:-len(".jsonl")] in wanted_ids:
+                    # The canonical basename starts with rollout-<19-character timestamp>-.
+                    thread_id = name.removeprefix("rollout-")[20:].removesuffix(".jsonl").partition("_")[0]
+                    if wanted_ids is None or thread_id in wanted_ids:
                         files[os.path.realpath(os.path.join(folder, name))] = None
         elif os.path.isfile(path):
             files[path] = None
@@ -10325,7 +10339,7 @@ def _conversation_snapshot(data, max_id_chars):
     for row in rows:
         t = _map(row)
         tid = t.get("id")
-        if not _thread_id(tid, max_id_chars):
+        if not _thread_id(tid, max_id_chars) or (t.get("harness") == "codex" and not _codex_session_id(tid)):
             invalid += 1
             continue
         if tid in seen:

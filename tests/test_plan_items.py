@@ -529,7 +529,7 @@ class PlanItems(unittest.TestCase):
         rows = json.loads(snapshot.read_text())["threads"]
         self.assertEqual([(row["status"], row["last_run_outcome"]) for row in rows],
                          [("idle", "quota"), ("idle", "interrupted"), ("idle", "completed"), ("running", "completed")])
-        self.assertEqual(rows[0]["reset_at"], "2026-11-20T21:02:00+00:00")
+        self.assertNotIn("reset_at", rows[0])
         self.assertEqual(rows[3]["last_activity_at"], "2026-11-20T19:04:00+00:00")
         self.plan.write_text(HEADER + "- Owner thread: example-owner\n", encoding="utf-8")
         for row in rows:
@@ -537,7 +537,7 @@ class PlanItems(unittest.TestCase):
         report = self.run_orch("tick", "--from", "codex", sessions, "--mine", "example-owner", "--full")
         self.assertIn("1 finished-unreported, 1 interrupted, 1 quota, 1 slow", report)
         self.assertIn("codex exec resume " + rows[1]["id"], report)
-        self.assertIn("reset 2026-11-20T21:02:00+00:00", report)
+        self.assertIn("confirm the worker is still stopped on quota", report)
         self.assertIn("codex exec resume " + rows[1]["id"],
                       self.run_orch("board", "--mine", "example-owner", "--full"))
         self.assertIn("action: none", self.run_orch("tick", "--snapshot", snapshot, "--mine", "example-owner"))
@@ -546,16 +546,38 @@ class PlanItems(unittest.TestCase):
         sessions = REPO_ROOT / "tests/fixtures/golden/input/codex-sessions"
         files = sorted(sessions.rglob("rollout-*.jsonl"))
         explicit = self.root / "renamed.jsonl"
-        explicit.write_bytes(files[2].read_bytes() + b'{"timestamp":')
+        explicit.write_bytes(files[2].read_bytes() + b'{"text":"\xc2')
         unassigned = self.root / "rollout-2026-11-20T19-00-00-00000000-0000-4000-8000-000000000099.jsonl"
         unassigned.write_text("invalid\n")
         self.run_orch("item", self.plan, "Completed", "--new", "--state", "running",
                       "--thread", "00000000-0000-4000-8000-000000000003")
-        report = self.run_orch("tick", "--from", "codex", self.root, explicit)
+        reverted = self.root / ("rollout-2026-11-20T19-00-00-00000000-0000-4000-8000-000000000003_"
+                                "00000000-0000-4000-8000-000000000097.jsonl")
+        explicit.rename(reverted)
+        report = self.run_orch("tick", "--from", "codex", self.root)
         self.assertIn("1 finished-unreported", report)
+        reverted.rename(explicit)
         self.assertNotIn("invalid", report)
         self.assertIn("skipped 1 unreadable or invalid Codex rollout",
                       self.run_orch("snapshot", "--from", "codex", self.root, explicit, "--out", self.root / "out.json"))
+
+    def test_codex_explicit_offsets_and_review_end(self):
+        worker = "00000000-0000-4000-8000-000000000001"
+        rollout = self.root / "rollout.jsonl"
+        source = next((REPO_ROOT / "tests/fixtures/golden/input/codex-sessions").rglob(f"*{worker}.jsonl"))
+        events = [json.loads(line) for line in source.read_text().splitlines()]
+        terminal = events[-1]["payload"]
+        terminal["error"]["message"] = "Usage limit reached. Try again at 2026-11-21T08:02:00-05:00."
+        output = self.root / "codex.json"
+        rollout.write_text("\n".join(map(json.dumps, events)))
+        self.run_orch("snapshot", "--from", "codex", rollout, "--out", output)
+        self.assertEqual(json.loads(output.read_text())["threads"][0]["reset_at"], "2026-11-21T08:02:00-05:00")
+
+        del terminal["error"]
+        terminal.update(type="turn_aborted", reason="review_ended")
+        rollout.write_text("\n".join(map(json.dumps, events)))
+        self.run_orch("snapshot", "--from", "codex", rollout, "--out", output)
+        self.assertEqual(json.loads(output.read_text())["threads"][0]["last_run_outcome"], "completed")
 
     def test_batch_tick_uses_work_type_bounds_and_skips_bad_snapshot_rows(self):
         worker = "thread:delegated-task:command%3Amcp%3Aabc%3Adelegate-task%3Areview-1"
