@@ -12,6 +12,12 @@ def _load_implementation():
     spec = spec_from_file_location(name, path)
     module = module_from_spec(spec)
     spec.loader.exec_module(module)
+    if not sys.dont_write_bytecode and spec.cached and os.path.isfile(spec.cached):
+        try:
+            with open(os.path.join(os.path.dirname(spec.cached), ".gitignore"), "x", encoding="utf-8") as ignore:
+                ignore.write("*\n")
+        except OSError:
+            pass
     return module
 
 

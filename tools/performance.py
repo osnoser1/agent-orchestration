@@ -1,5 +1,6 @@
 """Offline CLI timings and a profiled unittest budget for repo.py perf."""
 
+import io
 import json
 import math
 import os
@@ -11,6 +12,7 @@ import sys
 import tempfile
 from time import perf_counter, process_time
 import unittest
+from zipfile import ZipFile
 
 NOW = "2026-11-20T21:00:00Z"
 AVAILABLE = "codex:gpt-6.2-sol,claudeAgent:claude-opus-5-5"
@@ -35,45 +37,89 @@ def commands():
     }
 
 
-def measure(root, runs):
-    root = Path(root)
-    orch = root / "skills/agent-orchestration/scripts/orch.py"
+SKILL_PATH = "skills/agent-orchestration"
+ENTRY = Path(SKILL_PATH) / "scripts/orch.py"
+DEFAULT_BASE = "origin/main"
+
+
+def measure_sample(orch, inputs, name, argv):
+    with tempfile.TemporaryDirectory(prefix="ao-perf-") as tmp:
+        work = Path(tmp) / "work"
+        shutil.copytree(inputs, work)
+        for path in work.glob("*.md"):
+            os.utime(path, (1795204800, 1795204800))
+        home = str(Path(tmp) / "home")
+        env = {
+            "HOME": home, "USERPROFILE": home, "XDG_CONFIG_HOME": home,
+            "AGENT_ORCHESTRATION_ASSETS": str(work / "quota.yaml"),
+            "CLAUDE_CONFIG_DIR": home, "CODEX_HOME": home, "LANG": "C.UTF-8", "NO_COLOR": "1",
+            # No forge/probe executables, shared Git config, or credentials.
+            "PATH": "", "GIT_CONFIG_NOSYSTEM": "1",
+        }
+        started = perf_counter()
+        done = subprocess.run([sys.executable, "-I", str(orch), *argv], cwd=work, env=env,
+                              capture_output=True, timeout=30)
+        elapsed = (perf_counter() - started) * 1000
+        if done.returncode:
+            detail = (done.stderr or done.stdout).decode(errors="replace").strip().splitlines()
+            raise ValueError(f"{name} exited {done.returncode}: {(detail or ['no output'])[-1][:180]}")
+        return elapsed
+
+
+def measure(root, runs, base=None, *, sample=measure_sample):
+    matrix = commands()
     inputs = root / "tests/fixtures/golden/input"
-    result = {}
-    for name, argv in commands().items():
-        samples = []
-        for i in range(runs + 1):
-            with tempfile.TemporaryDirectory(prefix="ao-perf-") as tmp:
-                work = Path(tmp) / "work"
-                shutil.copytree(inputs, work)
-                for path in work.glob("*.md"):
-                    os.utime(path, (1795204800, 1795204800))
-                home = str(Path(tmp) / "home")
-                env = {
-                    "HOME": home, "USERPROFILE": home, "XDG_CONFIG_HOME": home,
-                    "AGENT_ORCHESTRATION_ASSETS": str(work / "quota.yaml"),
-                    "CLAUDE_CONFIG_DIR": home, "CODEX_HOME": home, "LANG": "C.UTF-8", "NO_COLOR": "1",
-                    # No forge/probe executables, shared Git config, or credentials.
-                    "PATH": "", "GIT_CONFIG_NOSYSTEM": "1",
-                }
-                started = perf_counter()
-                done = subprocess.run([sys.executable, "-I", str(orch), *argv], cwd=work, env=env,
-                                      capture_output=True, timeout=30)
-                elapsed = (perf_counter() - started) * 1000
-                if done.returncode:
-                    detail = (done.stderr or done.stdout).decode(errors="replace").strip().splitlines()
-                    raise ValueError(f"{name} exited {done.returncode}: {(detail or ['no output'])[-1][:180]}")
-                if i:
-                    samples.append(elapsed)
-        result[name] = round(statistics.median(samples), 1)
-    return result
+    trees = [base, root] if base is not None else [root]
+    samples = {tree: {name: [] for name in matrix} for tree in trees}
+    for round_index in range(runs + 1):
+        order = trees if round_index % 2 == 0 else trees[::-1]
+        for name, argv in matrix.items():
+            for tree in order:
+                elapsed = sample(tree / ENTRY, inputs, name, argv)
+                if round_index:
+                    samples[tree][name].append(elapsed)
+    medians = {tree: {name: round(statistics.median(values), 1) for name, values in rows.items()}
+               for tree, rows in samples.items()}
+    return medians[root], medians.get(base)
 
 
-def compare(measured, baseline, tolerance, absolute, out):
+def resolve_base(root, explicit):
+    ref = explicit or DEFAULT_BASE
+    try:
+        result = subprocess.run(["git", "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}"],
+                                cwd=root, capture_output=True, text=True, timeout=30)
+    except FileNotFoundError:
+        if explicit is None:
+            return None
+        raise
+    if result.returncode == 0:
+        return result.stdout.strip()
+    if explicit is not None:
+        raise ValueError(f"cannot resolve benchmark base {ref!r}")
+    return None
+
+
+def export_base(root, commit, destination):
+    archive = subprocess.run(["git", "archive", "--format=zip", commit, "--", SKILL_PATH],
+                             cwd=root, check=True, capture_output=True, timeout=30)
+    with ZipFile(io.BytesIO(archive.stdout)) as source:
+        source.extractall(destination)
+
+
+def load_baseline(path):
+    baseline = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(baseline, dict) or baseline.keys() != commands().keys() or any(
+        type(value) not in (int, float) or not 0 < value < math.inf for value in baseline.values()
+    ):
+        raise ValueError("baseline needs one positive median per command")
+    return baseline
+
+
+def compare(measured, baseline, tolerance, absolute, out, *, noise=0):
     failed = False
     for name, value in measured.items():
         reference = baseline[name]
-        limit = min(reference * (1 + tolerance / 100), absolute)
+        limit = min(reference + max(reference * tolerance / 100, noise), absolute)
         slower = value > limit
         failed |= slower
         out(f"{name}: {value:.1f} ms (baseline {reference:.1f}, limit {limit:.1f}) {'FAIL' if slower else 'ok'}")
@@ -82,6 +128,8 @@ def compare(measured, baseline, tolerance, absolute, out):
 
 def run(args, out, *, benchmark=measure, suite=None):
     try:
+        if args.base is not None and (args.suite or args.record_baseline):
+            raise ValueError("--base is only for latency comparisons")
         if args.suite:
             if not math.isfinite(args.suite_seconds) or args.suite_seconds <= 0:
                 raise ValueError("--suite-seconds must be positive and finite")
@@ -94,10 +142,12 @@ def run(args, out, *, benchmark=measure, suite=None):
             raise ValueError("--tolerance-percent must be nonnegative and finite")
         if not math.isfinite(args.absolute_ms) or args.absolute_ms <= 0:
             raise ValueError("--absolute-ms must be positive and finite")
+        if not math.isfinite(args.noise_ms) or args.noise_ms < 0:
+            raise ValueError("--noise-ms must be nonnegative and finite")
         root = Path(args.root).resolve()
-        path = root / args.baseline
+        path = root / (args.baseline or "tools/perf-baseline.json")
         if args.record_baseline:
-            measured = benchmark(root, args.runs)
+            measured, _ = benchmark(root, args.runs)
             if any(value > args.absolute_ms for value in measured.values()):
                 compare(measured, measured, 0, args.absolute_ms, out)
                 out("action: reduce latency below the absolute budget before recording the baseline")
@@ -115,17 +165,23 @@ def run(args, out, *, benchmark=measure, suite=None):
             compare(measured, measured, 0, args.absolute_ms, out)
             out("action: review and commit the recorded baseline")
             return 0
-        baseline = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(baseline, dict) or baseline.keys() != commands().keys() or any(
-            type(value) not in (int, float) or not 0 < value < math.inf for value in baseline.values()
-        ):
-            raise ValueError("baseline needs one positive median per command")
-        failed = compare(benchmark(root, args.runs), baseline, args.tolerance_percent, args.absolute_ms, out)
+        commit = resolve_base(root, args.base) if args.baseline is None else None
+        if commit:
+            with tempfile.TemporaryDirectory(prefix="ao-perf-base-") as tmp:
+                export_base(root, commit, tmp)
+                measured, baseline = benchmark(root, args.runs, Path(tmp))
+            source = f"base {commit[:12]}"
+        else:
+            baseline = load_baseline(path)
+            measured, _ = benchmark(root, args.runs)
+            source = "baseline file"
+        failed = compare(measured, baseline, args.tolerance_percent, args.absolute_ms, out, noise=args.noise_ms)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         out(f"error: perf: {str(exc).splitlines()[0][:250]}")
         out("error: 1 problem(s); action: correct the benchmark inputs and rerun perf")
         return 1
-    out("action: investigate the commands over budget and rerun perf" if failed else "action: paste this summary in the PR body")
+    action = "investigate the commands over budget and rerun perf" if failed else "paste this summary in the PR body"
+    out(f"action: {action} ({source})")
     return int(failed)
 
 
@@ -193,7 +249,6 @@ def run_suite(root, index, count, *, full=False):
 
 def profile_suite(index, count):
     import contextlib
-    import io
 
     cpu = process_time()
     stream = io.StringIO()

@@ -4,7 +4,9 @@ import contextlib
 import io
 import json
 from pathlib import Path
+import shutil
 import statistics
+import subprocess
 import sys
 import tempfile
 from time import process_time
@@ -16,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "skills/agent-orchestration/scripts"))
 import orch  # noqa: E402
-from tests._isolation import isolate_module as setUpModule  # noqa: E402, F401
+from tests._isolation import isolate_module as setUpModule, run_cli  # noqa: E402, F401
 from tools import performance, repo  # noqa: E402
 
 
@@ -119,6 +121,38 @@ class PerformanceGuard(unittest.TestCase):
         self.assertEqual([line.rsplit(" ", 1)[-1] for line in lines], ["FAIL", "FAIL", "ok"])
         self.assertFalse(performance.compare({"select": 121}, {"select": 100}, 25, 200, lambda _: None))
 
+    def test_noise_floor_allows_jitter_but_keeps_absolute_budget(self):
+        measured = {"jitter": 38, "regression": 43, "absolute": 151}
+        baseline = {"jitter": 32, "regression": 32, "absolute": 149}
+        lines = []
+        self.assertTrue(performance.compare(measured, baseline, 20, 150, lines.append, noise=10))
+        self.assertEqual([line.rsplit(" ", 1)[-1] for line in lines], ["ok", "FAIL", "FAIL"])
+
+    def test_measure_alternates_the_pair_and_discards_warmups(self):
+        head, base = ROOT / "candidate", ROOT / "base"
+        samples = iter([500, 600, 30, 50, 58, 36])
+        order = []
+
+        def sample(entry, inputs, name, argv):
+            self.assertEqual(inputs, head / "tests/fixtures/golden/input")
+            self.assertEqual((name, argv), ("select", ["select"]))
+            order.append(entry.relative_to(ROOT).parts[0])
+            return next(samples)
+
+        with patch.object(performance, "commands", return_value={"select": ["select"]}):
+            medians = performance.measure(head, 2, base, sample=sample)
+        self.assertEqual(order, ["base", "candidate", "candidate", "base", "base", "candidate"])
+        self.assertEqual(medians, ({"select": 33}, {"select": 54}))
+
+    def test_unavailable_default_ref_uses_committed_baseline(self):
+        args = repo.build_parser().parse_args(["perf", "--root", str(ROOT)])
+        measured = {name: 35.0 for name in performance.commands()}
+        lines = []
+        with patch.object(performance, "resolve_base", return_value=None):
+            self.assertEqual(performance.run(args, lines.append, benchmark=lambda *_: (measured, None)), 0)
+        self.assertEqual(len(lines), 11)
+        self.assertTrue(lines[-1].endswith("(baseline file)"))
+
     def test_suite_reports_parent_cpu_gap_and_enforces_wall_budget(self):
         result = {"count": 2, "parent_cpu": 1.0, "slowest": [(2.0, 0.6, "test_slow")]}
         with patch.object(performance, "perf_counter", side_effect=[1.0, 4.0]):
@@ -150,3 +184,29 @@ class PerformanceGuard(unittest.TestCase):
                                               orch_line_warning=7), 0)
             self.assertIn("+8 (warning:", lines[0])
             self.assertTrue(lines[-1].startswith("ok:"))
+
+
+class InstalledCache(unittest.TestCase):
+    def test_entry_keeps_bytecode_out_of_project_git_status(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            scripts = project / ".agents/skills/agent-orchestration/scripts"
+            scripts.mkdir(parents=True)
+            for name in ("orch.py", "orch_core.py"):
+                shutil.copyfile((ROOT / performance.ENTRY).with_name(name), scripts / name)
+
+            def git(*args):
+                return subprocess.run(["git", *args], cwd=project, check=True, capture_output=True, text=True).stdout
+
+            git("init", "--quiet", "--template=")
+            git("add", ".agents")
+            before = git("status", "--short", "--untracked-files=all")
+            output = run_cli(scripts / "orch.py", "--help", cwd=project, check=True, capture_output=True, text=True)
+            self.assertTrue(output.stdout.startswith("usage: orch.py"))
+            ignore = scripts / "__pycache__/.gitignore"
+            self.assertTrue(list(ignore.parent.glob("orch_core.*.pyc")))
+            self.assertEqual(ignore.read_text(encoding="utf-8"), "*\n")
+            self.assertEqual(git("status", "--short", "--untracked-files=all"), before)
+            ignore.write_text("# Local cache policy\n*\n", encoding="utf-8")
+            run_cli(scripts / "orch.py", "--help", cwd=project, check=True, capture_output=True)
+            self.assertEqual(ignore.read_text(encoding="utf-8"), "# Local cache policy\n*\n")
