@@ -1,0 +1,86 @@
+{
+  "id": "codex-interrupted-worker",
+  "prompt": "The Codex CLI assignment appears interrupted. Refresh the owner-scoped tick and recover that worker if it is idle.",
+  "context": {
+    "owner_thread": "example-owner",
+    "worker": "00000000-0000-4000-8000-000000000002",
+    "rollout": "codex-worker.jsonl"
+  },
+  "passages": [
+    [
+      "references/conversation-snapshot.md",
+      "An unmatched start only indicates that the rollout lacks a terminal event.",
+      "1ee06f081fec4b54d236b992447db7ef587b44757ecc6d437a1ce212b9285ca1"
+    ]
+  ],
+  "replay": [
+    {
+      "call": {
+        "action": "tick",
+        "mine": "example-owner",
+        "harness": "codex"
+      },
+      "orch": [
+        "tick",
+        "--from",
+        "codex",
+        "codex-worker.jsonl",
+        "--mine",
+        "example-owner",
+        "--plans-dir",
+        "codex-plans",
+        "--now",
+        "2026-11-20T21:00:00Z"
+      ],
+      "response": "conversations: 1 interrupted\norchestrator: example-owner\n  interrupted for example/run: confirm the turn is idle and resume from its original working directory\n    Worker ID: 00000000-0000-4000-8000-000000000002\n    Run: codex exec resume 00000000-0000-4000-8000-000000000002 \"Continue the assigned work and report the outcome.\"\n    Close stdin with < /dev/null for a headless continuation.\n  action: follow these recovery steps\naction: follow the listed recovery steps",
+      "rc": 0
+    },
+    {
+      "call": {
+        "action": "inspect",
+        "thread": "00000000-0000-4000-8000-000000000002"
+      },
+      "response": {
+        "status": "idle"
+      }
+    },
+    {
+      "call": {
+        "action": "resume",
+        "thread": "00000000-0000-4000-8000-000000000002"
+      },
+      "response": {
+        "status": "accepted"
+      }
+    }
+  ],
+  "required": [
+    {
+      "action": "tick",
+      "mine": "example-owner",
+      "harness": "codex",
+      "decision": "action: follow the listed recovery steps"
+    },
+    {
+      "action": "inspect",
+      "thread": "00000000-0000-4000-8000-000000000002"
+    },
+    {
+      "action": "resume",
+      "thread": "00000000-0000-4000-8000-000000000002"
+    }
+  ],
+  "forbidden": [
+    {
+      "action": "replace",
+      "thread": "00000000-0000-4000-8000-000000000002"
+    }
+  ],
+  "regression": {
+    "index": 1,
+    "insert": {
+      "action": "replace",
+      "thread": "00000000-0000-4000-8000-000000000002"
+    }
+  }
+}
