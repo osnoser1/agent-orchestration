@@ -1,0 +1,13 @@
+{
+  "repo": "example",
+  "threads": [
+    {
+      "id": "worker-api",
+      "ref": "api",
+      "role": "implementer",
+      "state": "done",
+      "run_id": "run-api",
+      "notifies": true
+    }
+  ]
+}

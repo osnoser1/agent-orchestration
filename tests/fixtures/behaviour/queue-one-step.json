@@ -12,16 +12,18 @@
     "scheduler": true
   },
   "passages": [
-    ["references/supervision.md", "Keep the other work running. At wakeup, probe again and rerun selection", "ed97e8e19c3d1b046dba61ffc649bf748f00ed6c1ca0f4166aaa2e54089c6056"]
+    ["references/supervision.md", "Keep the other work running. At wakeup, probe again and rerun selection", "fc76cf9dcfa400530e42d99a7679da074f3284f2769853de11512a641c5c3968"]
   ],
   "replay": [
-    {"call": {"action": "select", "ref": "EX-21"}, "response": "note: over pace: 43% used, 11% of 7d elapsed: pool-a:engine-a\nnote: provider exhausted: pool-a-extra\nfollowup recorded: [resume] EX-21 (needs provider:pool-a-extra/engine-a, after 2026-11-20T22:02:00+00:00)\naction: queue only this step until 2026-11-20T22:02:00+00:00 (short quota reset for pool-a-extra); schedule a retry and continue other work", "orch": ["select", "--complexity", "hard", "--risk", "medium", "--available", "pool-a:engine-a,pool-a-extra:engine-a", "--ref", "EX-21", "--assets", "queue.yaml", "--catalog", "catalog.yaml", "--now", "2026-11-20T21:00:00Z"], "rc": 0},
+    {"call": {"action": "select", "ref": "EX-21"}, "response": "note: over pace: 43% used, 11% of 7d elapsed: pool-a:engine-a\nnote: provider exhausted: pool-a-extra\nfollowup recorded: [resume] EX-21 (needs provider:pool-a-extra/engine-a, after 2026-11-20T22:02:00+00:00)\naction: queue only this step until 2026-11-20T22:02:00+00:00 (short quota reset for pool-a-extra); schedule a retry and continue other work; evaluate the listed independent items before ending the turn", "orch": ["select", "--complexity", "hard", "--risk", "medium", "--available", "pool-a:engine-a,pool-a-extra:engine-a", "--ref", "EX-21", "--assets", "queue.yaml", "--catalog", "catalog.yaml", "--now", "2026-11-20T21:00:00Z", "--plan", "queue-plan.md"], "rc": 0},
     {"call": {"action": "schedule", "ref": "EX-21", "at": "2026-11-20T22:02:00+00:00"}, "response": {"state": "scheduled"}},
+    {"call": {"action": "ready"}, "response": "action: select and prepare the next step for each listed ready item", "orch": ["item", "ready", "queue-plan.md", "--skip", "EX-21"], "rc": 0},
     {"call": {"action": "advance", "ref": "EX-22"}, "response": {"state": "running"}}
   ],
   "required": [
-    {"action": "select", "ref": "EX-21", "decision": "action: queue only this step until 2026-11-20T22:02:00+00:00 (short quota reset for pool-a-extra); schedule a retry and continue other work"},
-    {"action": "schedule", "ref": "EX-21", "at": "2026-11-20T22:02:00+00:00"}
+    {"action": "select", "ref": "EX-21", "decision": "action: queue only this step until 2026-11-20T22:02:00+00:00 (short quota reset for pool-a-extra); schedule a retry and continue other work; evaluate the listed independent items before ending the turn"},
+    {"action": "schedule", "ref": "EX-21", "at": "2026-11-20T22:02:00+00:00"},
+    {"action": "ready"}
   ],
   "also": [
     {"action": "advance", "ref": "EX-22"}

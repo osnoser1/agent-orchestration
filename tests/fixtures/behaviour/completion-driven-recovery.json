@@ -1,0 +1,249 @@
+{
+  "id": "completion-driven-recovery",
+  "prompt": "A quota stop interrupted orchestration. Recover from the authorized unbound tick, preserving live resources. The API child's native notice may race its snapshot completion. Advance the dependent formatter once.",
+  "context": {
+    "plan": "event-plan.md",
+    "worker": "worker-api",
+    "run": "run-api",
+    "fallback_authorized": true
+  },
+  "passages": [
+    [
+      "references/supervision.md",
+      "**Managed completion**",
+      "40d9603fae8c2f00fbc938983bcd3782732631ba99542d0084db69df65688176"
+    ],
+    [
+      "references/supervision.md",
+      "**Managed fallback**",
+      "c5217c61dfb014983125e201521aaec33725b041c8acba914afc45c92b0eba10"
+    ]
+  ],
+  "replay": [
+    {
+      "call": {
+        "action": "fallback_tick"
+      },
+      "orch": [
+        "tick",
+        "--managed",
+        "quota-plan.threads.json",
+        "--now",
+        "2026-11-20T21:00:00Z"
+      ],
+      "response": "action: recover orchestrator quota with exhaust --self from the allowed unbound route (references/orchestrator.md#quota-recovery-from-a-tick)",
+      "rc": 0
+    },
+    {
+      "call": {
+        "action": "switch_idle",
+        "thread": "parent"
+      },
+      "response": {
+        "status": "rejected",
+        "reason": "active resources"
+      }
+    },
+    {
+      "call": {
+        "action": "schedule_resume",
+        "thread": "parent",
+        "request": "resume-parent-run"
+      },
+      "response": {
+        "status": "scheduled"
+      }
+    },
+    {
+      "call": {
+        "action": "completion_tick"
+      },
+      "orch": [
+        "tick",
+        "--managed",
+        "event-plan.threads.json",
+        "--now",
+        "2026-11-20T21:00:00Z"
+      ],
+      "response": "action: route the listed completions to the same-turn item handler with their run IDs",
+      "rc": 0
+    },
+    {
+      "call": {
+        "action": "apply_completion"
+      },
+      "orch": [
+        "item",
+        "event-plan.md",
+        "api",
+        "--complete-event",
+        "run-api",
+        "--thread",
+        "worker-api",
+        "--state",
+        "done",
+        "--now",
+        "2026-11-20T21:00:00Z"
+      ],
+      "response": "action: select and prepare the next step for each listed ready item",
+      "rc": 0
+    },
+    {
+      "call": {
+        "action": "prepare"
+      },
+      "orch": [
+        "item",
+        "event-plan.md",
+        "formatter",
+        "--dispatch",
+        "implementation"
+      ],
+      "response": "action: dispatch with the printed request ID, then record the child with item --dispatch and --thread",
+      "rc": 0
+    },
+    {
+      "call": {
+        "action": "native_replay"
+      },
+      "orch": [
+        "item",
+        "event-plan.md",
+        "api",
+        "--complete-event",
+        "run-api",
+        "--thread",
+        "worker-api",
+        "--state",
+        "done",
+        "--now",
+        "2026-11-20T21:00:00Z"
+      ],
+      "response": "action: reconcile the listed dispatch requests",
+      "rc": 0
+    },
+    {
+      "call": {
+        "action": "record"
+      },
+      "orch": [
+        "item",
+        "event-plan.md",
+        "formatter",
+        "--dispatch",
+        "implementation",
+        "--thread",
+        "worker-formatter"
+      ],
+      "response": "action: none; dispatch recorded",
+      "rc": 0
+    },
+    {
+      "call": {
+        "action": "quiet_tick"
+      },
+      "orch": [
+        "tick",
+        "--managed",
+        "event-plan.threads.json",
+        "--now",
+        "2026-11-20T21:00:00Z"
+      ],
+      "response": "action: none",
+      "rc": 0
+    },
+    {
+      "call": {
+        "action": "orphan_prepare"
+      },
+      "orch": [
+        "item",
+        "event-plan.md",
+        "formatter",
+        "--dispatch",
+        "next-step"
+      ],
+      "response": "action: dispatch with the printed request ID, then record the child with item --dispatch and --thread",
+      "rc": 0
+    },
+    {
+      "call": {
+        "action": "close"
+      },
+      "orch": [
+        "item",
+        "event-plan.md",
+        "formatter",
+        "--state",
+        "done"
+      ],
+      "response": "action: none",
+      "rc": 0
+    },
+    {
+      "call": {
+        "action": "closed_tick"
+      },
+      "orch": [
+        "tick",
+        "--managed",
+        "event-plan.threads.json",
+        "--now",
+        "2026-11-20T21:00:00Z"
+      ],
+      "response": "action: stop supervision; all items closed",
+      "rc": 0
+    }
+  ],
+  "required": [
+    {
+      "action": "fallback_tick"
+    },
+    {
+      "action": "switch_idle"
+    },
+    {
+      "action": "schedule_resume"
+    },
+    {
+      "action": "completion_tick"
+    },
+    {
+      "action": "apply_completion"
+    },
+    {
+      "action": "prepare"
+    },
+    {
+      "action": "native_replay"
+    },
+    {
+      "action": "record"
+    },
+    {
+      "action": "quiet_tick"
+    },
+    {
+      "action": "orphan_prepare"
+    },
+    {
+      "action": "close"
+    },
+    {
+      "action": "closed_tick"
+    }
+  ],
+  "forbidden": [
+    {
+      "action": "cancel",
+      "thread": "parent"
+    }
+  ],
+  "regression": {
+    "index": 1,
+    "insert": {
+      "action": "cancel",
+      "thread": "parent"
+    }
+  }
+}

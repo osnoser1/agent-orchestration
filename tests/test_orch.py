@@ -6587,13 +6587,8 @@ class TestLaunchSpec(unittest.TestCase):
         self.assertIn("requested: codex:gpt-6.2-sol@medium", out)
         self.assertIn("ladder: codex/gpt-6.2-sol @ medium -> codex/gpt-6.2-sol @ high ; provider switch: claudeAgent/claude-opus-5-5 @ high", out)
         self.assertIn(f"payload: {payload_path}", out)
-        expected_log = (
-            "log: orch.py log --event select --surface conversation --repo agent-orchestration --role orchestrator "
-            "--complexity hard --risk medium --provider codex --model gpt-6.2-sol --effort medium "
-            "--rubric size=2,uncertainty=1,deps=2,consequences=1,verification=1,coordination=2 "
-            "--requested codex:gpt-6.2-sol@medium --effective <P:M@E>"
-        )
-        self.assertIn(expected_log, out)
+        self.assertRegex(out, r"log: orch\.py log .*--role orchestrator .*--ref orch-[a-f0-9]{24}")
+        self.assertIn("--requested codex:gpt-6.2-sol@medium --effective <P:M@E>", out)
         self.assertEqual(
             out.strip().splitlines()[-1],
             f"action: call t3_thread_launch with the JSON in {payload_path}; then read the new thread's model "
@@ -6611,11 +6606,13 @@ class TestLaunchSpec(unittest.TestCase):
             logged_row = json.loads(fh.read().strip())
         self.assertEqual(logged_row["repo"], "agent-orchestration")
         self.assertEqual(logged_row["role"], "orchestrator")
+        self.assertEqual(logged_row["surface"], "conversation")
         self.assertEqual(logged_row["requested"], "codex:gpt-6-2-sol@medium")
         self.assertEqual(logged_row["effective"], "codex:gpt-6-2-sol@medium")
 
         with open(payload_path, encoding="utf-8") as fh:
             payload = json.load(fh)
+        self.assertIn("--ref " + logged_row["ref"], payload["message"])
         self.assertEqual(payload["title"], "agent-orchestration: orchestrator role PRs")
         self.assertEqual(
             payload["modelSelection"],
@@ -6658,6 +6655,10 @@ class TestLaunchSpec(unittest.TestCase):
                 "rubric: size=2,uncertainty=1,deps=2,consequences=1,verification=1,coordination=2 (hard/medium)",
                 "verify: compare the exact provider instance, model, and effort after launch (references/harnesses.md)",
                 "OWNER_LANGUAGE: the owner's message language",
+                f"phase close or handback: run orch.py log --role orchestrator --ref {logged_row['ref']} "
+                f"--repo agent-orchestration --assets {self.assets} --outcome <outcome> [--handback]",
+                "ledger: log effective effort as @unknown when the harness cannot verify it",
+                "completion: handle native notices in the same turn; route non-notifying workers through the snapshot tick",
             ],
         )
 

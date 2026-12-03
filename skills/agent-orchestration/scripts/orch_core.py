@@ -2122,7 +2122,7 @@ def _eval_select_reviewer(
     }
 
 
-def _parse_pme(val, allow_slash=False):
+def _parse_pme(val, allow_slash=False, allow_unknown=False):
     """Parse `provider:model@effort` (and `provider/model @ effort` if `allow_slash`) -> `(provider, model, effort)` or None."""
     if not isinstance(val, str) or not val.strip() or not val.isprintable() or ";" in val:
         return None
@@ -2137,15 +2137,15 @@ def _parse_pme(val, allow_slash=False):
     else:
         return None
     prov, mid, eff = prov.strip(), mid.strip(), eff.strip().lower()
-    if not prov or not mid or any(c.isspace() for c in prov) or eff not in EFFORT_ORDER:
+    if not prov or not mid or any(c.isspace() for c in prov) or (eff not in EFFORT_ORDER and not (allow_unknown and eff == "unknown")):
         return None
     return prov, mid, eff
 
 
-def _canon_pme(val, catalog, key=False):
+def _canon_pme(val, catalog, key=False, allow_unknown=False):
     """Parse `--requested`/`--effective` to `provider:model-id@effort` or None. The provider id stays verbatim (it must match
     assets.yaml and the harness); `key=True` normalises it for comparing and grouping rows (old lowercase and verbatim alike)."""
-    parsed = _parse_pme(val, allow_slash=True)
+    parsed = _parse_pme(val, allow_slash=True, allow_unknown=allow_unknown)
     if not parsed:
         return None
     prov, mid, eff = parsed
@@ -3182,14 +3182,50 @@ def surface_cmd(a):
     return 0
 
 
+def _selection_plan(a):
+    if not (value := _opt_str(a, "plan")):
+        return None
+    ap = _opt_str(a, "assets") or def_assets()
+    plan = _read_plan(_item_path(a, value, ap), strict=True)
+    item = _opt_str(a, "ref")
+    if not item or not any(r["id"] == item for r in _item_rows(plan)):
+        raise ValueError("pass the current plan item's stable ID with --ref")
+    return plan, _dispatch_receipts(plan["path"])
+
+
+def _selection_action(a, plan, decision):
+    if plan is not None:
+        ap = _opt_str(a, "assets") or def_assets()
+        options = _board_options(_assets_at(ap), _project_options(None))
+        source, receipts = plan
+        rows = _ready_items(source, options, receipts, [a.ref])
+        for row in _capped(rows):
+            print(f"independent: {_shown(row['id'], 60)} {_handoff_text(row['title'])}")
+        if rows:
+            suffix = "; evaluate the listed independent items before ending the turn"
+            if len("action: " + decision + suffix) <= PLAN_LINE_MAX:
+                decision += suffix
+            else:
+                print("batch: evaluate the listed independent items before ending the turn")
+    _action(decision)
+
+
 def select(a):
     _begin(a)
+    try:
+        plan = _selection_plan(a)
+    except (OSError, ValueError) as exc:
+        _action(str(exc) if type(exc) is ValueError else "restore the selection plan and its receipts")
+        return 1
     res = _eval_select(a, record_followups=True, manual_reset=True, note_pending=True)
     if rule := _opt_str(a, "surface_rule"):
         print(f"surface: {_rule_surface(rule)} ({rule})")
     for line in res["lines"]:
         print(line)
-    _action(res["action"])
+    if res["kind"] in ("stage", "queue_step", "hold", "ask", "gate", "stop"):
+        _selection_action(a, plan, res["action"])
+    else:
+        _action(res["action"])
     return res["rc"]
 
 
@@ -3391,7 +3427,7 @@ def _free_result_is_no_worse(res_all, res_free):
     return True
 
 
-def _defer_refuse(res, ref):
+def _defer_refuse(res, ref, emit=_action):
     """Print refusal lines and action for a `defer` call where `select` would dispatch or stage; return exit 5."""
     for line in res["lines"]:
         print(line)
@@ -3408,11 +3444,11 @@ def _defer_refuse(res, ref):
         act = f"launch the orchestrator on {_dispatch_ref(res['candidate'])}; do not defer {ref}" + _orch_action_suffix(res.get("switch_rung"), name_rung=True)
     else:
         act = res["action"] + f"; do not defer {ref}"
-    _action(act)
+    (emit if res["kind"] == "stage" else _action)(act)
     return 5
 
 
-def _defer_hold_or_stop(res, ap, ref, now, extra_lines=()):
+def _defer_hold_or_stop(res, ap, ref, now, extra_lines=(), emit=_action):
     """Print hold/ask/stop output for `defer`, recording a `resume` follow-up for `ui_fallback: defer`; return 0."""
     if res["kind"] == "hold" and res.get("pref_need"):
         pref_need = res["pref_need"]
@@ -3424,13 +3460,13 @@ def _defer_hold_or_stop(res, ap, ref, now, extra_lines=()):
             print(line)
         print(rline)
         fu_msg = "follow-up in place: schedule its wakeup" if status == "in_place" else "follow-up recorded: schedule its wakeup"
-        _action(f"hold until {when or 'the preferred model renews (time unknown)'} (preferred {pref_need} exhausted); {fu_msg}")
+        emit(f"hold until {when or 'the preferred model renews (time unknown)'} (preferred {pref_need} exhausted); {fu_msg}")
         return 0
     for line in res["lines"]:
         print(line)
     for line in extra_lines:
         print(line)
-    _action(res["action"])
+    emit(res["action"])
     return 0
 
 
@@ -3444,6 +3480,15 @@ def defer_cmd(a):
         print("error: defer requires --ref <item>")
         _action("rerun defer with --ref <item>")
         return 1
+
+    try:
+        plan = _selection_plan(a)
+    except (OSError, ValueError) as exc:
+        _action(str(exc) if type(exc) is ValueError else "restore the selection plan and its receipts")
+        return 1
+
+    def emit(decision):
+        _selection_action(a, plan, decision)
 
     user_hold = _opt_bool(a, "user_hold")
     needs = _opt_str(a, "needs")
@@ -3486,7 +3531,7 @@ def defer_cmd(a):
         status, line = _record_resume_lines(ap, ref, canon_needs, after, now, on_recovery=on_rec)
         print(line)
         fu_msg = "follow-up in place: schedule its wakeup" if status == "in_place" else "follow-up recorded: schedule its wakeup"
-        _action(f"hold {ref} as the user asked; {fu_msg}")
+        emit(f"hold {ref} as the user asked; {fu_msg}")
         return 0
 
     if needs or after or on_rec:
@@ -3585,8 +3630,8 @@ def defer_cmd(a):
             _action(res["action"])
             return 1
         if res["kind"] in dispatch_kinds:
-            return _defer_refuse(res, ref)
-        return _defer_hold_or_stop(res, ap, ref, now)
+            return _defer_refuse(res, ref, emit)
+        return _defer_hold_or_stop(res, ap, ref, now, emit=emit)
 
     # One or more pools are at cap: evaluate the full set first (dry, no follow-up write yet).
     res_all = _eval_select(sel_a, record_followups=False)
@@ -3602,13 +3647,13 @@ def defer_cmd(a):
         if res_real["kind"] == "ask" and capped_labels:
             cap_txt = ", ".join(f"{lbl} ({cnt}/{pool_cap})" for lbl, cnt in capped_labels)
             cap_notes = (f"note: pool(s) at cap: {cap_txt}",)
-        return _defer_hold_or_stop(res_real, ap, ref, now, extra_lines=cap_notes)
+        return _defer_hold_or_stop(res_real, ap, ref, now, extra_lines=cap_notes, emit=emit)
 
     # If the pool select picked (Phase 1 pool for stage) is NOT capped, refuse with that exact result.
     cap_hit = _cand_cap_match(res_all["candidate"], capped_lookup)
     if cap_hit is None:
         res_real = _eval_select(sel_a, record_followups=True)
-        return _defer_refuse(res_real, ref)
+        return _defer_refuse(res_real, ref, emit)
 
     # The picked pool IS capped: accept a free-pool candidate only when it is no worse.
     if uncapped_pairs:
@@ -3616,13 +3661,13 @@ def defer_cmd(a):
         res_free_dry = _eval_select(free_a, record_followups=False)
         if _free_result_is_no_worse(res_all, res_free_dry):
             res_free = _eval_select(free_a, record_followups=True)
-            return _defer_refuse(res_free, ref)
+            return _defer_refuse(res_free, ref, emit)
 
     # No equivalent uncapped pool would dispatch -> queue for the next batch on the capped pool.
     pool_label, busy_n = cap_hit
     for line in res_all["lines"]:
         print(line)
-    _action(f"queue {ref} for the next batch (pool {pool_label} at cap {busy_n}/{pool_cap}); treat as a batch cap, not a quota wait")
+    emit(f"queue {ref} for the next batch (pool {pool_label} at cap {busy_n}/{pool_cap}); treat as a batch cap, not a quota wait")
     return 0
 
 
@@ -3977,20 +4022,37 @@ def launch_cmd(a):
         header_lines.append(f"worker self-review: {mode} (references/brief-template.md)")
     if plan_path:
         flags = ["--multi-item" if parsed["multi_item"] else "--check-plan"]
-        if a.plans_dir:
-            flags.extend(("--plans-dir", os.path.abspath(os.path.expanduser(a.plans_dir))))
+        if plans_dir := _opt_str(a, "plans_dir"):
+            flags.extend(("--plans-dir", os.path.abspath(os.path.expanduser(plans_dir))))
         resume = _item_action(a, "handoff", plan_path, None, *flags, portable=True)
         header_lines.append(f"resume: run {resume} and follow its action")
     owner_language = _owner_language(_map(assets), policy, conversation)
     header_lines.append(f"OWNER_LANGUAGE: {owner_language}")
     slug = norm(parsed["title"])[:48].strip("-") or "task"
     ts_tag = now.astimezone(timezone.utc).strftime("%Y%m%d%H%M")
+    request_id = f"launch-{slug}-{prov}-{h_mid}-{cand['effort']}-{ts_tag}"
+    repo_base = os.path.basename((repo_dir or os.getcwd()).rstrip("/\\")) or "unknown"
+    phase_ref = None
+    if role == "orchestrator":
+        phase_ref = "orch-" + hashlib.sha256(request_id.encode()).hexdigest()[:24]
+        log_args = ["--role", role, "--ref", phase_ref, "--repo", repo_base]
+        if os.path.realpath(ap) != os.path.realpath(def_assets()):
+            log_args.extend(("--assets", os.path.abspath(os.path.expanduser(ap))))
+        header_lines.append("phase close or handback: run orch.py log " + shlex.join(log_args) + " --outcome <outcome> [--handback]")
+        header_lines.append("ledger: log effective effort as @unknown when the harness cannot verify it")
+        header_lines.append("completion: handle native notices in the same turn; route non-notifying workers through the snapshot tick")
+    if plan_path and parsed["multi_item"]:
+        ready = _item_action(a, "ready", plan_path, None, portable=True)
+        header_lines.append(f"stage or hold: give select/defer --plan {shlex.quote(plan_path)} and --ref <item-id>; apply the wakeup and advance independent items")
+        header_lines.append(f"ready work: run {ready} and follow its action")
+        header_lines.append("completion: commit the verified result with item --complete-event <run-id> --thread <child-id> --state <state>; follow its action")
+        header_lines.append("fallback: use tick --managed with the plan's thread snapshot; see references/supervision.md")
     payload = {
         "title": parsed["title"],
         "message": "\n".join(header_lines) + "\n\n" + parsed["brief_text"],
         "modelSelection": {"instanceId": prov, "model": h_mid, "options": options},
         "workspaceStrategy": ws_strat,
-        "clientRequestId": f"launch-{slug}-{prov}-{h_mid}-{cand['effort']}-{ts_tag}",
+        "clientRequestId": request_id,
     }
     try:
         if os.path.dirname(os.path.abspath(out_path)):
@@ -4006,7 +4068,6 @@ def launch_cmd(a):
         return 1
 
     req_str = f"{prov}:{h_mid}@{cand['effort']}"
-    repo_base = os.path.basename((repo_dir or os.getcwd()).rstrip("/\\")) or "unknown"
     print(role_head)
     print(f"requested: {req_str}")
     if role == "orchestrator":
@@ -4025,11 +4086,14 @@ def launch_cmd(a):
     print(f"payload: {out_path}")
     # Runnable as written once --effective is filled in. Optional flags (log defaults: --event select, --repo = cwd
     # basename, --surface subagent) are dropped in this order only to keep the line within the output contract.
-    optional = [("--event", "select"), ("--surface", "conversation"), ("--repo", repo_base)]
+    optional = [("--event", "select"), ("--surface", "conversation"), ("--repo", shlex.quote(repo_base))]
+    if phase_ref and os.path.realpath(ap) != os.path.realpath(def_assets()):
+        optional.insert(0, ("--assets", shlex.quote(os.path.abspath(os.path.expanduser(ap)))))
     tier_flag = " --service-tier fast" if cand["service_tier"] == "fast" else ""
     required = (
         f"--role {role} --complexity {complexity} --risk {risk} --provider {prov} --model {h_mid} "
         f"--effort {cand['effort']}{tier_flag} --rubric {rubric_str} --requested {req_str} --effective <P:M@E>"
+        + (f" --ref {phase_ref}" if phase_ref else "")
     )
     dropped = []
     while True:
@@ -5923,9 +5987,10 @@ def _append_ledger(ledger_path, entry, dedup_keys=()):
     os.makedirs(os.path.dirname(os.path.abspath(ledger_path)), exist_ok=True)
     with _file_lock(os.path.realpath(ledger_path) + ".lock"):
         if dedup_keys and any(all(row.get(k) == entry[k] for k in dedup_keys) for _, row in _ledger_entries(ledger_path, strict=True)):
-            return
+            return False
         with open(ledger_path, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(entry, separators=(",", ":")) + "\n")
+    return True
 
 
 def _ledger_archives(path):
@@ -6069,6 +6134,10 @@ def log_cmd(a):
         print(f"error: invalid role: {role}")
         _action("rerun log with --role " + "|".join(VALID_ROLES))
         return 1
+    handback = _opt_bool(a, "handback")
+    if handback and (event != "complete" or role != "orchestrator" or not outcome or not _opt_str(a, "ref")):
+        _action("use --handback with --role orchestrator, --ref and --outcome")
+        return 1
     rubric_raw = _opt_str(a, "rubric")
     rubric = None
     if rubric_raw is not None:
@@ -6090,6 +6159,7 @@ def log_cmd(a):
     attempt = _ledger_attempt(ledger_path, repo, clean_ref, role, aliases) if clean_ref else {}
     prior_select, prior_complete = attempt.get("select"), attempt.get("complete")
 
+    managed_phase = role == "orchestrator" and re.fullmatch(r"orch-[0-9a-f]{24}", clean_ref or "")
     core_fields = ("complexity", "risk", "provider", "model", "effort")
     inherited = []
     if event == "select":
@@ -6099,7 +6169,7 @@ def log_cmd(a):
             _action(f"rerun log with {', '.join(missing)}")
             return 1
         vals = {k: _opt_str(a, k) for k in core_fields}
-        surface = raw_surface or "subagent"
+        surface = raw_surface or ("conversation" if managed_phase else "subagent")
     else:
         vals = {}
         for k in core_fields:
@@ -6134,6 +6204,8 @@ def log_cmd(a):
         "outcome": outcome,
         "findings": _opt_int(a, "findings"),
     }
+    if handback:
+        entry["handback"] = True
     if surface_rule:
         entry["surface_rule"] = surface_rule
     if _opt_bool(a, "provisional"):
@@ -6166,12 +6238,14 @@ def log_cmd(a):
             return 1
         entry["requested"] = canon_req
     if effective is not None:
-        canon_eff = _canon_pme(effective, cat)
+        canon_eff = _canon_pme(effective, cat, allow_unknown=role == "orchestrator")
         if not canon_eff:
             print(f"error: invalid --effective: {effective} (expected provider:model@effort or provider/model @ effort)")
             _action("rerun log with --effective provider:model@effort")
             return 1
         entry["effective"] = canon_eff
+    elif event == "complete" and role == "orchestrator" and _map(prior_select).get("effective"):
+        entry["effective"] = prior_select["effective"]
     if raw_tier is None and event == "complete" and "quota_multiplier" in _map(prior_select):
         multiplier = prior_select["quota_multiplier"]
     elif service_tier == "fast":
@@ -6194,13 +6268,19 @@ def log_cmd(a):
     if event == "complete" and clean_ref and prior_complete:
         warnings.append(f"warning: {clean_ref} ({role}) already has a complete for this attempt (outcome {prior_complete.get('outcome')}); "
                         "history keeps the latest — log one complete per attempt, after the review gate")
-    if "requested" in entry and "effective" in entry and entry["effective"] != entry["requested"]:
+    if ("requested" in entry and "effective" in entry and entry["effective"] != entry["requested"]
+            and (not entry["effective"].endswith("@unknown")
+                 or entry["effective"].rpartition("@")[0] != entry["requested"].rpartition("@")[0])):
         entry["mismatch"] = True
         warnings.append(f"warning: effective {entry['effective']} differs from requested {entry['requested']}; check the thread settings")
     if inherited and _FULL:
         notes.append(f"note: inherited {', '.join(inherited)} from the select of {clean_ref} ({role})")
 
-    _append_ledger(ledger_path, entry)
+    # Generated phase refs identify one selection and closure, including replay after a handback.
+    dedup_keys = ("event", "repo", "ref", "role") if managed_phase else ()
+    if not _append_ledger(ledger_path, entry, dedup_keys):
+        print(f"ok: {event} already logged for {clean_ref} ({role})")
+        return 0
     for line in (*warnings, *notes):
         print(line)
     print(f"logged {event} ({repo}) -> {ledger_path}")
@@ -7377,7 +7457,11 @@ def history_line(ref, run, followups, role="implementer", has_reviewer=False):
     """One line per ref and role: model, reviewer, outcome, findings, provisional flag, pending follow-up kinds."""
     sel, done = run.get("select") or {}, run.get("complete") or {}
     who = sel or done
-    parts = [f"{who.get('provider', '?')}:{who.get('model', '?')} @ {who.get('effort', '?')}" if who.get("model") else "no select logged"]
+    observed = _parse_pme(who.get("effective"), allow_unknown=True) if role == "orchestrator" else None
+    model_label = (f"{observed[0]}:{observed[1]} @ {observed[2]}" if observed else
+                   f"{who.get('provider', '?')}:{who.get('model', '?')} @ {who.get('effort', '?')}" if who.get("model") else
+                   "no select logged")
+    parts = [model_label]
     rev = run.get("reviewer")
     if not rev:
         rev = "unlogged" if role == "implementer" and not has_reviewer and _is_int(done.get("findings")) and done["findings"] > 0 else "none"
@@ -7385,6 +7469,8 @@ def history_line(ref, run, followups, role="implementer", has_reviewer=False):
     outcome = done.get("outcome") or "open"
     if done.get("failure_class"):
         outcome += f" ({done['failure_class']})"
+    if done.get("handback") is True:
+        outcome += ", handback"
     if done.get("findings") is not None:
         outcome += f", {done['findings']} finding(s)"
     parts.append(outcome)
@@ -7467,6 +7553,8 @@ def history_by(a, ledger_path, ap, role):
     names = _catalog_name_map(catalog)
 
     def combo(e, raw=None):
+        if raw is None and role == "orchestrator" and _parse_pme(e.get("effective"), allow_unknown=True):
+            raw = e["effective"]
         raw = raw or f"{e.get('provider') or '?'}:{e.get('model') or '?'}@{e.get('effort') or '?'}"
         k, disp = _canon_pme(raw, catalog, key=True), _canon_pme(raw, catalog)
         if not k:
@@ -9915,13 +10003,50 @@ def _tick_stalls(threads, options, now, previous):
     return crossings, clocks
 
 
+def _managed_tick(snapshot, plan, options):
+    receipts = _dispatch_receipts(plan["path"])
+    rows = _item_rows(plan)
+    if not rows:
+        raise ValueError("give the managed plan its Items table before supervising")
+    assigned = {row["id"]: row for row in rows}
+    completion = []
+    for t in snapshot["threads"]:
+        row = assigned.get(t["ref"])
+        run = t.get("run_id")
+        if (t["state"] not in _CLOSED_STATES or t["role"] == "orchestrator" or not row
+                or t["id"] not in row["threads"]):
+            continue
+        done = _state_kind(row["state"], options) == "done"
+        if not isinstance(run, str) or not RUN_ID.fullmatch(run):
+            if done:
+                continue
+            raise ValueError("refresh the managed snapshot with the closed child's verified run_id")
+        record = receipts.get(_completion_key(row["id"], t["id"], run))
+        if (record and not record.get("applied")) or (not record and not done):
+            completion.append(f"completion: {_shown(row['id'], 60)} child {_shown(t['id'], 100)} run {_shown(run, 100)}")
+    pending = bool(_pending_dispatch(receipts, plan, options))
+    if not completion and not pending and all(_state_kind(r["state"], options) == "done" for r in rows):
+        return None
+    ready = sorted(row["id"] for row in _ready_items(plan, options, receipts))
+    return {"completion": completion, "pending": pending, "ready": ready}
+
+
 def _run_tick(a, ap, now, options, snapshot_path, state_path):
     os.stat(snapshot_path)  # do not create a lock when there is no plan to supervise
     lock_path = state_path + ".lock"
     with _file_lock(lock_path):
         snapshot = _read_snapshot(snapshot_path)
         threads = [t for t in snapshot["threads"] if t["state"] not in _CLOSED_STATES]
-        if not threads:
+        plan_path = snapshot_path.removesuffix(_THREAD_SNAPSHOT) + ".md"
+        managed = None
+        if _opt_bool(a, "managed"):
+            plan = _read_plan(plan_path)
+            if not plan["span"]:
+                raise ValueError("rebuild the managed plan's Current state before supervising")
+            managed = _managed_tick(snapshot, plan, options["board"])
+            if managed is None:
+                threads = []
+        if not threads and managed is None:
             with suppress(FileNotFoundError):
                 os.unlink(state_path)
             # Windows cannot unlink an open lock. Try again after closing the handle.
@@ -9929,14 +10054,14 @@ def _run_tick(a, ap, now, options, snapshot_path, state_path):
                 os.unlink(lock_path)
         else:
             return _observe_tick(a, ap, now, options, snapshot, threads,
-                                 snapshot_path.removesuffix(_THREAD_SNAPSHOT) + ".md", state_path)
+                                 plan_path, state_path, managed=managed)
     if os.name == "nt":
         with suppress(FileNotFoundError, PermissionError):
             os.unlink(lock_path)
     return [], "stop supervision; all items closed"
 
 
-def _observe_tick(a, ap, now, options, snapshot, threads, plan_path, state_path):
+def _observe_tick(a, ap, now, options, snapshot, threads, plan_path, state_path, *, managed=None):
     members = sorted([t["id"], t["ref"]] for t in threads)
     state = _map(_read_json(state_path)) if os.path.isfile(state_path) else {}
     unchanged = state.get("members") == members
@@ -9959,10 +10084,18 @@ def _observe_tick(a, ap, now, options, snapshot, threads, plan_path, state_path)
     stale_reminded = state.get("stale_hint_day") == day
     if plan_key and not (plan_reason == "stale" and stale_reminded):
         active[plan_key] = "plan Items need a refresh"
+    ready_key = None
+    completions = managed["completion"] if managed else []
+    reconcile = managed["pending"] if managed else False
+    recovering = any(key.startswith("orchestrator-quota:") for key in active)
+    if managed and managed["ready"] and not recovering and not completions:
+        workers = sorted((t["id"], t["state"]) for t in threads if t["role"] != "orchestrator")
+        ready_key = _transition_key("ready", managed["ready"], workers)
+        active[ready_key] = "ready items changed"
     crossings = {k: v for k, v in active.items() if k not in state.get("active", [])}
     interval = options["interval"] * 60
     quiet_spacing = timedelta(seconds=interval - min(options["jitter"], interval // 2))
-    if crossings:
+    if crossings or completions or reconcile:
         quiet, last_at = 0, now
     elif not last_at or now - last_at >= quiet_spacing:
         quiet, last_at = min(quiet + 1, options["quiet"]), now
@@ -9973,14 +10106,26 @@ def _observe_tick(a, ap, now, options, snapshot, threads, plan_path, state_path)
         new_state["stale_hint_day"] = day
     if new_state != state:
         _atomic_text(state_path, json.dumps(new_state) + "\n")
+    ready = bool(crossings.pop(ready_key, None))
     plan_hint = "; " + _plan_refresh_action(a, plan_path, plan_reason) if plan_key in crossings else ""
+    actions = []
     if any(key.startswith("orchestrator-quota:") for key in crossings):
-        return list(crossings.values()), (
-            "recover orchestrator quota with exhaust --self (references/orchestrator.md#quota-recovery-from-a-tick)" + plan_hint
-        )
-    if crossings:
+        route = " from the allowed unbound route" if managed else ""
+        actions.append("recover orchestrator quota with exhaust --self" + route
+                       + " (references/orchestrator.md#quota-recovery-from-a-tick)" + plan_hint)
+    elif crossings:
         tail = "; check activity and confirm stop before any replacement" if crossings.keys() & stalls.keys() else ""
-        return list(crossings.values()), f"wake orchestrator for {len(crossings)} threshold crossing(s){tail}{plan_hint}"
+        actions.append(f"wake orchestrator for {len(crossings)} threshold crossing(s){tail}{plan_hint}")
+    if completions and not recovering:
+        actions.append("route the listed completions to the same-turn item handler with their run IDs")
+    if (ready or reconcile) and not recovering and not completions:
+        actions.append("run item ready for the plan and follow its action")
+    if actions:
+        decision = "; then ".join(actions)
+        details = [*crossings.values(), *completions]
+        if len(actions) > 1 and len("action: " + decision) > PLAN_LINE_MAX:
+            return [*actions, *details], "follow the listed actions in order"
+        return details, decision
     return [], "stop supervision; quiet tick limit reached" if quiet >= options["quiet"] else "none"
 
 
@@ -10350,6 +10495,10 @@ def tick_cmd(a):
     if a.mine is not None and not _thread_id(a.mine, options["board"]["thread_id_max_chars"]):
         _action("pass a valid owner conversation ID with --mine")
         return 1
+    if _opt_bool(a, "managed") and (a.harness or a.batch_snapshot or len(a.snapshot) != 1
+                                      or not a.snapshot[0].endswith(_THREAD_SNAPSHOT)):
+        _action("use tick --managed with the single plan's <slug>.threads.json snapshot")
+        return 1
     if a.harness or a.batch_snapshot:
         if (a.harness and (a.batch_snapshot or not a.snapshot)) or (a.batch_snapshot and a.snapshot):
             _action("choose tick --snapshot FILE or tick --from HARNESS LISTING...")
@@ -10683,7 +10832,7 @@ def _item_action(a, mode, plan, selector=None, *flags, portable=False):
         if value := _opt_str(a, name):
             options.extend(("--" + name.replace("_", "-"), path_arg(os.path.expanduser(value))))
     slug = os.path.basename(plan).removesuffix(".md")
-    if portable or slug in ("sync", "handoff") or slug.startswith("-") or _item_path(a, slug, ap) != os.path.realpath(plan):
+    if portable or slug in ("sync", "handoff", "ready") or slug.startswith("-") or _item_path(a, slug, ap) != os.path.realpath(plan):
         target = path_arg(plan)
         if os.path.basename(target) == target or target.startswith("-"):
             target = os.path.join(".", target)
@@ -11131,10 +11280,13 @@ def _dispatch_receipts(path):
     except FileNotFoundError:
         return {}
     if not isinstance(receipts, dict) or any(
-        not re.fullmatch(r"launch-[0-9a-f]{32}", key) or not isinstance(record, dict)
+        not re.fullmatch(r"(launch|complete)-[0-9a-f]{32}", key) or not isinstance(record, dict)
         or any(not isinstance(record.get(field), str) for field in ("item", "step", "state"))
         or ("thread" in record and not isinstance(record["thread"], str))
         or ("retired" in record and record["retired"] not in ("item closed", "no child found"))
+        or (key.startswith("complete-") and
+            (not isinstance(record.get("target"), str) or not isinstance(record.get("thread"), str)
+             or ("applied" in record and not _BOOL(record["applied"]))))
         for key, record in receipts.items()
     ):
         raise ValueError("restore the plan's dispatch receipts before retrying")
@@ -11145,9 +11297,9 @@ def _write_dispatch_receipts(path, receipts):
     _atomic_text(path + ".dispatch.json", json.dumps(receipts, indent=2) + "\n")
 
 
-def _dispatch_key(path, item, step):
-    digest = hashlib.sha256(json.dumps([path, item, step]).encode()).hexdigest()
-    return "launch-" + digest[:32]
+def _transition_key(kind, *identity):
+    digest = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+    return f"{kind}-{digest[:32]}"
 
 
 def _unsettled_dispatch(record):
@@ -11178,7 +11330,7 @@ def _reconcile_dispatch(key):
 
 def _item_dispatch(a, plan, row, changes, options, now):
     path, item = plan["path"], row["id"]
-    key = _dispatch_key(path, item, a.dispatch)
+    key = _transition_key("launch", path, item, a.dispatch)
     receipts = _dispatch_receipts(path)
     record = receipts.get(key)
     if a.abandon_dispatch:
@@ -11224,11 +11376,64 @@ def _item_dispatch(a, plan, row, changes, options, now):
     return "none; dispatch recorded"
 
 
+def _completion_key(item, thread, run):
+    return _transition_key("complete", item, thread, run)
+
+
+def _item_completion(a, plan, row, state, options, now):
+    path, item = plan["path"], row["id"]
+    key = _completion_key(item, a.thread[0], a.complete_event)
+    receipts = _dispatch_receipts(path)
+    record = receipts.get(key)
+    if record and record["target"] != state:
+        raise ValueError("reuse the state already recorded for this completion")
+    if not record:
+        if a.thread[0] not in row["threads"]:
+            raise ValueError("use a child assigned to this item")
+        record = {"item": item, "thread": a.thread[0], "step": a.complete_event, "state": row["state"], "target": state}
+        receipts[key] = record
+        _write_dispatch_receipts(path, receipts)
+    if not record.get("applied"):
+        if row["state"] == record["state"] and row["state"] != state and _state_kind(row["state"], options) != "done":
+            _apply_item(plan, item, {"state": state}, options, new=False)
+            _write_items(plan, _item_rows(plan), now)
+            plan = _read_plan(path, strict=True)
+        record["applied"] = True
+        _write_dispatch_receipts(path, receipts)
+    if _state_kind(_item_target(plan, item)["state"], options) == "done":
+        if _retire_item_dispatches(path, {item}):
+            receipts = _dispatch_receipts(path)
+    print(f"event: {key}")
+    return plan, receipts
+
+
+def _ready_items(plan, options, receipts, skip=()):
+    rows = _item_rows(plan)
+    _project_items(rows, options)
+    reserved = {record["item"] for _, record in _pending_dispatch(receipts, plan, options)}
+    return [row for row in rows if row["readiness"] == "ready" and row["id"] not in reserved and row["id"] not in skip]
+
+
+def _advance_items(plan, options, receipts, skip=()):
+    pending = [(key, record) for key, record in _pending_dispatch(receipts, plan, options) if record["item"] not in skip]
+    ready = _ready_items(plan, options, receipts, skip)
+    lines = [f"reconcile: {_shown(record['item'], 60)} --dispatch {_shown(record['step'], 80)} request {key}"
+             for key, record in pending]
+    lines.extend(f"ready: {_shown(row['id'], 60)} {_handoff_text(row['title'])}" for row in ready)
+    for line in _capped(lines):
+        print(line)
+    decisions = (["reconcile the listed dispatch requests"] if pending else []) + (
+        ["select and prepare the next step for each listed ready item"] if ready else [])
+    if len(lines) > CAP and not _FULL:
+        decisions.append("rerun with --full for remaining items")
+    _action("; then ".join(decisions) or "none")
+
+
 def item_cmd(a):
     _begin(a)
-    mode = a.plan if a.plan in ("sync", "handoff") else None
+    mode = a.plan if a.plan in ("sync", "handoff", "ready") else None
     if (not a.item or (a.apply and mode != "sync") or (a.only is not None and mode != "handoff")
-            or ((a.multi_item or a.check_plan) and mode != "handoff")):
+            or ((a.multi_item or a.check_plan) and mode != "handoff") or (a.skip and mode != "ready")):
         _action("pass a plan and item, or use item sync <plan> [--apply] or item handoff <plan>")
         return 1
     ap = _opt_str(a, "assets") or def_assets()
@@ -11240,7 +11445,7 @@ def item_cmd(a):
         retired = 0
         if a.abandon_dispatch and (a.dispatch is None or changes):
             raise ValueError("pass --dispatch STEP --abandon-dispatch after confirming no child was created")
-        if mode and (changes or a.new or a.json or a.dispatch is not None):
+        if mode and (changes or a.new or a.json or a.dispatch is not None or a.complete_event is not None):
             raise ValueError("pass item fields and --json to item <plan> <id-or-title>")
         # Read-only modes never take the Items lock. Sync re-reads under lock before an apply.
         if mode:
@@ -11251,6 +11456,8 @@ def item_cmd(a):
                 raise ValueError("use a plan with a Current state section")
             if mode == "sync":
                 _sync_items(a, plan, options, ap, now)
+            elif mode == "ready":
+                _advance_items(plan, options, _dispatch_receipts(path), a.skip)
             else:
                 pending = _pending_dispatch(_dispatch_receipts(path), plan, options, a.only)
                 if pending:
@@ -11262,6 +11469,20 @@ def item_cmd(a):
             return 0
         if not a.item.strip() or not a.item.isprintable():
             raise ValueError("give the item a single-line title or ID")
+        if a.complete_event is not None:
+            if (not RUN_ID.fullmatch(a.complete_event) or a.new or a.json or a.replace_thread
+                    or a.dispatch is not None or set(changes) != {"threads", "state"}
+                    or len(a.thread) != 1 or not changes["threads"] or not _state_kind(changes["state"], options)):
+                raise ValueError("use --complete-event RUN with one assigned --thread and a valid --state")
+            os.stat(path)
+            with _file_lock(path + ".items.lock"):
+                plan = _read_plan(path, strict=True)
+                row = _item_target(plan, a.item.strip())
+                if row is None or row["id"] != a.item or not row["wide"]:
+                    raise ValueError("complete using an existing item ID")
+                plan, receipts = _item_completion(a, plan, row, changes["state"], options, now)
+            _advance_items(plan, options, receipts)
+            return 0
         if a.dispatch is not None:
             if (not RUN_ID.fullmatch(a.dispatch) or a.new or a.json or a.replace_thread
                     or set(changes) - {"state", "threads"}
@@ -11818,7 +12039,7 @@ def build_parser():
     sub = ap.add_subparsers(dest="cmd", required=True, metavar="<command>")  # the docstring lists the commands
     for n in EXAMPLES:
         usage = (
-            "orch.py log [options] [--event select|complete|friction|retro] [--category SLUG --severity P0-P3 --note TEXT] [--phase start [--if-due [--closed-issue REF]] | --claim ID [--defer-rows N,...]] [--ui] [--surface subagent|conversation] [--surface-rule RULE] [--service-tier default|fast] [--repo NAME] [--repo-dir DIR] [--assets F] [--catalog F] [--ledger F] [--now ISO] [--full]"
+            "orch.py log [options] [--event select|complete|friction|retro] [--handback] [--category SLUG --severity P0-P3 --note TEXT] [--phase start [--if-due [--closed-issue REF]] | --claim ID [--defer-rows N,...]] [--ui] [--surface subagent|conversation] [--surface-rule RULE] [--service-tier default|fast] [--repo NAME] [--repo-dir DIR] [--assets F] [--catalog F] [--ledger F] [--now ISO] [--full]"
             if n == "log"
             else "orch.py launch <spec> [options]"
             if n == "launch"
@@ -11826,7 +12047,7 @@ def build_parser():
             if n == "defer"
             else "orch.py exhaust [options] [--assets F] [--catalog F] [--now ISO]"
             if n == "exhaust"
-            else "orch.py item <plan> <id-or-title> [options] | item sync <plan> [--apply] | item handoff <plan> [--only ID] [--multi-item | --check-plan]"
+            else "orch.py item <plan> <id-or-title> [options] | item sync <plan> [--apply] | item handoff <plan> [--only ID] [--multi-item | --check-plan] | item ready <plan> [--skip ID] [--complete-event RUN on item update]"
             if n == "item"
             else "orch.py plan-check <plan.md> [options]"
             if n == "plan-check"
@@ -11876,6 +12097,7 @@ def build_parser():
             p.add_argument("--surface-rule", choices=SURFACE_RULES, metavar="RULE",
                            help=argparse.SUPPRESS if n == "log" else "rule returned by surface")
         if n == "select":
+            p.add_argument("--plan", metavar="FILE", help=argparse.SUPPRESS)
             p.add_argument("--role", choices=list(VALID_ROLES), default=None, help="implementer (default), reviewer, or orchestrator")
             p.add_argument("--complexity", choices=list(TIER))
             p.add_argument("--risk", choices=["low", "medium", "high"])
@@ -11901,6 +12123,7 @@ def build_parser():
             p.add_argument("--paths", action="extend", nargs="+", metavar="PATH", help="changed paths for Review-skip rules")
             p.add_argument("--exclude-provider", action="append", metavar="P", help=argparse.SUPPRESS if n == "select" else "exclude this provider instance")
         if n == "defer":
+            p.add_argument("--plan", metavar="FILE", help=argparse.SUPPRESS)
             p.add_argument("--ref", required=True, help="item or batch label")
             p.add_argument("--role", choices=list(VALID_ROLES))
             p.add_argument("--complexity", choices=list(TIER))
@@ -11953,6 +12176,7 @@ def build_parser():
             p.add_argument("--outcome", choices=list(VALID_OUTCOMES))
             p.add_argument("--findings", type=int)
             p.add_argument("--unflagged", type=int, metavar="N", help="orchestrator: findings exposing a gap in its brief or plan")
+            p.add_argument("--handback", action="store_true", help=argparse.SUPPRESS)
             p.add_argument("--repo", help=argparse.SUPPRESS)
             p.add_argument("--provisional", action="store_true",
                            help="work ran below the required tier (below_tier or ui_fallback proceed); needs a tier-meeting re-review")
@@ -12049,6 +12273,8 @@ def build_parser():
             p.add_argument("--abandon-dispatch", action="store_true", help=argparse.SUPPRESS)
             p.add_argument("--multi-item", action="store_true", help=argparse.SUPPRESS)
             p.add_argument("--check-plan", action="store_true", help=argparse.SUPPRESS)
+            p.add_argument("--complete-event", metavar="RUN", help=argparse.SUPPRESS)
+            p.add_argument("--skip", metavar="ID", action="append", default=[], help=argparse.SUPPRESS)
         if n in ("board", "tick"):
             p.add_argument("--mine", metavar="THREAD", help="show work owned by this conversation")
         if n in ("snapshot", "tick"):
@@ -12066,6 +12292,7 @@ def build_parser():
             p.add_argument("--reconcile", action="store_true", help="check refs against the forge")
             p.add_argument("--nudge", action="store_true", help="claim daily nudges for delivery by the caller")
         if n == "tick":
+            p.add_argument("--managed", action="store_true", help="reconcile completions against a single managed plan")
             p.add_argument("snapshot", nargs="*", metavar="FILE", help="single-plan snapshot or listing pages with --from")
             p.add_argument("--plans-dir", metavar="DIR", help="plans to join with --snapshot")
             p.add_argument("--snapshot", dest="batch_snapshot", metavar="FILE", help="one conversation snapshot for all plans")
