@@ -328,7 +328,7 @@ class PlanItems(unittest.TestCase):
         complete = ("item", "sample", api, "--complete-event", "worker-run", "--thread", "worker", "--state", "done")
         once = self.run_orch(*complete)
         self.assertIn(f"ready: {ui}", once)
-        self.assertIn("run item ready", observe(running, finished))
+        self.assertIn("orch.py item ready", observe(running, finished))
         step = ("item", "sample", ui, "--dispatch", "implementation")
         request = self.run_orch(*step).splitlines()[0].removeprefix("request: ")
         self.assertIn(request, self.run_orch(*complete))
@@ -354,12 +354,12 @@ class PlanItems(unittest.TestCase):
         ]}))
         first = self.run_orch("tick", "--managed", snapshot)
         self.assertIn("worker: no progress for 2100 min", first)
-        self.assertIn("run item ready", first)
+        self.assertIn("orch.py item ready", first)
         second = self.run_orch("tick", "--managed", snapshot, now="2026-11-20T21:30:00Z")
         self.assertEqual(second, "action: none\n")
         snapshot.write_text(snapshot.read_text().replace('"state": "running"', '"state": "idle"'))
         reopened = self.run_orch("tick", "--managed", snapshot, now="2026-11-20T22:00:00Z")
-        self.assertIn("run item ready", reopened)
+        self.assertIn("orch.py item ready", reopened)
         self.assertNotIn("no progress", reopened)
 
     def test_managed_tick_stops_after_closing_batch_with_orphan_dispatch(self):

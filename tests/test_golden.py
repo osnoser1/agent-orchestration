@@ -216,7 +216,9 @@ def matrix():
     usage_args = ["--from", "manual", "--run-id", "turn-a", "--role", "orchestrator",
                   "--ledger", "<TMP>/new-usage.jsonl", "--now", NOW]
     usage = [["usage", *usage_args, "--assets", "<TMP>/quota.yaml"],
-             ["usage", *usage_args, "--assets", "<TMP>/usage-assets.yaml", "--estimate", "input_tokens=40"]]
+             ["usage", *usage_args, "--assets", "<TMP>/usage-assets.yaml", "--estimate", "input_tokens=40"],
+             ["usage", "--from", "codex", "--sessions", "<TMP>/codex-sessions", "--since", "2026-11-20T19:00:00Z",
+              "--ledger", "<TMP>/new-usage.jsonl", "--assets", "<TMP>/usage-assets.yaml"]]
     history += [["history", *flags, "--ledger", "<TMP>/usage-ledger.jsonl", *common()]
                 for flags in (["--usage", "--hide-amounts"], ["--role", "orchestrator", "--context"])]
     return {"usage": usage, "policy": policy, "decide": decide, "schedule-codex": schedule, "snapshot": snapshot, "scope": scope, "select": sel, "classify": classify, "surface": surface, "history": history, "launch": launch, "escalate": escalate, "land-check": land_check,

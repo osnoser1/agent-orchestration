@@ -187,6 +187,8 @@ class OrchContract(unittest.TestCase):
         cases["usage"] = [
             Case(["usage", "--from", "manual", "--run-id", "run-1", "--role", "reviewer",
                   "--ledger", usage_ledger, *w.common(usage_assets)], 1, CHECK_FINAL, env=env, cwd=w.dir),
+            Case(["usage", "--from", "codex", "--sessions", w.dir,
+                  "--ledger", usage_ledger, *w.common(usage_assets)], 2, ORCH_FINAL, env=env, cwd=w.dir),
         ]
         hist = os.path.join(w.dir, "history-ledger.jsonl")
         with open(hist, "w", encoding="utf-8") as fh:
