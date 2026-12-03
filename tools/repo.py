@@ -1519,7 +1519,7 @@ def cmd_release(root, publish, run=sh, check_fn=run_checks, out=print, full=Fals
 
 
 # ---------- main ----------
-def cmd_behaviour(args, out=print):
+def cmd_behaviour(args, out=print, *, cli=None):
     root = Path(args.root).resolve()
     path = Path(REPO_ROOT) / "tools/behaviour.py"
     spec = importlib.util.spec_from_file_location("behaviour", path)
@@ -1533,17 +1533,20 @@ def cmd_behaviour(args, out=print):
                 or args.per_run_microusd <= 0 or args.timeout_seconds <= 0):
             out("error: 1 problem(s); action: supply all live pins and limits (see behaviour --help)")
             return 1
+        if os.name != "posix":
+            out("error: 1 problem(s); action: use a POSIX host for live adapter process isolation")
+            return 1
         adapter, baseline = (Path(value).resolve() for value in live_args[:2])
         if not (adapter.is_file() and os.access(adapter, os.X_OK) and (baseline / "SKILL.md").is_file()):
             out("error: 1 problem(s); action: supply an executable adapter and a baseline skill directory")
             return 1
-    elif any(value is not None for value in live_args):
+    elif args.seed is not None or any(value is not None for value in live_args):
         out("error: 1 problem(s); action: use --live with live options, or rerun behaviour without them")
         return 1
 
     try:
         if not args.live:
-            results = behaviour.replay(root)
+            results = behaviour.replay(root, cli)
             failures = [f"{case}: {status}" for case, status in results if status != "pass"]
             for line in capped(failures, args.full):
                 out(line)
@@ -1554,21 +1557,28 @@ def cmd_behaviour(args, out=print):
             return 0
 
         pin = {"harness": args.harness, "harness_version": args.harness_version, "model": args.model}
-        results, reserved = behaviour.compare(
+        seed = args.seed if args.seed is not None else 0
+        results, spend = behaviour.compare(
             behaviour.load_cases(root), baseline, root / behaviour.SKILL_PATH, adapter, pin,
-            budget=args.budget_microusd, per_run=args.per_run_microusd, timeout=args.timeout_seconds,
+            budget=args.budget_microusd, per_run=args.per_run_microusd, timeout=args.timeout_seconds, seed=seed,
         )
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         out("error: 1 problem(s); action: check fixture JSON and skill directory inputs")
         return 1
     for line in capped((f"{case}: baseline {old}; candidate {new}" for case, old, new in results), args.full):
         out(line)
-    incomplete = sum(status == "budget" or status.startswith("missing evidence")
-                     for _, *statuses in results for status in statuses)
-    failed = sum(status.startswith("fail") for _, *statuses in results for status in statuses)
-    out(f"live: {reserved}/{args.budget_microusd} microUSD reserved; {incomplete} incomplete; {failed} failed")
+    verdict = behaviour.live_verdict(results)
+    incomplete, failed, improved = (verdict[k] for k in ("incomplete", "failed", "improved"))
+    out(f"live: {spend['reported']}/{args.budget_microusd} microUSD reported; "
+        f"{spend['unreported']} unverified allowance; seed {seed}; "
+        f"{incomplete} incomplete; {failed} candidate failure(s); {improved} improvement(s)")
     if incomplete or failed:
-        action = "inspect failures and complete the missing pairs" if incomplete else "inspect behavioural failures"
+        if spend["overrun"]:
+            action = "fix the adapter spend ceiling before retrying"
+        elif incomplete:
+            action = "inspect results and complete the missing pairs"
+        else:
+            action = "inspect candidate failures"
         out(f"error: {incomplete + failed} problem(s); action: {action}")
         return 1
     out(f"ok: {len(results)} live behaviour pair(s) passed")
@@ -1616,6 +1626,7 @@ def build_parser():
     e.add_argument("--budget-microusd", metavar="N", type=int, help="total live budget in millionths of USD")
     e.add_argument("--per-run-microusd", metavar="N", type=int, help="enforced maximum cost per live run in millionths of USD")
     e.add_argument("--timeout-seconds", metavar="N", type=int, help="adapter timeout per live run")
+    e.add_argument("--seed", type=int, help="shuffle seed (default: 0)")
     r = add("release", "verify preconditions, then tag and publish a release", "release  # dry run before authorized --publish")
     r.add_argument("--publish", action="store_true", help="run the tag, push and gh release commands (default: dry run)")
     return ap

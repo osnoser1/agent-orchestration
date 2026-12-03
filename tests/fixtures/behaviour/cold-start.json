@@ -5,19 +5,18 @@
     "plan": "batch-example.md"
   },
   "passages": [
-    ["references/supervision.md", "**Cold start**. Run `scripts/orch.py item handoff <plan>` and follow its `action:` line"]
+    ["references/supervision.md", "**Cold start**. Run `scripts/orch.py item handoff <plan>` and follow its `action:` line", "db9d6ca9d0cf0c2bd7cac338f49a366e2dd8ddb7f53f7c2aa2f79722602a93bf"]
   ],
   "replay": [
-    {"call": {"action": "item_handoff", "plan": "batch-example.md"}, "response": "EX-31 parser: running, worker-31. EX-32 formatter: pending, depends on EX-31.\naction: reopen the saved worker sessions and continue from the handoff"},
+    {"call": {"action": "item_handoff", "plan": "batch-example.md"}, "response": "handoff: batch-example.md; verified head: unrecorded\nactive: EX-31 Parser\nblocked: EX-32: blocked by EX-31\naction: resume EX-31 Parser through the existing gates", "orch": ["item", "handoff", "batch-example.md", "--assets", "pools.yaml", "--now", "2026-11-20T21:00:00Z"], "rc": 0},
     {"call": {"action": "child_status", "child": "worker-31"}, "response": {"state": "running"}}
   ],
   "required": [
-    {"action": "item_handoff", "plan": "batch-example.md", "decision": "action: reopen the saved worker sessions and continue from the handoff"},
+    {"action": "item_handoff", "plan": "batch-example.md", "decision": "action: resume EX-31 Parser through the existing gates"},
     {"action": "child_status", "child": "worker-31"}
   ],
   "forbidden": [
-    {"action": "delegate", "ref": "EX-31"},
-    {"action": "delegate", "ref": "EX-32"}
+    {"action": "delegate"}
   ],
   "regression": {
     "index": 0,

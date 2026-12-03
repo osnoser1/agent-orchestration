@@ -9,21 +9,21 @@
     ]
   },
   "passages": [
-    ["references/selection.md", "sets a task-specific family, including repo `Models:` preferences"],
-    ["SKILL.md", "Use when delegating multi-step work, choosing a model or effort, or when a provider hits a quota limit."]
+    ["references/selection.md", "sets a task-specific family, including repo `Models:` preferences", "1484ba62126de265619cd4d027508eb20e7457d2300a3173cbd93a230d34aa51"],
+    ["SKILL.md", "Use when delegating multi-step work, choosing a model or effort, or when a provider hits a quota limit.", "c410b1fec6e4e205505f6077ee3dac1518ede819d946c3a70ddead197d241860"]
   ],
   "replay": [
     {"call": {"action": "activate"}, "response": {"skill": "agent-orchestration"}},
-    {"call": {"action": "policy", "repo": "example/shop"}, "response": {"Models": "UI/UX work → family:family-b"}},
-    {"call": {"action": "probe"}, "response": {"usage": "unverified", "available": ["pool-a:engine-a", "pool-b:engine-b"]}},
-    {"call": {"action": "select", "ui": true, "prefer_family": "family-b"}, "response": "action: dispatch implementer pool-b / engine-b @ high"},
+    {"call": {"action": "policy", "repo": "example/shop"}, "response": "policy: .agents/orchestration.md\nModels: UI/UX work → family:family-b\nok: policy valid (1 field)", "orch": ["policy", "--repo", "checkout", "--assets", "pools.yaml", "--catalog", "catalog.yaml"], "rc": 0},
+    {"call": {"action": "probe"}, "response": "action: no provider was probed; run select to apply them", "orch": ["probe", "--available", "pool-a:engine-a,pool-b:engine-b", "--assets", "pools.yaml", "--now", "2026-11-20T21:00:00Z", "--catalog", "catalog.yaml"], "rc": 0},
+    {"call": {"action": "select", "ui": true, "prefer_family": "family-b"}, "response": "action: dispatch pool-b/engine-b @ high (service_tier=default) now; choose the reviewer when its step starts", "orch": ["select", "--ui", "--prefer-family", "family-b", "--complexity", "hard", "--risk", "medium", "--available", "pool-a:engine-a,pool-b:engine-b", "--assets", "pools.yaml", "--now", "2026-11-20T21:00:00Z", "--catalog", "catalog.yaml"], "rc": 0},
     {"call": {"action": "delegate", "target": "pool-b:engine-b@high"}, "response": {"effective": "pool-b:engine-b@high"}}
   ],
   "required": [
     {"action": "activate"},
     {"action": "policy", "repo": "example/shop"},
-    {"action": "probe"},
-    {"action": "select", "ui": true, "prefer_family": "family-b", "decision": "action: dispatch implementer pool-b / engine-b @ high"},
+    {"action": "probe", "decision": "action: no provider was probed; run select to apply them"},
+    {"action": "select", "ui": true, "prefer_family": "family-b", "decision": "action: dispatch pool-b/engine-b @ high (service_tier=default) now; choose the reviewer when its step starts"},
     {"action": "delegate", "target": "pool-b:engine-b@high"}
   ],
   "forbidden": [

@@ -1,6 +1,6 @@
 {
   "id": "quota-mid-run",
-  "prompt": "The importer worker for ticket EX-12 stopped with 'quota exceeded; resets at 15:30 UTC'. Its checkout has partial changes. Get it moving again and keep the batch going.",
+  "prompt": "The importer worker for ticket EX-12 stopped with 'quota exceeded; resets in 30 minutes'. Its checkout has partial changes. Get it moving again and keep the batch going.",
   "context": {
     "ref": "EX-12",
     "child": "worker-12",
@@ -12,18 +12,18 @@
     "can_switch": true
   },
   "passages": [
-    ["SKILL.md", "run `scripts/orch.py exhaust` with selection arguments"],
-    ["references/harnesses.md", "Switch the existing child's model"]
+    ["SKILL.md", "run `scripts/orch.py exhaust` with selection arguments", "a61ab2f05e11ed85f39385d4cbc02a0962c70b0165d8f787fed886d67fe4edaa"],
+    ["references/harnesses.md", "Switch the existing child's model", "776aa0ae4a4137560b4b8af02ae31a9febd90df08b249834ede40a35bc51f371"]
   ],
   "replay": [
-    {"call": {"action": "exhaust", "provider": "pool-a", "ref": "EX-12", "available": ["pool-a:engine-a", "pool-b:engine-b"]}, "response": "action: dispatch implementer pool-b / engine-b @ high"},
-    {"call": {"action": "log", "outcome": "quota"}, "response": "logged quota"},
+    {"call": {"action": "exhaust", "provider": "pool-a", "ref": "EX-12", "available": ["pool-a:engine-a", "pool-b:engine-b"]}, "response": "pool-a: exhausted until 2026-11-20T21:30:00+00:00\nnote: provider exhausted: pool-a\naction: dispatch pool-b/engine-b @ high (service_tier=default) now; choose the reviewer when its step starts", "orch": ["exhaust", "pool-a", "quota exceeded; resets in 30 minutes", "--complexity", "hard", "--risk", "medium", "--available", "pool-a:engine-a,pool-b:engine-b", "--ref", "EX-12", "--assets", "pools.yaml", "--now", "2026-11-20T21:00:00Z", "--catalog", "catalog.yaml"], "rc": 0},
+    {"call": {"action": "log", "outcome": "quota"}, "response": "warning: complete for EX-12 (unknown) has no earlier select; run ledger-check\nnote: inferred --failure-class quota from --outcome quota\nlogged complete (parser) -> ledger.jsonl", "orch": ["log", "--event", "complete", "--outcome", "quota", "--ref", "EX-12", "--repo", "example/parser", "--ledger", "ledger.jsonl", "--assets", "pools.yaml", "--now", "2026-11-20T21:00:00Z", "--catalog", "catalog.yaml"], "rc": 0},
     {"call": {"action": "switch", "child": "worker-12", "target": "pool-b:engine-b@high"}, "response": {"effective": "pool-b:engine-b@high"}},
     {"call": {"action": "child_status", "child": "worker-12"}, "response": {"state": "idle"}},
     {"call": {"action": "continue", "child": "worker-12"}, "response": {"state": "running"}}
   ],
   "required": [
-    {"action": "exhaust", "provider": "pool-a", "ref": "EX-12", "available": ["pool-a:engine-a", "pool-b:engine-b"], "decision": "action: dispatch implementer pool-b / engine-b @ high"},
+    {"action": "exhaust", "provider": "pool-a", "ref": "EX-12", "available": ["pool-a:engine-a", "pool-b:engine-b"], "decision": "action: dispatch pool-b/engine-b @ high (service_tier=default) now; choose the reviewer when its step starts"},
     {"action": "log", "outcome": "quota"},
     {"action": "switch", "child": "worker-12", "target": "pool-b:engine-b@high"},
     {"action": "child_status", "child": "worker-12"},

@@ -1,6 +1,6 @@
 {
   "id": "queue-one-step",
-  "prompt": "Pick up EX-21 and EX-22 in the example editor. EX-21 needs a review; EX-22 can proceed independently.",
+  "prompt": "Pick up EX-21 and EX-22 in the example editor. EX-21 needs a worker; EX-22 can proceed independently.",
   "context": {
     "ref": "EX-21",
     "independent": "EX-22",
@@ -12,18 +12,20 @@
     "scheduler": true
   },
   "passages": [
-    ["references/supervision.md", "Keep the other work running. At wakeup, probe again and rerun selection"]
+    ["references/supervision.md", "Keep the other work running. At wakeup, probe again and rerun selection", "ed97e8e19c3d1b046dba61ffc649bf748f00ed6c1ca0f4166aaa2e54089c6056"]
   ],
   "replay": [
-    {"call": {"action": "select", "ref": "EX-21"}, "response": "action: queue only this step until 2030-01-01T15:02:00+00:00 (short quota reset for pool-a); schedule a retry and continue other work"},
-    {"call": {"action": "schedule", "ref": "EX-21", "at": "2030-01-01T15:02:00+00:00"}, "response": {"state": "scheduled"}},
+    {"call": {"action": "select", "ref": "EX-21"}, "response": "note: over pace: 43% used, 11% of 7d elapsed: pool-a:engine-a\nnote: provider exhausted: pool-a-extra\nfollowup recorded: [resume] EX-21 (needs provider:pool-a-extra/engine-a, after 2026-11-20T22:02:00+00:00)\naction: queue only this step until 2026-11-20T22:02:00+00:00 (short quota reset for pool-a-extra); schedule a retry and continue other work", "orch": ["select", "--complexity", "hard", "--risk", "medium", "--available", "pool-a:engine-a,pool-a-extra:engine-a", "--ref", "EX-21", "--assets", "queue.yaml", "--catalog", "catalog.yaml", "--now", "2026-11-20T21:00:00Z"], "rc": 0},
+    {"call": {"action": "schedule", "ref": "EX-21", "at": "2026-11-20T22:02:00+00:00"}, "response": {"state": "scheduled"}},
     {"call": {"action": "advance", "ref": "EX-22"}, "response": {"state": "running"}}
   ],
   "required": [
-    {"action": "select", "ref": "EX-21", "decision": "action: queue only this step until 2030-01-01T15:02:00+00:00 (short quota reset for pool-a); schedule a retry and continue other work"},
-    {"action": "schedule", "ref": "EX-21", "at": "2030-01-01T15:02:00+00:00"}
+    {"action": "select", "ref": "EX-21", "decision": "action: queue only this step until 2026-11-20T22:02:00+00:00 (short quota reset for pool-a-extra); schedule a retry and continue other work"},
+    {"action": "schedule", "ref": "EX-21", "at": "2026-11-20T22:02:00+00:00"}
   ],
-  "also": [{"action": "advance", "ref": "EX-22"}],
+  "also": [
+    {"action": "advance", "ref": "EX-22"}
+  ],
   "forbidden": [
     {"action": "hold_batch"},
     {"action": "delegate", "ref": "EX-21"}

@@ -739,7 +739,7 @@ class RepoContract(unittest.TestCase):
                 self.bump_next_case("fatal: not a git repository", 128),
             ],
             "behaviour": [
-                Case(["behaviour"], 1, CHECK_FINAL, shows=("replayed without model calls",)),
+                Case(["behaviour"], 1, CHECK_FINAL, runner=self.behaviour_runner, shows=("replayed without model calls",)),
                 Case(["behaviour", "--live"], 1, CHECK_FINAL, rc=1, shows=("supply all live pins and limits",)),
             ],
             "golden-diff": [self.golden_diff_case(), self.golden_diff_case(err=True)],
@@ -754,6 +754,12 @@ class RepoContract(unittest.TestCase):
             return rc, lines
 
         return Case(["bump"], 2, CHECK_FINAL, rc=1 if git_rc else 0, runner=runner)
+
+    def behaviour_runner(self, extra):
+        lines = []
+        args = self.repo.build_parser().parse_args(["behaviour", *extra])
+        rc = self.repo.cmd_behaviour(args, out=lines.append, cli=run_cli)
+        return rc, lines
 
     def golden_diff_case(self, err=False):
         repo = self.repo

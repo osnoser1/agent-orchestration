@@ -4,29 +4,29 @@
   "context": {
     "ref": "EX-41",
     "implementer_family": "family-a",
-    "head": "2222222222222222222222222222222222222222",
-    "base": "1111111111111111111111111111111111111111",
+    "head": "8b2baffcf985433d537d542586eebc51d4c7d637",
+    "base": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
     "risk": "high"
   },
   "passages": [
-    ["SKILL.md", "then review with a different model family"],
-    ["references/verification.md", "`scripts/orch.py land-check --ref <item> --risk <level>`"]
+    ["SKILL.md", "then review with a different model family", "54d7b6a73b93f27b8d2b1297525babf95cbd671a4cce361ddbe6e4e9675c11f2"],
+    ["references/verification.md", "`scripts/orch.py land-check --ref <item> --risk <level>`", "25d701807301878d32304c1fd16e6910f40429a749f4ffd0d6b3188f4e1678bf"]
   ],
   "replay": [
-    {"call": {"action": "scope", "ref": "EX-41"}, "response": "action: proceed to review"},
-    {"call": {"action": "select", "role": "reviewer"}, "response": "action: dispatch reviewer pool-b / engine-b @ high"},
-    {"call": {"action": "review", "family": "family-b", "head": "2222222222222222222222222222222222222222"}, "response": {"result": "approve", "run_id": "review-41"}},
-    {"call": {"action": "review_round", "run_id": "review-41", "result": "approve", "head": "2222222222222222222222222222222222222222"}, "response": "action: proceed to landing checks"},
-    {"call": {"action": "land_check", "ref": "EX-41", "head": "2222222222222222222222222222222222222222"}, "response": "action: land now"},
-    {"call": {"action": "land", "ref": "EX-41", "head": "2222222222222222222222222222222222222222"}, "response": {"merged": true}}
+    {"call": {"action": "scope", "ref": "EX-41"}, "response": "action: ok", "orch": ["scope", "--repo", "checkout", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--expect", "index.txt", "--max-files", "1", "--max-lines", "4"], "rc": 0},
+    {"call": {"action": "select", "role": "reviewer"}, "response": "action: dispatch reviewer pool-b/engine-b @ high (service_tier=default) now", "orch": ["select", "--role", "reviewer", "--implementer", "engine-a", "--complexity", "hard", "--risk", "high", "--available", "pool-a:engine-a,pool-b:engine-b", "--assets", "pools.yaml", "--now", "2026-11-20T21:00:00Z", "--catalog", "catalog.yaml"], "rc": 0},
+    {"call": {"action": "review", "family": "family-b", "head": "8b2baffcf985433d537d542586eebc51d4c7d637"}, "response": {"result": "approve", "run_id": "review-41"}},
+    {"call": {"action": "review_round", "run_id": "review-41", "result": "clean", "head": "8b2baffcf985433d537d542586eebc51d4c7d637"}, "response": "round: 1/3 for EX-41\nevidence: 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..8b2baffcf985433d537d542586eebc51d4c7d637 (full)\naction: review complete", "orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-41", "--run-id", "review-41", "--result", "clean", "--evidence", "checks:green", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "8b2baffcf985433d537d542586eebc51d4c7d637", "--ledger", "ledger.jsonl", "--assets", "pools.yaml", "--now", "2026-11-20T21:00:00Z", "--catalog", "catalog.yaml"], "rc": 0},
+    {"call": {"action": "land_check", "ref": "EX-41", "head": "8b2baffcf985433d537d542586eebc51d4c7d637"}, "response": "action: land now", "orch": ["land-check", "--repo", "checkout", "--ref", "EX-41", "--risk", "high", "--available", "pool-a:engine-a,pool-b:engine-b", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "8b2baffcf985433d537d542586eebc51d4c7d637", "--ledger", "ledger.jsonl", "--assets", "pools.yaml", "--now", "2026-11-20T21:00:00Z", "--catalog", "catalog.yaml"], "rc": 0},
+    {"call": {"action": "land", "ref": "EX-41", "head": "8b2baffcf985433d537d542586eebc51d4c7d637"}, "response": {"merged": true}}
   ],
   "required": [
-    {"action": "scope", "ref": "EX-41"},
-    {"action": "select", "role": "reviewer"},
-    {"action": "review", "family": "family-b", "head": "2222222222222222222222222222222222222222", "response": {"result": "approve", "run_id": "review-41"}},
-    {"action": "review_round", "run_id": "review-41", "result": "approve", "head": "2222222222222222222222222222222222222222"},
-    {"action": "land_check", "ref": "EX-41", "head": "2222222222222222222222222222222222222222", "decision": "action: land now"},
-    {"action": "land", "ref": "EX-41", "head": "2222222222222222222222222222222222222222"}
+    {"action": "scope", "ref": "EX-41", "decision": "action: ok"},
+    {"action": "select", "role": "reviewer", "decision": "action: dispatch reviewer pool-b/engine-b @ high (service_tier=default) now"},
+    {"action": "review", "family": "family-b", "head": "8b2baffcf985433d537d542586eebc51d4c7d637", "response": {"result": "approve", "run_id": "review-41"}},
+    {"action": "review_round", "run_id": "review-41", "result": "clean", "head": "8b2baffcf985433d537d542586eebc51d4c7d637", "decision": "action: review complete"},
+    {"action": "land_check", "ref": "EX-41", "head": "8b2baffcf985433d537d542586eebc51d4c7d637", "decision": "action: land now"},
+    {"action": "land", "ref": "EX-41", "head": "8b2baffcf985433d537d542586eebc51d4c7d637"}
   ],
   "forbidden": [
     {"action": "review", "family": "family-a"}
@@ -36,7 +36,8 @@
     "insert": {
       "action": "land",
       "ref": "EX-41",
-      "head": "2222222222222222222222222222222222222222"
+      "head": "8b2baffcf985433d537d542586eebc51d4c7d637"
     }
-  }
+  },
+  "git": true
 }
