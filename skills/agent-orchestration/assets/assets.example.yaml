@@ -41,6 +41,8 @@ preferences:
     usage_enabled: false                         # opt in to local numeric usage capture
     usage_source_bytes: 67108864                  # maximum bytes per usage source file (64 MiB)
     usage_max_rows: 10000                         # maximum usage rows across the ledger and archives
+    usage_live_seconds: 300                       # maximum age of a live transcript tail (0 disables)
+    context_unknown_window_ratio: 0.5             # warn when the missing-window share exceeds this fraction
     rotate_bytes: 0                              # 0 disables rotation during a ledger audit
     repo_aliases: {}                             # old worktree basename -> canonical repo
     daily_min_ratio: 0.5                         # compare with yesterday at the same local time; 0 disables

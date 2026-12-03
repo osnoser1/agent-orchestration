@@ -1,5 +1,7 @@
+from datetime import datetime
 import json
 import os
+import shlex
 from pathlib import Path
 import tempfile
 import unittest
@@ -46,6 +48,68 @@ class UsageTests(unittest.TestCase):
 
     def rows(self):
         return [json.loads(line) for line in self.ledger.read_text(encoding="utf-8").splitlines()]
+
+    def test_empty_ledger_is_rejected_before_access(self):
+        for command in ("usage", "history", "log"):
+            for value in ("", "  "):
+                with self.subTest(command=command, value=value):
+                    args = ("--from", "manual") if command == "usage" else ()
+                    result = run_cli(ORCH, command, *args, "--ledger", value, cwd=self.root,
+                                     stdout=PIPE, stderr=PIPE, text=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("error:", result.stdout)
+                    self.assertIn("action:", result.stdout)
+                    self.assertIn("--ledger", result.stdout)
+                    self.assertFalse(self.ledger.exists())
+
+    def test_empty_file_and_directory_options(self):
+        for args, flag in (
+            (("usage", "--from", "claude", "--sessions", " "), "--sessions"),
+            (("usage", "--from", "claude", "--map-from", "t3", ""), "--map-from"),
+            (("usage", "--from", "claude", "--repo= "), "--repo"),
+            (("usage", "--from", "manual", "--ledger", "", "--ledger", str(self.ledger)), "--ledger"),
+            (("snapshot", "--from", "t3", "fixture.json", "--out", ""), "--out"),
+            (("board", "--publish", " "), "--publish"),
+        ):
+            with self.subTest(flag=flag):
+                result = run_cli(ORCH, *args, cwd=self.root, stdout=PIPE, stderr=PIPE, text=True)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(f"error: {flag}", result.stdout)
+                self.assertIn("action:", result.stdout.splitlines()[-1])
+
+    def test_context_report_resolves_missing_windows_without_reimport(self):
+        self.assertEqual(self.capture("manual", "legacy", "--model", "engine-b",
+                                      "--estimate", "context_input_tokens=800")[0], 0)
+        self.assertEqual(self.capture("manual", "unknown", "--model", "engine-b",
+                                      "--estimate", "context_input_tokens=200")[0], 0)
+        evidence = self.root / "turn.json"
+        evidence.write_text(json.dumps({"recentRuns": [{
+            "runId": "recorded", "status": "completed", "executedModel": "engine-a",
+            "usage": {"contextWindow": 800, "contextInputTokens": 300},
+        }]}), encoding="utf-8")
+        self.assertEqual(self.capture("t3", "recorded", "--input", str(evidence))[0], 0)
+        before = self.ledger.read_bytes()
+        args = ("history", "--context", "--role", "orchestrator")
+        rc, out = self.run_cli(*args)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("unknown window: 2 turn(s)", out)
+        self.assertIn("context_window for engine-b", out.splitlines()[-1])
+        self.assertTrue(out.splitlines()[-1].startswith("action: "), out)
+        self.configure(context_unknown_window_ratio=0.75)
+        rc, out = self.run_cli(*args)
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(out.splitlines()[-1].startswith("ok: "), out)
+        self.configure()
+        (self.root / "catalog.local.yaml").write_text(
+            "models:\n  - id: engine-a\n    context_window: 2000\n  - id: engine-b\n    context_window: 1000\n",
+            encoding="utf-8",
+        )
+        rc, out = self.run_cli(*args)
+        self.assertEqual(rc, 0, out)
+        for bucket in ("0–<25%", "25–<50%", "75–<100%"):
+            self.assertIn(f"{bucket}: 1 turn(s)", out)
+        self.assertTrue(out.splitlines()[-1].startswith("ok: "), out)
+        self.assertEqual(self.ledger.read_bytes(), before)
 
     def test_opt_in_and_legacy_history(self):
         self.configure(usage_enabled=False)
@@ -314,6 +378,7 @@ class UsageTests(unittest.TestCase):
         b = {**a, "requestId": "request-b"}
         first = json.dumps(a) + "\n"
         transcript.write_text(first + '{"PRIVATE-PARTIAL"', encoding="utf-8")
+        os.utime(transcript, (0, 0))
         args = ("--from", "claude", "--sessions", str(sessions))
         rc, out = self.run_cli("usage", *args)
         self.assertEqual(rc, 1, out)
@@ -395,7 +460,7 @@ class UsageTests(unittest.TestCase):
         args = ("--from", "claude", "--sessions", str(sessions), "--map-from", "t3", str(evidence))
         rc, out = self.run_cli("usage", *args)
         self.assertEqual(rc, 1, out)
-        self.assertIn("1 matched to plan threads, 1 incomplete file(s)", out)
+        self.assertIn("1 matched to plan threads, 2 unknown, 1 incomplete file(s)", out)
         self.assertIn('re-import into a fresh ledger with usage_ledger=$(mktemp)', out)
         self.assertEqual([(entry["role"], entry.get("ref")) for entry in self.rows()],
                          [("orchestrator", "PR-0"), ("unknown", None), ("unknown", None)])
@@ -409,9 +474,69 @@ class UsageTests(unittest.TestCase):
         with patch.object(self, "ledger", self.root / "fresh.jsonl"):
             rc, out = self.run_cli("usage", *args)
         self.assertEqual(rc, 0, out)
-        self.assertIn("1 matched to plan threads, 1 oversized file(s) skipped", out)
+        self.assertIn("1 matched to plan threads, 2 unknown, 1 oversized file(s) skipped", out)
         self.assertIn("action: raise preferences.ledger.usage_source_bytes and any lower repo Ledger limit", out)
         self.assertIn('--ledger "$usage_ledger"', out)
+
+    def test_live_transcript_preserves_inference_and_corrupt_replay_excludes_the_file(self):
+        sessions = self.root / "sessions"
+        sessions.mkdir()
+        (self.root / "plan.threads.json").write_text(json.dumps({
+            "repo": "example", "threads": [
+                {"id": "thread-a", "ref": "PR-1", "state": "closed", "role": "orchestrator", "harness": "t3"},
+            ],
+        }), encoding="utf-8")
+        evidence = self.root / "thread.json"
+        evidence.write_text(json.dumps({"threads": [
+            {"threadId": "thread-a", "worktreePath": "/example/work", "model": "engine-a",
+             "createdAt": START, "updatedAt": END},
+        ]}), encoding="utf-8")
+        clock = datetime.fromisoformat(NOW.replace("Z", "+00:00")).timestamp()
+
+        def request(session, cwd):
+            return json.dumps(dict(type="assistant", sessionId=session, requestId=session,
+                                   timestamp=END, cwd=cwd,
+                                   message={"model": "engine-a", "usage": {"output_tokens": 1}}))
+
+        live = sessions / "live.jsonl"
+        live.write_text(request("session-a", "/example/work") + '\n{"type":', encoding="utf-8")
+        os.utime(live, (clock - 60, clock - 60))
+        (sessions / "complete.jsonl").write_text(request("session-b", "/elsewhere"), encoding="utf-8")
+        args = ("--from", "claude", "--sessions", str(sessions), "--plans-dir", str(self.root),
+                "--map-from", "t3", str(evidence))
+        rc, out = self.run_cli("usage", *args)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("1 matched to plan threads, 1 unknown, 1 live file(s)", out)
+        self.assertTrue(out.endswith("action: none\n"), out)
+        self.assertEqual([row["role"] for row in self.rows()], ["unknown", "orchestrator"])
+
+        broken = sessions / "broken.jsonl"
+        broken.write_text(request("session-c", "/example/work") + "\n{\n" +
+                          request("session-d", "/example/work") + "\n", encoding="utf-8")
+        os.utime(broken, (clock - 60, clock - 60))
+        with patch.object(self, "ledger", self.root / "corrupt.jsonl"):
+            rc, out = self.run_cli("usage", *args)
+            self.assertEqual(rc, 1, out)
+            self.assertIn("0 matched to plan threads, 3 unknown", out)
+            self.assertIn("1 incomplete file(s)", out)
+            self.assertIn("--skip-incomplete", out.splitlines()[-1])
+        command = out.splitlines()[-1].split(" && ", 1)[1]
+        executable, script, *argv = shlex.split(command)
+        self.assertEqual((executable, Path(script)), ("python3", ORCH))
+        self.assertEqual(argv[-2:], ["--ledger", "$usage_ledger"])
+        with patch.object(self, "ledger", self.root / "replay.jsonl"):
+            replay = run_cli(ORCH, *argv[:-1], str(self.ledger), cwd=self.root, stdout=PIPE, stderr=PIPE, text=True)
+            self.assertEqual(replay.returncode, 0, replay.stdout + replay.stderr)
+            self.assertIn("1 matched to plan threads, 1 unknown", replay.stdout)
+            self.assertIn("1 incomplete file(s) skipped", replay.stdout)
+            self.assertEqual([row["role"] for row in self.rows()], ["unknown", "orchestrator"])
+
+        self.configure(usage_live_seconds=30)
+        with patch.object(self, "ledger", self.root / "outside-window.jsonl"):
+            rc, out = self.run_cli("usage", *args, "--skip-incomplete")
+            self.assertEqual(rc, 0, out)
+            self.assertIn("2 incomplete file(s) skipped", out)
+            self.assertNotIn("live file(s)", out)
 
     def test_bulk_capacity_and_partial_rollout_retry(self):
         sessions = self.root / "sessions"
@@ -422,6 +547,14 @@ class UsageTests(unittest.TestCase):
         b = event("task_started", "b") + event("task_complete", "b")
         path = sessions / "rollout-partial.jsonl"
         path.write_text(a + '{"type":', encoding="utf-8")
+        clock = datetime.fromisoformat(NOW.replace("Z", "+00:00")).timestamp()
+        os.utime(path, (clock - 1, clock - 1))
+        with patch.object(self, "ledger", self.root / "live-codex.jsonl"):
+            rc, out = self.run_cli("usage", *args)
+            self.assertEqual(rc, 0, out)
+            self.assertIn("1 recorded, 0 already recorded, 1 live file(s)", out)
+            self.assertTrue(out.endswith("action: none\n"), out)
+        os.utime(path, (0, 0))
         self.configure(usage_max_rows=1)
         rc, out = self.run_cli("usage", *args)
         self.assertEqual(rc, 1, out)

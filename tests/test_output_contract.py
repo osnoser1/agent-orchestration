@@ -684,11 +684,14 @@ class OrchContract(unittest.TestCase):
         bad_assets = w.write("\n".join(lines) + "\n", "bad-assets.yaml")
         targets = ", ".join(f"missing-{i:02d}" for i in range(20))
         unlisted = w.write(f"preferences:\n  approved_fast: [{targets}]\nproviders: []\n", "unlisted-assets.yaml")
+        lockfile = w.write("{}\n", "empty-skill-lock.json")
         return [
-            Case(["check", "--assets", ok_assets, "--now", NOW, "--lockfile", "", "--available", "p00:claude-opus-5-5"], 5,
+            Case(["check", "--lockfile", ""], 2, CHECK_FINAL, rc=1,
+                 shows=("error: --lockfile requires a non-empty path",), env=w.env, cwd=w.dir),
+            Case(["check", "--assets", ok_assets, "--now", NOW, "--lockfile", lockfile, "--available", "p00:claude-opus-5-5"], 5,
                  CHECK_FINAL, last="p59", env=w.env, cwd=w.dir),
-            Case(["check", "--assets", bad_assets, "--now", NOW, "--lockfile", ""], 13, CHECK_FINAL, rc=1, last="bad39", env=w.env, cwd=w.dir),
-            Case(["check", "--assets", unlisted, "--now", NOW, "--lockfile", ""], 3, CHECK_FINAL,
+            Case(["check", "--assets", bad_assets, "--now", NOW, "--lockfile", lockfile], 13, CHECK_FINAL, rc=1, last="bad39", env=w.env, cwd=w.dir),
+            Case(["check", "--assets", unlisted, "--now", NOW, "--lockfile", lockfile], 3, CHECK_FINAL,
                  hides=("missing-19",), shows=("warning: approvals reference providers absent from assets:", MORE),
                  env=w.env, cwd=w.dir),
         ]

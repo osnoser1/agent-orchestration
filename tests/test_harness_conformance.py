@@ -186,7 +186,7 @@ class HarnessConformance(unittest.TestCase):
         args = ("--from", source, "--sessions", sessions, "--ledger", ledger, "--map-from", "t3", *paths)
         (sessions / "rollout-copy.jsonl").write_bytes((sessions / "rollout-0.jsonl").read_bytes())
         first = cli("usage", *args)
-        self.assertIn("4 recorded, 0 already recorded, 2 matched to plan threads", first)
+        self.assertIn("4 recorded, 0 already recorded, 2 matched to plan threads, 2 unknown", first)
         self.assertIn("1 duplicate input row(s) skipped", first)
         self.assertEqual(first.splitlines()[-1], "action: none")
         before = ledger.read_bytes()
@@ -211,7 +211,14 @@ class HarnessConformance(unittest.TestCase):
         self.assertEqual([(row["role"], row.get("ref")) for row in rows],
                          [("orchestrator", None), ("unknown", "#10"), ("unknown", None), ("unknown", None)])
         report = cli("history", "--ledger", ledger, "--role", "orchestrator", "--context")
-        self.assertIn("ok: 1 orchestrator turn(s)", report)
+        self.assertIn("context_window for engine-a", report.splitlines()[-1])
+        self.assertTrue(report.splitlines()[-1].startswith("action: "))
+
+        (root / "catalog.local.yaml").write_text(
+            "models:\n  - id: engine-a\n    context_window: 1000\n", encoding="utf-8")
+        recovered = cli("history", "--ledger", ledger, "--role", "orchestrator", "--context")
+        self.assertIn("ok: 1 orchestrator turn(s)", recovered)
+        self.assertEqual(ledger.read_bytes(), before)
 
     def run_fixture(self, harness):
         import sys
