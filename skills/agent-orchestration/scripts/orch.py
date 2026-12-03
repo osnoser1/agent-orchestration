@@ -5484,8 +5484,9 @@ def land_check_cmd(a):
     aliases = _repo_aliases(assets)
     repo = _log_repo(None, aliases, repo_dir)
     path = _opt_str(a, "ledger") or def_ledger(ap)
+    strict = signal != "none" or _opt_str(a, "base") is not None
     try:
-        rows = _review_rows(path, repo, _clean_ref(a.ref), aliases=aliases, strict=True) if repo else []
+        rows = _review_rows(path, repo, _clean_ref(a.ref), aliases=aliases, strict=strict) if repo else []
         rounds, review, head = _landing_review(a, repo_dir, rows)
     except (OSError, UnicodeError):
         _action("hold landing; restore access to the review ledger")
@@ -5628,10 +5629,11 @@ def log_cmd(a):
         _action("use --closed-issue with log --event retro --phase start --if-due")
         return 1
     repo_dir = _opt_str(a, "repo_dir")
-    if repo_dir is not None and not os.path.isdir(os.path.expanduser(repo_dir)):
+    missing_checkout = repo_dir is not None and not os.path.isdir(os.path.expanduser(repo_dir))
+    if missing_checkout and event != "friction":
         _action("pass an existing checkout with --repo-dir")
         return 1
-    root = _default_repo_dir(repo_dir)
+    root = None if missing_checkout else _default_repo_dir(repo_dir)
     if event in ("friction", "retro"):
         return _log_retro_row(a, event, now, ledger_path, root)
     raw_tier = _opt_str(a, "service_tier")
@@ -5832,7 +5834,7 @@ def _repo_aliases(assets):
 
 
 def _valid_repo_alias(old, new):
-    return isinstance(old, str) and bool(old.strip()) and isinstance(new, str) and not _suspicious_repo(_repo_key(new))
+    return isinstance(old, str) and bool(old.strip()) and isinstance(new, str) and _repo_key(new) not in (".", "..", "unknown")
 
 
 def _repo_alias_map(value):
@@ -5840,13 +5842,11 @@ def _repo_alias_map(value):
 
 
 def _log_repo(a, aliases, root=None):
-    if (explicit := _opt_str(a, "repo")) is not None:
-        name = _alias_repo(_repo_key(explicit), aliases)
-        return None if _suspicious_repo(name) else name
+    if explicit := _opt_str(a, "repo"):
+        return _alias_repo(_repo_key(explicit), aliases)
     root = os.path.abspath(root) if root else _default_repo_dir()
     if named := _project_options(root).get("Repo-name"):
-        name = _alias_repo(named, aliases)
-        return None if _suspicious_repo(name) else name
+        return _alias_repo(named, aliases)
     rc, remote = _git(root, "config", "--get", "remote.origin.url")
     if rc == 0:
         raw = remote.strip()
@@ -5855,14 +5855,14 @@ def _log_repo(a, aliases, root=None):
         except ValueError:
             path = ""
         name = _repo_key(unquote(path)).removesuffix(".git")
-        name = aliases.get(name, name)
-        if not _suspicious_repo(name):
-            return name
+        if name in aliases or not _suspicious_repo(name):
+            return aliases.get(name, name)
     rc, common = _git(root, "rev-parse", "--git-common-dir")
     path = os.path.realpath(os.path.join(root, common.strip())) if rc == 0 else root
     name = _repo_key(os.path.dirname(path) if rc == 0 and os.path.basename(path).startswith(".") else path).removesuffix(".git")
-    name = aliases.get(name, name)
-    return None if _suspicious_repo(name) else name
+    if name in aliases or not _suspicious_repo(name):
+        return aliases.get(name, name)
+    return None
 
 
 def _ledger_attempt(path, repo, ref, role, aliases, *, strict=False):
@@ -5927,12 +5927,17 @@ def _review_range(a, repo_dir):
     if a.delta_from and (not delta or delta == head or not COMMIT_SHA.fullmatch(a.delta_from.lower())):
         raise ValueError("pass a distinct reviewed commit SHA with --delta-from")
     pointers = list(dict.fromkeys(a.evidence))
-    if (not pointers and not a.report) or any(not re.fullmatch(r"(?:[A-Za-z0-9][A-Za-z0-9._:-]*|https?://[^\s]+)", p) for p in pointers):
+    if not pointers and not a.report:
         raise ValueError("pass --evidence with a result label or URL, or link the review report")
-    rc, status = _git(repo_dir, "status", "--porcelain=v1", "--untracked-files=normal")
-    if rc != 0:
-        raise ValueError("use a readable review checkout so its dirty-tree status can be recorded")
-    return {"base": base, "head": head, "dirty": bool(a.dirty or status.strip()),
+    if any(not re.fullmatch(r"(?:[A-Za-z0-9][A-Za-z0-9._:-]*|https?://[^\s/@?#]+(?:/[^\s?#]*)?)", p) for p in pointers):
+        raise ValueError("pass --evidence with a result label or HTTP(S) URL without credentials, query or fragment")
+    dirty = a.dirty
+    if not dirty and _review_commit(repo_dir, "HEAD") == head:
+        rc, status = _git(repo_dir, "status", "--porcelain=v1", "--untracked-files=no")
+        if rc != 0:
+            raise ValueError("use a readable review checkout so its dirty-tree status can be recorded")
+        dirty = bool(status.strip())
+    return {"base": base, "head": head, "dirty": dirty,
             "evidence": pointers, **({"delta_from": delta} if delta else {})}
 
 
@@ -6159,11 +6164,11 @@ def _log_retro_row(a, event, now, ledger_path, root):
         return 1
     assets = _assets_at(_opt_str(a, "assets") or def_assets())
     aliases = _repo_aliases(assets)
-    local_repo = _log_repo(None, aliases, root)
-    repo = _log_repo(a, aliases, root) if _opt_str(a, "repo") is not None else local_repo
+    local_repo = _log_repo(None, aliases, root) if root else None
+    repo = _log_repo(a, aliases, root) if _opt_str(a, "repo") else local_repo
     if not repo:
-        _action("set Repo-name in repo policy or pass --repo <canonical name>, then rerun log")
-        return 1
+        repo = "unknown"
+        print("note: set Repo-name or pass --repo with the canonical repo name for future rows")
     entry = {"ts": now.isoformat(timespec="seconds"), "event": event, "repo": repo}
     if event == "retro":
         cfg = _retro_config(a, assets, repo, aliases)
@@ -7125,14 +7130,15 @@ def escalate_cmd(a):
                 _action("no higher rung: report it to the user with the evidence")
                 return 2
             return 3
+    dry_run = _opt_bool(a, "dry_run")
+    repo = None if dry_run else _log_repo(None, _repo_aliases(assets), _default_repo_dir(_opt_str(a, "repo")))
+    if not dry_run and not repo:
+        _action("set Repo-name in repo policy or rerun escalate from the target checkout")
+        return 1
     print(f"escalate: {role} {here} -> {target_ref} (cause {cause}; escalation {done + 1} of {cap}{'; approved' if approved else ''})")
-    if _opt_bool(a, "dry_run"):
+    if dry_run:
         print("note: dry run: nothing logged")
     else:
-        repo = _log_repo(None, _repo_aliases(assets), _default_repo_dir(_opt_str(a, "repo")))
-        if not repo:
-            _action("set Repo-name in repo policy or rerun escalate from the target checkout")
-            return 1
         entry = {"ts": now.isoformat(timespec="seconds"), "event": "escalate", "repo": repo, "role": role, "ref": ref,
                  "from": _canon_pme(cur_raw, catalog), "to": target_canon, "cause": cause}
         if findings is not None:
@@ -8578,7 +8584,7 @@ def _check_policy_links(key, text, policy_path, repo_dir):
 
 def _typed_process_field(key, raw):
     if key == "Repo-name":
-        return raw if re.fullmatch(r"[\w.-]+", raw) and not _suspicious_repo(raw) else None
+        return raw if re.fullmatch(r"[\w.-]+", raw) and raw not in (".", "..") else None
     if key == "Review-signal":
         return _review_signal(raw)
     if key in _PROCESS_CHOICES:
@@ -8989,7 +8995,7 @@ def _tick_stalls(threads, options, now, previous):
             continue
         tid = thread["id"]
         run = [thread["ref"], thread.get("run_id")]
-        if thread["state"] not in ("running", "idle") or thread.get("wait_kind"):
+        if thread["state"] not in ("running", "waiting", "idle") or thread.get("wait_kind"):
             clocks[tid] = {"run": run, "waiting": True}
             continue
         old = _map(previous.get(tid))

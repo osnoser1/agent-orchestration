@@ -81,6 +81,37 @@ class LedgerAndSupervisionTests(RetroWorkspace):
         self.assertFalse(self.ledger.exists())
         self.assertEqual(self.orch(*self.SELECT, "--repo", "example", cwd=tree)[0], 0)
 
+    def test_explicit_repo_and_policy_names_override_worktree_heuristics(self):
+        tree = self.root / "wt-tools"
+        tree.mkdir()
+        self.git("init", "-q", cwd=tree)
+        for name in (".github", "site-20261202", "wt-tools"):
+            with self.subTest(repo=name):
+                rc, out = self.orch(*self.SELECT, "--repo", name, cwd=tree)
+                self.assertEqual(rc, 0, out)
+                self.assertEqual(self.rows()[-1]["repo"], name)
+        self.assertEqual(self.orch(*self.SELECT, cwd=tree)[0], 1)
+        policy = tree / ".agents/orchestration.md"
+        policy.parent.mkdir()
+        policy.write_text("- Repo-name: .github\n")
+        rc, out = self.orch("policy", cwd=tree)
+        self.assertEqual(rc, 0, out)
+        rc, out = self.orch("log", "--event", "complete", "--ref", "PR-4", "--outcome", "ok", cwd=tree)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.rows()[-1]["repo"], ".github")
+        self.assertEqual(self.rows()[-1]["provider"], "pool-a")
+        rc, out = self.orch("review-round", "--repo", ".github", "--ref", "PR-4", "--run-id", "review-1",
+                            "--result", "clean", cwd=tree)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.rows()[-1]["repo"], ".github")
+        policy.unlink()
+        self.assets.write_text("preferences: {ledger: {repo_aliases: {wt-tools: wt-tools}}}\n")
+        rc, out = self.orch("check")
+        self.assertEqual(rc, 0, out)
+        rc, out = self.orch(*self.SELECT, cwd=tree)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.rows()[-1]["repo"], "wt-tools")
+
     def test_logs_use_target_checkout_and_legacy_fields_require_an_alias(self):
         caller = self.root / "caller"
         tree = self.root / "wt-linked"
@@ -105,8 +136,37 @@ class LedgerAndSupervisionTests(RetroWorkspace):
         self.assertEqual(self.rows()[-1]["repo"], "example")
         self.git("remote", "remove", "origin", cwd=tree)
         rc, out = self.orch(*friction, cwd=caller)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("note: set Repo-name or pass --repo with the canonical repo name", out)
+        self.assertEqual((self.rows()[-1]["repo"], self.rows()[-1]["note"]), ("unknown", "dispatch failed"))
+        self.assertEqual(self.orch(*friction[:-1], tree / "missing", cwd=caller)[0], 0)
+        self.assertEqual(self.rows()[-1]["repo"], "unknown")
+        self.assertEqual(self.orch(*friction[:-1], tree / "missing", "--repo", ".github", cwd=caller)[0], 0)
+        self.assertEqual(self.rows()[-1]["repo"], ".github")
+        self.assertIn("row(s) with suspicious repo", self.orch("ledger-check")[1])
+        rc, out = self.orch(*complete, cwd=caller)
         self.assertEqual(rc, 1, out)
         self.assertIn("pass --repo <canonical name>", out.splitlines()[-1])
+
+    def test_escalate_resolves_repo_before_printing_its_decision(self):
+        tree = self.root / "wt-tools"
+        tree.mkdir()
+        self.git("init", "-q", cwd=tree)
+        args = ("escalate", "--role", "implementer", "--ref", "PR-4", "--current", "pool-a:gpt-6-2-sol@medium",
+                "--cause", "rework", "--complexity", "standard", "--risk", "low", "--available", "pool-a:gpt-6-2-sol")
+        rc, out = self.orch(*args, cwd=tree)
+        self.assertEqual(rc, 1, out)
+        self.assertNotIn("escalate: implementer", out)
+        self.assertFalse(self.ledger.exists())
+        rc, out = self.orch(*args, "--dry-run", cwd=tree)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("note: dry run", out)
+        policy = tree / ".agents/orchestration.md"
+        policy.parent.mkdir()
+        policy.write_text("- Repo-name: .github\n")
+        rc, out = self.orch(*args, cwd=tree)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.rows()[-1]["repo"], ".github")
 
     def test_top_level_identity_accepts_t3_names_and_hidden_git_directories(self):
         self.git("init", "-q")
@@ -297,9 +357,8 @@ class LedgerAndSupervisionTests(RetroWorkspace):
         thread = dict(id="command", ref="PR-4", role="implementer", state="running", progress_at=stale, run_id="start")
         idle = dict(thread, id="idle", state="idle", pending_work=False)
         notifying = dict(thread, id="notify", notifies=True)
-        unknown = dict(thread, id="unknown", state="waiting")
         others = [dict(thread, id="approval", state="idle", wait_kind="approval"),
-                  dict(thread, id="reset", state="waiting", wait_kind="provider-reset"), idle, notifying, unknown]
+                  dict(thread, id="reset", state="waiting", wait_kind="provider-reset"), idle, notifying]
         snapshot = self.snapshot([dict(thread, wait_kind="command"), *others])
         rc, out = self.orch("tick", snapshot)
         self.assertEqual((rc, out), (0, "action: none\n"))
@@ -308,6 +367,15 @@ class LedgerAndSupervisionTests(RetroWorkspace):
         out = self.orch("tick", snapshot, now="2026-11-20T22:01:00Z")[1]
         self.assertIn("command: no progress for 60 min", out)
         self.assertEqual(out.count("no progress"), 1, out)
+
+    def test_tick_reports_stale_waiting_without_a_known_wait(self):
+        path = self.snapshot([dict(id="worker", ref="PR-4", role="implementer", state="waiting",
+                                   progress_at="2026-11-20T19:45:00Z")])
+        rc, out = self.orch("tick", path)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("worker: no progress for 75 min", out)
+        self.assertIn("last progress 2026-11-20T19:45:00+00:00; implementer limit 60 min", out)
+        self.assertEqual(self.orch("tick", path), (0, "action: none\n"))
 
     def test_tick_progress_does_not_depend_on_provider_inventory_or_usage(self):
         thread = dict(id="worker", ref="PR-4", role="implementer", state="running", progress_at="2026-11-20T20:50:00Z")
@@ -471,16 +539,65 @@ class ReviewConvergenceTests(RetroWorkspace):
         land = ("land-check", "--ref", "PR-7", "--repo", checkout, "--base", base, "--risk", "low")
         self.assertIn("record a full review", self.orch(*land)[1])
         self.assertEqual(self.orch(*review, "--run-id", "invalid", "--delta-from", base)[0], 1)
-        (checkout / "unfinished.txt").write_text("uncommitted", encoding="utf-8")
+        (checkout / "file.txt").write_text("uncommitted", encoding="utf-8")
         rc, out = self.orch(*review, "--run-id", "dirty")
         self.assertEqual(rc, 0, out)
         self.assertIn("dirty tree", out)
         self.assertTrue(self.rows()[-1]["dirty"])
-        (checkout / "unfinished.txt").unlink()
+        self.git("restore", "file.txt", cwd=checkout)
         self.assertIn("dirty tree", self.orch(*land)[1])
         self.assertEqual(self.orch(*review, "--run-id", "clean")[0], 0)
         self.assertIn("action: land now", self.orch(*land)[1])
         self.assertEqual(self.orch("land-check", "--ref", "PR-7", "--repo", checkout, "--risk", "low")[0], 3)
+
+    def test_review_detects_tracked_dirt_only_at_examined_head(self):
+        checkout = self.review_checkout()
+        base = self.review_commit(checkout, "base")
+        head = self.review_commit(checkout, "reviewed")
+        args = ("review-round", "--ref", "PR-7", "--repo-dir", checkout, "--base", base, "--head", head,
+                "--evidence", "unit:passed", "--result", "clean")
+        self.git("checkout", "-q", "--detach", base, cwd=checkout)
+        (checkout / "file.txt").write_text("local edits", encoding="utf-8")
+        (checkout / "scratch.txt").write_text("scratch", encoding="utf-8")
+        rc, out = self.orch(*args, "--run-id", "different-checkout")
+        self.assertEqual(rc, 0, out)
+        self.assertFalse(self.rows()[-1]["dirty"], out)
+        rc, out = self.orch(*args, "--run-id", "remote-dirty", "--dirty")
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(self.rows()[-1]["dirty"], out)
+        self.git("restore", "file.txt", cwd=checkout)
+        self.git("checkout", "-q", "--detach", head, cwd=checkout)
+        rc, out = self.orch(*args, "--run-id", "same-checkout")
+        self.assertEqual(rc, 0, out)
+        self.assertFalse(self.rows()[-1]["dirty"], out)
+
+    def test_review_rejects_unstable_or_credentialed_evidence_urls(self):
+        checkout = self.review_checkout()
+        base = self.review_commit(checkout, "base")
+        head = self.review_commit(checkout, "reviewed")
+        args = ("review-round", "--ref", "PR-7", "--repo-dir", checkout, "--base", base, "--head", head,
+                "--run-id", "review-1", "--result", "clean")
+        for url in ("https://example.invalid/result?token=fixture", "https://example.invalid/result#fixture",
+                    "https://test:fixture@example.invalid/result"):
+            with self.subTest(url=url):
+                rc, out = self.orch(*args, "--evidence", url)
+                self.assertEqual(rc, 1, out)
+                self.assertIn("credentials, query or fragment", out)
+                self.assertNotIn("fixture", out)
+                self.assertFalse(self.ledger.exists())
+
+    def test_landing_requires_a_readable_ledger_for_ranges_and_signals(self):
+        self.ledger.write_bytes(b"\xff")
+        args = ("land-check", "--ref", "PR-7", "--risk", "low")
+        self.assertEqual(self.orch(*args), (0, "action: land now\n"))
+        for signal in (False, True):
+            with self.subTest(signal=signal):
+                if signal:
+                    self.assets.write_text("preferences: {review: {signal: 'status:cross-review'}}\n")
+                flags = () if signal else ("--base", "a" * 40)
+                rc, out = self.orch(*args, *flags)
+                self.assertEqual(rc, 3, out)
+                self.assertIn("restore access to the review ledger", out)
 
     def test_range_evidence_keeps_the_exact_head_attestation_gate(self):
         checkout = self.review_checkout()
