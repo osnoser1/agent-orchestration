@@ -476,6 +476,11 @@ def bulk_entries(a, limit, resolve_model, attribution, counts, mapped_attributio
         raise UsageError("pass an ISO timestamp with a UTC offset to --since for bulk Claude or Codex")
     if a.map_from and (a.source not in DIRECTORY_SOURCES or a.input is not None):
         raise UsageError("use --map-from only with bulk Claude or Codex session capture")
+
+    def native_attribute(observation):
+        role, ref = attribution(observation.thread_id)
+        return role, ref, False
+
     if a.source == "t3" and a.input and a.sessions is None:
         try:
             runs = [(thread, run) for thread, run in _t3_rows(_read_source(a.input, limit))
@@ -485,8 +490,7 @@ def bulk_entries(a, limit, resolve_model, attribution, counts, mapped_attributio
         except (ValueError, RecursionError):
             raise UsageError("pass valid T3 JSON with --input") from None
         observations = (_t3_observation(thread, run) for thread, run in runs)
-        yield from _bulk_rows(observations, a.source, since, resolve_model,
-                              lambda observation: attribution(observation.thread_id), counts)
+        yield from _bulk_rows(observations, a.source, since, resolve_model, native_attribute, counts)
         return
     if a.source not in DIRECTORY_SOURCES or a.input is not None:
         raise UsageError("use --from claude or codex with --sessions DIR, or --from t3 --input FILE for bulk capture")
@@ -503,8 +507,7 @@ def bulk_entries(a, limit, resolve_model, attribution, counts, mapped_attributio
             yield from _bulk_jsonl(lambda blob: parse(blob, record), data, counts)
 
     if not a.map_from:
-        yield from _bulk_rows(observations(), a.source, since, resolve_model,
-                              lambda observation: attribution(observation.thread_id), counts)
+        yield from _bulk_rows(observations(), a.source, since, resolve_model, native_attribute, counts)
         return
 
     with TemporaryFile(mode="w+t", encoding="utf-8") as spool:
@@ -516,14 +519,12 @@ def bulk_entries(a, limit, resolve_model, attribution, counts, mapped_attributio
         aliases = _session_aliases(a.map_from, limit, scan)
 
         def attribute(observation):
-            native = attribution(observation.thread_id)
-            if native != ("unknown", None) or observation.sidechain:
-                return native
+            role, ref, _ = native_attribute(observation)
+            if (role, ref) != ("unknown", None) or observation.sidechain:
+                return role, ref, False
             if isinstance(observation.thread_id, str) and (alias := aliases.get(observation.thread_id)):
-                mapped = mapped_attribution(alias)
-                counts["mapped"] += int(mapped != ("unknown", None))
-                return mapped
-            return native
+                role, ref = mapped_attribution(alias)
+            return role, ref, (role, ref) != ("unknown", None)
 
         spool.seek(0)
         buffered = (Observation(*json.loads(line)) for line in spool)
@@ -569,8 +570,8 @@ def _bulk_rows(observations, source, since, resolve_model, attribution, counts):
                 continue
             if stamp < since:
                 continue
-        role, ref = attribution(observation)
-        yield _entry(source, observation, role, ref, resolve_model)
+        role, ref, used_mapping = attribution(observation)
+        yield _entry(source, observation, role, ref, resolve_model), used_mapping
 
 
 def _uncached(usage):

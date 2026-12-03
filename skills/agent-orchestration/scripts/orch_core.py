@@ -1746,13 +1746,13 @@ def _action(text):
     print("action: " + text)
 
 
-def _orch_command(a, command, *args, preserve=()):
+def _orch_command(a, command, *args, preserve=(), executable=("orch.py",)):
     values = [str(value) for value in args]
     for name in preserve:
         if (value := _opt_str(a, name)) is not None:
             values.extend(("--" + name.replace("_", "-"), value))
     harness = ["--harness", current] if (current := _opt_str(a, "current_harness")) else []
-    return shlex.join(["orch.py", *harness, command, *values])
+    return shlex.join([*executable, *harness, command, *values])
 
 
 def _plus_margin(when):
@@ -6441,8 +6441,8 @@ def _append_usage(ledger, entries, limit, timestamp):
                 count += 1
                 if isinstance(key := row.get("run_key"), str):
                     seen.add(key)
-        pending, duplicates, over_limit = [], 0, False
-        for entry in entries:
+        pending, duplicates, matched, over_limit = [], 0, 0, False
+        for entry, used_mapping in entries:
             key = entry["run_key"]
             if key in seen:
                 duplicates += 1
@@ -6452,10 +6452,11 @@ def _append_usage(ledger, entries, limit, timestamp):
                 break
             seen.add(key)
             pending.append(json.dumps({**entry, "ts": timestamp}, separators=(",", ":")) + "\n")
+            matched += used_mapping
         if pending:
             with open(ledger, "a", encoding="utf-8") as fh:
                 fh.writelines(pending)
-    return len(pending), duplicates, over_limit
+    return len(pending), duplicates, matched, over_limit
 
 
 def _ledger_archives(path):
@@ -8026,6 +8027,15 @@ def _usage_attribution(pdir, source, thread_id_max_chars):
     return attribute
 
 
+def _usage_replay(a):
+    command = _orch_command(
+        a, "usage", "--from", a.source, "--map-from", *a.map_from,
+        preserve=("sessions", "since", "repo", "assets", "plans_dir", "catalog", "now"),
+        executable=("python3", os.path.join(HERE, "orch.py")),
+    )
+    return f'usage_ledger=$(mktemp) && {command} --ledger "$usage_ledger"'
+
+
 def usage_cmd(a):
     ap = a.assets or def_assets()
     assets = _assets_at(ap)
@@ -8061,7 +8071,7 @@ def usage_cmd(a):
         resolved, _ = catalog_resolver()(model)
         return resolved or {}
 
-    counts = dict(files=0, oversized=0, invalid=0, undated=0, mapped=0)
+    counts = dict(files=0, oversized=0, invalid=0, undated=0)
     try:
         if a.ref:
             a.ref = _clean_ref(a.ref)
@@ -8070,8 +8080,8 @@ def usage_cmd(a):
         mapped_attribution = (_usage_attribution(_plans_dir(a, ap), "t3", thread_id_max_chars)
                               if a.map_from and a.source in module.DIRECTORY_SOURCES else None)
         entries = (module.bulk_entries(a, source_bytes, resolve_model, attribution, counts, mapped_attribution) if bulk
-                   else (module.prepare(a, source_bytes, resolve_model, attribution),))
-        added, duplicates, over_limit = _append_usage(
+                   else ((module.prepare(a, source_bytes, resolve_model, attribution), False),))
+        added, duplicates, matched, over_limit = _append_usage(
             a.ledger or def_ledger(ap), entries, max_rows, get_now(a.now).isoformat(timespec="seconds"))
     except module.UsageError as exc:
         _action(str(exc))
@@ -8082,14 +8092,14 @@ def usage_cmd(a):
     if bulk:
         summary = [f"{added} recorded", f"{duplicates} already recorded"]
         if a.map_from:
-            summary.append(f"{counts['mapped']} matched to plan threads")
+            summary.append(f"{matched} matched to plan threads")
         for key, label in (("files", "incomplete file(s)"), ("oversized", "oversized file(s) skipped"),
                            ("invalid", "invalid ID(s)"),
                            ("undated", "without a response timestamp" if a.source == "claude" else "without a terminal timestamp")):
             if counts[key]:
                 summary.append(f"{counts[key]} {label}")
         print("usage: " + ", ".join(summary))
-    if over_limit:
+    if over_limit and not a.map_from:
         _action("usage row limit reached; review preferences.ledger.usage_max_rows and repo Ledger policy")
         return 1
     if bulk:
@@ -8099,11 +8109,16 @@ def usage_cmd(a):
             fixes.append(f"restore readable {label} JSONL")
         if counts["oversized"]:
             fixes.append("raise preferences.ledger.usage_source_bytes and any lower repo Ledger limit")
-        retry = ", then retry usage"
-        if a.map_from:
-            retry += " with a fresh --ledger FILE to recompute attribution"
-        _action(" and ".join(fixes) + retry if fixes else "none")
-        return int(bool(counts["files"]))
+        if over_limit:
+            fixes.append("review preferences.ledger.usage_max_rows and repo Ledger policy (usage row limit reached)")
+        if a.map_from and (fixes or duplicates):
+            reasons = ", ".join(fixes)
+            if duplicates:
+                reasons += ("; " if reasons else "") + "already-recorded rows keep their first attribution"
+            _action(f"{reasons}; re-import into a fresh ledger with {_usage_replay(a)}")
+        else:
+            _action(" and ".join(fixes) + ", then retry usage" if fixes else "none")
+        return int(bool(counts["files"] or over_limit))
     else:
         print("ok: usage recorded" if added else "ok: usage already recorded")
     return 0

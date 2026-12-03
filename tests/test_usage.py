@@ -396,9 +396,22 @@ class UsageTests(unittest.TestCase):
         rc, out = self.run_cli("usage", *args)
         self.assertEqual(rc, 1, out)
         self.assertIn("1 matched to plan threads, 1 incomplete file(s)", out)
-        self.assertIn("retry usage with a fresh --ledger FILE to recompute attribution", out)
+        self.assertIn('re-import into a fresh ledger with usage_ledger=$(mktemp)', out)
         self.assertEqual([(entry["role"], entry.get("ref")) for entry in self.rows()],
                          [("orchestrator", "PR-0"), ("unknown", None), ("unknown", None)])
+
+        transcript = sessions / "transcript.jsonl"
+        content = transcript.read_text(encoding="utf-8").removesuffix("{\n")
+        transcript.write_text(content, encoding="utf-8")
+        limit = max(transcript.stat().st_size, evidence.stat().st_size)
+        self.configure(usage_source_bytes=limit)
+        (sessions / "oversized.jsonl").write_text(" " * (limit + 1), encoding="utf-8")
+        with patch.object(self, "ledger", self.root / "fresh.jsonl"):
+            rc, out = self.run_cli("usage", *args)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("1 matched to plan threads, 1 oversized file(s) skipped", out)
+        self.assertIn("action: raise preferences.ledger.usage_source_bytes and any lower repo Ledger limit", out)
+        self.assertIn('--ledger "$usage_ledger"', out)
 
     def test_bulk_capacity_and_partial_rollout_retry(self):
         sessions = self.root / "sessions"

@@ -183,8 +183,16 @@ class HarnessConformance(unittest.TestCase):
                 "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
 
         args = ("--from", source, "--sessions", sessions, "--ledger", ledger, "--map-from", "t3", *paths)
-        self.assertIn("4 recorded, 0 already recorded, 2 matched to plan threads", cli("usage", *args))
-        self.assertIn("4 already recorded", cli("usage", *args))
+        (sessions / "rollout-copy.jsonl").write_bytes((sessions / "rollout-0.jsonl").read_bytes())
+        self.assertIn("4 recorded, 1 already recorded, 2 matched to plan threads", cli("usage", *args))
+        before = ledger.read_bytes()
+        replay = cli("usage", *args)
+        self.assertIn("0 recorded, 5 already recorded, 0 matched to plan threads", replay)
+        action = replay.splitlines()[-1]
+        self.assertTrue(action.startswith("action: already-recorded rows keep their first attribution"))
+        self.assertIn(f"usage --from {source} --map-from t3", action)
+        self.assertIn('--ledger "$usage_ledger"', action)
+        self.assertEqual(ledger.read_bytes(), before)
         raw = ledger.read_text(encoding="utf-8")
         self.assertNotIn("/example/shared", raw)
         self.assertNotIn("session-example", raw)
