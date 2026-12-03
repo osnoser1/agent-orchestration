@@ -31,6 +31,16 @@ Reach this file at the reviewer step and for every re-review. Filters and rankin
 
 *Done when*: the independent review round records the examined range and evidence, and its `action:` has been applied.
 
+## Review receipts
+
+With `preferences.review.cross_family_high_risk` (default `false`, repo `Review-options` override), run `scope --base REF --ref ITEM --author P:M@E --author-role ROLE` at the committed head. Use the actual author's harness settings, including when a coordinator authored the patch. Use the same item in `review-round` and pass `--reviewer P:M@E --implementer MODEL` using the verified settings. Record the prior head with `--delta-from` for delta review. Use `land-check` for the current range before enqueuing.
+
+Classify judgment-based risk with the repo policy. The helper also matches changed paths against `High risk` globs and flags edits to the listed `source:` files. A required review must cover the full patch through a full review, an equivalent patch, or a qualifying chain of reviewed deltas. Follow the hold action if the qualified family is unavailable.
+
+For a repo with an existing review exception process, `allow_authorized_exception` (default `false` in `preferences.review` or repo `Review-options`) lets the owner record its approved `{repo, ref, base, head, approval}` under `preferences.review.authorized_exceptions` (default `[]`). Use the canonical repo and item, full SHAs, and approval link. Apply the repo's approval process before recording this entry. Forge attestation and findings gates still apply.
+
+*Done when*: the landing decision shows a qualifying review, an approved exception or a hold with the required recovery step. Report a recorded same-family fallback when the policy permits it.
+
 ## Review attestation
 
 When a review signal is configured, add `--reviewer <P:M@E> --implementer <model> --report <link>` to the round. Log both attempts with their verified `--effective` selections. The reviewer run posts the signal. `Review-attest: orchestrator-with-run-id` allows the orchestrator to relay that run and report if the reviewer cannot post.

@@ -4,7 +4,7 @@ description: Orchestrate coding work across subagents and models by complexity, 
 license: MIT
 compatibility: Any harness with subagents. Optional helper script requires Python 3.9+ (stdlib only).
 metadata:
-  version: "0.43.0"
+  version: "0.44.0"
 ---
 
 # Agent orchestration
@@ -33,9 +33,11 @@ Run `scripts/orch.py select` (`--role implementer|reviewer|orchestrator`) and fo
 *Done when*: a primary `provider / model @ effort` (or staged Phase 1 + Phase 2 target), delegation surface, and (for reviewed work) a reviewer from `references/review.md` are selected at step start (held only when `select` says hold or ask, or the user holds work) with quirks noted and logged.
 
 ## 4. Brief
+Orchestrators: [route implementation before editing](references/orchestrator.md#route-implementation).
+
 Send one outcome per worker with the selected provider instance, model, and effort (`references/harnesses.md`). Fill `references/brief-template.md`, then verify the effective selection. A `retro` brief includes its publish lane (`references/improvement.md`). Persist staged or multi-item state, supervise non-notifying children, and act on each completion notice in the same turn (`references/supervision.md`).
 
-*Done when*: every applicable brief-template field is filled, the effective provider instance, model, and effort are verified, staged runs and multi-item batches have user-local durable state, and every non-notifying child has an active supervision loop.
+*Done when*: all applicable brief fields are filled, effective settings are verified, staged and multi-item state persists locally, and every non-notifying child has active supervision.
 
 ## 5. Quality gates
 Each gate's rules live in `references/verification.md` unless named otherwise.

@@ -1,0 +1,181 @@
+"""Implementation routing and review receipts through the orchestration CLI."""
+
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from tests._isolation import isolate_module as setUpModule, run_cli
+from tests.test_behaviour import INPUTS, SKILL, behaviour
+
+
+class LandReceipts(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.env = behaviour.fixture_env(self.root)
+        (self.root / "checkout").mkdir()
+        self.checkout = self.root / "checkout"
+        self.base, self.head = behaviour.fixture_checkout(self.checkout, self.env)
+        self.policy = self.checkout / ".agents/orchestration.md"
+        self.policy.parent.mkdir()
+        self.policy.write_text(
+            '- Repo-name: example\n- High risk: index.txt\n'
+            '- Review-options: {"cross_family_high_risk": true}\n'
+            '- Surface: {"delegate_high_risk": true}\n'
+        )
+        self.ledger = self.root / "ledger.jsonl"
+        self.catalog = INPUTS / "catalog.yaml"
+        self.range = ["--base", self.base, "--head", self.head]
+        self.ref = "EX-7"
+
+    def cli(self, command, *args, rc=0):
+        result = run_cli(
+            SKILL / "scripts/orch.py", command, *args, "--catalog", str(self.catalog),
+            cwd=self.root, env=self.env, capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, rc, result.stdout + result.stderr)
+        return result.stdout
+
+    def scope(self):
+        return self.cli("scope", "--repo", str(self.checkout), "--base", self.base,
+                        "--ref", self.ref, "--author", "pool-a:engine-a@high", "--author-role", "orchestrator")
+
+    def review(self, run, provider, model):
+        return self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
+                        "--run-id", run, "--result", "clean", "--evidence", "checks:green",
+                        "--implementer", "engine-a", "--reviewer", f"{provider}:{model}@high", *self.range)
+
+    def land(self, *, risk="high", rc=0):
+        return self.cli("land-check", "--repo", str(self.checkout), "--ref", self.ref,
+                        "--risk", risk, *self.range, rc=rc)
+
+    def test_delegation_and_confirmation_use_the_declared_role(self):
+        args = ["--repo", str(self.checkout), "--base", self.base, "--role", "orchestrator", "--risk", "high"]
+        routed = self.cli("scope", *args, "--task", "implementation", "--outcome", "Update the index",
+                          "--stop", "Index counts agree")
+        self.assertIn("Outcome: Update the index\nStop criterion: Index counts agree", routed)
+        self.assertTrue(routed.endswith("action: select --role implementer and dispatch the worker with this brief\n"))
+        self.assertTrue(self.cli("scope", *args, "--task", "confirmation").endswith("action: ok\n"))
+
+    def test_same_family_holds_and_cross_family_clears_same_head(self):
+        self.assertIn(f"{self.base}..{self.head}", self.scope())
+        self.review("same", "pool-c", "engine-a")
+        self.assertIn("select --role reviewer", self.land(risk="low", rc=3))
+        self.review("cross", "pool-b", "engine-b")
+        self.assertIn("review receipt: cross-family", self.land())
+        self.assertTrue(self.land().endswith("action: land now\n"))
+
+    def test_malformed_or_changed_evidence_cannot_qualify(self):
+        self.scope()
+        self.review("cross", "pool-b", "engine-b")
+        rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
+        for key, value in [("evidence", [{}]), ("head", "0" * 40), ("family", "family-a")]:
+            with self.subTest(key=key):
+                self.ledger.write_text("".join(json.dumps(row) + "\n" for row in
+                                               [*rows[:-1], {**rows[-1], key: value}]))
+                self.assertIn("hold landing", self.land(rc=3))
+
+    def test_missing_usage_history_does_not_relax_a_required_review(self):
+        self.scope()
+        for pools in (["pool-a"], ["pool-a", "pool-c"]):
+            with self.subTest(pools=pools):
+                Path(self.env["AGENT_ORCHESTRATION_ASSETS"]).write_text(
+                    "version: 1\nproviders:\n" + "".join(f"  - id: {pool}\n    family: family-a\n" for pool in pools))
+                self.review(f"same-{pools[-1]}", pools[-1], "engine-a")
+                self.assertIn("or rerun on quota recovery", self.land(rc=3))
+
+    def test_default_allows_low_risk_same_family_and_reports_fallback(self):
+        self.policy.write_text("- Repo-name: example\n")
+        self.scope()
+        self.review("same", "pool-a", "engine-a")
+        self.assertIn("review receipt: same-family fallback", self.land(risk="low"))
+
+    def test_exception_must_be_enabled_and_bound_to_this_exact_range(self):
+        self.scope()
+        self.review("same", "pool-c", "engine-a")
+        approval = {
+            "repo": "example", "ref": self.ref, "base": self.base,
+            "head": self.head, "approval": "https://example.invalid/approval/7",
+        }
+        assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
+
+        def write_approval(entry):
+            assets.write_text("version: 1\npreferences:\n  review:\n    authorized_exceptions:\n"
+                              f"      - {json.dumps(entry)}\n")
+
+        write_approval(approval)
+        self.land(rc=3)
+        self.policy.write_text('- Repo-name: example\n'
+                               '- Review-options: {"cross_family_high_risk": true, "allow_authorized_exception": true}\n')
+        self.assertIn("review receipt: authorized exception https://example.invalid/approval/7", self.land())
+        write_approval({**approval, "head": self.base})
+        self.land(rc=3)
+        write_approval(approval)
+        with self.policy.open("a") as output:
+            output.write("- Review-signal: status:example-review\n")
+        self.assertIn("verify the cross-family review attestation", self.land(rc=3))
+
+    def test_exception_matches_a_repository_alias(self):
+        self.scope()
+        self.review("same", "pool-a", "engine-a")
+        self.policy.write_text('- Repo-name: example\n'
+                               '- Review-options: {"cross_family_high_risk": true, "allow_authorized_exception": true}\n')
+        approval = {
+            "repo": "former-name", "ref": self.ref, "base": self.base,
+            "head": self.head, "approval": "https://example.invalid/approval/7",
+        }
+        Path(self.env["AGENT_ORCHESTRATION_ASSETS"]).write_text(
+            "version: 1\npreferences:\n  ledger: {repo_aliases: {former-name: example}}\n"
+            f"  review:\n    authorized_exceptions:\n      - {json.dumps(approval)}\n"
+        )
+        self.assertIn("review receipt: authorized exception", self.land())
+
+    def test_blank_ledger_lines_are_ignored_and_invalid_lines_are_located(self):
+        self.scope()
+        self.review("cross", "pool-b", "engine-b")
+        ledger = self.ledger.read_text()
+        self.ledger.write_text("\n  \n" + ledger)
+        self.assertIn("review receipt: cross-family", self.land())
+        archive = self.ledger.with_name("ledger.jsonl.archive-0000000000000001")
+        archive.write_text("\n{malformed\n")
+        self.assertIn(f"{archive.name} line 2", self.land(rc=3))
+
+    def git(self, *args):
+        from subprocess import run
+
+        return run(["git", "-C", str(self.checkout), *args], env=self.env,
+                   capture_output=True, text=True, check=True).stdout.strip()
+
+    def test_equivalent_patch_can_reuse_review_with_a_current_author_receipt(self):
+        self.scope()
+        self.review("cross", "pool-b", "engine-b")
+        old_head = self.head
+        self.git("commit", "--quiet", "--amend", "-m", "new message")
+        self.head = self.git("rev-parse", "HEAD")
+        self.assertNotEqual(self.head, old_head)
+        self.range = ["--base", self.base, "--head", self.head]
+        self.assertIn("record scope", self.land(rc=3))
+        self.scope()
+        result = self.land()
+        self.assertIn(f"equivalent patch {self.base}..{old_head}", result)
+        self.assertIn(f"head {self.head}", result)
+
+    def test_test_only_delta_inherits_qualifying_coverage(self):
+        self.scope()
+        self.review("cross", "pool-b", "engine-b")
+        prior = self.head
+        (self.checkout / "index.test.txt").write_text("counts agree\n")
+        self.git("add", "index.test.txt")
+        self.git("commit", "--quiet", "-m", "add confirmation test")
+        self.head = self.git("rev-parse", "HEAD")
+        self.range = ["--base", self.base, "--head", self.head]
+        self.scope()
+        review = ["--repo-dir", str(self.checkout), "--ref", self.ref,
+                  "--result", "clean", "--evidence", "test:passed", "--delta-from", prior,
+                  "--implementer", "engine-a", *self.range]
+        self.cli("review-round", *review, "--run-id", "same-delta", "--reviewer", "pool-a:engine-a@high")
+        self.land(rc=3)
+        self.cli("review-round", *review, "--run-id", "cross-delta", "--reviewer", "pool-b:engine-b@high")
+        self.assertIn("run cross-delta", self.land())

@@ -190,7 +190,14 @@ def matrix():
         [], ["--phases", "3"], ["--owner-steers", "--approved"], ["--stacked", "--no-conversations"],
     )]
     snapshot = [["snapshot", "--from", "t3", "<TMP>/listing.json"]]
-    return {"snapshot": snapshot, "select": sel, "classify": classify, "surface": surface, "history": history, "launch": launch, "escalate": escalate, "land-check": land_check,
+    receipt_assets = ["--assets", "<REPO>/tests/fixtures/behaviour/inputs/receipts.yaml"]
+    scope = [["scope", "--base", "main", "--role", "orchestrator", "--task", "implementation", "--risk", "high",
+              "--outcome", "Update the index", "--stop", "Index counts agree", *receipt_assets]]
+    land_check.append([*ranged_land, "--base", "<REVIEW_BASE>", "--head", "<REVIEW_PRIOR>",
+                       "--risk", "high", *receipt_assets])
+    review_round.append([*ranged_review, "--catalog", "<REPO>/tests/fixtures/behaviour/inputs/catalog.yaml",
+                         "--reviewer", "pool-b:engine-b@high", "--implementer", "engine-a"])
+    return {"snapshot": snapshot, "scope": scope, "select": sel, "classify": classify, "surface": surface, "history": history, "launch": launch, "escalate": escalate, "land-check": land_check,
             "item": item, "plan-check": plan_check, "retro-check": retro_check, "exhaust": exhaust, "tick": tick, "ledger-check": ledger_check,
             "review-round": review_round, "rebalance": rebalance, "prod-check": prod_check, "report": report,
             "board": [["board", "--plans-dir", "<TMP>", *flags, "--now", NOW] for flags in ([], ["--json"], ["--publish", "<TMP>/board.json"])]

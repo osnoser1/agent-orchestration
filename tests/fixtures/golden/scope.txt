@@ -1,0 +1,16 @@
+=== scope --base main --role orchestrator --task implementation --risk high --outcome Update the index --stop Index counts agree --assets <REPO>/tests/fixtures/behaviour/inputs/receipts.yaml
+rc: 0
+Outcome: Update the index
+Stop criterion: Index counts agree
+OWNER_LANGUAGE: the owner's message language
+Review: return the committed range, effective author setting and verification evidence
+Supervision: handle completion in the delivery turn; tick every 30 min if needed
+action: select --role implementer and dispatch the worker with this brief
+=== scope --base main --role orchestrator --task implementation --risk high --outcome Update the index --stop Index counts agree --assets <REPO>/tests/fixtures/behaviour/inputs/receipts.yaml --full
+rc: 0
+Outcome: Update the index
+Stop criterion: Index counts agree
+OWNER_LANGUAGE: the owner's message language
+Review: return the committed range, effective author setting and verification evidence
+Supervision: handle completion in the delivery turn; tick every 30 min if needed
+action: select --role implementer and dispatch the worker with this brief

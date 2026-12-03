@@ -86,3 +86,9 @@ action: land now
 === land-check --repo <TMP>/review-tree --ref PR-2 --risk low --ledger <TMP>/evidence.jsonl --now 2026-11-20T21:00:00Z --base <REVIEW_BASE> --head <REVIEW_PRIOR> --full
 rc: 0
 action: land now
+=== land-check --repo <TMP>/review-tree --ref PR-2 --risk low --ledger <TMP>/evidence.jsonl --now 2026-11-20T21:00:00Z --base <REVIEW_BASE> --head <REVIEW_PRIOR> --risk high --assets <REPO>/tests/fixtures/behaviour/inputs/receipts.yaml
+rc: 3
+action: hold landing; record scope --base <REVIEW_BASE> --ref PR-2 --author P:M@E --author-role ROLE at <REVIEW_PRIOR>
+=== land-check --repo <TMP>/review-tree --ref PR-2 --risk low --ledger <TMP>/evidence.jsonl --now 2026-11-20T21:00:00Z --base <REVIEW_BASE> --head <REVIEW_PRIOR> --risk high --assets <REPO>/tests/fixtures/behaviour/inputs/receipts.yaml --full
+rc: 3
+action: hold landing; record scope --base <REVIEW_BASE> --ref PR-2 --author P:M@E --author-role ROLE at <REVIEW_PRIOR>

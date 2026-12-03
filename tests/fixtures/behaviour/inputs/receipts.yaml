@@ -1,0 +1,11 @@
+version: 1
+preferences:
+  surface: {delegate_high_risk: true}
+  review: {cross_family_high_risk: true}
+providers:
+  - id: pool-a
+    family: family-a
+  - id: pool-c
+    family: family-a
+  - id: pool-b
+    family: family-b

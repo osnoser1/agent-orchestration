@@ -1,6 +1,12 @@
 # Orchestrator: ladder, own quota, and launch
 
-Use this file for production changes, orchestrator selection or quota recovery, and top-level launches. Coordination rubric and ladder adapted from [claude-code-multi-agent-orchestrator](https://github.com/mdharastani-pixel/claude-code-multi-agent-orchestrator). Launch spec and pool caps inspired by [shinpr/sub-agents-skills](https://github.com/shinpr/sub-agents-skills) and Kraft.
+Use this file to route implementation, handle production changes, and manage orchestrator selection, quota recovery, or top-level launches. Coordination rubric and ladder adapted from [claude-code-multi-agent-orchestrator](https://github.com/mdharastani-pixel/claude-code-multi-agent-orchestrator). Launch spec and pool caps inspired by [shinpr/sub-agents-skills](https://github.com/shinpr/sub-agents-skills) and Kraft.
+
+## Route implementation
+
+Before editing as an orchestrator, run `scripts/orch.py scope --repo DIR --base REF --role orchestrator --task implementation --risk LEVEL --outcome TEXT --stop TEXT` and follow its `action:` line. When delegation applies (`preferences.surface.delegate_high_risk` or repo `Surface`), send the generated brief with the worker's checkout and verification commands. For a scope probe or small confirmation test, use ordinary `scope` or `--task confirmation`.
+
+*Done when*: the worker owns the implementation and has its outcome and stop criterion, or the coordinator has the scope or confirmation result.
 
 ## Production changes
 
