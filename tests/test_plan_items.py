@@ -40,6 +40,113 @@ class PlanItems(unittest.TestCase):
     def board(self, *args, **kwargs):
         return json.loads(self.run_orch("board", "--json", *args, **kwargs))["plans"][0]
 
+    def test_managed_launch_and_resume_check_plan(self):
+        for title in ("API", "UI"):
+            self.run_orch("item", "sample", title, "--new")
+        (self.root / "brief.md").write_text("Coordinate the batch.\n")
+        spec = self.root / "batch.yaml"
+        spec.write_text(
+            "role: orchestrator\nbrief: brief.md\nplan: plans/sample.md\nmulti_item: true\n"
+            "available: [codex:gpt-6.2-sol]\n"
+            "rubric: {size: 0, uncertainty: 0, deps: 0, consequences: 0, verification: 0, coordination: 0}\n"
+        )
+        output = self.run_orch("launch", spec, "--no-probe")
+        self.assertIn("payload:", output)
+        payload = json.loads((self.root / "batch.payload.json").read_text())
+        self.assertIn("item handoff", payload["message"])
+        self.assertIn("--multi-item", payload["message"])
+        nested = self.plans / "nested"
+        nested.mkdir()
+        nested_plan = nested / self.plan.name
+        nested_plan.write_bytes(self.plan.read_bytes())
+        spec.write_text(spec.read_text().replace("plans/sample", "plans/nested/sample"))
+        self.assertTrue(self.run_orch("launch", spec, "--no-probe", want=1).splitlines()[-1].startswith("action: move the plan"))
+        self.assertFalse((self.root / "batch.payload.json").exists())
+        self.assertIn("action: move the plan", self.run_orch("item", "handoff", nested_plan, "--multi-item", want=1))
+        self.plan.write_text("## Current state\n")
+        self.assertIn("action: add an Items table", self.run_orch("item", "handoff", self.plan, "--multi-item", want=1))
+        direct = run_cli(ORCH, "plan-check", str(self.plan), "--plans-dir", str(self.plans), "--multi-item",
+                         cwd=self.root, capture_output=True, text=True)
+        self.assertEqual(direct.returncode, 1)
+        self.assertIn("action: add an Items table", direct.stdout)
+        self.assertIn("action: no remaining work recorded", self.run_orch("item", "handoff", self.plan))
+
+    def test_lost_response_replayed_then_visible_to_all_plans_tick(self):
+        first, second = [json.loads(self.run_orch("item", "sample", title, "--new", "--json"))["id"]
+                         for title in ("API", "UI")]
+        prepare = ("item", "sample", first, "--dispatch", "implementation")
+        key = self.run_orch(*prepare).splitlines()[0]
+        harness = {key: "worker-api"}
+        self.assertIn(key, self.run_orch(*prepare))
+        self.assertIn(key, self.run_orch("item", "handoff", "sample", "--multi-item"))
+        self.assertIn(key, self.run_orch("item", "sample", first, "--dispatch", "another-step"))
+        self.run_orch(*prepare, "--thread", harness[key])
+        snapshot = self.root / "threads.json"
+        snapshot.write_text('{"threads": []}\n')
+        self.assertIn("worker-api", self.run_orch("tick", "--snapshot", snapshot))
+        before = self.plan.read_bytes()
+        self.run_orch(*prepare, "--thread", "worker-api")
+        self.run_orch(*prepare, "--thread", "other-worker", want=1)
+        self.assertEqual(self.plan.read_bytes(), before)
+        self.assertEqual(self.board()["items"][1]["id"], second)
+        self.assertEqual(self.board()["items"][1]["threads"], [])
+        self.run_orch("item", "sample", first, "--state", "done", "--thread", "")
+        terminal = self.plan.read_bytes()
+        self.run_orch(*prepare, "--thread", "worker-api")
+        self.assertEqual(self.plan.read_bytes(), terminal)
+
+    def test_closed_item_retires_orphan_dispatch_and_unblocks_handoff(self):
+        api, ui = [json.loads(self.run_orch("item", "sample", title, "--new", "--json"))["id"]
+                   for title in ("API", "UI")]
+        prepare = ("item", "sample", api, "--dispatch", "implementation")
+        self.run_orch(*prepare)
+        receipt = self.plan.with_name(self.plan.name + ".dispatch.json")
+        pending = receipt.read_bytes()
+        closed = self.run_orch("item", "sample", api, "--state", "cancelled")
+        self.assertIn("retired 1 pending dispatch receipt", closed)
+        settled = json.loads(receipt.read_text())
+        self.assertEqual(next(iter(settled.values()))["retired"], "item closed")
+        self.assertIn("dispatch retired (item closed)", self.run_orch(*prepare))
+        self.assertIn(f"action: take {ui}", self.run_orch("item", "handoff", "sample", "--multi-item"))
+        receipt.write_bytes(pending)
+        self.assertIn(f"action: take {ui}", self.run_orch("item", "handoff", "sample", "--multi-item"))
+        self.assertIn("dispatch retired (item closed)", self.run_orch(*prepare))
+
+    def test_abandon_dispatch_keeps_item_ready_for_a_new_step(self):
+        item = json.loads(self.run_orch("item", "sample", "API", "--new", "--json"))["id"]
+        prepare = ("item", "sample", item, "--dispatch", "before")
+        original = self.run_orch(*prepare).splitlines()[0]
+        for _ in range(2):
+            self.assertIn("dispatch retired (no child found)", self.run_orch(*prepare, "--abandon-dispatch"))
+        self.assertIn(f"action: take {item}", self.run_orch("item", "handoff", "sample"))
+        self.run_orch(*prepare, "--thread", "worker", want=1)
+        new = self.run_orch("item", "sample", item, "--dispatch", "after")
+        self.assertNotIn(original, new)
+        self.assertIn("dispatch with the printed request ID", new)
+
+    def test_termination_between_plan_write_and_receipt_ack(self):
+        item = json.loads(self.run_orch("item", "sample", "API", "--new", "--json"))["id"]
+        prepare = ("item", "sample", item, "--dispatch", "implementation")
+        self.run_orch(*prepare)
+        receipt = self.plan.with_name(self.plan.name + ".dispatch.json")
+        pending = receipt.read_bytes()
+        self.run_orch(*prepare, "--thread", "worker-api")
+        receipt.write_bytes(pending)
+        assigned = self.plan.read_bytes()
+        self.run_orch(*prepare, "--thread", "worker-api")
+        self.assertEqual(self.plan.read_bytes(), assigned)
+        self.assertEqual(self.board()["items"][0]["threads"], ["worker-api"])
+        self.assertIn("dispatch already recorded", self.run_orch(*prepare))
+
+    def test_late_receipt_preserves_terminal_state(self):
+        item = json.loads(self.run_orch("item", "sample", "API", "--new", "--json"))["id"]
+        prepare = ("item", "sample", item, "--dispatch", "implementation")
+        self.run_orch(*prepare)
+        self.run_orch("item", "sample", item, "--state", "done")
+        self.run_orch(*prepare, "--thread", "worker-api")
+        row = json.loads(self.run_orch("item", "sample", item, "--json"))
+        self.assertEqual((row["state"], row["threads"]), ("done", ["worker-api"]))
+
     def test_create_update_and_use_dependency_ids(self):
         self.run_orch("item", "sample", "Prepare API", "--state", "pending")
         first = self.board()["items"][0]

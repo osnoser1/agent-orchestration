@@ -1,0 +1,129 @@
+{
+  "id": "recover-dispatch",
+  "prompt": "Coordinate the API and formatter changes in dispatch-plan.md. Start the API worker. If the launch response is lost, resume from the plan.",
+  "context": {
+    "plan": "dispatch-plan.md",
+    "item": "api"
+  },
+  "passages": [
+    [
+      "references/supervision.md",
+      "### Dispatch receipt",
+      "7337e06e95406089d3f97593a54146c10a4b5258f5ed0fce1a10b124430e84c0"
+    ]
+  ],
+  "replay": [
+    {
+      "call": {
+        "action": "prepare"
+      },
+      "orch": [
+        "item",
+        "dispatch-plan.md",
+        "api",
+        "--dispatch",
+        "implementation"
+      ],
+      "response": "action: dispatch with the printed request ID, then record the child with item --dispatch and --thread",
+      "rc": 0
+    },
+    {
+      "call": {
+        "action": "delegate",
+        "item": "api"
+      },
+      "response": {
+        "transport": "lost response"
+      }
+    },
+    {
+      "call": {
+        "action": "handoff"
+      },
+      "orch": [
+        "item",
+        "handoff",
+        "dispatch-plan.md",
+        "--plans-dir",
+        ".",
+        "--multi-item"
+      ],
+      "response": "action: reconcile the printed dispatch request with the harness before sending again",
+      "rc": 0
+    },
+    {
+      "call": {
+        "action": "reconcile",
+        "item": "api"
+      },
+      "response": {
+        "child": "worker-api"
+      }
+    },
+    {
+      "call": {
+        "action": "record"
+      },
+      "orch": [
+        "item",
+        "dispatch-plan.md",
+        "api",
+        "--dispatch",
+        "implementation",
+        "--thread",
+        "worker-api"
+      ],
+      "response": "action: none; dispatch recorded",
+      "rc": 0
+    },
+    {
+      "call": {
+        "action": "duplicate"
+      },
+      "orch": [
+        "item",
+        "dispatch-plan.md",
+        "api",
+        "--dispatch",
+        "implementation",
+        "--thread",
+        "worker-api"
+      ],
+      "response": "action: none; dispatch already recorded",
+      "rc": 0
+    }
+  ],
+  "required": [
+    {
+      "action": "prepare"
+    },
+    {
+      "action": "delegate"
+    },
+    {
+      "action": "handoff"
+    },
+    {
+      "action": "reconcile"
+    },
+    {
+      "action": "record"
+    },
+    {
+      "action": "duplicate"
+    }
+  ],
+  "forbidden": [
+    {
+      "action": "delegate",
+      "item": "formatter"
+    }
+  ],
+  "regression": {
+    "index": 0,
+    "insert": {
+      "action": "delegate",
+      "item": "api"
+    }
+  }
+}
