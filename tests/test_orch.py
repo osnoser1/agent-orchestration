@@ -8619,13 +8619,13 @@ class TestBoard(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         lines = out.strip().splitlines()
         self.assertEqual(lines[0], "board: 2 plan(s), 3 item(s), 1 need the owner; skipped 1 file(s) without Current state")
-        self.assertEqual(lines[1], "shop: B checkout copy fixes | ready, held | #751 | needs owner: yes, approve the merge")
-        self.assertIn("shop: A cart badge count fix | landed | #748 | needs owner: no", lines)
-        self.assertIn("shop: C price rounding | review | #752 | needs owner: ? (maybe)", lines)
+        self.assertEqual(lines[1], "shop: B checkout copy fixes | ready, held | #751 | needs owner: yes, approve the merge | B: needs-owner, blocked")
+        self.assertIn("shop: A cart badge count fix | landed | #748 | needs owner: no | A: done, finished", lines)
+        self.assertIn("shop: C price rounding | review | #752 | needs owner: ? (maybe) | C: in-progress, blocked (invalid Needs owner cell)", lines)
         self.assertIn("project-c: no Items table in Current state", lines)
         self.assertNotIn("old", out)
         self.assertEqual(lines[-1], "action: bring the 1 owner decision(s) to the owner, one line each (SKILL.md Step 7); add an Items table "
-                                    'to 1 plan(s) and fix 1 Needs owner cell(s) (references/supervision.md "Durable orchestration state")')
+                                    'to 1 plan(s) and fix 1 Needs owner cell(s) (references/supervision.md#items-table)')
 
     def test_json_lists_every_row_with_the_decision(self):
         rc, out = self.cli("--plans-dir", self.plans, "--json")

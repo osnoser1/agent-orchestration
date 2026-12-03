@@ -95,7 +95,8 @@ python3 skills/agent-orchestration/scripts/orch.py tick ~/.config/agent-orchestr
 python3 skills/agent-orchestration/scripts/orch.py prod-check --target deploy/live/app --landed
 python3 skills/agent-orchestration/scripts/orch.py report --event ready-42 --kind update --conversation-language es
 python3 skills/agent-orchestration/scripts/orch.py retro-check --repo my-app
-python3 skills/agent-orchestration/scripts/orch.py board   # every plan's Items table: what it changes, state, PR or issue, needs owner (--json for a dashboard)
+python3 skills/agent-orchestration/scripts/orch.py item queue.md "Write deployment checks" --state pending
+python3 skills/agent-orchestration/scripts/orch.py board   # plan age, items, readiness, and owner decisions (--json for a dashboard)
 python3 skills/agent-orchestration/scripts/orch.py policy --check
 python3 skills/agent-orchestration/scripts/orch.py check
 python3 skills/agent-orchestration/scripts/orch.py check --available claude:claude-opus-5-5,codex:gpt-6-2-sol  # grouped note: lines for assets providers, local models, and follow-ups this harness does not offer

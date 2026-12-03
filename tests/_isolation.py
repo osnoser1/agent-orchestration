@@ -72,7 +72,7 @@ def isolate_module():
     config_dirs = [original_home / ".config/agent-orchestration"]
     if xdg := os.environ.get("XDG_CONFIG_HOME"):
         config_dirs.append(Path(xdg) / "agent-orchestration")
-    state_names = ("ledger.jsonl", "catalog.local.yaml", "plans", "usage-cache")
+    state_names = ("ledger.jsonl", "catalog.local.yaml", "plans", "usage-cache", ".forge-states.json")
     protected = [*config_dirs, *(folder / name for folder in config_dirs for name in ("assets.yaml", *state_names))]
     if configured := os.environ.get("AGENT_ORCHESTRATION_ASSETS"):
         assets = Path(configured).expanduser().absolute()

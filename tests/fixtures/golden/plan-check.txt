@@ -57,24 +57,24 @@ rc: 0
 plan: 16 lines, 1 KB; current state: 10 lines
 items: 3 row(s), 1 need the owner
 warn: 1 Items row(s) without "no" or "yes: <decision>" in Needs owner: C price rounding in receipts
-action: write each Needs owner cell as "no" or "yes: <decision>" (references/supervision.md "Durable orchestration state"), then rerun plan-check
+action: write each Needs owner cell as "no" or "yes: <decision>" (references/supervision.md#items-table), then rerun plan-check
 === plan-check <TMP>/plan-items.md --full
 rc: 0
 plan: 16 lines, 1 KB; current state: 10 lines
 items: 3 row(s), 1 need the owner
 warn: 1 Items row(s) without "no" or "yes: <decision>" in Needs owner: C price rounding in receipts
-action: write each Needs owner cell as "no" or "yes: <decision>" (references/supervision.md "Durable orchestration state"), then rerun plan-check
+action: write each Needs owner cell as "no" or "yes: <decision>" (references/supervision.md#items-table), then rerun plan-check
 === plan-check <TMP>/plan-items.md --max-lines 3 --max-kb 1
 rc: 0
 plan: 16 lines, 1 KB; current state: 10 lines
 items: 3 row(s), 1 need the owner
 warn: current state 10 lines > 3
 warn: 1 Items row(s) without "no" or "yes: <decision>" in Needs owner: C price rounding in receipts
-action: rewrite "Current state" in place (at most 3 lines); move history to plan-items.log.md; write each Needs owner cell as "no" or "yes: <decision>" (references/supervision.md "Durable orchestration state"), then rerun plan-check
+action: rewrite "Current state" in place (at most 3 lines); move history to plan-items.log.md; write each Needs owner cell as "no" or "yes: <decision>" (references/supervision.md#items-table), then rerun plan-check
 === plan-check <TMP>/plan-items.md --max-lines 3 --max-kb 1 --full
 rc: 0
 plan: 16 lines, 1 KB; current state: 10 lines
 items: 3 row(s), 1 need the owner
 warn: current state 10 lines > 3
 warn: 1 Items row(s) without "no" or "yes: <decision>" in Needs owner: C price rounding in receipts
-action: rewrite "Current state" in place (at most 3 lines); move history to plan-items.log.md; write each Needs owner cell as "no" or "yes: <decision>" (references/supervision.md "Durable orchestration state"), then rerun plan-check
+action: rewrite "Current state" in place (at most 3 lines); move history to plan-items.log.md; write each Needs owner cell as "no" or "yes: <decision>" (references/supervision.md#items-table), then rerun plan-check

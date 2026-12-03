@@ -1,0 +1,387 @@
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+import json
+import os
+import shlex
+import stat
+import sys
+from pathlib import Path
+import tempfile
+import unittest
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+from tests._isolation import isolate_module as setUpModule, run_cli  # noqa: E402, F401
+
+ORCH = REPO_ROOT / "skills/agent-orchestration/scripts/orch.py"
+NOW = "2026-11-20T21:00:00Z"
+HEADER = "# Sample plan\n\n## Current state\n\n"
+
+
+class PlanItems(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.assets = self.root / "assets.yaml"
+        self.plans = self.root / "plans"
+        self.plans.mkdir()
+        self.plan = self.plans / "sample.md"
+        self.plan.write_text(HEADER, encoding="utf-8")
+
+    def run_orch(self, command, *args, now=NOW, want=0, env=None):
+        p = run_cli(ORCH, command, *map(str, args), "--assets", str(self.assets), "--now", now,
+                    cwd=self.root, env=env, capture_output=True, text=True)
+        self.assertEqual(p.returncode, want, p.stdout + p.stderr)
+        self.assertEqual(p.stderr, "")
+        return p.stdout
+
+    def board(self, *args, **kwargs):
+        return json.loads(self.run_orch("board", "--json", *args, **kwargs))["plans"][0]
+
+    def test_create_update_and_use_dependency_ids(self):
+        self.run_orch("item", "sample", "Prepare API", "--state", "pending")
+        first = self.board()["items"][0]
+        self.run_orch("item", self.plan, "Read API", "--after", first["id"])
+        self.run_orch("item", self.plan, first["id"], "--state", "failed", "--note", r"retry A | check B")
+        prepare, read = self.board()["items"]
+        self.assertEqual(prepare["id"], first["id"])
+        self.assertEqual(prepare["note"], "retry A | check B")
+        self.assertEqual(read["readiness"], "blocked")
+        self.assertIn(first["id"], str(read["blockers"]))
+        self.run_orch("item", self.plan, first["id"], "--state", "done")
+        self.assertEqual(self.board()["items"][1]["readiness"], "ready")
+
+    def test_handoff_extracts_verified_head_and_redacts_values(self):
+        head = "0123456789abcdef0123456789abcdef01234567"
+        self.plan.write_text(HEADER + f"- Verified head: `{head}`\n"
+                             "- Remaining checks: run the contract suite\n"
+                             "- Approvals: rollout to staging; API key: seeded-value\n"
+                             "- Artifacts: reports/checks.md\n- Skills: integration-testing\n", encoding="utf-8")
+        self.run_orch("item", self.plan, "Check integration", "--needs-owner", "scope for staging")
+        self.run_orch("item", self.plan, "Read contract")
+        out = self.run_orch("item", "handoff", self.plan)
+        for text in (head, "contract suite", "rollout to staging", "scope for staging", "reports/checks.md",
+                     "integration-testing", "Read contract"):
+            self.assertIn(text, out)
+        self.assertNotIn("seeded-value", out)
+        self.assertIn("action:", out.splitlines()[-1])
+
+    def fake_forge(self, response):
+        fake_bin = self.root / "bin"
+        fake_bin.mkdir()
+        fake_gh = fake_bin / "gh"
+        fake_gh.write_text(f"#!{sys.executable}\n"
+                           "import json, os, re, sys\n"
+                           "from pathlib import Path\n"
+                           "args = dict(sys.argv[i+1].split('=', 1) for i, arg in enumerate(sys.argv) if arg == '-f')\n"
+                           "repo = args['owner'] + '/' + args['name']\n"
+                           "numbers = re.findall(r'issueOrPullRequest\\(number:([0-9]+)\\)', args['query'])\n"
+                           "with open(os.environ['AO_TEST_FORGE_CALLS'], 'a') as fh:\n"
+                           "    fh.write(json.dumps([repo, list(map(int, numbers))]) + '\\n')\n"
+                           "fixture = json.loads(Path(os.environ['AO_TEST_FORGE_RESPONSE']).read_text())\n"
+                           "nodes = fixture.get(repo)\n"
+                           "print(json.dumps({'data': {'repository': {f'r{n}': nodes.get(n) for n in numbers} if nodes else None}}))\n"
+                           "sys.exit(0 if nodes else 1)\n", encoding="utf-8")
+        fake_gh.chmod(0o755)
+        fixture = self.root / "forge-response.json"
+        fixture.write_text(json.dumps(response), encoding="utf-8")
+        calls = self.root / "forge-calls.jsonl"
+        return {**os.environ, "PATH": str(fake_bin) + os.pathsep + os.environ["PATH"],
+                "AO_TEST_FORGE_RESPONSE": str(fixture), "AO_TEST_FORGE_CALLS": str(calls)}, calls
+
+    def test_sync_batches_real_graphql_arguments_by_repo_and_replays_exact_commands(self):
+        env, calls = self.fake_forge({
+            "demo/app": {1: {"issueState": "CLOSED"}, 2: {"pullState": "MERGED"}, 3: {"issueState": "OPEN"}},
+            "demo/library": {7: {"pullState": "CLOSED"}},
+        })
+        self.assets.write_text("preferences:\n  board:\n    forge_cache_ttl_seconds: 60\n", encoding="utf-8")
+        self.plan.write_text(HEADER.replace("# Sample plan\n", "# Sample plan\n\nRepo: demo/app\n"), encoding="utf-8")
+        self.run_orch("item", self.plan, "All terminal", "--ref", "#1–#2 demo/library #7", "--state", "queued demo/app #99")
+        self.run_orch("item", self.plan, "Mixed refs", "--ref", "#1, #3")
+        self.run_orch("item", self.plan, "Open or missing", "--ref", "[#8](https://github.com/demo/library/issues/8)")
+        self.assertFalse(self.board(env=env)["lag_count"])
+        self.assertFalse(calls.exists(), "board opts in to forge access")
+        projected = self.board("--reconcile", env=env)
+        self.assertEqual(projected["lag_count"], 1)
+        self.assertEqual([r["group"] for r in projected["items"]], ["done", "pending", "pending"])
+        self.assertEqual(projected["items"][0]["state"], "queued demo/app #99")
+        self.assertEqual([json.loads(line) for line in calls.read_text().splitlines()],
+                         [["demo/app", [1, 2, 3]], ["demo/library", [7, 8]]])
+        before = self.plan.read_bytes()
+        sync = self.run_orch("item", "sync", self.plan, env=env)
+        self.assertEqual(self.plan.read_bytes(), before)
+        self.assertEqual(sync.count("note: forge"), 1)
+        command = shlex.split(sync.splitlines()[0])
+        self.assertEqual(command[:3], ["orch.py", "item", "sample"])
+        self.assertNotIn(str(self.root), sync)
+        p = run_cli(ORCH, *command[1:], cwd=self.root, env=env, capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.board()["items"][0]["ref"], "#1–#2 demo/library #7")
+        self.assertEqual([json.loads(line) for line in calls.read_text().splitlines()][2:],
+                         [["demo/library", [8]]], "sync reuses the known states and retries the missing ref")
+
+        self.run_orch("item", self.plan, "All terminal", "--state", "queued")
+        self.run_orch("item", "sync", self.plan, "--apply", env=env, now="2026-11-20T21:01:00Z")
+        self.assertEqual([(r["state"], r["updated_at"]) for r in self.board()["items"]][:2],
+                         [("done", "2026-11-20T21:01:00+00:00"), ("pending", "2026-11-20T21:00:00+00:00")])
+        self.assertEqual(len(calls.read_text().splitlines()), 5, "TTL elapsed at exactly one minute")
+
+    def test_policy_overrides_preferences_and_offline_sync_leaves_the_plan_intact(self):
+        env, calls = self.fake_forge({})
+        (self.root / ".agents").mkdir()
+        (self.root / ".agents/orchestration.md").write_text(
+            '- Board: {"default_repo":"primary/app","stale_hours":2,"state_prefixes":{"pending":["planned"],"done":["shipped"]}}\n',
+            encoding="utf-8")
+        for providers in (
+            "",
+            "providers: [{id: pool-a, status: ok}]\n",
+            "providers: [{id: pool-a, probe: {kind: codex}}, {id: pool-b, probe: {kind: codex}}]\n",
+        ):
+            with self.subTest(providers=providers):
+                self.plan.write_text(HEADER, encoding="utf-8")
+                self.assets.write_text("preferences:\n  board:\n    default_repo: fallback/app\n    stale_hours: 48\n" + providers,
+                                       encoding="utf-8")
+                self.run_orch("item", self.plan, "Item one", "--repo", self.root, "--ref", "#5")
+                by_board = self.board("--repo", self.root)
+                self.assertEqual(by_board["items"][0]["state"], "planned")
+                self.assertEqual(by_board["items"][0]["group"], "pending")
+                self.run_orch("item", self.plan, "Item one", "--state", "done", "--repo", self.root, want=1)
+                ts = datetime.fromisoformat("2026-11-20T18:30:00+00:00").timestamp()
+                os.utime(self.plan, (ts, ts))
+                self.assertTrue(self.board("--repo", self.root)["stale"])
+                before = self.plan.read_bytes()
+                out = self.run_orch("item", "sync", self.plan, "--repo", self.root, "--apply", env=env)
+                self.assertEqual(out.count("note: forge"), 1)
+                self.assertEqual(before, self.plan.read_bytes())
+        self.assertEqual([json.loads(line) for line in calls.read_text().splitlines()], [["primary/app", [5]]] * 3)
+
+    def test_legacy_upgrade_preserves_sections_and_escaped_cells_even_without_final_newline(self):
+        original = ("# Title\r\n\r\n## Current state\r\n"
+                    "| Code | What | Status | Link | Needs owner | Extra |\r\n"
+                    "| --- | --- | --- | --- | --- | --- |\r\n"
+                    "| A | Old item | running | #6 | yes: choose | keep |")
+        self.plan.write_bytes(original.encode())
+        legacy = self.board()["items"][0]
+        self.run_orch("item", self.plan, legacy["id"], "--no-needs-owner", "--note", r"branch \ | tag")
+        self.run_orch("item", self.plan, "New item", "--after", legacy["id"])
+        result = self.plan.read_bytes()
+        self.assertTrue(result.startswith(b"# Title\r\n\r\n## Current state\r\n"))
+        self.assertIn(b"| keep |", result)
+        self.assertNotIn(b"\n", result.replace(b"\r\n", b""))
+        old, new = self.board()["items"]
+        self.assertEqual((old["id"], old["needs_owner"], old["note"]), (legacy["id"], False, r"branch \ | tag"))
+        self.assertEqual(new["after"], [legacy["id"]])
+
+    def test_dependency_projection_reports_missing_duplicate_and_cycles(self):
+        self.plan.write_text(HEADER + "| ID | Item | State | Needs owner | After |\n|---|---|---|---|---|\n"
+                             "| start | Baseline | done | no | |\n"
+                             "| next | Unblocked | pending | no | start |\n"
+                             "| a | Cycle one | pending | no | b |\n"
+                             "| b | Cycle two | pending | no | a |\n"
+                             "| c | Missing | pending | no | removed |\n"
+                             "| d | Duplicate | done | no | |\n"
+                             "| d | Duplicate two | pending | no | |\n"
+                             "| e | Ambiguous prereq | pending | no | d |\n", encoding="utf-8")
+        rows = self.board()["items"]
+        self.assertEqual([r["readiness"] for r in rows], ["finished", "ready"] + ["blocked"] * 6)
+        self.assertIn("dependency cycle", rows[2]["blockers"])
+        self.assertIn("missing dependency removed", rows[4]["blockers"])
+        self.assertIn("duplicate item ID d", rows[5]["blockers"])
+        self.assertIn("ambiguous dependency d", rows[7]["blockers"])
+        before = self.plan.read_bytes()
+        for change in (["next", "--after", "next"], ["next", "--after", "start,start"], ["next", "--after", "missing"]):
+            self.run_orch("item", self.plan, *change, want=1)
+        self.assertEqual(self.plan.read_bytes(), before)
+
+    def test_nudge_age_tracks_plan_even_with_fresh_threads_and_claims_once_per_day(self):
+        self.run_orch("item", self.plan, "Item one")
+        ts = datetime.fromisoformat("2026-11-19T21:00:00+00:00").timestamp()
+        os.utime(self.plan, (ts, ts))
+        snapshot = self.plans / "sample.threads.json"
+        snapshot.write_text(json.dumps({"repo": "sample", "updated_at": NOW, "threads": [
+            {"id": "worker", "ref": "W", "role": "implementer", "state": "running"},
+            {"id": "owner-thread", "ref": "O", "role": "orchestrator", "state": "running"}]}), encoding="utf-8")
+        self.assertFalse(self.board(now="2026-11-20T20:59:59Z")["stale"])
+        display = self.board()
+        self.assertEqual((display["age_hours"], display["stale"], display["owning_thread"]), (24, True, "owner-thread"))
+        claim = self.board("--nudge")
+        self.assertEqual(claim["nudge"]["key"], display["nudge"]["key"])
+        self.assertEqual(claim["nudge"]["thread"], "owner-thread")
+        self.assertIsNone(self.board("--nudge")["nudge"])
+        self.assertIsNone(self.board()["nudge"])
+        tomorrow = self.board("--nudge", now="2026-11-21T00:00:00Z")
+        self.assertNotEqual(tomorrow["nudge"]["key"], claim["nudge"]["key"])
+        out = self.run_orch("tick", snapshot)
+        self.assertIn("record the current state", out.splitlines()[-1])
+        self.assertIn("orch.py item", out.splitlines()[-1])
+        self.assertNotIn("item sync", out)
+        self.assertNotIn("orch.py item", self.run_orch("tick", snapshot))
+
+    def test_report_repeats_item_hint_until_state_is_recorded(self):
+        (self.root / ".agents").mkdir()
+        (self.root / ".agents/orchestration.md").write_text("- Repo-name: sample\n", encoding="utf-8")
+        self.run_orch("item", self.plan, "Item one")
+        row = self.board()["items"][0]
+        args = ("--event", "queued-event", "--kind", "update", "--plan", self.plan, "--item", row["id"], "--state", "queued")
+        first = self.run_orch("report", *args)
+        self.assertIn("orch.py item", first)
+        self.assertIn("report once", first)
+        self.assertIn("orch.py item", self.run_orch("report", *args))
+        self.run_orch("item", self.plan, row["id"], "--state", "queued")
+        self.assertEqual(self.run_orch("report", *args), "action: none\n")
+
+    def test_simultaneous_item_updates_do_not_lose_rows(self):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outputs = list(pool.map(lambda name: self.run_orch("item", self.plan, name, "--new"), ["One", "Two"]))
+        self.assertTrue(all("action: none" in out for out in outputs))
+        self.assertEqual({r["title"] for r in self.board()["items"]}, {"One", "Two"})
+
+    def test_sync_uses_only_own_refs_and_preserves_named_blockers(self):
+        env, calls = self.fake_forge({"demo/app": {12: {"pullState": "MERGED"}, 45: {"pullState": "MERGED"}}})
+        self.plan.write_text("Repo: demo/app\n" + HEADER
+                             + "| ID | Item | State | PR / issue | Needs owner |\n|---|---|---|---|---|\n"
+                             + "| blocked | Migrate schema | blocked by #12 | | no |\n"
+                             + "| later | Pending work | pending (after #12 lands) | | no |\n"
+                             + "| waiting | In progress | running, waiting for #12 | #45 | no |\n",
+                             encoding="utf-8")
+        before = self.plan.read_bytes()
+        self.assertEqual(self.board("--reconcile", env=env)["lag_count"], 0)
+        self.assertEqual(self.run_orch("item", "sync", self.plan, "--apply", env=env), "action: none\n")
+        self.assertFalse(calls.exists())
+        self.assertEqual(before, self.plan.read_bytes())
+
+    def test_unknown_id_requires_correct_id_or_explicit_creation(self):
+        self.run_orch("item", self.plan, "Existing work")
+        foreign = self.plans / "foreign.md"
+        foreign.write_text(HEADER, encoding="utf-8")
+        self.run_orch("item", foreign, "Another plan")
+        foreign_id = next(row for row in json.loads(self.run_orch("board", "--json"))["plans"]
+                          if row["plan"] == "foreign")["items"][0]["id"]
+        before = self.plan.read_bytes()
+        for selector, flags, hint in (("i-00000000", (), "ID"), (foreign_id, ("--new",), "title"), ("deploy", (), "--new")):
+            with self.subTest(selector=selector):
+                out = self.run_orch("item", self.plan, selector, "--state", "done", *flags, want=1)
+                self.assertIn(f"no item {selector}", out.splitlines()[-1])
+                self.assertIn(hint, out.splitlines()[-1])
+        self.assertEqual(before, self.plan.read_bytes())
+        self.run_orch("item", self.plan, "deploy", "--new")
+
+    def test_report_suggests_one_item_update_per_day_for_stale_plan(self):
+        (self.root / ".agents").mkdir()
+        (self.root / ".agents/orchestration.md").write_text("- Repo-name: sample\n", encoding="utf-8")
+        self.run_orch("item", self.plan, "Item one")
+        ts = datetime.fromisoformat("2026-11-19T20:00:00+00:00").timestamp()
+        os.utime(self.plan, (ts, ts))
+        args = ("--kind", "update", "--plan", self.plan)
+        first = self.run_orch("report", *args, "--event", "first")
+        self.assertIn("record the current state", first)
+        self.assertIn("orch.py item", first)
+        self.assertNotIn("item sync", first)
+        self.assertEqual(self.run_orch("report", *args, "--event", "first"), "action: none\n")
+        self.assertNotIn("orch.py item", self.run_orch("report", *args, "--event", "second"))
+        self.assertIn("orch.py item", self.run_orch("report", *args, "--event", "third", now="2026-11-21T00:00:00Z"))
+
+    def test_missing_forge_states_can_recover_without_waiting_for_cache(self):
+        env, calls = self.fake_forge({"demo/app": {4: {"issueState": "CLOSED"}}})
+        self.plan.write_text("Repo: demo/app\n" + HEADER, encoding="utf-8")
+        self.run_orch("item", self.plan, "Some work", "--ref", "#4 #5", "--needs-owner", "confirm rollout")
+        first = self.run_orch("item", "sync", self.plan, "--apply", env=env)
+        self.assertIn("note: forge", first)
+        Path(env["AO_TEST_FORGE_RESPONSE"]).write_text(json.dumps({"demo/app": {5: {"pullState": "MERGED"}}}), encoding="utf-8")
+        second = self.run_orch("item", "sync", self.plan, "--apply", env=env)
+        self.assertIn("applied:", second)
+        self.assertIn("still need the owner", second)
+        self.assertEqual([json.loads(line) for line in calls.read_text().splitlines()], [["demo/app", [4, 5]], ["demo/app", [5]]])
+
+    def test_handoff_keeps_approval_scope_and_redacts_credential_formats(self):
+        seeds = [
+            ("Google key", "AIza" + "aB1_-" * 7, "{}"),
+            ("Slack webhook", "https://hooks.slack.com/services/TDEMO/BDEMO/placeholder", "{}"),
+            ("GitLab token", "glpat-fixture-12345678", "{}"),
+            ("Slack token", "xapp-fixture-12345678", "{}"),
+            ("pass label", "fixture-pass-567", "pass: {}"),
+            ("password without separator", "fixture-password-567", "password {}"),
+            ("basic header", "fixture-basic-123", "Authorization: Basic {}"),
+            ("PEM", "fixture-pem-value", "-----BEGIN RSA PRIVATE KEY-----\n  - {}\n  - -----END RSA PRIVATE KEY-----"),
+        ]
+        approvals = "- Approvals:\n  - merge authorization: owner\n"
+        self.plan.write_text(HEADER + approvals + "".join("  - " + fmt.format(seed) + "\n" for _, seed, fmt in seeds),
+                             encoding="utf-8")
+        out = self.run_orch("item", "handoff", self.plan)
+        self.assertIn("approval: merge authorization: owner", out)
+        for name, seed, _ in seeds:
+            with self.subTest(name=name):
+                self.assertNotIn(seed, out)
+
+    def test_item_and_board_share_checkout_policy_and_allow_localized_prefixes(self):
+        (self.root / ".agents").mkdir()
+        (self.root / ".agents/orchestration.md").write_text(
+            '- Board: {"state_prefixes":{"pending":["planned","à faire"],"done":["shipped","terminé"]}}\n', encoding="utf-8")
+        self.run_orch("item", self.plan, "Localizable work", "--state", "à faire")
+        row = self.board()["items"][0]
+        self.assertEqual((row["state"], row["readiness"]), ("à faire", "ready"))
+        env = {**os.environ, "HOME": str(self.root)}
+        self.assertEqual(self.board("--repo", "~", env=env)["items"][0]["readiness"], "ready")
+        self.run_orch("item", self.plan, row["id"], "--state", "terminé")
+        self.assertEqual(self.board()["items"][0]["group"], "done")
+
+    def test_corrupt_nudge_state_leaves_read_only_board_available(self):
+        self.run_orch("item", self.plan, "Some work")
+        ts = datetime.fromisoformat("2026-11-19T20:00:00+00:00").timestamp()
+        os.utime(self.plan, (ts, ts))
+        (self.plans / "sample.threads.json").write_text(json.dumps({"repo": "sample", "threads": [
+            {"id": "owner-thread", "ref": "O", "role": "orchestrator", "state": "running"}]}), encoding="utf-8")
+        claims = self.plans / ".board-nudges.json"
+        for invalid in ("{broken", "[]", '{"days": {"sample": 5}}'):
+            with self.subTest(invalid=invalid):
+                claims.write_text(invalid, encoding="utf-8")
+                out = self.run_orch("board")
+                self.assertEqual(out.count("note: board nudge state"), 1)
+                doc = json.loads(self.run_orch("board", "--json"))
+                self.assertTrue(doc["plans"][0]["stale"])
+                self.assertEqual(len(doc["notes"]), 1)
+                export = self.root / "board.json"
+                self.run_orch("board", "--publish", export)
+                self.assertEqual(json.loads(export.read_text())["notes"], doc["notes"])
+                self.run_orch("board", "--nudge", want=1)
+                self.assertEqual(claims.read_text(), invalid)
+
+    def test_item_preserves_every_byte_outside_table_and_file_mode(self):
+        before = "# Title\u2028continued\fmore\r\n\r\n## Current state\r\n\r\n### Items\r\n".encode()
+        after = "\r\n## Follow-up\r\n- Keep line one\u2029and line two\vhere.\r\nEnd".encode()
+        self.plan.write_bytes(before + b"| Item | State | Needs owner |\r\n|---|---|---|\r\n| Work | pending | no |\r\n" + after)
+        if os.name != "nt":
+            self.plan.chmod(0o664)
+        self.run_orch("item", self.plan, "Work", "--state", "running")
+        result = self.plan.read_bytes()
+        self.assertTrue(result.startswith(before))
+        self.assertTrue(result.endswith(after))
+        if os.name != "nt":
+            self.assertEqual(stat.S_IMODE(self.plan.stat().st_mode), 0o664)
+
+    def test_lagging_board_and_tick_commands_keep_the_custom_plan_folder(self):
+        env, _ = self.fake_forge({"demo/app": {4: {"pullState": "MERGED"}}})
+        custom = self.root / "custom plans"
+        custom.mkdir()
+        self.plan = custom / "sample.md"
+        self.plan.write_text("Repo: demo/app\n" + HEADER, encoding="utf-8")
+        self.assets.write_text("preferences: {board: {reconcile: true}}\n", encoding="utf-8")
+        self.run_orch("item", self.plan, "Some work", "--state", "queued", "--ref", "#4")
+        snapshot = custom / "sample.threads.json"
+        snapshot.write_text(json.dumps({"repo": "sample", "threads": [
+            {"id": "owner-thread", "ref": "O", "role": "orchestrator", "state": "running",
+             "progress_at": "2026-11-20T18:00:00Z"}]}), encoding="utf-8")
+
+        action = self.board("--plans-dir", custom, env=env)["nudge"]["action"]
+        self.assertIn("item sync", action)
+        self.assertIn("--plans-dir 'custom plans'", action)
+        tick = self.run_orch("tick", snapshot, env=env)
+        self.assertIn("item sync", tick)
+        self.assertIn("confirm stop", tick.splitlines()[-1])
+        for directive in (action, tick.splitlines()[-1]):
+            command = shlex.split(directive.partition("; run ")[2])
+            result = run_cli(ORCH, *command[1:], "--now", NOW, cwd=self.root, env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("1 lagging", result.stdout)

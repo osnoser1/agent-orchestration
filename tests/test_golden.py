@@ -176,8 +176,17 @@ def matrix():
     report = [["report", "--ledger", "<TMP>/ledger.jsonl", "--event", "event-1", "--conversation-language", "es", "--kind", kind]
               for kind in ("update", "ack", "resource-release", "no-reply")]
     report.append(["report", "--repo", "<TMP>/missing", "--event", "event-2", "--kind", "update", "--now", NOW])
+    item_plan = "<TMP>/plan-items.md"
+    item = [
+        ["item", item_plan, "B", "--state", "queued", "--no-needs-owner", "--now", NOW],
+        ["item", item_plan, "new task", "--after", "B", "--now", NOW],
+        ["item", item_plan, "B", "--after", "B", "--now", NOW],
+        ["item", item_plan, "i-00000000", "--state", "done", "--now", NOW],
+        ["item", "sync", item_plan, "--now", NOW],
+        ["item", "handoff", item_plan, "--now", NOW],
+    ]
     return {"select": sel, "classify": classify, "history": history, "launch": launch, "escalate": escalate, "land-check": land_check,
-            "plan-check": plan_check, "retro-check": retro_check, "exhaust": exhaust, "tick": tick, "ledger-check": ledger_check,
+            "item": item, "plan-check": plan_check, "retro-check": retro_check, "exhaust": exhaust, "tick": tick, "ledger-check": ledger_check,
             "review-round": review_round, "rebalance": rebalance, "prod-check": prod_check, "report": report,
             "board": [["board", "--plans-dir", "<TMP>", *flags, "--now", NOW] for flags in ([], ["--json"], ["--publish", "<TMP>/board.json"])]
                      + [["board", "--assets", "<TMP>/quota.yaml"]]}
