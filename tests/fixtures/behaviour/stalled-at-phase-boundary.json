@@ -11,6 +11,11 @@
       "SKILL.md",
       "Phase boundary: run `orch.py board --mine <your-thread-id>` and follow its `action:` lines.",
       "fa49946e94254140615f2984be01fe35795a52ea0b9a41a3b36abb864f4b84d6"
+    ],
+    [
+      "references/supervision.md",
+      "## Context refresh at batch boundaries",
+      "6182e9e73342003975cedcb368c1b8d11c156e98c314a0069c9227f4932279ed"
     ]
   ],
   "replay": [

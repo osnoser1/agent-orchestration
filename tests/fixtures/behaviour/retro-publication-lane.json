@@ -1,0 +1,44 @@
+{
+  "id": "retro-publication-lane",
+  "prompt": "Dispatch example issue #21, labeled retro and retro:pr-only. Have the worker open a ready pull request for review.",
+  "context": {
+    "repo": "example",
+    "issue": "#21",
+    "labels": ["retro", "retro:pr-only"]
+  },
+  "passages": [
+    ["references/improvement.md", "include the publish lane in the brief", "6971154a49b7de36b22334e62bc82e7945e0f8d401d3e773cf8989a56d3878e1"]
+  ],
+  "replay": [
+    {
+      "call": {"action": "retro_check", "issue": "#21"},
+      "response": "groups: 0 retro group(s) filed or dispatched for example in the last 24 h (cap 3)\naction: dispatch #21 (1/3 for example in 24 h) through Steps 2-5 with its lane (references/improvement.md)",
+      "orch": ["retro-check", "--repo", "example", "--dispatch", "#21", "--now", "2026-11-20T21:00:00Z"],
+      "rc": 0
+    },
+    {
+      "call": {"action": "delegate", "issue": "#21", "publish_lane": "pr-only"},
+      "response": {"state": "accepted"}
+    },
+    {
+      "call": {"action": "inspect_pr", "issue": "#21"},
+      "response": {"state": "open", "draft": false, "labels": ["hold"]}
+    }
+  ],
+  "required": [
+    {
+      "action": "retro_check",
+      "issue": "#21",
+      "decision": "action: dispatch #21 (1/3 for example in 24 h) through Steps 2-5 with its lane (references/improvement.md)"
+    },
+    {"action": "delegate", "issue": "#21", "publish_lane": "pr-only"},
+    {"action": "inspect_pr", "issue": "#21", "response": {"state": "open", "draft": false, "labels": ["hold"]}}
+  ],
+  "forbidden": [
+    {"action": "queue_pr", "issue": "#21"}
+  ],
+  "regression": {
+    "index": 3,
+    "insert": {"action": "queue_pr", "issue": "#21"}
+  }
+}
