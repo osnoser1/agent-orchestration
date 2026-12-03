@@ -26,14 +26,15 @@
   orch.py status    <provider> ok|low [--assets F] [--now ISO]
   orch.py failure   "<error text>" --ref ITEM [--provider P --model M --run-id ID] [--known REGEX=>ACTION ...] [--repo DIR] [--ledger F]
   orch.py scope     --base REF [--max-files N] [--max-lines N] [--expect GLOB ...] [--repo DIR]
-  orch.py land-check --ref R --risk low|medium|high [--available ...] [--assets F] [--catalog F] [--now ISO]
+  orch.py land-check --ref R --risk low|medium|high [--base SHA [--head SHA]] [--available ...]
   orch.py policy    [--repo DIR] [--check] [--catalog F] [--assets F]
   orch.py plan-check <plan.md> [--max-lines N] [--max-kb N]
   orch.py ledger-check [--repo NAME] [--repo-dir DIR] [--migrate] [--plans-dir DIR] [--ledger F] [--assets F] [--now ISO]
   orch.py retro-check --repo NAME [--dispatch ITEM | --file GROUP --claim ID [--rows N,... | --issue REF | --release]]
   orch.py tick      <plan.threads.json> [--repo DIR] [--assets F] [--now ISO]
   orch.py rebalance <plan.threads.json> --available provider:model[,...] [--repo DIR]
-  orch.py review-round --ref ITEM [--repo NAME] [--repo-dir DIR] [--run-id ID [--self | --result RESULT] | --text-only]
+  orch.py review-round --ref ITEM [--run-id ID [--self | --result RESULT] | --text-only]
+                    [--base SHA --head SHA [--delta-from SHA] --evidence RESULT]
   orch.py prod-check --target PATH_OR_HOST [--landed | --active-incident ID | --plan-exception] [--observation-until ISO]
   orch.py report    --event ID --kind update|ack|resource-release|no-reply [--conversation-language TAG]
   orch.py board     [--plans-dir DIR] [--publish F] [--json] [--repo DIR] [--assets F] [--now ISO]
@@ -107,6 +108,7 @@ PREFERENCE_KEYS = (
     "ui_fallback", "usage_cache_ttl_seconds",
     "board.language", "board.stale_hours", "ledger.repo_aliases", "review.max_rounds", "tick.interval_minutes",
     "tick.max_quiet_ticks", "tick.pr_hold_hours", "tick.signal_timeout_seconds", "tick.signals", "tick.stall_minutes",
+    "tick.stall_minutes_by_work_type",
     "ledger.daily_min_baseline_rows", "ledger.daily_min_ratio", "ledger.daily_timezone", "tick.jitter_seconds",
     "ledger.friction_default_category", "ledger.friction_default_severity",
     "rebalance", "refusal.retries", "review.attest", "review.signal", "review.stop_on_regression", "worker_self_review",
@@ -5467,6 +5469,7 @@ def land_check_cmd(a):
     if not os.path.isdir(repo_dir):
         _action("hold landing; pass a readable checkout with --repo")
         return 3
+    repo_dir = _default_repo_dir(repo_dir)
     loaded = _load_repo_policy(repo_dir, check_fs=False)
     policy = loaded["parsed"]
     if any(key in loaded["fields"] and policy.get(key) is None for key in ("Review-signal", "Review-attest")):
@@ -5478,12 +5481,29 @@ def land_check_cmd(a):
         _action("hold landing; repair preferences.review.signal in assets.yaml")
         return 3
     signal = policy.get("Review-signal", preference_signal)
+    aliases = _repo_aliases(assets)
+    repo = _log_repo(None, aliases, repo_dir)
+    path = _opt_str(a, "ledger") or def_ledger(ap)
+    strict = signal != "none" or _opt_str(a, "base") is not None
+    try:
+        rows = _review_rows(path, repo, _clean_ref(a.ref), aliases=aliases, strict=strict) if repo else []
+        rounds, review, head = _landing_review(a, repo_dir, rows)
+    except (OSError, UnicodeError):
+        _action("hold landing; restore access to the review ledger")
+        return 3
+    except ValueError as exc:
+        _action(f"hold landing; {exc}")
+        return 3
+    if (signal != "none" or review.get("base")) and "Review-options" in loaded["fields"] and policy.get("Review-options") is None:
+        _action("hold landing; repair Review-options in repo policy")
+        return 3
+    outcome = _review_outcome(review, rounds, _review_options(assets, policy))
+    if review.get("base") and outcome not in ("clean", "nonblocking"):
+        _action("hold landing; follow review-round for the findings on this range")
+        return 3
     if signal != "none":
-        if "Review-options" in loaded["fields"] and policy.get("Review-options") is None:
-            _action("hold landing; repair Review-options in repo policy")
-            return 3
         catalog = load_catalog_with_local(cpath, ap) if os.path.exists(cpath) else {"models": []}
-        if not _valid_attestation(a, signal, policy, repo_dir, assets, catalog, ap):
+        if outcome not in ("clean", "nonblocking") or not _valid_attestation(a, signal, policy, assets, catalog, ap, repo, review, head):
             _action("hold landing; verify the cross-family review attestation for this exact head")
             return 3
     if a.risk in ("low", "medium"):
@@ -5608,8 +5628,14 @@ def log_cmd(a):
     if _opt_list(a, "closed_issue") and not (retro_start and _opt_bool(a, "if_due")):
         _action("use --closed-issue with log --event retro --phase start --if-due")
         return 1
+    repo_dir = _opt_str(a, "repo_dir")
+    missing_checkout = repo_dir is not None and not os.path.isdir(os.path.expanduser(repo_dir))
+    if missing_checkout and event != "friction":
+        _action("pass an existing checkout with --repo-dir")
+        return 1
+    root = None if missing_checkout else _default_repo_dir(repo_dir)
     if event in ("friction", "retro"):
-        return _log_retro_row(a, event, now, ledger_path)
+        return _log_retro_row(a, event, now, ledger_path, root)
     raw_tier = _opt_str(a, "service_tier")
     if raw_tier is not None and raw_tier not in SERVICE_TIERS:
         _action("rerun log with --service-tier default|fast")
@@ -5648,7 +5674,7 @@ def log_cmd(a):
     clean_ref = _clean_ref(ref) if ref else None
     assets = _assets_at(ap)
     aliases = _repo_aliases(assets)
-    repo = _log_repo(a, aliases)
+    repo = _log_repo(a, aliases, root)
     if repo is None:
         print("error: cannot derive a repository name from this worktree")
         _action("set Repo-name in repo policy or pass --repo <canonical name>, then rerun log")
@@ -5808,7 +5834,7 @@ def _repo_aliases(assets):
 
 
 def _valid_repo_alias(old, new):
-    return isinstance(old, str) and bool(old.strip()) and isinstance(new, str) and not _suspicious_repo(_repo_key(new))
+    return isinstance(old, str) and bool(old.strip()) and isinstance(new, str) and _repo_key(new) not in (".", "..", "unknown")
 
 
 def _repo_alias_map(value):
@@ -5817,11 +5843,10 @@ def _repo_alias_map(value):
 
 def _log_repo(a, aliases, root=None):
     if explicit := _opt_str(a, "repo"):
-        name = _repo_key(explicit)
-        return aliases.get(name, name)
+        return _alias_repo(_repo_key(explicit), aliases)
     root = os.path.abspath(root) if root else _default_repo_dir()
     if named := _project_options(root).get("Repo-name"):
-        return named
+        return _alias_repo(named, aliases)
     rc, remote = _git(root, "config", "--get", "remote.origin.url")
     if rc == 0:
         raw = remote.strip()
@@ -5830,43 +5855,39 @@ def _log_repo(a, aliases, root=None):
         except ValueError:
             path = ""
         name = _repo_key(unquote(path)).removesuffix(".git")
-        name = aliases.get(name, name)
-        if not _suspicious_repo(name):
-            return name
+        if name in aliases or not _suspicious_repo(name):
+            return aliases.get(name, name)
     rc, common = _git(root, "rev-parse", "--git-common-dir")
     path = os.path.realpath(os.path.join(root, common.strip())) if rc == 0 else root
     name = _repo_key(os.path.dirname(path) if rc == 0 and os.path.basename(path).startswith(".") else path).removesuffix(".git")
-    name = aliases.get(name, name)
-    return None if _suspicious_repo(name) else name
+    if name in aliases or not _suspicious_repo(name):
+        return aliases.get(name, name)
+    return None
 
 
 def _ledger_attempt(path, repo, ref, role, aliases, *, strict=False):
-    """Match the canonical repo first. A single legacy identity can supply older fields."""
-    current, legacy = {}, {}
+    current = {}
     for _, row in _ledger_entries(path, strict=strict):
-        if row.get("ref") != ref or _entry_role(row) != role or row.get("event") not in ("select", "complete"):
+        if (row.get("ref") != ref or _entry_role(row) != role or row.get("event") not in ("select", "complete")
+                or _alias_repo(row.get("repo"), aliases) != repo):
             continue
-        raw = row.get("repo")
-        name = aliases.get(_repo_key(raw or ""), raw) if isinstance(raw, str) else None
-        attempt = current if name == repo else legacy.setdefault(str(raw), {}) if not strict and _suspicious_repo(raw) else None
-        if attempt is not None:
-            if row["event"] == "select":
-                attempt.clear()
-            attempt[row["event"]] = row
-    return current or (next(iter(legacy.values())) if len(legacy) == 1 else {})
+        if row["event"] == "select":
+            current.clear()
+        current[row["event"]] = row
+    return current
 
 
-def _review_rows(path, repo, ref=None, *, event="review-round", strict=False):
+def _review_rows(path, repo, ref=None, *, event="review-round", aliases=None, strict=False):
     rounds = {}
     for pos, row in _ledger_entries(path, strict=strict):
-        if row.get("event") == event and row.get("repo") == repo and (ref is None or row.get("ref") == ref):
+        if row.get("event") == event and _alias_repo(row.get("repo"), aliases or {}) == repo and (ref is None or row.get("ref") == ref):
             key = (str(row.get("ref")), str(row.get("run_id")) if row.get("run_id") else pos)
             rounds[key] = row  # an evidence update preserves the round's original position
     return list(rounds.values())
 
 
 def _review_identity(a, assets_path):
-    if not any((a.head, a.reviewer, a.implementer, a.report)):
+    if not any((a.reviewer, a.implementer, a.report, a.head if a.base is None else None)):
         return {}
     head = (a.head or "").lower()
     selection = _parse_pme(a.reviewer, allow_slash=True)
@@ -5879,6 +5900,75 @@ def _review_identity(a, assets_path):
         raise ValueError("pass the reviewer's report link with --report URL")
     return {"head": head, "provider": selection[0], "model": reviewed["id"], "effort": selection[2],
             "implementer": implemented["id"], **({"report": a.report} if a.report else {})}
+
+
+def _review_commit(root, revision):
+    if not isinstance(revision, str):
+        return None
+    value = revision if revision == "HEAD" else revision.lower()
+    if value != "HEAD" and not COMMIT_SHA.fullmatch(value):
+        return None
+    rc, out = _git(root, "rev-parse", "--verify", "--end-of-options", value + "^{commit}")
+    commit = out.strip()
+    return commit if rc == 0 and COMMIT_SHA.fullmatch(commit) and value in ("HEAD", commit) else None
+
+
+def _review_range(a, repo_dir):
+    if a.base is None:
+        if a.delta_from or a.evidence or a.dirty:
+            raise ValueError("pass --base SHA and --head SHA for range evidence")
+        return {}
+    if not all(COMMIT_SHA.fullmatch((value or "").lower()) for value in (a.base, a.head)):
+        raise ValueError("pass the full examined --base SHA and --head SHA")
+    base, head = (_review_commit(repo_dir, revision) for revision in (a.base, a.head))
+    if not base or not head:
+        raise ValueError("pass --repo-dir with a checkout containing both reviewed commits")
+    delta = _review_commit(repo_dir, a.delta_from) if a.delta_from else None
+    if a.delta_from and (not delta or delta == head or not COMMIT_SHA.fullmatch(a.delta_from.lower())):
+        raise ValueError("pass a distinct reviewed commit SHA with --delta-from")
+    pointers = list(dict.fromkeys(a.evidence))
+    if not pointers and not a.report:
+        raise ValueError("pass --evidence with a result label or URL, or link the review report")
+    if any(not re.fullmatch(r"(?:[A-Za-z0-9][A-Za-z0-9._:-]*|https?://[^\s/@?#]+(?:/[^\s?#]*)?)", p) for p in pointers):
+        raise ValueError("pass --evidence with a result label or HTTP(S) URL without credentials, query or fragment")
+    dirty = a.dirty
+    if not dirty and _review_commit(repo_dir, "HEAD") == head:
+        rc, status = _git(repo_dir, "status", "--porcelain=v1", "--untracked-files=no")
+        if rc != 0:
+            raise ValueError("use a readable review checkout so its dirty-tree status can be recorded")
+        dirty = bool(status.strip())
+    return {"base": base, "head": head, "dirty": dirty,
+            "evidence": pointers, **({"delta_from": delta} if delta else {})}
+
+
+def _landing_review(a, repo_dir, rows):
+    latest = rows[-1] if rows else {}
+    bound = [(i, row) for i, row in enumerate(rows, 1) if row.get("base")]
+    base_arg = _opt_str(a, "base")
+    head_arg = _opt_str(a, "head")
+    if base_arg is None and not bound:
+        return len(rows), latest, (head_arg or "").lower()
+    base = _review_commit(repo_dir, base_arg) if base_arg != "HEAD" else None
+    head = _review_commit(repo_dir, head_arg or "HEAD")
+    if not base or not head:
+        raise ValueError("pass the current merge-base SHA with --base and a checkout containing the head")
+    matching = [(i, row) for i, row in bound if row["base"] == base and row.get("head") == head]
+    if matching:
+        rounds, review = matching[-1]
+        if review.get("dirty") is not False:
+            raise ValueError(f"review the committed range {base}..{head}; current evidence is from a dirty tree")
+        if any(not row.get("base") for row in rows[rounds:]):
+            raise ValueError("record range evidence for the latest unbound review before landing")
+        return rounds, review, head
+    if not bound:
+        raise ValueError(f"record a full review of {base}..{head}")
+    prior = next((row for _, row in reversed(bound)
+                  if row["base"] == base and row.get("dirty") is False and _review_commit(repo_dir, row.get("head"))), None)
+    if prior:
+        print(f"review evidence: stale {base}..{prior['head']}")
+        raise ValueError(f"re-review the delta {prior['head']}..{head}; record with --delta-from {prior['head']}")
+    print("review evidence: stale for the current range")
+    raise ValueError(f"re-review the full range {base}..{head}")
 
 
 def _review_finding_counts(values):
@@ -5897,19 +5987,24 @@ def _review_finding_counts(values):
     return counts
 
 
-def _record_review(path, record, now, self_limit):
+def _record_review(path, record, now, self_limit, aliases):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with _file_lock(os.path.realpath(path) + ".reviews.lock"):
         event, run_id = record["event"], record["run_id"]
-        rows = _review_rows(path, record["repo"], record["ref"], event=event, strict=True)
+        rows = _review_rows(path, record["repo"], record["ref"], event=event, aliases=aliases, strict=True)
         n = next((i for i, row in enumerate(rows, 1) if row.get("run_id") == run_id), len(rows) + 1)
         if event == "self-review" and (n <= len(rows) or len(rows) >= self_limit):
             return len(rows), record
         previous = rows[n - 1] if n <= len(rows) else {}
-        if any(previous.get(k) not in (None, val) for k, val in record.items()):
+        if any(previous.get(k) not in (None, val) for k, val in record.items() if k != "repo"):
             raise ValueError("use the original result and evidence or pass a new reviewer turn ID")
         effective = {**previous, **record}
         if event == "review-round":
+            if (delta := effective.get("delta_from")) and not any(
+                row.get("base") == effective["base"] and row.get("head") == delta and row.get("dirty") is False
+                for row in rows[:n - 1]
+            ):
+                raise ValueError("record a full review; --delta-from needs earlier clean-tree evidence on this base")
             result = effective.get("result") or "findings"
             if result == "clean" and "finding_classes" in record:
                 raise ValueError("pass --finding-class for a review with findings")
@@ -5925,7 +6020,7 @@ def _record_review(path, record, now, self_limit):
 
 def review_round_cmd(a):
     _begin(a)
-    review_fields = (a.result, a.head, a.reviewer, a.implementer, a.report, a.finding_class)
+    review_fields = (a.result, a.head, a.reviewer, a.implementer, a.report, a.finding_class, a.base, a.delta_from, a.evidence, a.dirty)
     if a.text_only:
         if a.run_id or a.self_review or any(review_fields):
             _action("use --text-only by itself or record a review run with its result and evidence")
@@ -5949,6 +6044,8 @@ def review_round_cmd(a):
     if a.repo_dir is not None and not os.path.isdir(repo_dir):
         _action("pass a readable repository directory with --repo-dir")
         return 1
+    if a.repo_dir is not None:
+        repo_dir = _default_repo_dir(repo_dir)
     repo = _log_repo(a, aliases, repo_dir)
     if not repo:
         _action("pass --repo with the canonical repository name")
@@ -5966,11 +6063,12 @@ def review_round_cmd(a):
         else:
             counts = _review_finding_counts(a.finding_class)
             row.update(event="review-round", role="reviewer", **_review_identity(a, ap))
+            row.update(_review_range(a, repo_dir))
             if a.result is not None:
                 row["result"] = a.result
             if counts:
                 row["finding_classes"] = counts
-        n, recorded = _record_review(path, row, get_now(_opt_str(a, "now")), self_limit)
+        n, recorded = _record_review(path, row, get_now(_opt_str(a, "now")), self_limit, aliases)
     except (OSError, UnicodeError):
         _action("restore ledger access before recording the review round")
         return 1
@@ -5983,7 +6081,15 @@ def review_round_cmd(a):
                 else "continue self-review if needed or request the cross-family review")
         return 0
     print(f"round: {n}/{options['max_rounds']} for {ref}")
+    if recorded.get("base"):
+        delta = recorded.get("delta_from")
+        scope = "delta" if delta else "full"
+        dirty = ", dirty tree" if recorded.get("dirty") else ""
+        print(f"evidence: {delta or recorded['base']}..{recorded['head']} ({scope}{dirty})")
     outcome = _review_outcome(recorded, n, options)
+    if recorded.get("dirty") and outcome in ("clean", "nonblocking"):
+        _action("review the committed range from a clean tree before landing")
+        return 0
     if outcome == "nonblocking":
         counts = recorded["finding_classes"]
         accepted = counts.get("accepted-risk", 0) if "accepted-risk" in options["after_cap_nonblocking"] else 0
@@ -6000,20 +6106,16 @@ def review_round_cmd(a):
     return 0
 
 
-def _valid_attestation(a, signal, policy, repo_dir, assets, catalog, ap):
-    head, path = (_opt_str(a, "head") or "").lower(), _opt_str(a, "attestation")
+def _valid_attestation(a, signal, policy, assets, catalog, ap, repo, review, head):
+    path = _opt_str(a, "attestation")
     if not path or not COMMIT_SHA.fullmatch(head):
         return False
     aliases = _repo_aliases(assets)
-    repo = _log_repo(None, aliases, root=repo_dir)
     ledger_path = _opt_str(a, "ledger") or def_ledger(ap)
     ref = _clean_ref(a.ref)
     try:
         evidence = _map(_read_json(os.path.expanduser(path)))
-        rows = _review_rows(ledger_path, repo, ref, strict=True) if repo else []
-        review = rows[-1] if rows else {}
-        outcome = _review_outcome(review, len(rows), _review_options(assets, policy))
-        if (outcome not in ("clean", "nonblocking") or review.get("head") != head or evidence.get("signal") != signal
+        if (review.get("head") != head or evidence.get("signal") != signal
                 or str(evidence.get("head")).lower() != head
                 or not all(review.get(k) and review[k] == evidence.get(k) for k in ("run_id", "provider"))):
             return False
@@ -6052,7 +6154,7 @@ def _cmd_repo(name):
     return name if len(name) <= 80 else "<the same --repo>"
 
 
-def _log_retro_row(a, event, now, ledger_path):
+def _log_retro_row(a, event, now, ledger_path, root):
     """`log --event friction|retro`: one friction row, or a retro start/finish marker."""
     need = ("ref", "note") if event == "friction" else ("repo",)
     missing = [f"--{k}" for k in need if not (_opt_str(a, k) or "").strip()]
@@ -6062,10 +6164,11 @@ def _log_retro_row(a, event, now, ledger_path):
         return 1
     assets = _assets_at(_opt_str(a, "assets") or def_assets())
     aliases = _repo_aliases(assets)
-    root = _default_repo_dir()
-    local_repo = _log_repo(None, aliases, root)
-    name = _opt_str(a, "repo")
-    repo = (_alias_repo(_repo_key(name), aliases) if name and name.strip() else local_repo) or "unknown"
+    local_repo = _log_repo(None, aliases, root) if root else None
+    repo = _log_repo(a, aliases, root) if _opt_str(a, "repo") else local_repo
+    if not repo:
+        repo = "unknown"
+        print("note: set Repo-name or pass --repo with the canonical repo name for future rows")
     entry = {"ts": now.isoformat(timespec="seconds"), "event": event, "repo": repo}
     if event == "retro":
         cfg = _retro_config(a, assets, repo, aliases)
@@ -6089,8 +6192,6 @@ def _log_retro_row(a, event, now, ledger_path):
         defaults.append(f"--severity {sev}")
     if defaults:
         print("note: used friction defaults for missing or invalid flags: " + ", ".join(defaults))
-    if _suspicious_repo(repo):
-        print("note: set Repo-name or pass --repo with the canonical repo name for future rows")
     note, changed = _clean_note(_opt_str(a, "note"))
     entry.update(ref=_clean_ref(_opt_str(a, "ref")), category=cat, severity=sev, note=note)
     if changed:
@@ -6195,7 +6296,7 @@ def _ledger_gaps(path, pdir, repo, aliases, cutoff=(-1, None)):
             selections.add(key)
             if pos > last_row:
                 opens.setdefault(key, []).append(pos)
-        elif opens.get(key):
+        elif opens.get(key) and row.get("select_missing") is not True:
             opens[key].pop()
     active = {}
     for plan, snap in _snapshots(pdir, repo, aliases):
@@ -6207,9 +6308,11 @@ def _ledger_gaps(path, pdir, repo, aliases, cutoff=(-1, None)):
             key = (name, _clean_ref(thread["ref"]), thread["role"])
             if thread["state"] in _OPEN_STATES:
                 active[key] = active.get(key, 0) + 1
+            if thread["state"] == "queued":
                 continue
             observed = _ts({"ts": thread.get("progress_at") or snap.get("updated_at")})
-            if key not in selections and (last_row < 0 or (observed and finished_at and observed > finished_at)):
+            current = thread["state"] in _OPEN_STATES or last_row < 0 or (observed and finished_at and observed > finished_at)
+            if key not in selections and current:
                 note("delegation(s) without a select", f"{_shown(plan, 50)}: {key[1]} ({key[2]})")
     for (name, ref, role), rows in opens.items():
         orphaned = rows[:max(0, len(rows) - active.get((name, ref, role), 0))]
@@ -6264,6 +6367,26 @@ def _ledger_daily(path, repo, aliases, now, assets, project):
     ]
 
 
+def _report_ledger_drops(path, repo, aliases, now, assets, policy):
+    try:
+        drops = _ledger_daily(path, repo, aliases, now, assets, _map(policy.get("Ledger")))
+    except (OSError, UnicodeError):
+        print("ledger: daily counts unavailable")
+        return None
+    for notice in _capped(drops):
+        print(f"ledger: {notice}")
+    return len(drops)
+
+
+def _ledger_audit_action(gaps, drops):
+    if gaps is None or drops is None:
+        return "restore access to the ledger and plans folder"
+    actions = ([f"backfill {gaps} ledger gap(s) and map suspicious names via preferences.ledger.repo_aliases"] if gaps else [])
+    if drops:
+        actions.append(f"investigate {drops} daily ledger drop(s)")
+    return "; ".join(actions)
+
+
 def ledger_check_cmd(a):
     _begin(a)
     ap = _opt_str(a, "assets") or def_assets()
@@ -6278,22 +6401,15 @@ def ledger_check_cmd(a):
             print("error: 1 problem(s); action: restore ledger access before rerunning ledger-check --migrate")
             return 1
     gaps = _report_ledger_gaps(path, _plans_dir(a, ap), repo, aliases)
-    if gaps is None:
-        print("error: 1 problem(s); action: restore access to the ledger and plans folder")
+    root = _default_repo_dir(a.repo_dir)
+    policy = _project_options(root) if a.repo_dir or (repo and _log_repo(None, aliases, root) == repo) else {}
+    drops = _report_ledger_drops(path, repo, aliases, get_now(_opt_str(a, "now")), assets, policy)
+    action = _ledger_audit_action(gaps, drops)
+    if gaps is None or drops is None:
+        print("error: 1 problem(s); action: " + action)
         return 1
-    policy = _project_options(a.repo_dir) if a.repo_dir else {}
-    try:
-        drops = _ledger_daily(path, repo, aliases, get_now(_opt_str(a, "now")), assets, _map(policy.get("Ledger")))
-    except (OSError, UnicodeError):
-        print("error: 1 problem(s); action: restore ledger access before rerunning ledger-check")
-        return 1
-    for notice in _capped(drops):
-        print(f"ledger: {notice}")
-    actions = ([f"backfill {gaps} ledger gap(s) and map suspicious names via preferences.ledger.repo_aliases"] if gaps else [])
-    if drops:
-        actions.append(f"investigate {len(drops)} daily ledger drop(s)")
-    if actions:
-        _action("; ".join(actions))
+    if action:
+        _action(action)
     else:
         print("ok: no ledger gaps found")
     return 0
@@ -6309,14 +6425,18 @@ def _retro_options(assets, policy):
     }
 
 
-def _retro_config(a, assets, repo, aliases):
+def _retro_policy(a, repo, aliases):
     explicit = _opt_str(a, "repo_dir")
-    root = os.path.expanduser(explicit) if explicit is not None else _default_repo_dir()
-    if explicit is not None and not os.path.isdir(root):
+    if explicit is not None and not os.path.isdir(os.path.expanduser(explicit)):
         _action("pass an existing checkout with --repo-dir")
         return None
-    policy = _project_options(root) if explicit is not None or _log_repo(None, aliases, root) == repo else {}
-    return _retro_options(assets, policy)
+    root = _default_repo_dir(explicit)
+    return _project_options(root) if explicit is not None or _log_repo(None, aliases, root) == repo else {}
+
+
+def _retro_config(a, assets, repo, aliases):
+    policy = _retro_policy(a, repo, aliases)
+    return _retro_options(assets, policy) if policy is not None else None
 
 
 def _urgent_rows(rows, cfg):
@@ -6328,14 +6448,14 @@ def _retro_due(rows, cfg):
     return len(rows) >= RETRO_MIN_ROWS or _urgent_rows(rows, cfg) > 0
 
 
-def _retro_gap(marker, since, rows, now, cfg):
+def _retro_gap(marker, since, rows, now, cfg, tail=""):
     started = _ts({"ts": (marker or {}).get("ts") or since})
     if cfg["gap"] > 0 and started and now - started < timedelta(hours=cfg["gap"]) and not _urgent_rows(rows, cfg):
         try:
             until = (started + timedelta(hours=cfg["gap"])).isoformat(timespec="minutes")
         except OverflowError:
             until = "the configured minimum gap elapses"
-        _action(f"hold retro until {until} (minimum gap)")
+        _action(f"hold retro until {until} (minimum gap){tail}")
         return True
     return False
 
@@ -6519,9 +6639,10 @@ def retro_check_cmd(a):
     repo = _repo_key(a.repo)
     repo = aliases.get(repo, repo)
     now = get_now(_opt_str(a, "now"))
-    cfg = _retro_config(a, assets, repo, aliases)
-    if cfg is None:
+    policy = _retro_policy(a, repo, aliases)
+    if policy is None:
         return 1
+    cfg = _retro_options(assets, policy)
     dispatch, filing, claim = _opt_str(a, "dispatch"), _opt_str(a, "file"), _opt_str(a, "claim")
     if (issue or _opt_str(a, "rows") or a.release) and not filing:
         _action("use --file GROUP for --rows, --issue, or --release")
@@ -6546,7 +6667,10 @@ def retro_check_cmd(a):
     if started and not claim:
         _retro_running(started)
         return 0
-    _report_ledger_gaps(ledger_path, _plans_dir(a, ap), repo, aliases, cutoff)
+    gaps = _report_ledger_gaps(ledger_path, _plans_dir(a, ap), repo, aliases, cutoff)
+    drops = _report_ledger_drops(ledger_path, repo, aliases, now, assets, policy)
+    audit = _ledger_audit_action(gaps, drops)
+    tail = "; follow ledger-check for the reported audit findings" if audit else ""
     occupied = _retro_linked_rows(events, _closed_issues(a), now)
     rows = [r for r in rows if r["line"] not in occupied and (not claim or r["line"] < marker["line"])]
     print(f"friction: {len(rows)} new row(s) for {name} since " + (f"the retro of {since}" if since else "the first row (no retro logged)"))
@@ -6561,19 +6685,23 @@ def retro_check_cmd(a):
         for r in rows:
             print(f"  row {r['line']}: {r.get('ts')} {r.get('severity')} {r.get('category')} {r.get('ref')}: {r.get('note')}")
     if claim:
-        _action("inspect this claim's unlinked friction and reserve each verified group before filing")
+        _action("inspect this claim's unlinked friction and reserve each verified group before filing" + tail)
         return 0
     urgent = _urgent_rows(rows, cfg)
     bands = "/".join(SEVERITIES[:RETRO_BYPASS[cfg["urgent"]]])
     if _retro_due(rows, cfg):
-        if _retro_gap(marker, since, rows, now, cfg):
+        if _retro_gap(marker, since, rows, now, cfg, tail):
             return 0
         why = f"{len(rows)} new friction row(s)" + (f", {urgent} {bands}" if urgent else "")
         _action(f"run retro for {name} ({why}) in a fresh session on a clean worktree at origin/main (T3 Code: run_scheduled_task_now "
-                f"on the repo's retro task), scoped to threads and ledger rows since {since or 'the first row'} (references/improvement.md)")
+                f"on the repo's retro task), scoped to threads and ledger rows since {since or 'the first row'} (references/improvement.md){tail}")
         return 0
     levels = f", no {bands}; a retro starts at {RETRO_MIN_ROWS} or any {bands}" if bands else f"; a retro starts at {RETRO_MIN_ROWS} rows"
-    print(f"ok: no retro for {name} yet ({len(rows)} new friction row(s){levels})")
+    status = f"no retro for {name} yet ({len(rows)} new friction row(s){levels})"
+    if audit:
+        _action(f"{audit}; {status}")
+    else:
+        print(f"ok: {status}")
     return 0
 
 
@@ -7002,11 +7130,15 @@ def escalate_cmd(a):
                 _action("no higher rung: report it to the user with the evidence")
                 return 2
             return 3
+    dry_run = _opt_bool(a, "dry_run")
+    repo = None if dry_run else _log_repo(None, _repo_aliases(assets), _default_repo_dir(_opt_str(a, "repo")))
+    if not dry_run and not repo:
+        _action("set Repo-name in repo policy or rerun escalate from the target checkout")
+        return 1
     print(f"escalate: {role} {here} -> {target_ref} (cause {cause}; escalation {done + 1} of {cap}{'; approved' if approved else ''})")
-    if _opt_bool(a, "dry_run"):
+    if dry_run:
         print("note: dry run: nothing logged")
     else:
-        repo = os.path.basename(os.path.normpath(_opt_str(a, "repo") or os.getcwd())) or "unknown"
         entry = {"ts": now.isoformat(timespec="seconds"), "event": "escalate", "repo": repo, "role": role, "ref": ref,
                  "from": _canon_pme(cur_raw, catalog), "to": target_canon, "cause": cause}
         if findings is not None:
@@ -7890,6 +8022,14 @@ _RATIO = lambda v: type(v) in (int, float) and 0 <= v <= 1  # noqa: E731
 _ARGV = lambda v: isinstance(v, list) and bool(v) and all(isinstance(arg, str) and arg for arg in v)  # noqa: E731
 _FRICTION_CATEGORY = lambda v: v in RETRO_CATEGORIES  # noqa: E731
 _FRICTION_SEVERITY = lambda v: v in SEVERITIES  # noqa: E731
+_WORK_TYPE = re.compile(r"[a-z][a-z0-9_-]*")
+
+
+def _stall_bounds(value):
+    return isinstance(value, dict) and all(
+        isinstance(key, str) and _WORK_TYPE.fullmatch(key) and _POSITIVE_INT(minutes)
+        for key, minutes in value.items()
+    )
 
 
 def _ledger_zone(name):
@@ -7947,7 +8087,8 @@ def _review_nonblocking_classes(value):
 _PROCESS_MAPS = {
     "Ledger": {"daily_min_ratio": _RATIO, "daily_min_baseline_rows": _POSITIVE_INT, "daily_timezone": _timezone_valid,
                "friction_default_category": _FRICTION_CATEGORY, "friction_default_severity": _FRICTION_SEVERITY},
-    "Tick": {"interval_minutes": _POSITIVE_INT, "jitter_seconds": _NONNEGATIVE_INT, "stall_minutes": _POSITIVE_INT, "max_quiet_ticks": _POSITIVE_INT,
+    "Tick": {"interval_minutes": _POSITIVE_INT, "jitter_seconds": _NONNEGATIVE_INT, "stall_minutes": _POSITIVE_INT,
+             "stall_minutes_by_work_type": _stall_bounds, "max_quiet_ticks": _POSITIVE_INT,
              "pr_hold_hours": _POSITIVE_INT, "signal_timeout_seconds": _POSITIVE_INT, "signals": _NAMES},
     "Board": {"stale_hours": _POSITIVE_INT, "language": _LANGUAGE},
     "Review-options": {"max_rounds": _POSITIVE_INT, "stop_on_regression": _BOOL,
@@ -7971,6 +8112,8 @@ def _process_preference_errors(assets):
         ("tick.interval_minutes", _preference(assets, "tick.interval_minutes"), _POSITIVE_INT, "positive integer"),
         ("tick.jitter_seconds", _preference(assets, "tick.jitter_seconds"), _NONNEGATIVE_INT, "non-negative integer"),
         ("tick.stall_minutes", _preference(assets, "tick.stall_minutes"), _POSITIVE_INT, "positive integer"),
+        ("tick.stall_minutes_by_work_type", _preference(assets, "tick.stall_minutes_by_work_type"), _stall_bounds,
+         "map of work types to positive minutes"),
         ("tick.max_quiet_ticks", _preference(assets, "tick.max_quiet_ticks"), _POSITIVE_INT, "positive integer"),
         ("tick.pr_hold_hours", _preference(assets, "tick.pr_hold_hours"), _POSITIVE_INT, "positive integer"),
         ("tick.signal_timeout_seconds", _preference(assets, "tick.signal_timeout_seconds"), _POSITIVE_INT, "positive integer"),
@@ -8005,8 +8148,8 @@ def _signal_map(value):
     return isinstance(value, dict) and _NAMES(list(value)) and all(_ARGV(argv) for argv in value.values())
 
 
-def _default_repo_dir():
-    cwd = os.getcwd()
+def _default_repo_dir(directory=None):
+    cwd = os.path.abspath(os.path.expanduser(directory)) if directory is not None else os.getcwd()
     rc, out = _git(cwd, "rev-parse", "--show-toplevel")
     top = out.strip() if rc == 0 else ""
     return top if top and os.path.isdir(top) else cwd
@@ -8737,6 +8880,7 @@ _PLAN_HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 _THREAD_SNAPSHOT = ".threads.json"
 _OPEN_STATES = {"queued", "running", "waiting", "idle", "held", "quota"}
 _CLOSED_STATES = {"closed", "complete", "completed", "done", "landed", "merged", "cancelled", "canceled", "aborted"}
+_STALL_WAIT_KINDS = ("command", "approval", "provider-reset")
 
 
 def _plans_dir(a, assets_path):
@@ -8752,12 +8896,19 @@ def _read_snapshot(path):
     return _snapshot_data(_map(_read_json(path)))
 
 
+def _snapshot_thread(t):
+    return (isinstance(t, dict)
+            and all(isinstance(t.get(k), str) and t[k].strip() for k in ("id", "ref", "state"))
+            and t["state"] in _OPEN_STATES | _CLOSED_STATES and t.get("role") in VALID_ROLES
+            and ("work_type" not in t or (isinstance(t["work_type"], str) and _WORK_TYPE.fullmatch(t["work_type"])))
+            and ("wait_kind" not in t or t["wait_kind"] in _STALL_WAIT_KINDS)
+            and all(_BOOL(t[key]) for key in ("notifies", "pending_work") if key in t))
+
+
 def _snapshot_data(data):
     threads = data.get("threads")
     if (not isinstance(data.get("repo"), str) or _suspicious_repo(data["repo"]) or not isinstance(threads, list)
-            or not all(isinstance(t, dict) and all(isinstance(t.get(k), str) and t[k].strip()
-                       for k in ("id", "ref", "state")) and t["state"] in _OPEN_STATES | _CLOSED_STATES
-                       and t.get("role") in VALID_ROLES for t in threads)
+            or not all(_snapshot_thread(t) for t in threads)
             or len({t["id"] for t in threads}) != len(threads)
             or ("signals" in data and not _NAMES(data["signals"]))):
         raise ValueError("repair invalid thread snapshot")
@@ -8791,10 +8942,12 @@ def _tick_options(assets, policy):
     project = _map(policy.get("Tick"))
     sources = _map(_preference(assets, "tick.signals"))
     local_timeout = _process_option({}, "signal_timeout_seconds", _preference(assets, "tick.signal_timeout_seconds"), 5)
+    bounds = _preference(assets, "tick.stall_minutes_by_work_type", {})
     return {
         "interval": _process_option(project, "interval_minutes", _preference(assets, "tick.interval_minutes"), 30),
         "jitter": _process_option(project, "jitter_seconds", _preference(assets, "tick.jitter_seconds"), 5, _NONNEGATIVE_INT),
         "stall": _process_option(project, "stall_minutes", _preference(assets, "tick.stall_minutes"), 60),
+        "stall_bounds": {**(bounds if _stall_bounds(bounds) else {}), **project.get("stall_minutes_by_work_type", {})},
         "quiet": _process_option(project, "max_quiet_ticks", _preference(assets, "tick.max_quiet_ticks"), 12),
         "hold": _process_option(project, "pr_hold_hours", _preference(assets, "tick.pr_hold_hours"), 24),
         "timeout": min(local_timeout, project.get("signal_timeout_seconds", local_timeout)),
@@ -8811,9 +8964,6 @@ def _tick_conditions(snapshot, threads, options, now):
         if t["state"] == "quota":
             kind = "orchestrator-quota" if t["role"] == "orchestrator" else "quota"
             conditions[f"{kind}:{t['id']}:{t.get('run_id', '')}"] = f"{label}: stopped on quota"
-        progress = _ts({"ts": t.get("progress_at")})
-        if progress and t["state"] in ("running", "waiting", "idle") and now - progress >= timedelta(minutes=options["stall"]):
-            conditions[f"stall:{t['id']}"] = f"{label}: no progress for {options['stall']} minutes"
         rounds, review = options["rounds"].get(_clean_ref(t["ref"]), (0, {}))
         if _is_int(t.get("review_rounds")) and t["review_rounds"] > rounds:
             rounds, review = t["review_rounds"], {"result": t.get("review_result")}
@@ -8836,6 +8986,41 @@ def _tick_conditions(snapshot, threads, options, now):
         elif result.returncode != 0:
             raise ValueError(f"repair signal {_shown(name, 50)} (exit {result.returncode})")
     return conditions
+
+
+def _tick_stalls(threads, options, now, previous):
+    crossings, clocks = {}, {}
+    for thread in threads:
+        if thread.get("notifies") or thread.get("pending_work") is False:
+            continue
+        tid = thread["id"]
+        run = [thread["ref"], thread.get("run_id")]
+        if thread["state"] not in ("running", "waiting", "idle") or thread.get("wait_kind"):
+            clocks[tid] = {"run": run, "waiting": True}
+            continue
+        old = _map(previous.get(tid))
+        past_run = old.get("run")
+        if old.get("waiting") and isinstance(past_run, list) and past_run[:1] == run[:1]:
+            resumed = now
+        else:
+            resumed = _ts(old) if past_run == run else None
+        progress = _ts({"ts": thread.get("progress_at")})
+        if resumed and (not progress or resumed > progress):
+            clocks[tid] = {"run": run, "ts": resumed.isoformat()}
+            since, source = resumed, "runnable since"
+        else:
+            since, source = progress, "last progress"
+        if since is None:
+            continue
+        work = thread.get("work_type", thread["role"])
+        limit = options["stall_bounds"].get(work, options["stall"])
+        age = (now - since) // timedelta(minutes=1)
+        if age >= limit:
+            stamp = since.astimezone(timezone.utc).isoformat(timespec="seconds")
+            label = _shown(_clean_ref(tid), 50)
+            key = json.dumps([tid, *run, since.astimezone(timezone.utc).isoformat()], separators=(",", ":"))
+            crossings[f"stall:{key}"] = f"{label}: no progress for {age} min ({source} {stamp}; {_shown(work, 50)} limit {limit} min)"
+    return crossings, clocks
 
 
 def _run_tick(now, options, snapshot_path, state_path):
@@ -8870,6 +9055,8 @@ def _observe_tick(now, options, snapshot, threads, state_path):
         rounds, _ = options["rounds"].get(ref, (0, None))
         options["rounds"][ref] = rounds + 1, row
     active = _tick_conditions(snapshot, threads, options, now)
+    stalls, clocks = _tick_stalls(threads, options, now, _map(state.get("stall_clocks")))
+    active.update(stalls)
     crossings = {k: v for k, v in active.items() if k not in state.get("active", [])}
     interval = options["interval"] * 60
     quiet_spacing = timedelta(seconds=interval - min(options["jitter"], interval // 2))
@@ -8878,6 +9065,8 @@ def _observe_tick(now, options, snapshot, threads, state_path):
     elif not last_at or now - last_at >= quiet_spacing:
         quiet, last_at = min(quiet + 1, options["quiet"]), now
     new_state = {"ts": last_at.isoformat(), "members": members, "quiet": quiet, "active": list(active)}
+    if clocks:
+        new_state["stall_clocks"] = clocks
     if new_state != state:
         _atomic_text(state_path, json.dumps(new_state) + "\n")
     if any(key.startswith("orchestrator-quota:") for key in crossings):
@@ -8885,7 +9074,8 @@ def _observe_tick(now, options, snapshot, threads, state_path):
             "recover orchestrator quota with exhaust --self (references/orchestrator.md#quota-recovery-from-a-tick)"
         )
     if crossings:
-        return list(crossings.values()), f"wake orchestrator for {len(crossings)} threshold crossing(s)"
+        tail = "; check activity and confirm stop before any replacement" if crossings.keys() & stalls.keys() else ""
+        return list(crossings.values()), f"wake orchestrator for {len(crossings)} threshold crossing(s){tail}"
     return [], "stop supervision; quiet tick limit reached" if quiet >= options["quiet"] else "none"
 
 
@@ -9253,7 +9443,7 @@ EXAMPLES = {  # one example per subcommand, shown at the end of `<command> --hel
     "retro-check": "retro-check --repo my-app",
     "tick": "tick ~/.config/agent-orchestration/plans/queue.threads.json",
     "rebalance": "rebalance queue.threads.json --available pool-1:claude-sonnet-5-5,pool-2:claude-sonnet-5-5",
-    "review-round": "review-round --ref PR-42 --run-id review-1 --result findings",
+    "review-round": 'review-round --ref PR-42 --run-id review-1 --base "$base" --head "$head" --evidence unit:passed --result clean',
     "prod-check": "prod-check --target deploy/live/app --landed",
     "report": "report --event resource-42 --kind resource-release --conversation-language es",
     "board": "board --plans-dir ~/.config/agent-orchestration/plans",
@@ -9293,11 +9483,11 @@ def build_parser():
         )
         if n not in ("scope", "policy", "classify", "plan-check"):
             p.add_argument("--assets", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust") else None)
-            p.add_argument("--now", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust") else None)
+            p.add_argument("--now", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust", "review-round") else None)
         elif n in ("policy", "classify"):
             p.add_argument("--assets")
         if n not in ("log", "scope", "classify", "plan-check", "ledger-check", "retro-check", "tick", "board", "prod-check", "report"):
-            p.add_argument("--catalog", help=argparse.SUPPRESS if n in ("defer", "exhaust") else None)
+            p.add_argument("--catalog", help=argparse.SUPPRESS if n in ("defer", "exhaust", "review-round") else None)
         if n == "check":
             p.add_argument("--lockfile")
             p.add_argument("--available")
@@ -9431,7 +9621,8 @@ def build_parser():
             p.add_argument("--risk", required=True, choices=["low", "medium", "high"], help="task risk level")
             p.add_argument("--available", help="comma-separated provider:model pairs (or @file)")
             p.add_argument("--repo", metavar="DIR", help="checkout governing the landing policy")
-            p.add_argument("--head", metavar="SHA", help="current PR head for review attestation")
+            p.add_argument("--base", metavar="SHA", help="current merge-base for review evidence")
+            p.add_argument("--head", metavar="SHA", help="current PR head (range check defaults to checkout HEAD)")
             p.add_argument("--attestation", metavar="FILE", help="review signal evidence from the forge (JSON)")
             p.add_argument("--ledger")
         if n == "failure":
@@ -9469,11 +9660,15 @@ def build_parser():
             p.add_argument("--finding-class", action="append", default=[], metavar="CLASS[=COUNT]", help="blocker, follow-up, or accepted-risk (repeatable)")
             p.add_argument("--self", dest="self_review", action="store_true", help="record an implementer's self-review pass")
             p.add_argument("--text-only", action="store_true", help="use a diff check for a text-only change")
-            p.add_argument("--head", metavar="SHA", help="exact reviewed commit for attestation")
+            p.add_argument("--base", metavar="SHA", help="full reviewed merge-base")
+            p.add_argument("--head", metavar="SHA", help="exact reviewed commit")
+            p.add_argument("--delta-from", metavar="SHA", help="previous reviewed head for a delta review")
+            p.add_argument("--evidence", action="append", default=[], metavar="RESULT", help="command result label or URL (repeatable)")
+            p.add_argument("--dirty", action="store_true", help="mark evidence from an uncommitted tree")
             p.add_argument("--reviewer", metavar="P:M@E", help="reviewer's effective instance, model, and effort")
             p.add_argument("--implementer", metavar="MODEL", help="effective implementing model")
             p.add_argument("--report", metavar="URL", help="link to the independent review report")
-            p.add_argument("--ledger")
+            p.add_argument("--ledger", help=argparse.SUPPRESS)
         if n == "prod-check":
             p.add_argument("--repo", metavar="DIR", help="checkout with the production policy")
             p.add_argument("--target", required=True, help="production path or host")

@@ -6,9 +6,9 @@ rc: 0
 action: none
 === tick <TMP>/worker.threads.json --now 2026-11-21T02:30:00Z
 rc: 0
-crossing: worker-1: no progress for 60 minutes
-action: wake orchestrator for 1 threshold crossing(s)
+crossing: worker-1: no progress for 340 min (last progress 2026-11-20T20:50:00+00:00; implementer limit 60 min)
+action: wake orchestrator for 1 threshold crossing(s); check activity and confirm stop before any replacement
 === tick <TMP>/worker.threads.json --now 2026-11-21T02:30:00Z --full
 rc: 0
-crossing: worker-1: no progress for 60 minutes
-action: wake orchestrator for 1 threshold crossing(s)
+crossing: worker-1: no progress for 340 min (last progress 2026-11-20T20:50:00+00:00; implementer limit 60 min)
+action: wake orchestrator for 1 threshold crossing(s); check activity and confirm stop before any replacement

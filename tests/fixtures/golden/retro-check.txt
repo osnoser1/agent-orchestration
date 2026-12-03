@@ -109,3 +109,21 @@ action: file group-1, then record the issue with --file group-1 --claim <claim> 
 === retro-check --repo running --claim fixture-claim --ledger <TMP>/ledger.jsonl --now 2026-11-20T21:00:00Z --file group-1 --rows 21 --full
 rc: 0
 action: file group-1, then record the issue with --file group-1 --claim <claim> --issue <ref>
+=== retro-check --repo example --ledger <TMP>/ledger-daily.jsonl --assets <TMP>/ledger-daily.yaml --now 2026-11-20T21:00:00Z
+rc: 0
+ledger: daily total drop for example: 3 -> 1 at the same cutoff
+ledger: daily friction drop for example: 2 -> 0 at the same cutoff
+friction: 2 new row(s) for example since the first row (no retro logged)
+severity: P3 2
+category: tool-economy 2
+action: investigate 2 daily ledger drop(s); no retro for example yet (2 new friction row(s), no P0/P1; a retro starts at 3 or any P0/P1)
+=== retro-check --repo example --ledger <TMP>/ledger-daily.jsonl --assets <TMP>/ledger-daily.yaml --now 2026-11-20T21:00:00Z --full
+rc: 0
+ledger: daily total drop for example: 3 -> 1 at the same cutoff
+ledger: daily friction drop for example: 2 -> 0 at the same cutoff
+friction: 2 new row(s) for example since the first row (no retro logged)
+severity: P3 2
+category: tool-economy 2
+  row 1: 2026-11-19T18:00:00Z P3 tool-economy PR-4: setup check
+  row 2: 2026-11-19T19:00:00Z P3 tool-economy PR-5: retry check
+action: investigate 2 daily ledger drop(s); no retro for example yet (2 new friction row(s), no P0/P1; a retro starts at 3 or any P0/P1)

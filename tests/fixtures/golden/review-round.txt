@@ -98,3 +98,33 @@ action: stop self-review; request the cross-family review
 rc: 0
 self-review: 1/1 for PR-2
 action: stop self-review; request the cross-family review
+=== review-round --repo-dir <TMP>/review-tree --ref PR-2 --run-id review-next --base <REVIEW_BASE> --head <REVIEW_HEAD> --evidence unit:passed --result clean --ledger <TMP>/evidence.jsonl --now 2026-11-20T21:00:00Z
+rc: 0
+round: 2/3 for PR-2
+evidence: <REVIEW_BASE>..<REVIEW_HEAD> (full)
+action: review complete
+=== review-round --repo-dir <TMP>/review-tree --ref PR-2 --run-id review-next --base <REVIEW_BASE> --head <REVIEW_HEAD> --evidence unit:passed --result clean --ledger <TMP>/evidence.jsonl --now 2026-11-20T21:00:00Z --full
+rc: 0
+round: 2/3 for PR-2
+evidence: <REVIEW_BASE>..<REVIEW_HEAD> (full)
+action: review complete
+=== review-round --repo-dir <TMP>/review-tree --ref PR-2 --run-id review-next --base <REVIEW_BASE> --head <REVIEW_HEAD> --evidence unit:passed --result clean --ledger <TMP>/evidence.jsonl --now 2026-11-20T21:00:00Z --delta-from <REVIEW_PRIOR>
+rc: 0
+round: 2/3 for PR-2
+evidence: <REVIEW_PRIOR>..<REVIEW_HEAD> (delta)
+action: review complete
+=== review-round --repo-dir <TMP>/review-tree --ref PR-2 --run-id review-next --base <REVIEW_BASE> --head <REVIEW_HEAD> --evidence unit:passed --result clean --ledger <TMP>/evidence.jsonl --now 2026-11-20T21:00:00Z --delta-from <REVIEW_PRIOR> --full
+rc: 0
+round: 2/3 for PR-2
+evidence: <REVIEW_PRIOR>..<REVIEW_HEAD> (delta)
+action: review complete
+=== review-round --repo-dir <TMP>/review-tree --ref PR-2 --run-id review-next --base <REVIEW_BASE> --head <REVIEW_HEAD> --evidence unit:passed --result clean --ledger <TMP>/evidence.jsonl --now 2026-11-20T21:00:00Z --dirty
+rc: 0
+round: 2/3 for PR-2
+evidence: <REVIEW_BASE>..<REVIEW_HEAD> (full, dirty tree)
+action: review the committed range from a clean tree before landing
+=== review-round --repo-dir <TMP>/review-tree --ref PR-2 --run-id review-next --base <REVIEW_BASE> --head <REVIEW_HEAD> --evidence unit:passed --result clean --ledger <TMP>/evidence.jsonl --now 2026-11-20T21:00:00Z --dirty --full
+rc: 0
+round: 2/3 for PR-2
+evidence: <REVIEW_BASE>..<REVIEW_HEAD> (full, dirty tree)
+action: review the committed range from a clean tree before landing

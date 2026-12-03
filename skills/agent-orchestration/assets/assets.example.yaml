@@ -37,7 +37,8 @@ preferences:
   tick:
     interval_minutes: 30                        # schedule cadence and quiet tick spacing
     jitter_seconds: 5                            # early tolerance for quiet credit, capped at half an interval
-    stall_minutes: 60                           # inactivity threshold
+    stall_minutes: 60                           # inactivity threshold when the work type has no override
+    stall_minutes_by_work_type: {}              # positive minute bounds, e.g. {reviewer: 45, verification: 90}
     max_quiet_ticks: 12                          # stop after this many ticks without a crossing
     pr_hold_hours: 24                            # held PR threshold
     signal_timeout_seconds: 5                    # timeout per host signal command
