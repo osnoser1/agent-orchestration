@@ -2,6 +2,7 @@
 
 from bisect import bisect_left
 from collections import Counter, defaultdict, deque
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from io import BytesIO
@@ -209,6 +210,37 @@ def _t3(data, run_id):
     return _t3_observation(thread, run)
 
 
+def t3_session_export(database):
+    import sqlite3
+
+    table = "orchestration_v2_projection_provider_threads"
+    pairs = set()
+    try:
+        with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as con:
+            columns = {column[1] for column in con.execute(f"PRAGMA table_info({table})")}
+            if not {"thread_id", "payload_json"} <= columns:
+                raise UsageError("T3 state is missing the provider-thread projection or required columns")
+            for thread, raw in con.execute(f"SELECT thread_id, payload_json FROM {table}"):
+                payload = _map(json.loads(raw))
+                ref = payload.get("nativeThreadRef", {})
+                if ref is None:
+                    continue
+                native = _map(ref).get("nativeId")
+                if not (isinstance(thread, str) and thread.isprintable() and thread.strip()
+                        and isinstance(native, str) and RUN_ID.fullmatch(native)):
+                    raise UsageError("T3 provider-thread projection has invalid thread_id or nativeThreadRef.nativeId")
+                pairs.add((thread, native))
+    except sqlite3.Error:
+        raise UsageError("could not read the T3 state database") from None
+    except UsageError:
+        raise
+    except (TypeError, ValueError, RecursionError):
+        raise UsageError("T3 provider-thread projection has invalid payload_json") from None
+    if not pairs:
+        raise UsageError("T3 provider-thread projection has no native sessions")
+    return [{"threadId": thread, "providerThreadId": native} for thread, native in sorted(pairs)]
+
+
 def _t3_session_evidence(data):
     payload = _map(json.loads(data))
     payload = _map(payload.get("structuredContent", payload))
@@ -249,17 +281,19 @@ def _session_window(tid, cwd, model, start, end):
     return None
 
 
-def _session_aliases(mapping, limit, scan):
+def _session_aliases(mapping, limit, scan, attribution):
     if len(mapping) < 2 or mapping[0] != "t3":
-        raise UsageError("pass --map-from t3 FILE [FILE ...] with local T3 thread reads")
+        raise UsageError("pass --map-from t3 FILE [FILE ...] with a T3 session export or thread reads")
     explicit, runs, broad = defaultdict(set), defaultdict(set), defaultdict(set)
+    explicit_threads = set()
     for path in mapping[1:]:
         try:
             for tid, provider_id, bounded_runs, windows, fallback in _t3_session_evidence(
                 _read_source(path, limit, "--map-from")
             ):
                 if isinstance(provider_id, str) and RUN_ID.fullmatch(provider_id):
-                    explicit[tid].add(provider_id)
+                    explicit[provider_id].add(tid)
+                    explicit_threads.add(tid)
                 if bounded_runs:
                     runs[tid].update(windows)
                 if fallback:
@@ -269,25 +303,28 @@ def _session_aliases(mapping, limit, scan):
         except (ValueError, RecursionError):
             raise UsageError("save valid T3 thread JSON for --map-from t3") from None
     windows_by_key = defaultdict(set)
-    for tid in (runs.keys() | broad.keys()) - explicit.keys():
+    for tid in (runs.keys() | broad.keys()) - explicit_threads:
         for window in runs.get(tid, broad.get(tid, ())):
             windows_by_key[window.cwd, window.model].add(window)
     if not (explicit or windows_by_key):
-        raise UsageError("save t3_thread_read results with worktreePath and timestamps, then retry --map-from t3")
+        raise UsageError("export T3 sessions or save t3_thread_read results with worktreePath and timestamps")
 
-    exact = _unique_aliases(explicit)
-    explicit_ids = set().union(*explicit.values())
+    exact = {}
+    for session, threads in explicit.items():
+        known = [tid for tid in threads if attribution(tid)[:2] != ("unknown", None)]
+        if len(known) == 1:
+            exact[session] = known[0]
     candidates = defaultdict(set)
 
     def record(session, cwd, model, when):
-        if not (isinstance(session, str) and RUN_ID.fullmatch(session)) or session in explicit_ids:
+        if not (isinstance(session, str) and RUN_ID.fullmatch(session)) or session in explicit:
             return
         if isinstance(cwd, str) and isinstance(model, str) and (stamp := _stamp(when)):
             for window in windows_by_key.get((cwd, model), ()):
                 if window.start <= stamp <= window.end:
                     candidates[window.thread].add(session)
 
-    if not scan(record):
+    if not scan(record if windows_by_key else None):
         return exact
     return {**_unique_aliases(candidates), **exact}
 
@@ -573,7 +610,7 @@ def bulk_entries(a, limit, resolve_model, attribution, counts, mapped_attributio
                 spool.write(json.dumps(observation) + "\n")
             return not (counts["oversized"] or (counts["files"] and not a.skip_incomplete))
 
-        aliases = _session_aliases(a.map_from, limit, scan)
+        aliases = _session_aliases(a.map_from, limit, scan, mapped_attribution)
 
         def attribute(observation):
             role, ref, repo, _ = native_attribute(observation)

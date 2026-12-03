@@ -14,17 +14,26 @@ Set `preferences.ledger.usage_enabled: true` in user assets to opt in (default `
 
 Add `--since ISO` with a UTC offset to keep Claude responses or Codex turns at or after the cutoff. Role and item labels come from recorded plan threads when identifiable, with role `unknown` otherwise. Claude uses the session ID for the main conversation and the agent ID for a sidechain. Use `--plans-dir DIR` if the plans live outside the assets directory.
 
-**T3 attribution.** Save `t3_thread_read` results as local JSON files for the plan threads and other threads sharing their worktrees. Use `t3_thread_list` to discover those threads. Include all relevant pages and thread reads. The ordinary listing omits worktree paths. A thread read can return only its latest 50 runs, so older turns can lack the evidence needed for attribution. Import with `python3 scripts/orch.py usage --from claude --map-from t3 thread-*.json` or add the same flag to the Codex command above. Mapping is off when `--map-from` is absent. Follow the final `action:` line and check the matched and unknown counts for newly recorded rows.
+**T3 attribution.** Use the exact session export for scheduled capture. Set `export_path` to a file in a private local directory. Run these commands from the skill directory and follow the final `ok:` or `action:` line.
 
-An exported `providerThreadId` supplies an exact session ID when present. Otherwise, the adapter requires a unique pairing by exact worktree path and model ID within the supplied time windows. It uses run start and completion times from thread reads, or thread creation and update times from exports without run data. The Claude timestamp is the main assistant response time. Codex session matching uses the turn start and session working directory. Usage captures the terminal event time for the history join. Ambiguous pairings leave attribution unknown. Existing native plan attribution takes precedence.
+```sh
+python3 scripts/orch.py export-sessions --from t3 --out "$export_path" &&
+  python3 scripts/orch.py usage --from claude --map-from t3 "$export_path"
+```
+
+Apply the same `--map-from t3 "$export_path"` to the Codex command and to each Claude projects directory you capture. The exporter reads the T3 SQLite provider-thread projection in read-only mode. The default database is `~/.t3/userdata/statev2.sqlite`. Use `--state-db FILE` for a different installation. The output is `{"threads":[{"threadId":"app-thread","providerThreadId":"native-session"}]}`. Each app thread can own several sessions. For a session shared by several app threads, including a fork, the import uses the one thread that resolves to a plan role or item. With zero or several plan candidates, T3 leaves attribution unknown. Native plan attribution takes precedence.
+
+**Fallback.** If the state projection is unavailable or incompatible, save `t3_thread_read` results as local JSON files and pass them to `--map-from t3 FILE [FILE ...]`. Use `t3_thread_list` to discover plan threads and other threads sharing their worktrees. Include all relevant pages and reads. A thread read contains at most its latest 50 runs. For sessions without an explicit ID in the mapping, the adapter requires a unique session-to-thread pairing by exact worktree path and model ID within the supplied time windows. It uses run start and completion times or, for listings without run data, thread creation and update times. It compares those windows to the Claude main assistant response time or the Codex turn start. Usage stores the terminal event time for the history join. Omit `--map-from` to capture without T3 attribution.
+
+*Done when*: each import reports matched and unknown counts for newly recorded rows.
 
 A malformed final line without a newline in a recently modified transcript is counted as live. The scan keeps the complete prefix for attribution. Set `preferences.ledger.usage_live_seconds` to change the maximum age (default `300`, `0` disables live-tail handling). Other incomplete or oversized files suppress inference because their missing evidence could make a candidate ambiguous. Follow the final `action:` line to replay with `--skip-incomplete` or include oversized files by raising the byte limit. With `--skip-incomplete`, omitted files supply neither rows nor session identities. The summary flags that an inferred match can look unique when an omitted file would make it ambiguous.
 
-**Fresh-ledger replay.** The summary counts newly written matches and reports input repeats separately from rows already in the ledger. Previously imported rows keep their first attribution. Run the replay command in the final `action:` line, then pass the same `--ledger` to `history`. Run this Claude Code example in one shell call.
+**Fresh-ledger replay.** The summary counts newly written matches and reports input repeats separately from rows already in the ledger. Previously imported rows keep their first attribution. Run the replay command in the final `action:` line, then pass the same `--ledger` to `history`. Run this Claude Code example with the same `export_path` in one shell call.
 
 ```sh
 usage_ledger=$(mktemp) &&
-  python3 scripts/orch.py usage --from claude --map-from t3 thread-*.json --ledger "$usage_ledger" &&
+  python3 scripts/orch.py usage --from claude --map-from t3 "$export_path" --ledger "$usage_ledger" &&
   python3 scripts/orch.py history --role orchestrator --context --ledger "$usage_ledger"
 ```
 

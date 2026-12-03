@@ -1,5 +1,9 @@
 """Interpret sanitized harness transcripts for the offline conformance tests."""
 
+from contextlib import closing
+import json
+import sqlite3
+
 
 def _harness_evidence_ref(provider, model, effort):
     if all(isinstance(value, str) and value.strip() for value in (provider, model, effort)):
@@ -82,3 +86,11 @@ def _codex_fixture_evidence(fixture):
 def harness_fixture_evidence(fixture):
     adapters = {"codex": _codex_fixture_evidence, "t3": _t3_fixture_evidence}
     return adapters[fixture["harness"]](fixture)
+
+
+def t3_projection(path, rows):
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("CREATE TABLE orchestration_v2_projection_provider_threads (thread_id TEXT, payload_json TEXT)")
+        db.executemany("INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?)", (
+            (thread, json.dumps(payload)) for thread, payload in rows
+        ))

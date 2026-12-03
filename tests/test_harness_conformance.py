@@ -3,11 +3,12 @@
 import json
 from pathlib import Path
 import shlex
+import sqlite3
 import tempfile
 import unittest
 
 from tests._isolation import isolate_module as setUpModule, run_cli
-from tests.harness_fixture_evidence import harness_fixture_evidence
+from tests.harness_fixture_evidence import harness_fixture_evidence, t3_projection
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "skills/agent-orchestration/scripts"
@@ -133,10 +134,97 @@ class HarnessConformance(unittest.TestCase):
 
     def test_t3(self):
         self.run_fixture("t3")
+        with tempfile.TemporaryDirectory() as tmp:
+            self.replay_t3_exact_sessions(Path(tmp))
         fixture = json.loads((FIXTURES / "t3.json").read_text(encoding="utf-8"))["usageAttribution"]
         for source in ("claude", "codex"):
             with self.subTest(source=source), tempfile.TemporaryDirectory() as tmp:
                 self.replay_usage_attribution(fixture, source, Path(tmp))
+
+    def replay_t3_exact_sessions(self, root):
+        database = root / "state #example%.sqlite"
+        links = [
+            ("owner-example", "session-a"), ("fork-example", "session-a"),
+            ("owner-example", "session-b"), ("owner-example", "session-b"),
+            ("owner-example", "session-c"), ("worker-example", "session-c"),
+            ("worker-example", "session-d"), ("untracked-example", "session-e"),
+        ]
+        t3_projection(database, [(thread, {"nativeThreadRef": {"nativeId": native}}) for thread, native in links]
+                      + [("pending-example", {"nativeThreadRef": None})])
+        original = database.read_bytes()
+        mapping = root / "native.json"
+        export = run_cli(ORCH, "export-sessions", "--from", "t3", "--state-db", database, "--out", mapping,
+                         cwd=root, capture_output=True, text=True)
+        self.assertEqual(export.returncode, 0, export.stdout + export.stderr)
+        self.assertEqual(database.read_bytes(), original)
+        self.assertEqual(json.loads(mapping.read_text(encoding="utf-8")), {"threads": [
+            {"threadId": thread, "providerThreadId": native} for thread, native in sorted(set(links))
+        ]})
+
+        assets = root / "assets.yaml"
+        assets.write_text("preferences:\n  ledger:\n    usage_enabled: true\n", encoding="utf-8")
+        plans = root / "plans"
+        plans.mkdir()
+        (plans / "example.md").write_text(
+            "## Current state\n- Owner thread: owner-example\n", encoding="utf-8",
+        )
+        (plans / "example.threads.json").write_text(json.dumps({
+            "repo": "example", "threads": [
+                {"id": "worker-example", "ref": "#10", "state": "closed", "role": "reviewer", "harness": "t3"},
+            ],
+        }), encoding="utf-8")
+
+        for name, rows, roles in (
+            ("pool-a", [("session-a", {}), ("session-b", {}), ("session-c", {}),
+                        ("session-a", {"isSidechain": True, "agentId": "session-d"})],
+             ["orchestrator", "orchestrator", "unknown", "unknown"]),
+            ("pool-b", [("session-d", {}), ("session-e", {}), ("missing-session", {})],
+             ["reviewer", "unknown", "unknown"]),
+        ):
+            sessions = root / name
+            sessions.mkdir()
+            (sessions / "transcripts.jsonl").write_text("".join(json.dumps(dict(
+                type="assistant", sessionId=session, requestId=f"request-{name}-{i}", timestamp=NOW,
+                message={"model": "engine-a", "usage": {"output_tokens": 1}}, **extra,
+            )) + "\n" for i, (session, extra) in enumerate(rows)), encoding="utf-8")
+            ledger = root / f"{name}.jsonl"
+            capture = run_cli(ORCH, "usage", "--from", "claude", "--sessions", sessions, "--map-from", "t3", mapping,
+                              "--assets", assets, "--plans-dir", plans, "--ledger", ledger, "--now", NOW,
+                              cwd=root, capture_output=True, text=True)
+            self.assertEqual(capture.returncode, 0, capture.stdout + capture.stderr)
+            self.assertIn(f"{len(roles) - roles.count('unknown')} matched to plan threads", capture.stdout)
+            captured = list(map(json.loads, ledger.read_text(encoding="utf-8").splitlines()))
+            self.assertEqual([row["role"] for row in captured], roles)
+
+    def test_t3_export_rejects_schema_drift_and_protects_existing_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            database = root / "state.sqlite"
+            target = root / "export.json"
+            target.write_text("previous export", encoding="utf-8")
+
+            def reject(out, reason):
+                result = run_cli(ORCH, "export-sessions", "--from", "t3", "--state-db", database, "--out", out,
+                                 cwd=root, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(reason, result.stdout)
+                action = result.stdout.splitlines()[-1]
+                self.assertTrue(action.startswith("error: 1 problem(s); action: python3 "), action)
+                self.assertEqual(target.read_text(encoding="utf-8"), "previous export")
+
+            reject(target, "database is missing")
+            self.assertFalse(database.exists())
+            db = sqlite3.connect(database)
+            db.close()
+            reject(target, "missing the provider-thread projection")
+            database.unlink()
+            t3_projection(database, [("thread-example", {"nativeThreadRef": {"nativeId": "session-example"}}),
+                                     ("drift-example", {"nativeThreadRef": {"differentId": "renamed"}})])
+            original = database.read_bytes()
+            reject(target, "invalid thread_id or nativeThreadRef.nativeId")
+            reject(database, "overlaps the T3 state database")
+            reject(root / "state.sqlite-wal", "overlaps the T3 state database")
+            self.assertEqual(database.read_bytes(), original)
 
     def replay_usage_attribution(self, fixture, source, root):
         paths = []

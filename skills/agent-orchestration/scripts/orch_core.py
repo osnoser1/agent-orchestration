@@ -1,5 +1,4 @@
 """Optional, dependency-free helper for the agent-orchestration skill (Python 3.9+).
-
   orch.py check     [--available provider:model[,...]] [--catalog F] [--assets F] [--now ISO] [--lockfile F]
   orch.py probe     [--fresh] [--provider P] [--low-threshold N] [--exhausted-threshold N] [--available ...] [--assets F] [--now ISO]
   orch.py classify  --size N --uncertainty N --deps N --consequences N --verification N --coordination N [--assets F]
@@ -17,6 +16,7 @@
                     --event complete --ref ITEM [--role R] --outcome O (inherits selection fields from its select)
                     --event friction --ref ITEM --note TEXT [--repo NAME] [--category SLUG] [--severity P0-P3] | --event retro --repo NAME [--repo-dir DIR] [--phase start [--if-due [--closed-issue REF]] | --claim ID [--defer-rows N,...]]
   orch.py usage     --from SOURCE (--run-id ID --role R [--input FILE] | --sessions DIR [--since ISO] | --input FILE)
+  orch.py export-sessions --from t3 --out FILE [--state-db FILE]
   orch.py history   [--usage | --context] [--ref ITEM] [--last N] [--role implementer|reviewer|orchestrator [--by model,effort]] [--ledger F] [--assets F] [--catalog F]
   orch.py escalate  --role R --ref ITEM --current P:M@E --cause rework|findings|status --available ... [--findings N]
                     [--complexity C --risk R | --coordination 0|1|2] [--implementer P:M] [--approved --to P:M@E] [--dry-run]
@@ -8192,6 +8192,43 @@ def _usage_project_policy(repo):
     return root, policy["parsed"]
 
 
+def t3_sessions_cmd(a):
+    from pathlib import Path
+
+    module = _usage_module()
+    help_command = _orch_command(a, "export-sessions", "--help", executable=("python3", os.path.join(HERE, "orch.py")))
+    usage_help = _orch_command(a, "usage", "--help", executable=("python3", os.path.join(HERE, "orch.py")))
+
+    def fail(message, recovery):
+        print("error: " + message)
+        print("error: 1 problem(s); action: " + recovery)
+        return 1
+
+    try:
+        database = Path(a.state_db).expanduser().resolve()
+        if not database.is_file():
+            raise OSError
+    except (OSError, RuntimeError, ValueError):
+        return fail("T3 state database is missing or unreadable", help_command + "  # select a readable --state-db")
+    try:
+        target = Path(a.out).expanduser()
+        resolved = target.resolve()
+        if resolved in {database.with_name(database.name + suffix) for suffix in ("", "-shm", "-wal", "-journal")}:
+            raise OSError
+    except (OSError, RuntimeError, ValueError):
+        return fail("output path is invalid or overlaps the T3 state database", help_command + "  # choose another --out file")
+    try:
+        threads = module.t3_session_export(database)
+    except module.UsageError as exc:
+        return fail(str(exc), usage_help + "  # use saved T3 thread reads with --map-from t3")
+    try:
+        _atomic_text(target, json.dumps({"threads": threads}) + "\n")
+    except (OSError, ValueError):
+        return fail("could not write the session export", help_command + "  # select a writable --out file")
+    print(f"ok: exported {len(threads)} session reference(s) across {len({row['threadId'] for row in threads})} T3 thread(s)")
+    return 0
+
+
 def usage_cmd(a):
     ap = a.assets or def_assets()
     assets = _assets_at(ap)
@@ -13461,6 +13498,7 @@ EXAMPLES = {  # one example per subcommand, shown at the end of `<command> --hel
     "followups": "followups --due --available claude:claude-opus-5-5",
     "log": "log --complexity standard --risk low --provider claude --model claude-opus-5-5 --effort high",
     "usage": "usage --from codex --sessions ~/.codex/sessions",
+    "export-sessions": "export-sessions --from t3 --out t3-sessions.json",
     "history": "history --last 5",
     "escalate": "escalate --role implementer --ref PR-42 --current codex:gpt-6-2-sol@medium --cause rework --available codex:gpt-6-2-sol --complexity standard --risk low",
     "exhaust": 'exhaust claude "You\'ve hit your weekly limit · resets Nov 23, 3am"',
@@ -13531,12 +13569,12 @@ def build_parser():
             action="store_true",
             help=argparse.SUPPRESS if n in ("log", "item") else "print every detail line and remove the list caps",
         )
-        if n not in ("policy", "classify", "plan-check"):
+        if n not in ("policy", "classify", "plan-check", "export-sessions"):
             p.add_argument("--assets", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust", "item") else None)
             p.add_argument("--now", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust", "review-round", "select", "item", "scope", "usage") else None)
         elif n in ("policy", "classify"):
             p.add_argument("--assets")
-        if n not in ("log", "surface", "classify", "plan-check", "ledger-check", "retro-check", "tick", "snapshot", "board", "item", "decide", "prod-check", "report"):
+        if n not in ("log", "surface", "classify", "plan-check", "export-sessions", "ledger-check", "retro-check", "tick", "snapshot", "board", "item", "decide", "prod-check", "report"):
             p.add_argument("--catalog", help=argparse.SUPPRESS if n in ("defer", "exhaust", "review-round") else None)
         if n == "check":
             p.add_argument("--lockfile")
@@ -13693,6 +13731,11 @@ def build_parser():
             p.add_argument("--repo", metavar="DIR", help="checkout for Ledger policy")
             p.add_argument("--ledger", metavar="FILE", help=argparse.SUPPRESS)
             p.add_argument("--skip-incomplete", action="store_true", help="with --map-from: omit incomplete transcript files")
+        if n == "export-sessions":
+            p.add_argument("--from", required=True, choices=("t3",), help="session export adapter")
+            p.add_argument("--state-db", metavar="FILE", default="~/.t3/userdata/statev2.sqlite",
+                           help="local T3 state database (default: ~/.t3/userdata/statev2.sqlite)")
+            p.add_argument("--out", required=True, metavar="FILE", help="local JSON for usage --map-from t3")
         if n == "history":
             p.add_argument("--ledger")
             usage_view = p.add_mutually_exclusive_group()
@@ -14013,6 +14056,7 @@ def main():
         "followups": followups_cmd,
         "log": log_cmd,
         "usage": usage_cmd,
+        "export-sessions": t3_sessions_cmd,
         "history": history_cmd,
         "escalate": escalate_cmd,
         "exhaust": exhaust,

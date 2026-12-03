@@ -26,6 +26,7 @@ REPO_ROOT = os.path.dirname(HERE)
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 from tests._isolation import isolate_module as setUpModule, run_cli, run_orch  # noqa: E402
+from tests.harness_fixture_evidence import t3_projection  # noqa: E402
 
 ORCH = os.path.join(REPO_ROOT, "skills", "agent-orchestration", "scripts", "orch.py")
 REPO = os.path.join(REPO_ROOT, "tools", "repo.py")
@@ -196,6 +197,16 @@ class OrchContract(unittest.TestCase):
             Case(["usage", "--from", "claude", "--sessions", w.dir, "--map-from", "t3",
                   "--ledger", usage_ledger, *w.common(usage_assets)], 1, ORCH_FINAL, rc=1,
                  shows=("--map-from t3 FILE",), env=env, cwd=w.dir),
+        ]
+        database = os.path.join(w.dir, "t3-state.sqlite")
+        target = os.path.join(w.dir, "t3-sessions.json")
+        t3_projection(database, [("thread-example", {"nativeThreadRef": {"nativeId": f"session-{i}"}})
+                                 for i in range(60)])
+        cases["export-sessions"] = [
+            Case(["export-sessions", "--from", "t3", "--state-db", database, "--out", target], 1, CHECK_FINAL, env=env, cwd=w.dir,
+                 shows=("60 session reference(s) across 1 T3 thread(s)",)),
+            Case(["export-sessions", "--from", "t3", "--state-db", os.path.join(w.dir, "missing.sqlite"), "--out", target],
+                 2, CHECK_FINAL, rc=1, env=env, cwd=w.dir, shows=("export-sessions --help",)),
         ]
         hist = os.path.join(w.dir, "history-ledger.jsonl")
         with open(hist, "w", encoding="utf-8") as fh:

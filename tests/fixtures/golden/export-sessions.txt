@@ -1,0 +1,14 @@
+=== export-sessions --from t3 --state-db <TMP>/t3-state.sqlite --out <TMP>/t3-sessions.json
+rc: 0
+ok: exported 2 session reference(s) across 1 T3 thread(s)
+=== export-sessions --from t3 --state-db <TMP>/t3-state.sqlite --out <TMP>/t3-sessions.json --full
+rc: 0
+ok: exported 2 session reference(s) across 1 T3 thread(s)
+=== export-sessions --from t3 --state-db <TMP>/missing.sqlite --out <TMP>/t3-sessions.json
+rc: 1
+error: T3 state database is missing or unreadable
+error: 1 problem(s); action: python3 <REPO>/skills/agent-orchestration/scripts/orch.py export-sessions --help  # select a readable --state-db
+=== export-sessions --from t3 --state-db <TMP>/missing.sqlite --out <TMP>/t3-sessions.json --full
+rc: 1
+error: T3 state database is missing or unreadable
+error: 1 problem(s); action: python3 <REPO>/skills/agent-orchestration/scripts/orch.py export-sessions --help  # select a readable --state-db
