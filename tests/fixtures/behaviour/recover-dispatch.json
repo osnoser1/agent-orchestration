@@ -9,7 +9,7 @@
     [
       "references/supervision.md",
       "### Dispatch receipt",
-      "7337e06e95406089d3f97593a54146c10a4b5258f5ed0fce1a10b124430e84c0"
+      "c22b3c496db44a2b2bcd9c477bd39fbe9feb66707bc9375afd13910b67b83b17"
     ]
   ],
   "replay": [
@@ -24,7 +24,7 @@
         "--dispatch",
         "implementation"
       ],
-      "response": "action: dispatch with the printed request ID, then record the child with item --dispatch and --thread",
+      "response": "action: dispatch with the printed request ID, then record the child with item --dispatch plus --thread and --thread-harness",
       "rc": 0
     },
     {

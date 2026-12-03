@@ -55,7 +55,7 @@ Refresh durable state whenever a batch launches, a child switches models, comple
 
 ### Items table
 
-Create and update rows with `orch.py item` using a title or existing ID. Pass `--new` for a new single-token title. Without Python, maintain `| Item | State | PR / issue | Needs owner |` in `Current state`, with `no` or `yes: <decision>` in `Needs owner`. Optional columns are `ID`, `After`, `Note`, and `Updated`. Put the work's own forge refs in `PR / issue` and prerequisite IDs in `After`. Repeat `--thread <id>` to replace the assignment list in `Threads`. Omit the flags to preserve the list or pass `--thread ''` to clear it. Use `--replace-thread=<old-id> --thread=<new-id>` to replace one assignment and preserve its peers.
+Create and update rows with `orch.py item` using a title or existing ID. Pass `--new` for a new single-token title. Without Python, maintain `| Item | State | PR / issue | Needs owner |` in `Current state`, with `no` or `yes: <decision>` in `Needs owner`. Optional columns are `ID`, `After`, `Note`, and `Updated`. Put the work's own forge refs in `PR / issue` and prerequisite IDs in `After`. Repeat `--thread <id>` to replace the assignment list. Pass `--thread-harness <harness>` to tag those IDs for coverage checks. Omit the flags to preserve assignments or pass `--thread ''` to clear them. Use `--replace-thread=<old-id> --thread=<new-id> --thread-harness=<harness>` to replace one assignment and preserve its peers.
 
 ### Owner decisions
 
@@ -67,7 +67,7 @@ Before repeating a question, read `orch.py item <plan> <id> --json` for the curr
 
 ### Dispatch receipt
 
-Before sending a managed child launch, run `orch.py item <plan> <id> --dispatch <step>` and follow `action:`. Choose a stable step ID for this logical launch. Pass the printed request ID to the harness and record its returned child in the same turn with the same item and step plus `--thread <child-id>`. Pass `--state` for a custom in-progress state. Keep the adjacent `.dispatch.json` with the plan.
+Before sending a managed child launch, run `orch.py item <plan> <id> --dispatch <step>` and follow `action:`. Choose a stable step ID for this logical launch. Pass the printed request ID to the harness and record its returned child in the same turn with the same item and step plus `--thread <child-id> --thread-harness <harness>`. Pass `--state` for a custom in-progress state. Keep the adjacent `.dispatch.json` with the plan.
 
 On a reconciliation action, recover the child by request ID or replay the same request on a harness that deduplicates it. On other harnesses, confirm no match before retrying. When the harness confirms no child was created and the step should be dropped, repeat the preparation command with `--abandon-dispatch`. Closing an item retires pending receipts and clears them from handoff. A late child ID can still be recorded for a closed item. Use a new step ID for authorized work after a receipt retires.
 

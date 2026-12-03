@@ -10738,17 +10738,40 @@ def _adapt_listing_row(thread, adapter):
     return row
 
 
+def _t3_listing_coverage(pages):
+    edges = {}
+    for data, listing in pages:
+        if "nextCursor" not in listing:
+            return "partial"
+        cursor = data.get("cursor")
+        if "cursor" not in data:
+            if len(pages) != 1 or type(listing.get("total")) is not int or listing["total"] != len(listing["threads"]):
+                return "partial"
+            cursor = 0
+        next_cursor = listing["nextCursor"]
+        if (type(cursor) is not int or cursor < 0 or cursor in edges
+                or (next_cursor is not None and (type(next_cursor) is not int or next_cursor <= cursor))):
+            return "partial"
+        edges[cursor] = next_cursor
+    cursor = 0
+    while cursor in edges:
+        cursor = edges.pop(cursor)
+    return "open" if cursor is None and not edges else "partial"
+
+
 def _t3_listing_rows(paths, max_id_chars, _wanted_ids=None):
     adapter = _T3_LISTING
-    observations, invalid_ids = {}, []
+    observations, invalid_ids, pages = {}, [], []
     for path in paths:
         data = _map(_read_json(os.path.expanduser(path)))
         listing = _map(data.get("structuredContent", data))
         page = listing.get(adapter["rows"])
         if not isinstance(page, list):
             raise ValueError(f"provide t3 listing JSON with a {adapter['rows']} array")
+        pages.append((data, listing))
         for thread in page:
             row = _adapt_listing_row(_map(thread), adapter)
+            row["harness"] = "t3"
             tid = row["id"]
             if not _thread_id(tid, max_id_chars):
                 invalid_ids.append(row)
@@ -10759,8 +10782,7 @@ def _t3_listing_rows(paths, max_id_chars, _wanted_ids=None):
             if tid not in observations or order > observations[tid][0]:
                 observations[tid] = (order, row)
     rows = [row for _, row in observations.values()]
-    coverage = ("open" if listing["nextCursor"] is None else "partial") if "nextCursor" in listing else None
-    return rows + invalid_ids, [], coverage
+    return rows + invalid_ids, [], _t3_listing_coverage(pages)
 
 
 _LISTING_ADAPTERS = {"codex": _codex_listing_rows, "t3": _t3_listing_rows}
@@ -10884,19 +10906,23 @@ def _conversation_observations(pdir, threads, options, now, listing):
             owner = _owning_thread(plan, _read_snapshot(legacy_path), max_id_chars)
         for item, row in items.items():
             for tid in dict.fromkeys(row["threads"] or [None]):
+                assignment_harness = row["thread_harnesses"].get(tid)
                 thread = threads.get(tid)
+                observed_harness = (thread or {}).get("harness", harness)
+                if assignment_harness and observed_harness and assignment_harness != observed_harness:
+                    thread = None
                 if thread is not None:
                     kind = _conversation_classification(thread, options, now)
                 elif tid is None:
                     kind = "no-thread"
-                elif complete and (harness == "t3" or (harness == "codex" and _codex_session_id(tid))):
+                elif complete and harness and assignment_harness == harness:
                     kind = "not open"
                 else:
                     kind = "unobserved"
                 record = {"plan": slug, "item": item, "thread": tid, "owning_thread": owner, "classification": kind}
+                if assignment_harness or (thread and observed_harness):
+                    record["harness"] = assignment_harness or observed_harness
                 if thread:
-                    if thread.get("harness") == "codex":
-                        record["harness"] = "codex"
                     record["last_activity_at"] = thread["last_activity_at"]
                     if kind == "quota" and (reset := _ts({"ts": thread.get("reset_at")})):
                         record["reset_at"] = reset.isoformat()
@@ -10931,8 +10957,8 @@ def _conversation_steps(a, pdir, assignments):
     alert = assignments[0]
     kind = alert["classification"]
     if kind == "no-thread":
-        command = _conversation_item_action(a, pdir, alert, None, "--thread=<id>")
-        return ["fill <id> with the dispatched conversation ID", *_conversation_command("Run: ", command)]
+        command = _conversation_item_action(a, pdir, alert, None, "--thread=<id>", "--thread-harness=<harness>")
+        return ["fill <id> and <harness> from the dispatch", *_conversation_command("Run: ", command)]
     if kind == "cancelled":
         decision = "whether to keep the worker stopped or authorize a replacement"
         return [f"decide {decision}" if alert["owning_thread"] else f"ask the owning orchestrator {decision}"]
@@ -10973,11 +10999,12 @@ def _conversation_steps(a, pdir, assignments):
     else:
         steps.append(f"If the failure reports quota and select permits a switch in place, switch the worker and send {_CONTINUE_WORK}")
     steps.append("If select permits a launch and a new thread is needed, relaunch the assignment using the handoff below.")
-    steps.append("After relaunch, fill <worker-id> from Worker ID and <new-id> with the replacement ID.")
+    steps.append("After relaunch, fill <worker-id> from Worker ID and <new-id> and <harness> from the replacement.")
     for assignment in assignments[:None if _FULL else CAP]:
         handoff = _conversation_item_action(a, pdir, assignment, "handoff", "--only", assignment["item"])
         steps.extend(_conversation_command("Handoff: ", handoff))
-        record = _conversation_item_action(a, pdir, assignment, None, "--replace-thread=<worker-id>", "--thread=<new-id>")
+        record = _conversation_item_action(a, pdir, assignment, None, "--replace-thread=<worker-id>", "--thread=<new-id>",
+                                           "--thread-harness=<harness>")
         steps.extend(_conversation_command("Record: ", record))
     if not _FULL and len(assignments) > CAP:
         steps.append(_more(len(assignments) - CAP))
@@ -11236,7 +11263,8 @@ def _state_span(lines):
 _ITEM_COLS = (("owner", r"needs owner"), ("id", r"^(?:id|item id)$"), ("item", r"item|program|work"),
               ("what", r"what|change"), ("state", r"state|status"), ("ref", r"pr|issue|ref|link"),
               ("note", r"^notes?$"), ("after", r"^(?:after|depends on)$"), ("updated", r"^(?:updated|updated at)$"),
-              ("threads", r"^threads?$"), ("decisions", r"^decisions$"))
+              ("threads", r"^threads?$"), ("thread_harnesses", r"^thread harnesses$"), ("decisions", r"^decisions$"))
+_THREAD_HARNESS = re.compile(r"[a-z0-9][a-z0-9._-]*")
 _ITEM_HEADERS = {"id": "ID", "item": "Item", "state": "State", "ref": "PR / issue", "owner": "Needs owner",
                  "note": "Note", "after": "After", "updated": "Updated"}
 _OWNER_RE = re.compile(r"(?i)^(?:(no)|yes\s*:\s*(\S.*))$")
@@ -11317,6 +11345,13 @@ def _items_layout(lines, start, end):
                 for k in _ITEM_HEADERS:
                     row.setdefault(k, "")
                 row["threads"] = _after_ids(row.get("threads", ""))
+                raw_harnesses = row.get("thread_harnesses")
+                row["thread_harnesses"] = {}
+                if raw_harnesses:
+                    with suppress(ValueError):
+                        stored = _map(json.loads(raw_harnesses))
+                        row["thread_harnesses"] = {tid: tag for tid in row["threads"]
+                                                   if isinstance(tag := stored.get(tid), str) and _THREAD_HARNESS.fullmatch(tag)}
                 wide = len(cells) == len(head)
                 owner = _OWNER_RE.fullmatch(row["owner"]) if wide else None
                 label = row["item"] or ("" if "id" in columns else _cell_value(cells[0]) if cells else "")
@@ -11503,6 +11538,11 @@ def _item_changes(a, max_id_chars):
     if a.replace_thread is not None and (not _thread_id(a.replace_thread, max_id_chars) or not a.thread
                                          or len(a.thread) != 1 or not _thread_id(a.thread[0], max_id_chars)):
         raise ValueError("pass --replace-thread=<old-id> and one --thread=<new-id>")
+    if a.thread_harness is not None:
+        if not a.thread or a.thread == [""] or not _THREAD_HARNESS.fullmatch(a.thread_harness):
+            raise ValueError("pass --thread-harness with at least one --thread and a lowercase harness ID")
+        if a.thread_harness == "codex" and any(not _codex_session_id(tid) for tid in a.thread):
+            raise ValueError("use a canonical Codex session UUID with --thread-harness codex")
     if a.thread is not None:
         if a.thread != [""] and any(not _thread_id(t, max_id_chars) for t in a.thread):
             raise ValueError(f"give --thread a valid ID (up to {max_id_chars} characters) or pass --thread '' to clear assignments")
@@ -11518,7 +11558,16 @@ def _item_changes(a, max_id_chars):
     return {k: v.strip() for k, v in values.items() if v is not None}
 
 
-def _apply_item(plan, selector, changes, options, *, new, replace_thread=None):
+def _update_thread_harnesses(row, changes, assigned_ids, harness):
+    old = row.get("thread_harnesses", {})
+    tags = {tid: old[tid] for tid in _after_ids(changes["threads"]) if tid in old}
+    if harness:
+        tags.update(dict.fromkeys(assigned_ids, harness))
+    if tags != old:
+        changes["thread_harnesses"] = json.dumps(tags, ensure_ascii=False) if tags else ""
+
+
+def _apply_item(plan, selector, changes, options, *, new, replace_thread=None, thread_harness=None):
     rows = _item_rows(plan)
     row = _item_target(plan, selector, new=new)
     if "state" in changes and not _state_kind(changes["state"], options):
@@ -11533,12 +11582,15 @@ def _apply_item(plan, selector, changes, options, *, new, replace_thread=None):
     if not row["wide"] or not _ITEM_ID.fullmatch(row["id"]):
         raise ValueError("repair the item's column count or ID, then rerun item")
     changes = dict(changes)
+    assigned_ids = _after_ids(changes.get("threads", ""))
     if replace_thread is not None:
         replacement = changes["threads"]
         existing = row["threads"]
         if replace_thread not in existing and replacement not in existing:
             raise ValueError("the old conversation is no longer assigned. Read the item with --json before updating")
         changes["threads"] = ", ".join(dict.fromkeys(replacement if tid == replace_thread else tid for tid in existing))
+    if "threads" in changes:
+        _update_thread_harnesses(row, changes, assigned_ids, thread_harness)
     if "after" in changes:
         deps = _after_ids(changes.pop("after"))
         ids = _item_index(rows)
@@ -11562,7 +11614,7 @@ def _write_items(plan, rows, now):
         head, columns = [], {}
     eol = next((chars for ln in lines if (chars := ln[len(ln.rstrip("\r\n")):])), "\n")
     headers = dict(_ITEM_HEADERS)
-    for key, label in (("threads", "Threads"), ("decisions", "Decisions")):
+    for key, label in (("threads", "Threads"), ("thread_harnesses", "Thread harnesses"), ("decisions", "Decisions")):
         if any(key in (r.get("changes") or {}) for r in rows):
             headers[key] = label
     for key, heading in headers.items():
@@ -11979,7 +12031,10 @@ def _item_dispatch(a, plan, row, changes, options, now):
     if record is not None and "thread" in record:
         if a.thread is not None and a.thread != [record["thread"]]:
             raise ValueError("use the child ID already recorded for this dispatch")
-        return "none; dispatch already recorded"
+        if not a.thread or not a.thread_harness or row["thread_harnesses"].get(a.thread[0]) == a.thread_harness:
+            return "none; dispatch already recorded"
+        if a.thread[0] not in row["threads"]:
+            raise ValueError("the recorded dispatch is no longer assigned")
     if a.thread is None:
         closed = _state_kind(row["state"], options) == "done"
         if record is not None:
@@ -11994,14 +12049,15 @@ def _item_dispatch(a, plan, row, changes, options, now):
         receipts[key] = {"item": item, "step": a.dispatch, "state": row["state"]}
         _write_dispatch_receipts(path, receipts)
         print(f"request: {key}")
-        return "dispatch with the printed request ID, then record the child with item --dispatch and --thread"
+        return "dispatch with the printed request ID, then record the child with item --dispatch plus --thread and --thread-harness"
     if record is None:
         raise ValueError("prepare the dispatch with item --dispatch before recording a child")
     thread = a.thread[0]
-    if thread not in row["threads"]:
-        update = {"threads": ", ".join([*row["threads"], thread])}
+    update = {"threads": ", ".join(dict.fromkeys([*row["threads"], thread]))}
+    _update_thread_harnesses(row, update, [thread], a.thread_harness)
+    if thread not in row["threads"] or "thread_harnesses" in update:
         if (row["state"] == record["state"] and row["needs"] is False and "retired" not in record
-                and _state_kind(row["state"], options) != "done"):
+                and _state_kind(row["state"], options) != "done" and thread not in row["threads"]):
             update["state"] = changes.get("state", options["state_prefixes"]["in-progress"][0])
         _apply_item(plan, item, update, options, new=False)
         _write_items(plan, _item_rows(plan), now)
@@ -12110,13 +12166,13 @@ def decide_cmd(a):
             raise ValueError("use the ID of an existing item with a valid Needs owner cell")
         return row
 
-    owner = None
+    owner, problem = None, None
     try:
         os.stat(path)
         with _file_lock(path + ".items.lock"):
             plan = _read_plan(path, strict=True)
-            row = target(plan)
             owner = _plan_owner(plan, limit)
+            row = target(plan)
             decisions = _item_decisions(row)
             latest = decisions[-1] if decisions else {}
             if row["needs"] or (latest.get("text"), latest.get("source")) != (text, source):
@@ -12128,27 +12184,34 @@ def decide_cmd(a):
                     row["changes"]["state"] = options["state_prefixes"]["blocked"][0]
                 _write_items(plan, _item_rows(plan), now)
     except (OSError, UnicodeError):
+        problem = "the decision could not be saved to the plan"
         try:
-            plan = _read_plan(path, strict=True)
-            target(plan)
-            owner = _plan_owner(plan, limit)
-        except (OSError, UnicodeError, ValueError):
+            owner = _plan_owner(_read_plan(path, strict=True), limit)
+        except FileNotFoundError:
+            problem = "plan not found"
+        except (OSError, UnicodeError):
             pass
-        return _route_decision(path, a.item, text, source, owner, recorded=False)
     except ValueError as exc:
-        _action(str(exc))
-        return 1
-    return _route_decision(path, a.item, text, source, owner, recorded=True)
+        problem = str(exc)
+    return _route_decision(path, a.item, text, source, owner, problem)
 
 
-def _route_decision(path, item, text, source, owner, *, recorded):
+def _route_decision(path, item, text, source, owner, problem):
+    recorded = problem is None
     origin = f" (received in {source})" if source else ""
     message = f"Owner decision for {os.path.basename(path)}/{item}{origin}: {text}"
     if not recorded:
         message += " Record this decision on the item with orch.py decide."
-        print("note: the decision could not be saved to the plan")
-    if _FULL or len("message: " + message) <= PLAN_LINE_MAX:
-        print("message: " + message)
+        print("note: " + problem.rstrip(".") + ".")
+    message = "message: " + message
+    if _FULL or len(message) <= PLAN_LINE_MAX:
+        print(message)
+        detail = "send the message above to"
+    elif not recorded:
+        print(message[:PLAN_LINE_MAX])
+        width = PLAN_LINE_MAX - 2
+        for offset in range(PLAN_LINE_MAX, len(message), width):
+            print("  " + message[offset:offset + width])
         detail = "send the message above to"
     else:
         detail = "rerun with --full to get the message, then send it to"
@@ -12203,7 +12266,7 @@ def item_cmd(a):
             raise ValueError("give the item a single-line title or ID")
         if a.complete_event is not None:
             if (not RUN_ID.fullmatch(a.complete_event) or a.new or a.json or a.replace_thread
-                    or a.dispatch is not None or set(changes) != {"threads", "state"}
+                    or a.dispatch is not None or a.thread_harness or set(changes) != {"threads", "state"}
                     or len(a.thread) != 1 or not changes["threads"] or not _state_kind(changes["state"], options)):
                 raise ValueError("use --complete-event RUN with one assigned --thread and a valid --state")
             os.stat(path)
@@ -12244,7 +12307,8 @@ def item_cmd(a):
                 plan = _read_plan(path, strict=True)
                 if not plan["span"]:
                     raise ValueError("use a plan with a Current state section")
-                row = _apply_item(plan, a.item.strip(), changes, options, new=a.new, replace_thread=a.replace_thread)
+                row = _apply_item(plan, a.item.strip(), changes, options, new=a.new, replace_thread=a.replace_thread,
+                                  thread_harness=a.thread_harness)
                 decisions = _item_decisions(row) if not changes or a.json else []
                 _write_items(plan, _item_rows(plan) or [row], now)
                 if "state" in changes and _state_kind(changes["state"], options) == "done":
@@ -12260,10 +12324,13 @@ def item_cmd(a):
     threads = _after_ids(written["threads"]) if "threads" in written else row.get("threads", [])
     decision = "none"
     if _state_kind(state, options) == "in-progress" and not threads:
-        decision = "fill <id> with the dispatched conversation ID and run " + _item_action(
-            a, None, path, row["id"], "--thread=<id>")
+        decision = "fill <id> and <harness> from the dispatch and run " + _item_action(
+            a, None, path, row["id"], "--thread=<id>", "--thread-harness=<harness>")
     if a.json:
+        harnesses = (json.loads(written["thread_harnesses"] or "{}") if "thread_harnesses" in written
+                     else row.get("thread_harnesses", {}))
         print(json.dumps({"id": row["id"], "title": row["title"], "state": state, "threads": threads,
+                          **({"thread_harnesses": harnesses} if harnesses else {}),
                           **({"decisions": decisions} if decisions else {}),
                           "decision": "action: " + decision}, ensure_ascii=False))
         return 0
@@ -12542,6 +12609,10 @@ def _board_conversations(pdir, plans, notes, options):
                 raise ValueError("invalid conversation classification")
             row = active.get(plan, {}).get(item)
             if row is not None and tid in (row["threads"] or [None]):
+                assigned = row["thread_harnesses"].get(tid)
+                if (kind == "not open" and assigned != alert.get("harness")) or (
+                        assigned and alert.get("harness") and assigned != alert["harness"]):
+                    continue
                 records.append({**alert, "owning_thread": plans[plan]["owning_thread"], "observed_at": stamp.isoformat()})
         return records
     except FileNotFoundError:
@@ -12573,6 +12644,8 @@ def _board_conversation_lines(a, pdir, alerts, now):
 
 def _board_item_json(row, keys, path):
     data = {**{k: row[k] for k in keys}, "needs_owner": row["needs"], "updated_at": row["updated"] or None}
+    if row["thread_harnesses"]:
+        data["thread_harnesses"] = row["thread_harnesses"]
     if row["group"] == "needs-owner":
         data["plan_path"] = path
     with suppress(ValueError):
@@ -13066,7 +13139,7 @@ def build_parser():
         if n == "item":
             p.add_argument("plan", help="plan file/slug, sync, or handoff")
             p.add_argument("item", metavar="id-or-title", nargs="?", help="item ID/title, or plan for sync and handoff")
-            p.add_argument("--repo", metavar="DIR", help="repository policy for the plan")
+            p.add_argument("--repo", metavar="DIR", help=argparse.SUPPRESS)
             p.add_argument("--plans-dir", metavar="DIR", help="plan files (default: plans/ next to assets.yaml)")
             p.add_argument("--new", action="store_true", help="allow a new single-token title")
             p.add_argument("--state", help="state beginning with a configured prefix (new items default to pending)")
@@ -13077,6 +13150,7 @@ def build_parser():
             owner.add_argument("--no-needs-owner", action="store_true", help="clear the owner decision")
             p.add_argument("--after", metavar="ID,...", help="replace prerequisites (empty clears them)")
             p.add_argument("--thread", action="append", metavar="ID", help="replace assignments (repeatable; empty clears them)")
+            p.add_argument("--thread-harness", metavar="ID", help="harness for supplied --thread IDs (e.g. t3 or codex)")
             p.add_argument("--replace-thread", metavar="OLD-ID", help="replace only OLD-ID with the single --thread value")
             p.add_argument("--json", action="store_true", help="output the item as JSON")
             p.add_argument("--apply", action="store_true", help="apply verified corrections from item sync")
