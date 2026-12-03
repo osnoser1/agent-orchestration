@@ -160,3 +160,15 @@ quality by context window share (turns with signal / turns assessed):
 0–<25%: 1 turn(s); mean context 200 tokens (0 estimated); rework 0/1, stall unknown, missed notice 0/1
 75–<100%: 1 turn(s); mean context 800 tokens (0 estimated); rework 1/1, stall 1/1, missed notice unknown
 ok: 2 orchestrator turn(s)
+=== history --role orchestrator --context --ledger <TMP>/missing-window.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
+rc: 0
+refreshes: 0; matched pairs: 0
+quality by context window share (turns with signal / turns assessed):
+unknown window: 1 turn(s); mean context 800 tokens (0 estimated); rework unknown, stall unknown, missed notice unknown
+action: add context_window for example-model in <TMP>/catalog.local.yaml; rerun python3 <REPO>/skills/agent-orchestration/scripts/orch.py history --role orchestrator --context --ledger <TMP>/missing-window.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml
+=== history --role orchestrator --context --ledger <TMP>/missing-window.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
+rc: 0
+refreshes: 0; matched pairs: 0
+quality by context window share (turns with signal / turns assessed):
+unknown window: 1 turn(s); mean context 800 tokens (0 estimated); rework unknown, stall unknown, missed notice unknown
+action: add context_window for example-model in <TMP>/catalog.local.yaml; rerun python3 <REPO>/skills/agent-orchestration/scripts/orch.py history --role orchestrator --context --ledger <TMP>/missing-window.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml

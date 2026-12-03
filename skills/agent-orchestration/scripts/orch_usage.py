@@ -1,6 +1,6 @@
 """Normalize numeric run observations and compare recorded context refreshes."""
 
-from collections import defaultdict
+from collections import Counter, defaultdict, deque
 from datetime import datetime, timedelta
 from hashlib import sha256
 from io import BytesIO
@@ -96,15 +96,19 @@ def _assignments(items, fields, flag):
 
 
 def _read_source(path, limit, flag="--input"):
+    return _source_snapshot(path, limit, flag)[0]
+
+
+def _source_snapshot(path, limit, flag="--input"):
     try:
         path = os.path.expanduser(path)
         if not os.path.isfile(path):
             raise OSError
         with open(path, "rb") as stream:
-            size = os.fstat(stream.fileno()).st_size
-            if size > limit:
+            snapshot = os.fstat(stream.fileno())
+            if snapshot.st_size > limit:
                 raise OversizedSource("use a smaller source file or adjust preferences.ledger.usage_source_bytes")
-            return stream.read(size)
+            return stream.read(snapshot.st_size), snapshot.st_mtime
     except (OSError, OverflowError):
         raise UsageError(f"pass an accessible regular local source file with {flag}") from None
 
@@ -264,10 +268,7 @@ def _codex_turns(data, record=None):
     previous = {}
     values, latest = {}, {}
     active, thread, started, model, window, cwd = None, None, None, None, None, None
-    for line in BytesIO(data):
-        if not line.strip():
-            continue
-        row = _map(json.loads(line))
+    for row in _jsonl_rows(data):
         payload = _map(row.get("payload"))
         if row.get("type") == "session_meta":
             thread = payload.get("id")
@@ -314,12 +315,15 @@ def _codex_turns(data, record=None):
             active = None
 
 
+def _jsonl_rows(data):
+    for line in BytesIO(data):
+        if line.strip():
+            yield _map(json.loads(line))
+
+
 def _claude_requests(data, record=None):
     seen = set()
-    for line in BytesIO(data):
-        if not line.strip():
-            continue
-        row = _map(json.loads(line))
+    for row in _jsonl_rows(data):
         if row.get("type") != "assistant":
             continue
         message = _map(row.get("message"))
@@ -468,7 +472,7 @@ def prepare(a, limit, resolve_model, attribution):
     return entry
 
 
-def bulk_entries(a, limit, resolve_model, attribution, counts, mapped_attribution=None):
+def bulk_entries(a, limit, resolve_model, attribution, counts, mapped_attribution, *, clock, live_seconds):
     if any((a.run_id is not None, a.role, a.ref, a.model, a.estimate, a.quality, a.refresh, a.refresh_from is not None)):
         raise UsageError("omit --run-id, --role, --ref, --model, --estimate, --quality and refresh flags for bulk capture")
     since = _stamp(a.since)
@@ -503,8 +507,10 @@ def bulk_entries(a, limit, resolve_model, attribution, counts, mapped_attributio
 
     def observations(record=None):
         parse = _claude_requests if claude else _codex_turns
-        for data in _session_files(root, limit, claude, counts):
-            yield from _bulk_jsonl(lambda blob: parse(blob, record), data, counts)
+        for data, modified in _session_files(root, limit, claude, counts):
+            live_tail = (live_seconds and data and not data.endswith(b"\n")
+                         and 0 <= clock() - modified <= live_seconds)
+            yield from _bulk_jsonl(parse, data, record, counts, live_tail, a.skip_incomplete)
 
     if not a.map_from:
         yield from _bulk_rows(observations(), a.source, since, resolve_model, native_attribute, counts)
@@ -514,7 +520,7 @@ def bulk_entries(a, limit, resolve_model, attribution, counts, mapped_attributio
         def scan(record):
             for observation in observations(record):
                 spool.write(json.dumps(observation) + "\n")
-            return not (counts["files"] or counts["oversized"])
+            return not (counts["oversized"] or (counts["files"] and not a.skip_incomplete))
 
         aliases = _session_aliases(a.map_from, limit, scan)
 
@@ -541,21 +547,33 @@ def _session_files(root, limit, claude, counts):
             if not (file.endswith(".jsonl") and (claude or file.startswith("rollout-"))):
                 continue
             try:
-                data = _read_source(os.path.join(folder, file), limit)
+                data, modified = _source_snapshot(os.path.join(folder, file), limit)
             except OversizedSource:
                 counts["oversized"] += 1
                 continue
             except UsageError:
                 counts["files"] += 1
                 continue
-            yield data
+            yield data, modified
 
 
-def _bulk_jsonl(parse, data, counts):
+def _bulk_jsonl(parse, data, record, counts, live_tail, skip_incomplete):
+    live = False
     try:
-        yield from parse(data)
+        if live_tail:
+            tail = data.rfind(b"\n") + 1
+            try:
+                deque(_jsonl_rows(data[tail:]), maxlen=0)
+            except (ValueError, RecursionError):
+                data, live = data[:tail], True
+        if skip_incomplete:
+            # Validate before contributing any rows or session evidence to the replay.
+            deque(_jsonl_rows(data), maxlen=0)
+        yield from parse(data, record)
     except (ValueError, RecursionError):
         counts["files"] += 1
+    else:
+        counts["live"] += live
 
 
 def _bulk_rows(observations, source, since, resolve_model, attribution, counts):
@@ -593,10 +611,9 @@ def _format_usage(rows, hide):
         yield f"{key}: {observed} observed, {estimated} estimated, {len(rows) - observed - estimated} unknown{average}"
 
 
-def _context_bucket(row):
+def _context_bucket(row, window):
     usage = _map(row.get("usage"))
     tokens = _value(usage, "context_input_tokens")
-    window = _value(usage, "context_window")
     if tokens is None:
         return (2, 0), "unknown context"
     if not window:
@@ -606,10 +623,10 @@ def _context_bucket(row):
     return (0, quartile), label
 
 
-def _format_quality(rows, hide):
+def _format_quality(rows, windows, hide):
     buckets = defaultdict(list)
-    for row in rows:
-        buckets[_context_bucket(row)].append(row)
+    for row, window in zip(rows, windows):
+        buckets[_context_bucket(row, window)].append(row)
     for (_, label), group in sorted(buckets.items()):
         metrics = []
         for key, name in QUALITY.items():
@@ -657,12 +674,32 @@ def _format_models(rows, hide):
         yield "; ".join(parts)
 
 
-def report(rows, context, hide, cap, by=None):
+def context_report(rows, hide, cap, resolve_model, unknown_ratio):
+    windows, unknown = [], Counter()
+    for row in rows:
+        model = row.get("model")
+        model = model if isinstance(model, str) and MODEL_ID.fullmatch(model) else None
+        window = _value(_map(row.get("usage")), "context_window")
+        if not window and model:
+            window = _metric(resolve_model(model).get("context_window"), positive=True)
+        windows.append(window)
+        if not window:
+            unknown[model] += 1
+    named = [model for model in unknown if model is not None]
+    model = min(named, key=lambda name: (-unknown[name], name)) if named else None
+    return _report_context(rows, windows, hide, cap), sum(unknown.values()) > len(rows) * unknown_ratio, model
+
+
+def report(rows, hide, cap, by=None):
     if not rows:
         return ["ok: no matching usage rows"]
-    if not context:
-        return [*cap(_format_models(rows, hide) if by == "model" else _format_usage(rows, hide)),
-                f"ok: {len(rows)} usage row(s)"]
+    return [*cap(_format_models(rows, hide) if by == "model" else _format_usage(rows, hide)),
+            f"ok: {len(rows)} usage row(s)"]
+
+
+def _report_context(rows, windows, hide, cap):
+    if not rows:
+        return ["ok: no matching usage rows"]
     by_run = {row["run_key"]: row for row in rows if isinstance(row.get("run_key"), str)}
     refreshed = [row for row in rows if row.get("refresh") is True]
     pairs = [(by_run[key], row) for row in refreshed if isinstance(key := row.get("refresh_from"), str) and key in by_run]
@@ -671,5 +708,5 @@ def report(rows, context, hide, cap, by=None):
         parts = list(_format_comparison(pairs, hide))
         lines.extend(["mean cost per turn (before -> after; tokens unless USD):", *cap(parts)])
     lines.extend(["quality by context window share (turns with signal / turns assessed):",
-                  *cap(_format_quality(rows, hide)), f"ok: {len(rows)} orchestrator turn(s)"])
+                  *cap(_format_quality(rows, windows, hide)), f"ok: {len(rows)} orchestrator turn(s)"])
     return lines

@@ -1,0 +1,1 @@
+{"event":"usage","role":"orchestrator","model":"example-model","run_key":"without-window","usage":{"context_input_tokens":{"value":800,"provenance":"observed"}}}

@@ -70,6 +70,8 @@ DEFAULT_EXHAUSTED_THRESHOLD = 98
 DEFAULT_LAND_HOLD_HOURS = 4
 USAGE_SOURCE_BYTES = 64 * 1024 * 1024
 USAGE_MAX_ROWS = 10000
+USAGE_LIVE_SECONDS = 300
+CONTEXT_UNKNOWN_WINDOW_RATIO = 0.5
 PACE_MIN_USED = 25
 PACE_MARGIN = 1.5
 SHORT_RESET_WAIT = timedelta(minutes=90)
@@ -130,6 +132,7 @@ PREFERENCE_KEYS = (
     "ledger.daily_min_baseline_rows", "ledger.daily_min_ratio", "ledger.daily_timezone", "tick.jitter_seconds",
     "ledger.friction_default_category", "ledger.friction_default_severity", "ledger.rotate_bytes",
     "ledger.usage_enabled", "ledger.usage_source_bytes", "ledger.usage_max_rows",
+    "ledger.usage_live_seconds", "ledger.context_unknown_window_ratio",
     "rebalance", "refusal.retries", "review.attest", "review.signal", "review.stop_on_regression", "worker_self_review",
     "review.after_cap_blocking", "review.after_cap_nonblocking", "review.max_self_passes",
     "review.cross_family_high_risk", "review.allow_authorized_exception", "review.authorized_exceptions",
@@ -6487,7 +6490,7 @@ def _append_usage(ledger, entries, limit, timestamp):
                 if isinstance(key := row.get("run_key"), str):
                     recorded.add(key)
         pending, new_keys = [], set()
-        already_recorded, input_duplicates, matched, over_limit = 0, 0, 0, False
+        already_recorded, input_duplicates, matched, unknown, over_limit = 0, 0, 0, 0, False
         for entry, used_mapping in entries:
             key = entry["run_key"]
             if key in recorded:
@@ -6502,10 +6505,11 @@ def _append_usage(ledger, entries, limit, timestamp):
             new_keys.add(key)
             pending.append(json.dumps({**entry, "ts": timestamp}, separators=(",", ":")) + "\n")
             matched += used_mapping
+            unknown += entry["role"] == "unknown" and "ref" not in entry
         if pending:
             with open(ledger, "a", encoding="utf-8") as fh:
                 fh.writelines(pending)
-    return len(pending), already_recorded, input_duplicates, matched, over_limit
+    return len(pending), already_recorded, input_duplicates, matched, unknown, over_limit
 
 
 def _ledger_archives(path):
@@ -8076,9 +8080,10 @@ def _usage_attribution(pdir, source, thread_id_max_chars):
     return attribute
 
 
-def _usage_replay(a):
+def _usage_replay(a, skip_incomplete):
     command = _orch_command(
         a, "usage", "--from", a.source, "--map-from", *a.map_from,
+        *(("--skip-incomplete",) if skip_incomplete else ()),
         preserve=("sessions", "since", "repo", "assets", "plans_dir", "catalog", "now"),
         executable=("python3", os.path.join(HERE, "orch.py")),
     )
@@ -8111,16 +8116,15 @@ def usage_cmd(a):
     bulk = (a.source == "claude" or a.sessions is not None or a.since is not None or a.map_from is not None
             or a.source == "t3" and a.run_id is None and a.input is not None)
 
-    @lru_cache(maxsize=1)
-    def catalog_resolver():
-        return _catalog_model_resolver(load_catalog_with_local(a.catalog or DEF_CATALOG, ap))
-
-    @lru_cache(maxsize=None)
-    def resolve_model(model):
-        resolved, _ = catalog_resolver()(model)
-        return resolved or {}
-
-    counts = dict(files=0, oversized=0, invalid=0, undated=0)
+    resolve_model = _usage_model_resolver(a, ap)
+    live_seconds = _process_option({}, "usage_live_seconds", _preference(assets, "ledger.usage_live_seconds"),
+                                   USAGE_LIVE_SECONDS, _NONNEGATIVE_INT)
+    now = get_now(a.now)
+    clock = (lambda: now.timestamp()) if a.now else (lambda: get_now().timestamp())
+    counts = dict(files=0, oversized=0, invalid=0, undated=0, live=0)
+    if a.skip_incomplete and not (a.map_from and a.source in module.DIRECTORY_SOURCES):
+        _action("use --skip-incomplete with bulk Claude or Codex --map-from")
+        return 1
     try:
         if a.ref:
             a.ref = _clean_ref(a.ref)
@@ -8128,10 +8132,11 @@ def usage_cmd(a):
         attribution = _usage_attribution(_plans_dir(a, ap), a.source, thread_id_max_chars)
         mapped_attribution = (_usage_attribution(_plans_dir(a, ap), "t3", thread_id_max_chars)
                               if a.map_from and a.source in module.DIRECTORY_SOURCES else None)
-        entries = (module.bulk_entries(a, source_bytes, resolve_model, attribution, counts, mapped_attribution) if bulk
+        entries = (module.bulk_entries(a, source_bytes, resolve_model, attribution, counts, mapped_attribution,
+                                       clock=clock, live_seconds=live_seconds) if bulk
                    else ((module.prepare(a, source_bytes, resolve_model, attribution), False),))
-        added, already_recorded, input_duplicates, matched, over_limit = _append_usage(
-            a.ledger or def_ledger(ap), entries, max_rows, get_now(a.now).isoformat(timespec="seconds"))
+        added, already_recorded, input_duplicates, matched, unknown, over_limit = _append_usage(
+            a.ledger or def_ledger(ap), entries, max_rows, now.isoformat(timespec="seconds"))
     except module.UsageError as exc:
         _action(str(exc))
         return 1
@@ -8142,10 +8147,12 @@ def usage_cmd(a):
         duplicates = already_recorded if a.map_from else already_recorded + input_duplicates
         summary = [f"{added} recorded", f"{duplicates} already recorded"]
         if a.map_from:
-            summary.append(f"{matched} matched to plan threads")
+            summary.extend((f"{matched} matched to plan threads", f"{unknown} unknown"))
             if input_duplicates:
                 summary.append(f"{input_duplicates} duplicate input row(s) skipped")
-        for key, label in (("files", "incomplete file(s)"), ("oversized", "oversized file(s) skipped"),
+        incomplete = counts["files"] and not a.skip_incomplete
+        file_label = "incomplete file(s) skipped" if a.skip_incomplete else "incomplete file(s)"
+        for key, label in (("live", "live file(s)"), ("files", file_label), ("oversized", "oversized file(s) skipped"),
                            ("invalid", "invalid ID(s)"),
                            ("undated", "without a response timestamp" if a.source == "claude" else "without a terminal timestamp")):
             if counts[key]:
@@ -8156,9 +8163,9 @@ def usage_cmd(a):
         return 1
     if bulk:
         fixes = []
-        if counts["files"]:
+        if incomplete:
             label = "Claude session" if a.source == "claude" else "Codex rollout"
-            fixes.append(f"restore readable {label} JSONL")
+            fixes.append("incomplete files suppress inferred matches" if a.map_from else f"restore readable {label} JSONL")
         if counts["oversized"]:
             fixes.append("raise preferences.ledger.usage_source_bytes and any lower repo Ledger limit")
         if over_limit:
@@ -8167,16 +8174,29 @@ def usage_cmd(a):
             reasons = ", ".join(fixes)
             if already_recorded:
                 reasons += ("; " if reasons else "") + "already-recorded rows keep their first attribution"
-            _action(f"{reasons}; re-import into a fresh ledger with {_usage_replay(a)}")
+            _action(f"{reasons}; re-import into a fresh ledger with {_usage_replay(a, a.skip_incomplete or incomplete)}")
         else:
             _action(" and ".join(fixes) + ", then retry usage" if fixes else "none")
-        return int(bool(counts["files"] or over_limit))
+        return int(bool(incomplete or over_limit))
     else:
         print("ok: usage recorded" if added else "ok: usage already recorded")
     return 0
 
 
-def _usage_history(a, ledger, role, last):
+def _usage_model_resolver(a, assets_path):
+    @lru_cache(maxsize=1)
+    def catalog_resolver():
+        return _catalog_model_resolver(load_catalog_with_local(a.catalog or DEF_CATALOG, assets_path))
+
+    @lru_cache(maxsize=None)
+    def resolve_model(model):
+        resolved, _ = catalog_resolver()(model)
+        return resolved or {}
+
+    return resolve_model
+
+
+def _usage_history(a, ledger, role, last, assets_path):
     if a.context and role != "orchestrator":
         _action("use history --role orchestrator --context")
         return 1
@@ -8191,7 +8211,33 @@ def _usage_history(a, ledger, role, last):
     except (OSError, UnicodeError):
         _action("restore read access to the ledger and retry history")
         return 1
-    for line in _usage_module().report(rows[-last:] if last else rows, a.context, a.hide_amounts, _capped, by=a.by):
+    rows = rows[-last:] if last else rows
+    module = _usage_module()
+    if a.context and rows:
+        try:
+            ratio = _process_option({}, "context_unknown_window_ratio",
+                                    _preference(_assets_at(assets_path), "ledger.context_unknown_window_ratio"),
+                                    CONTEXT_UNKNOWN_WINDOW_RATIO, _RATIO)
+            lines, warn, model = module.context_report(rows, a.hide_amounts, _capped,
+                                                       _usage_model_resolver(a, assets_path), ratio)
+        except (OSError, ValueError, _AssetsReadError):
+            _action("restore catalog and assets access, then retry history --context")
+            return 1
+        if warn:
+            command = _orch_command(a, "history", "--role", role, "--context",
+                                    *(("--hide-amounts",) if a.hide_amounts else ()),
+                                    *(("--last", last) if last else ()),
+                                    preserve=("ledger", "assets", "catalog", "ref"),
+                                    executable=("python3", os.path.join(HERE, "orch.py")))
+            if model:
+                local = os.path.join(os.path.dirname(os.path.abspath(assets_path)), "catalog.local.yaml")
+                repair = f"add context_window for {model} in {shlex.quote(local)}"
+            else:
+                repair = "capture the effective model with usage --model when the source omits it"
+            lines[-1] = f"action: {repair}; rerun {command}"
+    else:
+        lines = module.report(rows, a.hide_amounts, _capped, by=a.by)
+    for line in lines:
         print(line)
     return 0
 
@@ -8204,7 +8250,7 @@ def history_cmd(a):
     last = _opt_int(a, "last")
     want_role = _opt_str(a, "role")
     if _opt_bool(a, "usage") or _opt_bool(a, "context"):
-        return _usage_history(a, ledger_path, want_role, last)
+        return _usage_history(a, ledger_path, want_role, last, ap)
     if _opt_bool(a, "hide_amounts"):
         _action("use --hide-amounts with history --usage or --context")
         return 1
@@ -9174,8 +9220,6 @@ def scope_cmd(a):
 def check_install_staleness(now, lockfile_override=None):
     notes = []
     if lockfile_override is not None:
-        if not lockfile_override:
-            return notes
         candidates_locks = [(lockfile_override, "global", "-g")]
     else:
         candidates_locks = [
@@ -9776,6 +9820,8 @@ def _process_preference_errors(assets):
         ("ledger.usage_enabled", _preference(assets, "ledger.usage_enabled"), _BOOL, "boolean"),
         ("ledger.usage_source_bytes", _preference(assets, "ledger.usage_source_bytes"), _POSITIVE_INT, "positive integer"),
         ("ledger.usage_max_rows", _preference(assets, "ledger.usage_max_rows"), _POSITIVE_INT, "positive integer"),
+        ("ledger.usage_live_seconds", _preference(assets, "ledger.usage_live_seconds"), _NONNEGATIVE_INT, "non-negative integer"),
+        ("ledger.context_unknown_window_ratio", _preference(assets, "ledger.context_unknown_window_ratio"), _RATIO, "number in [0, 1]"),
         ("tick.interval_minutes", _preference(assets, "tick.interval_minutes"), _POSITIVE_INT, "positive integer"),
         ("tick.jitter_seconds", _preference(assets, "tick.jitter_seconds"), _NONNEGATIVE_INT, "non-negative integer"),
         ("tick.stall_minutes", _preference(assets, "tick.stall_minutes"), _POSITIVE_INT, "positive integer"),
@@ -13221,6 +13267,19 @@ EXAMPLES = {  # one example per subcommand, shown at the end of `<command> --hel
 }
 
 
+class _EmptyPathOption(Exception):
+    """An explicitly empty CLI path, with its command and flag for recovery."""
+
+
+def _path_option_type(command, flag):
+    def parse(value):
+        if not value.strip():
+            raise _EmptyPathOption(command, flag)
+        return value
+
+    return parse
+
+
 def build_parser():
     ap = argparse.ArgumentParser(
         description=__doc__,
@@ -13257,7 +13316,7 @@ def build_parser():
         )
         if n not in ("policy", "classify", "plan-check"):
             p.add_argument("--assets", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust", "item") else None)
-            p.add_argument("--now", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust", "review-round", "select", "item", "scope") else None)
+            p.add_argument("--now", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust", "review-round", "select", "item", "scope", "usage") else None)
         elif n in ("policy", "classify"):
             p.add_argument("--assets")
         if n not in ("log", "surface", "classify", "plan-check", "ledger-check", "retro-check", "tick", "snapshot", "board", "item", "decide", "prod-check", "report"):
@@ -13416,6 +13475,7 @@ def build_parser():
             refresh.add_argument("--refresh-from", metavar="SOURCE:ID", help="link the turn immediately before the refresh")
             p.add_argument("--repo", metavar="DIR", help="checkout for Ledger policy")
             p.add_argument("--ledger", metavar="FILE", help=argparse.SUPPRESS)
+            p.add_argument("--skip-incomplete", action="store_true", help="with --map-from: omit incomplete transcript files")
         if n == "history":
             p.add_argument("--ledger")
             usage_view = p.add_mutually_exclusive_group()
@@ -13446,7 +13506,7 @@ def build_parser():
             p.add_argument("--max-files", type=int)
             p.add_argument("--max-lines", type=int)
             p.add_argument("--expect", action="extend", nargs="+", metavar="GLOB", help="paths the task should touch")
-            p.add_argument("--repo", help="repository directory (default: the current directory)")
+            p.add_argument("--repo", metavar="DIR", help="repository directory (default: the current directory)")
             p.add_argument("--role", choices=VALID_ROLES, help="current role when routing --task")
             p.add_argument("--task", choices=("implementation", "confirmation"), help="route work before editing")
             p.add_argument("--risk", choices=("low", "medium", "high"))
@@ -13470,7 +13530,7 @@ def build_parser():
             p.add_argument("message", help="the child's error text")
             p.add_argument("--ref", required=True, help="short item label (no paths)")
             p.add_argument("--known", action="append", metavar="REGEX=>ACTION", help="repo `Known failures:` pattern, checked first")
-            p.add_argument("--repo", help="repository directory to load Known failures from (default: cwd)")
+            p.add_argument("--repo", metavar="DIR", help="repository directory to load Known failures from (default: cwd)")
             p.add_argument("--ledger")
             p.add_argument("--provider", help="effective provider instance")
             p.add_argument("--model", help="effective model ID")
@@ -13565,7 +13625,7 @@ def build_parser():
             p.add_argument("--ledger", help=argparse.SUPPRESS)
         if n == "prod-check":
             p.add_argument("--repo", metavar="DIR", help="checkout with the production policy")
-            p.add_argument("--target", required=True, help="production path or host")
+            p.add_argument("--target", required=True, metavar="PATH_OR_HOST", help="production path or host")
             p.add_argument("--landed", action="store_true", help="the PR carrying the change has landed")
             p.add_argument("--active-incident", metavar="ID", help="active scoped incident named in the plan")
             p.add_argument("--plan-exception", action="store_true", help="the plan records an explicit landing exception")
@@ -13578,7 +13638,7 @@ def build_parser():
             p.add_argument("--kind", required=True, choices=REPORT_KINDS)
             p.add_argument("--conversation-language", metavar="TAG", help="language of the owner's messages")
             p.add_argument("--ledger")
-            p.add_argument("--plan", help="plan file/slug for an update")
+            p.add_argument("--plan", metavar="FILE", help="plan file/slug for an update")
             p.add_argument("--item", help="item ID or title for a state change")
             p.add_argument("--state", help="new state to record for the item")
         if n == "ledger-check":
@@ -13601,7 +13661,7 @@ def build_parser():
             p.add_argument("--plans-dir", metavar="DIR", help="thread snapshots (default: plans/ next to assets.yaml)")
             p.add_argument("--ledger")
         if n == "policy":
-            p.add_argument("--repo", help="repository directory (default: the current directory)")
+            p.add_argument("--repo", metavar="DIR", help="repository directory (default: the current directory)")
             mode = p.add_mutually_exclusive_group()
             mode.add_argument("--check", action="store_true", help="verify relative links and linked SKILL.md files exist")
             mode.add_argument("--context-tokens", type=int, metavar="N", help="compare observed input tokens with the effective refresh threshold")
@@ -13625,6 +13685,9 @@ def build_parser():
         if n == "status":
             p.add_argument("state", choices=["ok", "low"])
         for act in p._actions:
+            if act.option_strings and (act.metavar in ("DIR", "FILE", "PATH", "PATH_OR_HOST", "GLOB", ("HARNESS", "FILE"))
+                                       or act.dest in ("assets", "catalog", "ledger", "lockfile")):
+                act.type = _path_option_type(n, act.option_strings[0])
             if act.option_strings and act.required:
                 act.help = "(required) " + (act.help or "")
     return ap
@@ -13661,6 +13724,8 @@ def _expand_available(a):
     if not isinstance(raw, str) or not raw.startswith("@"):
         return None
     path = raw[1:].lstrip()
+    if not path:
+        return "@"
     try:
         with open(path, encoding="utf-8") as fh:
             text = fh.read()
@@ -13686,7 +13751,14 @@ def _expand_available(a):
 
 def main():
     global _CURRENT_HARNESS
-    a = build_parser().parse_args()
+    try:
+        a = build_parser().parse_args()
+    except _EmptyPathOption as exc:
+        command, flag = exc.args
+        print(f"error: {flag} requires a non-empty path")
+        help_command = shlex.join(["python3", os.path.join(HERE, "orch.py"), command, "--help"])
+        print(f"error: 1 problem(s); action: supply a non-empty path to {flag}; see {help_command}")
+        return 1
     bad = _expand_available(a)
     if bad:
         print(f"error: --available file {_show_entry(bad)}" + ("" if bad.endswith(")") else " is not readable"))

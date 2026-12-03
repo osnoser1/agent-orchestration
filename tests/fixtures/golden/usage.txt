@@ -1,3 +1,11 @@
+=== usage --from manual --ledger=
+rc: 1
+error: --ledger requires a non-empty path
+error: 1 problem(s); action: supply a non-empty path to --ledger; see python3 <REPO>/skills/agent-orchestration/scripts/orch.py usage --help
+=== usage --from manual --ledger= --full
+rc: 1
+error: --ledger requires a non-empty path
+error: 1 problem(s); action: supply a non-empty path to --ledger; see python3 <REPO>/skills/agent-orchestration/scripts/orch.py usage --help
 === usage --from manual --run-id turn-a --role orchestrator --ledger <TMP>/new-usage.jsonl --now 2026-11-20T21:00:00Z --assets <TMP>/quota.yaml
 rc: 0
 ok: usage telemetry disabled (preferences.ledger.usage_enabled)
@@ -28,9 +36,9 @@ usage: 1 recorded, 1 already recorded
 action: none
 === usage --from claude --map-from t3 <TMP>/t3-usage.json --now 2026-11-20T21:00:00Z --ledger <TMP>/new-usage.jsonl --assets <TMP>/usage-assets.yaml
 rc: 0
-usage: 1 recorded, 0 already recorded, 1 matched to plan threads, 1 duplicate input row(s) skipped
+usage: 1 recorded, 0 already recorded, 1 matched to plan threads, 0 unknown, 1 duplicate input row(s) skipped
 action: none
 === usage --from claude --map-from t3 <TMP>/t3-usage.json --now 2026-11-20T21:00:00Z --ledger <TMP>/new-usage.jsonl --assets <TMP>/usage-assets.yaml --full
 rc: 0
-usage: 1 recorded, 0 already recorded, 1 matched to plan threads, 1 duplicate input row(s) skipped
+usage: 1 recorded, 0 already recorded, 1 matched to plan threads, 0 unknown, 1 duplicate input row(s) skipped
 action: none

@@ -215,7 +215,8 @@ def matrix():
               for tokens, assets in (("900000", "quota.yaml"), ("239999", "quota-context.yaml"), ("240000", "quota-context.yaml"))]
     usage_args = ["--from", "manual", "--run-id", "turn-a", "--role", "orchestrator",
                   "--ledger", "<TMP>/new-usage.jsonl", "--now", NOW]
-    usage = [["usage", *usage_args, "--assets", "<TMP>/quota.yaml"],
+    usage = [["usage", "--from", "manual", "--ledger="],
+             ["usage", *usage_args, "--assets", "<TMP>/quota.yaml"],
              ["usage", *usage_args, "--assets", "<TMP>/usage-assets.yaml", "--estimate", "input_tokens=40"],
              ["usage", "--from", "codex", "--sessions", "<TMP>/codex-sessions", "--since", "2026-11-20T19:00:00Z",
               "--ledger", "<TMP>/new-usage.jsonl", "--assets", "<TMP>/usage-assets.yaml"],
@@ -225,6 +226,7 @@ def matrix():
               "--ledger", "<TMP>/new-usage.jsonl", "--assets", "<TMP>/usage-assets.yaml"]]
     history += [["history", *flags, "--ledger", "<TMP>/usage-ledger.jsonl", *common()]
                 for flags in (["--usage", "--hide-amounts"], ["--role", "orchestrator", "--context"])]
+    history += [["history", "--role", "orchestrator", "--context", "--ledger", "<TMP>/missing-window.jsonl", *common()]]
     return {"usage": usage, "policy": policy, "decide": decide, "schedule-codex": schedule, "snapshot": snapshot, "scope": scope, "select": sel, "classify": classify, "surface": surface, "history": history, "launch": launch, "escalate": escalate, "land-check": land_check,
             "item": item, "plan-check": plan_check, "retro-check": retro_check, "exhaust": exhaust, "tick": tick, "ledger-check": ledger_check,
             "review-round": review_round, "rebalance": rebalance, "prod-check": prod_check, "report": report,
