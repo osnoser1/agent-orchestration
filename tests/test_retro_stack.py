@@ -1,5 +1,6 @@
 """CLI regressions for durable orchestration state and the retro workflow."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -33,7 +34,8 @@ class RetroWorkspace(unittest.TestCase):
         return p.returncode, p.stdout + p.stderr
 
     def git(self, *args, cwd=None):
-        return subprocess.run(["git", *args], cwd=cwd or self.root, capture_output=True, text=True, check=True).stdout.strip()
+        return subprocess.run(["git", *args], cwd=cwd or self.root, capture_output=True, text=True, check=True,
+                              env={**os.environ, "GIT_AUTHOR_DATE": NOW, "GIT_COMMITTER_DATE": NOW}).stdout.strip()
 
     def rows(self):
         return [json.loads(line) for line in self.ledger.read_text(encoding="utf-8").splitlines()]
@@ -527,8 +529,83 @@ class ReviewConvergenceTests(RetroWorkspace):
         self.assertIn("action: land now", self.orch(*land)[1])
         self.assertEqual(self.orch(*review, "--run-id", "late-review", "--head", first)[0], 0)
         self.assertIn("action: land now", self.orch(*land)[1])
-        self.assertIn("re-review the full range", self.orch("land-check", "--repo", checkout, "--ref", "PR-7",
+        self.assertIn("git range-diff", self.orch("land-check", "--repo", checkout, "--ref", "PR-7",
                                                             "--risk", "low", "--base", first)[1])
+
+    def test_equivalent_rebase_reuses_reviews_and_keeps_parallel_findings_open(self):
+        checkout = self.review_checkout()
+        base = self.review_commit(checkout, "base")
+        head = self.review_commit(checkout, "change")
+        self.assets.write_text("preferences: {ledger: {repo_aliases: {old-name: example}}}\n")
+        review = ("review-round", "--ref", "PR-7", "--repo", "old-name", "--repo-dir", checkout,
+                  "--base", base, "--head", head, "--evidence", "unit:passed")
+        land = ("land-check", "--ref", "PR-7", "--repo", checkout, "--risk", "low")
+        self.assertEqual(self.orch(*review, "--run-id", "angle-a", "--result", "findings")[0], 0)
+        self.assertEqual(self.orch(*review, "--run-id", "angle-b", "--result", "clean")[0], 0)
+        self.assertEqual(self.orch(*land, "--base", base)[0], 3)
+        unaliased = ("review-round", "--ref", "PR-8", "--repo", "explicit-name", "--repo-dir", checkout,
+                     "--base", base, "--head", head, "--evidence", "unit:passed")
+        self.assertEqual(self.orch(*unaliased, "--run-id", "angle-c", "--result", "clean")[0], 0)
+        named_land = ("land-check", "--ref", "PR-8", "--repo", checkout, "--risk", "low", "--base", base)
+        self.assertIn("set Repo-name", self.orch(*named_land)[1])
+        self.assertEqual(self.orch(*named_land, "--repo-name", "explicit-name")[0], 0)
+
+        self.git("reset", "--hard", base, cwd=checkout)
+        (checkout / "other.txt").write_text("unrelated")
+        self.git("add", "other.txt", cwd=checkout)
+        new_base = self.review_commit(checkout, "base")
+        new_head = self.review_commit(checkout, "change")
+        self.assertEqual(self.orch(*land, "--base", new_base)[0], 3)
+        self.assertEqual(self.orch(*review, "--run-id", "resolution", "--result", "clean",
+                                   "--resolves", "angle-a")[0], 0)
+        rc, out = self.orch(*land, "--base", new_base, "--head", new_head)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("equivalent", out)
+        whitespace_head = self.review_commit(checkout, "change ")
+        rc, out = self.orch(*land, "--base", new_base, "--head", whitespace_head)
+        self.assertEqual(rc, 3, out)
+        self.assertIn(f"{base}..{head}", out)
+        self.assertIn(f"{new_base}..{whitespace_head}", out)
+
+        newline_head = self.review_commit(checkout, "change\n")
+        self.assertEqual(self.orch(*land, "--base", new_base, "--head", newline_head)[0], 3)
+
+    def test_tick_retains_a_design_gap_when_another_reviewer_reports_clean(self):
+        checkout = self.review_checkout()
+        base = self.review_commit(checkout, "base")
+        head = self.review_commit(checkout, "change")
+        review = ("review-round", "--ref", "PR-7", "--repo-dir", checkout, "--base", base,
+                  "--head", head, "--evidence", "unit:passed")
+        snapshot = self.plans / "work.threads.json"
+        snapshot.write_text(json.dumps({"repo": checkout.name, "threads": [
+            {"id": "worker", "ref": "PR-7", "role": "implementer", "state": "running"},
+        ]}))
+        self.assertEqual(self.orch(*review, "--run-id", "angle-a", "--result", "design-gap")[0], 0)
+        self.assertEqual(self.orch(*review, "--run-id", "angle-b", "--result", "clean")[0], 0)
+        self.assertIn("require redesign", self.orch("tick", snapshot)[1])
+
+    def test_review_patch_id_distinguishes_binary_changes_and_mode_changes(self):
+        checkout = self.review_checkout()
+        target = checkout / "asset.bin"
+        target.write_bytes(b"\x00base")
+        self.git("add", target.name, cwd=checkout)
+        base = self.review_commit(checkout, "base")
+        target.write_bytes(b"\x00changed")
+        self.git("add", target.name, cwd=checkout)
+        head = self.review_commit(checkout, "base")
+        review = ("review-round", "--ref", "PR-7", "--repo-dir", checkout, "--base", base,
+                  "--head", head, "--evidence", "unit:passed", "--result", "clean", "--run-id", "binary")
+        land = ("land-check", "--ref", "PR-7", "--repo", checkout, "--base", base, "--risk", "low")
+        self.assertEqual(self.orch(*review)[0], 0)
+        self.assertEqual(self.orch(*land)[0], 0)
+        self.git("update-index", "--chmod=+x", target.name, cwd=checkout)
+        mode_head = self.review_commit(checkout, "base")
+        self.assertEqual(self.orch(*land, "--head", mode_head)[0], 3)
+        self.git("reset", "--hard", head, cwd=checkout)
+        target.write_bytes(b"\x00different")
+        self.git("add", target.name, cwd=checkout)
+        binary_head = self.review_commit(checkout, "base")
+        self.assertEqual(self.orch(*land, "--head", binary_head)[0], 3)
 
     def test_dirty_and_uncovered_ranges_cannot_satisfy_landing(self):
         checkout = self.review_checkout()
@@ -1086,6 +1163,72 @@ class ReviewConvergenceTests(RetroWorkspace):
         self.assertIn("fix preferences.tier_floors", self.orch("rebalance", snapshot, "--available", available)[1])
         policy.write_text("- Rebalance: off\n")
         self.assertIn("ok: rebalancing is off", self.orch("rebalance", snapshot, "--available", available)[1])
+
+
+class SurfaceTests(RetroWorkspace):
+    def test_surface_is_deterministic_and_respects_policy_and_capability(self):
+        cases = (
+            ((), 0, "subagent", "bounded-work"),
+            (("--phases", "3"), 3, "conversation", "phases"),
+            (("--children", "4"), 3, "conversation", "children"),
+            (("--stacked",), 3, "conversation", "stacked"),
+            (("--expected-hours", "4"), 3, "conversation", "hours"),
+            (("--repo", "other"), 3, "conversation", "other-repo"),
+            (("--owner-steers",), 3, "conversation", "owner-steers"),
+            (("--owner-steers", "--no-conversations"), 0, "subagent", "harness"),
+        )
+        for args, expected, surface, rule in cases:
+            with self.subTest(args=args):
+                rc, out = self.orch("surface", *args)
+                self.assertEqual(rc, expected, out)
+                self.assertIn(f"surface: {surface}\n", out)
+                self.assertIn(f"rule: {rule}\n", out)
+        self.assets.write_text("preferences: {new_conversations: allow, surface: {orchestrator_min_phases: 2}}\n")
+        (self.root / ".agents").mkdir()
+        policy = self.root / ".agents/orchestration.md"
+        self.assertEqual(self.orch("surface", "--phases", "2")[0], 0)
+        policy.write_text('- Surface: {"orchestrator_min_phases":5}\n- Conversations: ask\n')
+        self.assertIn("rule: bounded-work", self.orch("surface", "--phases", "4")[1])
+        self.assertEqual(self.orch("surface", "--phases", "5")[0], 3)
+        self.assertEqual(self.orch("surface", "--phases", "5", "--approved")[0], 0)
+        self.assertEqual(self.orch("surface", "--expected-hours", "nan")[0], 1)
+
+    def test_surface_compares_repo_names_and_aliases_without_case(self):
+        (self.root / ".agents").mkdir()
+        (self.root / ".agents/orchestration.md").write_text("- Repo-name: Example-App\n")
+        self.assets.write_text("preferences: {ledger: {repo_aliases: {Legacy-App: example-app}}}\n")
+        for repo in ("EXAMPLE-APP", "legacy-APP"):
+            with self.subTest(repo=repo):
+                rc, out = self.orch("surface", "--repo", repo)
+                self.assertEqual(rc, 0, out)
+                self.assertIn("rule: bounded-work", out)
+        checkout = self.root / "wt-fixture"
+        checkout.mkdir()
+        rc, out = self.orch("surface", "--repo", "example-app", cwd=checkout)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("note: current repository name is unknown", out)
+        self.assertIn("rule: bounded-work", out)
+
+    def test_surface_rule_is_carried_through_selection_history_and_board(self):
+        model = "gpt-6-2-sol"
+        selection = ("--role", "orchestrator", "--ref", "work", "--surface-rule", "phases")
+        for available in (f"pool-one:{model}", f"pool-one:{model},pool-two:{model}"):
+            rc, out = self.orch("select", *selection, "--coordination", "0", "--available", available)
+            self.assertEqual(rc, 0, out)
+            self.assertIn("surface: conversation (phases)", out)
+        rc, out = self.orch("log", *selection, "--complexity", "standard", "--risk", "low",
+                            "--provider", "pool-one", "--model", model, "--effort", "high")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.rows()[-1]["surface"], "conversation")
+        self.assertIn("conversation (phases)", self.orch("history", "--ref", "work")[1])
+        (self.plans / "sample.threads.json").write_text(json.dumps({
+            "repo": self.root.name,
+            "threads": [{"ref": "work", "role": "orchestrator", "state": "running", "id": "thread-1"}],
+        }))
+        rc, out = self.orch("board", "--json")
+        self.assertEqual(rc, 0, out)
+        thread = json.loads(out)["plans"][0]["threads"][0]
+        self.assertEqual((thread["surface"], thread["surface_rule"]), ("conversation", "phases"))
 
 
 class ProductionReportingRetroTests(RetroWorkspace):

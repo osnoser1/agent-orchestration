@@ -10,6 +10,13 @@ preferences:
   implementer_family: null                        # catalog family for eligible non-UI implementers, or null for pool order
   below_tier: stage                               # stage | wait | proceed (when every tier-meeting model is out of quota)
   new_conversations: ask                          # ask | allow (authorization to open new top-level conversations)
+  surface:
+    orchestrator_min_phases: 3
+    orchestrator_min_children: 4
+    orchestrator_min_hours: 4
+    orchestrator_on_stacked: true
+    orchestrator_on_other_repo: true
+    orchestrator_on_owner_steers: true
   design_checkpoints: ask                         # ask | delegate (pause for user approval on taste/design checkpoints)
   approved_emergency: []                           # model-id@effort, model-id, provider-id:*, or {target: ..., until: reset}
   approved_fast: []                                # provider IDs or {target: ..., until: "2030-01-01T22:00:00-05:00"}

@@ -252,6 +252,26 @@ class PlanItems(unittest.TestCase):
         self.assertFalse(calls.exists())
         self.assertEqual(before, self.plan.read_bytes())
 
+    def test_sync_flags_closed_refs_while_waiting_for_review(self):
+        env, _ = self.fake_forge({"demo/app": {45: {"pullState": "MERGED"}}})
+        self.plan.write_text("Repo: demo/app\n" + HEADER)
+        self.run_orch("item", self.plan, "Review pending", "--ref", "#45", "--state", "running, waiting for review")
+        self.assertIn("1 lagging", self.run_orch("item", "sync", self.plan, env=env))
+
+    def test_sync_leaves_unrecognized_states_untouched(self):
+        env, calls = self.fake_forge({"demo/app": {
+            45: {"pullState": "MERGED"}, 46: {"pullState": "CLOSED"}, 47: {"pullState": "MERGED"},
+        }})
+        self.plan.write_text("Repo: demo/app\n" + HEADER
+                             + "| ID | Item | State | PR / issue | Needs owner |\n|---|---|---|---|---|\n"
+                             + "| a | Localized blocker | bloqueado por #50 | #45 | no |\n"
+                             + "| b | Abandoned | dropped, PR closed unmerged | #46 | no |\n"
+                             + "| c | Localized completion | hecho | #47 | no |\n", encoding="utf-8")
+        before = self.plan.read_bytes()
+        self.assertEqual(self.run_orch("item", "sync", self.plan, "--apply", env=env), "action: none\n")
+        self.assertEqual(self.plan.read_bytes(), before)
+        self.assertFalse(calls.exists())
+
     def test_unknown_id_requires_correct_id_or_explicit_creation(self):
         self.run_orch("item", self.plan, "Existing work")
         foreign = self.plans / "foreign.md"
@@ -302,18 +322,34 @@ class PlanItems(unittest.TestCase):
             ("GitLab token", "glpat-fixture-12345678", "{}"),
             ("Slack token", "xapp-fixture-12345678", "{}"),
             ("pass label", "fixture-pass-567", "pass: {}"),
-            ("password without separator", "fixture-password-567", "password {}"),
+            ("password assignment", "fixture-password-567", "password={}"),
             ("basic header", "fixture-basic-123", "Authorization: Basic {}"),
             ("PEM", "fixture-pem-value", "-----BEGIN RSA PRIVATE KEY-----\n  - {}\n  - -----END RSA PRIVATE KEY-----"),
         ]
         approvals = "- Approvals:\n  - merge authorization: owner\n"
-        self.plan.write_text(HEADER + approvals + "".join("  - " + fmt.format(seed) + "\n" for _, seed, fmt in seeds),
+        self.plan.write_text(HEADER + approvals + "- Phase: password reset flow ships next\n" + "".join("  - " + fmt.format(seed) + "\n" for _, seed, fmt in seeds),
                              encoding="utf-8")
         out = self.run_orch("item", "handoff", self.plan)
         self.assertIn("approval: merge authorization: owner", out)
+        self.assertIn("phase: password reset flow ships next", out)
         for name, seed, _ in seeds:
             with self.subTest(name=name):
                 self.assertNotIn(seed, out)
+
+    def test_handoff_redacts_space_separated_password_values_and_preserves_prose(self):
+        self.plan.write_text(HEADER
+                             + "- Phase: password reset flow ships next\n"
+                             + "- Phase: password reset-flow starts today\n"
+                             + "- Phase: fixture --password mockpass42\n"
+                             + "- Phase: password mockpass73\n"
+                             + "- Phase: pwd 'sample words'\n"
+                             + "- Phase: passwd mock!value\n", encoding="utf-8")
+        out = self.run_orch("item", "handoff", self.plan)
+        for text in ("password reset flow ships next", "password reset-flow starts today",
+                     "fixture --password <redacted>", "password <redacted>", "pwd <redacted>", "passwd <redacted>"):
+            self.assertIn(f"phase: {text}\n", out)
+        for secret in ("mockpass42", "mockpass73", "sample words", "mock!value"):
+            self.assertNotIn(secret, out)
 
     def test_item_and_board_share_checkout_policy_and_allow_localized_prefixes(self):
         (self.root / ".agents").mkdir()

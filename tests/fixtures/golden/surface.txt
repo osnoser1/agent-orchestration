@@ -1,0 +1,48 @@
+=== surface --now 2026-11-20T21:00:00Z
+rc: 0
+surface: subagent
+role: worker
+rule: bounded-work
+action: delegate as subagent
+=== surface --now 2026-11-20T21:00:00Z --full
+rc: 0
+surface: subagent
+role: worker
+rule: bounded-work
+action: delegate as subagent
+=== surface --phases 3 --now 2026-11-20T21:00:00Z
+rc: 3
+surface: conversation
+role: orchestrator
+rule: phases
+action: ask the owner to authorize a new orchestrator conversation; then rerun surface with --approved
+=== surface --phases 3 --now 2026-11-20T21:00:00Z --full
+rc: 3
+surface: conversation
+role: orchestrator
+rule: phases
+action: ask the owner to authorize a new orchestrator conversation; then rerun surface with --approved
+=== surface --owner-steers --approved --now 2026-11-20T21:00:00Z
+rc: 0
+surface: conversation
+role: orchestrator
+rule: owner-steers
+action: launch orchestrator conversation via orch.py launch <spec>
+=== surface --owner-steers --approved --now 2026-11-20T21:00:00Z --full
+rc: 0
+surface: conversation
+role: orchestrator
+rule: owner-steers
+action: launch orchestrator conversation via orch.py launch <spec>
+=== surface --stacked --no-conversations --now 2026-11-20T21:00:00Z
+rc: 0
+surface: subagent
+role: worker
+rule: harness
+action: delegate as subagent
+=== surface --stacked --no-conversations --now 2026-11-20T21:00:00Z --full
+rc: 0
+surface: subagent
+role: worker
+rule: harness
+action: delegate as subagent

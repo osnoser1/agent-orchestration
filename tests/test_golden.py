@@ -185,7 +185,10 @@ def matrix():
         ["item", "sync", item_plan, "--now", NOW],
         ["item", "handoff", item_plan, "--now", NOW],
     ]
-    return {"select": sel, "classify": classify, "history": history, "launch": launch, "escalate": escalate, "land-check": land_check,
+    surface = [["surface", *flags, "--now", NOW] for flags in (
+        [], ["--phases", "3"], ["--owner-steers", "--approved"], ["--stacked", "--no-conversations"],
+    )]
+    return {"select": sel, "classify": classify, "surface": surface, "history": history, "launch": launch, "escalate": escalate, "land-check": land_check,
             "item": item, "plan-check": plan_check, "retro-check": retro_check, "exhaust": exhaust, "tick": tick, "ledger-check": ledger_check,
             "review-round": review_round, "rebalance": rebalance, "prod-check": prod_check, "report": report,
             "board": [["board", "--plans-dir", "<TMP>", *flags, "--now", NOW] for flags in ([], ["--json"], ["--publish", "<TMP>/board.json"])]
