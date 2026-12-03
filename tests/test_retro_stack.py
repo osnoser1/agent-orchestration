@@ -1193,6 +1193,22 @@ class SurfaceTests(RetroWorkspace):
         self.assertEqual(self.orch("surface", "--phases", "5", "--approved")[0], 0)
         self.assertEqual(self.orch("surface", "--expected-hours", "nan")[0], 1)
 
+    def test_surface_compares_repo_names_and_aliases_without_case(self):
+        (self.root / ".agents").mkdir()
+        (self.root / ".agents/orchestration.md").write_text("- Repo-name: Example-App\n")
+        self.assets.write_text("preferences: {ledger: {repo_aliases: {Legacy-App: example-app}}}\n")
+        for repo in ("EXAMPLE-APP", "legacy-APP"):
+            with self.subTest(repo=repo):
+                rc, out = self.orch("surface", "--repo", repo)
+                self.assertEqual(rc, 0, out)
+                self.assertIn("rule: bounded-work", out)
+        checkout = self.root / "wt-fixture"
+        checkout.mkdir()
+        rc, out = self.orch("surface", "--repo", "example-app", cwd=checkout)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("note: current repository name is unknown", out)
+        self.assertIn("rule: bounded-work", out)
+
     def test_surface_rule_is_carried_through_selection_history_and_board(self):
         model = "gpt-6-2-sol"
         selection = ("--role", "orchestrator", "--ref", "work", "--surface-rule", "phases")

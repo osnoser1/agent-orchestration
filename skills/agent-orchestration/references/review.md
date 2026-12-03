@@ -35,6 +35,6 @@ Reach this file at the reviewer step and for every re-review. Filters and rankin
 
 When a review signal is configured, add `--reviewer <P:M@E> --implementer <model> --report <link>` to the round. Log both attempts with their verified `--effective` selections. The reviewer run posts the signal. `Review-attest: orchestrator-with-run-id` allows the orchestrator to relay that run and report if the reviewer cannot post.
 
-Read the forge signal and verify its author against the harness. Pass JSON fields `signal`, `run_id`, `provider`, `model`, `head`, and `posted_by` (`reviewer` or `orchestrator`) to `land-check --attestation <file>`. Include `author_run_id` for reviewer posts and `report` for relays.
+A configured review signal requires an attestation for the exact current head, even when `land-check` finds equivalent patch evidence. Read the forge signal and verify its author against the harness. Pass JSON fields `signal`, `run_id`, `provider`, `model`, `head`, and `posted_by` (`reviewer` or `orchestrator`) to `land-check --attestation <file>`. Include `author_run_id` for reviewer posts and `report` for relays.
 
 *Done when*: `land-check` accepts both effective attempts and the current review with a clean or non-blocking decision, or landing is held.

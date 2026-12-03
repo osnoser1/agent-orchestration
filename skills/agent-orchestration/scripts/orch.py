@@ -3150,9 +3150,12 @@ def surface_cmd(a):
     project = _map(policy.get("Surface"))
     options = {key: _process_option(project, key, value, SURFACE_DEFAULTS[key], _PROCESS_MAPS["Surface"][key])
                for key, value in _surface_preferences(assets).items()}
-    aliases = _repo_aliases(assets)
-    target = _alias_repo(a.repo, aliases) if a.repo else None
-    other_repo = target is not None and target != _log_repo(None, aliases, root)
+    aliases = {alias.casefold(): name.casefold() for alias, name in _repo_aliases(assets).items()}
+    current = _log_repo(None, {}, root) if a.repo else None
+    if a.repo and current is None:
+        print("note: current repository name is unknown; set Repo-name to enable comparison")
+    other_repo = bool(a.repo and current and _alias_repo(a.repo.casefold(), aliases)
+                      != _alias_repo(current.casefold(), aliases))
     triggers = (
         a.owner_steers and options["orchestrator_on_owner_steers"],
         other_repo and options["orchestrator_on_other_repo"],
@@ -10247,7 +10250,7 @@ def _collect_plan_refs(plans, options):
         default_repo = _plan_repo(plan, options) if plan["span"] else None
         for row in _item_rows(plan):
             kind = _state_kind(row["state"], options)
-            if not row["wide"] or kind in ("done", "blocked") or _STATE_BLOCKER.search(
+            if not row["wide"] or kind in (None, "done", "blocked") or _STATE_BLOCKER.search(
                     _WAITING_FOR_REVIEW.sub("", row["state"])):
                 continue
             refs, row["refs_complete"] = _forge_refs(row["ref"], default_repo, options["forge_batch_size"])
@@ -10310,6 +10313,7 @@ _HANDOFF_SECRET_FIELD = re.compile(
     r"[\w.-]*|(?:[\w.-]+[._-])?auth|pass)[\"'*`]*\s*[:=]\s*\S.*$"
 )
 _HANDOFF_AUTH_HEADER = re.compile(r"(?i)^\s*[\"'*`]*authorization[\"'*`]*\s*[:=].*$|\bauthorization\s*:\s*Basic\s+\S+")
+_HANDOFF_PASSWORD_WORD = re.compile(r"""(?i)\b(password|passwd|pwd)([ \t]+)(?:"[^"]*"|'[^']*'|(?=\S*(?:\d|[^\w\s-]))\S+)""")
 _HANDOFF_CREDENTIAL_URL = re.compile(r"(?<=://)[^\s/@]+@")
 _HANDOFF_BEARER = re.compile(r"(?i)\bBearer\s+\S+")
 _HANDOFF_TOKEN = re.compile(
@@ -10322,6 +10326,7 @@ def _handoff_text(value):
     value = _HANDOFF_PEM.sub("<redacted>", value)
     value = _HANDOFF_SECRET_FIELD.sub("<redacted>", value)
     value = _HANDOFF_AUTH_HEADER.sub("<redacted>", value)
+    value = _HANDOFF_PASSWORD_WORD.sub(r"\1\2<redacted>", value)
     value = _HANDOFF_CREDENTIAL_URL.sub("<redacted>@", value)
     value = _HANDOFF_BEARER.sub("Bearer <redacted>", value)
     value = _HANDOFF_TOKEN.sub("<redacted>", value)

@@ -44,7 +44,7 @@ Start the section (recommended) with the prose intro line `Repository policy for
 | `Review` | Review skills or checklists the reviewer must apply (named explicitly in review briefs). |
 | `PR` | Skill or workflow used to open or update pull requests (named explicitly in PR briefs). |
 | `Land` | Exact command or process used in Step 5 (Land). |
-| `Conversations` | `surface` requires owner approval for `ask` or repo-specific guidance. `allow` and an omitted field defer to `preferences.new_conversations` (default `ask`). |
+| `Conversations` | With `ask` or free text, `surface` asks for owner approval. With `allow` or an omitted field, `surface` follows `preferences.new_conversations` (default `ask`). |
 | `Evidence` | Verification evidence expected by change type (`references/verification.md`), scaled by `preferences.evidence` in `assets.yaml` (Precedence 2). |
 | `Checkpoints` | User-visible surfaces or taste choices that trigger a design checkpoint (`references/verification.md`). |
 | `Retro land` | Command that re-checks a `retro` issue's PR against its label's `<lane>` on the SHA to be queued or merged and returns the lane and verifier to apply (`references/improvement.md`). |
