@@ -10486,7 +10486,7 @@ def _conversation_steps(a, pdir, assignments):
                  "provider:model pairs or @file. Carry over dispatch-specific flags and follow select's action.")
     if codex:
         steps.append("After an in-place Codex selection, resume the same ID from its original working directory with --model and model_reasoning_effort.")
-        steps.append("If selection requires another provider, use the handoff below to launch its CLI.")
+        steps.append("Apply the selected option through this harness. If none can continue this session, follow the selection action.")
     elif kind == "quota":
         steps.append(f"If select permits a switch in place, switch the worker to the selected model and send {_CONTINUE_WORK}")
     else:
