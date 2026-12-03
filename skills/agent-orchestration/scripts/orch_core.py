@@ -30,6 +30,7 @@
   orch.py land-check --ref R --risk low|medium|high [--base SHA [--head SHA]] [--available ...]
   orch.py policy    [--repo DIR] [--check] [--catalog F] [--assets F]
   orch.py item      <plan> <id-or-title> [--state STATE] | item sync <plan> [--apply] | item handoff <plan>
+  orch.py decide    <plan> <id> "<decision>" [--source THREAD]
   orch.py plan-check <plan.md> [--max-lines N] [--max-kb N]
   orch.py ledger-check [--repo NAME] [--repo-dir DIR] [--migrate] [--plans-dir DIR] [--ledger F] [--assets F] [--now ISO]
   orch.py retro-check --repo NAME [--dispatch ITEM | --file GROUP --claim ID [--rows N,... | --issue REF | --release]]
@@ -47,7 +48,6 @@ Exit codes (only the final `action:` line carries the decision):
      escalation, conversation authorization, or a landing or production hold
   4  quota hit (probe >= exhausted_threshold, or select / exhaust found only exhausted providers)
   5  defer refused: a usable model exists (dispatch or stage now)
-
 Each command ends with a decision line. Compact output caps lists at 10. Use `--full` for every detail.
 `<command> --help` shows one example (tests/test_output_contract.py).
 """
@@ -4359,7 +4359,7 @@ def _run_scheduled_codex_resume(thread_id, payload):
         env["CODEX_HOME"] = home
     sessions = os.path.join(home or "~/.codex", "sessions")
     try:
-        rows, _ = _adapt_listings("codex", [sessions], len(thread_id), {thread_id})
+        rows, _, _ = _adapt_listings("codex", [sessions], len(thread_id), {thread_id})
         row = rows.get(thread_id, {})
         if (row.get("status"), row.get("last_run_outcome")) != ("idle", "quota"):
             _action("check the session's current status before manually continuing it")
@@ -10589,7 +10589,7 @@ def _observe_tick(a, ap, now, options, snapshot, threads, plan_path, state_path,
 
 _CONVERSATION_STATUSES = ("queued", "running", "waiting", "idle", "unknown")
 _CONVERSATION_OUTCOMES = ("unknown", "completed", "failed", "interrupted", "cancelled", "quota")
-_CONVERSATION_ALERTS = ("stalled", "failed", "interrupted", "cancelled", "quota", "finished-unreported", "no-thread")
+_CONVERSATION_ALERTS = ("stalled", "failed", "interrupted", "cancelled", "quota", "finished-unreported", "no-thread", "not open")
 _CONTINUE_WORK = '"Continue the assigned work and report the outcome."'
 
 
@@ -10681,11 +10681,13 @@ def _codex_rollout(path):
 def _codex_listing_rows(paths, _max_id_chars, wanted_ids=None):
     files = {}
     directory = False
+    unreadable = []
+
     for arg in paths:
         path = os.path.realpath(os.path.expanduser(arg))
         if os.path.isdir(path):
             directory = True
-            for folder, dirs, names in os.walk(path):
+            for folder, dirs, names in os.walk(path, onerror=unreadable.append):
                 dirs.sort()
                 for name in sorted(fnmatch.filter(names, "rollout-*.jsonl")):
                     # The canonical basename starts with rollout-<19-character timestamp>-.
@@ -10702,9 +10704,12 @@ def _codex_listing_rows(paths, _max_id_chars, wanted_ids=None):
             rows.append(_codex_rollout(path))
         except (ValueError, OSError):
             skipped += 1
-    if not rows and (files or wanted_ids is None or not directory):
+    if not rows and (files or unreadable or not directory):
         raise ValueError("provide readable Codex rollouts with session metadata, or use App Server status in tick --snapshot")
-    return rows, [f"skipped {skipped} unreadable or invalid Codex rollout(s)"] if skipped else []
+    notes = [f"skipped {skipped} unreadable or invalid Codex rollout(s)"] if skipped else []
+    if unreadable:
+        notes.append(f"skipped {len(unreadable)} unreadable Codex session directories")
+    return rows, notes, "open" if directory else None
 
 
 _T3_LISTING = {
@@ -10738,7 +10743,8 @@ def _t3_listing_rows(paths, max_id_chars, _wanted_ids=None):
     observations, invalid_ids = {}, []
     for path in paths:
         data = _map(_read_json(os.path.expanduser(path)))
-        page = _map(data.get("structuredContent", data)).get(adapter["rows"])
+        listing = _map(data.get("structuredContent", data))
+        page = listing.get(adapter["rows"])
         if not isinstance(page, list):
             raise ValueError(f"provide t3 listing JSON with a {adapter['rows']} array")
         for thread in page:
@@ -10753,16 +10759,19 @@ def _t3_listing_rows(paths, max_id_chars, _wanted_ids=None):
             if tid not in observations or order > observations[tid][0]:
                 observations[tid] = (order, row)
     rows = [row for _, row in observations.values()]
-    return rows + invalid_ids, []
+    coverage = ("open" if listing["nextCursor"] is None else "partial") if "nextCursor" in listing else None
+    return rows + invalid_ids, [], coverage
 
 
 _LISTING_ADAPTERS = {"codex": _codex_listing_rows, "t3": _t3_listing_rows}
 
 
 def _adapt_listings(harness, paths, max_id_chars, wanted_ids=None):
-    rows, notes = _LISTING_ADAPTERS[harness](paths, max_id_chars, wanted_ids)
+    rows, notes, coverage = _LISTING_ADAPTERS[harness](paths, max_id_chars, wanted_ids)
     threads, validation_notes = _conversation_snapshot({"threads": rows}, max_id_chars)
-    return threads, notes + validation_notes
+    notes += validation_notes
+    listing = {"harness": harness, "coverage": coverage} if coverage and (coverage != "open" or not notes) else {}
+    return threads, notes, listing
 
 
 def snapshot_cmd(a):
@@ -10774,8 +10783,11 @@ def snapshot_cmd(a):
         _action("pass --from for a supported snapshot adapter")
         return 1
     try:
-        threads, notes = _adapt_listings(adapter, a.listings, options["thread_id_max_chars"])
-        payload = json.dumps({"threads": list(threads.values())}, ensure_ascii=False) + "\n"
+        threads, notes, listing = _adapt_listings(adapter, a.listings, options["thread_id_max_chars"])
+        data = {"threads": list(threads.values())}
+        if listing:
+            data["listing"] = listing
+        payload = json.dumps(data, ensure_ascii=False) + "\n"
         if a.out:
             _atomic_text(os.path.expanduser(a.out), payload)
         else:
@@ -10856,7 +10868,9 @@ def _active_conversation_items(rows, options):
             and len(index[r["id"]]) == 1 and _state_kind(r["state"], options) == "in-progress"}
 
 
-def _conversation_observations(pdir, threads, options, now):
+def _conversation_observations(pdir, threads, options, now, listing):
+    complete = listing.get("coverage") == "open"
+    harness = listing.get("harness")
     for slug, path, legacy_path in _board_paths(pdir, os.listdir(pdir)):
         if not path:
             continue
@@ -10873,8 +10887,12 @@ def _conversation_observations(pdir, threads, options, now):
                 thread = threads.get(tid)
                 if thread is not None:
                     kind = _conversation_classification(thread, options, now)
+                elif tid is None:
+                    kind = "no-thread"
+                elif complete and (harness == "t3" or (harness == "codex" and _codex_session_id(tid))):
+                    kind = "not open"
                 else:
-                    kind = "no-thread" if tid is None else "unobserved"
+                    kind = "unobserved"
                 record = {"plan": slug, "item": item, "thread": tid, "owning_thread": owner, "classification": kind}
                 if thread:
                     if thread.get("harness") == "codex":
@@ -10918,10 +10936,11 @@ def _conversation_steps(a, pdir, assignments):
     if kind == "cancelled":
         decision = "whether to keep the worker stopped or authorize a replacement"
         return [f"decide {decision}" if alert["owning_thread"] else f"ask the owning orchestrator {decision}"]
-    if kind == "finished-unreported":
+    if kind in ("finished-unreported", "not open"):
         command = _conversation_item_action(a, pdir, alert, None, "--state", "<state>")
-        return ["collect the worker's result and fill <state> with the resulting plan state",
-                *_conversation_command("Run: ", command)]
+        step = ("confirm the outcome and update the item" if kind == "not open" else
+                "collect the worker's result and fill <state> with the resulting plan state")
+        return [step, *_conversation_command("Run: ", command)]
     codex = alert.get("harness") == "codex"
     if kind not in ("quota", "failed"):
         if codex:
@@ -10970,9 +10989,11 @@ def _conversation_groups(alerts, claimed, day):
     groups = {}
     for alert in alerts:
         owner, tid = alert["owning_thread"], alert["thread"]
-        # Missing associations have no thread to deduplicate, so claim by item.
         recipient = owner or [alert["plan"]]
-        key = json.dumps([recipient, tid] if tid else [recipient, alert["plan"], alert["item"]])
+        if alert["classification"] == "not open":
+            key = json.dumps(["not open", alert["plan"], alert["item"]])
+        else:
+            key = json.dumps([recipient, tid] if tid else [recipient, alert["plan"], alert["item"]])
         if claimed.get(key) != day:
             groups.setdefault(owner, {}).setdefault(key, []).append(alert)
     return groups
@@ -10995,9 +11016,10 @@ def _claim_conversations(state_path, alerts, now, day, mine):
     return groups, selected
 
 
-def _conversation_refresh(unobserved, budget):
+def _conversation_refresh(unobserved, budget, partial):
     labels = [shlex.quote(tid) for tid in unobserved]
-    prefix, suffix = "refresh the snapshot to include ", " and rerun tick"
+    prefix = "refresh the snapshot to include " if partial else "provide verified observations for "
+    suffix = " and rerun tick"
     if _FULL:
         return prefix + ", ".join(labels) + suffix
     for n in range(min(CAP, len(labels)), 0, -1):
@@ -11022,15 +11044,19 @@ def _batch_tick(a, pdir, options):
         max_id_chars = options["board"]["thread_id_max_chars"]
         if a.harness:
             wanted_ids = _active_worker_ids(pdir, options["board"]) if a.harness == "codex" else None
-            threads, notes = _adapt_listings(a.harness, a.snapshot, max_id_chars, wanted_ids)
+            threads, notes, listing = _adapt_listings(a.harness, a.snapshot, max_id_chars, wanted_ids)
         else:
-            threads, notes = _conversation_snapshot(_read_json(os.path.expanduser(a.batch_snapshot)), max_id_chars)
+            data = _read_json(os.path.expanduser(a.batch_snapshot))
+            threads, notes = _conversation_snapshot(data, max_id_chars)
+            listing = _map(data.get("listing"))
+            if notes and listing.get("coverage") == "open":
+                listing = {}
     except (ValueError, OSError) as exc:
         decision = str(exc) if type(exc) is ValueError else "provide readable conversation snapshot JSON"
         print("error: 1 problem(s); action: " + decision)
         return 1
     try:
-        observations = list(_conversation_observations(pdir, threads, options, now))
+        observations = list(_conversation_observations(pdir, threads, options, now, listing))
         alerts = [row for row in observations if row["classification"] in _CONVERSATION_ALERTS]
         day = _nudge_day(now, options["board"])
         groups, selected = _claim_conversations(os.path.join(pdir, _CONVERSATION_STATE), alerts, now, day, a.mine)
@@ -11060,9 +11086,13 @@ def _batch_tick(a, pdir, options):
             if alert["classification"] == "stalled":
                 evidence = f" (last activity {alert['last_activity_at']}; limit {alert['stall_minutes']} min)"
             first, *steps = _conversation_steps(a, pdir, assignments)
-            print(f"  {alert['classification']}{evidence} for {location}: {first}")
-            if alert["thread"]:
-                print(f"    Worker ID: {alert['thread']}")
+            if alert["classification"] == "not open":
+                print(f"  {location} | not open: {first}")
+            else:
+                print(f"  {alert['classification']}{evidence} for {location}: {first}")
+            for line in _capped(f"Worker ID: {tid}" for tid in dict.fromkeys(
+                    row["thread"] for row in assignments if row["thread"])):
+                print("    " + line)
             for step in steps:
                 print("    " + step)
         if overflow := len(groups[owner]) - len(records):
@@ -11079,7 +11109,10 @@ def _batch_tick(a, pdir, options):
     unobserved = list(dict.fromkeys(r["thread"] for r in observations if r["classification"] == "unobserved"))
     if unobserved:
         budget = PLAN_LINE_MAX - len("action: " + "; ".join(decisions + [""]))
-        decisions.append(_conversation_refresh(unobserved, budget))
+        partial = listing.get("coverage") == "partial" and any(tid not in threads for tid in unobserved)
+        decisions.append(_conversation_refresh(unobserved, budget, partial))
+    elif listing.get("coverage") == "partial":
+        decisions.append("refresh the snapshot with the remaining open listing pages and rerun tick")
     _action("; ".join(decisions) or "none")
     return 0
 
@@ -11203,7 +11236,7 @@ def _state_span(lines):
 _ITEM_COLS = (("owner", r"needs owner"), ("id", r"^(?:id|item id)$"), ("item", r"item|program|work"),
               ("what", r"what|change"), ("state", r"state|status"), ("ref", r"pr|issue|ref|link"),
               ("note", r"^notes?$"), ("after", r"^(?:after|depends on)$"), ("updated", r"^(?:updated|updated at)$"),
-              ("threads", r"^threads?$"))
+              ("threads", r"^threads?$"), ("decisions", r"^decisions$"))
 _ITEM_HEADERS = {"id": "ID", "item": "Item", "state": "State", "ref": "PR / issue", "owner": "Needs owner",
                  "note": "Note", "after": "After", "updated": "Updated"}
 _OWNER_RE = re.compile(r"(?i)^(?:(no)|yes\s*:\s*(\S.*))$")
@@ -11529,8 +11562,9 @@ def _write_items(plan, rows, now):
         head, columns = [], {}
     eol = next((chars for ln in lines if (chars := ln[len(ln.rstrip("\r\n")):])), "\n")
     headers = dict(_ITEM_HEADERS)
-    if any("threads" in (r.get("changes") or {}) for r in rows):
-        headers["threads"] = "Threads"
+    for key, label in (("threads", "Threads"), ("decisions", "Decisions")):
+        if any(key in (r.get("changes") or {}) for r in rows):
+            headers[key] = label
     for key, heading in headers.items():
         if key not in columns:
             columns[key] = len(head)
@@ -12029,6 +12063,104 @@ def _advance_items(plan, options, receipts, skip=()):
     _action("; then ".join(decisions) or "none")
 
 
+def _item_decisions(row):
+    raw = row.get("decisions")
+    if not raw:
+        return []
+    try:
+        entries = json.loads(raw)
+    except ValueError:
+        entries = None
+    if not isinstance(entries, list) or any(
+            not isinstance(entry, dict) or any(not isinstance(entry.get(k), str) or not entry[k].isprintable()
+                                               for k in ("at", "text"))
+            or (entry.get("source") is not None and
+                (not isinstance(entry["source"], str) or not entry["source"].isprintable()))
+            for entry in entries):
+        raise ValueError("repair the item's Decisions cell")
+    return entries
+
+
+def _plan_owner(plan, limit):
+    owner = _owning_thread(plan, {}, limit)
+    if owner is None:
+        with suppress(OSError, ValueError):
+            snapshot = plan["path"].removesuffix(".md") + _THREAD_SNAPSHOT
+            owner = _owning_thread(plan, _read_snapshot(snapshot), limit)
+    return owner
+
+
+def decide_cmd(a):
+    _begin(a)
+    ap = _opt_str(a, "assets") or def_assets()
+    options = _board_options(_assets_at(ap), _project_options(a.repo))
+    limit = options["thread_id_max_chars"]
+    path = _item_path(a, a.plan, ap)
+    text, source = a.decision.strip(), a.source
+    if not _ITEM_ID.fullmatch(a.item):
+        _action("pass an existing item ID")
+        return 1
+    if not text or not text.isprintable() or (source is not None and not _thread_id(source, limit)):
+        _action("pass a nonempty single-line decision and a valid source thread ID")
+        return 1
+
+    def target(plan):
+        row = _item_target(plan, a.item)
+        if row is None or row["id"] != a.item or row["needs"] is None:
+            raise ValueError("use the ID of an existing item with a valid Needs owner cell")
+        return row
+
+    owner = None
+    try:
+        os.stat(path)
+        with _file_lock(path + ".items.lock"):
+            plan = _read_plan(path, strict=True)
+            row = target(plan)
+            owner = _plan_owner(plan, limit)
+            decisions = _item_decisions(row)
+            latest = decisions[-1] if decisions else {}
+            if row["needs"] or (latest.get("text"), latest.get("source")) != (text, source):
+                now = get_now(a.now)
+                decisions.append({"at": now.astimezone(timezone.utc).isoformat(timespec="seconds"),
+                                  "text": text, "source": source})
+                row["changes"] = {"owner": "no", "decisions": json.dumps(decisions, ensure_ascii=False)}
+                if _state_kind(row["state"], options) == "needs-owner":
+                    row["changes"]["state"] = options["state_prefixes"]["blocked"][0]
+                _write_items(plan, _item_rows(plan), now)
+    except (OSError, UnicodeError):
+        try:
+            plan = _read_plan(path, strict=True)
+            target(plan)
+            owner = _plan_owner(plan, limit)
+        except (OSError, UnicodeError, ValueError):
+            pass
+        return _route_decision(path, a.item, text, source, owner, recorded=False)
+    except ValueError as exc:
+        _action(str(exc))
+        return 1
+    return _route_decision(path, a.item, text, source, owner, recorded=True)
+
+
+def _route_decision(path, item, text, source, owner, *, recorded):
+    origin = f" (received in {source})" if source else ""
+    message = f"Owner decision for {os.path.basename(path)}/{item}{origin}: {text}"
+    if not recorded:
+        message += " Record this decision on the item with orch.py decide."
+        print("note: the decision could not be saved to the plan")
+    if _FULL or len("message: " + message) <= PLAN_LINE_MAX:
+        print("message: " + message)
+        detail = "send the message above to"
+    else:
+        detail = "rerun with --full to get the message, then send it to"
+    if owner:
+        _action(f"{detail} {shlex.quote(owner)}" if source != owner or not recorded else "continue from the recorded decision")
+    elif recorded:
+        _action("add Owner thread: <id> to the plan and rerun decide to route the recorded decision")
+    else:
+        _action("find the owning thread and send the decision so it can record it")
+    return 0 if recorded else 1
+
+
 def item_cmd(a):
     _begin(a)
     mode = a.plan if a.plan in ("sync", "handoff", "ready") else None
@@ -12105,6 +12237,7 @@ def item_cmd(a):
             row = _item_target(plan, a.item.strip())
             if row is None or not row["wide"]:
                 raise ValueError("use a readable item row or pass --new to create it")
+            decisions = _item_decisions(row)
         else:
             os.stat(path)
             with _file_lock(path + ".items.lock"):
@@ -12112,6 +12245,7 @@ def item_cmd(a):
                 if not plan["span"]:
                     raise ValueError("use a plan with a Current state section")
                 row = _apply_item(plan, a.item.strip(), changes, options, new=a.new, replace_thread=a.replace_thread)
+                decisions = _item_decisions(row) if not changes or a.json else []
                 _write_items(plan, _item_rows(plan) or [row], now)
                 if "state" in changes and _state_kind(changes["state"], options) == "done":
                     retired = _retire_item_dispatches(path, {row["id"]})
@@ -12130,11 +12264,14 @@ def item_cmd(a):
             a, None, path, row["id"], "--thread=<id>")
     if a.json:
         print(json.dumps({"id": row["id"], "title": row["title"], "state": state, "threads": threads,
+                          **({"decisions": decisions} if decisions else {}),
                           "decision": "action: " + decision}, ensure_ascii=False))
         return 0
     if retired:
         print(f"note: retired {retired} pending dispatch receipt(s) for the closed item")
     print(f"item: {_shown(row['id'], 40)} {_shown(row['title'], 130)} -> {_shown(state, 80)}")
+    if decisions:
+        print("owner decision: " + _shown(decisions[-1]["text"], 135))
     _action(decision)
     return 0
 
@@ -12434,6 +12571,16 @@ def _board_conversation_lines(a, pdir, alerts, now):
         yield _more(len(alerts) - CAP)
 
 
+def _board_item_json(row, keys, path):
+    data = {**{k: row[k] for k in keys}, "needs_owner": row["needs"], "updated_at": row["updated"] or None}
+    if row["group"] == "needs-owner":
+        data["plan_path"] = path
+    with suppress(ValueError):
+        if decisions := _item_decisions(row):
+            data["decisions"] = decisions
+    return data
+
+
 def _board_json(pdir, plans, nudges, skipped, unreadable, n_owner, options, decision, notes):
     item_keys = ("item", "title", "id", "state", "ref", "decision", "note", "after", "effective_state",
                  "group", "lagging", "readiness", "blockers", "threads")
@@ -12445,8 +12592,7 @@ def _board_json(pdir, plans, nudges, skipped, unreadable, n_owner, options, deci
         "notes": notes,
         "plans": [
             {**{k: p[k] for k in plan_keys}, "nudge": nudges.get(p["plan"]),
-             "items": [{**{k: row[k] for k in item_keys}, "needs_owner": row["needs"],
-                        "updated_at": row["updated"] or None} for row in p["rows"]],
+             "items": [_board_item_json(row, item_keys, p["path"]) for row in p["rows"]],
              "threads": [{k: t[k] for k in ("id", "ref", "role", "state", "surface", "surface_rule") if k in t}
                          for t in p["threads"]]}
             for p in plans.values()
@@ -12517,7 +12663,8 @@ def board_cmd(a):
     if a.reconcile or options["reconcile"]:
         wanted = _collect_plan_refs((p for p, _ in records.values()), options)
         states = _forge_states(wanted, options, ap, now)
-    plans = {n: {"plan": n, "has_items": plan["layout"] is not None,
+    plans = {n: {"plan": n, "path": os.path.abspath(plan["path"]) if "path" in plan else None,
+                 "has_items": plan["layout"] is not None,
                  "needs_table": bool(plan["span"] and plan["layout"] is None),
                  **_plan_status(plan, snapshot, options, now, states)} for n, (plan, snapshot) in records.items()}
     rows = [(n, row) for n, plan in plans.items() for row in plan["rows"]]
@@ -12602,11 +12749,26 @@ def board_cmd(a):
     for line in _board_conversation_lines(a, pdir, alerts, now):
         print(line)
     owner = lambda r: "yes, " + cell(r["decision"]) if r["needs"] else "no" if r["needs"] is False else f"? ({cell(r['problem'])})"
-    lines = [f"{cell(pl)}: {cell(r['item'])} | {cell(r['state'])} | {cell(r['ref'])} | needs owner: {owner(r)}"
-             f" | {cell(r['id'])}: {r['group']}, {r['readiness']}"
-             + (" (forge done)" if r["lagging"] else "")
-             + (f" ({cell(r['blockers'][0])})" if r["blockers"] and r["group"] != "needs-owner" else "")
-             for pl, r in sorted(rows, key=lambda x: x[1]["group"] != "needs-owner")]
+    lines = []
+    for pl, r in sorted(rows, key=lambda x: x[1]["group"] != "needs-owner"):
+        line = (f"{cell(pl)}: {cell(r['item'])} | {cell(r['state'])} | {cell(r['ref'])} | needs owner: {owner(r)}"
+                f" | {cell(r['id'])}: {r['group']}, {r['readiness']}"
+                + (" (forge done)" if r["lagging"] else "")
+                + (f" ({cell(r['blockers'][0])})" if r["blockers"] and r["group"] != "needs-owner" else ""))
+        if r["group"] == "needs-owner":
+            route = f" | plan {shlex.quote(plans[pl]['path'])} | item {r['id']}"
+            if not _FULL and len(line + route) > PLAN_LINE_MAX:
+                if len(route) > PLAN_LINE_MAX - 80:
+                    route = " | rerun board with --full or --json for the plan path and item ID"
+                line = _shown(line, PLAN_LINE_MAX - len(route))
+            line += route
+        with suppress(ValueError):
+            if r["group"] != "needs-owner" and (decisions := _item_decisions(r)):
+                answer = f" | owner decision: {cell(decisions[-1]['text'])}"
+                if not _FULL and len(line + answer) > PLAN_LINE_MAX:
+                    line = _shown(line, PLAN_LINE_MAX - len(answer))
+                line += answer
+        lines.append(line)
     lines += [f"{cell(pl)}: unreadable plan file" for pl in unreadable] + [f"{cell(pl)}: no Items table in Current state" for pl in no_table]
     lines += [f"{cell(p['plan'])}: {cell(t['id'])} | {t['role']} | {cell(t['state'])} | {cell(t['ref'])}"
               for p in plans.values() for t in p["threads"]]
@@ -12658,6 +12820,7 @@ EXAMPLES = {  # one example per subcommand, shown at the end of `<command> --hel
     "prod-check": "prod-check --target deploy/live/app --landed",
     "report": "report --event resource-42 --kind resource-release --conversation-language es",
     "board": "board --mine owner-thread",
+    "decide": 'decide plan.md item-a "Use the current scope" --source coordinator',
 }
 
 
@@ -12700,7 +12863,7 @@ def build_parser():
             p.add_argument("--now", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust", "review-round", "select", "item", "scope") else None)
         elif n in ("policy", "classify"):
             p.add_argument("--assets")
-        if n not in ("log", "surface", "classify", "plan-check", "ledger-check", "retro-check", "tick", "snapshot", "board", "item", "prod-check", "report"):
+        if n not in ("log", "surface", "classify", "plan-check", "ledger-check", "retro-check", "tick", "snapshot", "board", "item", "decide", "prod-check", "report"):
             p.add_argument("--catalog", help=argparse.SUPPRESS if n in ("defer", "exhaust", "review-round") else None)
         if n == "check":
             p.add_argument("--lockfile")
@@ -12924,6 +13087,13 @@ def build_parser():
             p.add_argument("--check-plan", action="store_true", help=argparse.SUPPRESS)
             p.add_argument("--complete-event", metavar="RUN", help=argparse.SUPPRESS)
             p.add_argument("--skip", metavar="ID", action="append", default=[], help=argparse.SUPPRESS)
+        if n == "decide":
+            p.add_argument("plan", help="plan file or slug")
+            p.add_argument("item", metavar="id", help="existing item ID")
+            p.add_argument("decision", help="the owner's decision")
+            p.add_argument("--source", metavar="THREAD", help="conversation where the owner answered")
+            p.add_argument("--repo", metavar="DIR", help="repository policy for the plan")
+            p.add_argument("--plans-dir", metavar="DIR", help="plan files (default: plans/ next to assets.yaml)")
         if n in ("board", "tick"):
             p.add_argument("--mine", metavar="THREAD", help="show work owned by this conversation")
         if n in ("snapshot", "tick"):
@@ -13124,6 +13294,7 @@ def main():
         "land-check": land_check_cmd,
         "policy": policy_cmd,
         "item": item_cmd,
+        "decide": decide_cmd,
         "plan-check": plan_check_cmd,
         "ledger-check": ledger_check_cmd,
         "retro-check": retro_check_cmd,

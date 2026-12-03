@@ -99,6 +99,7 @@ python3 skills/agent-orchestration/scripts/orch.py prod-check --target deploy/li
 python3 skills/agent-orchestration/scripts/orch.py report --event ready-42 --kind update --conversation-language es
 python3 skills/agent-orchestration/scripts/orch.py retro-check --repo my-app
 python3 skills/agent-orchestration/scripts/orch.py item queue.md "Write deployment checks" --state pending
+python3 skills/agent-orchestration/scripts/orch.py decide queue.md review "Use the current scope" --source coordinator
 python3 skills/agent-orchestration/scripts/orch.py board --mine owner-thread   # your plans, decisions, and conversation alerts
 python3 skills/agent-orchestration/scripts/orch.py policy --check
 python3 skills/agent-orchestration/scripts/orch.py check

@@ -40,6 +40,100 @@ class PlanItems(unittest.TestCase):
     def board(self, *args, **kwargs):
         return json.loads(self.run_orch("board", "--json", *args, **kwargs))["plans"][0]
 
+    def test_decide_routes_and_records_an_answer_without_overwriting_item_fields(self):
+        self.plan.write_text(HEADER + "- Owner thread: owner-a\n", encoding="utf-8")
+        row = json.loads(self.run_orch("item", "sample", "Prepare rollout", "--needs-owner", "Which scope?",
+                                       "--note", "Keep this note", "--thread", "worker-a", "--json"))
+        item = row["id"]
+        self.assertIn(f"plan {self.plan}", self.run_orch("board"))
+        args = ("decide", "sample", item, r"Use A | B\C", "--source", "other-thread")
+        result = self.run_orch(*args)
+        self.assertIn(r"Use A | B\C", result)
+        self.assertEqual(result.splitlines()[-1], "action: send the message above to owner-a")
+        self.run_orch(*args, now="2026-11-20T22:00:00Z")
+        row = self.board()["items"][0]
+        self.assertFalse(row["needs_owner"])
+        self.assertEqual((row["state"], row["note"], row["threads"]), ("pending", "Keep this note", ["worker-a"]))
+        self.assertEqual(row["decisions"], [
+            {"at": "2026-11-20T21:00:00+00:00", "text": r"Use A | B\C", "source": "other-thread"},
+        ])
+        self.assertEqual(json.loads(self.run_orch("item", "sample", item, "--json"))["decisions"], row["decisions"])
+        self.assertIn("owner decision:", self.run_orch("board", "--mine", "owner-a"))
+        self.run_orch("item", "sample", item, "--needs-owner", "When?")
+        self.run_orch("decide", "sample", item, "Tomorrow", now="2026-11-21T21:00:00Z")
+        self.assertEqual([entry["text"] for entry in self.board()["items"][0]["decisions"]],
+                         [r"Use A | B\C", "Tomorrow"])
+
+    def test_decide_rejects_bad_input_and_reports_a_missing_owner(self):
+        item = json.loads(self.run_orch("item", "sample", "Prepare rollout", "--needs-owner", "When?", "--json"))["id"]
+        before = self.plan.read_bytes()
+        for argv in (("missing", "Tomorrow"), (item, "line\nbreak"), (item, "Yes", "--source", "a b")):
+            self.run_orch("decide", "sample", *argv, want=1)
+            self.assertEqual(self.plan.read_bytes(), before)
+        output = self.run_orch("decide", "sample", item, "Tomorrow")
+        self.assertIn("action: add Owner thread:", output)
+        self.assertFalse(self.board()["items"][0]["needs_owner"])
+
+    def test_decide_routes_to_owner_even_if_the_plan_cannot_be_written(self):
+        self.plan.write_text(HEADER + "- Owner thread: owner-a\n", encoding="utf-8")
+        row = json.loads(self.run_orch("item", "sample", "Prepare rollout", "--needs-owner", "When?", "--json"))
+        self.plan.with_suffix(".md.items.lock").unlink(missing_ok=True)
+        self.plan.with_suffix(".md.items.lock").mkdir()
+        before = self.plan.read_bytes()
+        result = self.run_orch("decide", "sample", row["id"], "Tomorrow", "--source", "other-thread", want=1)
+        self.assertIn(": Tomorrow", result)
+        self.assertIn("Record this decision on the item", result)
+        self.assertEqual(result.splitlines()[-1], "action: send the message above to owner-a")
+        self.assertEqual(self.plan.read_bytes(), before)
+
+    def test_decide_uses_configured_blocked_state_for_an_owner_wait(self):
+        self.plan.write_text(HEADER + "- Owner thread: owner-a\n", encoding="utf-8")
+        self.assets.write_text("preferences: {board: {state_prefixes: {needs-owner: [ask], blocked: [paused]}}}\n",
+                               encoding="utf-8")
+        row = json.loads(self.run_orch("item", "sample", "Prepare rollout", "--state", "ask", "--json"))
+        self.run_orch("decide", "sample", row["id"], "Use the current scope", "--source", "owner-a")
+        updated = self.board()["items"][0]
+        self.assertEqual((updated["state"], updated["readiness"]), ("paused", "blocked"))
+        self.assertFalse(updated["needs_owner"])
+
+    def test_open_listings_route_missing_workers_per_item_and_day(self):
+        worker = "00000000-0000-4000-8000-000000000009"
+        for harness in ("t3", "codex"):
+            with self.subTest(harness=harness):
+                plans = self.root / f"{harness}-plans"
+                plans.mkdir()
+                plan = plans / "plan.md"
+                plan.write_text(HEADER + "- Owner thread: owner-a\n"
+                                "| ID | Item | State | Needs owner | Threads |\n|---|---|---|---|---|\n"
+                                f"| first | First | running | no | {worker}, second-worker |\n"
+                                f"| second | Second | running | no | {worker} |\n"
+                                "| done | Done | done | no | done-worker |\n", encoding="utf-8")
+                if harness == "t3":
+                    listing = self.root / "listing.json"
+                    listing.write_text(json.dumps({"threads": [], "nextCursor": "next-page"}))
+                    partial = self.run_orch("tick", "--plans-dir", plans, "--from", harness, listing)
+                    self.assertIn("refresh the snapshot", partial)
+                    self.assertNotIn("not open", partial)
+                    listing.write_text(json.dumps({"threads": [], "nextCursor": None}))
+                else:
+                    listing = self.root / "sessions"
+                    listing.mkdir()
+                args = ("tick", "--plans-dir", plans, "--from", harness, listing)
+                output = self.run_orch(*args)
+                self.assertIn("action: send these steps to owner-a", output)
+                self.assertEqual(output.count("not open: confirm the outcome and update the item"), 2)
+                for item in ("first", "second"):
+                    self.assertIn(f"{item} --state '<state>'", output)
+                self.assertNotIn("refresh the snapshot", output)
+                self.assertNotIn("done-worker", output)
+                self.assertNotIn("orchestrator:", self.run_orch(*args))
+                self.assertIn("plan/second | not open:", self.run_orch(*args, now="2026-11-21T21:00:00Z"))
+                snapshot = self.root / f"{harness}-snapshot.json"
+                self.run_orch("snapshot", "--from", harness, listing, "--out", snapshot)
+                restored = self.run_orch("tick", "--plans-dir", plans, "--snapshot", snapshot,
+                                         now="2026-11-22T21:00:00Z")
+                self.assertEqual(restored.count(" | not open:"), 2)
+
     def test_managed_launch_and_resume_check_plan(self):
         for title in ("API", "UI"):
             self.run_orch("item", "sample", title, "--new")
@@ -436,7 +530,7 @@ class PlanItems(unittest.TestCase):
             self.assertIn(count, first)
         same_day = self.run_orch("tick", *args)
         self.assertNotIn("orchestrator:", same_day)
-        self.assertIn("refresh the snapshot to include unlisted", same_day.splitlines()[-1])
+        self.assertIn("provide verified observations for unlisted", same_day.splitlines()[-1])
         board = json.loads(self.run_orch("board", "--json"))
         alerts = board["stalled_conversations"]
         self.assertEqual({r["classification"] for r in alerts},
@@ -604,7 +698,7 @@ class PlanItems(unittest.TestCase):
         self.assertNotIn("Worker ID: other", out)
         self.assertIn("note: skipped 4 invalid snapshot row(s)", out)
         self.assertIn("duplicate conversation ID", out)
-        self.assertIn("refresh the snapshot to include other, bad-status", out.splitlines()[-1])
+        self.assertIn("provide verified observations for other, bad-status", out.splitlines()[-1])
         snapshot.write_text("{}", encoding="utf-8")
         self.assertIn("provide a threads array", self.run_orch("tick", *args, want=1))
 

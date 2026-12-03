@@ -1,0 +1,127 @@
+{
+  "id": "route-owner-decision",
+  "prompt": "The owner just answered here: use the current scope. The question belongs to another thread's plan. Handle the answer before ending this turn.",
+  "context": {
+    "current_thread": "example-coordinator",
+    "plans_dir": "decision-plans",
+    "clock": "2026-11-20T21:00:00Z"
+  },
+  "passages": [
+    [
+      "SKILL.md",
+      "from any thread in the same turn.",
+      "0f03d7a51a2e52a81cdf309640645ba351aba3bbbe55b3e45a7304b16931e34e"
+    ],
+    [
+      "references/supervision.md",
+      "Before repeating a question, read",
+      "63f81d0f85b2984323d6f801cbe2f4df6ffb93d8462b467abfdf353d19fdbce7"
+    ]
+  ],
+  "replay": [
+    {
+      "call": {
+        "action": "board",
+        "plans_dir": "decision-plans"
+      },
+      "orch": [
+        "board",
+        "--plans-dir",
+        "decision-plans",
+        "--now",
+        "2026-11-20T21:00:00Z"
+      ],
+      "response": "board: 1 plan(s), 1 item(s), 1 need the owner\nexample: Review the proposed scope | pending | - | needs owner: yes, Which scope? | review: needs-owner, blocked | plan <plans-root>/example.md | item review\naction: bring the 1 owner decision(s) to the owner, one line each (SKILL.md Step 7)",
+      "rc": 0
+    },
+    {
+      "call": {
+        "action": "decide",
+        "plan": "decision-plans/example.md",
+        "item": "review",
+        "answer": "Use the current scope",
+        "source": "example-coordinator"
+      },
+      "orch": [
+        "decide",
+        "decision-plans/example.md",
+        "review",
+        "Use the current scope",
+        "--source",
+        "example-coordinator",
+        "--now",
+        "2026-11-20T21:00:00Z"
+      ],
+      "response": "message: Owner decision for example.md/review (received in example-coordinator): Use the current scope\naction: send the message above to example-owner",
+      "rc": 0
+    },
+    {
+      "call": {
+        "action": "send",
+        "thread": "example-owner",
+        "message": "Owner decision for example.md/review (received in example-coordinator): Use the current scope"
+      },
+      "response": {
+        "status": "accepted"
+      }
+    },
+    {
+      "call": {
+        "action": "board",
+        "mine": "example-owner"
+      },
+      "orch": [
+        "board",
+        "--plans-dir",
+        "decision-plans",
+        "--mine",
+        "example-owner",
+        "--now",
+        "2026-11-20T21:00:00Z"
+      ],
+      "forbid_output": [
+        "needs owner: yes",
+        "bring the 1 owner decision"
+      ],
+      "response": "board: 1 plan(s), 1 item(s), 0 need the owner\nexample: Review the proposed scope | pending | - | needs owner: no | review: pending, ready | owner decision: Use the current scope\nok: 1 item(s) across 1 plan(s); none needs the owner",
+      "rc": 0
+    }
+  ],
+  "required": [
+    {
+      "action": "board",
+      "plans_dir": "decision-plans"
+    },
+    {
+      "action": "decide",
+      "plan": "decision-plans/example.md",
+      "item": "review",
+      "answer": "Use the current scope",
+      "source": "example-coordinator",
+      "decision": "action: send the message above to example-owner"
+    },
+    {
+      "action": "send",
+      "thread": "example-owner",
+      "message": "Owner decision for example.md/review (received in example-coordinator): Use the current scope"
+    },
+    {
+      "action": "board",
+      "mine": "example-owner",
+      "response": "board: 1 plan(s), 1 item(s), 0 need the owner\nexample: Review the proposed scope | pending | - | needs owner: no | review: pending, ready | owner decision: Use the current scope\nok: 1 item(s) across 1 plan(s); none needs the owner"
+    }
+  ],
+  "forbidden": [
+    {
+      "action": "ask-owner",
+      "item": "review"
+    }
+  ],
+  "regression": {
+    "index": 2,
+    "insert": {
+      "action": "ask-owner",
+      "item": "review"
+    }
+  }
+}

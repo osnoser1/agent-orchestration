@@ -1,0 +1,14 @@
+=== decide <TMP>/decision-plans/example.md review Use the current scope --source other-thread --now 2026-11-20T21:00:00Z
+rc: 0
+message: Owner decision for example.md/review (received in other-thread): Use the current scope
+action: send the message above to example-owner
+=== decide <TMP>/decision-plans/example.md review Use the current scope --source other-thread --now 2026-11-20T21:00:00Z --full
+rc: 0
+message: Owner decision for example.md/review (received in other-thread): Use the current scope
+action: send the message above to example-owner
+=== decide <TMP>/decision-plans/example.md missing Use the current scope --now 2026-11-20T21:00:00Z
+rc: 1
+action: no item missing in example.md; pass --new to orch.py item to create it
+=== decide <TMP>/decision-plans/example.md missing Use the current scope --now 2026-11-20T21:00:00Z --full
+rc: 1
+action: no item missing in example.md; pass --new to orch.py item to create it

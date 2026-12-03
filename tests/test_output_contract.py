@@ -271,6 +271,14 @@ class OrchContract(unittest.TestCase):
             Case(["item", "sync", item_plan, *w.common()], 1, ORCH_FINAL,
                  env=env, cwd=w.dir, shows=("action: none",)),
         ]
+        decision_plan = w.write("## Current state\n- Owner thread: plan-owner\n"
+                                + Path(item_plan).read_text().split("\n", 1)[1], "decisions.md")
+        cases["decide"] = [
+            Case(["decide", decision_plan, "i-9ab8da42", "Use the current scope", "--source", "another-thread", *w.common()],
+                 2, ORCH_FINAL, env=env, cwd=w.dir, shows=("action: send the message above to plan-owner",)),
+            Case(["decide", decision_plan, "unknown", "Use the current scope", *w.common()],
+                 1, ORCH_FINAL, rc=1, env=env, cwd=w.dir),
+        ]
         cases["board"] = [
             Case(["board", "--plans-dir", plans], 13, re.compile(r"^(action|ok): \S"), last="p29: item", env=env, cwd=w.dir,
                  shows=("board: 30 plan(s), 150 item(s), 30 need the owner; skipped 30 file(s)", "action: bring the 30 owner decision(s)")),
@@ -334,7 +342,7 @@ class OrchContract(unittest.TestCase):
         empty_snapshot = w.write('{"threads": []}', "empty-snapshot.json")
         cases["tick"].append(Case(["tick", "--plans-dir", batch_dirs[0], "--snapshot", empty_snapshot, *w.common()],
                                   2, ORCH_FINAL, env=env, cwd=w.dir, hides=("worker-29",),
-                                  shows=("action: refresh the snapshot to include worker-00", "… 20 more")))
+                                  shows=("action: provide verified observations for worker-00", "… 20 more")))
         # All three portable paths together exceed the compact line limit.
         long_path = "fixture path " * 9
         long_plans = os.path.join(w.dir, long_path + "plans")
