@@ -142,10 +142,11 @@ cached input: 700 -> 50 (1/1 pair(s))
 cache write: unknown (0/1 pair(s))
 output: 10 -> 10 (1/1 pair(s))
 estimated USD: unknown (0/1 pair(s))
-quality by context window share (turns with signal / turns assessed):
-0–<25%: 1 turn(s); mean context 200 tokens (0 estimated); rework 0/1, stall unknown, missed notice 0/1
-75–<100%: 1 turn(s); mean context 800 tokens (0 estimated); rework 1/1, stall 1/1, missed notice unknown
-ok: 2 orchestrator turn(s)
+quality by context window share (positive turns / observed assessments or eligible turns):
+0–<25%: 1 turn(s); mean context 200 tokens (0 estimated); rework observed 0/1 derived 0/0, stall observed 0/0 derived 0/0, missed notice observed 0/1 derived 0/0
+75–<100%: 1 turn(s); mean context 800 tokens (0 estimated); rework observed 1/1 derived 1/1, stall observed 1/1 derived 0/1, missed notice observed 0/0 derived 0/1
+quality coverage: sparse rework, stall, missed notice (minimum 5 turns in each of two buckets and 5 positives across covered buckets)
+action: collect more quality evidence before comparing buckets; rerun python3 <REPO>/skills/agent-orchestration/scripts/orch.py history --role orchestrator --context --ledger <TMP>/usage-ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml
 === history --role orchestrator --context --ledger <TMP>/usage-ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
 refreshes: 1; matched pairs: 1
@@ -156,19 +157,22 @@ cached input: 700 -> 50 (1/1 pair(s))
 cache write: unknown (0/1 pair(s))
 output: 10 -> 10 (1/1 pair(s))
 estimated USD: unknown (0/1 pair(s))
-quality by context window share (turns with signal / turns assessed):
-0–<25%: 1 turn(s); mean context 200 tokens (0 estimated); rework 0/1, stall unknown, missed notice 0/1
-75–<100%: 1 turn(s); mean context 800 tokens (0 estimated); rework 1/1, stall 1/1, missed notice unknown
-ok: 2 orchestrator turn(s)
+quality by context window share (positive turns / observed assessments or eligible turns):
+0–<25%: 1 turn(s); mean context 200 tokens (0 estimated); rework observed 0/1 derived 0/0, stall observed 0/0 derived 0/0, missed notice observed 0/1 derived 0/0
+75–<100%: 1 turn(s); mean context 800 tokens (0 estimated); rework observed 1/1 derived 1/1, stall observed 1/1 derived 0/1, missed notice observed 0/0 derived 0/1
+quality coverage: sparse rework, stall, missed notice (minimum 5 turns in each of two buckets and 5 positives across covered buckets)
+action: collect more quality evidence before comparing buckets; rerun python3 <REPO>/skills/agent-orchestration/scripts/orch.py history --role orchestrator --context --ledger <TMP>/usage-ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml
 === history --role orchestrator --context --ledger <TMP>/missing-window.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
 refreshes: 0; matched pairs: 0
-quality by context window share (turns with signal / turns assessed):
-unknown window: 1 turn(s); mean context 800 tokens (0 estimated); rework unknown, stall unknown, missed notice unknown
-action: add context_window for example-model in <TMP>/catalog.local.yaml; rerun python3 <REPO>/skills/agent-orchestration/scripts/orch.py history --role orchestrator --context --ledger <TMP>/missing-window.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml
+quality by context window share (positive turns / observed assessments or eligible turns):
+unknown window: 1 turn(s); mean context 800 tokens (0 estimated); rework observed 0/0 derived 0/0, stall observed 0/0 derived 0/0, missed notice observed 0/0 derived 0/0
+quality coverage: sparse rework, stall, missed notice (minimum 5 turns in each of two buckets and 5 positives across covered buckets)
+action: add context_window for example-model in <TMP>/catalog.local.yaml; collect more quality evidence before comparing buckets; rerun python3 <REPO>/skills/agent-orchestration/scripts/orch.py history --role orchestrator --context --ledger <TMP>/missing-window.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml
 === history --role orchestrator --context --ledger <TMP>/missing-window.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
 refreshes: 0; matched pairs: 0
-quality by context window share (turns with signal / turns assessed):
-unknown window: 1 turn(s); mean context 800 tokens (0 estimated); rework unknown, stall unknown, missed notice unknown
-action: add context_window for example-model in <TMP>/catalog.local.yaml; rerun python3 <REPO>/skills/agent-orchestration/scripts/orch.py history --role orchestrator --context --ledger <TMP>/missing-window.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml
+quality by context window share (positive turns / observed assessments or eligible turns):
+unknown window: 1 turn(s); mean context 800 tokens (0 estimated); rework observed 0/0 derived 0/0, stall observed 0/0 derived 0/0, missed notice observed 0/0 derived 0/0
+quality coverage: sparse rework, stall, missed notice (minimum 5 turns in each of two buckets and 5 positives across covered buckets)
+action: add context_window for example-model in <TMP>/catalog.local.yaml; collect more quality evidence before comparing buckets; rerun python3 <REPO>/skills/agent-orchestration/scripts/orch.py history --role orchestrator --context --ledger <TMP>/missing-window.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml

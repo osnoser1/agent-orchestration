@@ -217,7 +217,7 @@ class HarnessConformance(unittest.TestCase):
         (root / "catalog.local.yaml").write_text(
             "models:\n  - id: engine-a\n    context_window: 1000\n", encoding="utf-8")
         recovered = cli("history", "--ledger", ledger, "--role", "orchestrator", "--context")
-        self.assertIn("ok: 1 orchestrator turn(s)", recovered)
+        self.assertIn("1 turn(s)", recovered)
         self.assertEqual(ledger.read_bytes(), before)
 
     def run_fixture(self, harness):

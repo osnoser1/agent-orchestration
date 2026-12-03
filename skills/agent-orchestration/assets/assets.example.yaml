@@ -38,7 +38,7 @@ preferences:
     unflagged_findings: 3                           # findings exposing a gap in the brief or plan that trigger orch.py escalate
     phase_effort: off                               # on | off: select --phase shifts effort per phase (off until ~10 ledger runs)
   ledger:
-    usage_enabled: false                         # opt in to local numeric usage capture
+    usage_enabled: false                         # opt in to local usage and claim telemetry
     usage_source_bytes: 67108864                  # maximum bytes per usage source file (64 MiB)
     usage_max_rows: 10000                         # maximum usage rows across the ledger and archives
     usage_live_seconds: 300                       # maximum age of a live transcript tail (0 disables)
@@ -50,6 +50,21 @@ preferences:
     daily_timezone: local                        # local | IANA time zone, e.g. UTC
     friction_default_category: unknown
     friction_default_severity: P3
+  history:
+    quality_window_minutes: 30                   # minutes after a turn in which an event can match
+    quality_min_turns: 5                         # per-bucket turns and total positives for comparison
+    quality_signals:                            # replace the event selectors, or use {} to disable derivation
+      review-round.result.findings: rework
+      review-round.result.regression: rework
+      review-round.result.design-gap: rework
+      escalate.cause.rework: rework
+      escalate.cause.findings: rework
+      complete.outcome.rework: rework
+      complete.outcome.stall: stall
+      friction.failure_class.context-cap: stall
+      stalled-tick.classification.stalled: missed_notice
+      board-nudge.reason.lag: missed_notice
+      board-nudge.reason.stale: missed_notice
   context:
     refresh_tokens: null                        # null disables; set a positive input-token threshold to opt in
   tick:

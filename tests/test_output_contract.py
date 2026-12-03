@@ -201,9 +201,13 @@ class OrchContract(unittest.TestCase):
         with open(hist, "w", encoding="utf-8") as fh:
             for i in range(40):
                 fh.write(json.dumps({"event": "select", "ref": "item-%02d" % i, "provider": "claude", "model": "claude-opus-5-5", "effort": "high"}) + "\n")
+        sparse_usage = w.write('{"event":"usage","role":"orchestrator","usage":{"context_input_tokens":{"value":1}}}\n',
+                               "sparse.jsonl")
         cases["history"] = [
             Case(["history", "--context", "--role", "orchestrator", "--ledger", hist, *w.common(assets)],
                  1, CHECK_FINAL, shows=("no matching usage rows",), env=env, cwd=w.dir),
+            Case(["history", "--context", "--role", "orchestrator", "--ledger", sparse_usage],
+                 5, ORCH_FINAL, shows=("quality coverage: sparse", "cannot bucket rows", "rerun python3"), env=env, cwd=w.dir),
             Case(["history", "--ledger", hist, *w.common(assets)], 14, re.compile(r"^ok: 40 ref\(s\); 30 pending follow-up\(s\)$"),
                  last="item-00", env=env, cwd=w.dir),
             Case(["history", "--ledger", hist, "--role", "implementer", *w.common(assets)], 14, re.compile(r"^ok: 40 ref\(s\); 30 pending follow-up\(s\)$"),

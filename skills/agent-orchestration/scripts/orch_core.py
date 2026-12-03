@@ -133,6 +133,7 @@ PREFERENCE_KEYS = (
     "ledger.friction_default_category", "ledger.friction_default_severity", "ledger.rotate_bytes",
     "ledger.usage_enabled", "ledger.usage_source_bytes", "ledger.usage_max_rows",
     "ledger.usage_live_seconds", "ledger.context_unknown_window_ratio",
+    "history.quality_window_minutes", "history.quality_min_turns", "history.quality_signals",
     "rebalance", "refusal.retries", "review.attest", "review.signal", "review.stop_on_regression", "worker_self_review",
     "review.after_cap_blocking", "review.after_cap_nonblocking", "review.max_self_passes",
     "review.cross_family_high_risk", "review.allow_authorized_exception", "review.authorized_exceptions",
@@ -140,7 +141,8 @@ PREFERENCE_KEYS = (
     "retro.bypass_severity", "retro.max_groups_per_day", "retro.min_gap_hours",
     "relative_reset_lag_minutes",
 )
-NON_ATTEMPT_EVENTS = ("escalate", "friction", "retro", "dispatch", "filing", "review-round", "self-review", "report", "implementation", "usage")
+QUALITY_CLAIM_EVENTS = ("stalled-tick", "board-nudge")
+NON_ATTEMPT_EVENTS = (*QUALITY_CLAIM_EVENTS, "escalate", "friction", "retro", "dispatch", "filing", "review-round", "self-review", "report", "implementation", "usage")
 REVIEW_RESULTS = ("clean", "findings", "regression", "design-gap")
 REVIEW_BLOCKING_CLASSES = ("regression-vs-base", "security", "data-loss")
 REVIEW_NONBLOCKING_CLASSES = ("follow-up", "accepted-risk")
@@ -6480,6 +6482,29 @@ def _append_ledger(ledger_path, entry, dedup_keys=()):
     return True
 
 
+def _append_quality_claims(path, state_path, event, claims, now, day):
+    if not path or not claims:
+        return
+    module = _usage_module()
+    rows = []
+    namespace = os.path.realpath(state_path)
+    for key, thread, fields in claims:
+        if identity := module.thread_key(thread):
+            claim = hashlib.sha256(json.dumps([namespace, event, identity, key, day]).encode()).hexdigest()
+            rows.append({"event": event, "ts": now.isoformat(timespec="seconds"),
+                         "thread_key": identity, "claim": claim, **fields})
+    if not rows:
+        return
+    path = os.path.realpath(path)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with _file_lock(path + ".lock"):
+        seen = {row.get("claim") for _, row in _ledger_entries(path, strict=True)
+                if row.get("event") == event and isinstance(row.get("claim"), str)}
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write("".join(json.dumps(row, separators=(",", ":")) + "\n"
+                                 for row in rows if row["claim"] not in seen))
+
+
 def _append_usage(ledger, entries, limit, timestamp):
     os.makedirs(os.path.dirname(os.path.abspath(ledger)), exist_ok=True)
     with _file_lock(os.path.realpath(ledger) + ".lock"):
@@ -7530,7 +7555,7 @@ def _ledger_gaps(path, pdir, repo, aliases, cutoff=(-1, None)):
         findings.setdefault(reason, []).append(detail)
 
     for pos, row in _ledger_entries(path, strict=True):
-        if row.get("event") == "usage":
+        if row.get("event") in ("usage", *QUALITY_CLAIM_EVENTS):
             continue
         name = row.get("repo")
         mapped = _alias_repo(name, aliases)
@@ -7604,7 +7629,7 @@ def _ledger_daily(path, repo, aliases, now, assets, project):
     previous = today.date() - timedelta(days=1)
     counts = {}
     for _, row in _ledger_entries(path, strict=True):
-        if row.get("event") == "usage":
+        if row.get("event") in ("usage", *QUALITY_CLAIM_EVENTS):
             continue
         stamp = _ts(row)
         name = _alias_repo(row.get("repo"), aliases)
@@ -8037,9 +8062,19 @@ def history_line(ref, run, followups, role="implementer", has_reviewer=False):
     return f"{ref}: " + "; ".join(parts)
 
 
-def _usage_attribution(pdir, source, thread_id_max_chars):
+def _usage_item_label(row):
+    matches = list(_forge_matches(row["ref"]))
+    label = row["ref"].strip()
+    if len(matches) == 1 and not matches[0]["last"]:
+        return "#" + matches[0]["first"]
+    if matches or not RUN_ID.fullmatch(label) or "/" in label:
+        return row["id"]
+    return label
+
+
+def _usage_attribution(pdir, source, board, aliases):
     # Preserve the snapshot's explicit role and ref, with Items as the fallback.
-    refs, item_refs, roles = {}, {}, {}
+    refs, item_refs, roles, repos = {}, {}, {}, {}
     try:
         names = os.listdir(pdir)
     except FileNotFoundError:
@@ -8048,34 +8083,40 @@ def _usage_attribution(pdir, source, thread_id_max_chars):
         if path:
             with suppress(OSError, ValueError):
                 plan = _read_plan(path)
-                owner = _owning_thread(plan, {}, thread_id_max_chars)
+                owner = _owning_thread(plan, {}, board["thread_id_max_chars"])
+                repo = _plan_repo(plan, board) if plan["span"] else None
+                repo = _alias_repo(_repo_key(repo), aliases) if repo else None
                 if owner:
                     roles.setdefault(owner, set()).add("orchestrator")
+                    if repo:
+                        repos.setdefault(owner, set()).add(repo)
                 for row in _item_rows(plan):
-                    matches = list(_forge_matches(row["ref"]))
-                    label = row["ref"].strip()
-                    if len(matches) == 1 and not matches[0]["last"]:
-                        label = "#" + matches[0]["first"]
-                    elif matches or not RUN_ID.fullmatch(label) or "/" in label:
-                        label = row["id"]
+                    label = _usage_item_label(row)
                     for thread in row["threads"]:
                         if label and row["thread_harnesses"].get(thread, source) == source:
                             item_refs.setdefault(thread, set()).add(_clean_ref(label))
+                            if repo:
+                                repos.setdefault(thread, set()).add(repo)
         if snapshot_path:
             with suppress(OSError, ValueError):
-                for thread in _read_snapshot(snapshot_path)["threads"]:
+                snapshot = _read_snapshot(snapshot_path)
+                repo = _alias_repo(snapshot["repo"], aliases)
+                for thread in snapshot["threads"]:
                     tid = thread["id"]
                     if thread.get("harness", source) != source:
                         continue
                     refs.setdefault(tid, set()).add(_clean_ref(thread["ref"]))
                     roles.setdefault(tid, set()).add(thread["role"])
+                    repos.setdefault(tid, set()).add(repo)
 
     def attribute(thread):
         if not isinstance(thread, str):
-            return "unknown", None
+            return "unknown", None, None
         role, ref = roles.get(thread, ()), refs.get(thread, item_refs.get(thread, ()))
+        repo = repos.get(thread, ())
         return (next(iter(role)) if len(role) == 1 else "unknown",
-                next(iter(ref)) if len(ref) == 1 else None)
+                next(iter(ref)) if len(ref) == 1 else None,
+                next(iter(repo)) if len(repo) == 1 else None)
 
     return attribute
 
@@ -8128,13 +8169,15 @@ def usage_cmd(a):
     try:
         if a.ref:
             a.ref = _clean_ref(a.ref)
-        thread_id_max_chars = _board_options(assets, policy["parsed"])["thread_id_max_chars"]
-        attribution = _usage_attribution(_plans_dir(a, ap), a.source, thread_id_max_chars)
-        mapped_attribution = (_usage_attribution(_plans_dir(a, ap), "t3", thread_id_max_chars)
+        board = _board_options(assets, policy["parsed"])
+        aliases = _repo_aliases(assets)
+        attribution = _usage_attribution(_plans_dir(a, ap), a.source, board, aliases)
+        mapped_attribution = (_usage_attribution(_plans_dir(a, ap), "t3", board, aliases)
                               if a.map_from and a.source in module.DIRECTORY_SOURCES else None)
         entries = (module.bulk_entries(a, source_bytes, resolve_model, attribution, counts, mapped_attribution,
                                        clock=clock, live_seconds=live_seconds) if bulk
-                   else ((module.prepare(a, source_bytes, resolve_model, attribution), False),))
+                   else ((module.prepare(a, source_bytes, resolve_model, attribution,
+                                         _log_repo(None, aliases, root) if a.repo else None), False),))
         added, already_recorded, input_duplicates, matched, unknown, over_limit = _append_usage(
             a.ledger or def_ledger(ap), entries, max_rows, now.isoformat(timespec="seconds"))
     except module.UsageError as exc:
@@ -8157,6 +8200,8 @@ def usage_cmd(a):
                            ("undated", "without a response timestamp" if a.source == "claude" else "without a terminal timestamp")):
             if counts[key]:
                 summary.append(f"{counts[key]} {label}")
+        if a.skip_incomplete and counts["files"]:
+            summary.append("skipped files may hide ambiguous matches")
         print("usage: " + ", ".join(summary))
     if over_limit and not a.map_from:
         _action("usage row limit reached; review preferences.ledger.usage_max_rows and repo Ledger policy")
@@ -8204,37 +8249,73 @@ def _usage_history(a, ledger, role, last, assets_path):
         _action("use a positive --last and use --by model only with history --usage")
         return 1
     ref = _clean_ref(a.ref) if a.ref is not None else None
+    module = _usage_module()
+    rows, ref_repos, aliases = [], {}, {}
+
+    def canonical_repo(repo):
+        canonical = _alias_repo(repo, aliases)
+        return canonical if canonical != "unknown" else None
+
+    def ledger_rows():
+        for _, row in _ledger_entries(ledger, strict=True):
+            label = row.get("ref")
+            if (a.context and isinstance(label, str) and (ref is None or label == ref)
+                    and (repo := canonical_repo(row.get("repo")))):
+                ref_repos.setdefault(label, set()).add(repo)
+            if row.get("event") == "usage":
+                if (role is None or row.get("role") == role) and (ref is None or row.get("ref") == ref):
+                    rows.append(row)
+            else:
+                yield row
+
     try:
-        rows = [row for _, row in _ledger_entries(ledger, strict=True)
-                if row.get("event") == "usage" and (role is None or row.get("role") == role)
-                and (ref is None or row.get("ref") == ref)]
-    except (OSError, UnicodeError):
-        _action("restore read access to the ledger and retry history")
+        if a.context:
+            assets = _assets_at(assets_path)
+            aliases = _repo_aliases(assets)
+            mapping = _process_option({}, "quality_signals", _preference(assets, "history.quality_signals"),
+                                      module.QUALITY_SIGNALS, module.valid_quality_signals)
+            events = list(module.quality_events(ledger_rows(), mapping))
+        else:
+            for _ in ledger_rows():
+                pass
+    except (OSError, UnicodeError, _AssetsReadError):
+        _action("restore read access to the ledger and assets and retry history")
         return 1
     rows = rows[-last:] if last else rows
-    module = _usage_module()
     if a.context and rows:
         try:
             ratio = _process_option({}, "context_unknown_window_ratio",
-                                    _preference(_assets_at(assets_path), "ledger.context_unknown_window_ratio"),
+                                    _preference(assets, "ledger.context_unknown_window_ratio"),
                                     CONTEXT_UNKNOWN_WINDOW_RATIO, _RATIO)
-            lines, warn, model = module.context_report(rows, a.hide_amounts, _capped,
-                                                       _usage_model_resolver(a, assets_path), ratio)
+            window = _process_option({}, "quality_window_minutes", _preference(assets, "history.quality_window_minutes"),
+                                     module.QUALITY_WINDOW_MINUTES, _POSITIVE_INT)
+            minimum = _process_option({}, "quality_min_turns", _preference(assets, "history.quality_min_turns"),
+                                      module.QUALITY_MIN_TURNS, _POSITIVE_INT)
+            lines, warn, model, sparse = module.context_report(
+                rows, a.hide_amounts, _capped, _usage_model_resolver(a, assets_path), ratio,
+                events=events, now=get_now(a.now), window_minutes=window, minimum=minimum,
+                canonical_repo=canonical_repo, ref_repos=ref_repos, enabled=set(mapping.values()))
         except (OSError, ValueError, _AssetsReadError):
             _action("restore catalog and assets access, then retry history --context")
             return 1
+        actions = []
         if warn:
+            if model:
+                local = os.path.join(os.path.dirname(os.path.abspath(assets_path)), "catalog.local.yaml")
+                actions.append(f"add context_window for {model} in {shlex.quote(local)}")
+            else:
+                actions.append("cannot bucket rows without a model or stored window, capture with usage --model and a fresh ledger")
+        if sparse:
+            lines.insert(-1, f"quality coverage: sparse {', '.join(sparse)} (minimum {minimum} turns in each "
+                         f"of two buckets and {minimum} positives across covered buckets)")
+            actions.append("collect more quality evidence before comparing buckets")
+        if actions:
             command = _orch_command(a, "history", "--role", role, "--context",
                                     *(("--hide-amounts",) if a.hide_amounts else ()),
                                     *(("--last", last) if last else ()),
                                     preserve=("ledger", "assets", "catalog", "ref"),
                                     executable=("python3", os.path.join(HERE, "orch.py")))
-            if model:
-                local = os.path.join(os.path.dirname(os.path.abspath(assets_path)), "catalog.local.yaml")
-                repair = f"add context_window for {model} in {shlex.quote(local)}"
-            else:
-                repair = "capture the effective model with usage --model when the source omits it"
-            lines[-1] = f"action: {repair}; rerun {command}"
+            lines[-1] = f"action: {'; '.join(actions)}; rerun {command}"
     else:
         lines = module.report(rows, a.hide_amounts, _capped, by=a.by)
     for line in lines:
@@ -9822,6 +9903,10 @@ def _process_preference_errors(assets):
         ("ledger.usage_max_rows", _preference(assets, "ledger.usage_max_rows"), _POSITIVE_INT, "positive integer"),
         ("ledger.usage_live_seconds", _preference(assets, "ledger.usage_live_seconds"), _NONNEGATIVE_INT, "non-negative integer"),
         ("ledger.context_unknown_window_ratio", _preference(assets, "ledger.context_unknown_window_ratio"), _RATIO, "number in [0, 1]"),
+        ("history.quality_window_minutes", _preference(assets, "history.quality_window_minutes"), _POSITIVE_INT, "positive integer"),
+        ("history.quality_min_turns", _preference(assets, "history.quality_min_turns"), _POSITIVE_INT, "positive integer"),
+        ("history.quality_signals", _preference(assets, "history.quality_signals"),
+         lambda value: _usage_module().valid_quality_signals(value), "map of event.field.value selectors to quality signal names"),
         ("tick.interval_minutes", _preference(assets, "tick.interval_minutes"), _POSITIVE_INT, "positive integer"),
         ("tick.jitter_seconds", _preference(assets, "tick.jitter_seconds"), _NONNEGATIVE_INT, "non-negative integer"),
         ("tick.stall_minutes", _preference(assets, "tick.stall_minutes"), _POSITIVE_INT, "positive integer"),
@@ -10788,7 +10873,7 @@ def _stall_limit(options, work):
 
 
 def _tick_stalls(threads, options, now, previous):
-    crossings, clocks = {}, {}
+    crossings, clocks, labels = {}, {}, {}
     for thread in threads:
         if thread.get("notifies") or thread.get("pending_work") is False:
             continue
@@ -10818,8 +10903,10 @@ def _tick_stalls(threads, options, now, previous):
             stamp = since.astimezone(timezone.utc).isoformat(timespec="seconds")
             label = _shown(_clean_ref(tid), 50)
             key = json.dumps([tid, *run, since.astimezone(timezone.utc).isoformat()], separators=(",", ":"))
-            crossings[f"stall:{key}"] = f"{label}: no progress for {age} min ({source} {stamp}; {_shown(work, 50)} limit {limit} min)"
-    return crossings, clocks
+            key = f"stall:{key}"
+            crossings[key] = f"{label}: no progress for {age} min ({source} {stamp}; {_shown(work, 50)} limit {limit} min)"
+            labels[key] = _clean_ref(thread["ref"])
+    return crossings, clocks, labels
 
 
 def _managed_tick(snapshot, plan, options):
@@ -10892,13 +10979,14 @@ def _observe_tick(a, ap, now, options, snapshot, threads, plan_path, state_path,
         recorded = options["rounds"].setdefault(ref, [])
         recorded.append((len(recorded) + 1, row))
     active = _tick_conditions(snapshot, threads, options, now)
-    stalls, clocks = _tick_stalls(threads, options, now, _map(state.get("stall_clocks")))
+    stalls, clocks, stall_labels = _tick_stalls(threads, options, now, _map(state.get("stall_clocks")))
     active.update(stalls)
     day = _nudge_day(now, options["board"])
     try:
-        plan_reason = _plan_refresh_reason(_read_plan(plan_path), snapshot, options["board"], ap, now)
+        plan = _read_plan(plan_path)
     except FileNotFoundError:  # Threads-only snapshots are supported.
-        plan_reason = None
+        plan = {"span": None}
+    plan_reason = _plan_refresh_reason(plan, snapshot, options["board"], ap, now)
     plan_key = f"plan-{plan_reason}:{day}" if plan_reason else None
     stale_reminded = state.get("stale_hint_day") == day
     if plan_key and not (plan_reason == "stale" and stale_reminded):
@@ -10924,6 +11012,11 @@ def _observe_tick(a, ap, now, options, snapshot, threads, plan_path, state_path,
     if stale_reminded or (plan_reason == "stale" and plan_key in crossings):
         new_state["stale_hint_day"] = day
     if new_state != state:
+        if quality_ledger := options["quality_ledger"]:
+            owner = _owning_thread(plan, snapshot, options["board"]["thread_id_max_chars"])
+            claims = [(key, owner, {"classification": "stalled", "ref": stall_labels[key]})
+                      for key in crossings if key in stall_labels]
+            _append_quality_claims(quality_ledger, state_path, "stalled-tick", claims, now, day)
         _atomic_text(state_path, json.dumps(new_state) + "\n")
     ready = bool(crossings.pop(ready_key, None))
     plan_hint = "; " + _plan_refresh_action(a, plan_path, plan_reason) if plan_key in crossings else ""
@@ -11251,7 +11344,7 @@ def _active_conversation_items(rows, options):
             and len(index[r["id"]]) == 1 and _state_kind(r["state"], options) == "in-progress"}
 
 
-def _conversation_observations(pdir, threads, options, now, listing):
+def _conversation_observations(pdir, threads, options, now, listing, item_labels=None):
     complete = listing.get("coverage") == "open"
     harness = listing.get("harness")
     for slug, path, legacy_path in _board_paths(pdir, os.listdir(pdir)):
@@ -11266,6 +11359,8 @@ def _conversation_observations(pdir, threads, options, now, listing):
         if owner is None and legacy_path:
             owner = _owning_thread(plan, _read_snapshot(legacy_path), max_id_chars)
         for item, row in items.items():
+            if item_labels is not None:
+                item_labels[slug, item] = _clean_ref(_usage_item_label(row))
             for tid in dict.fromkeys(row["threads"] or [None]):
                 assignment_harness = row["thread_harnesses"].get(tid)
                 thread = threads.get(tid)
@@ -11387,7 +11482,7 @@ def _conversation_groups(alerts, claimed, day):
     return groups
 
 
-def _claim_conversations(state_path, alerts, now, day, mine):
+def _claim_conversations(state_path, alerts, now, day, mine, quality_ledger=None, item_labels=None):
     with _file_lock(state_path + ".lock"):
         claimed = _read_nudge_days(state_path)
         eligible = (r for r in alerts if mine is None or r["owning_thread"] == mine)
@@ -11398,6 +11493,12 @@ def _claim_conversations(state_path, alerts, now, day, mine):
             selected[owner] = dict(list(records.items())[:limit])
             for key in selected[owner]:
                 claimed[key] = day
+        if quality_ledger:
+            claims = [(f"{key}:{alert['plan']}:{alert['item']}", owner,
+                       {"classification": "stalled", "ref": item_labels[alert["plan"], alert["item"]]})
+                      for owner, records in selected.items() for key, assignments in records.items()
+                      for alert in assignments if alert["classification"] == "stalled"]
+            _append_quality_claims(quality_ledger, state_path, "stalled-tick", claims, now, day)
         state = {"days": {k: d for k, d in claimed.items() if d >= day},
                  "observed_at": now.isoformat(), "alerts": alerts}
         _atomic_text(state_path, json.dumps(state, ensure_ascii=False) + "\n")
@@ -11444,12 +11545,14 @@ def _batch_tick(a, pdir, options):
         print("error: 1 problem(s); action: " + decision)
         return 1
     try:
-        observations = list(_conversation_observations(pdir, threads, options, now, listing))
+        item_labels = {} if options["quality_ledger"] else None
+        observations = list(_conversation_observations(pdir, threads, options, now, listing, item_labels))
         alerts = [row for row in observations if row["classification"] in _CONVERSATION_ALERTS]
         day = _nudge_day(now, options["board"])
-        groups, selected = _claim_conversations(os.path.join(pdir, _CONVERSATION_STATE), alerts, now, day, a.mine)
+        groups, selected = _claim_conversations(os.path.join(pdir, _CONVERSATION_STATE), alerts, now, day, a.mine,
+                                                 options["quality_ledger"], item_labels)
     except (ValueError, OSError, TypeError):
-        print("error: 1 problem(s); action: restore access to valid plan and conversation tick state")
+        print("error: 1 problem(s); action: restore access to valid plan and conversation tick state or the usage ledger")
         return 1
     if a.mine is not None:
         observations = [r for r in observations if r["owning_thread"] == a.mine]
@@ -11513,6 +11616,7 @@ def tick_cmd(a):
     options = _tick_options(assets, policy)
     options["board"] = _board_options(assets, policy)
     options["ledger"] = def_ledger(ap)
+    options["quality_ledger"] = _quality_claim_ledger(ap, assets, policy)
     if a.mine is not None and not _thread_id(a.mine, options["board"]["thread_id_max_chars"]):
         _action("pass a valid owner conversation ID with --mine")
         return 1
@@ -11536,7 +11640,7 @@ def tick_cmd(a):
         print("error: 1 problem(s); action: " + (str(exc) if type(exc) is ValueError else "repair invalid tick or thread JSON"))
         return 1
     except (OSError, TypeError):
-        print("error: 1 problem(s); action: restore access to valid tick and thread state files")
+        print("error: 1 problem(s); action: restore access to valid tick and thread state files or the usage ledger")
         return 1
     for detail in _capped(crossings):
         print("crossing: " + detail)
@@ -12925,7 +13029,13 @@ def _read_nudge_days(path):
     return days
 
 
-def _board_nudges(nudges, day, pdir, claim, line_limit):
+def _quality_claim_ledger(assets_path, assets, policy):
+    if _preference(assets, "ledger.usage_enabled") is True and _map(policy.get("Ledger")).get("usage_enabled") is not False:
+        return def_ledger(assets_path)
+    return None
+
+
+def _board_nudges(nudges, day, pdir, claim, line_limit, quality_ledger=None, now=None, plans=None):
     if not nudges:
         return {}, 0, None
     path = os.path.join(pdir, _NUDGE_STATE)
@@ -12946,6 +13056,10 @@ def _board_nudges(nudges, day, pdir, claim, line_limit):
         days = _read_nudge_days(path)
         emitted, extra = unclaimed(days)
         if emitted:
+            if quality_ledger:
+                claims = [(name, plans[name]["owning_thread"], {"reason": "lag" if plans[name]["lag_count"] else "stale"})
+                          for name in emitted]
+                _append_quality_claims(quality_ledger, path, "board-nudge", claims, now, day)
             _atomic_text(path, json.dumps({"days": {**days, **dict.fromkeys(emitted, day)}}) + "\n")
         return emitted, extra, None
 
@@ -13067,7 +13181,8 @@ def board_cmd(a):
     pdir = _plans_dir(a, ap)
     now = get_now(_opt_str(a, "now"))
     assets = _assets_at(ap)
-    options = _board_options(assets, _project_options(a.repo))
+    policy = _project_options(a.repo)
+    options = _board_options(assets, policy)
     if a.mine is not None and not _thread_id(a.mine, options["thread_id_max_chars"]):
         _action("pass a valid owner conversation ID with --mine")
         return 1
@@ -13115,9 +13230,11 @@ def board_cmd(a):
     day = _nudge_day(now, options)
     try:
         candidates = _nudge_candidates(a, pdir, plans, day)
-        nudges, extra, nudge_note = _board_nudges(candidates, day, pdir, a.nudge, None if (_FULL or a.json or publish) else CAP)
+        limit = None if (_FULL or a.json or publish) else CAP
+        nudges, extra, nudge_note = _board_nudges(candidates, day, pdir, a.nudge, limit,
+                                                 _quality_claim_ledger(ap, assets, policy), now, plans)
     except (OSError, ValueError):
-        print("error: 1 problem(s); action: restore access to valid board nudge state")
+        print("error: 1 problem(s); action: restore access to valid board nudge state or the usage ledger")
         return 1
     board_filters = ("mine", "plans_dir", "assets", "repo", "available", "now")
     board_flags = ["--reconcile"] if a.reconcile else []
@@ -13429,7 +13546,7 @@ def build_parser():
             p.add_argument("--phase", choices=["start"], help=argparse.SUPPRESS)
             p.add_argument("--if-due", action="store_true", help=argparse.SUPPRESS)
             p.add_argument("--claim", help=argparse.SUPPRESS)
-            p.add_argument("--repo-dir", help=argparse.SUPPRESS)
+            p.add_argument("--repo-dir", metavar="DIR", help=argparse.SUPPRESS)
             p.add_argument("--defer-rows", help=argparse.SUPPRESS)
             p.add_argument("--closed-issue", action="append", help=argparse.SUPPRESS)
             p.add_argument("--complexity", choices=list(TIER), help="select: required with --risk/--provider/--model/--effort; complete: inherited from its select")

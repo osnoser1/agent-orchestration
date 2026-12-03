@@ -1,4 +1,5 @@
 from datetime import datetime
+from hashlib import sha256
 import json
 import os
 import shlex
@@ -70,12 +71,108 @@ class UsageTests(unittest.TestCase):
             (("usage", "--from", "manual", "--ledger", "", "--ledger", str(self.ledger)), "--ledger"),
             (("snapshot", "--from", "t3", "fixture.json", "--out", ""), "--out"),
             (("board", "--publish", " "), "--publish"),
+            (("log", "--repo-dir", ""), "--repo-dir"),
+            (("log", "--event", "friction", "--repo-dir", " "), "--repo-dir"),
         ):
             with self.subTest(flag=flag):
                 result = run_cli(ORCH, *args, cwd=self.root, stdout=PIPE, stderr=PIPE, text=True)
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertIn(f"error: {flag}", result.stdout)
                 self.assertIn("action:", result.stdout.splitlines()[-1])
+
+    def test_context_locates_model_less_recovery_action(self):
+        self.assertEqual(self.capture("manual", "no-model", "--estimate", "context_input_tokens=250")[0], 0)
+        rc, out = self.run_cli("history", "--role", "orchestrator", "--context")
+        self.assertEqual(rc, 0, out)
+        action = out.splitlines()[-1]
+        self.assertIn("cannot bucket rows without a model or stored window", action)
+        command = shlex.split(action.rsplit("rerun ", 1)[-1])
+        self.assertEqual(command[:2], ["python3", str(ORCH)])
+        self.assertIn(str(self.ledger), command)
+
+    def test_context_derives_rates_from_outcomes_in_time_and_scope(self):
+        def turn(ref, stamp, tokens, **fields):
+            return {"event": "usage", "role": "orchestrator", "ref": ref,
+                    "observed_at": stamp, "repo": "sample/project",
+                    "usage": {"context_window": {"value": 1000}, "context_input_tokens": {"value": tokens}},
+                    **fields}
+
+        def event(kind, stamp, ref="#17", **fields):
+            return {"event": kind, "ts": stamp, "ref": ref, "repo": "sample/project", **fields}
+
+        rows = [
+            turn("#17", "2026-11-20T19:59:59Z", 200),
+            turn("#17", START, 200),
+            turn("#17", END, 800, thread_key="owner-a", quality={"rework": 0}),
+            {**turn("#17", END, 800, thread_key="owner-b"), "role": "reviewer"},
+            turn("#18", END, 800, thread_key="owner-a"),
+            turn("#17", END, 800, thread_key="owner-b"),
+            turn("#17", NOW, 800, thread_key="owner-a"),
+            turn("#17", None, 800, ts=END),
+            {**turn("#17", END, 800), "repo": "sample/other"},
+            event("review-round", "2026-11-20T20:15:00Z", result="findings"),
+            event("review-round", "2026-11-20T20:15:00Z", result="findings"),
+            event("review-round", "2026-11-20T20:16:00Z", result="clean"),
+            event("escalate", "2026-11-20T20:30:00Z", cause="rework"),
+            event("friction", "2026-11-20T19:59:59Z", failure_class="context-cap"),
+            event("friction", "2026-11-20T20:30:00Z", failure_class="context-cap"),
+            event("stalled-tick", "2026-11-20T20:30:00Z", thread_key="owner-a", classification="stalled"),
+            {"event": "board-nudge", "ts": "2026-11-20T20:30:00Z", "thread_key": "owner-a", "reason": "lag"},
+        ]
+        self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+        rc, out = self.run_cli("history", "--role", "orchestrator", "--context")
+        self.assertEqual(rc, 0, out)
+        low, high = (next(line for line in out.splitlines() if line.startswith(bucket))
+                     for bucket in ("0–<25%", "75–<100%"))
+        self.assertIn("rework observed 0/0 derived 2/2", low)
+        self.assertIn("rework observed 0/1 derived 2/4", high)
+        self.assertIn("stall observed 0/0 derived 2/4", high)
+        self.assertIn("missed notice observed 0/0 derived 2/4", high)
+        self.assertIn("minimum 5", out)
+        self.assertIn("action: collect more quality evidence", out.splitlines()[-1])
+        assets = self.assets.read_text(encoding="utf-8")
+        self.assets.write_text(assets + "  history:\n    quality_min_turns: 1\n", encoding="utf-8")
+        rc, out = self.run_cli("history", "--role", "orchestrator", "--context")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out.splitlines()[-1], "ok: 8 orchestrator turn(s)")
+
+
+    def test_quality_overrides_and_legacy_join_with_repository_ambiguity(self):
+        observed_at = "2026-11-20T20:00:00Z"
+        rows = []
+        for ref, amount in (("unique", 200), ("ambiguous", 800)):
+            rows.append({"event": "usage", "role": "orchestrator", "ref": ref, "observed_at": observed_at,
+                         "usage": {"context_window": {"value": 1000}, "context_input_tokens": {"value": amount}}})
+            rows.extend([
+                {"event": "review-round", "result": "findings", "repo": "one", "ref": ref,
+                 "ts": "2026-11-20T20:02:00Z"},
+                {"event": "friction", "category": "no-ops", "severity": "P1", "repo": "one", "ref": ref,
+                 "ts": "2026-11-20T20:05:00Z"},
+            ])
+        rows.append({"event": "review-round", "result": "clean", "repo": "other", "ref": "ambiguous",
+                     "ts": "2026-11-20T20:04:00Z"})
+        rows.append({**rows[0], "repo": "one", "ref": "unique",
+                     "usage": {"context_window": {"value": 1000}, "context_input_tokens": {"value": 800}}})
+        self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+        base = self.assets.read_text(encoding="utf-8")
+        history = ("  history:\n    quality_window_minutes: 5\n    quality_min_turns: 1\n"
+                   "    quality_signals: {friction.category.no-ops.severity.P1: stall}\n")
+        for pools in ([{"id": "pool-a", "family": "example"}],
+                      [{"id": "pool-a", "family": "example"}, {"id": "pool-b", "family": "example"}]):
+            with self.subTest(pools=len(pools)):
+                self.assets.write_text(base + history + f"providers: {json.dumps(pools)}\n", encoding="utf-8")
+                rc, out = self.run_cli("history", "--role", "orchestrator", "--context")
+                self.assertEqual(rc, 0, out)
+                buckets = [line for line in out.splitlines() if "derived" in line]
+                self.assertEqual(len(buckets), 2, out)
+                for bucket in buckets:
+                    self.assertIn("rework observed 0/0 derived 0/0", bucket)
+                    self.assertIn("stall observed 0/0 derived 1/1", bucket)
+                self.assertIn("quality coverage: sparse rework, missed notice (minimum 1", out)
+        self.assets.write_text(base + history.replace("quality_window_minutes: 5", "quality_window_minutes: 4"),
+                               encoding="utf-8")
+        self.assertIn("stall observed 0/0 derived 0/1",
+                      self.run_cli("history", "--role", "orchestrator", "--context", "--ref", "unique")[1])
 
     def test_context_report_resolves_missing_windows_without_reimport(self):
         self.assertEqual(self.capture("manual", "legacy", "--model", "engine-b",
@@ -98,7 +195,7 @@ class UsageTests(unittest.TestCase):
         self.configure(context_unknown_window_ratio=0.75)
         rc, out = self.run_cli(*args)
         self.assertEqual(rc, 0, out)
-        self.assertTrue(out.splitlines()[-1].startswith("ok: "), out)
+        self.assertNotIn("context_window for", out.splitlines()[-1])
         self.configure()
         (self.root / "catalog.local.yaml").write_text(
             "models:\n  - id: engine-a\n    context_window: 2000\n  - id: engine-b\n    context_window: 1000\n",
@@ -108,7 +205,7 @@ class UsageTests(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         for bucket in ("0–<25%", "25–<50%", "75–<100%"):
             self.assertIn(f"{bucket}: 1 turn(s)", out)
-        self.assertTrue(out.splitlines()[-1].startswith("ok: "), out)
+        self.assertNotIn("context_window for", out.splitlines()[-1])
         self.assertEqual(self.ledger.read_bytes(), before)
 
     def test_opt_in_and_legacy_history(self):
@@ -208,7 +305,7 @@ class UsageTests(unittest.TestCase):
         self.assertIn("cached input: 700 -> 50", out)
         self.assertIn("estimated USD: 0.032 -> 0.0405", out)
         self.assertIn("75–<100%", out)
-        self.assertIn("missed notice 1/1", out)
+        self.assertIn("missed notice observed 1/1", out)
         self.assertIn("unknown context", out)
         before = self.ledger.read_bytes()
         rc, hidden = self.run_cli("history", "--role", "orchestrator", "--context", "--hide-amounts")
@@ -529,7 +626,11 @@ class UsageTests(unittest.TestCase):
             self.assertEqual(replay.returncode, 0, replay.stdout + replay.stderr)
             self.assertIn("1 matched to plan threads, 1 unknown", replay.stdout)
             self.assertIn("1 incomplete file(s) skipped", replay.stdout)
+            self.assertIn("skipped files may hide ambiguous matches", replay.stdout)
             self.assertEqual([row["role"] for row in self.rows()], ["unknown", "orchestrator"])
+            owner = self.rows()[1]
+            self.assertEqual(owner["thread_key"], sha256(b"thread-a").hexdigest())
+            self.assertEqual(owner["repo"], "example")
 
         self.configure(usage_live_seconds=30)
         with patch.object(self, "ledger", self.root / "outside-window.jsonl"):

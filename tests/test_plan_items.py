@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from hashlib import sha256
 import json
 import os
 import shlex
@@ -538,6 +539,7 @@ class PlanItems(unittest.TestCase):
         self.run_orch("item", "sample", item, "--repo", self.root, "--thread=" + "x" * 260)
 
     def test_batch_tick_classifies_and_routes_once_per_day(self):
+        self.assets.write_text("preferences:\n  ledger: {usage_enabled: true}\n", encoding="utf-8")
         self.plan.write_text(HEADER + "- Owner thread: owner-a\n", encoding="utf-8")
         other = self.plans / "second.md"
         other.write_text(HEADER, encoding="utf-8")
@@ -595,6 +597,11 @@ class PlanItems(unittest.TestCase):
         for count in ("4 healthy", "1 slow", "1 unobserved"):
             self.assertIn(count, first)
         same_day = self.run_orch("tick", *args)
+        ledger = self.root / "ledger.jsonl"
+        claim, = [json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual((claim["event"], claim["classification"], claim["ref"]),
+                         ("stalled-tick", "stalled", rows["stalled"]))
+        self.assertEqual(claim["thread_key"], sha256(b"owner-a").hexdigest())
         self.assertNotIn("orchestrator:", same_day)
         self.assertIn("provide verified observations for unlisted", same_day.splitlines()[-1])
         board = json.loads(self.run_orch("board", "--json"))
@@ -911,6 +918,8 @@ class PlanItems(unittest.TestCase):
         self.assertEqual(self.plan.read_bytes(), before)
 
     def test_nudge_age_tracks_plan_even_with_fresh_threads_and_claims_once_per_day(self):
+        self.assets.write_text("preferences:\n  ledger: {usage_enabled: true}\n", encoding="utf-8")
+        ledger = self.root / "ledger.jsonl"
         self.run_orch("item", self.plan, "Item one")
         ts = datetime.fromisoformat("2026-11-19T21:00:00+00:00").timestamp()
         os.utime(self.plan, (ts, ts))
@@ -921,11 +930,16 @@ class PlanItems(unittest.TestCase):
         self.assertFalse(self.board(now="2026-11-20T20:59:59Z")["stale"])
         display = self.board()
         self.assertEqual((display["age_hours"], display["stale"], display["owning_thread"]), (24, True, "owner-thread"))
+        self.assertFalse(ledger.exists())
         claim = self.board("--nudge")
         self.assertEqual(claim["nudge"]["key"], display["nudge"]["key"])
         self.assertEqual(claim["nudge"]["thread"], "owner-thread")
         self.assertIsNone(self.board("--nudge")["nudge"])
         self.assertIsNone(self.board()["nudge"])
+        event, = [json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual((event["event"], event["reason"], event["ts"]),
+                         ("board-nudge", "stale", "2026-11-20T21:00:00+00:00"))
+        self.assertEqual(event["thread_key"], sha256(b"owner-thread").hexdigest())
         tomorrow = self.board("--nudge", now="2026-11-21T00:00:00Z")
         self.assertNotEqual(tomorrow["nudge"]["key"], claim["nudge"]["key"])
         out = self.run_orch("tick", snapshot)

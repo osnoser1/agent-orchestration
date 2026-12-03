@@ -77,6 +77,21 @@ class Scaling(unittest.TestCase):
 
         self.assert_scales(history(10_000), history(50_000), memory_mib=2)
 
+    def test_context_quality_scales_with_many_turns_and_events_for_one_item(self):
+        def history(count):
+            path = self.root / f"context-{count}.jsonl"
+            turn = {"event": "usage", "role": "orchestrator", "ref": "item",
+                    "repo": "example", "observed_at": "2026-11-20T20:00:00Z",
+                    "usage": {"context_input_tokens": {"value": 200}, "context_window": {"value": 1000}}}
+            signal = {"event": "review-round", "repo": "example", "ref": "item", "result": "findings",
+                      "ts": "2026-11-20T20:10:00Z"}
+            path.write_text((json.dumps(turn) + "\n" + json.dumps(signal) + "\n") * count, encoding="utf-8")
+            run = self.command(orch.history_cmd, "history", "--ledger", path, "--role", "orchestrator", "--context")
+            self.assertIn(f"rework observed 0/0 derived {count}/{count}", run())
+            return run
+
+        self.assert_scales(history(2_000), history(10_000), memory_mib=32)
+
     def test_board_scales_to_fifty_plans_of_two_hundred_items(self):
         def board(count):
             path = self.root / str(count)
