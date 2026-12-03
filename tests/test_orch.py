@@ -755,7 +755,7 @@ class TestUiAndPreferredFallback(unittest.TestCase):
                 self.assertEqual(rc, 0, msg=f"mode={mode} should never block when preferred family is not offered here")
                 out = buf.getvalue()
                 self.assertIn("[note]", out)
-                self.assertIn("not offered", out)
+                self.assertIn("unavailable in this harness", out)
                 self.assertNotIn("[provisional]", out)
                 self.assertNotIn("DEFER", out)
                 self.assertNotIn("ASK", out)
@@ -804,7 +804,7 @@ class TestUiAndPreferredFallback(unittest.TestCase):
                 self.assertEqual(rc, 0, msg=f"mode={mode} should never block")
                 out = buf.getvalue()
                 self.assertIn("[note]", out)
-                self.assertIn("not offered", out)
+                self.assertIn("unavailable in this harness", out)
                 self.assertNotIn("[provisional]", out)
                 self.assertNotIn("DEFER", out)
                 self.assertNotIn("ASK", out)
@@ -831,7 +831,7 @@ class TestUiAndPreferredFallback(unittest.TestCase):
                 rc_pf = orch.select(sel_pf)
             self.assertEqual(rc_pf, 0)
             self.assertIn("[note]", buf_pf.getvalue())
-            self.assertIn("anthropic", buf_pf.getvalue())
+            self.assertNotIn("anthropic", buf_pf.getvalue())
             self.assertNotIn("[provisional]", buf_pf.getvalue())
             self.assertFalse(orch.load_file(assets_path).get("followups"))
 
@@ -1713,7 +1713,7 @@ class TestReviewerFallbackOrder(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIn("implementer: claude / claude-sonnet-5-5", out)
         self.assertIn("reviewer (T2, same family, different model, fresh context): claude / claude-opus-5-5", out)
-        self.assertIn("[note] reviewer degraded: no different-family candidate meets T2", out)
+        self.assertNotIn("reviewer degraded", out)
         self.assertNotIn("below tier", out)
 
     def test_same_family_meeting_tier_beats_different_family_below_tier(self):
@@ -1739,13 +1739,13 @@ class TestReviewerFallbackOrder(unittest.TestCase):
             "reviewer (T3, same family, different model, fresh context, below tier): claude / claude-sonnet-5-5 @ xhigh",
             out,
         )
-        self.assertIn("[note] reviewer degraded", out)
+        self.assertNotIn("reviewer degraded", out)
 
     def test_stage5_same_model_fresh_conversation_when_single_model(self):
         rc, out = self._select("codex:gpt-6-2-sol")
         self.assertEqual(rc, 0)
         self.assertIn("reviewer (T2, same model, fresh conversation): codex / gpt-6-2-sol", out)
-        self.assertIn("[note] reviewer degraded: no other model usable", out)
+        self.assertNotIn("reviewer degraded", out)
 
     def test_emergency_pay_per_use_and_exhausted_stay_excluded(self):
         assets = (
@@ -2360,7 +2360,7 @@ class TestBelowTierStaging(unittest.TestCase):
                 )
             self.assertEqual(rc, 0)
             self.assertNotIn("NO REVIEWER", buf.getvalue())
-            self.assertIn("reviewer degraded", buf.getvalue())
+            self.assertNotIn("reviewer degraded", buf.getvalue())
 
     def test_proceed_followup_is_deduplicated_per_ref(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -3696,7 +3696,7 @@ class TestSelectActionLine(unittest.TestCase):
     def test_unknown_implementer_asks_for_a_fix(self):
         self.sel(
             CLAUDE_LOW_API, "codex:gpt-6-2-sol", 1,
-            "action: fix --implementer (nope is not in the catalog; pass the implementing <model-id> as discovery lists it) and rerun select; dispatch only the reviewer its action line names",
+            "action: fix --implementer (model is not in catalog); pass the implementing model's catalog ID and rerun select",
             implementer="nope",
         )
 
@@ -4962,7 +4962,7 @@ class TestClassifyAndOrchestratorRole(unittest.TestCase):
         self.assertIn("ladder: pool-a/vendor/gpt-6-2-sol @ medium", out)
         rc, out = self._orch_sel("pool-a:vendor/gpt-6-2-sol,pool-a:alternate/gpt-6-2-sol")
         self.assertEqual(rc, 0, out)
-        self.assertIn("ambiguous offer; use the exact model id from --available", out)
+        self.assertIn("configured rung is ambiguous", out)
 
     def test_classify_exact_output_and_bands(self):
         rc, out = self._classify(2, 1, 2, 1, 1, 2)
@@ -6942,7 +6942,7 @@ class TestQualityEscalation(unittest.TestCase):
 
         rc, lines = self.esc(current, offers, approved=True, to="pool-a:unlisted/gpt-6-2-sol@high")
         self.assertEqual(rc, 1, lines)
-        self.assertIn("is not in --available", lines[0])
+        self.assertIn("does not match current discovery", lines[0])
 
     def test_escalate_matches_provider_case_and_uses_the_advertised_pair(self):
         current, offers = "Codex:gpt-6-2-sol@medium", "codex:gpt-6.2-sol,claude:claude-opus-5-5"
@@ -7147,7 +7147,7 @@ class TestQualityEscalation(unittest.TestCase):
         self.assertEqual(lines[-2:], ["phase effort: plan -> antigravity/gemini-4-neon @ medium", "action: stay on antigravity/gemini-4-neon @ medium"])
         rc, lines = self.phase("review", "antigravity:gemini-4-neon@high", assets=ap)  # xhigh is above max_effort high
         self.assertEqual(lines[-1], "action: stay on antigravity/gemini-4-neon @ high")
-        rc, lines = self.phase("supervise", "codex:gpt-6-1-terra@low", assets=ap, avail="codex:gpt-6-2-sol")  # never below low
+        rc, lines = self.phase("supervise", "codex:gpt-6-1-terra@low", assets=ap, avail="codex:gpt-6-1-terra,codex:gpt-6-2-sol")  # never below low
         self.assertEqual(lines[-1], "action: stay on codex/gpt-6-1-terra @ low")
         capped = self.prefs("  orchestrator:\n    phase_effort: on\n    max_effort: medium\n")
         rc, lines = self.phase("review", "antigravity:gemini-4-neon@medium", assets=capped)
@@ -7287,11 +7287,11 @@ class TestQualityEscalation(unittest.TestCase):
         rc, lines = self.esc("antigravity:Orchestrator (Argon)@high", "antigravity:gemini-4-hydrogen", role="orchestrator", coordination=0)
         self.assertNotIn("not in catalog", "\n".join(lines))
 
-    def test_current_pair_missing_from_available_is_added(self):
+    def test_current_pair_missing_from_available_is_rejected(self):
         rc, lines = self.esc("codex:gpt-6-2-sol@medium", "claude:claude-opus-5-5")
-        self.assertEqual(rc, 0, lines)
-        self.assertEqual(lines[0], "note: --current pair added to --available")
-        self.assertIn("-> codex/gpt-6-2-sol @ high", lines[1])
+        self.assertEqual(rc, 1, lines)
+        self.assertIn("--current does not match current discovery", lines[0])
+        self.assertNotIn("gpt-6-2-sol", "\n".join(lines))
 
     def test_launch_header_names_escalate_and_its_configured_thresholds(self):
         cand = {"provider": "codex", "pair": "codex:gpt-6-2-sol", "model": {"id": "gpt-6-2-sol"}, "effort": "medium"}
@@ -7665,40 +7665,24 @@ class TestRetroSelectionRules(unittest.TestCase):
         return _run(orch.select, _sel(self.assets, available, role="reviewer", complexity="hard", risk=risk,
                                       implementer="claudeAgent:claude-opus-5-5", full=False, **kw))
 
-    def test_high_risk_review_without_a_cross_family_reviewer_records_a_followup(self):
-        rc, out = self.review("claudeAgent:claude-opus-5-5", ref="PR-X")
-        self.assertEqual(rc, 0, out)
-        self.assertIn("followup recorded: [preferred-review] PR-X (needs !anthropic/T4)", out)
-        self.assertEqual(self.last(out), "action: dispatch reviewer claudeAgent/claude-opus-5-5 @ xhigh (service_tier=default) now; state the reviewer degradation "
-                                         "in the report; a cross-family re-review follow-up was recorded")
-        self.assertEqual(orch.load_file(self.assets)["followups"],
-                         [{"kind": "preferred-review", "ref": "PR-X", "needs": "!anthropic/T4"}])
-        # without --ref the item is current-task (an assets file exists)
-        rc, out = self.review("claudeAgent:claude-opus-5-5")
-        self.assertIn("followup recorded: [preferred-review] current-task (needs !anthropic/T4)", out)
-        # due only once a usable model of another family meets T4
-        _assert_none_due(self, _run(orch.followups_cmd, _fu(self.assets, due=True,
-                                                             available="claudeAgent:claude-opus-5-5,codex:gpt-6-2-sol,antigravity:gemini-4-hydrogen"))[1])
-        rc, out = _run(orch.followups_cmd, _fu(self.assets, due=True, available="claudeAgent:claude-opus-5-5,antigravity:gemini-4-neon",
-                                               full=False))
-        self.assertIn("followup due: [preferred-review] via antigravity: PR-X, current-task", out)
+    def test_high_risk_single_family_review_uses_fresh_context_without_followup(self):
+        for options in ({"ref": "PR-X"}, {}):
+            rc, out = self.review("claudeAgent:claude-opus-5-5", **options)
+            self.assertEqual(rc, 0, out)
+            self.assertIn("use a fresh conversation", out)
+            self.assertNotIn("degrad", out)
+        self.assertFalse(orch.load_file(self.assets).get("followups"))
 
-    def test_defer_refusal_and_missing_ref_keep_the_cross_family_followup(self):
-        args = dict(ref="PR-X", role="reviewer", complexity="hard", risk="high", coordination=None, available="claudeAgent:claude-opus-5-5",
-                    implementer="claudeAgent:claude-opus-5-5", ui=False, prefer_family=None, below_tier=None, user_hold=False, needs=None,
-                    after=None, on_recovery=False, pool_busy=None, pool_cap=2, catalog=CATALOG_PATH, assets=self.assets,
-                    now="2026-11-20T21:00:00Z", full=False)
+    def test_defer_refuses_when_single_family_reviewer_is_usable(self):
+        args = dict(ref="PR-X", role="reviewer", complexity="hard", risk="high", coordination=None,
+                    available="claudeAgent:claude-opus-5-5", implementer="claudeAgent:claude-opus-5-5",
+                    ui=False, prefer_family=None, below_tier=None, user_hold=False, needs=None,
+                    after=None, on_recovery=False, pool_busy=None, pool_cap=2,
+                    catalog=CATALOG_PATH, assets=self.assets, now="2026-11-20T21:00:00Z", full=False)
         rc, out = _run(orch.defer_cmd, _Args(**args))
         self.assertEqual(rc, 5, out)
-        self.assertEqual(self.last(out), "action: dispatch reviewer claudeAgent/claude-opus-5-5 @ xhigh (service_tier=default) now; do not defer PR-X; state the reviewer "
-                                         "degradation in the report; a cross-family re-review follow-up was recorded")
-        self.assertEqual(orch.load_file(self.assets)["followups"], [{"kind": "preferred-review", "ref": "PR-X", "needs": "!anthropic/T4"}])
-        # no assets file and no --ref: the action names the command that queues it
-        rc, out = _run(orch.select, _sel(os.path.join(self.dir, "none.yaml"), "claudeAgent:claude-opus-5-5", role="reviewer", complexity="hard",
-                                         implementer="claudeAgent:claude-opus-5-5", full=False))
-        self.assertEqual(rc, 0, out)
-        self.assertTrue(self.last(out).endswith("; no assets file and no --ref, so no follow-up was recorded: queue the cross-family re-review "
-                                                "with followups --add --kind preferred-review --ref <item> --needs '!anthropic/T4'"), out)
+        self.assertIn("do not defer PR-X; use a fresh conversation", out)
+        self.assertFalse(orch.load_file(self.assets).get("followups"))
 
     def test_cross_family_step_one_and_lower_risk_record_nothing(self):
         rc, out = self.review("claudeAgent:claude-opus-5-5,antigravity:gemini-4-neon", ref="PR-X")
@@ -7827,11 +7811,11 @@ class TestCrossFamilyReviewFixes(unittest.TestCase):
         self.assertEqual(rc, 0, lines)
         rc, lines = self.esc("claude:claude-fable-5-2@ultra", "claude:claude-fable-5-2", approved=True, to="claude:claude-fable-5-2@max")
         self.assertEqual(rc, 1, lines)
-        # unoffered model on an offered provider is rejected; --current pair itself is accepted even if omitted from --available
+        # unoffered model on an offered provider and a missing --current offer are rejected
         rc, lines = self.esc("claude:claude-sonnet-5-5@xhigh", "claude:claude-sonnet-5-5", approved=True, to="claude:claude-opus-5-5@xhigh")
         self.assertEqual(rc, 1, lines)
         rc, lines = self.esc("codex:gpt-6-2-sol@xhigh", "claude:claude-opus-5-5", approved=True, to="codex:gpt-6-2-sol@max")
-        self.assertEqual(rc, 0, lines)
+        self.assertEqual(rc, 1, lines)
 
     # Finding 4: _phase_effort review never steps to a lower-scoring effort (terra none 30.52 -> medium 38.17, not low 29.42)
     def test_f4_phase_effort_review_requires_strictly_higher_score(self):
@@ -8016,7 +8000,8 @@ class TestLandCheck(unittest.TestCase):
             self.assertIn("action: hold landing: run the cross-family review now (needs !anthropic/T4; select --role reviewer …), then clear it with followups --done PR-37", out)
         rc, out = self.run_lc(ref="PR-38", available="claude:claude-opus-5-5")
         self.assertEqual(rc, 3, out)
-        self.assertIn("followup: resume PR-38 needs !openai/T4 — usable now", out)
+        self.assertIn("followup: resume PR-38 needs another family at T4 — usable now", out)
+        self.assertNotIn("openai", out)
 
     def test_group_reset_within_beyond_and_land_hold_hours(self):
         grp = ("  - id: antigravity\n    status: ok\n    probe: {kind: antigravity}\n    groups:\n"
@@ -8072,7 +8057,7 @@ class TestLandCheck(unittest.TestCase):
             self.assertIn("renews unknown", out, f"cadence={cad}: {out}")
         rc, out = self.run_lc(available="claude:claude-opus-5-5")
         self.assertEqual(rc, 0, out)
-        self.assertIn("no matching model offered", out)
+        self.assertEqual(out.strip(), "action: land now")
         avail_file = os.path.join(self.tmp.name, "avail.txt")
         _write(avail_file, "claude:claude-opus-5-5\nantigravity:gemini-4-neon\n")
         self.write_assets("  - id: antigravity\n    status: ok\n")

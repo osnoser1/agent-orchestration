@@ -431,7 +431,7 @@ class OrchContract(unittest.TestCase):
         return [
             Case(["land-check", "--ref", "PR-37", "--risk", "low", *w.common(lc_assets)], 2, ORCH_FINAL, env=w.env, cwd=w.dir, shows=("action: land now",)),
             Case(["land-check", "--ref", "PR-37", "--risk", "high", "--available", avail, *w.common(lc_assets)], 13, ORCH_FINAL, rc=3,
-                 last="need-14", env=w.env, cwd=w.dir, shows=("followup: preferred-review PR-37", "hold landing until")),
+                 env=w.env, cwd=w.dir, shows=("followup: preferred-review PR-37", "hold landing until")),
         ]
 
     def exhaust_cases(self, w, avail):
@@ -675,13 +675,13 @@ class OrchContract(unittest.TestCase):
             lines = ["preferences:", "  approved_emergency:"]
             lines.extend(f'    - {{target: "pool-{i:02d}:*", until: 2026-11-20T00:00:00Z}}' for i in range(19))
             lines.append("providers:")
-            return ["probe", *w.common(w.write("\n".join(lines) + "\n", "expired-approvals.yaml"))]
+            return ["--harness", "t3", "probe", *w.common(w.write("\n".join(lines) + "\n", "expired-approvals.yaml"))]
 
         return [
             Case(expired_approvals, 12, ORCH_FINAL, last="pool-18:*", env=w.env, cwd=w.dir,
                  shows=("expired approval: approved_emergency pool-00:*",)),
-            Case(["probe", *w.common(assets)], 12, ORCH_FINAL, rc=4, last="ex29", env=w.env, cwd=w.dir),
-            Case(["probe", *w.common(grouped)], 5, ORCH_FINAL, shows=("[not ok: Claude and GPT models]",), env=w.env, cwd=w.dir),
+            Case(["--harness", "t3", "probe", *w.common(assets)], 12, ORCH_FINAL, rc=4, last="ex29", env=w.env, cwd=w.dir),
+            Case(["--harness", "t3", "probe", *w.common(grouped)], 5, ORCH_FINAL, shows=("[not ok: Claude and GPT models]",), env=w.env, cwd=w.dir),
             Case(["probe", *w.common(unsaved)], 4, re.compile(r"^action: .*results not saved .*offer probe --init to the user"),
                  shows=("[note] no assets file",), env=w.env, cwd=w.dir),
         ]

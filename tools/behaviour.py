@@ -139,6 +139,9 @@ def replay_case(case, skill, inputs, cli=call_orch):
             return "instruction section changed in " + filename
     events = []
     for recorded, actual in replay_rows(case, skill, inputs, cli):
+        if any(fragment.casefold() in actual["response"].casefold()
+               for fragment in recorded.get("forbid_output", [])):
+            return "orch.py output contains an excluded label for " + recorded["call"]["action"]
         if "orch" in recorded and (recorded["rc"] != actual["rc"]
                                    or decision(recorded["response"]) != decision(actual["response"])):
             return "orch.py decision changed for " + recorded["call"]["action"]

@@ -2,6 +2,10 @@
 
 Reach this file for the delegation surface, the quota recovery order, and each harness's commands. If a harness cannot pick a model per subagent, run with its default and report that.
 
+## Harness configuration
+
+Pass discovery as `--available` to selection, review gates, and reports. Use [harness settings](harness-settings.md) when discovery needs shared provider aliases, an exposed-pool allowlist, or scoped defaults. Apply each matrix row inside its named harness.
+
 ## Delegation surface
 
 Run `scripts/orch.py surface` and follow its `action:` line. Count distinct execution phases and anticipated children. Estimate elapsed hours for the whole request. Pass `--stacked` for a chain of dependent PRs, `--repo NAME` for the target repo, and `--owner-steers` when the owner wants to direct the work from the new conversation. Use the **New conversation** column to determine whether to pass `--no-conversations`. Use `--approved` after the owner authorizes this launch.

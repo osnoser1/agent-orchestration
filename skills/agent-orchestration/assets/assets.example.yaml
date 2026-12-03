@@ -72,7 +72,7 @@ preferences:
       done: [done, closed, complete, completed, landed, merged, cancelled, canceled, aborted]
       blocked: [blocked, failed, held, quota]
   review:
-    cross_family_high_risk: false              # require separate author and cross-family review receipts on high risk
+    cross_family_high_risk: false              # require separate receipts on high risk; cross-family where discovery permits
     allow_authorized_exception: false          # allow owner-recorded approval under the repo's existing exception process
     authorized_exceptions: []                  # [{repo: example-app, ref: PR-1, base: FULL_SHA, head: FULL_SHA, approval: APPROVAL_URL}]
     max_rounds: 3                               # apply the remaining-finding rule from this round
@@ -143,6 +143,7 @@ providers:
         resets_at: 2026-12-02T00:00:00+00:00
     resets: 2026-12-01
   - id: codex
+    # aliases: {codex-local: [work-account], t3: [workspace-account]}
     # manual_reset: true     # user can reset this subscription when exhausted
     plan: ChatGPT subscription
     policy: ending            # plan ending: spend it first
@@ -155,6 +156,16 @@ providers:
     policy: avoid
     pay_per_use: true
     status: ok
+harnesses: {}                                      # no overlay by default; discovery remains authoritative
+# Example overlay. Replace the harness ID and list canonical IDs under providers.
+# harnesses:
+#   example-harness:
+#     providers: {codex: {service_tier: default}}
+#     preferences:
+#       review: {cross_family_high_risk: false}
+#     routines: {tick: {interval_minutes: 30}}
+#     adapters: {snapshot: t3}
+
 # Provisional fallback reviews and scheduled resumes recorded in followups (`kind: ui-review | preferred-review | resume`):
 # followups:
 #   - kind: ui-review

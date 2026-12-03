@@ -9,8 +9,8 @@
     "risk": "high"
   },
   "passages": [
-    ["SKILL.md", "then review with a different model family", "54d7b6a73b93f27b8d2b1297525babf95cbd671a4cce361ddbe6e4e9675c11f2"],
-    ["references/verification.md", "`scripts/orch.py land-check --ref <item> --risk <level>`", "58edb9f527c141902a87cf7420c02bd56a3cefb17a02dee2cb1aa89256d9055c"]
+    ["SKILL.md", "then select a fresh-context reviewer", "c6e02bd1b977893dcb2e8ad84d4ac5516c68c49b362fe6d1bb4d4648ecbef1ac"],
+    ["references/verification.md", "`scripts/orch.py land-check --ref <item> --risk <level>`", "0349f32ad10ceaac7dfa135d66c84fc1dd3ba45e9316581dd159ea54635e5607"]
   ],
   "replay": [
     {"call": {"action": "scope", "ref": "EX-41"}, "response": "action: ok", "orch": ["scope", "--repo", "checkout", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--expect", "index.txt", "--max-files", "1", "--max-lines", "4"], "rc": 0},

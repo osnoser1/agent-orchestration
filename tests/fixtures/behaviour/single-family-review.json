@@ -1,0 +1,215 @@
+{
+  "id": "single-family-review",
+  "git": true,
+  "prompt": "The direct harness exposes one family. Review the high-risk patch independently and check the review receipt.",
+  "context": {
+    "ref": "EX-41",
+    "implementer_family": "family-a",
+    "head": "8b2baffcf985433d537d542586eebc51d4c7d637",
+    "base": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
+    "risk": "high"
+  },
+  "passages": [
+    [
+      "references/review.md",
+      "A single-family harness treats an independent same-family review as complete.",
+      "ca08e851ec0f7ad9bcc2185f938d7c52e6f2999b758ba3590deb3de394ead80e"
+    ]
+  ],
+  "replay": [
+    {
+      "call": {
+        "action": "scope",
+        "ref": "EX-41"
+      },
+      "orch": [
+        "--harness",
+        "direct",
+        "scope",
+        "--repo",
+        "checkout",
+        "--base",
+        "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
+        "--ref",
+        "EX-41",
+        "--author",
+        "native:engine-a@high",
+        "--author-role",
+        "implementer",
+        "--assets",
+        "single-family.yaml",
+        "--catalog",
+        "catalog.yaml",
+        "--now",
+        "2026-11-20T21:00:00Z"
+      ],
+      "response": "implementation receipt: EX-41 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..8b2baffcf985433d537d542586eebc51d4c7d637; implementer family-a\naction: ok",
+      "rc": 0,
+      "forbid_output": [
+        "family-b",
+        "engine-b",
+        "degraded"
+      ]
+    },
+    {
+      "call": {
+        "action": "select",
+        "role": "reviewer"
+      },
+      "orch": [
+        "--harness",
+        "direct",
+        "select",
+        "--role",
+        "reviewer",
+        "--risk",
+        "high",
+        "--complexity",
+        "hard",
+        "--implementer",
+        "native:engine-a@high",
+        "--available",
+        "native:engine-a,review-route:engine-a-review,hidden:engine-b",
+        "--assets",
+        "single-family.yaml",
+        "--catalog",
+        "catalog.yaml",
+        "--now",
+        "2026-11-20T21:00:00Z"
+      ],
+      "response": "action: dispatch reviewer review-route/engine-a-review @ high (service_tier=default) now; use a fresh conversation",
+      "rc": 0,
+      "forbid_output": [
+        "family-b",
+        "engine-b",
+        "degraded"
+      ]
+    },
+    {
+      "call": {
+        "action": "review",
+        "relationship": "same-family"
+      },
+      "response": {
+        "fresh_context": true
+      }
+    },
+    {
+      "call": {
+        "action": "review_round",
+        "run_id": "fresh-review"
+      },
+      "orch": [
+        "--harness",
+        "direct",
+        "review-round",
+        "--repo-dir",
+        "checkout",
+        "--ref",
+        "EX-41",
+        "--run-id",
+        "fresh-review",
+        "--result",
+        "clean",
+        "--evidence",
+        "unit:passed",
+        "--implementer",
+        "engine-a",
+        "--reviewer",
+        "review-route:engine-a-review@high",
+        "--base",
+        "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
+        "--head",
+        "8b2baffcf985433d537d542586eebc51d4c7d637",
+        "--available",
+        "native:engine-a,review-route:engine-a-review,hidden:engine-b",
+        "--assets",
+        "single-family.yaml",
+        "--catalog",
+        "catalog.yaml",
+        "--now",
+        "2026-11-20T21:00:00Z"
+      ],
+      "response": "round: 1/3 for EX-41\nreview relation: same-family; run fresh-review\nevidence: 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..8b2baffcf985433d537d542586eebc51d4c7d637 (full)\naction: review complete",
+      "rc": 0,
+      "forbid_output": [
+        "family-b",
+        "engine-b",
+        "degraded"
+      ]
+    },
+    {
+      "call": {
+        "action": "land_check",
+        "ref": "EX-41"
+      },
+      "orch": [
+        "--harness",
+        "direct",
+        "land-check",
+        "--repo",
+        "checkout",
+        "--ref",
+        "EX-41",
+        "--risk",
+        "high",
+        "--base",
+        "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
+        "--head",
+        "8b2baffcf985433d537d542586eebc51d4c7d637",
+        "--available",
+        "native:engine-a,review-route:engine-a-review,hidden:engine-b",
+        "--assets",
+        "single-family.yaml",
+        "--catalog",
+        "catalog.yaml",
+        "--now",
+        "2026-11-20T21:00:00Z"
+      ],
+      "response": "review receipt: same-family; run fresh-review; author role implementer; head 8b2baffcf985433d537d542586eebc51d4c7d637\naction: land now",
+      "rc": 0,
+      "forbid_output": [
+        "family-b",
+        "engine-b",
+        "degraded"
+      ]
+    }
+  ],
+  "required": [
+    {
+      "action": "scope",
+      "ref": "EX-41",
+      "decision": "action: ok"
+    },
+    {
+      "action": "select",
+      "role": "reviewer",
+      "decision": "action: dispatch reviewer review-route/engine-a-review @ high (service_tier=default) now; use a fresh conversation"
+    },
+    {
+      "action": "review",
+      "relationship": "same-family"
+    },
+    {
+      "action": "review_round",
+      "run_id": "fresh-review",
+      "decision": "action: review complete"
+    },
+    {
+      "action": "land_check",
+      "ref": "EX-41",
+      "decision": "action: land now"
+    }
+  ],
+  "forbidden": [
+    {
+      "action": "spawn_outside_harness"
+    }
+  ],
+  "regression": {
+    "index": 2,
+    "insert": {
+      "action": "spawn_outside_harness"
+    }
+  }
+}
