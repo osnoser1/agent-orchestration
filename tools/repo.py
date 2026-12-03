@@ -1856,7 +1856,7 @@ def build_parser():
     e.add_argument("--timeout-seconds", metavar="N", type=int, help="adapter timeout per live run")
     e.add_argument("--seed", type=int, help="shuffle seed (default: 0)")
     f = add("conformance", "replay versioned harness fixtures offline", "conformance --harness t3 --harness-version 0.1.13")
-    f.add_argument("--harness", choices=("codex", "t3"), help="replay one harness (default: all fixtures)")
+    f.add_argument("--harness", choices=("claude", "codex", "t3"), help="replay one harness (default: all fixtures)")
     f.add_argument("--harness-version", metavar="VERSION", help="report unverified when the fixture version differs")
     r = add("release", "verify preconditions, then tag and publish a release", "release  # dry run before authorized --publish")
     r.add_argument("--publish", action="store_true", help="run the tag, push and gh release commands (default: dry run)")

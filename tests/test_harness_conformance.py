@@ -98,6 +98,34 @@ class HarnessConformance(unittest.TestCase):
         self.assertIn(f"conversations: 1 {expected}", tick)
         self.assertIn("Worker ID: " + evidence["thread"], tick)
 
+    def test_claude(self):
+        fixture = json.loads((FIXTURES / "claude.json").read_text(encoding="utf-8"))
+        self.assertEqual((fixture["schema"], fixture["harness"]), (1, "claude"))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sessions = root / "projects" / "example"
+            sessions.mkdir(parents=True)
+            transcript = sessions / "session-example.jsonl"
+            transcript.write_text("".join(json.dumps(row) + "\n" for row in fixture["transcript"]), encoding="utf-8")
+            assets = root / "assets.yaml"
+            assets.write_text("preferences:\n  ledger:\n    usage_enabled: true\n", encoding="utf-8")
+            ledger = root / "ledger.jsonl"
+            result = run_cli(ORCH, "usage", "--from", "claude", "--sessions", sessions.parent,
+                             "--assets", assets, "--ledger", ledger, "--now", NOW,
+                             cwd=root, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            raw = ledger.read_text(encoding="utf-8")
+            entry, = map(json.loads, raw.splitlines())
+            self.assertEqual((entry["source"], entry["model"], entry["role"]), ("claude", "engine-a", "unknown"))
+            self.assertEqual(entry["observed_at"], "2026-11-20T20:00:00+00:00")
+            expected = {"input_tokens": 95, "cached_input_tokens": 61, "cache_write_input_tokens": 23,
+                        "output_tokens": 8, "context_input_tokens": 95, "context_cached_input_tokens": 61}
+            for key, value in expected.items():
+                self.assertEqual(entry["usage"][key], {"value": value, "provenance": "observed"})
+            self.assertEqual(entry["usage"]["duration_ms"], {"provenance": "unknown"})
+            for private in ("EXAMPLE-", "/example/", "req_example", "msg_example", "session-example", "row-first"):
+                self.assertNotIn(private, raw + result.stdout + result.stderr)
+
     def test_codex(self):
         self.run_fixture("codex")
 

@@ -218,6 +218,8 @@ def matrix():
     usage = [["usage", *usage_args, "--assets", "<TMP>/quota.yaml"],
              ["usage", *usage_args, "--assets", "<TMP>/usage-assets.yaml", "--estimate", "input_tokens=40"],
              ["usage", "--from", "codex", "--sessions", "<TMP>/codex-sessions", "--since", "2026-11-20T19:00:00Z",
+              "--ledger", "<TMP>/new-usage.jsonl", "--assets", "<TMP>/usage-assets.yaml"],
+             ["usage", "--from", "claude", "--since", "2026-11-20T19:00:00Z", "--now", NOW,
               "--ledger", "<TMP>/new-usage.jsonl", "--assets", "<TMP>/usage-assets.yaml"]]
     history += [["history", *flags, "--ledger", "<TMP>/usage-ledger.jsonl", *common()]
                 for flags in (["--usage", "--hide-amounts"], ["--role", "orchestrator", "--context"])]
@@ -264,6 +266,14 @@ def run_case(argv):
         env = {"HOME": os.path.join(tmp, "home"), "PATH": os.environ.get("PATH", ""), "NO_COLOR": "1",
                "AGENT_ORCHESTRATION_ASSETS": os.path.join(tmp, "quota.yaml"), "LANG": "C.UTF-8",
                "CLAUDE_CONFIG_DIR": os.path.join(tmp, "home", ".claude"), "CODEX_HOME": os.path.join(tmp, "home", ".codex")}
+        if argv[:3] == ["usage", "--from", "claude"]:
+            fixture = os.path.join(HERE, "fixtures", "conformance", "claude.json")
+            projects = os.path.join(env["CLAUDE_CONFIG_DIR"], "projects", "example")
+            os.makedirs(projects)
+            with open(fixture, encoding="utf-8") as manifest:
+                transcript = json.load(manifest)["transcript"]
+            with open(os.path.join(projects, "session-example.jsonl"), "w", encoding="utf-8") as stream:
+                stream.writelines(json.dumps(row) + "\n" for row in transcript)
         revisions = review_revisions(tmp, env) if any(x.startswith("<REVIEW_") for x in argv) else {}
         real = [revisions.get(x, x).replace("<TMP>", tmp).replace("<REPO>", REPO_ROOT) for x in argv]
         rc, stdout = run_orch(orch, ORCH, real, tmp, env)

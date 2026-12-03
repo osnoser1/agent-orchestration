@@ -1,8 +1,10 @@
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
 from subprocess import PIPE
+from unittest.mock import patch
 
 from tests._isolation import isolate_module as setUpModule, run_cli
 
@@ -193,6 +195,111 @@ class UsageTests(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertIn("2 already recorded", out)
         self.assertFalse(self.ledger.exists())
+
+    def test_bulk_claude_session_keys_attribution_and_replay(self):
+        config = self.root / "claude-config"
+        sessions = config / "projects" / "example"
+        sessions.mkdir(parents=True)
+        sidechains = sessions / "session-a" / "subagents"
+        sidechains.mkdir(parents=True)
+        plans = self.root / "plans"
+        plans.mkdir()
+        (plans / "work.threads.json").write_text(json.dumps({
+            "repo": "example", "threads": [
+                {"id": "session-a", "ref": "PR-7", "state": "closed", "role": "orchestrator", "harness": "claude"},
+                {"id": "agent-a", "ref": "PR-8", "state": "closed", "role": "reviewer", "harness": "claude"},
+                {"id": "session-b", "ref": "PR-9", "state": "closed", "role": "reviewer", "harness": "t3"},
+            ],
+        }), encoding="utf-8")
+        (plans / "work.md").write_text(
+            "## Current state\n\n### Items\n"
+            "| ID | Item | State | PR / issue | Needs owner | Threads | Thread harnesses |\n"
+            "|---|---|---|---|---|---|---|\n"
+            '| work | Capture | done | #42 | no | session-b | {"session-b":"claude"} |\n',
+            encoding="utf-8",
+        )
+        self.catalog.write_text(self.catalog.read_text(encoding="utf-8").replace("output_tokens: 500",
+                                "output_tokens: 500, cache_write_input_tokens: 20"), encoding="utf-8")
+
+        usage = {"input_tokens": 3, "cache_read_input_tokens": 20, "cache_creation_input_tokens": 7, "output_tokens": 5}
+
+        def record(session, request, stamp=END, model="engine-a", **extra):
+            return {"type": "assistant", "sessionId": session, "requestId": request, "timestamp": stamp,
+                    "message": {"id": "msg-fallback", "model": model, "usage": usage}, **extra}
+
+        def write(path, *records):
+            path.write_text("".join(json.dumps(row) + "\n" for row in records), encoding="utf-8")
+
+        a = record("session-a", "request-shared")
+        write(sessions / "session-a.jsonl", record("session-a", "request-old", START), a,
+              record("session-a", "request-old", END), record("session-a", "no-stamp", None))
+        write(sessions / "session-a-copy.jsonl", a)
+        b = record("session-b", "request-shared", model="provider/PRIVATE-PATH")
+        fallback = record("session-b", None)
+        fallback["message"]["usage"] = {"input_tokens": 4, "output_tokens": 0}
+        invalid = record("session-b", "invalid/path")
+        write(sessions / "session-b.jsonl", b, fallback, fallback, invalid)
+        write(sidechains / "agent-a.jsonl",
+              record("session-a", "sidechain-id", isSidechain=True, agentId="agent-a"),
+              record("session-a", "sidechain-unknown", isSidechain=True))
+
+        args = ("--from", "claude", "--since", "2026-11-20T15:01:00-05:00")
+        for pools in (("pool-a",), ("pool-a", "pool-b")):
+            with self.subTest(pools=pools), patch.dict(os.environ, CLAUDE_CONFIG_DIR=str(config)):
+                self.configure()
+                with self.assets.open("a", encoding="utf-8") as stream:
+                    stream.write("providers:\n" + "".join(f"  - id: {pool}\n" for pool in pools))
+                rc, out = self.run_cli("usage", *args)
+                self.assertEqual(rc, 0, out)
+                self.assertIn("5 recorded", out)
+                self.assertIn("1 already recorded", out)
+                self.assertIn("1 invalid ID(s)", out)
+                self.assertIn("1 without a response timestamp", out)
+                rows = self.rows()
+                self.assertEqual(len({row["run_key"] for row in rows}), 5)
+                self.assertCountEqual([(row.get("ref"), row["role"]) for row in rows],
+                                      [("PR-7", "orchestrator"), ("PR-8", "reviewer"), (None, "unknown"),
+                                       ("#42", "unknown"), ("#42", "unknown")])
+                parent = next(row for row in rows if row["role"] == "orchestrator")
+                self.assertEqual(parent["usage"]["usd"], {"provenance": "estimated", "value": 0.00384})
+                missing = next(row["usage"] for row in rows if row["usage"]["output_tokens"].get("value") == 0)
+                self.assertEqual(missing["input_tokens"], {"provenance": "unknown"})
+                raw = self.ledger.read_text(encoding="utf-8")
+                for private in ("PRIVATE-PATH", "request-shared", "msg-fallback", "session-b", "agent-a", str(config)):
+                    self.assertNotIn(private, raw + out)
+                archive = self.ledger.with_suffix(".jsonl.archive-0000000000000001")
+                self.ledger.rename(archive)
+                rc, out = self.run_cli("usage", *args, "--sessions", str(sessions))
+                self.assertEqual(rc, 0, out)
+                self.assertIn("6 already recorded", out)
+                self.assertFalse(self.ledger.exists())
+                archive.unlink()
+
+    def test_bulk_claude_partial_file_and_invalid_arguments(self):
+        sessions = self.root / "projects"
+        sessions.mkdir()
+        transcript = sessions / "example.jsonl"
+        a = {"type": "assistant", "sessionId": "session-a", "requestId": "request-a", "timestamp": END,
+             "message": {"model": "engine-a", "usage": {"output_tokens": 2}}}
+        b = {**a, "requestId": "request-b"}
+        first = json.dumps(a) + "\n"
+        transcript.write_text(first + '{"PRIVATE-PARTIAL"', encoding="utf-8")
+        args = ("--from", "claude", "--sessions", str(sessions))
+        rc, out = self.run_cli("usage", *args)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("1 recorded, 0 already recorded, 1 incomplete file(s)", out)
+        self.assertIn("action: restore readable Claude session JSONL", out)
+        self.assertNotIn("PRIVATE-PARTIAL", out + self.ledger.read_text(encoding="utf-8"))
+        transcript.write_text(first + json.dumps(b) + "\n", encoding="utf-8")
+        rc, out = self.run_cli("usage", *args)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("1 recorded, 1 already recorded", out)
+        for flag in (("--since", "2026-11-20"), ("--input", str(transcript)), ("--run-id", "request-a")):
+            with self.subTest(flag=flag):
+                rc, out = self.run_cli("usage", *args, *flag)
+                self.assertEqual(rc, 1, out)
+                self.assertTrue(out.startswith("action:"), out)
+        self.assertEqual(len(self.rows()), 2)
 
     def test_bulk_t3_list_and_read_overlap(self):
         source = self.root / "t3.json"

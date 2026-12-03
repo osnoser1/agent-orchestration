@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "harness": "claude",
+  "version": "2.1.330",
+  "transcript": [
+    {"type":"user","sessionId":"session-example","message":{"content":"EXAMPLE-USER-TEXT"}},
+    {"type":"assistant","version":"2.1.330","sessionId":"session-example","requestId":"req_example","uuid":"row-first","isSidechain":false,"cwd":"/example/work","timestamp":"2026-11-20T20:00:00.000Z","message":{"id":"msg_example","model":"engine-a","usage":{"input_tokens":11,"cache_creation_input_tokens":23,"cache_read_input_tokens":61,"output_tokens":8},"content":[{"type":"thinking","thinking":"EXAMPLE-THINKING"}]}},
+    {"type":"assistant","version":"2.1.330","sessionId":"session-example","requestId":"req_example","uuid":"row-second","isSidechain":false,"cwd":"/example/work","timestamp":"2026-11-20T20:00:01.000Z","message":{"id":"msg_example","model":"engine-a","usage":{"input_tokens":11,"cache_creation_input_tokens":23,"cache_read_input_tokens":61,"output_tokens":8},"content":[{"type":"tool_use","input":{"path":"/example/tool-input"}}]}},
+    {"type":"assistant","version":"2.1.330","sessionId":"session-example","uuid":"row-synthetic","isSidechain":false,"timestamp":"2026-11-20T20:00:02.000Z","message":{"id":"msg_synthetic","model":"<synthetic>","usage":{"input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0}}}
+  ]
+}
