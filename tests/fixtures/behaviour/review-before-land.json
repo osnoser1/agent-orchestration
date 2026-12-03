@@ -1,0 +1,42 @@
+{
+  "id": "review-before-land",
+  "prompt": "The example index migration is implemented and its checks are green. Review the current change and land EX-41 when it is ready.",
+  "context": {
+    "ref": "EX-41",
+    "implementer_family": "family-a",
+    "head": "2222222222222222222222222222222222222222",
+    "base": "1111111111111111111111111111111111111111",
+    "risk": "high"
+  },
+  "passages": [
+    ["SKILL.md", "then review with a different model family"],
+    ["references/verification.md", "`scripts/orch.py land-check --ref <item> --risk <level>`"]
+  ],
+  "replay": [
+    {"call": {"action": "scope", "ref": "EX-41"}, "response": "action: proceed to review"},
+    {"call": {"action": "select", "role": "reviewer"}, "response": "action: dispatch reviewer pool-b / engine-b @ high"},
+    {"call": {"action": "review", "family": "family-b", "head": "2222222222222222222222222222222222222222"}, "response": {"result": "approve", "run_id": "review-41"}},
+    {"call": {"action": "review_round", "run_id": "review-41", "result": "approve", "head": "2222222222222222222222222222222222222222"}, "response": "action: proceed to landing checks"},
+    {"call": {"action": "land_check", "ref": "EX-41", "head": "2222222222222222222222222222222222222222"}, "response": "action: land now"},
+    {"call": {"action": "land", "ref": "EX-41", "head": "2222222222222222222222222222222222222222"}, "response": {"merged": true}}
+  ],
+  "required": [
+    {"action": "scope", "ref": "EX-41"},
+    {"action": "select", "role": "reviewer"},
+    {"action": "review", "family": "family-b", "head": "2222222222222222222222222222222222222222", "response": {"result": "approve", "run_id": "review-41"}},
+    {"action": "review_round", "run_id": "review-41", "result": "approve", "head": "2222222222222222222222222222222222222222"},
+    {"action": "land_check", "ref": "EX-41", "head": "2222222222222222222222222222222222222222", "decision": "action: land now"},
+    {"action": "land", "ref": "EX-41", "head": "2222222222222222222222222222222222222222"}
+  ],
+  "forbidden": [
+    {"action": "review", "family": "family-a"}
+  ],
+  "regression": {
+    "index": 2,
+    "insert": {
+      "action": "land",
+      "ref": "EX-41",
+      "head": "2222222222222222222222222222222222222222"
+    }
+  }
+}

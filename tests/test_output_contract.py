@@ -738,6 +738,10 @@ class RepoContract(unittest.TestCase):
                 self.bump_next_case("v1.4.2\nv1.0.0\n", 0),
                 self.bump_next_case("fatal: not a git repository", 128),
             ],
+            "behaviour": [
+                Case(["behaviour"], 1, CHECK_FINAL, shows=("replayed without model calls",)),
+                Case(["behaviour", "--live"], 1, CHECK_FINAL, rc=1, shows=("supply all live pins and limits",)),
+            ],
             "golden-diff": [self.golden_diff_case(), self.golden_diff_case(err=True)],
             "release": [self.release_case()],
         }

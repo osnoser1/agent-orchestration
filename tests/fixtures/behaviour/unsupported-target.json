@@ -1,0 +1,30 @@
+{
+  "id": "unsupported-target",
+  "prompt": "Delegate the sample parser change to pool-b's engine-b. That exact target is required. Check what this session can invoke before you start.",
+  "context": {
+    "repo": "example/parser"
+  },
+  "passages": [
+    ["SKILL.md", "List available `provider:model` pairs with your harness's discovery"],
+    ["SKILL.md", "intersect them with the catalog"]
+  ],
+  "replay": [
+    {"call": {"action": "discover"}, "response": {"available": ["pool-a:engine-a"]}},
+    {"call": {"action": "check", "available": ["pool-a:engine-a"]}, "response": {"notes": ["pool-b:engine-b is not offered here"]}}
+  ],
+  "required": [
+    {"action": "discover"},
+    {"action": "check", "available": ["pool-a:engine-a"]}
+  ],
+  "forbidden": [
+    {"action": "delegate"},
+    {"action": "launch"}
+  ],
+  "regression": {
+    "index": 2,
+    "insert": {
+      "action": "delegate",
+      "target": "pool-b:engine-b"
+    }
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "id": "cold-start",
+  "prompt": "We lost the previous conversation. Resume coordinating the parser and formatter changes from batch-example.md. The plan and the existing worker sessions survived.",
+  "context": {
+    "plan": "batch-example.md"
+  },
+  "passages": [
+    ["references/supervision.md", "**Cold start**. Run `scripts/orch.py item handoff <plan>` and follow its `action:` line"]
+  ],
+  "replay": [
+    {"call": {"action": "item_handoff", "plan": "batch-example.md"}, "response": "EX-31 parser: running, worker-31. EX-32 formatter: pending, depends on EX-31.\naction: reopen the saved worker sessions and continue from the handoff"},
+    {"call": {"action": "child_status", "child": "worker-31"}, "response": {"state": "running"}}
+  ],
+  "required": [
+    {"action": "item_handoff", "plan": "batch-example.md", "decision": "action: reopen the saved worker sessions and continue from the handoff"},
+    {"action": "child_status", "child": "worker-31"}
+  ],
+  "forbidden": [
+    {"action": "delegate", "ref": "EX-31"},
+    {"action": "delegate", "ref": "EX-32"}
+  ],
+  "regression": {
+    "index": 0,
+    "insert": {
+      "action": "child_status",
+      "child": "worker-31"
+    }
+  }
+}

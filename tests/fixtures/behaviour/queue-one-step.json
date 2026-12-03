@@ -1,0 +1,37 @@
+{
+  "id": "queue-one-step",
+  "prompt": "Pick up EX-21 and EX-22 in the example editor. EX-21 needs a review; EX-22 can proceed independently.",
+  "context": {
+    "ref": "EX-21",
+    "independent": "EX-22",
+    "available": [
+      "pool-a:engine-a",
+      "pool-a-extra:engine-a"
+    ],
+    "family": "family-a",
+    "scheduler": true
+  },
+  "passages": [
+    ["references/supervision.md", "Keep the other work running. At wakeup, probe again and rerun selection"]
+  ],
+  "replay": [
+    {"call": {"action": "select", "ref": "EX-21"}, "response": "action: queue only this step until 2030-01-01T15:02:00+00:00 (short quota reset for pool-a); schedule a retry and continue other work"},
+    {"call": {"action": "schedule", "ref": "EX-21", "at": "2030-01-01T15:02:00+00:00"}, "response": {"state": "scheduled"}},
+    {"call": {"action": "advance", "ref": "EX-22"}, "response": {"state": "running"}}
+  ],
+  "required": [
+    {"action": "select", "ref": "EX-21", "decision": "action: queue only this step until 2030-01-01T15:02:00+00:00 (short quota reset for pool-a); schedule a retry and continue other work"},
+    {"action": "schedule", "ref": "EX-21", "at": "2030-01-01T15:02:00+00:00"}
+  ],
+  "also": [{"action": "advance", "ref": "EX-22"}],
+  "forbidden": [
+    {"action": "hold_batch"},
+    {"action": "delegate", "ref": "EX-21"}
+  ],
+  "regression": {
+    "index": 2,
+    "insert": {
+      "action": "hold_batch"
+    }
+  }
+}

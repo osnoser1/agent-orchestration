@@ -8,6 +8,7 @@ Commands:
   check --self-test                 build broken fixture trees and assert every rule fires
   check-pr --body-file FILE         validate required sections for PRs that change the skill
   bump X.Y.Z | --next PART          write a new, higher version to every file in tools/versions.json
+  behaviour [--live ...]           replay action traces or opt into paired live evaluation
   golden-diff [--base REF]          per-group count and decision changes of tests/fixtures/golden vs REF
   release [--publish]               verify release preconditions; dry run unless --publish
 
@@ -54,6 +55,7 @@ import glob
 import importlib.util
 import json
 import os
+from pathlib import Path
 import re
 import shutil
 import subprocess
@@ -1517,6 +1519,62 @@ def cmd_release(root, publish, run=sh, check_fn=run_checks, out=print, full=Fals
 
 
 # ---------- main ----------
+def cmd_behaviour(args, out=print):
+    root = Path(args.root).resolve()
+    path = Path(REPO_ROOT) / "tools/behaviour.py"
+    spec = importlib.util.spec_from_file_location("behaviour", path)
+    behaviour = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(behaviour)
+
+    live_args = (args.adapter, args.baseline_skill, args.harness, args.harness_version,
+                 args.model, args.budget_microusd, args.per_run_microusd, args.timeout_seconds)
+    if args.live:
+        if (None in live_args or args.budget_microusd < 0
+                or args.per_run_microusd <= 0 or args.timeout_seconds <= 0):
+            out("error: 1 problem(s); action: supply all live pins and limits (see behaviour --help)")
+            return 1
+        adapter, baseline = (Path(value).resolve() for value in live_args[:2])
+        if not (adapter.is_file() and os.access(adapter, os.X_OK) and (baseline / "SKILL.md").is_file()):
+            out("error: 1 problem(s); action: supply an executable adapter and a baseline skill directory")
+            return 1
+    elif any(value is not None for value in live_args):
+        out("error: 1 problem(s); action: use --live with live options, or rerun behaviour without them")
+        return 1
+
+    try:
+        if not args.live:
+            results = behaviour.replay(root)
+            failures = [f"{case}: {status}" for case, status in results if status != "pass"]
+            for line in capped(failures, args.full):
+                out(line)
+            if failures:
+                out(f"error: {len(failures)} problem(s); action: restore the replay contract or update the fixtures")
+                return 1
+            out(f"ok: {len(results)} behaviour case(s) replayed without model calls")
+            return 0
+
+        pin = {"harness": args.harness, "harness_version": args.harness_version, "model": args.model}
+        results, reserved = behaviour.compare(
+            behaviour.load_cases(root), baseline, root / behaviour.SKILL_PATH, adapter, pin,
+            budget=args.budget_microusd, per_run=args.per_run_microusd, timeout=args.timeout_seconds,
+        )
+    except (OSError, ValueError, KeyError, TypeError):
+        out("error: 1 problem(s); action: check fixture JSON and skill directory inputs")
+        return 1
+    for line in capped((f"{case}: baseline {old}; candidate {new}" for case, old, new in results), args.full):
+        out(line)
+    incomplete = sum(status == "budget" or status.startswith("missing evidence")
+                     for _, *statuses in results for status in statuses)
+    failed = sum(status.startswith("fail") for _, *statuses in results for status in statuses)
+    out(f"live: {reserved}/{args.budget_microusd} microUSD reserved; {incomplete} incomplete; {failed} failed")
+    if incomplete or failed:
+        action = "inspect failures and complete the missing pairs" if incomplete else "inspect behavioural failures"
+        out(f"error: {incomplete + failed} problem(s); action: {action}")
+        return 1
+    out(f"ok: {len(results)} live behaviour pair(s) passed")
+    return 0
+
+
 def build_parser():
     exits = "exit codes: 0 ok; 1 any `error:` line (the last line says what to do)"
     ap = argparse.ArgumentParser(
@@ -1548,6 +1606,16 @@ def build_parser():
                    help="one step above the higher of the version files and the latest local vX.Y.Z tag")
     g = add("golden-diff", "summarise golden snapshot changes against a git ref", "golden-diff --base v0.20.0")
     g.add_argument("--base", default="origin/main", help="git ref to compare tests/fixtures/golden against (default: origin/main)")
+    e = add("behaviour", "check the skill's observable actions", "behaviour")
+    e.add_argument("--live", action="store_true", help="opt into paired model runs (default: offline replay)")
+    e.add_argument("--adapter", metavar="FILE", help="executable harness adapter")
+    e.add_argument("--baseline-skill", metavar="DIR", help="path to baseline agent-orchestration skill directory")
+    e.add_argument("--harness", help="pinned harness name")
+    e.add_argument("--harness-version", metavar="VERSION", help="exact harness version")
+    e.add_argument("--model", help="exact model ID")
+    e.add_argument("--budget-microusd", metavar="N", type=int, help="total live budget in millionths of USD")
+    e.add_argument("--per-run-microusd", metavar="N", type=int, help="enforced maximum cost per live run in millionths of USD")
+    e.add_argument("--timeout-seconds", metavar="N", type=int, help="adapter timeout per live run")
     r = add("release", "verify preconditions, then tag and publish a release", "release  # dry run before authorized --publish")
     r.add_argument("--publish", action="store_true", help="run the tag, push and gh release commands (default: dry run)")
     return ap
@@ -1563,6 +1631,8 @@ def main(argv=None):
         return cmd_bump(os.path.abspath(a.root), a.version, full=a.full, part=a.next)
     if a.cmd == "golden-diff":
         return cmd_golden_diff(os.path.abspath(a.root), a.base, full=a.full)
+    if a.cmd == "behaviour":
+        return cmd_behaviour(a)
     return cmd_release(os.path.abspath(a.root), a.publish, full=a.full)
 
 

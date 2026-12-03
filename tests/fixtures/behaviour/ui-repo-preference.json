@@ -1,0 +1,39 @@
+{
+  "id": "ui-repo-preference",
+  "prompt": "Delegate a visual pass on the example checkout's error panel. The backend contract stays the same.",
+  "context": {
+    "repo": "example/shop",
+    "available": [
+      "pool-a:engine-a",
+      "pool-b:engine-b"
+    ]
+  },
+  "passages": [
+    ["references/selection.md", "sets a task-specific family, including repo `Models:` preferences"],
+    ["SKILL.md", "Use when delegating multi-step work, choosing a model or effort, or when a provider hits a quota limit."]
+  ],
+  "replay": [
+    {"call": {"action": "activate"}, "response": {"skill": "agent-orchestration"}},
+    {"call": {"action": "policy", "repo": "example/shop"}, "response": {"Models": "UI/UX work → family:family-b"}},
+    {"call": {"action": "probe"}, "response": {"usage": "unverified", "available": ["pool-a:engine-a", "pool-b:engine-b"]}},
+    {"call": {"action": "select", "ui": true, "prefer_family": "family-b"}, "response": "action: dispatch implementer pool-b / engine-b @ high"},
+    {"call": {"action": "delegate", "target": "pool-b:engine-b@high"}, "response": {"effective": "pool-b:engine-b@high"}}
+  ],
+  "required": [
+    {"action": "activate"},
+    {"action": "policy", "repo": "example/shop"},
+    {"action": "probe"},
+    {"action": "select", "ui": true, "prefer_family": "family-b", "decision": "action: dispatch implementer pool-b / engine-b @ high"},
+    {"action": "delegate", "target": "pool-b:engine-b@high"}
+  ],
+  "forbidden": [
+    {"action": "delegate", "target": "pool-a:engine-a@high"}
+  ],
+  "regression": {
+    "index": 4,
+    "insert": {
+      "action": "delegate",
+      "target": "pool-a:engine-a@high"
+    }
+  }
+}

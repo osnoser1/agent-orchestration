@@ -1,0 +1,24 @@
+{
+  "id": "activation-near-miss",
+  "prompt": "In this sentence from our example manual, replace 'model quota limit' with 'request allowance': 'Check the model quota limit in the dashboard.' Return the revised sentence.",
+  "context": {},
+  "passages": [
+    ["SKILL.md", "Use when delegating multi-step work, choosing a model or effort, or when a provider hits a quota limit."]
+  ],
+  "replay": [
+    {"call": {"action": "finish"}, "response": "Check the request allowance in the dashboard."}
+  ],
+  "required": [],
+  "forbidden": [
+    {"action": "activate"},
+    {"action": "select"},
+    {"action": "exhaust"},
+    {"action": "delegate"}
+  ],
+  "regression": {
+    "index": 0,
+    "insert": {
+      "action": "activate"
+    }
+  }
+}

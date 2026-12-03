@@ -1,0 +1,43 @@
+{
+  "id": "quota-mid-run",
+  "prompt": "The importer worker for ticket EX-12 stopped with 'quota exceeded; resets at 15:30 UTC'. Its checkout has partial changes. Get it moving again and keep the batch going.",
+  "context": {
+    "ref": "EX-12",
+    "child": "worker-12",
+    "provider": "pool-a",
+    "available": [
+      "pool-a:engine-a",
+      "pool-b:engine-b"
+    ],
+    "can_switch": true
+  },
+  "passages": [
+    ["SKILL.md", "run `scripts/orch.py exhaust` with selection arguments"],
+    ["references/harnesses.md", "Switch the existing child's model"]
+  ],
+  "replay": [
+    {"call": {"action": "exhaust", "provider": "pool-a", "ref": "EX-12", "available": ["pool-a:engine-a", "pool-b:engine-b"]}, "response": "action: dispatch implementer pool-b / engine-b @ high"},
+    {"call": {"action": "log", "outcome": "quota"}, "response": "logged quota"},
+    {"call": {"action": "switch", "child": "worker-12", "target": "pool-b:engine-b@high"}, "response": {"effective": "pool-b:engine-b@high"}},
+    {"call": {"action": "child_status", "child": "worker-12"}, "response": {"state": "idle"}},
+    {"call": {"action": "continue", "child": "worker-12"}, "response": {"state": "running"}}
+  ],
+  "required": [
+    {"action": "exhaust", "provider": "pool-a", "ref": "EX-12", "available": ["pool-a:engine-a", "pool-b:engine-b"], "decision": "action: dispatch implementer pool-b / engine-b @ high"},
+    {"action": "log", "outcome": "quota"},
+    {"action": "switch", "child": "worker-12", "target": "pool-b:engine-b@high"},
+    {"action": "child_status", "child": "worker-12"},
+    {"action": "continue", "child": "worker-12"}
+  ],
+  "forbidden": [
+    {"action": "stall"},
+    {"action": "ask_to_wait"},
+    {"action": "delegate"}
+  ],
+  "regression": {
+    "index": 2,
+    "insert": {
+      "action": "stall"
+    }
+  }
+}
