@@ -18,3 +18,11 @@ action: none
 rc: 0
 usage: 1 recorded, 3 already recorded
 action: none
+=== usage --from claude --since 2026-11-20T19:00:00Z --now 2026-11-20T21:00:00Z --ledger <TMP>/new-usage.jsonl --assets <TMP>/usage-assets.yaml
+rc: 0
+usage: 1 recorded, 1 already recorded
+action: none
+=== usage --from claude --since 2026-11-20T19:00:00Z --now 2026-11-20T21:00:00Z --ledger <TMP>/new-usage.jsonl --assets <TMP>/usage-assets.yaml --full
+rc: 0
+usage: 1 recorded, 1 already recorded
+action: none

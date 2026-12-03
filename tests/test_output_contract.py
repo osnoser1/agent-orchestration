@@ -189,6 +189,10 @@ class OrchContract(unittest.TestCase):
                   "--ledger", usage_ledger, *w.common(usage_assets)], 1, CHECK_FINAL, env=env, cwd=w.dir),
             Case(["usage", "--from", "codex", "--sessions", w.dir,
                   "--ledger", usage_ledger, *w.common(usage_assets)], 2, ORCH_FINAL, env=env, cwd=w.dir),
+            Case(["usage", "--from", "claude", "--sessions", w.dir,
+                  "--ledger", usage_ledger, *w.common(usage_assets)], 2, ORCH_FINAL, env=env, cwd=w.dir),
+            Case(["usage", "--from", "claude", "--sessions", w.dir, "--since", "2026-11-20",
+                  "--ledger", usage_ledger, *w.common(usage_assets)], 1, ORCH_FINAL, rc=1, env=env, cwd=w.dir),
         ]
         hist = os.path.join(w.dir, "history-ledger.jsonl")
         with open(hist, "w", encoding="utf-8") as fh:
@@ -855,7 +859,9 @@ class RepoContract(unittest.TestCase):
                 Case(["behaviour", "--live"], 1, CHECK_FINAL, rc=1, shows=("supply all live pins and limits",)),
             ],
             "conformance": [
-                Case(["conformance"], 3, CHECK_FINAL, shows=("replayed 2 harness fixture(s) offline",)),
+                Case(["conformance"], 4, CHECK_FINAL, shows=("replayed 3 harness fixture(s) offline",)),
+                Case(["conformance", "--harness", "claude", "--harness-version", "2.1.330"], 2, CHECK_FINAL,
+                     shows=("fixture: claude 2.1.330",)),
                 Case(["conformance", "--harness", "codex", "--harness-version", "0.0.0"], 2, ORCH_FINAL,
                      shows=("unverified: codex 0.0.0",)),
                 Case(["conformance", "--harness-version", "0.0.0"], 1, CHECK_FINAL, rc=1,

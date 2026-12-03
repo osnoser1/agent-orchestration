@@ -12,7 +12,9 @@ import re
 from typing import NamedTuple
 
 
-SOURCES = ("codex", "manual", "t3")
+SINGLE_RUN_SOURCES = ("codex", "manual", "t3")
+DIRECTORY_SOURCES = ("claude", "codex")
+SOURCES = ("claude", *SINGLE_RUN_SOURCES)
 TERMINAL_T3 = ("completed", "failed", "interrupted", "cancelled", "rolled_back")
 RUN_ID = re.compile(r"[A-Za-z0-9._:-]{1,200}")
 MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/+-]{0,199}")
@@ -47,6 +49,10 @@ CACHE_WRITE = "cache_write_input_tokens"
 
 class UsageError(ValueError):
     """A safe diagnostic that does not interpolate input data."""
+
+
+class OversizedSource(UsageError):
+    """An otherwise readable source exceeds the configured byte limit."""
 
 
 def _map(value):
@@ -86,7 +92,7 @@ def _read_source(path, limit):
         with open(path, "rb") as stream:
             size = os.fstat(stream.fileno()).st_size
             if size > limit:
-                raise UsageError("use a smaller source file or adjust preferences.ledger.usage_source_bytes")
+                raise OversizedSource("use a smaller source file or adjust preferences.ledger.usage_source_bytes")
             return stream.read(size)
     except (OSError, OverflowError):
         raise UsageError("pass an accessible regular local source file with --input") from None
@@ -202,6 +208,43 @@ def _codex_turns(data):
             active = None
 
 
+def _claude_requests(data):
+    seen = set()
+    for line in BytesIO(data):
+        if not line.strip():
+            continue
+        row = _map(json.loads(line))
+        if row.get("type") != "assistant":
+            continue
+        message = _map(row.get("message"))
+        model = message.get("model")
+        if model == "<synthetic>":
+            continue
+        usage = _map(message.get("usage"))
+        fresh, cache_read, cache_write, output = (_metric(usage.get(key)) for key in (
+            "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens",
+        ))
+        if all(value is None for value in (fresh, cache_read, cache_write, output)):
+            continue
+        session = row.get("sessionId")
+        kind, request = "request", row.get("requestId")
+        if request is None:
+            kind, request = "message", message.get("id")
+        run = None
+        if isinstance(request, str) and RUN_ID.fullmatch(request):
+            run = sha256(json.dumps([kind, request]).encode()).hexdigest()
+            if run in seen:
+                continue
+            seen.add(run)
+        total = _metric(fresh + cache_read + cache_write) if None not in (fresh, cache_read, cache_write) else None
+        metrics = {"input_tokens": total, "cached_input_tokens": cache_read, "cache_write_input_tokens": cache_write,
+                   "output_tokens": output, "context_input_tokens": total, "context_cached_input_tokens": cache_read}
+        thread = row.get("agentId") if row.get("isSidechain") is True else session
+        if not isinstance(model, str) or "/" in model:
+            model = None
+        yield Observation(run, thread, row.get("timestamp"), metrics, model, None)
+
+
 def _codex(data, run_id):
     for observation in _codex_turns(data):
         if observation.run_id == run_id:
@@ -272,14 +315,14 @@ def _entry(source, observation, role, ref, resolve_model, estimates=None, model=
 
 def prepare(a, limit, resolve_model, attribution):
     if not a.run_id or not a.role:
-        raise UsageError("pass --run-id and --role for a single run, --sessions for bulk Codex, or --input without --run-id for bulk T3")
+        raise UsageError("pass --run-id and --role for a single run, --sessions for bulk Claude or Codex, or --input without --run-id for bulk T3")
     run = _run_key(a.source, a.run_id)
     previous = None
     if a.refresh_from is not None:
         source, _, run_id = a.refresh_from.partition(":")
         if not run_id:
             raise UsageError("pass --refresh-from SOURCE:ID with the preceding turn ID")
-        if source not in SOURCES:
+        if source not in SINGLE_RUN_SOURCES:
             raise UsageError("--refresh-from source must be codex, manual, or t3 (use SOURCE:ID)")
         try:
             previous = _run_key(source, run_id)
@@ -320,8 +363,8 @@ def bulk_entries(a, limit, resolve_model, attribution, counts):
     if any((a.run_id is not None, a.role, a.ref, a.model, a.estimate, a.quality, a.refresh, a.refresh_from is not None)):
         raise UsageError("omit --run-id, --role, --ref, --model, --estimate, --quality and refresh flags for bulk capture")
     since = _stamp(a.since)
-    if a.since is not None and (a.source != "codex" or since is None):
-        raise UsageError("pass an ISO timestamp with a UTC offset to --since for bulk Codex")
+    if a.since is not None and (a.source not in DIRECTORY_SOURCES or since is None):
+        raise UsageError("pass an ISO timestamp with a UTC offset to --since for bulk Claude or Codex")
     if a.source == "t3" and a.input and a.sessions is None:
         try:
             runs = [(thread, run) for thread, run in _t3_rows(_read_source(a.input, limit))
@@ -333,29 +376,38 @@ def bulk_entries(a, limit, resolve_model, attribution, counts):
         observations = (_t3_observation(thread, run) for thread, run in runs)
         yield from _bulk_rows(observations, a.source, since, resolve_model, attribution, counts)
         return
-    if a.source != "codex" or not a.sessions or a.input:
-        raise UsageError("use --from codex --sessions DIR or --from t3 --input FILE for bulk capture")
-    root = Path(a.sessions).expanduser()
-    if not root.is_dir():
-        raise UsageError("pass a readable Codex sessions directory with --sessions")
+    if a.source not in DIRECTORY_SOURCES or a.input is not None:
+        raise UsageError("use --from claude or codex with --sessions DIR, or --from t3 --input FILE for bulk capture")
+    claude = a.source == "claude"
+    sessions = a.sessions
+    if claude and sessions is None:
+        sessions = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude", "projects")
+    if not sessions or not (root := Path(sessions).expanduser()).is_dir():
+        raise UsageError("pass a readable sessions directory with --sessions")
+    parse = _claude_requests if claude else _codex_turns
+
     def raise_error(error):
         raise error
+
     for folder, directories, files in os.walk(root, onerror=raise_error):
         directories.sort()
         for file in sorted(files):
-            if not (file.startswith("rollout-") and file.endswith(".jsonl")):
+            if not (file.endswith(".jsonl") and (claude or file.startswith("rollout-"))):
                 continue
             try:
                 data = _read_source(os.path.join(folder, file), limit)
+            except OversizedSource:
+                counts["oversized"] += 1
+                continue
             except UsageError:
                 counts["files"] += 1
                 continue
-            yield from _bulk_rows(_bulk_codex_turns(data, counts), a.source, since, resolve_model, attribution, counts)
+            yield from _bulk_rows(_bulk_jsonl(parse, data, counts), a.source, since, resolve_model, attribution, counts)
 
 
-def _bulk_codex_turns(data, counts):
+def _bulk_jsonl(parse, data, counts):
     try:
-        yield from _codex_turns(data)
+        yield from parse(data)
     except (ValueError, RecursionError):
         counts["files"] += 1
 

@@ -8049,7 +8049,8 @@ def usage_cmd(a):
     source_bytes = bound("usage_source_bytes", _preference(assets, "ledger.usage_source_bytes"), USAGE_SOURCE_BYTES)
     max_rows = bound("usage_max_rows", _preference(assets, "ledger.usage_max_rows"), USAGE_MAX_ROWS)
     module = _usage_module()
-    bulk = a.sessions is not None or a.since is not None or a.source == "t3" and a.run_id is None and a.input is not None
+    bulk = (a.source == "claude" or a.sessions is not None or a.since is not None
+            or a.source == "t3" and a.run_id is None and a.input is not None)
 
     @lru_cache(maxsize=1)
     def catalog_resolver():
@@ -8060,7 +8061,7 @@ def usage_cmd(a):
         resolved, _ = catalog_resolver()(model)
         return resolved or {}
 
-    counts = dict(files=0, invalid=0, undated=0)
+    counts = dict(files=0, oversized=0, invalid=0, undated=0)
     try:
         if a.ref:
             a.ref = _clean_ref(a.ref)
@@ -8078,8 +8079,9 @@ def usage_cmd(a):
         return 1
     if bulk:
         summary = [f"{added} recorded", f"{duplicates} already recorded"]
-        for key, label in (("files", "incomplete file(s)"), ("invalid", "invalid ID(s)"),
-                           ("undated", "without a terminal timestamp")):
+        for key, label in (("files", "incomplete file(s)"), ("oversized", "oversized file(s) skipped"),
+                           ("invalid", "invalid ID(s)"),
+                           ("undated", "without a response timestamp" if a.source == "claude" else "without a terminal timestamp")):
             if counts[key]:
                 summary.append(f"{counts[key]} {label}")
         print("usage: " + ", ".join(summary))
@@ -8087,10 +8089,14 @@ def usage_cmd(a):
         _action("usage row limit reached; review preferences.ledger.usage_max_rows and repo Ledger policy")
         return 1
     if bulk:
+        fixes = []
         if counts["files"]:
-            _action("restore readable Codex rollout JSONL within preferences.ledger.usage_source_bytes, then retry usage")
-            return 1
-        _action("none")
+            label = "Claude session" if a.source == "claude" else "Codex rollout"
+            fixes.append(f"restore readable {label} JSONL")
+        if counts["oversized"]:
+            fixes.append("raise preferences.ledger.usage_source_bytes and any lower repo Ledger limit")
+        _action(" and ".join(fixes) + ", then retry usage" if fixes else "none")
+        return int(bool(counts["files"]))
     else:
         print("ok: usage recorded" if added else "ok: usage already recorded")
     return 0
@@ -13318,12 +13324,12 @@ def build_parser():
             for k in ("category", "severity", "note"):  # friction only: listed in the usage line (references/improvement.md)
                 p.add_argument(f"--{k}", help=argparse.SUPPRESS)
         if n == "usage":
-            p.add_argument("--from", dest="source", required=True, choices=["codex", "manual", "t3"])
+            p.add_argument("--from", dest="source", required=True, choices=["claude", "codex", "manual", "t3"])
             p.add_argument("--run-id", metavar="ID", help="stable identity for single-run capture")
             p.add_argument("--role", choices=VALID_ROLES, help="role for single-run capture")
             p.add_argument("--input", metavar="FILE", help="local Codex rollout or T3 thread read/list")
-            p.add_argument("--sessions", metavar="DIR", help="import terminal turns from all Codex rollouts")
-            p.add_argument("--since", metavar="ISO", help="bulk Codex: earliest terminal timestamp, with UTC offset")
+            p.add_argument("--sessions", metavar="DIR", help="Claude projects or Codex sessions directory")
+            p.add_argument("--since", metavar="ISO", help="bulk Claude or Codex: earliest timestamp, with UTC offset")
             p.add_argument("--plans-dir", metavar="DIR", help="thread attribution (default: plans/ next to assets)")
             p.add_argument("--ref", metavar="ITEM", help="item label for single-run capture")
             p.add_argument("--model", help="model ID when the source omits it")
