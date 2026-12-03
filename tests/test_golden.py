@@ -189,7 +189,8 @@ def matrix():
     surface = [["surface", *flags, "--now", NOW] for flags in (
         [], ["--phases", "3"], ["--owner-steers", "--approved"], ["--stacked", "--no-conversations"],
     )]
-    snapshot = [["snapshot", "--from", "t3", "<TMP>/listing.json"]]
+    snapshot = [["snapshot", "--from", "t3", "<TMP>/listing.json"],
+                ["snapshot", "--from", "codex", "<TMP>/codex-sessions"]]
     receipt_assets = ["--assets", "<REPO>/tests/fixtures/behaviour/inputs/receipts.yaml"]
     scope = [["scope", "--base", "main", "--role", "orchestrator", "--task", "implementation", "--risk", "high",
               "--outcome", "Update the index", "--stop", "Index counts agree", *receipt_assets]]

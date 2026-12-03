@@ -46,3 +46,14 @@ scripts/orch.py snapshot --from t3 page-1.json page-2.json --out snapshot.json
 ```
 
 Replace `owner-thread` with your conversation ID. Use the first command to refresh the global board and claim recovery blocks for your plans. Omit `--mine` when routing blocks for all owners. Use the second command when you need reusable snapshot JSON for `tick --snapshot snapshot.json` or need to enrich observations with verified quota and reset details. Without `--out`, capture the JSON from stdout. Read notes and the decision line on stderr. Follow the closing action. If tick names an unobserved ID, gather the missing observations with `settled: true` and rerun with those pages as well. The adapter keeps the newest `updatedAt` per ID and the first observation when timestamps tie. The listing's generic failed status maps to `failed`.
+
+**Codex CLI**. Record the UUID from `codex exec --json` event `thread.started` in `item --thread=<id>`. Run the adapter on the worker's session directory or individual rollout JSONL files. Pass the relevant files directly for archived or renamed rollouts.
+
+```sh
+scripts/orch.py tick --from codex "${CODEX_HOME:-$HOME/.codex}/sessions" --mine <owner-id>
+scripts/orch.py snapshot --from codex /path/to/rollout.jsonl --out snapshot.json
+```
+
+Follow the tick action. Directory inputs to tick scan rollout names for in-progress assignments. Snapshot scans all rollout files in the supplied directories. For mixed harness plans, combine normalized observations from each harness into one file, then pass it to `tick --snapshot`.
+
+An unmatched start only indicates that the rollout lacks a terminal event. Confirm liveness through the worker process or App Server before resuming. For sessions without rollouts, supply normalized App Server observations with `tick --snapshot`. Only use a quota reset supported by the error record or an independent quota probe.

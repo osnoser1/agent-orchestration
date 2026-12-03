@@ -521,6 +521,42 @@ class PlanItems(unittest.TestCase):
                 self.assertNotIn("duplicate conversation ID", out)
                 self.assertEqual(json.loads(snapshot.read_text(encoding="utf-8"))["threads"], expected)
 
+    def test_codex_rollouts_drive_owner_tick_and_board(self):
+        sessions = REPO_ROOT / "tests/fixtures/golden/input/codex-sessions"
+        files = sorted(sessions.rglob("rollout-*.jsonl"))
+        snapshot = self.root / "codex.json"
+        self.run_orch("snapshot", "--from", "codex", sessions, files[0], "--out", snapshot)
+        rows = json.loads(snapshot.read_text())["threads"]
+        self.assertEqual([(row["status"], row["last_run_outcome"]) for row in rows],
+                         [("idle", "quota"), ("idle", "interrupted"), ("idle", "completed"), ("running", "completed")])
+        self.assertEqual(rows[0]["reset_at"], "2026-11-20T21:02:00+00:00")
+        self.assertEqual(rows[3]["last_activity_at"], "2026-11-20T19:04:00+00:00")
+        self.plan.write_text(HEADER + "- Owner thread: example-owner\n", encoding="utf-8")
+        for row in rows:
+            self.run_orch("item", self.plan, f"Work {row['id'][-1]}", "--state", "in progress", "--thread", row["id"])
+        report = self.run_orch("tick", "--from", "codex", sessions, "--mine", "example-owner", "--full")
+        self.assertIn("1 finished-unreported, 1 interrupted, 1 quota, 1 slow", report)
+        self.assertIn("codex exec resume " + rows[1]["id"], report)
+        self.assertIn("reset 2026-11-20T21:02:00+00:00", report)
+        self.assertIn("codex exec resume " + rows[1]["id"],
+                      self.run_orch("board", "--mine", "example-owner", "--full"))
+        self.assertIn("action: none", self.run_orch("tick", "--snapshot", snapshot, "--mine", "example-owner"))
+
+    def test_codex_ignores_unassigned_logs_and_incomplete_tail(self):
+        sessions = REPO_ROOT / "tests/fixtures/golden/input/codex-sessions"
+        files = sorted(sessions.rglob("rollout-*.jsonl"))
+        explicit = self.root / "renamed.jsonl"
+        explicit.write_bytes(files[2].read_bytes() + b'{"timestamp":')
+        unassigned = self.root / "rollout-2026-11-20T19-00-00-00000000-0000-4000-8000-000000000099.jsonl"
+        unassigned.write_text("invalid\n")
+        self.run_orch("item", self.plan, "Completed", "--new", "--state", "running",
+                      "--thread", "00000000-0000-4000-8000-000000000003")
+        report = self.run_orch("tick", "--from", "codex", self.root, explicit)
+        self.assertIn("1 finished-unreported", report)
+        self.assertNotIn("invalid", report)
+        self.assertIn("skipped 1 unreadable or invalid Codex rollout",
+                      self.run_orch("snapshot", "--from", "codex", self.root, explicit, "--out", self.root / "out.json"))
+
     def test_batch_tick_uses_work_type_bounds_and_skips_bad_snapshot_rows(self):
         worker = "thread:delegated-task:command%3Amcp%3Aabc%3Adelegate-task%3Areview-1"
         self.plan.write_text(HEADER + "- Owner thread: owner-a\n", encoding="utf-8")

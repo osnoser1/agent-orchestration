@@ -32,8 +32,8 @@
   orch.py plan-check <plan.md> [--max-lines N] [--max-kb N]
   orch.py ledger-check [--repo NAME] [--repo-dir DIR] [--migrate] [--plans-dir DIR] [--ledger F] [--assets F] [--now ISO]
   orch.py retro-check --repo NAME [--dispatch ITEM | --file GROUP --claim ID [--rows N,... | --issue REF | --release]]
-  orch.py snapshot  --from t3 <listing.json>... [--out F]
-  orch.py tick      <plan.threads.json> [--repo DIR] [--assets F] [--now ISO] | [--plans-dir DIR] (--snapshot F | --from t3 <listing.json>...) [--mine THREAD]
+  orch.py snapshot  --from t3|codex <input>... [--out F]
+  orch.py tick      <plan.threads.json> [--repo DIR] [--assets F] [--now ISO] | [--plans-dir DIR] (--snapshot F | --from t3|codex <input>...) [--mine THREAD]
   orch.py rebalance <plan.threads.json> --available provider:model[,...] [--repo DIR]
   orch.py review-round --ref ITEM [--run-id ID --result RESULT --base SHA --head SHA --evidence RESULT | --self --run-id ID | --text-only]
   orch.py prod-check --target PATH_OR_HOST [--landed | --active-incident ID | --plan-exception] [--observation-until ISO]
@@ -10135,15 +10135,113 @@ _CONVERSATION_ALERTS = ("stalled", "failed", "interrupted", "cancelled", "quota"
 _CONTINUE_WORK = '"Continue the assigned work and report the outcome."'
 
 
-_LISTING_ADAPTERS = {
-    "t3": {
-        "rows": "threads", "id": "threadId", "activity": "updatedAt", "status": "status",
-        "blocked": "blockedOnThreadWait", "tasks": "pendingBackgroundTasks", "awaited": "awaited",
-        "statuses": {"preparing": "queued", "starting": "queued", "queued": "queued",
-                     "running": "running", "waiting": "waiting", "idle": "idle"},
-        "outcomes": {"completed": "completed", "failed": "failed", "interrupted": "interrupted",
-                     "cancelled": "cancelled", "rolled_back": "interrupted"},
-    },
+_CODEX_QUOTA_ERRORS = {
+    "usage_limit_exceeded", "rate_limit_exceeded", "api_key_spend_limit_exceeded",
+    "project_spend_limit_exceeded", "organization_spend_limit_exceeded",
+}
+_CODEX_QUOTA_MESSAGE = re.compile(r"\b(?:usage limit|rate limit|quota)\s+(?:reached|exceeded)\b|\b(?:hit|exceeded) your usage limit\b", re.I)
+
+
+def _codex_run_error(error, timestamp):
+    code = error.get("codex_error_info")
+    if isinstance(code, dict):
+        code = next(iter(code), None)
+    if code in ("thread_rollback_failed", "active_turn_not_steerable"):
+        return None, None
+    message = error.get("message")
+    message = message if isinstance(message, str) else ""
+    if not (isinstance(code, str) and code in _CODEX_QUOTA_ERRORS or _CODEX_QUOTA_MESSAGE.search(message)):
+        return "failed", None
+    reset = _ts({"ts": error.get("reset_at")}, require_offset=True)
+    if reset is None and timestamp is not None:
+        with suppress(ValueError, OverflowError):
+            reset = parse_reset(message, timestamp)
+    return "quota", reset.isoformat() if reset else None
+
+
+def _codex_rollout(path):
+    thread_id, turn_id, activity, reset = None, None, None, None
+    status, outcome, turn_outcome = "unknown", "unknown", None
+    with open(path, encoding="utf-8") as rollout:
+        for line in rollout:
+            try:
+                record = _map(json.loads(line))
+            except json.JSONDecodeError:
+                if not line.endswith("\n"):
+                    break  # Open writers may leave a partial final record.
+                raise
+            payload = _map(record.get("payload"))
+            stamp = _ts({"ts": record.get("timestamp")}, require_offset=True)
+            if stamp is not None and (activity is None or stamp > activity):
+                activity = stamp
+            if record.get("type") == "session_meta" and thread_id is None:
+                thread_id = payload.get("id")
+            if record.get("type") != "event_msg":
+                continue
+            kind, event_turn = payload.get("type"), payload.get("turn_id")
+            if kind in ("task_started", "turn_started"):
+                turn_id, status, turn_outcome = event_turn, "running", None
+                continue
+            if turn_id and event_turn and event_turn != turn_id:
+                continue
+            if kind == "error":
+                if status != "running":
+                    continue
+                result, new_reset = _codex_run_error(payload, stamp)
+            elif kind in ("task_complete", "turn_complete", "turn_aborted"):
+                if error := _map(payload.get("error")):
+                    result, new_reset = _codex_run_error(error, stamp)
+                elif turn_outcome is not None:
+                    continue  # A trailing completion must preserve the prior error or abort.
+                else:
+                    result, new_reset = ("interrupted" if kind == "turn_aborted" else "completed"), None
+            else:
+                continue
+            if result is not None:
+                status, outcome, turn_outcome, reset = "idle", result, result, new_reset
+    if not isinstance(thread_id, str) or str(uuid.UUID(thread_id)) != thread_id:
+        raise ValueError("missing canonical Codex session ID")
+    row = {"id": thread_id, "harness": "codex", "status": status, "last_run_outcome": outcome,
+           "last_activity_at": activity.isoformat() if activity else None}
+    if reset is not None:
+        row["reset_at"] = reset
+    return row
+
+
+def _codex_listing_rows(paths, _max_id_chars, wanted_ids=None):
+    files = {}
+    directory = False
+    for arg in paths:
+        path = os.path.realpath(os.path.expanduser(arg))
+        if os.path.isdir(path):
+            directory = True
+            for folder, dirs, names in os.walk(path):
+                dirs.sort()
+                for name in sorted(fnmatch.filter(names, "rollout-*.jsonl")):
+                    if wanted_ids is None or name[-len(".jsonl") - 36:-len(".jsonl")] in wanted_ids:
+                        files[os.path.realpath(os.path.join(folder, name))] = None
+        elif os.path.isfile(path):
+            files[path] = None
+        else:
+            raise ValueError("pass readable Codex rollout JSONL files or a sessions directory")
+    rows, skipped = [], 0
+    for path in files:
+        try:
+            rows.append(_codex_rollout(path))
+        except (ValueError, OSError):
+            skipped += 1
+    if not rows and (files or wanted_ids is None or not directory):
+        raise ValueError("provide readable Codex rollouts with session metadata, or use App Server status in tick --snapshot")
+    return rows, [f"skipped {skipped} unreadable or invalid Codex rollout(s)"] if skipped else []
+
+
+_T3_LISTING = {
+    "rows": "threads", "id": "threadId", "activity": "updatedAt", "status": "status",
+    "blocked": "blockedOnThreadWait", "tasks": "pendingBackgroundTasks", "awaited": "awaited",
+    "statuses": {"preparing": "queued", "starting": "queued", "queued": "queued",
+                 "running": "running", "waiting": "waiting", "idle": "idle"},
+    "outcomes": {"completed": "completed", "failed": "failed", "interrupted": "interrupted",
+                 "cancelled": "cancelled", "rolled_back": "interrupted"},
 }
 
 
@@ -10163,14 +10261,14 @@ def _adapt_listing_row(thread, adapter):
     return row
 
 
-def _adapt_listings(harness, paths, max_id_chars):
-    adapter = _LISTING_ADAPTERS[harness]
+def _t3_listing_rows(paths, max_id_chars, _wanted_ids=None):
+    adapter = _T3_LISTING
     observations, invalid_ids = {}, []
     for path in paths:
         data = _map(_read_json(os.path.expanduser(path)))
         page = _map(data.get("structuredContent", data)).get(adapter["rows"])
         if not isinstance(page, list):
-            raise ValueError(f"provide {harness} listing JSON with a {adapter['rows']} array")
+            raise ValueError(f"provide t3 listing JSON with a {adapter['rows']} array")
         for thread in page:
             row = _adapt_listing_row(_map(thread), adapter)
             tid = row["id"]
@@ -10183,7 +10281,16 @@ def _adapt_listings(harness, paths, max_id_chars):
             if tid not in observations or order > observations[tid][0]:
                 observations[tid] = (order, row)
     rows = [row for _, row in observations.values()]
-    return _conversation_snapshot({"threads": rows + invalid_ids}, max_id_chars)
+    return rows + invalid_ids, []
+
+
+_LISTING_ADAPTERS = {"codex": _codex_listing_rows, "t3": _t3_listing_rows}
+
+
+def _adapt_listings(harness, paths, max_id_chars, wanted_ids=None):
+    rows, notes = _LISTING_ADAPTERS[harness](paths, max_id_chars, wanted_ids)
+    threads, validation_notes = _conversation_snapshot({"threads": rows}, max_id_chars)
+    return threads, notes + validation_notes
 
 
 def snapshot_cmd(a):
@@ -10198,7 +10305,7 @@ def snapshot_cmd(a):
         else:
             print(payload, end="", flush=True)
     except (ValueError, OSError) as exc:
-        decision = str(exc) if type(exc) is ValueError else "provide readable listing JSON and a writable --out file"
+        decision = str(exc) if type(exc) is ValueError else "provide readable harness input and a writable --out file"
         print("error: 1 problem(s); action: " + decision)
         return 1
     diagnostics = sys.stdout if a.out else sys.stderr
@@ -10294,6 +10401,8 @@ def _conversation_observations(pdir, threads, options, now):
                     kind = "no-thread" if tid is None else "unobserved"
                 record = {"plan": slug, "item": item, "thread": tid, "owning_thread": owner, "classification": kind}
                 if thread:
+                    if thread.get("harness") == "codex":
+                        record["harness"] = "codex"
                     record["last_activity_at"] = thread["last_activity_at"]
                     if kind == "quota" and (reset := _ts({"ts": thread.get("reset_at")})):
                         record["reset_at"] = reset.isoformat()
@@ -10337,7 +10446,12 @@ def _conversation_steps(a, pdir, assignments):
         command = _conversation_item_action(a, pdir, alert, None, "--state", "<state>")
         return ["collect the worker's result and fill <state> with the resulting plan state",
                 *_conversation_command("Run: ", command)]
+    codex = alert.get("harness") == "codex"
     if kind not in ("quota", "failed"):
+        if codex:
+            return ["confirm the turn is idle and resume from its original working directory",
+                    *_conversation_command("Run: ", f"codex exec resume {shlex.quote(alert['thread'])} {_CONTINUE_WORK}"),
+                    "Close stdin with < /dev/null for a headless continuation."]
         return [f"resume the worker with {_CONTINUE_WORK}"]
 
     if kind == "quota":
@@ -10356,7 +10470,10 @@ def _conversation_steps(a, pdir, assignments):
     steps.extend(_conversation_command("Select: ", "orch.py select " + shlex.join(select_args)))
     steps.append("Fill <role>, <complexity>, and <risk> from the dispatch. Fill <available> with discovery's comma-separated "
                  "provider:model pairs or @file. Carry over dispatch-specific flags and follow select's action.")
-    if kind == "quota":
+    if codex:
+        steps.append("After an in-place Codex selection, resume the same ID from its original working directory with --model and model_reasoning_effort.")
+        steps.append("If selection requires another provider, use the handoff below to launch its CLI.")
+    elif kind == "quota":
         steps.append(f"If select permits a switch in place, switch the worker to the selected model and send {_CONTINUE_WORK}")
     else:
         steps.append(f"If the failure reports quota and select permits a switch in place, switch the worker and send {_CONTINUE_WORK}")
@@ -10417,12 +10534,19 @@ def _conversation_refresh(unobserved, budget):
     return prefix + _shown(labels[0], width) + extra + suffix
 
 
+def _active_worker_ids(pdir, options):
+    return {tid for _, path, _ in _board_paths(pdir, os.listdir(pdir)) if path
+            for row in _active_conversation_items(_item_rows(_read_plan(path)), options).values()
+            for tid in row["threads"]}
+
+
 def _batch_tick(a, pdir, options):
     now = get_now(_opt_str(a, "now"))
     try:
         max_id_chars = options["board"]["thread_id_max_chars"]
         if a.harness:
-            threads, notes = _adapt_listings(a.harness, a.snapshot, max_id_chars)
+            wanted_ids = _active_worker_ids(pdir, options["board"]) if a.harness == "codex" else None
+            threads, notes = _adapt_listings(a.harness, a.snapshot, max_id_chars, wanted_ids)
         else:
             threads, notes = _conversation_snapshot(_read_json(os.path.expanduser(a.batch_snapshot)), max_id_chars)
     except (ValueError, OSError) as exc:
@@ -12279,9 +12403,9 @@ def build_parser():
             p.add_argument("--mine", metavar="THREAD", help="show work owned by this conversation")
         if n in ("snapshot", "tick"):
             p.add_argument("--from", dest="harness", choices=_LISTING_ADAPTERS, required=n == "snapshot",
-                           help="normalize saved harness listing pages")
+                           help="normalize saved harness observations")
         if n == "snapshot":
-            p.add_argument("listings", nargs="+", metavar="LISTING", help="JSON listing page files")
+            p.add_argument("listings", nargs="+", metavar="LISTING", help="T3 listing pages or Codex rollout files/session directories")
             p.add_argument("--out", metavar="FILE", help="write reusable snapshot JSON")
             p.add_argument("--repo", metavar="DIR", help="repository policy to use for conversation IDs")
         if n == "board":
@@ -12293,7 +12417,7 @@ def build_parser():
             p.add_argument("--nudge", action="store_true", help="claim daily nudges for delivery by the caller")
         if n == "tick":
             p.add_argument("--managed", action="store_true", help="reconcile completions against a single managed plan")
-            p.add_argument("snapshot", nargs="*", metavar="FILE", help="single-plan snapshot or listing pages with --from")
+            p.add_argument("snapshot", nargs="*", metavar="FILE", help="single-plan snapshot or harness input with --from")
             p.add_argument("--plans-dir", metavar="DIR", help="plans to join with --snapshot")
             p.add_argument("--snapshot", dest="batch_snapshot", metavar="FILE", help="one conversation snapshot for all plans")
             p.add_argument("--repo", metavar="DIR", help="repository policy to use for supervision")
