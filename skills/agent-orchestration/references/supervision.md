@@ -87,6 +87,10 @@ To refresh, checkpoint the plan and restart from it: on T3 Code, `t3_thread_send
 
 *Done when*: any refresh trigger at the boundary has led to a fresh context (or compacted turn) using a plan file that `plan-check` passes.
 
+### Refresh telemetry
+
+When local usage capture is enabled, [link the turns around the refresh](usage.md#refresh-calibration).
+
 ## Completion notices
 
 When a child reports completion (a harness task notification, or its final or `finished` milestone message), act on it in the same turn: read its result, take the next step it unblocks (the Step 5 quality gates in `references/verification.md`, a dependent batch item, or a report to the user). The turn ends with that next step started or done.

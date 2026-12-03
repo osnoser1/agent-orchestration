@@ -182,11 +182,19 @@ class OrchContract(unittest.TestCase):
                           "--ledger", w.write("", "new-retro.jsonl"), *w.common()],
                  1, ORCH_FINAL, env=env, cwd=w.dir, shows=("action: run retro for my-app",)),
         ]
+        usage_ledger = os.path.join(w.dir, "usage-ledger.jsonl")
+        usage_assets = w.write("preferences:\n  ledger:\n    usage_enabled: true\n", "usage-assets.yaml")
+        cases["usage"] = [
+            Case(["usage", "--from", "manual", "--run-id", "run-1", "--role", "reviewer",
+                  "--ledger", usage_ledger, *w.common(usage_assets)], 1, CHECK_FINAL, env=env, cwd=w.dir),
+        ]
         hist = os.path.join(w.dir, "history-ledger.jsonl")
         with open(hist, "w", encoding="utf-8") as fh:
             for i in range(40):
                 fh.write(json.dumps({"event": "select", "ref": "item-%02d" % i, "provider": "claude", "model": "claude-opus-5-5", "effort": "high"}) + "\n")
         cases["history"] = [
+            Case(["history", "--context", "--role", "orchestrator", "--ledger", hist, *w.common(assets)],
+                 1, CHECK_FINAL, shows=("no matching usage rows",), env=env, cwd=w.dir),
             Case(["history", "--ledger", hist, *w.common(assets)], 14, re.compile(r"^ok: 40 ref\(s\); 30 pending follow-up\(s\)$"),
                  last="item-00", env=env, cwd=w.dir),
             Case(["history", "--ledger", hist, "--role", "implementer", *w.common(assets)], 14, re.compile(r"^ok: 40 ref\(s\); 30 pending follow-up\(s\)$"),
