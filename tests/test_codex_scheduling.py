@@ -68,6 +68,7 @@ class CodexScheduling(unittest.TestCase):
         payload = json.loads(self.payload.read_text())
         self.assertEqual(payload["argv"][:3], ["codex", "exec", "resume"])
         self.assertEqual(payload["argv"][-3:-1], ["--", SESSION])
+        self.assertIn('service_tier="fast"', payload["argv"])
         prompt = "It's 100% ready. Continue with $literal."
         runs, timer, _, decision = self.run_orch(
             "schedule-codex", "resume", "example", "--spec", self.spec, "--session", SESSION,
@@ -111,6 +112,7 @@ class CodexScheduling(unittest.TestCase):
         self.run_orch(*runtime, "--codex-profile", "example-profile", dispatched=True)
         self.assertEqual(self.log.read_text().splitlines()[:5],
                          [str(home), "exec", "--profile", "example-profile", "resume"])
+        self.assertFalse(any(arg.startswith("service_tier=") for arg in self.log.read_text().splitlines()))
         self.log.unlink()
         lines = rollout.read_text().splitlines()
         terminal = json.loads(lines[-1])
@@ -118,6 +120,12 @@ class CodexScheduling(unittest.TestCase):
         terminal["timestamp"] = "2026-11-20T20:00:00Z"
         rollout.write_text("\n".join([*lines[:-1], json.dumps(terminal)]))
         self.assertIn("check the session's current status", self.run_orch(*runtime)[-1])
+
+    def test_launch_with_default_tier_omits_override(self):
+        self.assets.write_text("providers:\n  - id: codex\n    status: ok\n", encoding="utf-8")
+        self.run_orch(*self.launch_args())
+        payload = json.loads(self.payload.read_text())
+        self.assertFalse(any(arg.startswith("service_tier=") for arg in payload["argv"]))
 
     def test_routines_and_invalid_combinations(self):
         self.assets.write_text("preferences: {tick: {interval_minutes: 17}}\n", encoding="utf-8")

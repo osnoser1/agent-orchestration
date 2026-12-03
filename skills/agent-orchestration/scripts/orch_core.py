@@ -3914,8 +3914,10 @@ def _codex_launch(a, payload, cand, assets, now, repo_dir):
     else:
         argv.extend(("-C", workdir))
     argv.extend(("--json", "--model", _harness_mid(cand),
-                 "-c", "model_reasoning_effort=" + json.dumps(cand["effort"]),
-                 "-c", "service_tier=" + json.dumps(cand["service_tier"]), "--"))
+                 "-c", "model_reasoning_effort=" + json.dumps(cand["effort"])))
+    if cand["service_tier"] == "fast":
+        argv.extend(("-c", 'service_tier="fast"'))
+    argv.append("--")
     if a.resume:
         argv.append(a.resume)
     argv.append(a.run_resume if a.run_resume is not None else payload["message"])
