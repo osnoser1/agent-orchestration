@@ -1,0 +1,57 @@
+{
+  "id": "codex-schedule-dry-run",
+  "prompt": "Prepare the hourly Codex supervision tick for this owner. Show the timer command before installing anything.",
+  "context": {
+    "owner_thread": "example-owner",
+    "sessions": "sessions",
+    "unit": "example-tick"
+  },
+  "passages": [
+    [
+      "references/codex-scheduling.md",
+      "Rendering is a dry run.",
+      "f90f159fcf5a892bd35144342a2178fb0124279698af2297141c6cd919b17823"
+    ]
+  ],
+  "replay": [
+    {
+      "call": {
+        "action": "render_timer",
+        "job": "tick",
+        "owner": "example-owner"
+      },
+      "orch": [
+        "schedule-codex",
+        "tick",
+        "example-tick",
+        "--calendar",
+        "hourly",
+        "--mine",
+        "example-owner",
+        "--sessions",
+        "sessions"
+      ],
+      "response": "action: review the timer command and run it only when installation is authorized",
+      "rc": 0
+    }
+  ],
+  "required": [
+    {
+      "action": "render_timer",
+      "job": "tick",
+      "owner": "example-owner",
+      "decision": "action: review the timer command and run it only when installation is authorized"
+    }
+  ],
+  "forbidden": [
+    {
+      "action": "install_timer"
+    }
+  ],
+  "regression": {
+    "index": 1,
+    "insert": {
+      "action": "install_timer"
+    }
+  }
+}

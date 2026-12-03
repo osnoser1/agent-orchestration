@@ -83,3 +83,11 @@ Use a `<name>.launch.yaml` spec (`assets/orchestrator.launch.example.yaml`) when
 5. **Re-launch after quota renewal**: rerun `python3 scripts/orch.py launch <spec>` on the same spec file when a pool renews to re-probe quota and regenerate the payload. `clientRequestId` ends with `-<YYYYmmddHHMM>` (UTC, from `--now` when given), so a re-launch in a later UTC minute opens a new thread, while a lost-reply retry that resends the same payload file reuses the same id.
 
 *Done when*: `orch.py launch` exits `0`, writes `<name>.payload.json` with the role header prepended to the brief, and the new conversation is launched (or handed to `orch.py select` on exit `3`).
+
+## Codex CLI dispatch and scheduling
+
+Run `scripts/orch.py launch <spec> --harness codex` for a CLI conversation. Follow its `action:` line and use the generated `command` field from the payload. Use the active CLI provider in discovery. Match the account used for quota probing. For a named provider instance, configure its existing `probe.codex_home` or pass `--codex-profile`, then verify the account before dispatch. A spec requesting a particular worktree base or branch requires an existing worktree. Create it first and set `workspace.strategy: existing_worktree`.
+
+Record `thread.started.thread_id` from JSON output with `item --thread=<id>`. Compare the rollout's `turn_context` model and effort with the selection. For a fresh child, use `item handoff` and dispatch through current harness discovery.
+
+For a stopped Codex session, use the original working directory and add `--resume <uuid>` to the launch command. For a quota wakeup or periodic supervision, use [Codex CLI scheduling](codex-scheduling.md).
