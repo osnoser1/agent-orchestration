@@ -3894,7 +3894,7 @@ def _codex_launch(a, payload, cand, assets, now, repo_dir):
     probe_config = _map(_infer_probe(provider or {"id": cand["provider"]}))
     profile = a.codex_profile
     if cand["model"].get("family") != "openai" and probe_config.get("kind") != "codex":
-        raise ValueError("use the selected provider's CLI with item handoff, or rerun launch with Codex discovery")
+        raise ValueError("rerun launch with Codex discovery and dispatch through this harness")
     configured_home = probe_config.get("codex_home") if probe_config.get("kind") == "codex" else None
     if cand["provider"] != "codex" and not (profile or configured_home):
         raise ValueError("pass --codex-profile for the selected Codex instance, or rerun with the active instance's offers")
