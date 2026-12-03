@@ -196,7 +196,7 @@ class UsageTests(unittest.TestCase):
         self.assertIn("2 already recorded", out)
         self.assertFalse(self.ledger.exists())
 
-    def test_bulk_claude_session_keys_attribution_and_replay(self):
+    def test_bulk_claude_request_keys_attribution_and_replay(self):
         config = self.root / "claude-config"
         sessions = config / "projects" / "example"
         sessions.mkdir(parents=True)
@@ -234,11 +234,13 @@ class UsageTests(unittest.TestCase):
         write(sessions / "session-a.jsonl", record("session-a", "request-old", START), a,
               record("session-a", "request-old", END), record("session-a", "no-stamp", None))
         write(sessions / "session-a-copy.jsonl", a)
-        b = record("session-b", "request-shared", model="provider/PRIVATE-PATH")
+        b = {**a, "sessionId": "session-b"}
+        path_model = record("session-b", "path-model", model="provider/PRIVATE-PATH")
         fallback = record("session-b", None)
         fallback["message"]["usage"] = {"input_tokens": 4, "output_tokens": 0}
         invalid = record("session-b", "invalid/path")
-        write(sessions / "session-b.jsonl", b, fallback, fallback, invalid)
+        write(sessions / "session-b.jsonl", b, path_model, fallback, fallback, invalid)
+        write(sessions / "session-c.jsonl", {**fallback, "sessionId": "session-c"})
         write(sidechains / "agent-a.jsonl",
               record("session-a", "sidechain-id", isSidechain=True, agentId="agent-a"),
               record("session-a", "sidechain-unknown", isSidechain=True))
@@ -252,7 +254,7 @@ class UsageTests(unittest.TestCase):
                 rc, out = self.run_cli("usage", *args)
                 self.assertEqual(rc, 0, out)
                 self.assertIn("5 recorded", out)
-                self.assertIn("1 already recorded", out)
+                self.assertIn("3 already recorded", out)
                 self.assertIn("1 invalid ID(s)", out)
                 self.assertIn("1 without a response timestamp", out)
                 rows = self.rows()
@@ -271,9 +273,37 @@ class UsageTests(unittest.TestCase):
                 self.ledger.rename(archive)
                 rc, out = self.run_cli("usage", *args, "--sessions", str(sessions))
                 self.assertEqual(rc, 0, out)
-                self.assertIn("6 already recorded", out)
+                self.assertIn("8 already recorded", out)
                 self.assertFalse(self.ledger.exists())
                 archive.unlink()
+
+    def test_bulk_directory_skips_oversized_files(self):
+        claude = {"type": "assistant", "sessionId": "session-a", "requestId": "request-a", "timestamp": END,
+                  "message": {"model": "engine-a", "usage": {"output_tokens": 2}}}
+        codex = [{"type": "event_msg", "timestamp": END, "payload": {"type": kind, "turn_id": "turn-a"}}
+                 for kind in ("task_started", "task_complete")]
+        for source, rows in (("claude", [claude]), ("codex", codex)):
+            with self.subTest(source=source):
+                sessions = self.root / source
+                sessions.mkdir()
+                transcript = "".join(json.dumps(row) + "\n" for row in rows)
+                limit = len(transcript.encode("utf-8"))
+                self.configure(usage_source_bytes=limit)
+                (sessions / "rollout-a.jsonl").write_text(transcript, encoding="utf-8")
+                (sessions / "rollout-PRIVATE-OVERSIZE.jsonl").write_text(transcript + "\n", encoding="utf-8")
+                args = ("--from", source, "--sessions", str(sessions))
+                rc, out = self.run_cli("usage", *args)
+                self.assertEqual(rc, 0, out)
+                self.assertIn("1 recorded, 0 already recorded, 1 oversized file(s) skipped", out)
+                self.assertIn("action: raise preferences.ledger.usage_source_bytes", out)
+                self.assertNotIn("PRIVATE-OVERSIZE", out)
+                (sessions / "rollout-bad.jsonl").write_text("{", encoding="utf-8")
+                rc, out = self.run_cli("usage", *args)
+                self.assertEqual(rc, 1, out)
+                self.assertIn("1 incomplete file(s), 1 oversized file(s) skipped", out)
+                self.assertTrue(out.splitlines()[-1].startswith("action: restore readable"), out)
+                self.assertIn("raise preferences.ledger.usage_source_bytes", out)
+                self.assertEqual(self.rows()[-1]["source"], source)
 
     def test_bulk_claude_partial_file_and_invalid_arguments(self):
         sessions = self.root / "projects"

@@ -271,9 +271,10 @@ def run_case(argv):
             projects = os.path.join(env["CLAUDE_CONFIG_DIR"], "projects", "example")
             os.makedirs(projects)
             with open(fixture, encoding="utf-8") as manifest:
-                transcript = json.load(manifest)["transcript"]
-            with open(os.path.join(projects, "session-example.jsonl"), "w", encoding="utf-8") as stream:
-                stream.writelines(json.dumps(row) + "\n" for row in transcript)
+                transcripts = json.load(manifest)["transcripts"]
+            for name, rows in transcripts.items():
+                with open(os.path.join(projects, f"{name}.jsonl"), "w", encoding="utf-8") as stream:
+                    stream.writelines(json.dumps(row) + "\n" for row in rows)
         revisions = review_revisions(tmp, env) if any(x.startswith("<REVIEW_") for x in argv) else {}
         real = [revisions.get(x, x).replace("<TMP>", tmp).replace("<REPO>", REPO_ROOT) for x in argv]
         rc, stdout = run_orch(orch, ORCH, real, tmp, env)

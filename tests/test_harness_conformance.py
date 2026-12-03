@@ -105,8 +105,8 @@ class HarnessConformance(unittest.TestCase):
             root = Path(tmp)
             sessions = root / "projects" / "example"
             sessions.mkdir(parents=True)
-            transcript = sessions / "session-example.jsonl"
-            transcript.write_text("".join(json.dumps(row) + "\n" for row in fixture["transcript"]), encoding="utf-8")
+            for name, rows in fixture["transcripts"].items():
+                (sessions / f"{name}.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
             assets = root / "assets.yaml"
             assets.write_text("preferences:\n  ledger:\n    usage_enabled: true\n", encoding="utf-8")
             ledger = root / "ledger.jsonl"
@@ -114,6 +114,7 @@ class HarnessConformance(unittest.TestCase):
                              "--assets", assets, "--ledger", ledger, "--now", NOW,
                              cwd=root, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("1 recorded, 1 already recorded", result.stdout)
             raw = ledger.read_text(encoding="utf-8")
             entry, = map(json.loads, raw.splitlines())
             self.assertEqual((entry["source"], entry["model"], entry["role"]), ("claude", "engine-a", "unknown"))
@@ -123,7 +124,7 @@ class HarnessConformance(unittest.TestCase):
             for key, value in expected.items():
                 self.assertEqual(entry["usage"][key], {"value": value, "provenance": "observed"})
             self.assertEqual(entry["usage"]["duration_ms"], {"provenance": "unknown"})
-            for private in ("EXAMPLE-", "/example/", "req_example", "msg_example", "session-example", "row-first"):
+            for private in ("EXAMPLE-", "/example/", "req_example", "msg_example", "session-example", "session-resumed", "row-first"):
                 self.assertNotIn(private, raw + result.stdout + result.stderr)
 
     def test_codex(self):

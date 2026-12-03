@@ -8061,7 +8061,7 @@ def usage_cmd(a):
         resolved, _ = catalog_resolver()(model)
         return resolved or {}
 
-    counts = dict(files=0, invalid=0, undated=0)
+    counts = dict(files=0, oversized=0, invalid=0, undated=0)
     try:
         if a.ref:
             a.ref = _clean_ref(a.ref)
@@ -8079,7 +8079,8 @@ def usage_cmd(a):
         return 1
     if bulk:
         summary = [f"{added} recorded", f"{duplicates} already recorded"]
-        for key, label in (("files", "incomplete file(s)"), ("invalid", "invalid ID(s)"),
+        for key, label in (("files", "incomplete file(s)"), ("oversized", "oversized file(s) skipped"),
+                           ("invalid", "invalid ID(s)"),
                            ("undated", "without a response timestamp" if a.source == "claude" else "without a terminal timestamp")):
             if counts[key]:
                 summary.append(f"{counts[key]} {label}")
@@ -8088,11 +8089,14 @@ def usage_cmd(a):
         _action("usage row limit reached; review preferences.ledger.usage_max_rows and repo Ledger policy")
         return 1
     if bulk:
+        fixes = []
         if counts["files"]:
             label = "Claude session" if a.source == "claude" else "Codex rollout"
-            _action(f"restore readable {label} JSONL within preferences.ledger.usage_source_bytes, then retry usage")
-            return 1
-        _action("none")
+            fixes.append(f"restore readable {label} JSONL")
+        if counts["oversized"]:
+            fixes.append("raise preferences.ledger.usage_source_bytes and any lower repo Ledger limit")
+        _action(" and ".join(fixes) + ", then retry usage" if fixes else "none")
+        return int(bool(counts["files"]))
     else:
         print("ok: usage recorded" if added else "ok: usage already recorded")
     return 0

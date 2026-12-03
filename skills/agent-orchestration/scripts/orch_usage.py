@@ -51,6 +51,10 @@ class UsageError(ValueError):
     """A safe diagnostic that does not interpolate input data."""
 
 
+class OversizedSource(UsageError):
+    """An otherwise readable source exceeds the configured byte limit."""
+
+
 def _map(value):
     return value if isinstance(value, dict) else {}
 
@@ -88,7 +92,7 @@ def _read_source(path, limit):
         with open(path, "rb") as stream:
             size = os.fstat(stream.fileno()).st_size
             if size > limit:
-                raise UsageError("use a smaller source file or adjust preferences.ledger.usage_source_bytes")
+                raise OversizedSource("use a smaller source file or adjust preferences.ledger.usage_source_bytes")
             return stream.read(size)
     except (OSError, OverflowError):
         raise UsageError("pass an accessible regular local source file with --input") from None
@@ -227,8 +231,8 @@ def _claude_requests(data):
         if request is None:
             kind, request = "message", message.get("id")
         run = None
-        if all(isinstance(value, str) and RUN_ID.fullmatch(value) for value in (session, request)):
-            run = sha256(json.dumps([session, kind, request]).encode()).hexdigest()
+        if isinstance(request, str) and RUN_ID.fullmatch(request):
+            run = sha256(json.dumps([kind, request]).encode()).hexdigest()
             if run in seen:
                 continue
             seen.add(run)
@@ -392,6 +396,9 @@ def bulk_entries(a, limit, resolve_model, attribution, counts):
                 continue
             try:
                 data = _read_source(os.path.join(folder, file), limit)
+            except OversizedSource:
+                counts["oversized"] += 1
+                continue
             except UsageError:
                 counts["files"] += 1
                 continue

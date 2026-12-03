@@ -8,11 +8,13 @@ Set `preferences.ledger.usage_enabled: true` in user assets to opt in (default `
 
 | Source | Command and evidence |
 |---|---|
-| Claude Code | `python3 scripts/orch.py usage --from claude` scans JSONL recursively under `~/.claude/projects` by default. Set `CLAUDE_CONFIG_DIR` to use its `projects` directory, or pass `--sessions DIR` to select the directory directly. One row per session and request ID (message ID when the request ID is absent). Repeated content blocks in a transcript share the first usage-bearing row's counts and timestamp. Transcript-generated synthetic responses are skipped. |
+| Claude Code | `python3 scripts/orch.py usage --from claude` scans JSONL recursively under `~/.claude/projects` by default. Set `CLAUDE_CONFIG_DIR` to use its `projects` directory, or pass `--sessions DIR` to select the directory directly. One row per request ID (message ID when the request ID is absent). Repeated content blocks in a file use the first usage-bearing row’s counts and timestamp. The first imported copy sets attribution, including when a resumed session copies the request. Transcript-generated synthetic responses are skipped. |
 | Codex | `python3 scripts/orch.py usage --from codex --sessions ~/.codex/sessions` scans rollout JSONL recursively. Each terminal turn supplies one row. |
 | T3 Code | `python3 scripts/orch.py usage --from t3 --input FILE` accepts a thread read or a thread list with per-thread `recentRuns`. Each terminal run supplies one row. |
 
-Add `--since ISO` with a UTC offset to keep Claude responses or Codex turns at or after the cutoff. Role and item labels come from recorded plan threads when identifiable, with role `unknown` otherwise. Claude uses the session ID for the main conversation and the agent ID for a sidechain. Use `--plans-dir DIR` if the plans live outside the assets directory.
+Add `--since ISO` with a UTC offset to keep Claude responses or Codex turns at or after the cutoff. Role and item labels come from recorded plan threads when identifiable, with role `unknown` otherwise. Claude uses the session ID for the main conversation and the agent ID for a sidechain. For Claude Code hosted in T3, record the Claude transcript’s `sessionId` in the plan for main-session attribution. See [item assignments](supervision.md#items-table) to record the Claude ID with `--thread-harness=claude`. Use `--plans-dir DIR` if the plans live outside the assets directory.
+
+A bulk import can record usable runs before reporting an incomplete JSONL file or a full ledger. Claude and Codex skip files above the byte limit. To include them, follow the final action to raise the limit and rerun.
 
 **Single-run capture (Codex, manual, T3)**. Run `python3 scripts/orch.py usage --from SOURCE --run-id ID --role ROLE`. For your own orchestrator turns, capture the previous terminal turn when the next turn begins. Add `--ref ITEM` to set its item label. Both capture modes accept `--repo DIR` for the checkout that supplies the Ledger policy.
 
@@ -22,9 +24,9 @@ Add `--since ISO` with a UTC offset to keep Claude responses or Codex turns at o
 | Manual | `--from manual` when the harness provides no readable usage source. Use a stable, namespaced run ID if the harness IDs are only locally unique. |
 | T3 Code | `--from t3 --input FILE` with a JSON object containing `recentRuns` from `t3_thread_read`, and the terminal `runId`. Keep `thread.threadId` with `recentRuns` for attribution when saving a thread read. Duration is available from start and completion timestamps. The adapter accepts numeric fields when an export carries per-run `usage` (`inputTokens`, `outputTokens`, `cachedInputTokens`, `cacheWriteInputTokens`, `durationMs`, `contextInputTokens`, `contextCachedInputTokens`, `contextWindow`). A thread read without those fields leaves token amounts unknown. |
 
-Choose one source per run and one bulk source per session. For a T3-hosted Claude Code or Codex session, prefer the harness transcript or rollout for its token counts. T3 run IDs cannot be matched to the request or turn IDs in those files. The first import for each source and run ID wins, including replays after ledger rotation. A bulk import can record the usable runs before reporting an incomplete JSONL file or a full ledger. Rerun after resolving the condition.
+Choose one source per run and one bulk source per session. For a T3-hosted Claude Code or Codex session, prefer the harness transcript or rollout for its token counts. T3 run IDs cannot be matched to the request or turn IDs in those files. The first import for each source and run ID wins, including replays after ledger rotation.
 
-*Done when*: the final `ok:` or `action:` line confirms capture succeeded, the runs were already recorded, or capture is disabled.
+*Done when*: the final `ok:` or `action:` line confirms capture succeeded, the runs were already recorded, capture is disabled, or only oversized files were skipped.
 
 Each metric carries `observed`, `estimated`, or `unknown` provenance. For single-run capture, add `--estimate FIELD=N` to supply a missing metric or `--model MODEL` to supply an independently verified effective model. T3 records the requested model separately and gets the effective model from `executedModel`. The effective window comes from the harness first and the catalog's `context_window` as a fallback. Each known window records its source.
 
