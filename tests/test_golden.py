@@ -65,6 +65,10 @@ def matrix():
             for cx, risk in (("standard", "low"), ("standard", "high"), ("hard", "medium"), ("frontier", "high")):
                 sel.append(["select", "--role", "reviewer", "--complexity", cx, "--risk", risk, "--implementer", impl,
                             "--available", AVAIL[name], *common()])
+    # A same-model reviewer at T3 beats a different model below T3 in a single-family harness.
+    sel.append(["--harness", "codex", "select", "--role", "reviewer", "--complexity", "hard", "--risk", "medium",
+                "--implementer", "gpt-6-2-sol@high", "--available", "codex:gpt-6-2-sol,codex:gpt-6-1-terra",
+                *common()])
     for assets in ("quota.yaml", "quota-orch.yaml"):
         for name, avail in AVAIL.items():
             for coord in "012":

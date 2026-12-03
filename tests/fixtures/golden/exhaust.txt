@@ -9,6 +9,6 @@ codex: exhausted until 2026-11-20T22:00:00+00:00 (unparsed, +1h default)
 tier T4 (>= 57)
 implementer: claudeAgent / claude-opus-5-5 @ xhigh (score 57.44, policy preserve)
 reviewer (T4, same model, fresh conversation): claudeAgent / claude-opus-5-5 @ xhigh (score 57.44, policy preserve)
-[note] reviewer degraded: no other model usable; using the implementer's model in a fresh conversation. State this in the report.
+[note] reviewer degraded: no other model meets T4; using the implementer's model in a fresh conversation. State this in the report.
   note: codex:gpt-6-2-sol: provider exhausted
 action: ask the user once to apply the manual reset for codex; after confirmation run orch.py status codex ok and rerun select; if the user declines or does not respond, dispatch claudeAgent/claude-opus-5-5 @ xhigh (service_tier=default) now; choose the reviewer when its step starts

@@ -192,9 +192,13 @@ class HarnessAssets(dict):
             else:
                 self._ambiguous_aliases.add(alias)
 
-        scope = _map(_map(self.get("harnesses")).get(harness))
+        harnesses = self.get("harnesses", {})
+        scopes = _map(harnesses)
+        scope = scopes.get(harness, {})
+        malformed = not isinstance(harnesses, dict) or not isinstance(scope, dict)
+        scope = _map(scope)
         path = f"assets harnesses.{harness}"
-        overrides = _provider_overrides(scope, pool_ids, path, issues)
+        overrides = {} if malformed else _provider_overrides(scope, pool_ids, path, issues)
         self.provider_ids = None if overrides is None else set(overrides)
         if overrides:
             for pool in pools:

@@ -1698,7 +1698,7 @@ class TestReviewerFallbackOrder(unittest.TestCase):
         self.assertIn("reviewer (T2, different family): claude / claude-sonnet-5-5", out)
         self.assertNotIn("reviewer degraded", out)
 
-    def test_stage3_different_family_below_tier_picks_best_score_and_notes(self):
+    def test_stage4_different_family_below_tier_picks_best_score_and_notes(self):
         rc, out = self._select(
             "codex:gpt-6-2-sol,claude:claude-haiku-5-5,claude:claude-sonnet-5-5",
             risk="high",
@@ -1706,7 +1706,7 @@ class TestReviewerFallbackOrder(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIn("implementer: codex / gpt-6-2-sol", out)
         self.assertIn("reviewer (T4, different family, below tier): claude / claude-sonnet-5-5 @ xhigh", out)
-        self.assertIn("[note] reviewer degraded: no different-family or same-family candidate meets T4", out)
+        self.assertIn("[note] reviewer degraded: no candidate meets T4", out)
 
     def test_stage2_same_family_meeting_tier(self):
         rc, out = self._select("claude:claude-opus-5-5,claude:claude-sonnet-5-5")
@@ -1725,23 +1725,24 @@ class TestReviewerFallbackOrder(unittest.TestCase):
 
     def test_different_family_below_tier_beats_same_family_below_tier(self):
         rc, out = self._select(
-            "claude:claude-opus-5-5,claude:claude-sonnet-5-5,codex:gpt-6-1-terra", complexity="hard"
+            "claude:claude-opus-5-5,claude:claude-sonnet-5-5,codex:gpt-6-1-terra", risk="high",
+            assets_text="preferences: {tier_floors: {T4: 60}}"
         )
         self.assertEqual(rc, 0)
         self.assertIn("implementer: claude / claude-opus-5-5 @ high", out)
-        self.assertIn("reviewer (T3, different family, below tier): codex / gpt-6-1-terra @ xhigh", out)
+        self.assertIn("reviewer (T4, different family, below tier): codex / gpt-6-1-terra @ xhigh", out)
 
-    def test_stage4_same_family_below_tier_when_nothing_meets(self):
-        rc, out = self._select("claude:claude-opus-5-5,claude:claude-sonnet-5-5", complexity="hard")
+    def test_stage5_picks_best_same_family_score_when_nothing_meets(self):
+        rc, out = self._select(
+            "claude:claude-opus-5-5,claude:claude-sonnet-5-5", risk="high",
+            assets_text="preferences: {tier_floors: {T4: 60}}",
+        )
         self.assertEqual(rc, 0)
         self.assertIn("implementer: claude / claude-opus-5-5 @ high", out)
-        self.assertIn(
-            "reviewer (T3, same family, different model, fresh context, below tier): claude / claude-sonnet-5-5 @ xhigh",
-            out,
-        )
+        self.assertIn("reviewer (T4, same model, fresh conversation, below tier): claude / claude-opus-5-5 @ xhigh", out)
         self.assertNotIn("reviewer degraded", out)
 
-    def test_stage5_same_model_fresh_conversation_when_single_model(self):
+    def test_stage3_same_model_fresh_conversation_when_single_model(self):
         rc, out = self._select("codex:gpt-6-2-sol")
         self.assertEqual(rc, 0)
         self.assertIn("reviewer (T2, same model, fresh conversation): codex / gpt-6-2-sol", out)

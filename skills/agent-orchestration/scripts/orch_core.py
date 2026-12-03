@@ -1780,9 +1780,8 @@ def _higher_review_effort(candidate, impl_effort):
 def _pick_reviewer(meet, anyc, impl_model, floor, impl_effort=None):
     """Return `(stage, candidate, below_tier)` for the first usable reviewer, or None.
 
-    Capability before independence (references/review.md): different family meeting the floor ->
-    same family, different model, meeting the floor -> different family below the floor (best score) ->
-    same family, different model, below the floor (best score) -> same model.
+    Try all reviewers meeting the floor first. Below the floor, take the best score
+    from a different family if available, then from the implementer's family.
     """
     fam, mid = impl_model["family"], impl_model["id"]
     diff = lambda c: c["model"]["family"] != fam
@@ -1791,13 +1790,12 @@ def _pick_reviewer(meet, anyc, impl_model, floor, impl_effort=None):
     order = (
         (1, meet, diff),
         (2, meet, same_fam),
-        (3, anyc, diff),
-        (4, anyc, same_fam),
-        (5, meet, same_model),
-        (5, anyc, same_model),
+        (3, meet, same_model),
+        (4, anyc, diff),
+        (5, anyc, lambda c: c["model"]["family"] == fam),
     )
     for stage, pool, pred in order:
-        if stage == 5 and impl_effort in EFFORT_ORDER:
+        if stage == 3 and impl_effort in EFFORT_ORDER:
             hit = next((higher for c in pool if pred(c) and (higher := _higher_review_effort(c, impl_effort))), None)
             if hit is not None:
                 return stage, hit, hit["score"] < floor
@@ -1813,26 +1811,27 @@ def _reviewer_why(rt, pick, impl_model, floor, native_review=False):
         return None
     reasons = {
         2: f"no different-family candidate meets {rt}; using a different model with fresh context",
-        3: f"no different-family or same-family candidate meets {rt}; using the best different-family score",
-        4: "no different-family candidate usable; using a different model with fresh context",
-        5: "no other model usable; using the implementer's model in a fresh conversation",
+        3: f"no other model meets {rt}; using the implementer's model in a fresh conversation",
+        4: f"no candidate meets {rt}; using the best different-family score",
+        5: f"no candidate meets {rt} and no different-family candidate is usable; using the best same-family score",
     }
     return reasons[stage] + (f" (below {rt}: score {c['score']} < {floor})" if below else "")
 
 
 def _reviewer_lines(rt, pick, impl_model, floor, always=False, native_review=False):
     """Reviewer lines; the degradation note shows in compact mode only when the reviewer is the output (`always`)."""
-    stage, c, below = pick
+    stage, c, _ = pick
     labels = {
         1: "different family",
         2: "same family, different model, fresh context",
-        3: "different family, below tier",
-        4: "same family, different model, fresh context, below tier",
-        5: "same model, fresh conversation",
+        3: "same model, fresh conversation",
+        4: "different family, below tier",
+        5: ("same model, fresh conversation, below tier" if c["model"]["id"] == impl_model["id"]
+            else "same family, different model, fresh context, below tier"),
     }
     lines = []
     if _FULL:
-        lines.append(f"reviewer ({rt}, {labels[stage]}{', below tier' if below and stage == 5 else ''}): {_fmt_cand(c)}")
+        lines.append(f"reviewer ({rt}, {labels[stage]}): {_fmt_cand(c)}")
     why = _reviewer_why(rt, pick, impl_model, floor, native_review=native_review)
     if why and (always or _FULL):
         lines.append(f"[note] reviewer degraded: {why}. State this in the report.")
@@ -1851,9 +1850,10 @@ def _review_relation(author_family, reviewer_family):
 
 
 def _reviewer_action_suffix(pick, impl_model, native_review):
-    if native_review:
-        return "; use a fresh conversation" if pick[1]["model"]["family"] == impl_model["family"] else ""
-    return "; state the reviewer degradation in the report" if pick[0] != 1 else ""
+    if pick[1]["model"]["family"] != impl_model["family"]:
+        return "; state the reviewer degradation in the report" if not native_review and pick[0] != 1 else ""
+    fresh = "; use a fresh review context"
+    return fresh if native_review else fresh + "; state the reviewer degradation in the report"
 
 
 def _resume_ref(ref_arg, assets_exists):
@@ -2110,7 +2110,7 @@ def _eval_select_reviewer(
     impl_provider = _implementer_provider(catalog, impl_id, avail, m)
     _, emerg = _emergency_access(catalog, assets, m, impl_provider, now)
     impl_baseline = best_effort(m, floors[tier], emerg)
-    impl_effort = _review_implementer_effort(impl_id, impl_baseline) if native_review else None
+    impl_effort = _review_implementer_effort(impl_id, impl_baseline)
     detail(f"tier {tier} (>= {floors[tier]}); reviewer tier {rt} (>= {floors[rt]})")
     detail(f"implementer (given): {m['family']} / {m['id']}" if exposed is None or m in exposed
            else "implementer: previous implementation")
@@ -2988,7 +2988,7 @@ def _eval_selection(a, catalog, assets, now, ap, assets_exists, record_followups
                 _, rline = _record_resume_lines(ap, ref_val, resume_needs, resume_iso, now, fail_on_low=bool(a.fail_on_low))
                 lines.append(rline)
                 if ref_val:
-                    assets = load_file(ap)
+                    assets = _assets_at(ap)
             if a.risk == "high":
                 detail(f"reviewer ({rt}): high-risk work under stage takes a reviewer meeting {rt} (>= {floors[rt]}); select it when the review step starts in phase 2")
             else:
@@ -3027,11 +3027,11 @@ def _eval_selection(a, catalog, assets, now, ap, assets_exists, record_followups
                 _, rline = _record_resume_lines(ap, ref_val, resume_needs, resume_iso, now, fail_on_low=bool(a.fail_on_low))
                 lines.append(rline)
                 if ref_val:
-                    assets = load_file(ap)
+                    assets = _assets_at(ap)
             detail(f"implementer: {fmt(impl)}")
             pick, wait, *_ = choose_reviewer(
                 catalog, assets, avail, floors, rt, now, impl["model"], bool(a.fail_on_low), a.risk, below_tier_mode,
-                impl_below_tier=True, impl_effort=impl["effort"] if native_review else None,
+                impl_below_tier=True, impl_effort=impl["effort"],
             )
             if pick:
                 lines.extend(_reviewer_lines(rt, pick, impl["model"], floors[rt], native_review=native_review))
@@ -3199,7 +3199,7 @@ def _eval_selection(a, catalog, assets, now, ap, assets_exists, record_followups
                         fu_entry["after"] = earliest
                     record_followup(ap, fu_entry, now=now)
                     lines.append(f"followup recorded: [{fu_entry['kind']}] {fu_entry['ref']} (needs {pref_need}, after {reset_txt})")
-                    assets = load_file(ap)
+                    assets = _assets_at(ap)
             else:
                 skipped_followup = True
 
@@ -3208,7 +3208,7 @@ def _eval_selection(a, catalog, assets, now, ap, assets_exists, record_followups
     rt = reviewer_tier(tier, a.risk)
     pick, wait, *_ = choose_reviewer(
         catalog, assets, avail, floors, rt, now, impl["model"], bool(a.fail_on_low), a.risk, below_tier_mode,
-        impl_effort=impl["effort"] if native_review else None,
+        impl_effort=impl["effort"],
     )
     if pick:
         lines.extend(_reviewer_lines(rt, pick, impl["model"], floors[rt], native_review=native_review))
@@ -4108,13 +4108,14 @@ def launch_cmd(a):
     policy = _project_options(repo_dir)
     excluded = set(_opt_list(a, "exclude_provider"))
     assets = _assets_at(ap) if os.path.exists(ap) else None
-    avail = [pair for pair in _harness_offers(assets, parsed["available"]) if pair.partition(":")[0] not in excluded]
-    if role == "reviewer":
-        avail = _review_availability(a, avail, policy)
+    avail = _harness_offers(assets, parsed["available"])
     if not avail:
         _cleanup_stale_payload(out_path)
         _action("discover a model in a pool exposed by this harness and rerun launch")
         return 2
+    avail = [pair for pair in avail if pair.partition(":")[0] not in excluded]
+    if role == "reviewer":
+        avail = _review_availability(a, avail, policy)
     pre_notes = []
     if not _opt_bool(a, "no_probe"):
         if not os.path.exists(ap):
@@ -4180,7 +4181,7 @@ def launch_cmd(a):
         impl_provider = _implementer_provider(catalog, parsed["implementer"], avail, rev_impl)
         _, emerg = _emergency_access(catalog, assets, rev_impl, impl_provider, now)
         impl_baseline = best_effort(rev_impl, floors[tier], emerg)
-        impl_effort = _review_implementer_effort(parsed["implementer"], impl_baseline) if native_review else None
+        impl_effort = _review_implementer_effort(parsed["implementer"], impl_baseline)
         rev_pick, _, meet, notes, _ = choose_reviewer(
             catalog, assets, avail, floors, rev_rt, now, rev_impl, False, risk,
             _preference(assets, "below_tier") or "stage", impl_below_tier=impl_baseline is None, impl_effort=impl_effort,
@@ -6078,7 +6079,7 @@ def followups_cmd(a):
         print(f"followup recorded: [{kind}] {ref_val} (needs {needs})" + (f", after {after}" if after else ""))
         return 0
 
-    assets = load_file(ap) if os.path.exists(ap) else {}
+    assets = _assets_at(ap)
     n_due = print_followups_status(catalog, assets, now, available=avail, due_only=_opt_bool(a, "due"))
     _action(
         f"run the {n_due} due follow-up(s) above, then clear each with followups --done <ref>"

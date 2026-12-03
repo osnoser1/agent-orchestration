@@ -5,14 +5,14 @@ Reach this file at the reviewer step and for every re-review. Filters and rankin
 ## Reviewer selection
 - **Tier**: equal to the implementer's tier; `high` risk bumps the reviewer one tier up (capped at T4).
 - **Chosen at step start** (`SKILL.md` Step 3): run `scripts/orch.py probe`, then `select --role reviewer --implementer <model-id>` (bare `--implementer` also selects a reviewer) so the reviewer is ranked against the model that actually implemented.
-- **Fallback order**. Capability comes before independence. Use fresh context for the first review. Select from discovery in this order:
+- **Fallback order**. Capability comes before independence. Start the first review in a fresh-context subagent or new conversation using the dispatch surface in `references/harnesses.md`. Select from discovery in this order:
   1. Different family meeting the reviewer tier.
   2. Same family, different model, meeting the reviewer tier.
-  3. Different family below the tier, best available score.
-  4. Same family, different model, below the tier, best available score.
-  5. Same model in fresh context, using a higher eligible effort when available.
+  3. Same model meeting the reviewer tier in a fresh conversation. Use a higher eligible effort when available.
+  4. Different family below the tier, best available score.
+  5. Same family below the tier, best available score.
 - **Relationship**. Record `same-family` or `cross-family` in the review receipt. A single-family harness treats an independent same-family review as complete. Follow the selection action for any quota hold. Pending review follow-ups appear only where discovery can satisfy them.
-- **High-risk reviewer (`stage` and `proceed`)**: on `high` risk, the review takes a reviewer meeting the reviewer tier (`rt`: fallback steps 1 and 2, or step 5 when the implementer's model meets `rt`) under `stage` and for provisional `proceed` work (implementer below the required tier, `references/fallbacks.md`). When none is usable but an `rt` model waits on quota renewal, `select` records a `resume` follow-up for `rt` and exits `4`. With no `rt` model waiting, the full fallback order applies.
+- **High-risk reviewer (`stage` and `proceed`)**: on `high` risk, the review takes a reviewer meeting the reviewer tier (`rt`: fallback steps 1 through 3) under `stage` and for provisional `proceed` work (implementer below the required tier, `references/fallbacks.md`). When none is usable but an `rt` model waits on quota renewal, `select` records a `resume` follow-up for `rt` and exits `4`. With no `rt` model waiting, the full fallback order applies.
 - **From `select` only**: when Python is available, every reviewer, including a mid-review quota replacement, comes from a `select` `action:` line. When `select` answers `fix …`, correct that argument as the line says and rerun `select`. Pass `--role reviewer --implementer <model-id>` with the selection arguments to `scripts/orch.py exhaust` on a mid-review quota error so the script returns the next reviewer directly.
 - **Mid-review quota exhaustion**: reviewer children follow the same switch-in-place, new-child, scheduled-resume order as implementers (`references/harnesses.md`).
 - **Exclusions**: exhausted, emergency, pay-per-use, `policy: avoid`, and unrated models stay out at every step (`SKILL.md` Step 7 gates). Pass `--paths` from the brief for `Review-skip` policy. Pass `--exclude-provider` for each refusing instance named by `failure`.

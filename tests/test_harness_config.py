@@ -190,6 +190,9 @@ class TestHarnessConfigurationChecks(unittest.TestCase):
         self.assertEqual(len(errors), 6, errors)
         self.assertEqual(notes, [])
         self.assertEqual(HARNESS.effective_assets(assets, "local").offers(["pool-a:model"]), [])
+        self.assertEqual(HARNESS.effective_assets(assets, "secondary").offers(["pool-a:model"]), [])
+        self.assertEqual(HARNESS.effective_assets({**assets, "harnesses": []}, "local").offers(["pool-a:model"]), [])
+        self.assertEqual(HARNESS.effective_assets(assets, "unspecified").offers(["pool-a:model"]), ["pool-a:model"])
 
     def test_duplicate_explicit_probe_warning_omits_probe_values(self):
         private_path = "/private/account-path"

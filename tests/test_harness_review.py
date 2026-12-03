@@ -78,7 +78,7 @@ class HarnessReview(unittest.TestCase):
         self.assertIn("dispatch reviewer peer/peer-alias @ high", different)
         self.assertIn("dispatch reviewer local/work-alias @ high", same)
         for output in (different, same):
-            self.assertIn("use a fresh conversation", output)
+            self.assertIn("use a fresh review context", output)
             for hidden in ("family-b", "engine-b", "degraded", "followup"):
                 self.assertNotIn(hidden, output)
         self.assertFalse(self.assets.exists())
