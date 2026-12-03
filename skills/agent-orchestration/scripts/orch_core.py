@@ -16,7 +16,8 @@
   orch.py log       --event select --ref ITEM --complexity C --risk R --provider P --model M --effort E [--service-tier T --requested P:M@E --effective P:M@E]
                     --event complete --ref ITEM [--role R] --outcome O (inherits selection fields from its select)
                     --event friction --ref ITEM --note TEXT [--repo NAME] [--category SLUG] [--severity P0-P3] | --event retro --repo NAME [--repo-dir DIR] [--phase start [--if-due [--closed-issue REF]] | --claim ID [--defer-rows N,...]]
-  orch.py history   [--ref ITEM] [--last N] [--role implementer|reviewer|orchestrator [--by model,effort]] [--ledger F] [--assets F] [--catalog F]
+  orch.py usage     --from codex|manual|t3 --run-id ID --role R [--input FILE]
+  orch.py history   [--usage | --context] [--ref ITEM] [--last N] [--role implementer|reviewer|orchestrator [--by model,effort]] [--ledger F] [--assets F] [--catalog F]
   orch.py escalate  --role R --ref ITEM --current P:M@E --cause rework|findings|status --available ... [--findings N]
                     [--complexity C --risk R | --coordination 0|1|2] [--implementer P:M] [--approved --to P:M@E] [--dry-run]
                     [--ledger F] [--assets F] [--catalog F] [--now ISO]
@@ -49,7 +50,6 @@ Exit codes (only the final `action:` line carries the decision):
   4  quota hit (probe >= exhausted_threshold, or select / exhaust found only exhausted providers)
   5  defer refused: a usable model exists (dispatch or stage now)
 Each command ends with a decision line. Compact output caps lists at 10. Use `--full` for every detail.
-`<command> --help` shows one example (tests/test_output_contract.py).
 """
 import argparse, fnmatch, glob, hashlib, json, os, re, shutil, subprocess, sys, tempfile
 import posixpath
@@ -68,6 +68,8 @@ ANTHROPIC_USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 DEFAULT_LOW_THRESHOLD = 85
 DEFAULT_EXHAUSTED_THRESHOLD = 98
 DEFAULT_LAND_HOLD_HOURS = 4
+USAGE_SOURCE_BYTES = 64 * 1024 * 1024
+USAGE_MAX_ROWS = 10000
 PACE_MIN_USED = 25
 PACE_MARGIN = 1.5
 SHORT_RESET_WAIT = timedelta(minutes=90)
@@ -127,6 +129,7 @@ PREFERENCE_KEYS = (
     "tick.stall_minutes_by_work_type",
     "ledger.daily_min_baseline_rows", "ledger.daily_min_ratio", "ledger.daily_timezone", "tick.jitter_seconds",
     "ledger.friction_default_category", "ledger.friction_default_severity", "ledger.rotate_bytes",
+    "ledger.usage_enabled", "ledger.usage_source_bytes", "ledger.usage_max_rows",
     "rebalance", "refusal.retries", "review.attest", "review.signal", "review.stop_on_regression", "worker_self_review",
     "review.after_cap_blocking", "review.after_cap_nonblocking", "review.max_self_passes",
     "review.cross_family_high_risk", "review.allow_authorized_exception", "review.authorized_exceptions",
@@ -134,7 +137,7 @@ PREFERENCE_KEYS = (
     "retro.bypass_severity", "retro.max_groups_per_day", "retro.min_gap_hours",
     "relative_reset_lag_minutes",
 )
-NON_ATTEMPT_EVENTS = ("escalate", "friction", "retro", "dispatch", "filing", "review-round", "self-review", "report", "implementation")
+NON_ATTEMPT_EVENTS = ("escalate", "friction", "retro", "dispatch", "filing", "review-round", "self-review", "report", "implementation", "usage")
 REVIEW_RESULTS = ("clean", "findings", "regression", "design-gap")
 REVIEW_BLOCKING_CLASSES = ("regression-vs-base", "security", "data-loss")
 REVIEW_NONBLOCKING_CLASSES = ("follow-up", "accepted-risk")
@@ -429,6 +432,14 @@ _CURRENT_HARNESS = None
 @lru_cache(maxsize=1)
 def _harness_config():
     spec = spec_from_file_location("orch_harness", os.path.join(HERE, "orch_harness.py"))
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@lru_cache(maxsize=1)
+def _usage_module():
+    spec = spec_from_file_location("orch_usage", os.path.join(HERE, "orch_usage.py"))
     module = module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -6388,11 +6399,22 @@ def _clean_ref(ref):
     return re.sub(r"[^A-Za-z0-9._#:-]+", "-", label).strip("-")[:64] or "item"
 
 
-def _append_ledger(ledger_path, entry, dedup_keys=()):
+class _LedgerEventLimit(ValueError):
+    pass
+
+
+def _append_ledger(ledger_path, entry, dedup_keys=(), max_event_rows=None):
     os.makedirs(os.path.dirname(os.path.abspath(ledger_path)), exist_ok=True)
     with _file_lock(os.path.realpath(ledger_path) + ".lock"):
-        if dedup_keys and any(all(row.get(k) == entry[k] for k in dedup_keys) for _, row in _ledger_entries(ledger_path, strict=True)):
-            return False
+        if dedup_keys or max_event_rows is not None:
+            count = 0
+            for _, row in _ledger_entries(ledger_path, strict=True):
+                if dedup_keys and all(row.get(key) == entry[key] for key in dedup_keys):
+                    return False
+                if max_event_rows is not None and row.get("event") == entry["event"]:
+                    count += 1
+            if max_event_rows is not None and count >= max_event_rows:
+                raise _LedgerEventLimit
         with open(ledger_path, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(entry, separators=(",", ":")) + "\n")
     return True
@@ -7416,6 +7438,8 @@ def _ledger_gaps(path, pdir, repo, aliases, cutoff=(-1, None)):
         findings.setdefault(reason, []).append(detail)
 
     for pos, row in _ledger_entries(path, strict=True):
+        if row.get("event") == "usage":
+            continue
         name = row.get("repo")
         mapped = _alias_repo(name, aliases)
         if pos > last_row and _suspicious_repo(name):
@@ -7488,6 +7512,8 @@ def _ledger_daily(path, repo, aliases, now, assets, project):
     previous = today.date() - timedelta(days=1)
     counts = {}
     for _, row in _ledger_entries(path, strict=True):
+        if row.get("event") == "usage":
+            continue
         stamp = _ts(row)
         name = _alias_repo(row.get("repo"), aliases)
         if not stamp or stamp > now or (repo and name != repo):
@@ -7919,6 +7945,71 @@ def history_line(ref, run, followups, role="implementer", has_reviewer=False):
     return f"{ref}: " + "; ".join(parts)
 
 
+def usage_cmd(a):
+    ap = a.assets or def_assets()
+    assets = _assets_at(ap)
+    if _preference(assets, "ledger.usage_enabled") is not True:
+        print("ok: usage telemetry disabled (preferences.ledger.usage_enabled)")
+        return 0
+    root = _default_repo_dir(a.repo)
+    policy = _load_repo_policy(root, check_fs=False)
+    if not os.path.isdir(root) or "Ledger" in policy["invalid_fields"] or policy.get("read_error"):
+        _action("pass a readable checkout and validate its Ledger policy before capturing usage")
+        return 1
+    project = _map(policy["parsed"].get("Ledger"))
+    if project.get("usage_enabled") is False:
+        print("ok: usage telemetry disabled (repo Ledger policy)")
+        return 0
+
+    def bound(key, user, default):
+        local = user if _POSITIVE_INT(user) else default
+        return min(local, project.get(key, local))
+
+    source_bytes = bound("usage_source_bytes", _preference(assets, "ledger.usage_source_bytes"), USAGE_SOURCE_BYTES)
+    max_rows = bound("usage_max_rows", _preference(assets, "ledger.usage_max_rows"), USAGE_MAX_ROWS)
+    module = _usage_module()
+
+    def resolve_model(model):
+        catalog = load_catalog_with_local(a.catalog or DEF_CATALOG, ap)
+        resolved, _ = _catalog_model_resolver(catalog)(model)
+        return resolved or {}
+
+    try:
+        entry = module.prepare(a, source_bytes, resolve_model)
+        entry["ts"] = get_now(a.now).isoformat(timespec="seconds")
+        added = _append_ledger(a.ledger or def_ledger(ap), entry, dedup_keys=("event", "run_key"),
+                               max_event_rows=max_rows)
+    except module.UsageError as exc:
+        _action(str(exc))
+        return 1
+    except _LedgerEventLimit:
+        _action("usage row limit reached; review preferences.ledger.usage_max_rows and repo Ledger policy")
+        return 1
+    except (OSError, ValueError):
+        _action("restore catalogue and ledger access, then retry usage")
+        return 1
+    print("ok: usage recorded" if added else "ok: usage already recorded")
+    return 0
+
+
+def _usage_history(a, ledger, role, last):
+    if a.context and role != "orchestrator":
+        _action("use history --role orchestrator --context")
+        return 1
+    if a.ref is not None or a.by is not None or last is not None and last < 1:
+        _action("filter usage with --role and a positive --last")
+        return 1
+    try:
+        rows = [row for _, row in _ledger_entries(ledger, strict=True)
+                if row.get("event") == "usage" and (role is None or row.get("role") == role)]
+    except (OSError, UnicodeError):
+        _action("restore read access to the ledger and retry history")
+        return 1
+    for line in _usage_module().report(rows[-last:] if last else rows, a.context, a.hide_amounts, _capped):
+        print(line)
+    return 0
+
+
 def history_cmd(a):
     _begin(a)
     ap = _opt_str(a, "assets") or def_assets()
@@ -7926,6 +8017,11 @@ def history_cmd(a):
     want = _clean_ref(_opt_str(a, "ref")) if _opt_str(a, "ref") else None
     last = _opt_int(a, "last")
     want_role = _opt_str(a, "role")
+    if _opt_bool(a, "usage") or _opt_bool(a, "context"):
+        return _usage_history(a, ledger_path, want_role, last)
+    if _opt_bool(a, "hide_amounts"):
+        _action("use --hide-amounts with history --usage or --context")
+        return 1
     if _opt_str(a, "by") is not None:
         return history_by(a, ledger_path, ap, want_role)
     runs, unreferenced = read_ledger_refs(ledger_path, want=want)
@@ -9033,6 +9129,10 @@ def check(a):
             or any(not isinstance(x, str) or not x.strip() for x in aliases)
         ):
             errs.append(f"{m.get('id')}: aliases must be a non-empty list of strings")
+        if "context_window" in m and not _POSITIVE_INT(m["context_window"]):
+            errs.append(f"{m.get('id')}: context_window must be a positive integer")
+        if "usage_usd_per_million" in m and not _usage_module().valid_prices(m["usage_usd_per_million"]):
+            errs.append(f"{m.get('id')}: usage_usd_per_million must have non-negative uncached, cached, and output rates")
         coord = m.get("coordinator")
         if coord is not None and not isinstance(coord, bool):
             errs.append(f"{m.get('id')}: coordinator must be true or false")
@@ -9436,7 +9536,8 @@ def _review_harness_scopes(value):
 _PROCESS_MAPS = {
     "Context": {"refresh_tokens": _POSITIVE_INT},
     "Ledger": {"daily_min_ratio": _RATIO, "daily_min_baseline_rows": _POSITIVE_INT, "daily_timezone": _timezone_valid,
-               "friction_default_category": _FRICTION_CATEGORY, "friction_default_severity": _FRICTION_SEVERITY},
+               "friction_default_category": _FRICTION_CATEGORY, "friction_default_severity": _FRICTION_SEVERITY,
+               "usage_enabled": _BOOL, "usage_source_bytes": _POSITIVE_INT, "usage_max_rows": _POSITIVE_INT},
     "Tick": {"interval_minutes": _POSITIVE_INT, "jitter_seconds": _NONNEGATIVE_INT, "stall_minutes": _POSITIVE_INT,
              "stall_minutes_by_work_type": _stall_bounds, "max_quiet_ticks": _POSITIVE_INT,
              "pr_hold_hours": _POSITIVE_INT, "signal_timeout_seconds": _POSITIVE_INT, "signals": _NAMES},
@@ -9486,6 +9587,9 @@ def _process_preference_errors(assets):
         ("ledger.daily_timezone", _preference(assets, "ledger.daily_timezone"), _timezone_valid, "local or an IANA time zone"),
         ("ledger.friction_default_category", _preference(assets, "ledger.friction_default_category"), _FRICTION_CATEGORY, "friction category"),
         ("ledger.friction_default_severity", _preference(assets, "ledger.friction_default_severity"), _FRICTION_SEVERITY, "P0 through P3"),
+        ("ledger.usage_enabled", _preference(assets, "ledger.usage_enabled"), _BOOL, "boolean"),
+        ("ledger.usage_source_bytes", _preference(assets, "ledger.usage_source_bytes"), _POSITIVE_INT, "positive integer"),
+        ("ledger.usage_max_rows", _preference(assets, "ledger.usage_max_rows"), _POSITIVE_INT, "positive integer"),
         ("tick.interval_minutes", _preference(assets, "tick.interval_minutes"), _POSITIVE_INT, "positive integer"),
         ("tick.jitter_seconds", _preference(assets, "tick.jitter_seconds"), _NONNEGATIVE_INT, "non-negative integer"),
         ("tick.stall_minutes", _preference(assets, "tick.stall_minutes"), _POSITIVE_INT, "positive integer"),
@@ -12899,6 +13003,7 @@ EXAMPLES = {  # one example per subcommand, shown at the end of `<command> --hel
     "defer": "defer --ref PR-42 --role implementer --complexity standard --risk low --available claude:claude-opus-5-5,codex:gpt-6-2-sol",
     "followups": "followups --due --available claude:claude-opus-5-5",
     "log": "log --complexity standard --risk low --provider claude --model claude-opus-5-5 --effort high",
+    "usage": "usage --from codex --run-id TURN --role orchestrator --input rollout.jsonl",
     "history": "history --last 5",
     "escalate": "escalate --role implementer --ref PR-42 --current codex:gpt-6-2-sol@medium --cause rework --available codex:gpt-6-2-sol --complexity standard --risk low",
     "exhaust": 'exhaust claude "You\'ve hit your weekly limit · resets Nov 23, 3am"',
@@ -13098,11 +13203,28 @@ def build_parser():
             p.add_argument("--effective", metavar="P:M@E")
             for k in ("category", "severity", "note"):  # friction only: listed in the usage line (references/improvement.md)
                 p.add_argument(f"--{k}", help=argparse.SUPPRESS)
+        if n == "usage":
+            p.add_argument("--from", dest="source", required=True, choices=["codex", "manual", "t3"])
+            p.add_argument("--run-id", required=True, metavar="ID", help="stable harness run or turn identity")
+            p.add_argument("--role", required=True, choices=VALID_ROLES)
+            p.add_argument("--input", metavar="FILE", help="local Codex rollout or T3 thread read")
+            p.add_argument("--model", help="catalog model ID when the source omits it")
+            p.add_argument("--estimate", action="append", metavar="FIELD=N", help="fill a missing metric (repeatable)")
+            p.add_argument("--quality", action="append", metavar="SIGNAL=N", help="assessed rework, stall, or missed_notice count")
+            refresh = p.add_mutually_exclusive_group()
+            refresh.add_argument("--refresh", action="store_true", help="first turn after a refresh with no measured predecessor")
+            refresh.add_argument("--refresh-from", metavar="SOURCE:ID", help="link the turn immediately before the refresh")
+            p.add_argument("--repo", metavar="DIR", help="checkout for Ledger policy")
+            p.add_argument("--ledger", metavar="FILE")
         if n == "history":
             p.add_argument("--ledger")
+            usage_view = p.add_mutually_exclusive_group()
+            usage_view.add_argument("--usage", action="store_true", help="summarize the recorded usage metrics and provenance")
+            usage_view.add_argument("--context", action="store_true", help="compare refresh costs and quality for orchestrator turns")
+            p.add_argument("--hide-amounts", action="store_true", help="show coverage without usage amounts")
             p.add_argument("--ref", help="one item label (no paths)")
-            p.add_argument("--last", type=int, metavar="N", help="only the N most recent refs")
-            p.add_argument("--role", choices=list(VALID_ROLES), help="filter to refs with this role")
+            p.add_argument("--last", type=int, metavar="N", help="only the N most recent refs or usage rows")
+            p.add_argument("--role", choices=list(VALID_ROLES), help="filter to this role")
             p.add_argument("--by", metavar="model,effort", help="with --role: one line per provider:model@effort (rework, findings, escalations, cost)")
         if n == "escalate":
             p.add_argument("--role", required=True, choices=list(VALID_ROLES))
@@ -13400,6 +13522,7 @@ def main():
         "defer": defer_cmd,
         "followups": followups_cmd,
         "log": log_cmd,
+        "usage": usage_cmd,
         "history": history_cmd,
         "escalate": escalate_cmd,
         "exhaust": exhaust,

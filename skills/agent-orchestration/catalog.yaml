@@ -1,6 +1,7 @@
 # Shared model catalog. Stable facts only; personal quota data lives in assets.yaml.
 # YAML subset: block maps, "- " lists of maps, one-line {..} and [..].
 # Scores = Artificial Analysis Intelligence Index (higher = smarter) per reasoning effort.
+# Optional context_window and usage_usd_per_million: see references/usage.md.
 # cost: cheap | normal | expensive | emergency (ask once before emergency models or efforts).
 # rating: rated | estimated (numeric scores required) | unrated (research unrated models once per references/research-unrated.md).
 # Antigravity note: `agy models` lists base ids alongside effort-suffixed ids (e.g. gemini-4-neon-high); pass --effort only with base ids.

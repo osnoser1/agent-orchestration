@@ -1,0 +1,12 @@
+=== usage --from manual --run-id turn-a --role orchestrator --ledger <TMP>/new-usage.jsonl --now 2026-11-20T21:00:00Z --assets <TMP>/quota.yaml
+rc: 0
+ok: usage telemetry disabled (preferences.ledger.usage_enabled)
+=== usage --from manual --run-id turn-a --role orchestrator --ledger <TMP>/new-usage.jsonl --now 2026-11-20T21:00:00Z --assets <TMP>/quota.yaml --full
+rc: 0
+ok: usage telemetry disabled (preferences.ledger.usage_enabled)
+=== usage --from manual --run-id turn-a --role orchestrator --ledger <TMP>/new-usage.jsonl --now 2026-11-20T21:00:00Z --assets <TMP>/usage-assets.yaml --estimate input_tokens=40
+rc: 0
+ok: usage recorded
+=== usage --from manual --run-id turn-a --role orchestrator --ledger <TMP>/new-usage.jsonl --now 2026-11-20T21:00:00Z --assets <TMP>/usage-assets.yaml --estimate input_tokens=40 --full
+rc: 0
+ok: usage recorded

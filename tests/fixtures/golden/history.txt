@@ -108,3 +108,55 @@ ok: 1 combination(s) for role orchestrator
 rc: 0
 claudeAgent:claude-opus-5-5@high: 1 item(s); rework 0%; findings avg n/a; unflagged avg 1.0; escalations 0; cost expensive
 ok: 1 combination(s) for role orchestrator
+=== history --usage --hide-amounts --ledger <TMP>/usage-ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
+rc: 0
+input_tokens: 2 observed, 0 estimated, 0 unknown
+output_tokens: 2 observed, 0 estimated, 0 unknown
+cached_input_tokens: 2 observed, 0 estimated, 0 unknown
+cache_write_input_tokens: 0 observed, 0 estimated, 2 unknown
+duration_ms: 0 observed, 0 estimated, 2 unknown
+context_input_tokens: 2 observed, 0 estimated, 0 unknown
+context_cached_input_tokens: 0 observed, 0 estimated, 2 unknown
+context_window: 2 observed, 0 estimated, 0 unknown
+usd: 0 observed, 0 estimated, 2 unknown
+ok: 2 usage row(s)
+=== history --usage --hide-amounts --ledger <TMP>/usage-ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
+rc: 0
+input_tokens: 2 observed, 0 estimated, 0 unknown
+output_tokens: 2 observed, 0 estimated, 0 unknown
+cached_input_tokens: 2 observed, 0 estimated, 0 unknown
+cache_write_input_tokens: 0 observed, 0 estimated, 2 unknown
+duration_ms: 0 observed, 0 estimated, 2 unknown
+context_input_tokens: 2 observed, 0 estimated, 0 unknown
+context_cached_input_tokens: 0 observed, 0 estimated, 2 unknown
+context_window: 2 observed, 0 estimated, 0 unknown
+usd: 0 observed, 0 estimated, 2 unknown
+ok: 2 usage row(s)
+=== history --role orchestrator --context --ledger <TMP>/usage-ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
+rc: 0
+refreshes: 1; matched pairs: 1
+mean cost per turn (before -> after; tokens unless USD):
+total input: 900 -> 400 (1/1 pair(s))
+uncached input: 200 -> 350 (1/1 pair(s))
+cached input: 700 -> 50 (1/1 pair(s))
+cache write: unknown (0/1 pair(s))
+output: 10 -> 10 (1/1 pair(s))
+estimated USD: unknown (0/1 pair(s))
+quality by context window share (turns with signal / turns assessed):
+0–<25%: 1 turn(s); mean context 200 tokens (0 estimated); rework 0/1, stall unknown, missed notice 0/1
+75–<100%: 1 turn(s); mean context 800 tokens (0 estimated); rework 1/1, stall 1/1, missed notice unknown
+ok: 2 orchestrator turn(s)
+=== history --role orchestrator --context --ledger <TMP>/usage-ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
+rc: 0
+refreshes: 1; matched pairs: 1
+mean cost per turn (before -> after; tokens unless USD):
+total input: 900 -> 400 (1/1 pair(s))
+uncached input: 200 -> 350 (1/1 pair(s))
+cached input: 700 -> 50 (1/1 pair(s))
+cache write: unknown (0/1 pair(s))
+output: 10 -> 10 (1/1 pair(s))
+estimated USD: unknown (0/1 pair(s))
+quality by context window share (turns with signal / turns assessed):
+0–<25%: 1 turn(s); mean context 200 tokens (0 estimated); rework 0/1, stall unknown, missed notice 0/1
+75–<100%: 1 turn(s); mean context 800 tokens (0 estimated); rework 1/1, stall 1/1, missed notice unknown
+ok: 2 orchestrator turn(s)
