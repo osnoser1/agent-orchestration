@@ -147,6 +147,171 @@ class PlanItems(unittest.TestCase):
         row = json.loads(self.run_orch("item", "sample", item, "--json"))
         self.assertEqual((row["state"], row["threads"]), ("done", ["worker-api"]))
 
+    def test_completion_recovery_from_report_and_racing_tick(self):
+        api = json.loads(self.run_orch("item", "sample", "API", "--new", "--thread", "worker", "--state", "running", "--json"))["id"]
+        ui = json.loads(self.run_orch("item", "sample", "UI", "--new", "--after", api, "--json"))["id"]
+        snapshot = self.plans / "sample.threads.json"
+
+        def observe(*threads):
+            snapshot.write_text(json.dumps({"repo": "sample", "threads": threads}))
+            return self.run_orch("tick", "--managed", snapshot)
+
+        stopped = {"id": "parent", "ref": "phase", "role": "orchestrator", "state": "quota", "run_id": "parent-run"}
+        finished = {"id": "worker", "ref": api, "role": "implementer", "state": "done", "run_id": "worker-run", "notifies": True}
+        self.assertIn("allowed unbound route", observe(stopped, finished))
+        running = {**stopped, "state": "idle"}
+        self.assertIn("worker-run", observe(running, finished))
+        report = ("report", "--event", "worker-run", "--kind", "update", "--repo", self.root)
+        self.run_orch(*report)
+        self.assertIn("action: none", self.run_orch(*report))
+        self.assertIn("worker-run", observe(running, finished))
+        complete = ("item", "sample", api, "--complete-event", "worker-run", "--thread", "worker", "--state", "done")
+        once = self.run_orch(*complete)
+        self.assertIn(f"ready: {ui}", once)
+        self.assertIn("run item ready", observe(running, finished))
+        step = ("item", "sample", ui, "--dispatch", "implementation")
+        request = self.run_orch(*step).splitlines()[0].removeprefix("request: ")
+        self.assertIn(request, self.run_orch(*complete))
+        self.assertIn(request, self.run_orch(*step))
+        self.run_orch(*step, "--thread", "worker-ui")
+        self.assertIn("action: none", self.run_orch(*complete))
+        self.assertIn("action: none", observe(running, finished))
+        self.run_orch("item", "sample", ui, "--state", "done")
+        self.assertIn("stop supervision; all items closed", observe(stopped, finished))
+
+    def test_managed_tick_reports_stalled_pool_holder_with_ready_work_once(self):
+        worker = json.loads(self.run_orch("item", "sample", "API", "--new", "--thread", "worker",
+                                         "--state", "running", "--json"))["id"]
+        queued = json.loads(self.run_orch("item", "sample", "UI", "--new", "--json"))["id"]
+        result = self.run_orch("defer", "--ref", queued, "--plan", self.plan, "--complexity", "trivial",
+                               "--risk", "low", "--available", "codex:gpt-6.2-sol", "--pool-busy", "codex=1",
+                               "--pool-cap", "1")
+        self.assertIn("at cap 1/1", result)
+        snapshot = self.plans / "sample.threads.json"
+        snapshot.write_text(json.dumps({"repo": "sample", "threads": [
+            {"id": "worker", "ref": worker, "role": "implementer", "state": "running",
+             "run_id": "worker-run", "progress_at": "2026-11-19T10:00:00Z"}
+        ]}))
+        first = self.run_orch("tick", "--managed", snapshot)
+        self.assertIn("worker: no progress for 2100 min", first)
+        self.assertIn("run item ready", first)
+        second = self.run_orch("tick", "--managed", snapshot, now="2026-11-20T21:30:00Z")
+        self.assertEqual(second, "action: none\n")
+        snapshot.write_text(snapshot.read_text().replace('"state": "running"', '"state": "idle"'))
+        reopened = self.run_orch("tick", "--managed", snapshot, now="2026-11-20T22:00:00Z")
+        self.assertIn("run item ready", reopened)
+        self.assertNotIn("no progress", reopened)
+
+    def test_managed_tick_stops_after_closing_batch_with_orphan_dispatch(self):
+        api = json.loads(self.run_orch("item", "sample", "API", "--new", "--thread", "worker",
+                                      "--state", "running", "--json"))["id"]
+        orphan = json.loads(self.run_orch("item", "sample", "UI", "--new", "--json"))["id"]
+        self.run_orch("item", "sample", orphan, "--dispatch", "implementation")
+        receipt = self.plan.with_name(self.plan.name + ".dispatch.json")
+        pending = receipt.read_bytes()
+        self.run_orch("item", "sample", orphan, "--state", "cancelled")
+        self.run_orch("item", "sample", api, "--complete-event", "run", "--thread", "worker", "--state", "done")
+        snapshot = self.plans / "sample.threads.json"
+        snapshot.write_text(json.dumps({"repo": "sample", "threads": [
+            {"id": "worker", "ref": api, "role": "implementer", "state": "done", "run_id": "run"}
+        ]}))
+        for restore in (False, True):
+            if restore:
+                # Model interruption after the close was written but before the orphan's retirement was saved.
+                records = json.loads(receipt.read_text())
+                records.update(json.loads(pending))
+                receipt.write_text(json.dumps(records))
+            self.assertEqual(self.run_orch("item", "ready", "sample"), "action: none\n")
+            self.assertIn("stop supervision; all items closed", self.run_orch("tick", "--managed", snapshot))
+
+    def test_completion_recovers_when_plan_write_preceded_ack(self):
+        item = json.loads(self.run_orch("item", "sample", "API", "--new", "--thread", "worker", "--state", "running", "--json"))["id"]
+        complete = ("item", "sample", item, "--complete-event", "run", "--thread", "worker", "--state", "done")
+        self.run_orch(*complete)
+        receipt = self.plan.with_name(self.plan.name + ".dispatch.json")
+        records = json.loads(receipt.read_text())
+        next(iter(records.values())).pop("applied")
+        receipt.write_text(json.dumps(records))
+        snapshot = self.plans / "sample.threads.json"
+        snapshot.write_text(json.dumps({"repo": "sample", "threads": [
+            {"id": "worker", "ref": item, "role": "implementer", "state": "done", "run_id": "run"}
+        ]}))
+        self.assertIn("route the listed completions", self.run_orch("tick", "--managed", snapshot))
+        plan = self.plan.read_bytes()
+        self.run_orch(*complete)
+        self.assertEqual(self.plan.read_bytes(), plan)
+        self.assertIn("stop supervision", self.run_orch("tick", "--managed", snapshot))
+
+    def test_managed_defer_advances_independent_items_and_preserves_hold(self):
+        api, ui = [json.loads(self.run_orch("item", "sample", title, "--new", "--json"))["id"]
+                   for title in ("API", "UI")]
+        dependent = json.loads(self.run_orch("item", "sample", "Later", "--new", "--after", api, "--json"))["id"]
+        select_args = ("--ref", api, "--plan", self.plan)
+        hold = self.run_orch("defer", *select_args, "--user-hold", "--needs", "T2", "--after", "2026-11-21T00:00:00Z")
+        self.assertIn(f"hold {api} as the user asked", hold)
+        self.assertIn(f"independent: {ui}", hold)
+        self.assertNotIn(f"independent: {dependent}", hold)
+        common = ("--complexity", "trivial", "--risk", "low", "--available", "codex:gpt-6.2-sol")
+        capped = self.run_orch("defer", *select_args, *common, "--pool-busy", "codex=2")
+        self.assertIn("at cap 2/2", capped)
+        self.assertIn(f"independent: {ui}", capped)
+        ready = self.run_orch("item", "ready", "sample", "--skip", api)
+        self.assertIn(f"ready: {ui}", ready)
+        self.assertNotIn(f"ready: {api}", ready)
+
+    def test_managed_stage_preserves_reset_and_advances_without_usage_for_other_item(self):
+        api, ui = [json.loads(self.run_orch("item", "sample", title, "--new", "--json"))["id"]
+                   for title in ("API", "UI")]
+        self.assets.write_text(
+            "version: 1\nproviders:\n"
+            "  - id: claudeAgent\n    status: exhausted\n    exhausted_until: 2026-11-22T06:50:00+00:00\n"
+            "  - id: codex\n    status: ok\n"
+        )
+        stage = self.run_orch("select", "--plan", self.plan, "--ref", api, "--complexity", "hard", "--risk", "high",
+                              "--available", "claudeAgent:claude-opus-5-5,codex:gpt-6.2-sol")
+        self.assertIn("2026-11-22T06:52:00+00:00", stage)
+        self.assertIn("stage: dispatch Phase 1", stage)
+        self.assertIn(f"independent: {ui}", stage)
+        independent = self.run_orch("select", "--plan", self.plan, "--ref", ui, "--complexity", "trivial",
+                                   "--risk", "low", "--available", "codex:gpt-6.2-sol")
+        self.assertIn("action: dispatch", independent)
+
+    def test_orchestrator_launch_and_closure_use_same_ledger_ref(self):
+        (self.root / "brief.md").write_text("Coordinate the batch.\n")
+        spec = self.root / "phase.yaml"
+        spec.write_text(
+            "role: orchestrator\nbrief: brief.md\nrepo: .\n"
+            "available: [codex:gpt-6.2-sol]\n"
+            "rubric: {size: 0, uncertainty: 0, deps: 0, consequences: 0, verification: 0, coordination: 0}\n"
+        )
+        output = self.run_orch("launch", spec, "--no-probe")
+        command = next(line for line in output.splitlines() if line.startswith("log: "))
+        flags = shlex.split(command)[3:]
+        supplied = [v.replace("<P:M@E>", "codex:gpt-6.2-sol@unknown") for v in flags]
+        if "--assets" in supplied:
+            pos = supplied.index("--assets")
+            del supplied[pos:pos + 2]
+        ref = flags[flags.index("--ref") + 1]
+        payload = json.loads((self.root / "phase.payload.json").read_text())
+        self.assertIn(f"--role orchestrator --ref {ref}", payload["message"])
+        self.assertIn("native notices in the same turn", payload["message"])
+        select = ("log", *supplied)
+        close = ("log", "--ref", ref, "--role", "orchestrator", "--outcome", "ok", "--handback", "--repo", self.root.name)
+        self.run_orch(*select)
+        self.run_orch(*close)
+        self.assertIn("select already logged", self.run_orch(*select))
+        self.assertIn("complete already logged", self.run_orch(*close))
+        history = self.run_orch("history", "--role", "orchestrator", "--by", "model,effort")
+        self.assertIn("unknown", history)
+        ledger = [json.loads(line) for line in (self.root / "ledger.jsonl").read_text().splitlines()]
+        target_effort = supplied[supplied.index("--effort") + 1]
+        self.assertEqual([(r["event"], r["effort"], r["effective"], r["surface"]) for r in ledger],
+                         [(ev, target_effort, "codex:gpt-6-2-sol@unknown", "conversation")
+                          for ev in ("select", "complete")])
+        self.assertTrue(ledger[-1]["handback"])
+        self.assertIn("handback", self.run_orch("history", "--role", "orchestrator"))
+        self.assertNotIn("without complete", self.run_orch("ledger-check", "--repo", self.root.name))
+
     def test_create_update_and_use_dependency_ids(self):
         self.run_orch("item", "sample", "Prepare API", "--state", "pending")
         first = self.board()["items"][0]

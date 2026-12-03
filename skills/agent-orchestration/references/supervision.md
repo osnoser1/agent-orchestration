@@ -23,6 +23,8 @@ Apply this flow on a user hold or a `scripts/orch.py defer` / `scripts/orch.py s
 2. When the harness supports delayed scheduling (`Scheduled resume` in `references/harnesses.md`), schedule one wakeup at `reset_or_renews + 2m` to launch the batch; otherwise report the renewal timestamp to the user.
 3. Clear the entry with `python3 scripts/orch.py followups --done "<batch-or-task-ref>"` once the batch launches.
 
+**Managed batch**. Give `select` or `defer` the managed `--plan <file>` and `--ref <item-id>`. Follow the selector's wakeup and apply the same selection and capacity gates to each listed independent item in this turn. Mark held Items blocked until the saved follow-up permits a retry. Use `item ready <plan>` to resume after an interruption.
+
 **Short quota reset (`queue only this step`)**: use the printed retry time and the recorded `resume` entry for this step's `--ref`. Keep the other work running. At wakeup, probe again and rerun selection for the step with the same inputs. Without a scheduler, keep it queued for the next supervision tick or report the retry time. Clear the entry when the step starts.
 
 *Done when*: the held item or queued step has a `resume` entry and a retry is scheduled, tracked by the tick, or reported. Clear the entry once the item or step starts.
@@ -73,6 +75,10 @@ At a batch boundary, when this conversation's context exceeds about 300K tokens 
 
 When a child reports completion (a harness task notification, or its final or `finished` milestone message), act on it in the same turn: read its result, take the next step it unblocks (the Step 5 quality gates in `references/verification.md`, a dependent batch item, or a report to the user). The turn ends with that next step started or done.
 
+**Managed completion**. Verify the result and run `orch.py item <plan> <id> --complete-event <run-id> --thread <child-id> --state <state>`. Use the same observed child run ID for native notices and snapshot recovery. Pass its printed event ID to `report --event` for the owner update. Replayed notices resume the item action even if the owner report already ran. Reserve every ensuing launch with its stable step ID using [dispatch receipts](#dispatch-receipt).
+
+*Done when*: the item records the verified state and each unblocked item's next step is reserved, started, or accounted for by its selector decision.
+
 Before relaying a child's environment or "cannot" blocker to the user (a device reserved, a tool missing, no capacity, access denied), check it against the tool or evidence: run the tool's own status or list command, or read the error. When capacity exists or the tool is at fault, steer the child onto the working path instead of relaying the claim.
 
 ## Supervision loop
@@ -82,6 +88,8 @@ Use supervision for orchestrator quota recovery and children without automatic w
 **All plans**. Run `scripts/orch.py tick --plans-dir <dir> --snapshot <file>` and follow the `action:` lines. A routine can collect the [conversation snapshot](conversation-snapshot.md) and route each block.
 
 **Single plan**. For quota replay, signals, review crossings, or rebalancing, schedule `scripts/orch.py tick <slug>.threads.json` at `preferences.tick.interval_minutes` (default 30) with a fresh snapshot. Without a scheduler, run it on the next eligible user turn.
+
+**Managed fallback**. Pass `--managed` with the single plan's snapshot. Include the verified `run_id` of each closed child and set its `ref` to the Items ID. Route completion crossings to the managed handler. A completion remains actionable until the handler records it. Ready items wake the orchestrator when their set, worker membership, or a worker state changes. Stalls and other threshold crossings share that tick. During normal supervision, an unreconciled dispatch on an open item repeats its action every tick until it is reconciled or abandoned. Use a scheduler or next eligible turn allowed by the [harness matrix](harnesses.md), including an unbound route when a bound run cannot execute during a quota stop. Use the existing quota recovery receipt for one retry per stopped run. If a harness rejects a switch with live resources, keep the assignment and use the allowed idle-thread or scheduled resume route from the same receipt.
 
 Snapshot keys are canonical `repo`, ISO `updated_at`, optional `signals` (names), and `threads`. Set optional `owner_thread` to the owning thread ID when multiple orchestrators share the plan. Each thread has `id`, `ref` (ledger item), `role` (`implementer`, `reviewer`, `orchestrator`), and `state`. Open states are `queued`, `running`, `waiting`, `idle`, `held`, and `quota`. Use `closed` for finished items (`complete`, `completed`, `done`, `landed`, `merged`, `cancelled`, `canceled`, and `aborted` also close them). Include `run_id` when known and integer `review_rounds` or ISO `held_at` when available. Keep errors and secrets out of the snapshot.
 
