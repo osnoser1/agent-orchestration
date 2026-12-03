@@ -49,11 +49,19 @@ Refresh durable state whenever a batch launches, a child switches models, comple
 
 *Done when*: the plan file's `Current state` and the state summary carry the listed state, refreshed at the latest launch, switch, completion, landing, quota change, or checkpoint approval, and `plan-check` prints `action: ok`.
 
-**Cold start**. Run `scripts/orch.py item handoff <plan>` and follow its `action:` line. The brief stays local and redacts secret-like values.
+**Cold start**. Run `scripts/orch.py item handoff <plan>` and follow its `action:` line. For a managed batch, use the launch header's checked command, or pass `--multi-item` with the board's plan root. The brief stays local and redacts secret-like values.
 
 ### Items table
 
 Create and update rows with `orch.py item` using a title or existing ID. Pass `--new` for a new single-token title. Without Python, maintain `| Item | State | PR / issue | Needs owner |` in `Current state`, with `no` or `yes: <decision>` in `Needs owner`. Optional columns are `ID`, `After`, `Note`, and `Updated`. Put the work's own forge refs in `PR / issue` and prerequisite IDs in `After`. Repeat `--thread <id>` to replace the assignment list in `Threads`. Omit the flags to preserve the list or pass `--thread ''` to clear it. Use `--replace-thread=<old-id> --thread=<new-id>` to replace one assignment and preserve its peers.
+
+### Dispatch receipt
+
+Before sending a managed child launch, run `orch.py item <plan> <id> --dispatch <step>` and follow `action:`. Choose a stable step ID for this logical launch. Pass the printed request ID to the harness and record its returned child in the same turn with the same item and step plus `--thread <child-id>`. Pass `--state` for a custom in-progress state. Keep the adjacent `.dispatch.json` with the plan.
+
+On a reconciliation action, recover the child by request ID or replay the same request on a harness that deduplicates it. On other harnesses, confirm no match before sending again. Use the recorded item and step shown by `item handoff` to commit the recovered child.
+
+*Done when*: the receipt records the child, and the plan lists its assignment without reverting state changes made while dispatch was in flight.
 
 ## Context refresh at batch boundaries
 

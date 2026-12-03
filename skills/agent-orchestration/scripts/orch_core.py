@@ -86,7 +86,7 @@ VALID_PHASES = ("plan", "review", "supervise")  # orchestrator per-phase effort 
 ORCH_TIERS_DEFAULT = {0: "T1", 1: "T2", 2: "T3"}
 ORCH_EFFORTS = ("none", "low", "medium", "high")
 RUBRIC_KEYS = ("size", "uncertainty", "deps", "consequences", "verification", "coordination")
-LAUNCH_KEYS = ("version", "role", "title", "repo", "brief", "rubric", "ladder", "implementer", "available", "workspace", "caps")
+LAUNCH_KEYS = ("version", "role", "title", "repo", "brief", "rubric", "ladder", "implementer", "available", "workspace", "caps", "plan", "multi_item")
 EFFORT_KEY_PREFIXES = (("claudeAgent", "effort"), ("codex", "reasoningEffort"), ("antigravity", "thought_level"))
 VALID_FAILURE_CLASSES = ("quota", "infra", "refusal", "context-cap", "tool", "unknown")
 RETRY_CLASSES = ("context-cap", "tool", "unknown")  # the only classes that count toward the retry limit
@@ -3776,9 +3776,15 @@ def _validate_launch_spec(spec_path, cli_available, catalog):
             if all(_is_str(bk) and _nonneg(bv) for bk, bv in bg.items()):
                 caps["budget"] = {bk.strip(): bv for bk, bv in bg.items()}
 
+    plan, multi_item = spec.get("plan"), spec.get("multi_item", False)
+    if not isinstance(multi_item, bool):
+        errs.append("multi_item: use true or false")
+    if (plan is not None or multi_item) and (role != "orchestrator" or not _is_str(plan)):
+        errs.append("plan: give a plan file for role orchestrator")
     if errs:
         return errs, None
     return [], {
+        "plan": plan, "multi_item": multi_item,
         "role": role, "title": title, "repo": spec["repo"].strip() if _is_str(spec.get("repo")) else None,
         "brief_text": brief_text, "rubric": rubric, "ladder": ladder,
         "implementer": raw_impl.strip() if _is_str(raw_impl) else None,
@@ -3858,6 +3864,12 @@ def launch_cmd(a):
         return 1
 
     role = parsed["role"]
+    plan_path = None
+    if parsed["plan"]:
+        plan_path = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(a.spec)),
+                                                os.path.expanduser(parsed["plan"])))
+        if not _check_managed_plan(a, plan_path, ap, parsed["multi_item"], stale_payload=out_path):
+            return 1
     if repo_dir := parsed["repo"]:
         spec_dir = os.path.dirname(os.path.abspath(a.spec))
         repo_dir = os.path.normpath(os.path.join(spec_dir, os.path.expanduser(repo_dir)))
@@ -3963,6 +3975,12 @@ def launch_cmd(a):
     if role == "implementer":
         mode = _worker_self_review(_map(assets), policy)
         header_lines.append(f"worker self-review: {mode} (references/brief-template.md)")
+    if plan_path:
+        flags = ["--multi-item" if parsed["multi_item"] else "--check-plan"]
+        if a.plans_dir:
+            flags.extend(("--plans-dir", os.path.abspath(os.path.expanduser(a.plans_dir))))
+        resume = _item_action(a, "handoff", plan_path, None, *flags, portable=True)
+        header_lines.append(f"resume: run {resume} and follow its action")
     owner_language = _owner_language(_map(assets), policy, conversation)
     header_lines.append(f"OWNER_LANGUAGE: {owner_language}")
     slug = norm(parsed["title"])[:48].strip("-") or "task"
@@ -11106,10 +11124,80 @@ def _handoff(plan, options, selector=None):
     _action(decision)
 
 
+def _dispatch_receipts(path):
+    try:
+        receipts = _read_json(path + ".dispatch.json")
+    except FileNotFoundError:
+        return {}
+    if not isinstance(receipts, dict) or any(
+        not re.fullmatch(r"launch-[0-9a-f]{32}", key) or not isinstance(record, dict)
+        or any(not isinstance(record.get(field), str) for field in ("item", "step", "state"))
+        or ("thread" in record and not isinstance(record["thread"], str))
+        for key, record in receipts.items()
+    ):
+        raise ValueError("restore the plan's dispatch receipts before retrying")
+    return receipts
+
+
+def _write_dispatch_receipts(path, receipts):
+    _atomic_text(path + ".dispatch.json", json.dumps(receipts, indent=2) + "\n")
+
+
+def _dispatch_key(path, item, step):
+    digest = hashlib.sha256(json.dumps([path, item, step]).encode()).hexdigest()
+    return "launch-" + digest[:32]
+
+
+def _pending_dispatch(receipts, item=None):
+    return [(key, record) for key, record in receipts.items()
+            if "thread" not in record and (item is None or record["item"] == item)]
+
+
+def _reconcile_dispatch(key):
+    print(f"request: {key}")
+    return "reconcile the printed dispatch request with the harness before sending again"
+
+
+def _item_dispatch(a, plan, row, changes, options, now):
+    path, item = plan["path"], row["id"]
+    key = _dispatch_key(path, item, a.dispatch)
+    receipts = _dispatch_receipts(path)
+    record = receipts.get(key)
+    if record is not None and "thread" in record:
+        if a.thread is not None and a.thread != [record["thread"]]:
+            raise ValueError("use the child ID already recorded for this dispatch")
+        return "none; dispatch already recorded"
+    if a.thread is None:
+        if record is not None:
+            return _reconcile_dispatch(key)
+        if pending := _pending_dispatch(receipts, item):
+            return _reconcile_dispatch(pending[0][0])
+        _project_items(_item_rows(plan), options)
+        if row["readiness"] not in ("ready", "active"):
+            raise ValueError("resolve the item's recorded blockers before dispatch")
+        receipts[key] = {"item": item, "step": a.dispatch, "state": row["state"]}
+        _write_dispatch_receipts(path, receipts)
+        print(f"request: {key}")
+        return "dispatch with the printed request ID, then record the child with item --dispatch and --thread"
+    if record is None:
+        raise ValueError("prepare the dispatch with item --dispatch before recording a child")
+    thread = a.thread[0]
+    if thread not in row["threads"]:
+        update = {"threads": ", ".join([*row["threads"], thread])}
+        if row["state"] == record["state"] and row["needs"] is False:
+            update["state"] = changes.get("state", options["state_prefixes"]["in-progress"][0])
+        _apply_item(plan, item, update, options, new=False)
+        _write_items(plan, _item_rows(plan), now)
+    receipts[key] = {**record, "thread": thread}
+    _write_dispatch_receipts(path, receipts)
+    return "none; dispatch recorded"
+
+
 def item_cmd(a):
     _begin(a)
     mode = a.plan if a.plan in ("sync", "handoff") else None
-    if not a.item or (a.apply and mode != "sync") or (a.only is not None and mode != "handoff"):
+    if (not a.item or (a.apply and mode != "sync") or (a.only is not None and mode != "handoff")
+            or ((a.multi_item or a.check_plan) and mode != "handoff")):
         _action("pass a plan and item, or use item sync <plan> [--apply] or item handoff <plan>")
         return 1
     ap = _opt_str(a, "assets") or def_assets()
@@ -11118,20 +11206,45 @@ def item_cmd(a):
     path = _item_path(a, a.item if mode else a.plan, ap)
     try:
         changes = _item_changes(a, options["thread_id_max_chars"])
-        if mode and (changes or a.new or a.json):
+        if mode and (changes or a.new or a.json or a.dispatch is not None):
             raise ValueError("pass item fields and --json to item <plan> <id-or-title>")
         # Read-only modes never take the Items lock. Sync re-reads under lock before an apply.
         if mode:
+            if mode == "handoff" and (a.multi_item or a.check_plan) and not _check_managed_plan(a, path, ap, a.multi_item):
+                return 1
             plan = _read_plan(path)
             if not plan["span"]:
                 raise ValueError("use a plan with a Current state section")
             if mode == "sync":
                 _sync_items(a, plan, options, ap, now)
             else:
-                _handoff(plan, options, a.only)
+                pending = _pending_dispatch(_dispatch_receipts(path), a.only)
+                if pending:
+                    key, record = pending[0]
+                    print(f"dispatch: {_shown(record['item'], 60)} --dispatch {_shown(record['step'], 80)}")
+                    _action(_reconcile_dispatch(key))
+                else:
+                    _handoff(plan, options, a.only)
             return 0
         if not a.item.strip() or not a.item.isprintable():
             raise ValueError("give the item a single-line title or ID")
+        if a.dispatch is not None:
+            if (not RUN_ID.fullmatch(a.dispatch) or a.new or a.json or a.replace_thread
+                    or set(changes) - {"state", "threads"}
+                    or (a.thread is None and a.state is not None)
+                    or (a.thread is not None and (len(a.thread) != 1 or not changes["threads"]))
+                    or (a.state is not None and _state_kind(a.state, options) != "in-progress")):
+                raise ValueError("use --dispatch STEP with an optional single --thread and in-progress --state")
+            os.stat(path)
+            with _file_lock(path + ".items.lock"):
+                plan = _read_plan(path, strict=True)
+                row = _item_target(plan, a.item.strip())
+                if (row is None or row["id"] != a.item or not _ITEM_ID.fullmatch(row["id"])
+                        or not row["wide"] or "id" not in plan["layout"]["columns"]):
+                    raise ValueError("dispatch using an existing explicit item ID")
+                decision = _item_dispatch(a, plan, row, changes, options, now)
+            _action(decision)
+            return 0
         if a.json and not (changes or a.new):
             plan = _read_plan(path)
             row = _item_target(plan, a.item.strip())
@@ -11167,19 +11280,16 @@ def item_cmd(a):
     return 0
 
 
-def plan_check_cmd(a):
-    _begin(a)
-    path = os.path.expanduser(a.plan)
-    max_lines, max_kb = _opt_int(a, "max_lines", PLAN_MAX_LINES), _opt_int(a, "max_kb", PLAN_MAX_KB)
+def _plan_check(path, root, *, multi_item=False, max_lines=PLAN_MAX_LINES, max_kb=PLAN_MAX_KB):
+    output = []
     try:
         with open(path, "rb") as fh:
             data = fh.read()
     except OSError:
-        sp = _safe_path(a.plan)
+        sp = _safe_path(path)
         shown = sp if len(sp) <= 120 else "…" + sp[-119:]
-        print(f"error: plan file {shown} is not readable")
-        _action("rebuild the plan file from the orchestrator's state summary (self-healing rule), then rerun plan-check")
-        return 1
+        output.append(f"error: plan file {shown} is not readable")
+        return output, "rebuild the plan file from the orchestrator's state summary (self-healing rule), then rerun plan-check", 1
     lines = data.decode("utf-8", "replace").splitlines()
     plain = _unfenced(lines)
     span = _state_span(plain)
@@ -11192,8 +11302,17 @@ def plan_check_cmd(a):
         sizes[cur] = sizes.get(cur, 0) + len(ln.encode("utf-8")) + 1
     layout = _items_layout(plain, *span) if span else None
     items = layout["rows"] if layout else None
+    if multi_item:
+        if (os.path.dirname(os.path.realpath(path)) != os.path.realpath(root)
+                or not any(md for _, md, _ in _board_paths(root, [os.path.basename(path)]))):
+            return [], "move the plan to the top level of the board plans directory as <slug>.md, then rerun", 1
+        if not items:
+            return [], 'add an Items table with rows and an explicit ID column under "Current state", then rerun', 1
+        if ("id" not in layout["columns"] or any(not _ITEM_ID.fullmatch(r["id"]) for r in items)
+                or len(_item_index(items)) != len(items)):
+            return [], "give every Items row a unique, explicit, stable ID, then rerun", 1
     kb = (len(data) + 1023) // 1024
-    print(f"plan: {len(lines)} lines, {kb} KB; current state: " + (f"{section} lines" if section is not None else "missing"))
+    output.append(f"plan: {len(lines)} lines, {kb} KB; current state: " + (f"{section} lines" if section is not None else "missing"))
     bulk = max(sizes, key=lambda k: sizes[k], default=None)
     bulk_is_state = bool(bulk) and bulk.lower().rstrip(":") == "current state"
     name = (bulk[:39] + "…") if bulk and len(bulk) > 40 else bulk  # a heading is free text: keep the line bounded
@@ -11213,7 +11332,7 @@ def plan_check_cmd(a):
     if items is not None:
         shifted = [r["item"] or "?" for r in items if (r["problem"] or "").startswith("row has ")]
         bad = [r["item"] or "?" for r in items if r["needs"] is None and not (r["problem"] or "").startswith("row has ")]
-        print(f"items: {len(items)} row(s), {sum(1 for r in items if r['needs'])} need the owner")
+        output.append(f"items: {len(items)} row(s), {sum(1 for r in items if r['needs'])} need the owner")
         if shifted:
             warns.append(f"{len(shifted)} Items row(s) whose cell count differs from the header: " + ", ".join(_capped(_shown(b, 40) for b in shifted)))
             fixes.append("give each Items row as many cells as its header (escape a literal | as \\|)")
@@ -11222,7 +11341,7 @@ def plan_check_cmd(a):
                          + ", ".join(_capped(_shown(b, 40) for b in bad)))
             fixes.append('write each Needs owner cell as "no" or "yes: <decision>"')
     for w in warns:
-        print(f"warn: {w}")
+        output.append(f"warn: {w}")
     reference = _ITEMS_TABLE_REF if items is not None and (shifted or bad) else 'references/supervision.md "Durable orchestration state"'
 
     def decision(nm):
@@ -11241,10 +11360,32 @@ def plan_check_cmd(a):
         over = len("action: ") + len(text) - PLAN_LINE_MAX
         if over > 0 and name and not bulk_is_state:  # the whole line stays within the output contract
             text = decision(bulk[: max(8, len(name) - over - 1)] + "…")
-        _action(text)
-        return 0
-    _action(f'ok; keep rewriting "Current state" in place and append history to {log_name}')
-    return 0
+        return output, text, 2
+    return output, f'ok; keep rewriting "Current state" in place and append history to {log_name}', 0
+
+
+def _check_managed_plan(a, path, ap, multi_item, *, stale_payload=None):
+    lines, decision, result = _plan_check(path, _plans_dir(a, ap), multi_item=multi_item)
+    if result:
+        _cleanup_stale_payload(stale_payload)
+        for line in lines:
+            print(line)
+        _action(decision)
+    return not result
+
+
+def plan_check_cmd(a):
+    _begin(a)
+    path = os.path.expanduser(a.plan)
+    ap = _opt_str(a, "assets") or def_assets()
+    multi = _opt_bool(a, "multi_item")
+    lines, decision, result = _plan_check(path, _plans_dir(a, ap), multi_item=multi,
+                                         max_lines=_opt_int(a, "max_lines", PLAN_MAX_LINES),
+                                         max_kb=_opt_int(a, "max_kb", PLAN_MAX_KB))
+    for line in lines:
+        print(line)
+    _action(decision)
+    return int(result == 1 or (multi and result != 0))
 
 
 _NUDGE_STATE = ".board-nudges.json"
@@ -11553,7 +11694,7 @@ def board_cmd(a):
                     raise OSError("incomplete data")
                 target = os.path.abspath(os.path.expanduser(publish))
                 local = os.path.join(os.path.realpath(os.path.dirname(target)), os.path.basename(target))
-                protected = (".md", _THREAD_SNAPSHOT, ".tick.json", ".tick.json.lock", ".items.lock", _NUDGE_STATE, _NUDGE_STATE + ".lock")
+                protected = (".md", _THREAD_SNAPSHOT, ".tick.json", ".tick.json.lock", ".items.lock", ".dispatch.json", _NUDGE_STATE, _NUDGE_STATE + ".lock")
                 if any(os.path.dirname(path) == os.path.realpath(pdir) and path.endswith(protected)
                        or os.path.basename(path) in (_FORGE_CACHE, _FORGE_CACHE + ".lock")
                        for path in (local, os.path.realpath(target))):
@@ -11647,7 +11788,7 @@ def build_parser():
             if n == "defer"
             else "orch.py exhaust [options] [--assets F] [--catalog F] [--now ISO]"
             if n == "exhaust"
-            else "orch.py item <plan> <id-or-title> [options] | item sync <plan> [--apply] | item handoff <plan> [--only ID]"
+            else "orch.py item <plan> <id-or-title> [options] | item sync <plan> [--apply] | item handoff <plan> [--only ID] [--multi-item | --check-plan]"
             if n == "item"
             else "orch.py plan-check <plan.md> [options]"
             if n == "plan-check"
@@ -11662,7 +11803,7 @@ def build_parser():
         p.add_argument(
             "--full",
             action="store_true",
-            help=argparse.SUPPRESS if n == "log" else "print every detail line and remove the list caps",
+            help=argparse.SUPPRESS if n in ("log", "item") else "print every detail line and remove the list caps",
         )
         if n not in ("policy", "classify", "plan-check"):
             p.add_argument("--assets", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust", "item") else None)
@@ -11712,6 +11853,7 @@ def build_parser():
             p.add_argument("--phase", choices=list(VALID_PHASES), help="orchestrator: effort for this phase (with --current)")
             p.add_argument("--current", metavar="P:M@E", help="orchestrator: its base rung (with --phase)")
         if n == "launch":
+            p.add_argument("--plans-dir", metavar="DIR", help="board root for a managed plan")
             p.add_argument("spec", help="path to <name>.launch.yaml")
             p.add_argument("--available", help="comma-separated provider:model pairs (overrides spec available)")
             p.add_argument("--no-probe", action="store_true", help="skip quota refresh before resolving the model")
@@ -11841,6 +11983,9 @@ def build_parser():
             p.add_argument("--role", choices=VALID_ROLES, help="refusal role (default: reviewer)")
             p.add_argument("--run-id", help="refused run ID for idempotent logging")
         if n == "plan-check":
+            p.add_argument("--multi-item", action="store_true", help="require a board-visible plan with stable item IDs")
+            p.add_argument("--plans-dir", metavar="DIR", help="board root (default: plans/ next to assets.yaml)")
+            p.add_argument("--assets", help=argparse.SUPPRESS)
             p.add_argument("plan", help="user-local plan file (<slug>.md)")
             p.add_argument("--max-lines", type=int, default=PLAN_MAX_LINES, help=f"Current state section bound (default {PLAN_MAX_LINES})")
             p.add_argument("--max-kb", type=int, default=PLAN_MAX_KB, help=f"whole-file bound in KB (default {PLAN_MAX_KB})")
@@ -11862,6 +12007,9 @@ def build_parser():
             p.add_argument("--json", action="store_true", help="output the item as JSON")
             p.add_argument("--apply", action="store_true", help="apply verified corrections from item sync")
             p.add_argument("--only", metavar="ID", help="focus item handoff on one item")
+            p.add_argument("--dispatch", metavar="STEP", help="prepare a stable dispatch, or record its child with --thread")
+            p.add_argument("--multi-item", action="store_true", help=argparse.SUPPRESS)
+            p.add_argument("--check-plan", action="store_true", help=argparse.SUPPRESS)
         if n in ("board", "tick"):
             p.add_argument("--mine", metavar="THREAD", help="show work owned by this conversation")
         if n in ("snapshot", "tick"):
