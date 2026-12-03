@@ -1,11 +1,17 @@
 === item <TMP>/plan-items.md B --state queued --no-needs-owner --now 2026-11-20T21:00:00Z
 rc: 0
 item: B checkout copy fixes -> queued
-action: none
+action: fill <id> with the dispatched conversation ID and run orch.py item ./plan-items.md B '--thread=<id>'
 === item <TMP>/plan-items.md B --state queued --no-needs-owner --now 2026-11-20T21:00:00Z --full
 rc: 0
 item: B checkout copy fixes -> queued
-action: none
+action: fill <id> with the dispatched conversation ID and run orch.py item ./plan-items.md B '--thread=<id>'
+=== item <TMP>/plan-items.md C --thread worker-1 --thread worker-2 --json --now 2026-11-20T21:00:00Z
+rc: 0
+{"id": "C", "title": "price rounding in receipts", "state": "review", "threads": ["worker-1", "worker-2"], "decision": "action: none"}
+=== item <TMP>/plan-items.md C --thread worker-1 --thread worker-2 --json --now 2026-11-20T21:00:00Z --full
+rc: 0
+{"id": "C", "title": "price rounding in receipts", "state": "review", "threads": ["worker-1", "worker-2"], "decision": "action: none"}
 === item <TMP>/plan-items.md new task --after B --now 2026-11-20T21:00:00Z
 rc: 0
 item: i-90fa7fff new task -> pending

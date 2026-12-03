@@ -60,7 +60,7 @@ preferences:
     forge_cache_ttl_seconds: 1800                # reuse forge results (0 disables caching)
     forge_batch_size: 100                       # refs per repo query and maximum inclusive range length
     forge_timeout_seconds: 10                   # timeout per forge query
-    nudge_timezone: UTC                         # day boundary for board --nudge claims
+    nudge_timezone: UTC                         # day boundary for board --nudge and all-plans tick claims
     # Add local labels to a group, for example done: [done, merged, terminé].
     state_prefixes:
       needs-owner: [needs owner, needs-owner, owner decision]

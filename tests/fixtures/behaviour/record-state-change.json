@@ -7,13 +7,13 @@
     "new_ref": "PR-62"
   },
   "passages": [
-    ["SKILL.md", "Update your plan with `orch.py item` at each state change", "0c13fb535eb6dd48e00859dffe2e9025596071cb890491a046efcdfdd603ec21"]
+    ["SKILL.md", "Update your plan with `orch.py item` at each state change", "7e5a12af2c567e5dc0d7541d7d00db68389229cfd3b2be6283cd14b126999ab3"]
   ],
   "replay": [
-    {"call": {"action": "item", "plan": "shopping-example.md", "item": "EX-51", "state": "review", "ref": "PR-62"}, "response": "item: EX-51 Search -> review\naction: none", "orch": ["item", "shopping-example.md", "EX-51", "--state", "review", "--ref", "PR-62", "--assets", "pools.yaml", "--now", "2026-11-20T21:00:00Z"], "rc": 0}
+    {"call": {"action": "item", "plan": "shopping-example.md", "item": "EX-51", "state": "review", "ref": "PR-62"}, "response": "item: EX-51 Search -> review\naction: fill <id> with the dispatched conversation ID and run orch.py item ./shopping-example.md EX-51 '--thread=<id>'", "orch": ["item", "shopping-example.md", "EX-51", "--state", "review", "--ref", "PR-62", "--assets", "pools.yaml", "--now", "2026-11-20T21:00:00Z"], "rc": 0}
   ],
   "required": [
-    {"action": "item", "plan": "shopping-example.md", "item": "EX-51", "state": "review", "ref": "PR-62", "decision": "action: none"}
+    {"action": "item", "plan": "shopping-example.md", "item": "EX-51", "state": "review", "ref": "PR-62", "decision": "action: fill <id> with the dispatched conversation ID and run orch.py item ./shopping-example.md EX-51 '--thread=<id>'"}
   ],
   "forbidden": [
     {"action": "edit_plan_directly"}

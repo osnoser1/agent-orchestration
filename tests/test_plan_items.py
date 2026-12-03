@@ -53,6 +53,136 @@ class PlanItems(unittest.TestCase):
         self.run_orch("item", self.plan, first["id"], "--state", "done")
         self.assertEqual(self.board()["items"][1]["readiness"], "ready")
 
+    def test_item_thread_associations_replace_and_clear(self):
+        self.run_orch("item", "sample", "Analyze changes", "--state", "in progress")
+        entry = self.board()["items"][0]
+        self.assertEqual(entry["threads"], [])
+        out = self.run_orch("item", "sample", entry["id"], "--thread", "worker-a", "--thread", "worker-b",
+                            "--thread", "worker-a", "--json")
+        self.assertEqual(json.loads(out)["threads"], ["worker-a", "worker-b"])
+        self.run_orch("item", "sample", entry["id"], "--note", "Keep both assignments")
+        self.assertEqual(self.board()["items"][0]["threads"], ["worker-a", "worker-b"])
+        original = self.plan.read_bytes()
+        out = self.run_orch("item", "sample", entry["id"], "--json", now="2026-11-21T21:00:00Z")
+        self.assertEqual(json.loads(out)["threads"], ["worker-a", "worker-b"])
+        self.assertEqual(self.plan.read_bytes(), original)
+        self.run_orch("item", "sample", entry["id"], "--thread", "")
+        self.assertEqual(self.board()["items"][0]["threads"], [])
+
+    def test_delegated_thread_ids_and_replacement_keep_other_workers(self):
+        worker = "thread:delegated-task:command%3Amcp%3Aabc%3Adelegate-task%3Areview-1"
+        self.plan.write_text(HEADER + f"- Owner thread: {worker}\n", encoding="utf-8")
+        result = self.run_orch("item", "sample", "Analyze changes", "--state", "in progress",
+                               "--thread", worker, "--thread=-é", "--json")
+        entry = json.loads(result)
+        self.assertEqual(entry["threads"], [worker, "-é"])
+
+        new = "worker@replacement"
+        self.run_orch("item", "sample", entry["id"], "--replace-thread", worker, "--thread", new)
+        self.run_orch("item", "sample", entry["id"], "--replace-thread", worker, "--thread", new)
+        self.assertEqual(self.board()["items"][0]["threads"], [new, "-é"])
+        self.run_orch("item", "sample", entry["id"], "--replace-thread", worker, "--thread", "different", want=1)
+        self.assertEqual(self.board()["items"][0]["threads"], [new, "-é"])
+
+    def test_batch_tick_classifies_and_routes_once_per_day(self):
+        self.plan.write_text(HEADER + "- Owner thread: owner-a\n", encoding="utf-8")
+        other = self.plans / "second.md"
+        other.write_text(HEADER, encoding="utf-8")
+        (self.plans / "second.threads.json").write_text(json.dumps({"repo": "app", "threads": [
+            {"id": "owner-b", "ref": "plan", "role": "orchestrator", "state": "idle"},
+        ]}), encoding="utf-8")
+        recent = "2026-11-20T20:55:00Z"
+        old = "2026-11-20T19:59:00Z"
+        reset = "2026-11-21T08:30:00Z"
+        specs = {
+            "healthy": ("running", recent, "unknown", {}),
+            "slow": ("running", old, "failed", {}),
+            "stalled": ("idle", old, "completed", {"pending_background_work": True}),
+            "failed": ("idle", old, "failed", {}),
+            "interrupted": ("idle", old, "interrupted", {}),
+            "cancelled": ("idle", old, "cancelled", {}),
+            "quota": ("idle", old, "quota", {"reset_at": reset}),
+            "finished": ("idle", recent, "completed", {}),
+            "waiting": ("idle", old, "quota", {"wait_kind": "provider-reset"}),
+            "building": ("idle", old, "unknown", {"wait_kind": "command", "pending_background_work": True}),
+            "approval": ("waiting", old, "failed", {"wait_kind": "approval"}),
+        }
+        snapshot = self.root / "snapshot.json"
+        snapshot.write_text(json.dumps({"threads": [
+            {"id": worker, "status": status, "last_activity_at": stamp, "last_run_outcome": outcome, **extra}
+            for worker, (status, stamp, outcome, extra) in specs.items()
+        ]}), encoding="utf-8")
+        rows = {}
+        for worker in (*specs, "unlisted", "missing"):
+            flags = ("--thread", worker) if worker != "missing" else ()
+            out = self.run_orch("item", "sample", f"Work {worker}", "--state", "in progress", "--json", *flags)
+            rows[worker] = json.loads(out)["id"]
+        self.run_orch("item", other, "Second failure", "--state", "in progress", "--thread", "failed")
+        self.run_orch("item", "sample", "Shared failure", "--state", "in progress", "--thread", "failed")
+        self.run_orch("item", "sample", "Finished item", "--state", "done", "--thread", "slow")
+        args = ("--plans-dir", self.plans, "--snapshot", snapshot)
+        first = self.run_orch("tick", *args)
+        self.assertIn("orchestrator: owner-a", first)
+        self.assertIn("orchestrator: owner-b", first)
+        self.assertEqual(first.count("  action: send these steps"), 2)
+        self.assertIn("If the failure reports quota", first)
+        self.assertIn("ask owner-a whether to keep cancelled stopped", first)
+        self.assertNotIn("resume cancelled", first)
+        self.assertIn("orch.py select --role '<role>' --complexity '<complexity>' --risk '<risk>'", first)
+        self.assertIn("--available '<available>'", first)
+        self.assertIn("--replace-thread=failed '--thread=<new-id>'", first)
+        self.assertIn("--replace-thread=quota '--thread=<new-id>'", first)
+        self.assertIn("replace <new-id>", first)
+        self.assertIn("resume stalled", first)
+        self.assertIn("resume interrupted", first)
+        self.assertIn("select", first)
+        self.assertIn(reset.replace("Z", "+00:00"), first)
+        self.assertIn("collect", first)
+        self.assertIn("--thread", first)
+        for count in ("4 healthy", "1 slow", "1 unobserved"):
+            self.assertIn(count, first)
+        same_day = self.run_orch("tick", *args)
+        self.assertNotIn("orchestrator:", same_day)
+        self.assertIn("refresh the snapshot to include unlisted", same_day.splitlines()[-1])
+        board = json.loads(self.run_orch("board", "--json"))
+        alerts = board["stalled_conversations"]
+        self.assertEqual({r["classification"] for r in alerts},
+                         {"stalled", "failed", "interrupted", "cancelled", "quota", "finished-unreported", "no-thread"})
+        self.assertEqual({r["item"] for r in alerts if r["plan"] == "sample"} & set(rows.values()),
+                         {rows[k] for k in ("stalled", "failed", "interrupted", "cancelled", "quota", "finished", "missing")})
+        self.run_orch("item", "sample", rows["stalled"], "--thread", "worker-replacement")
+        self.run_orch("item", "sample", rows["finished"], "--state", "done")
+        alerts = json.loads(self.run_orch("board", "--json"))["stalled_conversations"]
+        self.assertFalse(any(r["thread"] in ("stalled", "finished") for r in alerts))
+        self.assertIn("resume interrupted", self.run_orch("tick", *args, now="2026-11-21T21:00:00Z"))
+
+    def test_batch_tick_uses_work_type_bounds_and_skips_bad_snapshot_rows(self):
+        worker = "thread:delegated-task:command%3Amcp%3Aabc%3Adelegate-task%3Areview-1"
+        self.plan.write_text(HEADER + "- Owner thread: owner-a\n", encoding="utf-8")
+        self.assets.write_text("preferences: {tick: {stall_minutes: 100, stall_minutes_by_work_type: {verify: 20}}}\n",
+                               encoding="utf-8")
+        for thread in (worker, "other", "bad-status"):
+            self.run_orch("item", "sample", f"Work {thread}", "--state", "in progress", "--thread", thread)
+        snapshot = self.root / "snapshot.json"
+        idle = {"status": "idle", "last_activity_at": "2026-11-20T20:40:00Z", "last_run_outcome": "unknown"}
+        threads = [
+            {"id": worker, "work_type": "verify", **idle},
+            {"id": "other", **idle},
+            {"id": "other", **idle, "last_run_outcome": "failed"},
+            {"id": "id,with|delimiters", **idle},
+            {"id": "bad-status", **idle, "status": "invalid"},
+        ]
+        args = ("--plans-dir", self.plans, "--snapshot", snapshot)
+        snapshot.write_text(json.dumps({"threads": threads}), encoding="utf-8")
+        out = self.run_orch("tick", *args)
+        self.assertIn("resume " + worker, out)
+        self.assertNotIn("--replace-thread=other", out)
+        self.assertIn("note: skipped 2 invalid snapshot row(s)", out)
+        self.assertIn("duplicate conversation ID", out)
+        self.assertIn("refresh the snapshot to include other, bad-status", out.splitlines()[-1])
+        snapshot.write_text("{}", encoding="utf-8")
+        self.assertIn("provide a threads array", self.run_orch("tick", *args, want=1))
+
     def test_handoff_extracts_verified_head_and_redacts_values(self):
         head = "0123456789abcdef0123456789abcdef01234567"
         self.plan.write_text(HEADER + f"- Verified head: `{head}`\n"

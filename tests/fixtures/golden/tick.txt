@@ -12,3 +12,35 @@ action: wake orchestrator for 1 threshold crossing(s); check activity and confir
 rc: 0
 crossing: worker-1: no progress for 340 min (last progress 2026-11-20T20:50:00+00:00; implementer limit 60 min)
 action: wake orchestrator for 1 threshold crossing(s); check activity and confirm stop before any replacement
+=== tick --plans-dir <TMP>/conversation-plans --snapshot <TMP>/conversations.json --now 2026-11-20T21:00:00Z
+rc: 0
+conversations: 1 no-thread, 1 quota
+orchestrator: owner-1
+  quota for worker/first: confirm worker-1 is still stopped on quota (reset 2026-11-21T09:00:00+00:00). Re-select with the command below
+    If the quota stop is unrecorded, fill <provider> with the provider instance and <error> with the run error.
+    Run orch.py exhaust '<provider>' '<error>' before selecting, or omit the exhausted pairs from <available>.
+    Select: orch.py select --role '<role>' --complexity '<complexity>' --risk '<risk>' --available '<available>' --ref first
+    Fill <role>, <complexity>, and <risk> from the dispatch. Fill <available> with discovery's comma-separated provider:model pairs or @file. Carry over dispatch-specific flags and follow select's action.
+    If select permits a switch in place, switch worker-1 to the selected model and send "Continue the assigned work and report the outcome."
+    If select permits a launch and a new thread is needed, relaunch the assignment using the handoff below.
+    Handoff: orch.py item handoff <TMP>/conversation-plans/worker.md --only first
+    After relaunch, replace <new-id> with the new conversation ID and run orch.py item <TMP>/conversation-plans/worker.md first --replace-thread=worker-1 '--thread=<new-id>'
+  no-thread for worker/second: fill <id> with the dispatched conversation ID and run orch.py item <TMP>/conversation-plans/worker.md second '--thread=<id>'
+  action: send these steps to owner-1
+action: route the listed blocks
+=== tick --plans-dir <TMP>/conversation-plans --snapshot <TMP>/conversations.json --now 2026-11-20T21:00:00Z --full
+rc: 0
+conversations: 1 no-thread, 1 quota
+orchestrator: owner-1
+  quota for worker/first: confirm worker-1 is still stopped on quota (reset 2026-11-21T09:00:00+00:00). Re-select with the command below
+    If the quota stop is unrecorded, fill <provider> with the provider instance and <error> with the run error.
+    Run orch.py exhaust '<provider>' '<error>' before selecting, or omit the exhausted pairs from <available>.
+    Select: orch.py select --role '<role>' --complexity '<complexity>' --risk '<risk>' --available '<available>' --ref first
+    Fill <role>, <complexity>, and <risk> from the dispatch. Fill <available> with discovery's comma-separated provider:model pairs or @file. Carry over dispatch-specific flags and follow select's action.
+    If select permits a switch in place, switch worker-1 to the selected model and send "Continue the assigned work and report the outcome."
+    If select permits a launch and a new thread is needed, relaunch the assignment using the handoff below.
+    Handoff: orch.py item handoff <TMP>/conversation-plans/worker.md --only first
+    After relaunch, replace <new-id> with the new conversation ID and run orch.py item <TMP>/conversation-plans/worker.md first --replace-thread=worker-1 '--thread=<new-id>'
+  no-thread for worker/second: fill <id> with the dispatched conversation ID and run orch.py item <TMP>/conversation-plans/worker.md second '--thread=<id>'
+  action: send these steps to owner-1
+action: route the listed blocks
