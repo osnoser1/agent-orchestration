@@ -23,6 +23,7 @@ REPO_ROOT = os.path.dirname(HERE)
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 from tests._isolation import isolate_module as setUpModule, run_orch  # noqa: E402
+from tests.harness_fixture_evidence import t3_projection  # noqa: E402
 
 SCRIPTS = os.path.join(REPO_ROOT, "skills", "agent-orchestration", "scripts")
 ORCH = os.path.join(SCRIPTS, "orch.py")
@@ -227,7 +228,9 @@ def matrix():
     history += [["history", *flags, "--ledger", "<TMP>/usage-ledger.jsonl", *common()]
                 for flags in (["--usage", "--hide-amounts"], ["--role", "orchestrator", "--context"])]
     history += [["history", "--role", "orchestrator", "--context", "--ledger", "<TMP>/missing-window.jsonl", *common()]]
-    return {"usage": usage, "policy": policy, "decide": decide, "schedule-codex": schedule, "snapshot": snapshot, "scope": scope, "select": sel, "classify": classify, "surface": surface, "history": history, "launch": launch, "escalate": escalate, "land-check": land_check,
+    t3_sessions = [["export-sessions", "--from", "t3", "--state-db", f"<TMP>/{state}", "--out", "<TMP>/t3-sessions.json"]
+                   for state in ("t3-state.sqlite", "missing.sqlite")]
+    return {"usage": usage, "export-sessions": t3_sessions, "policy": policy, "decide": decide, "schedule-codex": schedule, "snapshot": snapshot, "scope": scope, "select": sel, "classify": classify, "surface": surface, "history": history, "launch": launch, "escalate": escalate, "land-check": land_check,
             "item": item, "plan-check": plan_check, "retro-check": retro_check, "exhaust": exhaust, "tick": tick, "ledger-check": ledger_check,
             "review-round": review_round, "rebalance": rebalance, "prod-check": prod_check, "report": report,
             "board": [["board", "--plans-dir", "<TMP>", *flags, "--now", NOW] for flags in ([], ["--json"], ["--publish", "<TMP>/board.json"])]
@@ -285,6 +288,11 @@ def run_case(argv):
                 os.mkdir(os.path.join(tmp, "plans"))
                 with open(os.path.join(tmp, "plans", "usage.md"), "w", encoding="utf-8") as stream:
                     stream.write("## Current state\n- Owner thread: thread-example\n")
+        if argv[0] == "export-sessions" and "<TMP>/t3-state.sqlite" in argv:
+            t3_projection(os.path.join(tmp, "t3-state.sqlite"), [
+                ("thread-example", {"nativeThreadRef": {"nativeId": "session-a"}}),
+                ("thread-example", {"nativeThreadRef": {"nativeId": "session-b"}}),
+            ])
         revisions = review_revisions(tmp, env) if any(x.startswith("<REVIEW_") for x in argv) else {}
         real = [revisions.get(x, x).replace("<TMP>", tmp).replace("<REPO>", REPO_ROOT) for x in argv]
         rc, stdout = run_orch(orch, ORCH, real, tmp, env)
