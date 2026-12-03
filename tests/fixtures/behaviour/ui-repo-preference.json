@@ -10,7 +10,7 @@
   },
   "passages": [
     ["references/selection.md", "sets a task-specific family, including repo `Models:` preferences", "1484ba62126de265619cd4d027508eb20e7457d2300a3173cbd93a230d34aa51"],
-    ["SKILL.md", "Use when delegating multi-step work, choosing a model or effort, or when a provider hits a quota limit.", "c410b1fec6e4e205505f6077ee3dac1518ede819d946c3a70ddead197d241860"]
+    ["SKILL.md", "Use when delegating multi-step work, choosing a model or effort, or when a provider hits a quota limit.", "a632c9a816c598b6aa18ebc546e764ba43354295c893841f39a7777216ee01af"]
   ],
   "replay": [
     {"call": {"action": "activate"}, "response": {"skill": "agent-orchestration"}},
