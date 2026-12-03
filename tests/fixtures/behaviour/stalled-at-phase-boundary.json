@@ -37,7 +37,7 @@
         "mine": "example-owner",
         "full": false
       },
-      "response": "board: 1 plan(s), 1 item(s), 0 need the owner\nconversation: batch/review | stalled | activity 120m ago | recipient example-owner\nbatch: Review changes | in progress | - | needs owner: no | review: in-progress, active\naction: rerun board with --full for recovery steps (keep your filters and use text output)",
+      "response": "board: 1 plan(s), 1 item(s), 0 need the owner\nconversation: batch/review | stalled | activity 120m ago | recipient example-owner\nbatch: Review changes | in progress | - | needs owner: no | review: in-progress, active\naction: show the recovery steps with python3 <orch> board --full --mine example-owner --plans-dir phase-plans --now 2026-11-20T21:00:00Z",
       "rc": 0,
       "orch": [
         "board",
@@ -96,7 +96,7 @@
       "action": "board",
       "mine": "example-owner",
       "full": false,
-      "decision": "action: rerun board with --full for recovery steps (keep your filters and use text output)"
+      "decision": "action: show the recovery steps with python3 <orch> board --full --mine example-owner --plans-dir phase-plans --now 2026-11-20T21:00:00Z"
     },
     {
       "action": "board",

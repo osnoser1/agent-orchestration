@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import random
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -121,9 +122,11 @@ def replay_rows(case, skill, inputs, cli=call_orch):
             if "orch" not in row:
                 yield row, row
                 continue
-            result = cli(skill / "scripts/orch.py", *row["orch"], cwd=cwd, env=env,
+            script = skill / "scripts/orch.py"
+            result = cli(script, *row["orch"], cwd=cwd, env=env,
                          capture_output=True, text=True, encoding="utf-8", timeout=ORCH_COMMAND_TIMEOUT)
-            yield row, {**row, "response": result.stdout.rstrip(), "rc": result.returncode}
+            response = result.stdout.rstrip().replace(shlex.quote(str(script)), "<orch>").replace(str(cwd), "<cwd>")
+            yield row, {**row, "response": response, "rc": result.returncode}
 
 
 def decision(response):

@@ -10,3 +10,11 @@ ok: usage recorded
 === usage --from manual --run-id turn-a --role orchestrator --ledger <TMP>/new-usage.jsonl --now 2026-11-20T21:00:00Z --assets <TMP>/usage-assets.yaml --estimate input_tokens=40 --full
 rc: 0
 ok: usage recorded
+=== usage --from codex --sessions <TMP>/codex-sessions --since 2026-11-20T19:00:00Z --ledger <TMP>/new-usage.jsonl --assets <TMP>/usage-assets.yaml
+rc: 0
+usage: 1 recorded, 3 already recorded
+action: none
+=== usage --from codex --sessions <TMP>/codex-sessions --since 2026-11-20T19:00:00Z --ledger <TMP>/new-usage.jsonl --assets <TMP>/usage-assets.yaml --full
+rc: 0
+usage: 1 recorded, 3 already recorded
+action: none

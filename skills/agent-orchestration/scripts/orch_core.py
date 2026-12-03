@@ -5,7 +5,6 @@
   orch.py classify  --size N --uncertainty N --deps N --consequences N --verification N --coordination N [--assets F]
   orch.py surface   [--phases N] [--children N] [--repo NAME] [--expected-hours N] [--stacked] [--owner-steers]
   orch.py [--harness NAME] select --available provider:model[,...] [--role R] [--complexity C --risk R | --coordination 0|1|2]
-                    [--ref TEXT] [--implementer M] [--phase plan|review|supervise --current P:M@E] (see select --help)
   orch.py launch    <spec> [--harness t3|codex] [--resume UUID] [--available provider:model[,...]] [--no-probe] [--out FILE] [--assets F] [--catalog F] [--now ISO]
   orch.py schedule-codex <resume|board|tick> <unit> [--at ISO | --calendar EXPR] [--spec FILE --session UUID]
   orch.py defer     --ref ITEM [--role implementer|reviewer|orchestrator] [--complexity C --risk R | --coordination 0|1|2]
@@ -16,7 +15,7 @@
   orch.py log       --event select --ref ITEM --complexity C --risk R --provider P --model M --effort E [--service-tier T --requested P:M@E --effective P:M@E]
                     --event complete --ref ITEM [--role R] --outcome O (inherits selection fields from its select)
                     --event friction --ref ITEM --note TEXT [--repo NAME] [--category SLUG] [--severity P0-P3] | --event retro --repo NAME [--repo-dir DIR] [--phase start [--if-due [--closed-issue REF]] | --claim ID [--defer-rows N,...]]
-  orch.py usage     --from codex|manual|t3 --run-id ID --role R [--input FILE]
+  orch.py usage     --from SOURCE (--run-id ID --role R [--input FILE] | --sessions DIR [--since ISO] | --input FILE)
   orch.py history   [--usage | --context] [--ref ITEM] [--last N] [--role implementer|reviewer|orchestrator [--by model,effort]] [--ledger F] [--assets F] [--catalog F]
   orch.py escalate  --role R --ref ITEM --current P:M@E --cause rework|findings|status --available ... [--findings N]
                     [--complexity C --risk R | --coordination 0|1|2] [--implementer P:M] [--approved --to P:M@E] [--dry-run]
@@ -50,6 +49,7 @@ Exit codes (only the final `action:` line carries the decision):
   4  quota hit (probe >= exhausted_threshold, or select / exhaust found only exhausted providers)
   5  defer refused: a usable model exists (dispatch or stage now)
 Each command ends with a decision line. Compact output caps lists at 10. Use `--full` for every detail.
+`<command> --help` shows one example (tests/test_output_contract.py).
 """
 import argparse, fnmatch, glob, hashlib, json, os, re, shutil, subprocess, sys, tempfile
 import posixpath
@@ -1746,6 +1746,15 @@ def _action(text):
     print("action: " + text)
 
 
+def _orch_command(a, command, *args, preserve=()):
+    values = [str(value) for value in args]
+    for name in preserve:
+        if (value := _opt_str(a, name)) is not None:
+            values.extend(("--" + name.replace("_", "-"), value))
+    harness = ["--harness", current] if (current := _opt_str(a, "current_harness")) else []
+    return shlex.join(["python3", os.path.join(HERE, "orch.py"), *harness, command, *values])
+
+
 def _plus_margin(when):
     """ISO text for `when` (datetime or ISO string) plus the resume margin; None when unknown or unparseable."""
     if isinstance(when, str):
@@ -2824,7 +2833,7 @@ def _pending_approval_notes(catalog, assets, evaluate, available=None):
                 if base not in offered:
                     shown = "for a discovered offer"
             notes.append(f"note: {key} {shown} ({until}) is pending; run probe to pin its reset, then rerun select")
-    return _capped(notes)
+    return _capped(dict.fromkeys(notes))
 
 
 def _eval_selection(a, catalog, assets, now, ap, assets_exists, record_followups, manual_reset):
@@ -2900,7 +2909,7 @@ def _eval_selection(a, catalog, assets, now, ap, assets_exists, record_followups
             "rc": 1,
             "kind": "error",
             "lines": lines,
-            "action": f"fix --complexity/--risk (required for --role {eff_role}) and rerun select",
+            "action": f"fill --complexity and --risk from classify for --role {eff_role}, then rerun select",
             "candidate": None,
             "provider": None,
             "reviewer_stage": None,
@@ -6202,10 +6211,9 @@ def _land_ref_key(ref):
     return re.sub(r"[^a-z0-9]+", "-", _clean_ref(s).lower()).strip("-") if s else ""
 
 
-def _done_hint(all_fus, done_refs, lead="then clear it with"):
+def _done_hint(a, all_fus, done_refs, lead="then clear it with"):
     """`followups --done` for every stored ref the review satisfies; refs that also carry other follow-up kinds are named
     for a manual edit of assets.yaml instead, since `--done` clears every entry of a ref."""
-    import shlex
     refs = list(dict.fromkeys(done_refs if isinstance(done_refs, (list, tuple)) else [done_refs]))
     clear, manual = [], []
     for ref in refs:
@@ -6215,7 +6223,7 @@ def _done_hint(all_fus, done_refs, lead="then clear it with"):
             kinds = ", ".join(dict.fromkeys(str(x.get("kind") or "other") for x in others))
             manual.append(f"{shlex.quote(short)} (also has {kinds})")
         else:
-            clear.append("followups --done " + shlex.quote(ref if len(ref) <= 60 else short))
+            clear.append(_orch_command(a, "followups", "--done", ref, preserve=("assets",)))
     parts = ([f"{lead} " + "; ".join(clear)] if clear else [])
     if manual:
         parts.append("remove only the review entry of " + ", ".join(manual) + " in assets.yaml")
@@ -6369,21 +6377,32 @@ def land_check_cmd(a):
     if not lines:
         _action("land now")
         return 0
-    stale_tail = "; if current-task is from other work: followups --done current-task, then rerun land-check" if includes_current_task else ""
+    stale_tail = (
+        "; if current-task is from other work, clear it with "
+        + _orch_command(a, "followups", "--done", "current-task", preserve=("assets",)) + " and rerun land-check"
+        if includes_current_task else ""
+    )
     counts = {}
     for line in lines:
         counts[line] = counts.get(line, 0) + 1
     for line in _capped([f"{line} (×{n})" if n > 1 else line for line, n in counts.items()]):
         print(line)
     if usable_pick is not None:
-        _action(f"hold landing: run the cross-family review now (needs {usable_pick}; select --role reviewer …), {_done_hint(all_fus, usable_refs)}{stale_tail}")
+        print("review: fill <complexity> from classify and <implementer-model> with the implementing model ID"
+              + ("" if _opt_str(a, "available") else "; fill <available> with discovered provider:model pairs"))
+        print("run: " + _orch_command(
+            a, "select", "--role", "reviewer", "--ref", a.ref, "--complexity", "<complexity>", "--risk", a.risk,
+            "--implementer", "<implementer-model>", "--available", _opt_str(a, "available") or "<available>",
+            preserve=("assets", "catalog")))
+        _action(f"hold landing; run the cross-family review (needs {usable_pick}), "
+                f"{_done_hint(a, all_fus, usable_refs)}{stale_tail}")
         return 3
     if soon_dts:
         _action(f"hold landing until {_plus_margin(min(soon_dts))}; schedule a wakeup, run the cross-family review, then land; at the wakeup, rerun land-check{stale_tail}")
         return 3
     if later_picks:
         dt, need, done_ref = min(later_picks, key=lambda x: x[0])
-        _action(f"land now; schedule a wakeup at {_plus_margin(dt)} to run the cross-family review (needs {need}), fix forward on its findings, {_done_hint(all_fus, done_ref, lead='then')}")
+        _action(f"land now; schedule a wakeup at {_plus_margin(dt)} to run the cross-family review (needs {need}), fix forward on its findings, {_done_hint(a, all_fus, done_ref, lead='then')}")
         return 0
     uniq = list(dict.fromkeys(all_needs))
     needs_str = ", ".join(uniq[:3]) + (f" (+{len(uniq) - 3} more)" if len(uniq) > 3 else "")
@@ -6399,25 +6418,41 @@ def _clean_ref(ref):
     return re.sub(r"[^A-Za-z0-9._#:-]+", "-", label).strip("-")[:64] or "item"
 
 
-class _LedgerEventLimit(ValueError):
-    pass
-
-
-def _append_ledger(ledger_path, entry, dedup_keys=(), max_event_rows=None):
+def _append_ledger(ledger_path, entry, dedup_keys=()):
     os.makedirs(os.path.dirname(os.path.abspath(ledger_path)), exist_ok=True)
     with _file_lock(os.path.realpath(ledger_path) + ".lock"):
-        if dedup_keys or max_event_rows is not None:
-            count = 0
-            for _, row in _ledger_entries(ledger_path, strict=True):
-                if dedup_keys and all(row.get(key) == entry[key] for key in dedup_keys):
-                    return False
-                if max_event_rows is not None and row.get("event") == entry["event"]:
-                    count += 1
-            if max_event_rows is not None and count >= max_event_rows:
-                raise _LedgerEventLimit
+        if dedup_keys and any(all(row.get(k) == entry[k] for k in dedup_keys)
+                              for _, row in _ledger_entries(ledger_path, strict=True)):
+            return False
         with open(ledger_path, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(entry, separators=(",", ":")) + "\n")
     return True
+
+
+def _append_usage(ledger, entries, limit, timestamp):
+    os.makedirs(os.path.dirname(os.path.abspath(ledger)), exist_ok=True)
+    with _file_lock(os.path.realpath(ledger) + ".lock"):
+        count, seen = 0, set()
+        for _, row in _ledger_entries(ledger, strict=True):
+            if row.get("event") == "usage":
+                count += 1
+                if isinstance(key := row.get("run_key"), str):
+                    seen.add(key)
+        pending, duplicates, over_limit = [], 0, False
+        for entry in entries:
+            key = entry["run_key"]
+            if key in seen:
+                duplicates += 1
+                continue
+            if count + len(pending) >= limit:
+                over_limit = True
+                break
+            seen.add(key)
+            pending.append(json.dumps({**entry, "ts": timestamp}, separators=(",", ":")) + "\n")
+        if pending:
+            with open(ledger, "a", encoding="utf-8") as fh:
+                fh.writelines(pending)
+    return len(pending), duplicates, over_limit
 
 
 def _ledger_archives(path):
@@ -7945,6 +7980,49 @@ def history_line(ref, run, followups, role="implementer", has_reviewer=False):
     return f"{ref}: " + "; ".join(parts)
 
 
+def _usage_attribution(pdir, source, thread_id_max_chars):
+    # Preserve the snapshot's explicit role and ref, with Items as the fallback.
+    refs, item_refs, roles = {}, {}, {}
+    try:
+        names = os.listdir(pdir)
+    except FileNotFoundError:
+        names = []
+    for _, path, snapshot_path in _board_paths(pdir, names):
+        if path:
+            with suppress(OSError, ValueError):
+                plan = _read_plan(path)
+                owner = _owning_thread(plan, {}, thread_id_max_chars)
+                if owner:
+                    roles.setdefault(owner, set()).add("orchestrator")
+                for row in _item_rows(plan):
+                    matches = list(_forge_matches(row["ref"]))
+                    label = row["ref"].strip()
+                    if len(matches) == 1 and not matches[0]["last"]:
+                        label = "#" + matches[0]["first"]
+                    elif matches or not RUN_ID.fullmatch(label) or "/" in label:
+                        label = row["id"]
+                    for thread in row["threads"]:
+                        if label and row["thread_harnesses"].get(thread, source) == source:
+                            item_refs.setdefault(thread, set()).add(_clean_ref(label))
+        if snapshot_path:
+            with suppress(OSError, ValueError):
+                for thread in _read_snapshot(snapshot_path)["threads"]:
+                    tid = thread["id"]
+                    if thread.get("harness", source) != source:
+                        continue
+                    refs.setdefault(tid, set()).add(_clean_ref(thread["ref"]))
+                    roles.setdefault(tid, set()).add(thread["role"])
+
+    def attribute(thread):
+        if not isinstance(thread, str):
+            return "unknown", None
+        role, ref = roles.get(thread, ()), refs.get(thread, item_refs.get(thread, ()))
+        return (next(iter(role)) if len(role) == 1 else "unknown",
+                next(iter(ref)) if len(ref) == 1 else None)
+
+    return attribute
+
+
 def usage_cmd(a):
     ap = a.assets or def_assets()
     assets = _assets_at(ap)
@@ -7968,27 +8046,50 @@ def usage_cmd(a):
     source_bytes = bound("usage_source_bytes", _preference(assets, "ledger.usage_source_bytes"), USAGE_SOURCE_BYTES)
     max_rows = bound("usage_max_rows", _preference(assets, "ledger.usage_max_rows"), USAGE_MAX_ROWS)
     module = _usage_module()
+    bulk = a.sessions is not None or a.since is not None or a.source == "t3" and a.run_id is None and a.input is not None
 
+    @lru_cache(maxsize=1)
+    def catalog_resolver():
+        return _catalog_model_resolver(load_catalog_with_local(a.catalog or DEF_CATALOG, ap))
+
+    @lru_cache(maxsize=None)
     def resolve_model(model):
-        catalog = load_catalog_with_local(a.catalog or DEF_CATALOG, ap)
-        resolved, _ = _catalog_model_resolver(catalog)(model)
+        resolved, _ = catalog_resolver()(model)
         return resolved or {}
 
+    counts = dict(files=0, invalid=0, undated=0)
     try:
-        entry = module.prepare(a, source_bytes, resolve_model)
-        entry["ts"] = get_now(a.now).isoformat(timespec="seconds")
-        added = _append_ledger(a.ledger or def_ledger(ap), entry, dedup_keys=("event", "run_key"),
-                               max_event_rows=max_rows)
+        if a.ref:
+            a.ref = _clean_ref(a.ref)
+        thread_id_max_chars = _board_options(assets, policy["parsed"])["thread_id_max_chars"]
+        attribution = _usage_attribution(_plans_dir(a, ap), a.source, thread_id_max_chars)
+        entries = (module.bulk_entries(a, source_bytes, resolve_model, attribution, counts) if bulk
+                   else (module.prepare(a, source_bytes, resolve_model, attribution),))
+        added, duplicates, over_limit = _append_usage(
+            a.ledger or def_ledger(ap), entries, max_rows, get_now(a.now).isoformat(timespec="seconds"))
     except module.UsageError as exc:
         _action(str(exc))
         return 1
-    except _LedgerEventLimit:
+    except (OSError, ValueError):
+        _action("restore catalog, plans and ledger access, then retry usage")
+        return 1
+    if bulk:
+        summary = [f"{added} recorded", f"{duplicates} already recorded"]
+        for key, label in (("files", "incomplete file(s)"), ("invalid", "invalid ID(s)"),
+                           ("undated", "without a terminal timestamp")):
+            if counts[key]:
+                summary.append(f"{counts[key]} {label}")
+        print("usage: " + ", ".join(summary))
+    if over_limit:
         _action("usage row limit reached; review preferences.ledger.usage_max_rows and repo Ledger policy")
         return 1
-    except (OSError, ValueError):
-        _action("restore catalogue and ledger access, then retry usage")
-        return 1
-    print("ok: usage recorded" if added else "ok: usage already recorded")
+    if bulk:
+        if counts["files"]:
+            _action("restore readable Codex rollout JSONL within preferences.ledger.usage_source_bytes, then retry usage")
+            return 1
+        _action("none")
+    else:
+        print("ok: usage recorded" if added else "ok: usage already recorded")
     return 0
 
 
@@ -7996,16 +8097,18 @@ def _usage_history(a, ledger, role, last):
     if a.context and role != "orchestrator":
         _action("use history --role orchestrator --context")
         return 1
-    if a.ref is not None or a.by is not None or last is not None and last < 1:
-        _action("filter usage with --role and a positive --last")
+    if a.by not in (None, "model") or a.context and a.by is not None or last is not None and last < 1:
+        _action("use a positive --last and use --by model only with history --usage")
         return 1
+    ref = _clean_ref(a.ref) if a.ref is not None else None
     try:
         rows = [row for _, row in _ledger_entries(ledger, strict=True)
-                if row.get("event") == "usage" and (role is None or row.get("role") == role)]
+                if row.get("event") == "usage" and (role is None or row.get("role") == role)
+                and (ref is None or row.get("ref") == ref)]
     except (OSError, UnicodeError):
         _action("restore read access to the ledger and retry history")
         return 1
-    for line in _usage_module().report(rows[-last:] if last else rows, a.context, a.hide_amounts, _capped):
+    for line in _usage_module().report(rows[-last:] if last else rows, a.context, a.hide_amounts, _capped, by=a.by):
         print(line)
     return 0
 
@@ -8636,8 +8739,8 @@ def report_cmd(a):
     report = None if seen or silent else f"report once in {language}"
     board_hint = None
     if report and a.kind == "update":
-        discovery = " with the same --available" if _opt_str(a, "available") is not None else ""
-        board_hint = f"run orch.py board --mine <your-thread-id>{discovery} and follow its action"
+        command = _orch_command(a, "board", "--mine", "<your-thread-id>", preserve=("available", "assets", "repo"))
+        board_hint = f"fill <your-thread-id> with your conversation ID and run {command}"
     _action("; then ".join(filter(None, (item_hint, report, board_hint))) or "none")
     return 0
 
@@ -10706,7 +10809,7 @@ def _observe_tick(a, ap, now, options, snapshot, threads, plan_path, state_path,
     if completions and not recovering:
         actions.append("route the listed completions to the same-turn item handler with their run IDs")
     if (ready or reconcile) and not recovering and not completions:
-        actions.append("run item ready for the plan and follow its action")
+        actions.append("run " + _orch_command(a, "item", "ready", plan_path, preserve=("assets", "repo")))
     if actions:
         decision = "; then ".join(actions)
         details = [*crossings.values(), *completions]
@@ -12178,7 +12281,9 @@ def _item_dispatch(a, plan, row, changes, options, now):
         receipts[key] = {"item": item, "step": a.dispatch, "state": row["state"]}
         _write_dispatch_receipts(path, receipts)
         print(f"request: {key}")
-        return "dispatch with the printed request ID, then record the child with item --dispatch plus --thread and --thread-harness"
+        command = _orch_command(a, "item", path, item, "--dispatch", a.dispatch,
+                                "--thread=<child-id>", "--thread-harness=<harness>", preserve=("assets", "repo"))
+        return "dispatch with the printed request ID; fill <child-id> and <harness> from the dispatch, then run " + command
     if record is None:
         raise ValueError("prepare the dispatch with item --dispatch before recording a child")
     thread = a.thread[0]
@@ -12626,7 +12731,8 @@ def _plan_refresh_reason(plan, snapshot, options, ap, now):
 def _plan_refresh_action(a, path, reason):
     if reason == "lag":
         return "run " + _item_action(a, "sync", path)
-    return f"record the current state for {_shown(_safe_path(path), 90)} with orch.py item"
+    command = _orch_command(a, "item", path, "<item-id>", "--state", "<current-state>", preserve=("assets", "repo"))
+    return "record the current state: fill <item-id> and <current-state>, then run " + command
 
 
 def _report_item_hint(a, ap, assets, policy, now):
@@ -12884,15 +12990,20 @@ def board_cmd(a):
     except (OSError, ValueError):
         print("error: 1 problem(s); action: restore access to valid board nudge state")
         return 1
+    board_filters = ("mine", "plans_dir", "assets", "repo", "available", "now")
+    board_flags = ["--reconcile"] if a.reconcile else []
     if nudges and not nudge_note:
-        parts.append("send the listed daily nudges" if a.nudge else "run board --nudge to claim the listed daily nudges")
+        claim = _orch_command(a, "board", "--nudge", *board_flags, *(["--full"] if _FULL else []),
+                              preserve=board_filters)
+        parts.append("send the listed daily nudges" if a.nudge else "claim nudges with " + claim)
     notes = [_FORGE_NOTE.removeprefix("note: ")] if any(p["forge_incomplete"] for p in plans.values()) else []
     if nudge_note:
         notes.append(nudge_note)
     alerts = _board_conversations(pdir, plans, notes, options) if names is not None else []
     if alerts:
+        recover = _orch_command(a, "board", "--full", *board_flags, preserve=board_filters)
         parts.append("confirm current worker status and follow the listed recovery steps" if _FULL and not a.json
-                     else "rerun board with --full for recovery steps (keep your filters and use text output)")
+                     else "show the recovery steps with " + recover)
     if names is None:
         decision = f"ok: no plans folder at {_shown(_safe_path(pdir), 120)}; pass --plans-dir"
     elif parts:
@@ -13003,7 +13114,7 @@ EXAMPLES = {  # one example per subcommand, shown at the end of `<command> --hel
     "defer": "defer --ref PR-42 --role implementer --complexity standard --risk low --available claude:claude-opus-5-5,codex:gpt-6-2-sol",
     "followups": "followups --due --available claude:claude-opus-5-5",
     "log": "log --complexity standard --risk low --provider claude --model claude-opus-5-5 --effort high",
-    "usage": "usage --from codex --run-id TURN --role orchestrator --input rollout.jsonl",
+    "usage": "usage --from codex --sessions ~/.codex/sessions",
     "history": "history --last 5",
     "escalate": "escalate --role implementer --ref PR-42 --current codex:gpt-6-2-sol@medium --cause rework --available codex:gpt-6-2-sol --complexity standard --risk low",
     "exhaust": 'exhaust claude "You\'ve hit your weekly limit · resets Nov 23, 3am"',
@@ -13205,10 +13316,14 @@ def build_parser():
                 p.add_argument(f"--{k}", help=argparse.SUPPRESS)
         if n == "usage":
             p.add_argument("--from", dest="source", required=True, choices=["codex", "manual", "t3"])
-            p.add_argument("--run-id", required=True, metavar="ID", help="stable harness run or turn identity")
-            p.add_argument("--role", required=True, choices=VALID_ROLES)
-            p.add_argument("--input", metavar="FILE", help="local Codex rollout or T3 thread read")
-            p.add_argument("--model", help="catalog model ID when the source omits it")
+            p.add_argument("--run-id", metavar="ID", help="stable identity for single-run capture")
+            p.add_argument("--role", choices=VALID_ROLES, help="role for single-run capture")
+            p.add_argument("--input", metavar="FILE", help="local Codex rollout or T3 thread read/list")
+            p.add_argument("--sessions", metavar="DIR", help="import terminal turns from all Codex rollouts")
+            p.add_argument("--since", metavar="ISO", help="bulk Codex: earliest terminal timestamp, with UTC offset")
+            p.add_argument("--plans-dir", metavar="DIR", help="thread attribution (default: plans/ next to assets)")
+            p.add_argument("--ref", metavar="ITEM", help="item label for single-run capture")
+            p.add_argument("--model", help="model ID when the source omits it")
             p.add_argument("--estimate", action="append", metavar="FIELD=N", help="fill a missing metric (repeatable)")
             p.add_argument("--quality", action="append", metavar="SIGNAL=N", help="assessed rework, stall, or missed_notice count")
             refresh = p.add_mutually_exclusive_group()
@@ -13224,8 +13339,8 @@ def build_parser():
             p.add_argument("--hide-amounts", action="store_true", help="show coverage without usage amounts")
             p.add_argument("--ref", help="one item label (no paths)")
             p.add_argument("--last", type=int, metavar="N", help="only the N most recent refs or usage rows")
-            p.add_argument("--role", choices=list(VALID_ROLES), help="filter to this role")
-            p.add_argument("--by", metavar="model,effort", help="with --role: one line per provider:model@effort (rework, findings, escalations, cost)")
+            p.add_argument("--role", choices=(*VALID_ROLES, "unknown"), help="filter to this role")
+            p.add_argument("--by", metavar="GROUP", help="model with --usage, model,effort for role history")
         if n == "escalate":
             p.add_argument("--role", required=True, choices=list(VALID_ROLES))
             p.add_argument("--ref", required=True, help="short item label (no paths)")

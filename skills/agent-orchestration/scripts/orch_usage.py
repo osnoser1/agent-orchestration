@@ -7,10 +7,25 @@ from io import BytesIO
 import json
 import math
 import os
+from pathlib import Path
 import re
+from typing import NamedTuple
 
 
 SOURCES = ("codex", "manual", "t3")
+TERMINAL_T3 = ("completed", "failed", "interrupted", "cancelled", "rolled_back")
+RUN_ID = re.compile(r"[A-Za-z0-9._:-]{1,200}")
+MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/+-]{0,199}")
+
+
+class Observation(NamedTuple):
+    run_id: str
+    thread_id: str
+    ended: str
+    metrics: dict
+    model: str
+    window: int
+
 TOTAL_AND_CACHE = (("input_tokens", "cached_input_tokens"), ("context_input_tokens", "context_cached_input_tokens"))
 T3_FIELDS = {
     "input_tokens": "inputTokens",
@@ -46,7 +61,7 @@ def _field(value, provenance="observed", **metadata):
 
 
 def _run_key(source, run_id):
-    if source not in SOURCES or not re.fullmatch(r"[A-Za-z0-9._:-]{1,200}", run_id):
+    if source not in SOURCES or not RUN_ID.fullmatch(run_id):
         raise UsageError("pass a harness run or turn ID of 1–200 letters, digits, dots, underscores, colons or dashes")
     return sha256(json.dumps([source, run_id]).encode()).hexdigest()
 
@@ -76,31 +91,55 @@ def _read_source(path, limit):
         raise UsageError("pass an accessible regular local source file with --input") from None
 
 
-def _duration(start, end):
+def _stamp(value):
     try:
-        stamps = [datetime.fromisoformat(s.replace("Z", "+00:00")) for s in (start, end)]
+        stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except (AttributeError, ValueError):
         return None
-    if any(stamp.tzinfo is None for stamp in stamps):
+    return stamp if stamp.tzinfo is not None else None
+
+
+def _duration(start, end):
+    start, end = _stamp(start), _stamp(end)
+    if start is None or end is None:
         return None
-    elapsed = stamps[1] - stamps[0]
-    return _metric(elapsed // timedelta(milliseconds=1)) if elapsed.days >= 0 else None
+    return _metric((end - start) // timedelta(milliseconds=1))
 
 
-def _t3(data, run_id):
+def _t3_rows(data):
     payload = _map(json.loads(data))
-    runs = _map(payload.get("structuredContent", payload)).get("recentRuns")
-    matches = [run for run in runs if isinstance(run, dict) and run.get("runId") == run_id] if isinstance(runs, list) else []
-    if len(matches) != 1:
-        raise UsageError("pass a T3 thread read with exactly one matching recentRuns entry")
-    run = matches[0]
-    if run.get("status") not in ("completed", "failed", "interrupted", "cancelled", "rolled_back"):
-        raise UsageError("capture usage after the T3 run reaches a terminal state")
+    payload = _map(payload.get("structuredContent", payload))
+    threads = payload.get("threads", [])
+    if not (isinstance(payload.get("recentRuns"), list) or isinstance(payload.get("threads"), list)):
+        raise UsageError("pass a T3 thread read or a thread list with --input")
+    for node in [payload, *(threads if isinstance(threads, list) else [])]:
+        node = _map(node)
+        runs = node.get("recentRuns")
+        if not isinstance(runs, list):
+            continue
+        thread = node.get("threadId") or _map(node.get("thread")).get("threadId")
+        for run in runs:
+            if isinstance(run, dict):
+                yield thread, run
+
+
+def _t3_observation(thread, run):
     usage = _map(run.get("usage"))
     values = {name: _metric(usage.get(key)) for name, key in T3_FIELDS.items()}
     if values["duration_ms"] is None:
         values["duration_ms"] = _duration(run.get("startedAt"), run.get("completedAt"))
-    return values, run.get("executedModel") or run.get("model"), _metric(usage.get("contextWindow"), positive=True)
+    return Observation(run.get("runId"), run.get("threadId") or thread, run.get("completedAt"), values,
+                       run.get("executedModel") or run.get("model"), _metric(usage.get("contextWindow"), positive=True))
+
+
+def _t3(data, run_id):
+    matches = [(thread, run) for thread, run in _t3_rows(data) if run.get("runId") == run_id]
+    if len(matches) != 1:
+        raise UsageError("pass a T3 thread read with exactly one matching recentRuns entry")
+    thread, run = matches[0]
+    if run.get("status") not in TERMINAL_T3:
+        raise UsageError("capture usage after the T3 run reaches a terminal state")
+    return _t3_observation(thread, run)
 
 
 def _delta(current, previous, last):
@@ -111,27 +150,27 @@ def _delta(current, previous, last):
     return current if current == last else None
 
 
-def _codex(data, run_id):
+def _codex_turns(data):
     previous = {}
     values, latest = {}, {}
-    active, started, model, window = False, None, None, None
+    active, thread, started, model, window = None, None, None, None, None
     for line in BytesIO(data):
         if not line.strip():
             continue
         row = _map(json.loads(line))
         payload = _map(row.get("payload"))
-        if row.get("type") == "turn_context" and active and payload.get("turn_id") == run_id:
+        if row.get("type") == "session_meta":
+            thread = payload.get("id")
+        if row.get("type") == "turn_context" and active and payload.get("turn_id") == active:
             model = payload.get("model")
         if row.get("type") != "event_msg":
             continue
         kind = payload.get("type")
         if kind in ("task_started", "turn_started"):
-            if active:
-                break
-            active = payload.get("turn_id") == run_id
-            if active:
-                started = row.get("timestamp")
-                window = _metric(payload.get("model_context_window"), positive=True)
+            active = payload.get("turn_id")
+            values, latest = {}, {}
+            started, model = row.get("timestamp"), None
+            window = _metric(payload.get("model_context_window"), positive=True)
         elif kind == "token_count":
             info = _map(payload.get("info"))
             if not info:
@@ -153,12 +192,19 @@ def _codex(data, run_id):
                         values[name] = _metric(accumulated + delta) if accumulated is not None and delta is not None else None
             if total:
                 previous = counters
-        elif kind in ("task_complete", "turn_complete", "turn_aborted") and active and payload.get("turn_id") == run_id:
+        elif kind in ("task_complete", "turn_complete", "turn_aborted") and active and payload.get("turn_id") == active:
             duration = _metric(payload.get("duration_ms"))
             values.update(context_input_tokens=_metric(latest.get("input_tokens")),
                           context_cached_input_tokens=_metric(latest.get("cached_input_tokens")),
                           duration_ms=duration if duration is not None else _duration(started, row.get("timestamp")))
-            return values, model, window
+            yield Observation(active, thread, row.get("timestamp"), values, model, window)
+            active = None
+
+
+def _codex(data, run_id):
+    for observation in _codex_turns(data):
+        if observation.run_id == run_id:
+            return observation
     raise UsageError("pass a Codex rollout with both the start and terminal events for the requested turn")
 
 
@@ -191,11 +237,45 @@ def _cost(usage, prices):
     return round(usd, 12) if _rate(usd) else None
 
 
-def prepare(a, limit, resolve_model):
+def _entry(source, observation, role, ref, resolve_model, estimates=None, model=None):
+    values = observation.metrics
+    for total, cached in TOTAL_AND_CACHE:
+        if values.get(total) is not None and values.get(cached) is not None and values[cached] > values[total]:
+            values[cached] = None
+    estimates = estimates or {}
+    usage = {key: _field(values[key]) if values.get(key) is not None else _field(estimates.get(key), "estimated")
+             for key in METRICS}
+    for total, cached in TOTAL_AND_CACHE:
+        amount, hit = _value(usage, total), _value(usage, cached)
+        if amount is not None and hit is not None and hit > amount:
+            raise UsageError("pass compatible estimates: cached input must fit within total input")
+    if isinstance(observation.model, str) and MODEL_ID.fullmatch(observation.model):
+        model = observation.model
+    catalog_model = resolve_model(model) if model else {}
+    catalog_window = _metric(catalog_model.get("context_window"), positive=True)
+    usage["context_window"] = _field(observation.window or catalog_window,
+                                     source="harness" if observation.window else "catalog")
+    usage["usd"] = _field(_cost(usage, catalog_model.get("usage_usd_per_million")), "estimated")
+    entry = {"event": "usage", "run_key": _run_key(source, observation.run_id), "source": source,
+             "role": role, "usage": usage}
+    if ref:
+        entry["ref"] = ref
+    if model:
+        entry["model"] = model
+    if stamp := _stamp(observation.ended):
+        entry["observed_at"] = stamp.isoformat()
+    return entry
+
+
+def prepare(a, limit, resolve_model, attribution):
+    if not a.run_id or not a.role:
+        raise UsageError("pass --run-id and --role for a single run, --sessions for bulk Codex, or --input without --run-id for bulk T3")
     run = _run_key(a.source, a.run_id)
     previous = None
     if a.refresh_from:
         source, _, run_id = a.refresh_from.partition(":")
+        if source not in SOURCES:
+            raise UsageError("--refresh-from source must be codex, manual, or t3 (use SOURCE:ID)")
         previous = _run_key(source, run_id)
         if previous == run:
             raise UsageError("link the refresh to a different run")
@@ -205,31 +285,20 @@ def prepare(a, limit, resolve_model):
         raise UsageError("use refresh and quality flags with --role orchestrator")
     if bool(a.input) == (a.source == "manual"):
         raise UsageError("pass --input for codex or t3; use manual for estimates or unknown fields")
-    values, model, window = {}, None, None
+    if a.model and not MODEL_ID.fullmatch(a.model):
+        raise UsageError("pass a model ID with --model")
+    observation = Observation(a.run_id, None, None, {}, None, None)
     if a.input:
         data = _read_source(a.input, limit)
         try:
-            values, model, window = (_codex if a.source == "codex" else _t3)(data, a.run_id)
+            observation = (_codex if a.source == "codex" else _t3)(data, a.run_id)
         except UsageError:
             raise
         except (ValueError, RecursionError):
             raise UsageError("pass a valid T3 JSON thread read or Codex JSONL rollout for the selected source") from None
 
-    for total, cached in TOTAL_AND_CACHE:
-        if values.get(total) is not None and values.get(cached) is not None and values[cached] > values[total]:
-            values[cached] = None
-    usage = {key: _field(values[key]) if values.get(key) is not None else _field(estimates.get(key), "estimated")
-             for key in METRICS}
-    for total, cached in TOTAL_AND_CACHE:
-        amount, hit = _value(usage, total), _value(usage, cached)
-        if amount is not None and hit is not None and hit > amount:
-            raise UsageError("pass compatible estimates: cached input must fit within total input")
-    model = model if isinstance(model, str) and model else a.model
-    catalog_model = resolve_model(model) if model else {}
-    catalog_window = _metric(catalog_model.get("context_window"), positive=True)
-    usage["context_window"] = _field(catalog_window or window, source="catalog" if catalog_window else "harness")
-    usage["usd"] = _field(_cost(usage, catalog_model.get("usage_usd_per_million")), "estimated")
-    entry = {"event": "usage", "run_key": run, "source": a.source, "role": a.role, "usage": usage}
+    _, ref = attribution(observation.thread_id)
+    entry = _entry(a.source, observation, a.role, a.ref or ref, resolve_model, estimates, a.model)
     if a.refresh or previous:
         entry["refresh"] = True
     if previous:
@@ -237,6 +306,66 @@ def prepare(a, limit, resolve_model):
     if quality:
         entry["quality"] = quality
     return entry
+
+
+def bulk_entries(a, limit, resolve_model, attribution, counts):
+    if any((a.run_id is not None, a.role, a.ref, a.model, a.estimate, a.quality, a.refresh, a.refresh_from)):
+        raise UsageError("omit --run-id, --role, --ref, --model, --estimate, --quality and refresh flags for bulk capture")
+    since = _stamp(a.since)
+    if a.since is not None and (a.source != "codex" or since is None):
+        raise UsageError("pass an ISO timestamp with a UTC offset to --since for bulk Codex")
+    if a.source == "t3" and a.input and a.sessions is None:
+        try:
+            runs = [(thread, run) for thread, run in _t3_rows(_read_source(a.input, limit))
+                    if run.get("status") in TERMINAL_T3]
+        except UsageError:
+            raise
+        except (ValueError, RecursionError):
+            raise UsageError("pass valid T3 JSON with --input") from None
+        observations = (_t3_observation(thread, run) for thread, run in runs)
+        yield from _bulk_rows(observations, a.source, since, resolve_model, attribution, counts)
+        return
+    if a.source != "codex" or not a.sessions or a.input:
+        raise UsageError("use --from codex --sessions DIR or --from t3 --input FILE for bulk capture")
+    root = Path(a.sessions).expanduser()
+    if not root.is_dir():
+        raise UsageError("pass a readable Codex sessions directory with --sessions")
+    def raise_error(error):
+        raise error
+    for folder, directories, files in os.walk(root, onerror=raise_error):
+        directories.sort()
+        for file in sorted(files):
+            if not (file.startswith("rollout-") and file.endswith(".jsonl")):
+                continue
+            try:
+                data = _read_source(os.path.join(folder, file), limit)
+            except UsageError:
+                counts["files"] += 1
+                continue
+            yield from _bulk_rows(_bulk_codex_turns(data, counts), a.source, since, resolve_model, attribution, counts)
+
+
+def _bulk_codex_turns(data, counts):
+    try:
+        yield from _codex_turns(data)
+    except (ValueError, RecursionError):
+        counts["files"] += 1
+
+
+def _bulk_rows(observations, source, since, resolve_model, attribution, counts):
+    for observation in observations:
+        if not isinstance(observation.run_id, str) or not RUN_ID.fullmatch(observation.run_id):
+            counts["invalid"] += 1
+            continue
+        if since is not None:
+            stamp = _stamp(observation.ended)
+            if stamp is None:
+                counts["undated"] += 1
+                continue
+            if stamp < since:
+                continue
+        role, ref = attribution(observation.thread_id)
+        yield _entry(source, observation, role, ref, resolve_model)
 
 
 def _uncached(usage):
@@ -308,11 +437,26 @@ def _format_comparison(pairs, hide):
             yield f"{name}: unknown (0/{len(samples)} pair(s))"
 
 
-def report(rows, context, hide, cap):
+def _format_models(rows, hide):
+    groups = defaultdict(list)
+    for row in rows:
+        model = row.get("model")
+        groups[model if isinstance(model, str) and MODEL_ID.fullmatch(model) else None].append(_map(row.get("usage")))
+    for model, usages in sorted(groups.items(), key=lambda group: (group[0] is None, group[0] or "")):
+        parts = [f"{model or 'unknown model'}: {len(usages)} run(s)"]
+        for key in ("input_tokens", "output_tokens", "usd"):
+            values = [value for usage in usages if (value := _value(usage, key)) is not None]
+            summary = f", mean {_average(values)}" if values and not hide else ""
+            parts.append(f"{key} {len(values)}/{len(usages)} known{summary}")
+        yield "; ".join(parts)
+
+
+def report(rows, context, hide, cap, by=None):
     if not rows:
         return ["ok: no matching usage rows"]
     if not context:
-        return [*cap(_format_usage(rows, hide)), f"ok: {len(rows)} usage row(s)"]
+        return [*cap(_format_models(rows, hide) if by == "model" else _format_usage(rows, hide)),
+                f"ok: {len(rows)} usage row(s)"]
     by_run = {row["run_key"]: row for row in rows if isinstance(row.get("run_key"), str)}
     refreshed = [row for row in rows if row.get("refresh") is True]
     pairs = [(by_run[key], row) for row in refreshed if isinstance(key := row.get("refresh_from"), str) and key in by_run]

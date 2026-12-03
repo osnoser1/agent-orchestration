@@ -98,7 +98,7 @@ class UsageTests(unittest.TestCase):
                     "context_input_tokens": 500, "duration_ms": 60000}
         for name, value in expected.items():
             self.assertEqual(usage[name], {"value": value, "provenance": "observed"})
-        self.assertEqual(usage["context_window"], {"value": 1000, "provenance": "observed", "source": "catalog"})
+        self.assertEqual(usage["context_window"], {"value": 800, "provenance": "observed", "source": "harness"})
         self.assertEqual(usage["usd"], {"value": 0.0575, "provenance": "estimated"})
         raw = self.ledger.read_text(encoding="utf-8")
         for private in ("PRIVATE-CONTENT", "/private/example", str(path), "turn-a"):
@@ -146,6 +146,114 @@ class UsageTests(unittest.TestCase):
         self.assertNotIn("0.032", hidden)
         self.assertNotIn("200 -> 350", hidden)
         self.assertEqual(self.ledger.read_bytes(), before)
+
+    def test_bulk_codex_dates_attribution_and_replay(self):
+        sessions = self.root / "sessions"
+        day = sessions / "2026" / "11" / "20"
+        day.mkdir(parents=True)
+        plans = self.root / "plans"
+        plans.mkdir()
+        (plans / "work.threads.json").write_text(json.dumps({
+            "repo": "example", "threads": [
+                {"id": "session-a", "ref": "PR-7", "state": "closed", "role": "reviewer"},
+            ],
+        }), encoding="utf-8")
+
+        def rollout(session, turns):
+            rows = [{"type": "session_meta", "payload": {"id": session}}]
+            for turn, end in turns:
+                rows.extend([
+                    {"type": "event_msg", "timestamp": START, "payload": {"type": "task_started", "turn_id": turn}},
+                    {"type": "turn_context", "payload": {"turn_id": turn, "model": "engine-a"}},
+                ])
+                if end:
+                    rows.append({"type": "event_msg", "timestamp": end,
+                                 "payload": {"type": "task_complete", "turn_id": turn}})
+            (day / f"rollout-{session}.jsonl").write_text(
+                "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+
+        rollout("session-a", [("old", "2026-11-20T20:00:59Z"), ("a", END), ("active", None)])
+        rollout("session-b", [("b", END)])
+        args = ("--from", "codex", "--sessions", str(sessions), "--since", "2026-11-20T15:01:00-05:00")
+        rc, out = self.run_cli("usage", *args)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(len(out.splitlines()), 2)
+        self.assertIn("2 recorded", out)
+        a, b = self.rows()
+        self.assertEqual((a["ref"], a["role"], a["model"]), ("PR-7", "reviewer", "engine-a"))
+        self.assertEqual(a["usage"]["context_window"]["source"], "catalog")
+        self.assertEqual(b["role"], "unknown")
+        self.assertNotIn("ref", b)
+        self.ledger.rename(str(self.ledger) + ".archive-0000000000000001")
+        rc, out = self.run_cli("usage", *args)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("2 already recorded", out)
+        self.assertFalse(self.ledger.exists())
+
+    def test_bulk_t3_list_and_read_overlap(self):
+        source = self.root / "t3.json"
+        run = {"runId": "terminal-a", "status": "completed", "model": "requested-a",
+               "executedModel": "engine-a", "startedAt": START, "completedAt": END,
+               "usage": {"contextWindow": 900}}
+        plans = self.root / "plans"
+        plans.mkdir()
+        (plans / "capture.md").write_text(
+            "## Current state\n\n### Items\n"
+            "| ID | Item | State | PR / issue | Needs owner | Threads | Thread harnesses |\n"
+            "|---|---|---|---|---|---|---|\n"
+            '| work | Capture | done | #24 | no | worker-a | {"worker-a":"t3"} |\n',
+            encoding="utf-8",
+        )
+        source.write_text(json.dumps({"structuredContent": {"threads": [
+            {"threadId": "worker-a", "recentRuns": [run, {"runId": "active", "status": "running"}]},
+            {"threadId": "summary", "latestRunId": "summary-only", "status": "completed"},
+        ]}}), encoding="utf-8")
+        rc, out = self.run_cli("usage", "--from", "t3", "--input", str(source))
+        self.assertEqual(rc, 0, out)
+        entry, = self.rows()
+        self.assertEqual((entry["role"], entry["ref"], entry["model"]), ("unknown", "#24", "engine-a"))
+        self.assertEqual(entry["usage"]["context_window"]["source"], "harness")
+
+        source.write_text(json.dumps({"thread": {"threadId": "worker-a"}, "recentRuns": [run]}), encoding="utf-8")
+        rc, out = self.capture("t3", "terminal-a", "--input", str(source))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("already recorded", out)
+        rc, out = self.run_cli("history", "--usage", "--ref", "#24", "--role", "unknown", "--by", "model")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("engine-a: 1 run(s)", out)
+
+    def test_bulk_capacity_and_partial_rollout_retry(self):
+        sessions = self.root / "sessions"
+        sessions.mkdir()
+        args = ("--from", "codex", "--sessions", str(sessions))
+        event = lambda kind, run: json.dumps({"type": "event_msg", "payload": {"type": kind, "turn_id": run}}) + "\n"
+        a = event("task_started", "a") + event("turn_aborted", "a")
+        b = event("task_started", "b") + event("task_complete", "b")
+        path = sessions / "rollout-partial.jsonl"
+        path.write_text(a + '{"type":', encoding="utf-8")
+        self.configure(usage_max_rows=1)
+        rc, out = self.run_cli("usage", *args)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("1 recorded", out)
+        self.assertIn("1 incomplete file", out)
+        path.write_text(a + b, encoding="utf-8")
+        rc, out = self.run_cli("usage", *args)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("1 already recorded", out)
+        self.assertIn("usage row limit reached", out)
+        self.configure(usage_max_rows=2)
+        rc, out = self.run_cli("usage", *args)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(len(self.rows()), 2)
+
+    def test_explicit_attribution_and_refresh_source_error(self):
+        rc, out = self.capture("manual", "after", "--refresh-from", "typo:before")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("--refresh-from source must be codex, manual, or t3", out)
+        rc, out = self.capture("manual", "before", "--ref", "PR-3", "--model", "engine-a")
+        self.assertEqual(rc, 0, out)
+        entry, = self.rows()
+        self.assertEqual((entry["ref"], entry["model"]), ("PR-3", "engine-a"))
 
     def test_project_can_restrict_user_opt_in(self):
         policy = self.root / "AGENTS.md"
