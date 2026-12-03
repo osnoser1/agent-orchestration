@@ -63,6 +63,12 @@ def observed(row):
 
 
 def section_hash(text, passage):
+    if text.startswith("---\n"):
+        frontmatter, separator, body = text.partition("\n---\n")
+        if separator:
+            # A release version is not an instruction, even when a fixture covers the description.
+            frontmatter = re.sub(r"(?m)^  version: .*\n?", "", frontmatter)
+            text = frontmatter + separator + body
     sections = re.split(r"(?m)(?=^#{1,6} )", text)
     matches = [section for section in sections if passage in section]
     if len(matches) != 1:

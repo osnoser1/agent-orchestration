@@ -45,6 +45,32 @@ class LedgerAndSupervisionTests(RetroWorkspace):
     SELECT = ("log", "--event", "select", "--ref", "PR-4", "--complexity", "standard", "--risk", "low",
               "--provider", "pool-a", "--model", "example", "--effort", "medium")
 
+    def test_rotation_preserves_history_row_numbers_and_alias_migration(self):
+        def audit():
+            rc, output = self.orch("ledger-check", "--plans-dir", self.plans, "--migrate")
+            self.assertEqual(rc, 0, output)
+            return output
+
+        first = {"event": "friction", "ref": "first", "repo": "old", "severity": "P3", "category": "unknown",
+                 "ts": NOW, "note": "first note"}
+        self.ledger.write_text("invalid row\n" + json.dumps(first) + "\n", encoding="utf-8")
+        self.assertNotIn("rotated:", audit())
+        self.assertTrue(self.ledger.exists())
+        self.assets.write_text("preferences:\n  ledger:\n    rotate_bytes: 1\n", encoding="utf-8")
+        self.assertIn("rotated:", audit())
+        self.assertFalse(self.ledger.exists())
+        self.assertNotIn("rotated:", audit())
+        second = {**first, "ref": "second", "note": "second note"}
+        self.ledger.write_text(json.dumps(second) + "\n", encoding="utf-8")
+        self.assets.write_text("preferences:\n  ledger:\n    rotate_bytes: 1\n    repo_aliases: {old: example}\n",
+                               encoding="utf-8")
+        self.assertIn("migrated: 2 row(s)", audit())
+        self.assertEqual(len(list(self.root.glob("ledger.jsonl.archive-*"))), 2)
+        rc, output = self.orch("retro-check", "--repo", "example", "--full")
+        self.assertEqual(rc, 0, output)
+        self.assertIn("row 2:", output)
+        self.assertIn("row 3:", output)
+
     def snapshot(self, entries, **fields):
         path = self.plans / "work.threads.json"
         path.write_text(json.dumps(dict(repo="example", threads=entries, **fields)), encoding="utf-8")

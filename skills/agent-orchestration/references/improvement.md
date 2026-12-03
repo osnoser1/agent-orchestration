@@ -18,6 +18,8 @@ Run `log` from the target checkout or pass `--repo-dir DIR`. The canonical name 
 
 Run `scripts/orch.py ledger-check` for a standalone audit and follow its `action:` line. It flags unmatched selects outside active threads, known dispatches or completions missing selects, and suspicious repo names. Queued threads can account for a selection awaiting dispatch.
 
+Set `preferences.ledger.rotate_bytes` (default `0`, disabled) to archive the active JSONL file once it reaches that size during `scripts/orch.py ledger-check`. Keep its numbered `.archive-*` siblings alongside it. The ledger commands read them in order and preserve row numbers for retro claims and filings.
+
 Daily counts compare total and friction rows against the prior date at the same local time. The `preferences.ledger` defaults are `daily_min_ratio: 0.5` (0 disables), `daily_min_baseline_rows: 20` per metric, and `daily_timezone: local` (an IANA name also works). Pass `--repo-dir DIR` for typed `Ledger` overrides. Use `--repo NAME` to scope the rows.
 
 `orch.py escalate` adds one `event: escalate` row per escalation (`role`, `ref`, `from`, `to` as `provider:model-id@effort` with the provider id verbatim, compared ignoring case and `_`/`-`, `cause`, and `findings` when given; `references/escalation.md`); `history` lines skip these rows.
@@ -58,7 +60,7 @@ Apply an orchestrator change in `preferences.orchestrator.defaults` or `ladder`;
 
 ## Filing retrospective findings upstream
 
-During a consumer repo's retrospective (`retro` / `retro-dispatch`), inspect recent `ledger.jsonl` lines for that repo and draft an upstream issue on `osnoser1/agent-orchestration` using `.github/ISSUE_TEMPLATE/retro-finding.md` (the `upstream` lane: filed only after the owner approves its tracking issue) for any of these categories:
+During a consumer repo's retrospective (`retro` / `retro-dispatch`), inspect recent ledger rows for that repo, including archives when rotation is enabled and draft an upstream issue on `osnoser1/agent-orchestration` using `.github/ISSUE_TEMPLATE/retro-finding.md` (the `upstream` lane: filed only after the owner approves its tracking issue) for any of these categories:
 
 - **Wrong model/effort choice**: tier floor, effort knee, or ranking picked an underpowered or wasteful worker.
 - **Quota surprise**: probe missed a limit, reset parsing failed, or threshold triggered too late.
@@ -67,7 +69,7 @@ During a consumer repo's retrospective (`retro` / `retro-dispatch`), inspect rec
 - **Missing harness quirk**: undocumented CLI flag, option key, or behavior in `references/harnesses.md`.
 - **Unrated model**: model missing scores or outdated benchmark data — open a PR updating `skills/agent-orchestration/catalog.yaml` with `python3 skills/agent-orchestration/scripts/orch.py check` passing.
 
-Include the relevant `ledger.jsonl` lines as evidence (still free of secrets, prompts, or private code).
+Include the relevant ledger rows as evidence (still free of secrets, prompts, or private code).
 
 Answer the template's **Generality** question with the rule for other provider and subscription mixes. Use placeholders for accounts and plans.
 

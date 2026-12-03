@@ -126,7 +126,7 @@ PREFERENCE_KEYS = (
     "tick.max_quiet_ticks", "tick.pr_hold_hours", "tick.signal_timeout_seconds", "tick.signals", "tick.stall_minutes",
     "tick.stall_minutes_by_work_type",
     "ledger.daily_min_baseline_rows", "ledger.daily_min_ratio", "ledger.daily_timezone", "tick.jitter_seconds",
-    "ledger.friction_default_category", "ledger.friction_default_severity",
+    "ledger.friction_default_category", "ledger.friction_default_severity", "ledger.rotate_bytes",
     "rebalance", "refusal.retries", "review.attest", "review.signal", "review.stop_on_regression", "worker_self_review",
     "review.after_cap_blocking", "review.after_cap_nonblocking", "review.max_self_passes",
     "owner_language", "prod_changes", "prod_window_override", "report_acks",
@@ -5875,19 +5875,72 @@ def _append_ledger(ledger_path, entry, dedup_keys=()):
             fh.write(json.dumps(entry, separators=(",", ":")) + "\n")
 
 
-def _ledger_entries(ledger_path, strict=False):
-    """`(position, entry)` for each JSON object line of the ledger; unreadable lines and a missing file yield nothing."""
+def _ledger_archives(path):
+    prefix = path + ".archive-"
+    return sorted(p for p in glob.glob(glob.escape(prefix) + "*")
+                  if re.fullmatch(r"[0-9]{16}", p[len(prefix):]))
+
+
+def _rotate_ledger(path, limit):
+    path = os.path.realpath(path)
+    if not os.path.isfile(path):
+        return False
+    with _file_lock(path + ".lock"):
+        try:
+            if os.path.getsize(path) < limit:
+                return False
+        except FileNotFoundError:
+            return False
+        archives = _ledger_archives(path)
+        number = int(archives[-1].rsplit("-", 1)[1]) + 1 if archives else 1
+        os.replace(path, f"{path}.archive-{number:016d}")
+        return True
+
+
+def _active_ledger(path):
     try:
-        with open(ledger_path, encoding="utf-8") as fh:
-            for pos, line in enumerate(fh):
-                try:
-                    e = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(e, dict):
-                    yield pos, e
+        return open(path, encoding="utf-8")
     except FileNotFoundError:
-        return
+        return None
+
+
+def _ledger_lines(path):
+    path = os.path.realpath(path)
+    # Capture a coherent segment order without locking the append path during a scan.
+    # If rotation moved the open tail into the archive list, retry with the new tail.
+    while True:
+        active = _active_ledger(path)
+        try:
+            archives = _ledger_archives(path)
+            try:
+                current = os.stat(path)
+            except FileNotFoundError:
+                current = None
+            if active is None and current is not None:
+                continue
+            if active is not None and (current is None or not os.path.samestat(os.fstat(active.fileno()), current)):
+                continue
+            for archive in archives:
+                with open(archive, encoding="utf-8") as fh:
+                    yield from fh
+            if active is not None:
+                yield from active
+            return
+        finally:
+            if active is not None:
+                active.close()
+
+
+def _ledger_entries(ledger_path, strict=False):
+    """Yield object rows and their physical positions across archived and active segments."""
+    try:
+        for pos, line in enumerate(_ledger_lines(ledger_path)):
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(e, dict):
+                yield pos, e
     except (OSError, UnicodeError):
         if strict:
             raise
@@ -6612,28 +6665,42 @@ def _live_retro_start(marker, now):
     return started if started and now - started < RETRO_START_TIMEOUT else None
 
 
-def _migrate_ledger(path, aliases):
-    path = os.path.realpath(path)
-    if not aliases or not os.path.exists(path):
+def _migrate_ledger_segment(path, aliases):
+    if not os.path.exists(path):
         return 0
     changed = 0
-    with _file_lock(path + ".lock"):
-        with open(path, encoding="utf-8", newline="") as fh:
-            lines = fh.readlines()
-        for i, line in enumerate(lines):
-            try:
-                row = _map(json.loads(line))
-            except ValueError:
-                continue
-            raw = row.get("repo")
-            name = aliases.get(_repo_key(raw)) if isinstance(raw, str) else None
-            if name and name != raw:
-                row["repo"] = name
-                lines[i] = json.dumps(row, separators=(",", ":")) + "\n"
-                changed += 1
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".orch-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as out:
+            with open(path, encoding="utf-8", newline="") as source:
+                for line in source:
+                    try:
+                        row = _map(json.loads(line))
+                    except ValueError:
+                        out.write(line)
+                        continue
+                    raw = row.get("repo")
+                    name = aliases.get(_repo_key(raw)) if isinstance(raw, str) else None
+                    if name and name != raw:
+                        row["repo"] = name
+                        ending = line[len(line.rstrip("\r\n")):]
+                        line = json.dumps(row, separators=(",", ":")) + ending
+                        changed += 1
+                    out.write(line)
         if changed:
-            _atomic_text(path, "".join(lines))
+            os.replace(tmp, path)
+    finally:
+        with suppress(FileNotFoundError):
+            os.unlink(tmp)
     return changed
+
+
+def _migrate_ledger(path, aliases):
+    path = os.path.realpath(path)
+    if not aliases or not os.path.isdir(os.path.dirname(path)):
+        return 0
+    with _file_lock(path + ".lock"):
+        return sum(_migrate_ledger_segment(segment, aliases) for segment in [*_ledger_archives(path), path])
 
 
 def _alias_repo(raw, aliases):
@@ -6773,6 +6840,14 @@ def ledger_check_cmd(a):
             print(f"migrated: {_migrate_ledger(path, aliases)} row(s)")
         except (OSError, UnicodeError):
             print("error: 1 problem(s); action: restore ledger access before rerunning ledger-check --migrate")
+            return 1
+    rotate_bytes = _preference(assets, "ledger.rotate_bytes", 0)
+    if _is_int(rotate_bytes) and rotate_bytes > 0:
+        try:
+            if _rotate_ledger(path, rotate_bytes):
+                print("rotated: archived the active ledger")
+        except OSError:
+            print("error: 1 problem(s); action: restore ledger access before retrying rotation")
             return 1
     gaps = _report_ledger_gaps(path, _plans_dir(a, ap), repo, aliases)
     root = _default_repo_dir(a.repo_dir)
@@ -7079,7 +7154,7 @@ def retro_check_cmd(a):
     return 0
 
 
-def read_ledger_refs(ledger_path):
+def read_ledger_refs(ledger_path, *, want=None):
     """`(runs, unreferenced)` from the ledger: per `(ref, role)` the latest attempt and its file position.
 
     A `select` starts a new attempt only for its own role (dropping that role's earlier completion and reviewer), so a
@@ -7094,7 +7169,10 @@ def read_ledger_refs(ledger_path):
         if not isinstance(ref, str) or not ref.strip():
             unreferenced += 1
             continue
-        r = runs.setdefault((_clean_ref(ref), _entry_role(e)), {})
+        ref = _clean_ref(ref)
+        if want and ref != want:
+            continue
+        r = runs.setdefault((ref, _entry_role(e)), {})
         r["pos"] = pos
         if e.get("event") == "select":  # a new attempt (retry, other model) of this role starts clean
             r.pop("complete", None)
@@ -7143,7 +7221,7 @@ def history_cmd(a):
     want_role = _opt_str(a, "role")
     if _opt_str(a, "by") is not None:
         return history_by(a, ledger_path, ap, want_role)
-    runs, unreferenced = read_ledger_refs(ledger_path)
+    runs, unreferenced = read_ledger_refs(ledger_path, want=want)
     try:
         assets = load_file(ap) if os.path.exists(ap) else {}
     except (OSError, ValueError):
@@ -7153,8 +7231,6 @@ def history_cmd(a):
         if isinstance(fu, dict) and fu.get("ref") is not None:
             pending.setdefault(_clean_ref(str(fu["ref"])), []).append(fu)
     keys = sorted(runs, key=lambda k: runs[k]["pos"], reverse=True)  # (ref, role), most recent first
-    if want:
-        keys = [k for k in keys if k[0] == want]
     if want_role:
         keys = [k for k in keys if k[1] == want_role]
     if last is not None:  # the N most recent refs, with every role line of each
@@ -7626,21 +7702,13 @@ def prior_failures(ledger_path, ref):
     A completion with `outcome: ok` and no `failure_class` ends the item's cycle and restarts the count.
     """
     seen = []
-    try:
-        with open(ledger_path, encoding="utf-8") as fh:
-            for line in fh:
-                try:
-                    e = json.loads(line)
-                except ValueError:
-                    continue
-                if not isinstance(e, dict) or e.get("ref") != ref or e.get("event") == "friction":
-                    continue
-                if e.get("failure_class") in RETRY_CLASSES:
-                    seen.append(e["failure_class"])
-                elif e.get("outcome") == "ok" and not e.get("failure_class"):
-                    seen = []
-    except OSError:
-        pass
+    for _, e in _ledger_entries(ledger_path):
+        if e.get("ref") != ref or e.get("event") == "friction":
+            continue
+        if e.get("failure_class") in RETRY_CLASSES:
+            seen.append(e["failure_class"])
+        elif e.get("outcome") == "ok" and not e.get("failure_class"):
+            seen = []
     return seen
 
 

@@ -50,7 +50,7 @@ jobs:
           else
             python3 -I tools/repo.py check
           fi
-      - run: python3 -I -m unittest discover -s tests -v
+      - run: python3 -I tools/repo.py perf --suite --full
       - name: Only agent-orchestration is installable
         run: |
           rc=0

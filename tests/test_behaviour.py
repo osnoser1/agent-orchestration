@@ -33,6 +33,12 @@ class ReplayTests(unittest.TestCase):
         self.assertTrue(results)
         self.assertEqual({status for _, status in results}, {"pass"}, results)
 
+    def test_bump_excludes_only_the_version_from_the_instruction_hash(self):
+        text = "---\ndescription: fixture trigger\nmetadata:\n  version: 1.0.0\n---\n# Instructions\nBody.\n"
+        fingerprint = behaviour.section_hash(text, "fixture trigger")
+        self.assertEqual(fingerprint, behaviour.section_hash(text.replace("1.0.0", "1.0.1"), "fixture trigger"))
+        self.assertNotEqual(fingerprint, behaviour.section_hash(text.replace("metadata:", "changed:"), "fixture trigger"))
+
     def test_removed_instruction_fails_replay(self):
         with tempfile.TemporaryDirectory() as folder:
             skill = Path(folder)

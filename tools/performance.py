@@ -1,0 +1,188 @@
+"""Offline CLI timings and a profiled unittest budget for repo.py perf."""
+
+import json
+import math
+import os
+from pathlib import Path
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+from time import perf_counter, process_time
+import unittest
+
+NOW = "2026-11-20T21:00:00Z"
+AVAILABLE = "codex:gpt-6.2-sol,claudeAgent:claude-opus-5-5"
+
+
+def commands():
+    """Commands with a fresh fixture copy per call and a fixed clock."""
+    clock = ["--now", NOW]
+    assets = ["--assets", "quota.yaml"]
+    return {
+        "--help": ["--help"],
+        "select": ["select", "--complexity", "standard", "--risk", "low", "--available", AVAILABLE, *assets, *clock],
+        "board": ["board", "--plans-dir", ".", *assets, *clock],
+        "item": ["item", "plan-items.md", "B", "--state", "queued", *clock],
+        "item sync": ["item", "sync", "plan-items.md", *clock],
+        "tick": ["tick", "worker.threads.json", *clock],
+        "report": ["report", "--ledger", "ledger.jsonl", "--event", "perf-event", "--kind", "update", *clock],
+        "land-check": ["land-check", "--ref", "PR-37", "--risk", "low", "--available", AVAILABLE,
+                       "--assets", "quota-land.yaml", *clock],
+        "plan-check": ["plan-check", "plan-bounded.md"],
+        "check": ["check", *assets, "--available", AVAILABLE, *clock],
+    }
+
+
+def measure(root, runs):
+    root = Path(root)
+    orch = root / "skills/agent-orchestration/scripts/orch.py"
+    inputs = root / "tests/fixtures/golden/input"
+    result = {}
+    for name, argv in commands().items():
+        samples = []
+        for i in range(runs + 1):
+            with tempfile.TemporaryDirectory(prefix="ao-perf-") as tmp:
+                work = Path(tmp) / "work"
+                shutil.copytree(inputs, work)
+                for path in work.glob("*.md"):
+                    os.utime(path, (1795204800, 1795204800))
+                home = str(Path(tmp) / "home")
+                env = {
+                    "HOME": home, "USERPROFILE": home, "XDG_CONFIG_HOME": home,
+                    "AGENT_ORCHESTRATION_ASSETS": str(work / "quota.yaml"),
+                    "CLAUDE_CONFIG_DIR": home, "CODEX_HOME": home, "LANG": "C.UTF-8", "NO_COLOR": "1",
+                    # No forge/probe executables, shared Git config, or credentials.
+                    "PATH": "", "GIT_CONFIG_NOSYSTEM": "1",
+                }
+                started = perf_counter()
+                done = subprocess.run([sys.executable, "-I", str(orch), *argv], cwd=work, env=env,
+                                      capture_output=True, timeout=30)
+                elapsed = (perf_counter() - started) * 1000
+                if done.returncode:
+                    detail = (done.stderr or done.stdout).decode(errors="replace").strip().splitlines()
+                    raise ValueError(f"{name} exited {done.returncode}: {(detail or ['no output'])[-1][:180]}")
+                if i:
+                    samples.append(elapsed)
+        result[name] = round(statistics.median(samples), 1)
+    return result
+
+
+def compare(measured, baseline, tolerance, absolute, out):
+    failed = False
+    for name, value in measured.items():
+        reference = baseline[name]
+        limit = min(reference * (1 + tolerance / 100), absolute)
+        slower = value > limit
+        failed |= slower
+        out(f"{name}: {value:.1f} ms (baseline {reference:.1f}, limit {limit:.1f}) {'FAIL' if slower else 'ok'}")
+    return failed
+
+
+def run(args, out, *, benchmark=measure, suite=None):
+    try:
+        if args.suite:
+            if not math.isfinite(args.suite_seconds) or args.suite_seconds <= 0:
+                raise ValueError("--suite-seconds must be positive and finite")
+            return report_suite(args.root, args.suite_seconds, out, suite or (lambda root: run_suite(root, full=args.full)))
+        if args.runs < 1:
+            raise ValueError("--runs must be positive")
+        if not math.isfinite(args.tolerance_percent) or args.tolerance_percent < 0:
+            raise ValueError("--tolerance-percent must be nonnegative and finite")
+        if not math.isfinite(args.absolute_ms) or args.absolute_ms <= 0:
+            raise ValueError("--absolute-ms must be positive and finite")
+        root = Path(args.root).resolve()
+        path = root / args.baseline
+        if args.record_baseline:
+            measured = benchmark(root, args.runs)
+            if any(value > args.absolute_ms for value in measured.values()):
+                compare(measured, measured, 0, args.absolute_ms, out)
+                out("action: reduce latency below the absolute budget before recording the baseline")
+                return 1
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as output:
+                tmp = Path(output.name)
+                try:
+                    json.dump(measured, output, indent=2)
+                    output.write("\n")
+                    output.close()
+                    tmp.replace(path)
+                finally:
+                    if tmp.exists():
+                        tmp.unlink()
+            compare(measured, measured, 0, args.absolute_ms, out)
+            out("action: review and commit the recorded baseline")
+            return 0
+        baseline = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(baseline, dict) or baseline.keys() != commands().keys() or any(
+            type(value) not in (int, float) or not 0 < value < math.inf for value in baseline.values()
+        ):
+            raise ValueError("baseline needs one positive median per command")
+        failed = compare(benchmark(root, args.runs), baseline, args.tolerance_percent, args.absolute_ms, out)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        out(f"error: perf: {str(exc).splitlines()[0][:250]}")
+        out("error: 1 problem(s); action: correct the benchmark inputs and rerun perf")
+        return 1
+    out("action: investigate the commands over budget and rerun perf" if failed else "action: paste this summary in the PR body")
+    return int(failed)
+
+
+def report_suite(root, budget, out, run):
+    started = perf_counter()
+    result = run(root)
+    wall = perf_counter() - started
+    out(f"suite: {result['count']} tests, {wall:.2f} s wall, {result['parent_cpu']:.2f} s parent CPU "
+        f"({wall - result['parent_cpu']:.2f} s gap), {budget:g} s budget")
+    for elapsed, cpu, name in result["slowest"]:
+        out(f"slow: {elapsed:.2f} s wall, {cpu:.2f} s parent CPU {name}")
+    failed = wall >= budget
+    out("action: investigate the slowest tests and rerun perf --suite" if failed else "action: suite within budget")
+    return int(failed)
+
+
+class TimedResult(unittest.TextTestResult):
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.timings = []
+
+    def startTest(self, test):
+        super().startTest(test)
+        self.started = perf_counter(), process_time()
+
+    def stopTest(self, test):
+        wall, cpu = self.started
+        self.timings.append((perf_counter() - wall, process_time() - cpu, test.id()))
+        super().stopTest(test)
+
+
+def run_suite(root, *, full=False):
+    # A distinct interpreter matches unittest discovery, including its import and shutdown costs.
+    result = subprocess.run([sys.executable, "-I", __file__, "--profile"], cwd=root, capture_output=True, text=True)
+    if result.returncode:
+        if full:
+            print(result.stderr, file=sys.stderr, end="")
+        raise ValueError("unit tests failed; rerun perf --suite --full for details")
+    return json.loads(result.stdout)
+
+
+def profile_suite():
+    import contextlib
+    import io
+
+    cpu = process_time()
+    stream = io.StringIO()
+    with contextlib.redirect_stdout(stream):
+        suite = unittest.defaultTestLoader.discover("tests")
+        result = unittest.TextTestRunner(stream=stream, resultclass=TimedResult).run(suite)
+    if not result.wasSuccessful():
+        print(stream.getvalue(), file=sys.stderr)
+        return 1
+    print(json.dumps({
+        "parent_cpu": process_time() - cpu,
+        "count": result.testsRun, "slowest": sorted(result.timings, reverse=True)[:5],
+    }))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(profile_suite())

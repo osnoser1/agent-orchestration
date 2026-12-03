@@ -104,6 +104,8 @@ FENCE_CLOSE_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})\s*$")  # a closing fence car
 SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 CLI_SCRIPTS = (("orch", "skills/agent-orchestration/scripts/orch.py"), ("repo", "tools/repo.py"))
 SKILL_PATH = "skills/agent-orchestration/"
+ORCH_SOURCES = {SKILL_PATH + "scripts/orch.py"}
+ORCH_LINE_WARNING = 250
 PR_SECTIONS = ("Generality", "Configurability", "Determinism")
 CLI_MENTION_RE = re.compile(r"\b(orch|repo)\.py[ \t]+([a-z][a-z-]*)\b")
 CLI_FLAG_RE = re.compile(r"(?<![\w-])(--[a-z][a-z0-9-]*)")
@@ -930,15 +932,22 @@ def pr_body_errors(body):
             yield "fill in ## %s" % title
 
 
-def cmd_check_pr(root, base, body_file, out=print, run=sh):
+def cmd_check_pr(root, base, body_file, out=print, run=sh, orch_line_warning=ORCH_LINE_WARNING):
     if not base or base.startswith("-"):
         rc, diff = 1, ""
     else:
-        rc, diff = run(["git", "diff", "--no-renames", "--name-only", base + "...HEAD", "--", SKILL_PATH], root)
+        rc, diff = run(["git", "diff", "--no-renames", "--numstat", base + "...HEAD", "--", SKILL_PATH], root)
     if rc:
         out("error: check-pr: cannot compare the skill paths from %r to HEAD" % base)
         out("error: 1 problem(s); action: fetch the PR base and rerun check-pr with --base <ref>")
         return 1
+    delta = 0
+    for line in diff.splitlines():
+        fields = line.split("\t")
+        if len(fields) == 3 and fields[2] in ORCH_SOURCES and all(n.isdecimal() for n in fields[:2]):
+            delta += int(fields[0]) - int(fields[1])
+    warning = f" (warning: exceeds +{orch_line_warning}; explain the growth in the PR)" if delta > orch_line_warning else ""
+    out(f"orch.py line delta: {delta:+d}{warning}")
     if not diff:
         out("ok: PR does not change the published skill")
         return 0
@@ -1610,6 +1619,17 @@ def build_parser():
     p = add("check-pr", "require three PR body sections when the published skill changes", "check-pr --body-file pr.md")
     p.add_argument("--base", default="origin/main", help="PR base ref (default: origin/main)")
     p.add_argument("--body-file", required=True, help="file containing the PR body in Markdown")
+    p.add_argument("--orch-line-warning", type=int, default=ORCH_LINE_WARNING,
+                   help=f"warn above this net increase in lines (default: {ORCH_LINE_WARNING})")
+    perf = add("perf", "guard offline CLI latency or unit suite wall time", "perf --runs 7")
+    perf.add_argument("--runs", type=int, default=7, help="samples per command after one warmup (default: 7)")
+    perf.add_argument("--tolerance-percent", type=float, default=20, help="baseline tolerance percent (default: 20)")
+    perf.add_argument("--absolute-ms", type=float, default=300, help="per-command median budget in ms (default: 300)")
+    perf.add_argument("--baseline", default="tools/perf-baseline.json", help="baseline file relative to --root")
+    mode = perf.add_mutually_exclusive_group()
+    mode.add_argument("--record-baseline", action="store_true", help="write measured medians to the baseline file")
+    mode.add_argument("--suite", action="store_true", help="profile the full unittest suite instead of CLI calls")
+    perf.add_argument("--suite-seconds", type=float, default=60, help="suite wall budget in seconds (default: 60)")
     b = add("bump", "write a higher X.Y.Z to every version file", "bump --next patch  # or: bump 1.2.0")
     b.add_argument("version", nargs="?", help="explicit X.Y.Z (or use --next)")
     b.add_argument("--next", choices=("patch", "minor", "major"),
@@ -1632,12 +1652,22 @@ def build_parser():
     return ap
 
 
+def cmd_perf(args, out=print):
+    path = os.path.join(HERE, "performance.py")
+    spec = importlib.util.spec_from_file_location("repo_performance", path)
+    performance = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(performance)
+    return performance.run(args, out)
+
+
 def main(argv=None):
     a = build_parser().parse_args(argv)
     if a.cmd == "check":
         return cmd_self_test(full=a.full) if a.self_test else cmd_check(os.path.abspath(a.root), a.base, full=a.full)
     if a.cmd == "check-pr":
-        return cmd_check_pr(os.path.abspath(a.root), a.base, a.body_file)
+        return cmd_check_pr(os.path.abspath(a.root), a.base, a.body_file, orch_line_warning=a.orch_line_warning)
+    if a.cmd == "perf":
+        return cmd_perf(a)
     if a.cmd == "bump":
         return cmd_bump(os.path.abspath(a.root), a.version, full=a.full, part=a.next)
     if a.cmd == "golden-diff":
