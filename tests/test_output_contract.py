@@ -555,7 +555,7 @@ class OrchContract(unittest.TestCase):
             case(base(ui["proceed"], ui_avail, "--complexity", "standard", "--risk", "low", "--ui", "--ref", "a-ui"), 0,
                  r"^action: dispatch \S+ @ \S+ \(service_tier=default\) now; .*mark it provisional", "followup recorded: [ui-review] a-ui"),
             case(base(exhausted, both, "--complexity", "hard", "--risk", "medium", "--implementer", "gpt-6-2-sol"), 0,
-                 r"^action: dispatch reviewer \S+ @ \S+ \(service_tier=default\) now; state the reviewer degradation in the report", "[note] reviewer degraded"),
+                 r"^action: dispatch reviewer \S+ @ \S+ \(service_tier=default\) now; use a fresh review context; state the reviewer degradation in the report", "[note] reviewer degraded"),
             case(base(exhausted, both, "--complexity", "hard", "--risk", "high", "--implementer", "gpt-6-2-sol", "--ref", "a-rev-wait"), 4,
                  r"^action: hold the review until \S+; follow-up (?:recorded|in place): schedule its wakeup$",
                  "followup recorded: [resume] a-rev-wait"),

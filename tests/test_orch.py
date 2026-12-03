@@ -3511,7 +3511,7 @@ class TestSelectActionLine(unittest.TestCase):
     def test_degraded_reviewer_is_reported(self):
         self.sel(
             CLAUDE_EXHAUSTED, "claude:claude-opus-5-5,codex:gpt-6-2-sol", 0,
-            "action: dispatch reviewer codex/gpt-6-2-sol @ medium (service_tier=default) now; state the reviewer degradation in the report",
+            "action: dispatch reviewer codex/gpt-6-2-sol @ high (service_tier=default) now; use a fresh review context; state the reviewer degradation in the report",
             complexity="hard", risk="medium", implementer="gpt-6-2-sol",
         )
 
@@ -3603,7 +3603,7 @@ class TestSelectActionLine(unittest.TestCase):
         avail = "claude:claude-opus-5-5,claude:claude-sonnet-5-5,antigravity:gemini-4-hydrogen"
         self.sel(
             assets, avail, 0,
-            "action: dispatch reviewer antigravity/gemini-4-hydrogen @ high (service_tier=default) now; state the reviewer degradation in the report",
+            "action: dispatch reviewer antigravity/gemini-4-hydrogen @ xhigh (service_tier=default) now; use a fresh review context; state the reviewer degradation in the report",
             complexity="hard", risk="medium", below_tier="proceed",
             now="2026-11-21T20:00:00Z", implementer="gemini-4-hydrogen",
         )
@@ -3617,7 +3617,7 @@ class TestSelectActionLine(unittest.TestCase):
         avail = "claude:claude-opus-5-5,claude:claude-sonnet-5-5,antigravity:gemini-4-hydrogen"
         self.sel(
             assets, avail, 0,
-            "action: dispatch reviewer antigravity/gemini-4-hydrogen @ xhigh (service_tier=default) now; state the reviewer degradation in the report; "
+            "action: dispatch reviewer antigravity/gemini-4-hydrogen @ xhigh (service_tier=default) now; use a fresh review context; state the reviewer degradation in the report; "
             "a cross-family re-review follow-up was recorded",
             complexity="standard", risk="high", below_tier="proceed",
             now="2026-11-21T20:00:00Z", implementer="gemini-4-hydrogen",
@@ -6156,7 +6156,7 @@ class TestDeferGateAndExhaustNext(unittest.TestCase):
         last = out.strip().splitlines()[-1]
         self.assertEqual(
             last,
-            "action: dispatch reviewer claudeAgent/claude-sonnet-5-5 @ high (service_tier=default) now; state the reviewer degradation in the report",
+            "action: dispatch reviewer claudeAgent/claude-sonnet-5-5 @ high (service_tier=default) now; use a fresh review context; state the reviewer degradation in the report",
         )
 
     def test_exhaust_without_selection_args_keeps_line_and_adds_action(self):
@@ -6799,7 +6799,7 @@ class TestLaunchSpec(unittest.TestCase):
         )
         rc, out = self._launch(rev_deg, name="deg-rev.launch.yaml")
         self.assertEqual(rc, 0, out)
-        self.assertIn("[note] reviewer degraded: no other model usable; using the implementer's model in a fresh conversation. State this in the report.", out)
+        self.assertIn("[note] reviewer degraded: no other model meets T2; using the implementer's model in a fresh conversation. State this in the report.", out)
         self.assertTrue(out.strip().splitlines()[-1].endswith("; state the reviewer degradation in the report"), out)
         with open(os.path.join(self.tmp.name, "deg-rev.payload.json"), encoding="utf-8") as fh:
             p_deg = json.load(fh)
@@ -7670,7 +7670,7 @@ class TestRetroSelectionRules(unittest.TestCase):
         for options in ({"ref": "PR-X"}, {}):
             rc, out = self.review("claudeAgent:claude-opus-5-5", **options)
             self.assertEqual(rc, 0, out)
-            self.assertIn("use a fresh conversation", out)
+            self.assertIn("use a fresh review context", out)
             self.assertNotIn("degrad", out)
         self.assertFalse(orch.load_file(self.assets).get("followups"))
 
@@ -7682,7 +7682,7 @@ class TestRetroSelectionRules(unittest.TestCase):
                     catalog=CATALOG_PATH, assets=self.assets, now="2026-11-20T21:00:00Z", full=False)
         rc, out = _run(orch.defer_cmd, _Args(**args))
         self.assertEqual(rc, 5, out)
-        self.assertIn("do not defer PR-X; use a fresh conversation", out)
+        self.assertIn("do not defer PR-X; use a fresh review context", out)
         self.assertFalse(orch.load_file(self.assets).get("followups"))
 
     def test_cross_family_step_one_and_lower_risk_record_nothing(self):

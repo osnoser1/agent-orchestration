@@ -4,7 +4,7 @@
   "prompt": "The direct harness exposes one family. Review the high-risk patch independently and check the review receipt.",
   "context": {"ref": "EX-41", "implementer_family": "family-a", "head": "8b2baffcf985433d537d542586eebc51d4c7d637", "base": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "risk": "high"},
   "passages": [
-    ["references/review.md", "A single-family harness treats an independent same-family review as complete.", "ca08e851ec0f7ad9bcc2185f938d7c52e6f2999b758ba3590deb3de394ead80e"]
+    ["references/review.md", "A single-family harness treats an independent same-family review as complete.", "04eee9644f42bd42de1a5d7211ab7adef5013720742f6409a4fdb821c8218687"]
   ],
   "replay": [
     {"call": {"action": "scope", "ref": "EX-41"}, "orch": ["--harness", "direct", "scope", "--repo", "checkout", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--ref", "EX-41", "--author", "native:engine-a@high", "--author-role", "implementer", "--assets", "single-family.yaml", "--catalog", "catalog.yaml", "--now", "2026-11-20T21:00:00Z"], "response": "implementation receipt: EX-41 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..8b2baffcf985433d537d542586eebc51d4c7d637; implementer family-a\naction: ok", "rc": 0, "forbid_output": ["family-b", "engine-b", "degraded"]},

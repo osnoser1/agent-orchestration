@@ -410,6 +410,10 @@ class _AssetsReadError(Exception):
     pass
 
 
+class _AssetsProviderLayoutError(ValueError):
+    pass
+
+
 def _read_assets(path):
     try:
         return load_file(path)
@@ -4570,7 +4574,7 @@ def _assets_edit(path, now):
         lines = original.copy()
         if not lines:
             lines.extend(["version: 1", f"updated: {now.isoformat(timespec='seconds')}"])
-        if _providers_span(lines)[0] is None:
+        if not any(line.startswith("providers:") for line in lines):
             lines.append("providers:")
         yield lines
         if lines != original:
@@ -4652,11 +4656,17 @@ def _format_yaml_field(ind, k, v):
 def edit_provider(path, pid, fields, now=None, clear_keys=()):
     now = now or get_now()
     with _assets_edit(path, now) as lines:
-        if any(line.lstrip().startswith("aliases:") for line in lines):
-            pid = _pool_id(_asset_view(load_yaml("\n".join(lines))), pid)
+        raw = load_yaml("\n".join(lines))
+        pid = _pool_id(_asset_view(raw), pid)
         _update_top_updated(lines, now.isoformat(timespec="seconds"))
 
         pstart, pend = _providers_span(lines)
+        if pstart is None:
+            empty = next((i for i, line in enumerate(lines) if re.fullmatch(r"providers:\s*\[\s*\]\s*(?:#.*)?", line)), None)
+            if empty is None:
+                raise _AssetsProviderLayoutError
+            lines[empty] = re.sub(r"\[\s*\]", "", lines[empty], count=1)
+            pstart, pend = _providers_span(lines)
         start = next(
             (
                 i
@@ -4666,6 +4676,8 @@ def edit_provider(path, pid, fields, now=None, clear_keys=()):
             None,
         )
         if start is None:
+            if _provider_config(raw, pid):
+                raise _AssetsProviderLayoutError
             insert_at = pend
             while insert_at > pstart + 1 and not lines[insert_at - 1].strip():
                 insert_at -= 1
@@ -13116,6 +13128,9 @@ def main():
         return handler(a)
     except _AssetsReadError as exc:
         print(f"error: 1 problem(s); action: restore read access to {_shown(_safe_path(str(exc)), 100)}")
+        return 1
+    except _AssetsProviderLayoutError:
+        _action("write providers as a block list with each entry starting with an unquoted id in assets.yaml, then rerun")
         return 1
     except _harness_config().AmbiguousProviderAlias:
         _action("fix ambiguous provider aliases in assets.yaml and rerun")

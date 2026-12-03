@@ -69,6 +69,17 @@ class HarnessCli(unittest.TestCase):
         self.assertNotIn("- id: route-gateway", data)
         self.assertIn("service_tier=default", self.select("gateway", "route-gateway:engine-a"))
 
+    def test_flow_pool_alias_write_fails_without_creating_a_second_pool(self):
+        for providers in (
+            "providers:\n  - {id: pool-shared, aliases: {direct: [route-direct]}}\n",
+            "providers: [{id: pool-shared, aliases: {direct: [route-direct]}}]\n",
+        ):
+            with self.subTest(providers=providers):
+                self.assets.write_text(providers, encoding="utf-8")
+                out = self.run_orch("direct", "exhaust", "route-direct", "Try again in 2 hours", want=1)
+                self.assertIn("action: write providers as a block list", out)
+                self.assertEqual(self.assets.read_text(encoding="utf-8"), providers)
+
     def test_snapshot_and_report_take_harness_defaults(self):
         listing = self.directory / "threads.json"
         listing.write_text('{"threads": [{"threadId":"worker", "status":"idle"}]}', encoding="utf-8")
