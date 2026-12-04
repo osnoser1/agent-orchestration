@@ -1,67 +1,67 @@
-# Copy to ~/.config/agent-orchestration/assets.yaml (or set $AGENT_ORCHESTRATION_ASSETS).
+# Copy to ~/.config/agent-orchestration/assets.yaml or set AGENT_ORCHESTRATION_ASSETS.
 # Keep personal quota data outside git repositories and in this YAML subset for orch.py.
 version: 1
 updated: 2026-11-20T09:00:00+00:00
 preferences:
-  pay_per_use: never                              # never | ask (ask once before spending pay-per-use APIs)
-  low_threshold: 85                               # used_percent >= low_threshold -> status: low
-  exhausted_threshold: 98                         # used_percent >= exhausted_threshold -> status: exhausted
-  ui_fallback: proceed                            # proceed | defer | ask (when an offered UI/UX or repo Models preference is exhausted)
-  implementer_family: null                        # catalog family for eligible non-UI implementers, or null for pool order
-  below_tier: stage                               # stage | wait | proceed (when every tier-meeting model is out of quota)
-  new_conversations: ask                          # ask | allow (authorization to open new top-level conversations)
+  pay_per_use: never  # never | ask (ask once before spending pay-per-use APIs)
+  low_threshold: 85  # usage percentage that marks a pool low
+  exhausted_threshold: 98  # usage percentage for exhaustion, subject to manual reset settings
+  ui_fallback: proceed  # proceed | defer | ask (when an offered UI/UX or repo Models preference is exhausted)
+  implementer_family: null  # catalog family for eligible non-UI implementers, or null for pool order
+  below_tier: stage  # stage | wait | proceed (when every tier-meeting model is out of quota)
+  new_conversations: ask  # ask | allow for new top-level conversations
   surface:
-    delegate_high_risk: false                  # route classified high-risk implementation from declared orchestrators
+    delegate_high_risk: false  # route high-risk implementation from an orchestrator to a worker
     orchestrator_min_phases: 3
     orchestrator_min_children: 4
     orchestrator_min_hours: 4
     orchestrator_on_stacked: true
     orchestrator_on_other_repo: true
     orchestrator_on_owner_steers: true
-  design_checkpoints: ask                         # ask | delegate (pause for user approval on taste/design checkpoints)
-  approved_emergency: []                           # model-id@effort, model-id, provider-id:*, or {target: ..., until: reset}
-  approved_fast: []                                # provider IDs or {target: ..., until: "2030-01-01T22:00:00-05:00"}
+  design_checkpoints: ask
+  approved_emergency: []
+  approved_fast: []
   usage:
-    flag_unapproved_fast: true                  # flag fast runs without an active approval
-  usage_cache_ttl_seconds: 300                     # seconds `probe` reuses a cached Claude usage reading
-  quota_reset_timezone: null                      # IANA zone to use for time-only quota messages that omit a zone
-  relative_reset_lag_minutes: 60                   # earlier recorded resets `exhaust` considers for relative messages (0 uses ±2 minutes)
-  land_hold_hours: 4                               # hours `land-check` holds a high-risk landing for a renewing cross-family review (0 disables)
+    flag_unapproved_fast: true  # flag fast usage without active approval
+  usage_cache_ttl_seconds: 300  # seconds `probe` reuses a cached Claude usage reading
+  quota_reset_timezone: null
+  relative_reset_lag_minutes: 60  # earlier recorded resets `exhaust` considers for relative messages (0 uses ±2 minutes)
+  land_hold_hours: 4  # hours `land-check` holds a high-risk landing for a renewing cross-family review (0 disables)
   evidence: null                                  # optional user evidence priorities, e.g. "red-green tests; browser screenshots on UI changes"
-  tier_floors: {T1: 20, T2: 40, T3: 50, T4: 57}   # optional override of references/selection.md floors
+  tier_floors: {T1: 20, T2: 40, T3: 50, T4: 57}
   select:
-    early_handback_limit: 2                       # 0 disables implementer demotion
-    early_handback_window_hours: 24               # lookback for distinct incomplete runs
-  escalation:                                      # orch.py escalate for workers
-    findings: 3                                   # findings that trigger escalation
-    max: 2                                        # escalations per item (0..3)
-  orchestrator:                                    # select --role orchestrator (references/orchestrator.md)
-    tiers: {0: T1, 1: T2, 2: T3}                   # coordination score -> orchestrator tier
-    max_effort: high                               # highest supported starting effort
-    defaults: {}                                   # starting effort per provider id, e.g. {codex: medium, claude: high}
-    ladder: auto                                   # auto | [provider:model@effort, ...]
-    max_escalations: 2                              # ladder keeps max_escalations + 1 same-provider rungs
-    unflagged_findings: 3                           # findings exposing a gap in the brief or plan that trigger orch.py escalate
-    phase_effort: off                               # on | off: select --phase shifts effort per phase (off until ~10 ledger runs)
+    early_handback_limit: 2  # 0 disables implementer demotion
+    early_handback_window_hours: 24  # lookback for distinct incomplete runs
+  escalation:
+    findings: 3
+    max: 2
+  orchestrator:
+    tiers: {0: T1, 1: T2, 2: T3}
+    max_effort: high
+    defaults: {}  # starting effort per provider id, e.g. {codex: medium, claude: high}
+    ladder: auto  # auto | [provider:model@effort, ...]
+    max_escalations: 2
+    unflagged_findings: 3  # escalate for findings that expose a gap in the orchestrator’s brief or plan
+    phase_effort: off  # on | off: select --phase shifts effort per phase (off until ~10 ledger runs)
   ledger:
-    usage_enabled: false                         # opt in to local usage and claim telemetry
-    usage_source_bytes: 67108864                  # maximum bytes per usage source file (64 MiB)
-    usage_max_rows: 10000                         # maximum usage rows across the ledger and archives
-    session_export_skip_ratio: 0.1                # action when invalid session rows exceed this share
-    usage_live_seconds: 300                       # maximum age of a live transcript tail (0 disables)
-    context_unknown_window_ratio: 0.5             # warn when the missing-window share exceeds this fraction
-    rotate_bytes: 0                              # 0 disables rotation during a ledger audit
-    repo_aliases: {}                             # old worktree basename -> canonical repo
-    daily_min_ratio: 0.5                         # compare with yesterday at the same local time; 0 disables
-    daily_min_baseline_rows: 20                  # minimum prior-day rows per metric for drop detection
-    daily_timezone: local                        # local | IANA time zone, e.g. UTC
+    usage_enabled: false
+    usage_source_bytes: 67108864  # maximum bytes per usage source file (64 MiB)
+    usage_max_rows: 10000  # maximum usage rows across the ledger and archives
+    session_export_skip_ratio: 0.1  # action when invalid session rows exceed this share
+    usage_live_seconds: 300  # maximum age of a live transcript tail (0 disables)
+    context_unknown_window_ratio: 0.5  # warn when the missing-window share exceeds this fraction
+    rotate_bytes: 0  # 0 disables rotation during a ledger audit
+    repo_aliases: {}  # old worktree basename -> canonical repo
+    daily_min_ratio: 0.5  # compare with yesterday at the same local time; 0 disables
+    daily_min_baseline_rows: 20  # minimum prior-day rows per metric for drop detection
+    daily_timezone: local  # local | IANA time zone, e.g. UTC
     friction_default_category: unknown
     friction_default_severity: P3
   history:
-    quality_events: false                         # include distinct events by context bucket
-    quality_window_minutes: 30                   # minutes after a turn in which an event can match
-    quality_min_turns: 5                         # per-bucket turns and total positives for comparison
-    quality_signals:                            # replace the event selectors, or use {} to disable derivation
+    quality_events: false  # include distinct events by context bucket
+    quality_window_minutes: 30  # minutes after a turn in which an event can match
+    quality_min_turns: 5  # per-bucket turns and total positives for comparison
+    quality_signals:  # replace the event selectors, or use {} to disable derivation
       review-round.result.findings: rework
       review-round.result.regression: rework
       review-round.result.design-gap: rework
@@ -74,85 +74,75 @@ preferences:
       board-nudge.reason.lag: missed_notice
       board-nudge.reason.stale: missed_notice
   context:
-    refresh_percent: 75                         # provisional share of context window; null disables
-    refresh_tokens: auto                        # auto uses refresh_percent; positive tokens override; null disables
+    refresh_percent: 75  # provisional share of context window; null disables
+    refresh_tokens: auto  # auto uses refresh_percent; positive tokens override; null disables
   tick:
-    interval_minutes: 30                        # schedule cadence and quiet tick spacing
-    jitter_seconds: 5                            # early tolerance for quiet credit, capped at half an interval
-    stall_minutes: 60                           # inactivity threshold when the work type has no override
-    stall_minutes_by_work_type: {}              # positive minute bounds, e.g. {reviewer: 45, verification: 90}
-    max_quiet_ticks: 12                          # stop after this many ticks without a crossing
-    pr_hold_hours: 24                            # held PR threshold
-    signal_timeout_seconds: 5                    # timeout per host signal command
-    signals: {}                                 # local name -> string argv, e.g. {memory: [memory-guard, status, "32"]}
+    interval_minutes: 30  # schedule cadence and quiet tick spacing
+    jitter_seconds: 5  # early tolerance for quiet credit, capped at half an interval
+    stall_minutes: 60  # inactivity threshold when the work type has no override
+    stall_minutes_by_work_type: {}  # positive minute bounds, e.g. {reviewer: 45, verification: 90}
+    max_quiet_ticks: 12  # stop after this many ticks without a crossing
+    pr_hold_hours: 24  # held PR threshold
+    signal_timeout_seconds: 5  # timeout per host signal command
+    # String argv lists with numeric arguments quoted. Exit 0 is clear, 1 tripped, others failed.
+    signals: {}  # e.g. {memory: [memory-guard, status, "32"]}
   supervision:
-    report_progress: on-state-change           # on-state-change | always
+    report_progress: on-state-change
   release:
-    notify: active-only                        # active-only | all | none
+    notify: active-only  # active-only | all | none
   followups:
-    expire_after_days: 7                       # days after recording or scheduled date (0 disables)
+    expire_after_days: 7  # days after the later of recording or scheduled date (0 disables)
   board:
-    close_after_days: 2                        # days after completion before suggesting plan close
-    stale_hours: 24                             # age marking an active plan stale
-    language: en                                # dashboard language tag
-    reconcile: false                            # board and tick opt in to forge reconciliation
-    default_repo: null                          # owner/repo if a plan has no Repo header
-    forge_cache_ttl_seconds: 1800                # reuse forge results (0 disables caching)
-    forge_batch_size: 100                       # refs per repo query and maximum inclusive range length
-    forge_timeout_seconds: 10                   # timeout per forge query
-    nudge_timezone: UTC                         # day boundary for board --nudge and all-plans tick claims
-    thread_id_max_chars: 200                     # maximum conversation ID length for item, routing, and batch tick
-    # Add local labels to a group, for example done: [done, merged, terminé].
-    state_prefixes:
+    close_after_days: 2  # days after completion before suggesting plan close
+    stale_hours: 24  # age marking an active plan stale
+    language: en  # dashboard language tag
+    reconcile: false  # board and tick opt in to forge reconciliation
+    default_repo: null  # owner/repo if a plan has no Repo header
+    forge_cache_ttl_seconds: 1800  # reuse forge results (0 disables caching)
+    forge_batch_size: 100  # refs per repo query and maximum inclusive range length
+    forge_timeout_seconds: 10  # timeout per forge query
+    nudge_timezone: UTC  # day boundary for board --nudge and all-plans tick claims
+    thread_id_max_chars: 200  # maximum conversation ID length for item, routing, and batch tick
+    state_prefixes:  # add local labels to the relevant group
       needs-owner: [needs owner, needs-owner, owner decision]
       in-progress: [in progress, in-progress, running, review, implementing, queued]
       pending: [pending, open, opened, backlog, not started, scheduled, observing, waiting, ready]
       done: [done, closed, complete, completed, landed, merged, cancelled, canceled, aborted]
       blocked: [blocked, failed, held, quota]
   review:
-    cross_family_high_risk: false              # require separate receipts on high risk; cross-family where discovery permits
-    allow_authorized_exception: false          # allow owner-recorded approval under the repo's existing exception process
-    authorized_exceptions: []                  # [{repo: example-app, ref: PR-1, base: FULL_SHA, head: FULL_SHA, approval: APPROVAL_URL}]
-    max_rounds: 3                               # apply the remaining-finding rule from this round
-    stop_on_regression: true                    # stop on a regression of the previous fix
+    cross_family_high_risk: false
+    allow_authorized_exception: false
+    authorized_exceptions: []  # see references/review.md under Review receipts
+    max_rounds: 3
+    stop_on_regression: true  # stop on a regression introduced by the previous fix
     after_cap_blocking: [regression-vs-base, security, data-loss]
-    after_cap_nonblocking: [follow-up, accepted-risk] # use [follow-up] to require issues
-    max_self_passes: 2                          # implementer passes before independent review (0 skips them)
-    signal: none                                # status:<context> | label:<name> | none
-    attest: reviewer                            # reviewer | orchestrator-with-run-id
+    after_cap_nonblocking: [follow-up, accepted-risk]  # use [follow-up] to require issues
+    max_self_passes: 2
+    signal: none
+    attest: reviewer
   refusal:
-    retries: 1                                  # same-instance retries for any refusal before switching instance
-    reword_first: true                          # retry with the brief reworded to state its real, legitimate purpose
-    max_families: 2                             # stop and report once refusals for one ref and role span this many families
-    patterns: {}                                 # additional structured refusal-value regexes by selector
-    text_patterns: {}                            # additional case-insensitive safety notice regexes by selector
-  rebalance: suggest                            # auto | suggest | off
-  worker_self_review: cheap                     # none | cheap | full (full allows an extra review if the brief says so)
-  prod_changes: delegate                        # delegate | direct-on-incident | ask
-  prod_window_override: ask                     # ask | allow
-  owner_language: null                          # language tag, defaults to the language of the owner's messages
-  report_acks: false                             # acknowledgments and resource releases stay silent by default
+    retries: 1
+    reword_first: true
+    max_families: 2
+    patterns: {}  # additional whole-value regexes by instance, backend, family, or "*"
+    text_patterns: {}  # additional case-insensitive message regexes by the same selectors
+  rebalance: suggest
+  worker_self_review: cheap
+  prod_changes: delegate  # delegate | direct-on-incident | ask
+  prod_window_override: ask
+  owner_language: null
+  report_acks: false
   retro:
-    max_groups_per_day: 3                        # shared filing/dispatch cap per repository in a rolling day
-    min_gap_hours: 6                             # minimum time between retro starts (0 disables)
-    bypass_severity: high                        # critical (P0) | high (P0/P1) | medium (P0-P2) | low (all) | off
+    max_groups_per_day: 3  # shared filing/dispatch cap per repository in a rolling day
+    min_gap_hours: 6
+    bypass_severity: high  # critical (P0) | high (P0/P1) | medium (P0-P2) | low (all) | off
 providers:
-  # id = provider id your harness uses for delegation.
-  # policy: ending | spend-first | normal | preserve | avoid
-  # status: ok | low | exhausted (exhaustion clears after all binding windows reset).
-  # probe: optional automatic quota source for `orch.py probe`.
+  # id is the canonical pool ID. policy: ending | spend-first | normal | preserve | avoid.
+  # status: ok | low | exhausted. A probe can supply observed windows and reset times.
   - id: provider-a
     policy: preserve
     status: ok
     probe: {kind: claude, config_dir: ~/.claude}
-    # When a child hits a limit or `orch.py probe` reaches exhausted_threshold (default 98%), the helper writes:
-    #   status: exhausted
-    #   used_percent: 100
-    #   window: 7d
-    #   resets_at: 2026-11-23T08:00:00+00:00
-    #   windows: one entry per reading with used_percent, window, resets_at, observed_at, and status
-    #   exhausted_until: 2026-11-23T08:00:00+00:00
-    #   status_note: "You've hit your weekly limit · resets Nov 23, 3am (America/New_York)"
     resets: weekly
   - id: subscription-b
     policy: normal
@@ -161,8 +151,8 @@ providers:
     resets: weekly
   - id: antigravity
     plan: Antigravity subscription
-    policy: spend-first       # use-it-or-lose-it quota
-    status: ok                # best status across groups (ok if any group is usable)
+    policy: spend-first
+    status: ok
     probe: {kind: antigravity}
     groups:
       - name: "Gemini Models"
@@ -186,11 +176,11 @@ providers:
     resets: 2026-12-01
   - id: codex
     # aliases: {codex-local: [work-account], t3: [workspace-account]}
-    # manual_reset: true     # user can reset this subscription when exhausted
+    # manual_reset: true  # for a subscription the owner can reset manually
     plan: ChatGPT subscription
-    policy: ending            # plan ending: spend it first
+    policy: ending
     status: ok
-    service_tier: default    # default | fast | fast-when-approved (uses preferences.approved_fast)
+    service_tier: default  # default | fast | fast-when-approved (uses preferences.approved_fast)
     probe: {kind: codex, codex_home: ~/.codex}
     renews: 2026-11-30
   - id: openai-api
@@ -198,7 +188,7 @@ providers:
     policy: avoid
     pay_per_use: true
     status: ok
-harnesses: {}                                      # no overlay by default; discovery remains authoritative
+harnesses: {}
 # Example overlay. Replace the harness ID and list canonical IDs under providers.
 # harnesses:
 #   example-harness:
@@ -208,7 +198,10 @@ harnesses: {}                                      # no overlay by default; disc
 #     routines: {tick: {interval_minutes: 30}}
 #     adapters: {snapshot: t3}
 
-# Provisional fallback reviews and scheduled resumes recorded in followups (`kind: ui-review | preferred-review | resume`):
+# Top-level followups use kind: ui-review | preferred-review | resume and a work ref.
+# needs: ui-ux-review, a family, !<family>/<tier>, a tier, a model ID, or any.
+# To scope it, use provider:<id>/<tier-or-model> or provider:<id>/<group>/<tier>.
+# For resume, optional after is a timestamp with offset. Set on_recovery only for quota waits.
 # followups:
 #   - kind: ui-review
 #     ref: "PR #42"

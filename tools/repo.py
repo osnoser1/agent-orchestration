@@ -122,7 +122,7 @@ ORCH_CORE = SKILL_PATH + "scripts/orch_core.py"
 ORCH_SOURCES = {ORCH_ENTRY, ORCH_CORE}
 CLI_SCRIPTS = (("orch", ORCH_ENTRY), ("repo", "tools/repo.py"))
 ORCH_LINE_WARNING = 250
-PR_SECTIONS = ("Generality", "Configurability", "Determinism")
+PR_SECTIONS = ("Generality", "Configurability", "Determinism", "Verification", "Not verified")
 CLI_MENTION_RE = re.compile(r"\b(orch|repo)\.py[ \t]+([a-z][a-z-]*)\b")
 CLI_FLAG_RE = re.compile(r"(?<![\w-])(--[a-z][a-z0-9-]*)")
 INLINE_CODE_RE = re.compile(r"`([^`\n]+)`")
@@ -750,7 +750,8 @@ def check_private_terms(root, report, run, terms_file=None):
         with open(terms_file, encoding="utf-8-sig") as fh:
             terms = {line.casefold() for line in map(str.strip, fh) if line and not line.startswith("#")}
     except FileNotFoundError:
-        report.note("private-terms: skipped (terms file missing)", compact=True)
+        report.note("private-terms: scan skipped; configure AO_PRIVATE_TERMS or "
+                    "~/.config/agent-orchestration/private-terms.txt (file missing)", compact=True)
         return
     except (OSError, UnicodeError):
         report.error("private-terms", "cannot read the terms file (AO_PRIVATE_TERMS)")
@@ -1512,7 +1513,7 @@ def self_test_cases():
 
 
 def pr_self_test_cases():
-    complete = "## Generality\nAny provider.\n## Configurability\n`limit` defaults to 3.\n## Determinism\n`orch.py` counts rows."
+    complete = "## Generality\nAny provider.\n## Configurability\n`limit` defaults to 3.\n## Determinism\n`orch.py` counts rows.\n## Verification\nOffline checks passed.\n## Not verified\nNo gaps."
     return [
         ("PR outside published skill", "", "", 0),
         ("PR body is complete", complete, "orch.py", 0),

@@ -555,7 +555,7 @@ class TestFileDiscovery(unittest.TestCase):
 
 
 class TestBaseGuard(unittest.TestCase):
-    COMPLETE_BODY = "## Generality\nAny provider.\n## Configurability\nFixed format.\n## Determinism\nCompare fragments.\n"
+    COMPLETE_BODY = "## Generality\nAny provider.\n## Configurability\nFixed format.\n## Determinism\nCompare fragments.\n## Verification\nOffline checks passed.\n## Not verified\nNo gaps.\n"
 
     def guards(self, root, body=COMPLETE_BODY):
         errors = repo.run_checks(root, base="HEAD").errors
@@ -565,6 +565,20 @@ class TestBaseGuard(unittest.TestCase):
         lines = []
         rc = repo.cmd_check_pr(root, "HEAD~1", os.path.join(root, "body.md"), out=lines.append)
         return errors, rc, lines
+
+    def test_pr_requires_verification_and_not_verified(self):
+        body = self.COMPLETE_BODY
+        self.assertEqual(list(repo.pr_body_errors(body)), [])
+        for section, content in (("Verification", "Offline checks passed."), ("Not verified", "No gaps.")):
+            with self.subTest(section=section):
+                self.assertEqual(
+                    list(repo.pr_body_errors(body.replace(f"## {section}\n{content}\n", ""))),
+                    [f"expected one ## {section} section"],
+                )
+                self.assertEqual(
+                    list(repo.pr_body_errors(body.replace(content, "<!-- Template guidance -->"))),
+                    [f"fill in ## {section}"],
+                )
 
     def test_checks_require_exactly_one_new_valid_fragment(self):
         cases = (

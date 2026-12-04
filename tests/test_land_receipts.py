@@ -47,9 +47,9 @@ class LandReceipts(unittest.TestCase):
                         "--run-id", run, "--result", "clean", "--evidence", "checks:green",
                         "--implementer", "engine-a", "--reviewer", f"{provider}:{model}@high", *self.range)
 
-    def land(self, *, risk="high", rc=0):
+    def land(self, *options, risk="high", rc=0):
         return self.cli("land-check", "--repo", str(self.checkout), "--ref", self.ref,
-                        "--risk", risk, *self.range, rc=rc)
+                        "--risk", risk, *self.range, *options, rc=rc)
 
     def test_delegation_and_confirmation_use_the_declared_role(self):
         args = ["--repo", str(self.checkout), "--base", self.base, "--role", "orchestrator", "--risk", "high"]
@@ -105,13 +105,15 @@ class LandReceipts(unittest.TestCase):
             assets.write_text("version: 1\npreferences:\n  review:\n    authorized_exceptions:\n"
                               f"      - {json.dumps(entry)}\n")
 
+        discovery = ("--available", "pool-a:engine-a,pool-b:engine-b")
+        owner_action = "ask the owner to record an authorized exception for this range"
         write_approval(approval)
-        self.land(rc=3)
+        self.assertNotIn(owner_action, self.land(*discovery, rc=3))
         self.policy.write_text('- Repo-name: example\n'
                                '- Review-options: {"cross_family_high_risk": true, "allow_authorized_exception": true}\n')
         self.assertIn("review receipt: authorized exception https://example.invalid/approval/7", self.land())
         write_approval({**approval, "head": self.base})
-        self.land(rc=3)
+        self.assertIn(owner_action, self.land(*discovery, rc=3))
         write_approval(approval)
         with self.policy.open("a") as output:
             output.write("- Review-signal: status:example-review\n")

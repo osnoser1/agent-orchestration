@@ -7,8 +7,5 @@
   "skills/agent-orchestration/references/selection.md": [
     "Effort knee and missing efforts",
     "Filter and ranking order"
-  ],
-  "skills/agent-orchestration/references/escalation.md": [
-    "Rules without Python"
   ]
 }
