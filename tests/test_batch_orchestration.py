@@ -36,12 +36,16 @@ class OrchestrationRegressionTests(RetroWorkspace):
                 self.assertEqual(self.rows()[-1]["provider"], provider)
                 self.assertEqual(self.rows()[-1]["error_excerpt"], message)
                 self.assertIn("next: retry", self.rows()[-1]["note"])
-                for run in ("second", "first"):
-                    rc, out = self.orch(*args, "--run-id", run)
-                    self.assertEqual(rc, 0, out)
-                    self.assertIn("action: rerun the original orch.py select for this item with the same inputs plus "
-                                  f"--role reviewer --exclude-provider {provider}, then follow its action line", out)
+                rc, out = self.orch(*args, "--run-id", "second")
+                self.assertEqual(rc, 0, out)
+                self.assertIn("action: rerun the original orch.py select for this item with the same inputs plus "
+                              f"--role reviewer --exclude-provider {provider}, then follow its action line", out)
                 self.assertIn("next: switch", self.rows()[-1]["note"])
+                rows = len(self.rows())
+                rc, out = self.orch(*args, "--run-id", "first")
+                self.assertEqual(rc, 0, out)
+                self.assertIn("retry on the same provider instance", out)
+                self.assertEqual(len(self.rows()), rows)
 
     def test_refusal_switches_after_retries_and_stops_at_the_family_limit(self):
         self.assets.write_text("providers: [{id: pool-a, policy: spend-first}, {id: pool-b, policy: spend-first}]\n")
@@ -131,6 +135,12 @@ class OrchestrationRegressionTests(RetroWorkspace):
         self.assertNotIn("--exclude-provider", out)
         row = self.rows()[-1]
         self.assertEqual((row["provider"], row["provider_given"]), (None, False))
+        before = len(self.rows())
+        rc, out = self.orch(*base, "--provider", "pool-z", "--run-id", "old-1")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("earlier refusals on this instance: 0/1; families refused: 0/2", out)
+        self.assertNotIn("--exclude-provider", out)
+        self.assertEqual(len(self.rows()), before)
         rc, out = self.orch(*base, "--provider", "unknown", "--run-id", "pool-1")
         rc, out = self.orch(*base, "--provider", "unknown", "--run-id", "pool-2")
         self.assertIn("--exclude-provider unknown", out)
@@ -139,6 +149,23 @@ class OrchestrationRegressionTests(RetroWorkspace):
         rc, out = self.orch(*base, "--provider", "unknown", "--run-id", "pool-2")
         self.assertEqual(len(self.rows()), before)
         self.assertIn("earlier refusals on this instance: 1/1", out)
+
+    def test_refusal_run_id_is_idempotent(self):
+        base = ("failure", "finish_reason: content_filter", "--ref", "repeat", "--known", ".*=>rerun")
+        rc, out = self.orch(*base, "--provider", "pool-a", "--model", "gpt-6-2-sol", "--run-id", "r1")
+        self.assertEqual(rc, 0, out)
+        before = len(self.rows())
+        rc, out = self.orch(*base, "--provider", "pool-b", "--model", "claude-sonnet-5-5", "--run-id", "r1")
+        self.assertEqual(rc, 1, out)
+        self.assertTrue(out.endswith("error: run r1 already recorded for pool-a\naction: rerun failure with a new --run-id\n"), out)
+        self.assertEqual(len(self.rows()), before)
+        self.assertEqual(self.orch("log", "--event", "complete", "--ref", "repeat", "--role", "reviewer", "--outcome", "ok")[0], 0)
+        before = len(self.rows())
+        rc, out = self.orch(*base, "--provider", "pool-a", "--model", "gpt-6-2-sol", "--run-id", "r1", "--full")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("earlier refusals on this instance: 0/1; families refused: 1/2", out)
+        self.assertEqual(len(self.rows()), before)
+        self.assertEqual(len([r for r in self.rows() if r.get("run_id") == "r1"]), 1)
 
     def test_refusal_exclusions_are_capped(self):
         self.assets.write_text("preferences: {refusal: {retries: 0}}\n")

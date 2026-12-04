@@ -9643,12 +9643,15 @@ def _refusal_failure(a, path, repo_dir, assets, now, ref, evidence, family=None)
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
         with _file_lock(os.path.realpath(path) + ".refusals.lock"):
             # Retries count per provider instance; the family limit counts only families recorded on each row.
-            attempts, recorded, same_run, refused, families, unattributed = 0, False, False, set(), set(), 0
+            # A run ID with a refusal row is idempotent: its decision is replayed from the ledger, never rewritten.
+            attempts_by, refused, families, unattributed, replay = {}, set(), set(), 0, None
             for _, row in _ledger_entries(path, strict=True):
                 if (row.get("repo"), row.get("ref"), _entry_role(row)) != (repo, ref, role):
                     continue
                 if row.get("event") == "friction" and row.get("category") == "refusal":
                     other = _refusal_row_provider(row)
+                    prior = attempts_by.get(other, 0)
+                    attempts_by[other] = prior + 1
                     if other is not None:
                         refused.add(other)
                     legacy_blank = other is None and "provider_given" not in row  # never a family
@@ -9656,14 +9659,18 @@ def _refusal_failure(a, path, repo_dir, assets, now, ref, evidence, family=None)
                         families.add(row["family"])
                     else:
                         unattributed += 1
-                    attempts += other == provider
-                    if run and run == row.get("run_id"):
-                        recorded, same_run = True, same_run or other == provider
+                    if run and replay is None and run == row.get("run_id"):
+                        replay = (other, prior, set(refused), set(families), unattributed)
                 elif row.get("event") == "complete" and row.get("outcome") == "ok":
-                    attempts, recorded, same_run, refused, families, unattributed = 0, False, False, set(), set(), 0
-            if same_run:
-                attempts -= 1
+                    attempts_by, refused, families, unattributed = {}, set(), set(), 0
+            if replay is not None:
+                recorded_provider, attempts, refused, families, unattributed = replay
+                if recorded_provider is not None and provider != recorded_provider:
+                    print(f"error: run {run} already recorded for {recorded_provider}")
+                    _action("rerun failure with a new --run-id")
+                    return 1
             else:
+                attempts = attempts_by.get(provider, 0)
                 if provider is not None:
                     refused.add(provider)
                 if family:
@@ -9673,7 +9680,7 @@ def _refusal_failure(a, path, repo_dir, assets, now, ref, evidence, family=None)
             count = len(families)
             final = count >= max_families and (count > 1 or attempts >= limit)
             step = "stop" if final else "retry" if attempts < limit else "switch"
-            if not recorded:
+            if replay is None:
                 row = {"event": "friction", "ts": now.isoformat(timespec="seconds"), "repo": repo, "ref": ref,
                        "category": "refusal", "severity": "P2", "role": role, "provider": provider,
                        "provider_given": provider is not None, "run_id": run,
