@@ -381,6 +381,24 @@ class TestRelease(unittest.TestCase):
     def test_dirty_tree(self):
         self.assertBlocked(FakeRun({("git", "status", "--porcelain"): (0, " M x\n")}), "working tree is not clean")
 
+    def test_release_lists_only_in_progress_owners_by_default(self):
+        root = Path(fixture_dir(self))
+        assets = root / "assets.yaml"
+        plans = root / "plans"
+        plans.mkdir()
+        template = ("## Current state\n- Owner thread: {owner}\n"
+                    "| ID | Item | State | Needs owner |\n|---|---|---|---|\n"
+                    "| work | Rollout | {state} | no |\n")
+        for owner, state in (("active", "in progress"), ("idle", "pending"), ("finished", "done")):
+            (plans / (owner + ".md")).write_text(template.format(owner=owner, state=state))
+        for mode, expected in (("active-only", {"active"}), ("all", {"active", "idle", "finished"}), ("none", set())):
+            assets.write_text("preferences:\n  release: {notify: " + mode + "}\nproviders: []\n")
+            with patch.dict(os.environ, {"AGENT_ORCHESTRATION_ASSETS": str(assets)}):
+                lines = []
+                self.assertEqual(repo.cmd_release(root, False, FakeRun(), ok_check, out=lines.append), 0)
+            self.assertEqual({line.removeprefix("release notice: ") for line in lines
+                              if line.startswith("release notice: ")}, expected)
+
     def test_detached_head_at_origin_main_releases(self):
         rc, lines = self.release(FakeRun({("git", "rev-parse", "--abbrev-ref", "HEAD"): (0, "HEAD\n")}))
         self.assertEqual(rc, 0, lines)

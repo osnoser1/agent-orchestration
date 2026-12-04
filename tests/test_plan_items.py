@@ -3,6 +3,7 @@ from datetime import datetime
 from hashlib import sha256
 import json
 import os
+import re
 import shlex
 import stat
 import sys
@@ -41,6 +42,93 @@ class PlanItems(unittest.TestCase):
     def board(self, *args, **kwargs):
         return json.loads(self.run_orch("board", "--json", *args, **kwargs))["plans"][0]
 
+    def test_reuses_answers_across_plans_and_routes_foreign_updates(self):
+        header = ("## Current state\n- Owner thread: {owner}\n"
+                  "| ID | Item | State | Needs owner | PR / issue |\n|---|---|---|---|---|\n")
+        self.plan.write_text(header.format(owner="owner-a") + "| task | Task | pending | yes: When? | acme/app#12 |\n")
+        other = self.plans / "other.md"
+        other.write_text(header.format(owner="owner-b") + "| copy | Task | pending | no | https://github.com/acme/app/issues/12 |\n")
+        board = self.run_orch("board", "--mine", "owner-a")
+        self.assertIn("owner-a", board)
+        self.assertIn("other", board)
+        output = self.run_orch("item", "other", "copy", "--state", "blocked")
+        self.assertIn("decide", output)
+        self.assertIn("owner-a", output)
+        self.run_orch("decide", "other", "copy", "Tomorrow")
+        board = self.run_orch("board", "--mine", "owner-a")
+        self.assertIn("Tomorrow", board)
+        self.assertIn("action: reuse decision", board)
+        selected = self.run_orch("select", "--plan", "sample", "--ref", "task",
+                                 "--complexity", "standard", "--risk", "low",
+                                 "--available", "codex:gpt-6-2-sol")
+        self.assertIn("action: reuse decision", selected)
+        board_json = json.loads(self.run_orch("board", "--mine", "owner-a", "--json"))
+        self.assertEqual(board_json["needs_owner"], 0)
+        self.assertEqual(board_json["plans"][0]["items"][0]["reuse_decision"], "Tomorrow")
+        selected = self.run_orch("select", "--ref", "acme/app#12", "--complexity", "standard",
+                                 "--risk", "low", "--available", "codex:gpt-6-2-sol")
+        self.assertIn("action: reuse decision", selected)
+
+    def test_closing_plan_preserves_audit_and_hides_it_from_board(self):
+        self.run_orch("item", "sample", "Open work", "--needs-owner", "When?", "--note", "Existing context")
+        (self.plans / "brief.md").write_text("# Brief\n")
+        output = self.run_orch("board")
+        self.assertNotIn("skipped", output)
+        self.run_orch("plan", "close", "sample", "--note", "Scope dropped")
+        stored = self.plan.read_text()
+        self.assertIn("done", stored)
+        self.assertIn("Existing context", stored)
+        self.assertIn("Scope dropped", stored)
+        self.assertNotIn("yes: When?", stored)
+        self.assertEqual(json.loads(self.run_orch("board", "--json"))["plans"], [])
+        self.run_orch("plan", "close", "sample", "--note", "Scope dropped")
+        self.assertEqual(self.plan.read_text(), stored)
+
+    def test_child_progress_reports_only_meaningful_changes_by_default(self):
+        item = json.loads(self.run_orch("item", "sample", "Work", "--new", "--json"))["id"]
+        for flags, want in (([], "silent"), (["--note", "Progress"], "silent"),
+                            (["--state", "in progress"], "report"), (["--state", "in progress"], "silent"),
+                            (["--failure-class", "tool"], "report"), (["--failure-class", "tool"], "silent"),
+                            (["--needs-owner", "When?"], "report")):
+            output = self.run_orch("item", "sample", item, "--from", "child-a", *flags)
+            self.assertEqual(output.splitlines()[-1], "action: " + want)
+
+    def test_expire_followups_uses_age_and_protects_future_work(self):
+        self.assets.write_text("providers: []\nfollowups:\n"
+                               "  - kind: resume\n    ref: old\n    needs: any\n    recorded_at: 2026-11-01T00:00:00Z\n"
+                               "  - kind: resume\n    ref: future\n    needs: any\n    after: 2027-01-01T00:00:00Z\n"
+                               "  - kind: resume\n    ref: undated\n    needs: any\n")
+        output = self.run_orch("select", "--complexity", "standard", "--risk", "low",
+                               "--available", "codex:gpt-6-2-sol")
+        self.assertIn("stale follow-ups omitted", output)
+        self.assertNotIn("[resume] old", output)
+        output = self.run_orch("followups", "--expire")
+        self.assertIn("action:", output)
+        self.assertNotIn("ref: old", self.assets.read_text())
+        self.assertIn("ref: future", self.assets.read_text())
+        self.assertIn("ref: undated", self.assets.read_text())
+
+    def test_board_repeats_version_notice_until_explicit_acknowledgement(self):
+        self.plan.write_text(HEADER + "- Owner thread: owner-a\n")
+        state = self.plans / ".skill-versions.json"
+        state.write_text(json.dumps({"owner-a": "0.0.1"}))
+        for _ in range(2):
+            output = self.run_orch("board", "--mine", "owner-a")
+            self.assertIn("skill updated v0.0.1→v", output)
+            self.assertIn("Release notices", output)
+        version = re.search(r"v0\.0\.1→v([\d.]+)", output)[1]
+        self.run_orch("board", "--mine", "owner-a", "--ack-version", version)
+        self.assertNotIn("skill updated", self.run_orch("board", "--mine", "owner-a"))
+        self.assertEqual(json.loads(state.read_text())["owner-a"], version)
+
+    def test_finished_plan_age_and_supervision_override(self):
+        self.assets.write_text("preferences:\n  board: {close_after_days: 1}\n"
+                               "  supervision: {report_progress: always}\nproviders: []\n")
+        row = json.loads(self.run_orch("item", "sample", "Finish rollout", "--state", "done", "--json"))
+        self.assertNotIn("close due", self.run_orch("board"))
+        self.assertIn("close due: sample", self.run_orch("board", now="2026-11-21T21:00:00Z"))
+        self.assertTrue(self.run_orch("item", "sample", row["id"], "--from", "worker").endswith("action: report\n"))
+
     def test_decide_routes_and_records_an_answer_without_overwriting_item_fields(self):
         self.plan.write_text(HEADER + "- Owner thread: owner-a\n", encoding="utf-8")
         row = json.loads(self.run_orch("item", "sample", "Prepare rollout", "--needs-owner", "Which scope?",
@@ -56,7 +144,7 @@ class PlanItems(unittest.TestCase):
         self.assertFalse(row["needs_owner"])
         self.assertEqual((row["state"], row["note"], row["threads"]), ("pending", "Keep this note", ["worker-a"]))
         self.assertEqual(row["decisions"], [
-            {"at": "2026-11-20T21:00:00+00:00", "text": r"Use A | B\C", "source": "other-thread"},
+            {"at": "2026-11-20T21:00:00+00:00", "text": r"Use A | B\C", "source": "other-thread", "question": "Which scope?"},
         ])
         self.assertEqual(json.loads(self.run_orch("item", "sample", item, "--json"))["decisions"], row["decisions"])
         self.assertIn("owner decision:", self.run_orch("board", "--mine", "owner-a"))

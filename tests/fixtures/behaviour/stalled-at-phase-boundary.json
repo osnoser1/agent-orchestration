@@ -11,8 +11,8 @@
   "passages": [
     [
       "SKILL.md",
-      "Phase boundary: run `orch.py board --mine <your-thread-id>` and follow its `action:` lines.",
-      "fa49946e94254140615f2984be01fe35795a52ea0b9a41a3b36abb864f4b84d6"
+      "Phase boundary: run `orch.py board --mine <your-thread-id>`",
+      "6fb34a5424459d6248a52bcfe2152b8a28afc66850ae8a31c62d25e0564f0a9e"
     ],
     [
       "references/supervision.md",

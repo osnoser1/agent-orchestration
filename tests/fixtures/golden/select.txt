@@ -1255,6 +1255,7 @@ followups:
     needs: T3
     after: 2026-11-25T00:02:00+00:00
     on_recovery: true
+    recorded_at: 2026-11-20T21:00:00+00:00
 === select --complexity standard --risk high --available spent:claude-opus-5-5,spent:gpt-6-2-sol,antigravity:claude-opus-5-5,codex:gpt-6-1-terra,codex:gpt-6-luna --ref item-standard-high --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
 tier T3 (>= 50)
@@ -1280,6 +1281,7 @@ followups:
     needs: T3
     after: 2026-11-25T00:02:00+00:00
     on_recovery: true
+    recorded_at: 2026-11-20T21:00:00+00:00
 === select --complexity hard --risk low --available spent:claude-opus-5-5,spent:gpt-6-2-sol,antigravity:claude-opus-5-5,codex:gpt-6-1-terra,codex:gpt-6-luna --ref item-hard-low --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
 followup recorded: [resume] item-hard-low (needs T3, after 2026-11-25T00:02:00+00:00)
@@ -1298,6 +1300,7 @@ followups:
     needs: T3
     after: 2026-11-25T00:02:00+00:00
     on_recovery: true
+    recorded_at: 2026-11-20T21:00:00+00:00
 === select --complexity hard --risk low --available spent:claude-opus-5-5,spent:gpt-6-2-sol,antigravity:claude-opus-5-5,codex:gpt-6-1-terra,codex:gpt-6-luna --ref item-hard-low --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
 tier T3 (>= 50)
@@ -1323,6 +1326,7 @@ followups:
     needs: T3
     after: 2026-11-25T00:02:00+00:00
     on_recovery: true
+    recorded_at: 2026-11-20T21:00:00+00:00
 === select --complexity hard --risk medium --available spent:claude-opus-5-5,spent:gpt-6-2-sol,antigravity:claude-opus-5-5,codex:gpt-6-1-terra,codex:gpt-6-luna --ref item-hard-medium --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
 followup recorded: [resume] item-hard-medium (needs T3, after 2026-11-25T00:02:00+00:00)
@@ -1341,6 +1345,7 @@ followups:
     needs: T3
     after: 2026-11-25T00:02:00+00:00
     on_recovery: true
+    recorded_at: 2026-11-20T21:00:00+00:00
 === select --complexity hard --risk medium --available spent:claude-opus-5-5,spent:gpt-6-2-sol,antigravity:claude-opus-5-5,codex:gpt-6-1-terra,codex:gpt-6-luna --ref item-hard-medium --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
 tier T3 (>= 50)
@@ -1366,6 +1371,7 @@ followups:
     needs: T3
     after: 2026-11-25T00:02:00+00:00
     on_recovery: true
+    recorded_at: 2026-11-20T21:00:00+00:00
 === select --complexity hard --risk high --available spent:claude-opus-5-5,spent:gpt-6-2-sol,antigravity:claude-opus-5-5,codex:gpt-6-1-terra,codex:gpt-6-luna --ref item-hard-high --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
 followup recorded: [resume] item-hard-high (needs T4, after 2026-11-25T00:02:00+00:00)
@@ -1384,6 +1390,7 @@ followups:
     needs: T4
     after: 2026-11-25T00:02:00+00:00
     on_recovery: true
+    recorded_at: 2026-11-20T21:00:00+00:00
 === select --complexity hard --risk high --available spent:claude-opus-5-5,spent:gpt-6-2-sol,antigravity:claude-opus-5-5,codex:gpt-6-1-terra,codex:gpt-6-luna --ref item-hard-high --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
 tier T4 (>= 57)
@@ -1409,6 +1416,7 @@ followups:
     needs: T4
     after: 2026-11-25T00:02:00+00:00
     on_recovery: true
+    recorded_at: 2026-11-20T21:00:00+00:00
 === select --complexity frontier --risk low --available spent:claude-opus-5-5,spent:gpt-6-2-sol,antigravity:claude-opus-5-5,codex:gpt-6-1-terra,codex:gpt-6-luna --ref item-frontier-low --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
 followup recorded: [resume] item-frontier-low (needs T4, after 2026-11-25T00:02:00+00:00)
@@ -1427,6 +1435,7 @@ followups:
     needs: T4
     after: 2026-11-25T00:02:00+00:00
     on_recovery: true
+    recorded_at: 2026-11-20T21:00:00+00:00
 === select --complexity frontier --risk low --available spent:claude-opus-5-5,spent:gpt-6-2-sol,antigravity:claude-opus-5-5,codex:gpt-6-1-terra,codex:gpt-6-luna --ref item-frontier-low --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
 tier T4 (>= 57)
@@ -1452,6 +1461,7 @@ followups:
     needs: T4
     after: 2026-11-25T00:02:00+00:00
     on_recovery: true
+    recorded_at: 2026-11-20T21:00:00+00:00
 === select --complexity frontier --risk medium --available spent:claude-opus-5-5,spent:gpt-6-2-sol,antigravity:claude-opus-5-5,codex:gpt-6-1-terra,codex:gpt-6-luna --ref item-frontier-medium --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
 followup recorded: [resume] item-frontier-medium (needs T4, after 2026-11-25T00:02:00+00:00)
@@ -1470,6 +1480,7 @@ followups:
     needs: T4
     after: 2026-11-25T00:02:00+00:00
     on_recovery: true
+    recorded_at: 2026-11-20T21:00:00+00:00
 === select --complexity frontier --risk medium --available spent:claude-opus-5-5,spent:gpt-6-2-sol,antigravity:claude-opus-5-5,codex:gpt-6-1-terra,codex:gpt-6-luna --ref item-frontier-medium --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
 tier T4 (>= 57)
@@ -1495,6 +1506,7 @@ followups:
     needs: T4
     after: 2026-11-25T00:02:00+00:00
     on_recovery: true
+    recorded_at: 2026-11-20T21:00:00+00:00
 === select --complexity frontier --risk high --available spent:claude-opus-5-5,spent:gpt-6-2-sol,antigravity:claude-opus-5-5,codex:gpt-6-1-terra,codex:gpt-6-luna --ref item-frontier-high --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
 followup recorded: [resume] item-frontier-high (needs T4, after 2026-11-25T00:02:00+00:00)
@@ -1513,6 +1525,7 @@ followups:
     needs: T4
     after: 2026-11-25T00:02:00+00:00
     on_recovery: true
+    recorded_at: 2026-11-20T21:00:00+00:00
 === select --complexity frontier --risk high --available spent:claude-opus-5-5,spent:gpt-6-2-sol,antigravity:claude-opus-5-5,codex:gpt-6-1-terra,codex:gpt-6-luna --ref item-frontier-high --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
 tier T4 (>= 57)
@@ -1538,6 +1551,7 @@ followups:
     needs: T4
     after: 2026-11-25T00:02:00+00:00
     on_recovery: true
+    recorded_at: 2026-11-20T21:00:00+00:00
 === select --complexity hard --risk high --available spent:claude-opus-5-5,spent:gpt-6-2-sol,antigravity:claude-opus-5-5,codex:gpt-6-1-terra,codex:gpt-6-luna --ui --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
 followup recorded: [resume] current-task (needs T4, after 2026-11-25T00:02:00+00:00)
@@ -1556,6 +1570,7 @@ followups:
     needs: T4
     after: 2026-11-25T00:02:00+00:00
     on_recovery: true
+    recorded_at: 2026-11-20T21:00:00+00:00
 === select --complexity hard --risk high --available spent:claude-opus-5-5,spent:gpt-6-2-sol,antigravity:claude-opus-5-5,codex:gpt-6-1-terra,codex:gpt-6-luna --ui --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
 tier T4 (>= 57)
@@ -1581,6 +1596,7 @@ followups:
     needs: T4
     after: 2026-11-25T00:02:00+00:00
     on_recovery: true
+    recorded_at: 2026-11-20T21:00:00+00:00
 === select --complexity hard --risk high --available spent:claude-opus-5-5,spent:gpt-6-2-sol,antigravity:claude-opus-5-5,codex:gpt-6-1-terra,codex:gpt-6-luna --ui --fallback defer --ref ui-1 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
 followup recorded: [resume] ui-1 (needs T4, after 2026-11-25T00:02:00+00:00)
@@ -1599,6 +1615,7 @@ followups:
     needs: T4
     after: 2026-11-25T00:02:00+00:00
     on_recovery: true
+    recorded_at: 2026-11-20T21:00:00+00:00
 === select --complexity hard --risk high --available spent:claude-opus-5-5,spent:gpt-6-2-sol,antigravity:claude-opus-5-5,codex:gpt-6-1-terra,codex:gpt-6-luna --ui --fallback defer --ref ui-1 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
 tier T4 (>= 57)
@@ -1624,6 +1641,7 @@ followups:
     needs: T4
     after: 2026-11-25T00:02:00+00:00
     on_recovery: true
+    recorded_at: 2026-11-20T21:00:00+00:00
 === select --complexity hard --risk high --available spent:claude-opus-5-5,spent:gpt-6-2-sol,antigravity:claude-opus-5-5,codex:gpt-6-1-terra,codex:gpt-6-luna --prefer-family openai --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
 followup recorded: [resume] current-task (needs T4, after 2026-11-25T00:02:00+00:00)
@@ -1642,6 +1660,7 @@ followups:
     needs: T4
     after: 2026-11-25T00:02:00+00:00
     on_recovery: true
+    recorded_at: 2026-11-20T21:00:00+00:00
 === select --complexity hard --risk high --available spent:claude-opus-5-5,spent:gpt-6-2-sol,antigravity:claude-opus-5-5,codex:gpt-6-1-terra,codex:gpt-6-luna --prefer-family openai --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
 tier T4 (>= 57)
@@ -1667,6 +1686,7 @@ followups:
     needs: T4
     after: 2026-11-25T00:02:00+00:00
     on_recovery: true
+    recorded_at: 2026-11-20T21:00:00+00:00
 === select --complexity hard --risk high --available spent:claude-opus-5-5,spent:gpt-6-2-sol,antigravity:claude-opus-5-5,codex:gpt-6-1-terra,codex:gpt-6-luna --fail-on-low --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
 followup recorded: [resume] current-task (needs T4, after 2026-11-25T00:02:00+00:00)
@@ -1686,6 +1706,7 @@ followups:
     after: 2026-11-25T00:02:00+00:00
     on_recovery: true
     fail_on_low: true
+    recorded_at: 2026-11-20T21:00:00+00:00
 === select --complexity hard --risk high --available spent:claude-opus-5-5,spent:gpt-6-2-sol,antigravity:claude-opus-5-5,codex:gpt-6-1-terra,codex:gpt-6-luna --fail-on-low --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
 tier T4 (>= 57)
@@ -1712,6 +1733,7 @@ followups:
     after: 2026-11-25T00:02:00+00:00
     on_recovery: true
     fail_on_low: true
+    recorded_at: 2026-11-20T21:00:00+00:00
 === select --complexity hard --risk high --available spent:claude-opus-5-5,spent:gpt-6-2-sol,antigravity:claude-opus-5-5,codex:gpt-6-1-terra,codex:gpt-6-luna --below-tier proceed --ref bt-1 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
 followup recorded: [resume] bt-1 (needs T4, after 2026-11-25T00:02:00+00:00)
@@ -1730,6 +1752,7 @@ followups:
     needs: T4
     after: 2026-11-25T00:02:00+00:00
     on_recovery: true
+    recorded_at: 2026-11-20T21:00:00+00:00
 === select --complexity hard --risk high --available spent:claude-opus-5-5,spent:gpt-6-2-sol,antigravity:claude-opus-5-5,codex:gpt-6-1-terra,codex:gpt-6-luna --below-tier proceed --ref bt-1 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
 tier T4 (>= 57)
@@ -1754,6 +1777,7 @@ followups:
     needs: T4
     after: 2026-11-25T00:02:00+00:00
     on_recovery: true
+    recorded_at: 2026-11-20T21:00:00+00:00
 === select --complexity hard --risk high --available spent:claude-opus-5-5,spent:gpt-6-2-sol,antigravity:claude-opus-5-5,codex:gpt-6-1-terra,codex:gpt-6-luna --below-tier wait --ref bt-2 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 4
 note: provider exhausted: spent (2)
@@ -1772,6 +1796,7 @@ followups:
     needs: T4
     after: 2026-11-25T00:02:00+00:00
     on_recovery: true
+    recorded_at: 2026-11-20T21:00:00+00:00
 === select --complexity hard --risk high --available spent:claude-opus-5-5,spent:gpt-6-2-sol,antigravity:claude-opus-5-5,codex:gpt-6-1-terra,codex:gpt-6-luna --below-tier wait --ref bt-2 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 4
 tier T4 (>= 57)
@@ -1795,6 +1820,7 @@ followups:
     needs: T4
     after: 2026-11-25T00:02:00+00:00
     on_recovery: true
+    recorded_at: 2026-11-20T21:00:00+00:00
 === select --role reviewer --complexity standard --risk low --implementer gpt-6-2-sol --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
 action: dispatch reviewer antigravity/gemini-4-neon @ low (service_tier=default) now
@@ -2112,6 +2138,7 @@ followups:
   - kind: preferred-review
     ref: current-task
     needs: "!anthropic/T4"
+    recorded_at: 2026-11-20T21:00:00+00:00
 === select --role reviewer --complexity standard --risk high --implementer claude-opus-5-5 --available claudeAgent_secondary_01:claude-opus-5-5,claudeAgent_secondary_01:claude-haiku-5-5,spent:gpt-6-2-sol,antigravity:gemini-4-hydrogen,antigravity:claude-sonnet-5-5,openai-api:gpt-6-2-sol --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
 tier T3 (>= 50); reviewer tier T4 (>= 57)
@@ -2130,6 +2157,7 @@ followups:
   - kind: preferred-review
     ref: current-task
     needs: "!anthropic/T4"
+    recorded_at: 2026-11-20T21:00:00+00:00
 === select --role reviewer --complexity hard --risk medium --implementer claude-opus-5-5 --available claudeAgent_secondary_01:claude-opus-5-5,claudeAgent_secondary_01:claude-haiku-5-5,spent:gpt-6-2-sol,antigravity:gemini-4-hydrogen,antigravity:claude-sonnet-5-5,openai-api:gpt-6-2-sol --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
 action: dispatch reviewer antigravity/gemini-4-hydrogen @ high (service_tier=default) now
@@ -2167,6 +2195,7 @@ followups:
   - kind: preferred-review
     ref: current-task
     needs: "!anthropic/T4"
+    recorded_at: 2026-11-20T21:00:00+00:00
 === select --role reviewer --complexity frontier --risk high --implementer claude-opus-5-5 --available claudeAgent_secondary_01:claude-opus-5-5,claudeAgent_secondary_01:claude-haiku-5-5,spent:gpt-6-2-sol,antigravity:gemini-4-hydrogen,antigravity:claude-sonnet-5-5,openai-api:gpt-6-2-sol --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
 tier T4 (>= 57); reviewer tier T4 (>= 57)
@@ -2185,6 +2214,7 @@ followups:
   - kind: preferred-review
     ref: current-task
     needs: "!anthropic/T4"
+    recorded_at: 2026-11-20T21:00:00+00:00
 === select --role reviewer --complexity standard --risk low --implementer gemini-4-neon --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
 action: dispatch reviewer codex/gpt-6.2-sol @ low (service_tier=default) now
@@ -2765,6 +2795,7 @@ followups:
     needs: provider:spent/gpt-6-2-sol
     after: 2026-11-25T00:02:00+00:00
     on_recovery: true
+    recorded_at: 2026-11-20T21:00:00+00:00
 === select --role orchestrator --coordination 2 --available spent:claude-opus-5-5,spent:gpt-6-2-sol,antigravity:claude-opus-5-5,codex:gpt-6-1-terra,codex:gpt-6-luna --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 4
 NO CANDIDATE:
@@ -2787,6 +2818,7 @@ followups:
     needs: provider:spent/gpt-6-2-sol
     after: 2026-11-25T00:02:00+00:00
     on_recovery: true
+    recorded_at: 2026-11-20T21:00:00+00:00
 === select --role orchestrator --coordination 1 --phase plan --current claudeAgent:claude-opus-5-5@high --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
 orchestrator tier T2 (>= 40; coordination 1)
@@ -3279,6 +3311,7 @@ followups:
     needs: provider:spent/gpt-6-2-sol
     after: 2026-11-25T00:02:00+00:00
     on_recovery: true
+    recorded_at: 2026-11-20T21:00:00+00:00
 === select --role orchestrator --coordination 2 --available spent:claude-opus-5-5,spent:gpt-6-2-sol,antigravity:claude-opus-5-5,codex:gpt-6-1-terra,codex:gpt-6-luna --assets <TMP>/quota-orch.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 4
 NO CANDIDATE:
@@ -3301,6 +3334,7 @@ followups:
     needs: provider:spent/gpt-6-2-sol
     after: 2026-11-25T00:02:00+00:00
     on_recovery: true
+    recorded_at: 2026-11-20T21:00:00+00:00
 === select --role orchestrator --coordination 1 --phase plan --current claudeAgent:claude-opus-5-5@high --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --assets <TMP>/quota-orch.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
 orchestrator tier T2 (>= 40; coordination 1)
@@ -3469,6 +3503,7 @@ followups:
     needs: provider:subscription-b/claude-opus-5-5
     after: 2026-11-20T22:02:00+00:00
     on_recovery: true
+    recorded_at: 2026-11-20T21:00:00+00:00
 === select --complexity hard --risk medium --ref worker-1 --available provider-a:claude-opus-5-5,subscription-b:claude-opus-5-5 --assets <TMP>/quota-pace.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
 tier T3 (>= 50)
@@ -3483,6 +3518,7 @@ followups:
     needs: provider:subscription-b/claude-opus-5-5
     after: 2026-11-20T22:02:00+00:00
     on_recovery: true
+    recorded_at: 2026-11-20T21:00:00+00:00
 === select --complexity hard --risk medium --ref worker-1 --available provider-a:claude-opus-5-5,subscription-b:claude-opus-5-5 --assets <TMP>/quota-pace.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T22:02:00Z
 rc: 0
 note: over pace: 43% used, 12% of 7d elapsed: provider-a:claude-opus-5-5

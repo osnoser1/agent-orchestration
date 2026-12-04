@@ -305,6 +305,11 @@ class OrchContract(unittest.TestCase):
         ]
         decision_plan = w.write("## Current state\n- Owner thread: plan-owner\n"
                                 + Path(item_plan).read_text().split("\n", 1)[1], "decisions.md")
+        close_plan = w.write(Path(decision_plan).read_text(), "close.md")
+        cases["plan"] = [
+            Case(["plan", "close", close_plan, "--note", "Batch finished", *w.common()],
+                 1, ORCH_FINAL, env=env, cwd=w.dir, shows=("action: none; plan closed",)),
+        ]
         cases["decide"] = [
             Case(["decide", decision_plan, "i-9ab8da42", "Use the current scope", "--source", "another-thread", *w.common()],
                  2, ORCH_FINAL, env=env, cwd=w.dir, shows=("action: send the message above to plan-owner",)),
@@ -313,7 +318,7 @@ class OrchContract(unittest.TestCase):
         ]
         cases["board"] = [
             Case(["board", "--plans-dir", plans], 13, re.compile(r"^(action|ok): \S"), last="p29: item", env=env, cwd=w.dir,
-                 shows=("board: 30 plan(s), 150 item(s), 30 need the owner; skipped 30 file(s)", "action: bring the 30 owner decision(s)")),
+                 shows=("board: 30 plan(s), 150 item(s), 30 need the owner", "action: bring the 30 owner decision(s)")),
             Case(["board", "--plans-dir", os.path.join(w.dir, "x" * 300)], 2, re.compile(r"^(action|ok): \S"), env=env, cwd=w.dir),
             Case(["board", "--plans-dir", plans, "--publish", os.path.join(w.dir, "missing", "board.json")],
                  1, CHECK_FINAL, rc=1, env=env, cwd=w.dir),

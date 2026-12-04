@@ -1,7 +1,7 @@
 === board --plans-dir <TMP> --now 2026-11-20T21:00:00Z
 rc: 0
-board: 4 plan(s), 3 item(s), 1 need the owner; 1 open thread(s); skipped 1 file(s) without Current state
-plan-items: B checkout copy fixes | ready, held | #751 | needs owner: yes, approve the confirm-lane merge | B: needs-owner, blocked | plan <TMP>/plan-items.md | item B
+board: 4 plan(s), 3 item(s), 1 need the owner; 1 open thread(s)
+plan-items: B checkout copy fixes | ready, held | #751 | needs owner: yes, approve the confirm-lane merge | B: needs-owner, blocked | plan <TMP>/plan-items.md | item B | owner: unknown owner
 plan-items: A cart badge count fix | landed | #748 | needs owner: no | A: done, finished
 plan-items: C price rounding in receipts | review | #752 | needs owner: ? (maybe) | C: in-progress, blocked (invalid Needs owner cell)
 plan-bounded: no Items table in Current state
@@ -10,8 +10,8 @@ worker: worker-1 | implementer | running | PR-2
 action: bring the 1 owner decision(s) to the owner, one line each (SKILL.md Step 7); add an Items table to 2 plan(s) and fix 1 Needs owner cell(s) (references/supervision.md#items-table)
 === board --plans-dir <TMP> --now 2026-11-20T21:00:00Z --full
 rc: 0
-board: 4 plan(s), 3 item(s), 1 need the owner; 1 open thread(s); skipped 1 file(s) without Current state
-plan-items: B checkout copy fixes | ready, held | #751 | needs owner: yes, approve the confirm-lane merge | B: needs-owner, blocked | plan <TMP>/plan-items.md | item B
+board: 4 plan(s), 3 item(s), 1 need the owner; 1 open thread(s)
+plan-items: B checkout copy fixes | ready, held | #751 | needs owner: yes, approve the confirm-lane merge | B: needs-owner, blocked | plan <TMP>/plan-items.md | item B | owner: unknown owner
 plan-items: A cart badge count fix | landed | #748 | needs owner: no | A: done, finished
 plan-items: C price rounding in receipts | review | #752 | needs owner: ? (maybe) | C: in-progress, blocked (invalid Needs owner cell)
 plan-bounded: no Items table in Current state
@@ -95,7 +95,14 @@ rc: 0
      "threads": [],
      "needs_owner": true,
      "updated_at": null,
-     "plan_path": "<TMP>/plan-items.md"
+     "plan_path": "<TMP>/plan-items.md",
+     "decision_plans": [
+      {
+       "plan": "plan-items",
+       "item": "B",
+       "owner": "unknown owner"
+      }
+     ]
     },
     {
      "item": "C price rounding in receipts",
@@ -229,7 +236,14 @@ rc: 0
      "threads": [],
      "needs_owner": true,
      "updated_at": null,
-     "plan_path": "<TMP>/plan-items.md"
+     "plan_path": "<TMP>/plan-items.md",
+     "decision_plans": [
+      {
+       "plan": "plan-items",
+       "item": "B",
+       "owner": "unknown owner"
+      }
+     ]
     },
     {
      "item": "C price rounding in receipts",
@@ -292,8 +306,8 @@ rc: 0
 }
 === board --plans-dir <TMP> --publish <TMP>/board.json --now 2026-11-20T21:00:00Z
 rc: 0
-board: 4 plan(s), 3 item(s), 1 need the owner; 1 open thread(s); skipped 1 file(s) without Current state
-plan-items: B checkout copy fixes | ready, held | #751 | needs owner: yes, approve the confirm-lane merge | B: needs-owner, blocked | plan <TMP>/plan-items.md | item B
+board: 4 plan(s), 3 item(s), 1 need the owner; 1 open thread(s)
+plan-items: B checkout copy fixes | ready, held | #751 | needs owner: yes, approve the confirm-lane merge | B: needs-owner, blocked | plan <TMP>/plan-items.md | item B | owner: unknown owner
 plan-items: A cart badge count fix | landed | #748 | needs owner: no | A: done, finished
 plan-items: C price rounding in receipts | review | #752 | needs owner: ? (maybe) | C: in-progress, blocked (invalid Needs owner cell)
 plan-bounded: no Items table in Current state
@@ -302,8 +316,8 @@ worker: worker-1 | implementer | running | PR-2
 action: bring the 1 owner decision(s) to the owner, one line each (SKILL.md Step 7); add an Items table to 2 plan(s) and fix 1 Needs owner cell(s) (references/supervision.md#items-table)
 === board --plans-dir <TMP> --publish <TMP>/board.json --now 2026-11-20T21:00:00Z --full
 rc: 0
-board: 4 plan(s), 3 item(s), 1 need the owner; 1 open thread(s); skipped 1 file(s) without Current state
-plan-items: B checkout copy fixes | ready, held | #751 | needs owner: yes, approve the confirm-lane merge | B: needs-owner, blocked | plan <TMP>/plan-items.md | item B
+board: 4 plan(s), 3 item(s), 1 need the owner; 1 open thread(s)
+plan-items: B checkout copy fixes | ready, held | #751 | needs owner: yes, approve the confirm-lane merge | B: needs-owner, blocked | plan <TMP>/plan-items.md | item B | owner: unknown owner
 plan-items: A cart badge count fix | landed | #748 | needs owner: no | A: done, finished
 plan-items: C price rounding in receipts | review | #752 | needs owner: ? (maybe) | C: in-progress, blocked (invalid Needs owner cell)
 plan-bounded: no Items table in Current state

@@ -20,7 +20,9 @@ Start the section (recommended) with the prose intro line `Repository policy for
 | `Context` | JSON object with optional positive integer `refresh_tokens` | Overrides `preferences.context.refresh_tokens` (default `null`, disabled) for batch-boundary context refresh. |
 | `Tick` | JSON object with optional positive integers `interval_minutes`, `stall_minutes`, `max_quiet_ticks`, `pr_hold_hours`, `signal_timeout_seconds`, non-negative `jitter_seconds` (integer), `stall_minutes_by_work_type` (lowercase slug to positive minutes), and `signals` (array of local signal names) | Overrides `preferences.tick`. The repo can only lower the user timeout. Work type overrides merge by type. Defaults in `references/supervision.md`. |
 | `Surface` | JSON object with optional [surface settings](#surface-settings) | Overrides `preferences.surface` for `orch.py surface` and implementation routing with `scope`. |
-| `Board` | JSON object with the optional [board settings](#board-settings) below | Overrides `preferences.board` for `board`, `item`, `report`, and `tick` in the current checkout or `--repo DIR`. |
+| `Supervision` | JSON object with optional `report_progress` (`on-state-change` or `always`) | Overrides `preferences.supervision.report_progress` (default `on-state-change`) for child progress relays. |
+| `Release` | JSON object with optional `notify` (`active-only`, `all`, or `none`) | Overrides `preferences.release.notify` (default `active-only`) for the maintainer's release recipient list. |
+| `Board` | JSON object with the optional [board settings](#board-settings) below | Overrides `preferences.board` for plan state, decision routing, and board commands in the current checkout or `--repo DIR`. |
 | `Review-options` | JSON object with optional positive integer `max_rounds`, boolean `stop_on_regression`, `after_cap_blocking` array of distinct `regression-vs-base`, `security`, or `data-loss` values, `after_cap_nonblocking` array containing `follow-up` and optionally `accepted-risk`, and non-negative integer `max_self_passes` | Overrides `preferences.review`. Use `[]` for an empty blocking list and `["follow-up"]` to require issues. Also accepts booleans `cross_family_high_risk` and `allow_authorized_exception` (both default `false`, see [review receipts](review.md#review-receipts)). `by_harness` maps a harness ID to `{"cross_family_high_risk": true|false}`; see [precedence](harness-settings.md#review-requirement). |
 | `Refusal` | JSON object with optional nonnegative integer `retries` | Overrides `preferences.refusal.retries`. |
 | `Review-skip` | `;`-separated `provider-instance -> repo-relative-glob` entries | Excludes instances from reviewer selection for matching `--paths`. Omitted means no skips. |
@@ -56,6 +58,7 @@ Add the `Retro land` line only after the repo's agents and CI run agent-orchestr
 
 Set these keys under `preferences.board` in assets or in the project policy's `Board` object.
 
+- `close_after_days` (default `2`). Non-negative integer. Days after all items are done before the board suggests closing the plan. Use `0` for immediate eligibility.
 - `stale_hours` (default `24`). Positive integer. Age of active plan data that marks it stale.
 - `language` (default `en`). Dashboard language tag.
 - `reconcile` (default `false`). Boolean. Enables forge reads for the board and supervision. Use `orch.py board --reconcile` for a one-off read. `item sync` opts in itself.

@@ -191,6 +191,10 @@ def matrix():
         ["item", "sync", item_plan, "--now", NOW],
         ["item", "handoff", item_plan, "--now", NOW],
     ]
+    plan = [
+        ["plan", "close", "<TMP>/decision-plans/example.md", "--note", "Scope dropped", "--now", NOW],
+        ["plan", "close", "<TMP>/missing.md", "--note", "Batch complete", "--now", NOW],
+    ]
     decide = [
         ["decide", "<TMP>/decision-plans/example.md", "review", "Use the current scope", "--source", "other-thread", "--now", NOW],
         ["decide", "<TMP>/decision-plans/example.md", "missing", "Use the current scope", "--now", NOW],
@@ -231,7 +235,7 @@ def matrix():
     t3_sessions = [["export-sessions", "--from", "t3", "--state-db", f"<TMP>/{state}", "--out", "<TMP>/t3-sessions.json"]
                    for state in ("t3-state.sqlite", "missing.sqlite")]
     return {"usage": usage, "export-sessions": t3_sessions, "policy": policy, "decide": decide, "schedule-codex": schedule, "snapshot": snapshot, "scope": scope, "select": sel, "classify": classify, "surface": surface, "history": history, "launch": launch, "escalate": escalate, "land-check": land_check,
-            "item": item, "plan-check": plan_check, "retro-check": retro_check, "exhaust": exhaust, "tick": tick, "ledger-check": ledger_check,
+            "item": item, "plan": plan, "plan-check": plan_check, "retro-check": retro_check, "exhaust": exhaust, "tick": tick, "ledger-check": ledger_check,
             "review-round": review_round, "rebalance": rebalance, "prod-check": prod_check, "report": report,
             "board": [["board", "--plans-dir", "<TMP>", *flags, "--now", NOW] for flags in ([], ["--json"], ["--publish", "<TMP>/board.json"])]
                      + [["board", "--assets", "<TMP>/quota.yaml"]]}
