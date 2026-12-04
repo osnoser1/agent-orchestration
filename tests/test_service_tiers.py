@@ -201,3 +201,72 @@ class ServiceTierTests(unittest.TestCase):
         self.configure(pool, f"  approved_fast: [{{target: pool-a, until: {NOW}}}]\n")
         self.assertIn("profiles.worker.service_tier to default", self.cli("check").splitlines()[-1])
         self.assertEqual(config.read_text(encoding="utf-8"), profile)
+
+    def test_pool_policy_agrees_across_select_and_audits(self):
+        config = self.root / "config.toml"
+        config.write_text('service_tier = "priority"\n', encoding="utf-8")
+        source = self.root / "t3.json"
+        source.write_text(json.dumps({"threadId": "worker-a", "recentRuns": [
+            {"runId": "run-a", "providerInstanceId": "pool-a", "status": "completed",
+             "completedAt": NOW, "effectiveServiceTier": "priority"},
+        ]}), encoding="utf-8")
+        snapshot = self.snapshot(**{"worker-a": "running"})
+        for policy, approval, permitted in (
+            ("fast", "", True),
+            ("fast-when-approved", "", False),
+            ("fast-when-approved", f"  approved_fast: [{{target: pool-a, until: {NOW}}}]\n", False),
+        ):
+            with self.subTest(policy=policy, approval=approval):
+                pools = f"""providers:
+  - id: pool-a
+    service_tier: {policy}
+    probe: {{kind: codex, codex_home: {self.root}}}
+"""
+                self.configure(pools, approval)
+                self.ledger.unlink(missing_ok=True)
+                out = self.cli("select", "--complexity", "standard", "--risk", "low",
+                               "--available", "pool-a:gpt-6-2-sol")
+                self.assertIn("service_tier=fast" if permitted else "service_tier=default", out.splitlines()[-1])
+                self.assertEqual("action: restore" not in self.cli("check"), permitted)
+                for audit in (("history", "--usage"), ("tick", str(snapshot))):
+                    self.ledger.unlink(missing_ok=True)
+                    self.cli("usage", "--from", "t3", "--input", str(source))
+                    self.assertEqual("switch worker-a" not in self.cli(*audit), permitted)
+                    self.assertEqual(not self.rows("friction"), permitted)
+
+    def test_t3_unknown_pool_uses_driver_or_catalog_model_family(self):
+        source = self.root / "t3.json"
+        source.write_text(json.dumps({"threads": [
+            {"threadId": thread, "recentRuns": [{
+                "runId": f"run-{thread}", "providerInstanceId": "opaque-instance", "status": "completed",
+                "completedAt": NOW, "effectiveServiceTier": tier, **evidence
+            }]} for thread, tier, evidence in (
+                ("driver-worker", "FLEX", {"driverKind": "codex"}),
+                ("model-worker", "flex", {"executedModel": "gpt-6.2-sol"}),
+                ("fast-worker", "ultrafast", {"executedModel": "gpt-6.2-sol"}),
+            )
+        ]}), encoding="utf-8")
+        self.snapshot(**{f"{name}-worker": "running" for name in ("driver", "model", "fast")})
+        self.cli("usage", "--from", "t3", "--input", str(source))
+        out = self.cli("history", "--usage")
+        self.assertIn("switch fast-worker to default", out)
+        self.assertNotIn("switch driver-worker", out)
+        self.assertNotIn("switch model-worker", out)
+        self.assertEqual(len(self.rows("friction")), 1)
+
+    def test_claude_select_and_launch_use_standing_fast_policy(self):
+        self.configure("providers: [{id: claudeAgent, service_tier: fast}]\n")
+        self.assertIn("service_tier=fast", self.cli("select", "--complexity", "standard", "--risk", "low",
+                                                     "--available", "claudeAgent:claude-opus-5-5"))
+        (self.root / "brief.md").write_text("GOAL: Review the example.\n", encoding="utf-8")
+        spec = self.root / "worker.launch.yaml"
+        spec.write_text("""version: 1
+role: implementer
+title: example
+brief: brief.md
+rubric: {size: 0, uncertainty: 0, deps: 0, consequences: 0, verification: 0, coordination: 0}
+available: [claudeAgent:claude-opus-5-5]
+""", encoding="utf-8")
+        self.cli("launch", str(spec), "--no-probe")
+        payload = json.loads((self.root / "worker.payload.json").read_text(encoding="utf-8"))
+        self.assertIn({"id": "fastMode", "value": True}, payload["modelSelection"]["options"])

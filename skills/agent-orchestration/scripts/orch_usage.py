@@ -37,6 +37,7 @@ class Observation(NamedTuple):
     service_tier: str = None
     provider: str = None
     started: str = None
+    provider_driver: str = None
 
 
 class SessionWindow(NamedTuple):
@@ -205,7 +206,8 @@ def _t3_observation(thread, run):
     return Observation(run.get("runId"), run.get("threadId") or thread, run.get("completedAt"), values,
                        run.get("executedModel"), _metric(usage.get("contextWindow"), positive=True), run.get("model"),
                        service_tier=run.get("effectiveServiceTier") or usage.get("serviceTier") or run.get("serviceTier"),
-                       provider=run.get("providerInstanceId"), started=run.get("startedAt"))
+                       provider=run.get("providerInstanceId"), started=run.get("startedAt"),
+                       provider_driver=run.get("providerDriverKind") or run.get("driverKind"))
 
 
 def _t3(data, run_id):
@@ -558,6 +560,8 @@ def _entry(source, observation, role, ref, resolve_model, estimates=None, model=
             entry["tier_thread"] = identity
         if isinstance(observation.provider, str) and PROVIDER_ID.fullmatch(observation.provider):
             entry["provider"] = observation.provider
+        if isinstance(observation.provider_driver, str) and TIER_ID.fullmatch(observation.provider_driver):
+            entry["provider_driver"] = observation.provider_driver
     if role == "orchestrator":
         if key := thread_key(thread or observation.thread_id):
             entry["thread_key"] = key

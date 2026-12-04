@@ -996,7 +996,7 @@ def _active_approvals(catalog, assets, key, now):
     # Probe must persist a reset deadline before a grant can authorize dispatch.
     return {
         target for _, target, until, _ in _approval_entries(catalog, key, _approval_lists(assets)[key])
-        if target is not None and (until is None or isinstance(until, datetime) and now < until)
+        if target is not None and (until is None or now is not None and isinstance(until, datetime) and now < until)
     }
 
 
@@ -1025,24 +1025,28 @@ def _fast_multiplier(catalog, assets, provider, now):
     return None
 
 
-def _provider_quirk(catalog, assets, provider, field, *, backend=None):
+def _provider_quirk(catalog, assets, provider, field, *, backend=None, family=None):
     pool = _provider_config(assets, provider) or {"id": provider}
     backend = backend or _map(_infer_probe(pool)).get("kind")
     quirks = _map(catalog.get("quirks"))
-    for key in (provider, _pool_id(assets, provider), backend, _provider_inferred_family(pool)):
+    driver_family = _provider_inferred_family({"id": backend}) if backend else None
+    for key in (provider, _pool_id(assets, provider), backend, driver_family, _provider_inferred_family(pool), family):
         values = _map(quirks.get(key))
         if field in values:
             return values[field]
     return None
 
 
-def _fast_approved(catalog, assets, provider, now):
+def _fast_approved(catalog, assets, provider, now=None):
+    """Check standing approval alone or include temporary grants valid at now."""
+    if _provider_config(assets, provider).get("service_tier") == "fast":
+        return True
     return any(_pool_id(assets, provider) == _pool_id(assets, target)
                for target in _active_approvals(catalog, assets, "approved_fast", now))
 
 
-def _is_fast_tier(catalog, assets, provider, tier, *, backend=None):
-    names = _provider_quirk(catalog, assets, provider, "standard_service_tiers", backend=backend)
+def _is_fast_tier(catalog, assets, provider, tier, *, backend=None, family=None):
+    names = _provider_quirk(catalog, assets, provider, "standard_service_tiers", backend=backend, family=family)
     if not isinstance(tier, str) or not tier.strip():
         return False
     standard = names if isinstance(names, list) else ("default", "standard", "auto")
@@ -1138,8 +1142,9 @@ def _fast_default_actions(catalog, assets, now, defaults=None):
             location = f"<{os.path.basename(path)} for {label}>"
         deadlines = [until for until in grants if isinstance(until, datetime)]
         expiry = max(deadlines, default=None)
-        if None in grants or (expiry and expiry > now):
-            grant = f"; approval {label} expires {expiry.isoformat()}" if None not in grants else ""
+        if _fast_approved(catalog, assets, provider, now):
+            grant = (f"; approval {label} expires {expiry.isoformat()}"
+                     if expiry and not _fast_approved(catalog, assets, provider) else "")
             value = _shown(tier.strip(), 48) if tier.isprintable() else "<fast tier>"
             notes.append(f"note: {location} sets {value} globally{grant}; apply fast per dispatch instead")
             continue
@@ -1158,13 +1163,9 @@ def _valid_fast_multiplier(value):
 def _service_tier(catalog, assets, provider, now):
     pool, _, _ = provider_state(assets, provider, now)
     pref = pool.get("service_tier", "default")
-    requires_grant = (pref == "fast-when-approved"
-                      or _provider_quirk(catalog, assets, provider, "t3_tier_option") == "fastMode")
-    if pref in ("fast", "fast-when-approved") and (
-        not requires_grant or _fast_approved(catalog, assets, provider, now)
-    ):
+    if pref in ("fast", "fast-when-approved") and _fast_approved(catalog, assets, provider, now):
         multiplier = _fast_multiplier(catalog, assets, provider, now)
-        if multiplier is not None:
+        if multiplier is not None or _provider_quirk(catalog, assets, provider, "t3_tier_option"):
             return "fast", multiplier
     return "default", 1
 
@@ -1882,7 +1883,8 @@ def _cand_ref(c):
 
 def _dispatch_ref(c):
     tier = c["service_tier"]
-    quota = f", quota_multiplier={c['quota_multiplier']:g}" if tier == "fast" else ""
+    multiplier = c["quota_multiplier"]
+    quota = f", quota_multiplier={multiplier:g}" if tier == "fast" and multiplier is not None else ""
     return f"{_cand_ref(c)} (service_tier={tier}{quota})"
 
 
@@ -8691,22 +8693,40 @@ def _tier_run_actions(rows, ledger, catalog, assets, now, *, active, history=Fal
         if history:
             observations[len(observations)] = (observed, row)
 
+    resolve_model = _catalog_model_resolver(catalog)
+
+    def context(row):
+        source = row.get("source")
+        backend = source if source in ("codex", "claude") else None
+        provider = row.get("provider")
+        family = None
+        if isinstance(provider, str) and POOL_ID.fullmatch(provider):
+            providers = [provider]
+            if source == "t3" and not _provider_config(assets, provider):
+                driver = row.get("provider_driver")
+                if isinstance(driver, str):
+                    backend = driver
+                model = row.get("model") or row.get("requested_model")
+                if isinstance(model, str):
+                    family = _map(resolve_model(model)[0]).get("family")
+        elif backend:
+            providers = [pool["id"] for pool in _native_tier_pools(assets, backend)]
+        else:
+            providers = []
+        return providers, backend, family
+
+    def is_fast(row, providers, backend, family):
+        return bool(providers) and all(_is_fast_tier(catalog, assets, p, row["service_tier"],
+                                                    backend=backend, family=family) for p in providers)
+
     actions, friction, affected = {}, {}, {}
     ambiguous = 0
     for observed, row in reversed(list((observations if history else latest).values())):
         thread = row["tier_thread"]
-        source = row.get("source")
-        backend = source if source in ("codex", "claude") else None
-        provider = row.get("provider")
-        if isinstance(provider, str) and POOL_ID.fullmatch(provider):
-            providers = [provider]
-        elif backend:
-            providers = [pool["id"] for pool in _native_tier_pools(assets, backend)]
-        else:
+        tiers = context(row)
+        if not is_fast(row, *tiers):
             continue
-        if not all(_is_fast_tier(catalog, assets, p, row["service_tier"], backend=backend)
-                   for p in providers):
-            continue
+        providers = tiers[0]
         start = module._stamp(row.get("tier_observed_at"))
         # A grant that expires at the terminal event still covered the entire run.
         approval_time = observed - timedelta(microseconds=1) if start and start < observed else observed
@@ -8718,11 +8738,12 @@ def _tier_run_actions(rows, ledger, catalog, assets, now, *, active, history=Fal
         affected[key] = affected.get(key, 0) + 1
         if key in friction:
             continue
-        latest_tier = latest[thread][1]["service_tier"]
-        if (thread in active and all(_is_fast_tier(catalog, assets, p, latest_tier, backend=backend)
-                                    for p in providers)
-                and not any(_fast_approved(catalog, assets, p, now) for p in providers)):
-            actions[key] = f"switch {shlex.quote(thread)} to default; check the provider's default config"
+        if thread in active:
+            current = latest[thread][1]
+            current_tiers = context(current)
+            if (is_fast(current, *current_tiers)
+                    and not any(_fast_approved(catalog, assets, p, now) for p in current_tiers[0])):
+                actions[key] = f"switch {shlex.quote(thread)} to default; check the provider's default config"
         entry = {"event": "friction", "ts": now.isoformat(timespec="seconds"),
                  "category": "tool-economy", "severity": "P2", "failure_class": "unapproved-fast-tier",
                  "thread_key": key, "note": "Observed fast service tier without a matching active approval."}
