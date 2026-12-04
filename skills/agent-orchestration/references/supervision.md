@@ -48,7 +48,7 @@ Carry everything required to resume cold after context compaction or a new sessi
 8. **Items**. Follow the [plan update rule](../SKILL.md#7-decide-ask-report) and its command's `action:` line. See the [table format](#items-table).
 9. **Recovery fields**. Record `Verified head` (full commit SHA), `Phase`, `Remaining checks`, `Approvals`, `Blockers`, `Owner decisions`, `Artifacts`, and `Skills` as labeled fields in `Current state`. Use repo-relative artifact paths.
 
-Refresh durable state whenever a batch launches, a child switches models, completes, or lands, quota state changes, or a checkpoint is approved.
+Refresh durable state whenever a batch launches, a child switches models, completes, or lands, quota state changes, or a checkpoint is approved. After each refresh, run `orch.py plan-check <plan>` and follow its `action:` line.
 
 *Done when*: the plan file's `Current state` and the state summary carry the listed state, refreshed at the latest launch, switch, completion, landing, quota change, or checkpoint approval, and `plan-check` prints `action: ok`.
 

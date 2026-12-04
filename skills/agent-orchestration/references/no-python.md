@@ -55,6 +55,14 @@ Evaluate rated efforts in order (`none < low < medium < high < xhigh < max < ult
 
 If a preferred offer is exhausted, apply `preferences.ui_fallback` (default `proceed`): proceed provisionally and record its follow-up, defer, or ask once. If the preferred model is absent from discovery, use the best eligible offer. When every tier-meeting offer is exhausted, apply `preferences.below_tier` (default `stage`) and use the [Phase 1 and Phase 2 boundary](fallbacks.md#below-tier-handling-preferencesbelow_tier-and-follow-ups). For `wait`, record a resume for the required tier. For `proceed`, mark the work provisional and retain a tier-meeting review follow-up.
 
+### Follow-up records
+
+Add entries under top-level `followups` in [assets](../assets/assets.example.yaml), using the same `ref` for the work item. For deferred launch or quota recovery, use `kind: resume` and set `needs` to the required offer. Set `after` to the scheduled retry time with a UTC offset if known. Set `on_recovery: true` for a quota lockout that may clear early. Before resuming, confirm current discovery contains a usable offer matching `needs`, and honor `after` for scheduled deferrals. Keep one resume per ref and remove it after verifying that it started.
+
+### Service tier
+
+Use `default` for standard routing. Use `fast` for standing owner approval, or `fast-when-approved` while a matching grant in `preferences.approved_fast` is active. Match the grant to the canonical provider pool and verify its [expiry](assets-updates.md#approval-windows). A reset-based grant needs a recorded deadline. If the grant is missing, pending, expired, or unverifiable, use the standard tier. Pass and verify the tier per [harness](harnesses.md#service-tier-at-dispatch). Apply temporary fast grants per dispatch, keeping the persistent provider setting at standard.
+
 ### Reviewer selection
 
 Take the implementer's tier and raise it one tier at high risk (capped at T4). Use a fresh review context. In order: different family meeting the tier, different model of the same family meeting the tier, the same model meeting the tier (prefer a higher eligible effort), different family below tier, then same family below tier. For provisional high-risk work check the [harness review requirement](harness-settings.md#review-requirement) before landing.
@@ -99,7 +107,7 @@ Stop after two failed retries for the item across models. Count only context-cap
 
 ## Review and landing
 
-Before review, compare `git diff --stat` and any manifest or lockfile changes against the brief's size budget and acceptance criteria in the child's worktree. Before landing, verify the reviewed range, reviewer relation under the harness policy, and any forge signal for the exact head. For a pending high-risk review, hold if another family is usable now or renews within `preferences.land_hold_hours` (default 4 h). If the gate permits landing, keep the follow-up for review after renewal.
+Before review, compare `git diff --stat` and any manifest or lockfile changes against the brief's size budget and acceptance criteria in the child's worktree. Before landing, verify the reviewed range, reviewer relation under the harness policy, and any forge signal for the exact head. For a pending high-risk review, hold if another family is usable now or renews within `preferences.land_hold_hours` (default 4 h). If the gate permits landing, keep the follow-up for review after renewal. Apply the [owner-only exception rule](review.md#review-receipts) when requesting an exception.
 
 ## Plans and reporting
 

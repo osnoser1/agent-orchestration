@@ -882,7 +882,7 @@ class RepoContract(unittest.TestCase):
             "check": [
                 Case(["check", "--root", broken], 25, CHECK_FINAL, rc=1, last="missing099", env=missing_terms),
                 Case(["check", "--root", clean], 2, CHECK_FINAL, env=missing_terms,
-                     shows=("note: private-terms: skipped (terms file missing)",)),
+                     shows=("note: private-terms: scan skipped; configure AO_PRIVATE_TERMS or ~/.config/agent-orchestration/private-terms.txt",)),
                 Case(["check", "--root", no_base, "--base", "origin/no-such-ref"], 4, CHECK_FINAL, rc=1, env=missing_terms),
                 Case(["check", "--root", private], 12, CHECK_FINAL, rc=1, last="README.md:40:",
                      env={"AO_PRIVATE_TERMS": term_path}, shows=("error: private-terms: README.md:",)),

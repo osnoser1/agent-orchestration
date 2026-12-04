@@ -15,11 +15,12 @@ Follow the scheduled launch output for the resolved model, effort and service ti
 ## Refresh board and supervise workers
 
 ```sh
-scripts/orch.py schedule-codex board orchestration-board --calendar hourly
-scripts/orch.py schedule-codex tick orchestration-tick
+scripts/orch.py schedule-codex board orchestration-board --calendar hourly --publish board.json
+scripts/orch.py schedule-codex tick orchestration-stalls --calendar hourly --mine "$owner_id"
+scripts/orch.py schedule-codex tick orchestration-supervision --mine "$owner_id"
 ```
 
-Use a shared normalized snapshot for mixed harness plans. Follow board or tick actions via the journal or the owner-scoped board. Deliver each alert to its recipient separately.
+Set `owner_id` to the owning conversation. The third example uses the configured tick interval after each run. Use a shared normalized snapshot for mixed harness plans. Follow board or tick actions via the journal or the owner-scoped board. Deliver each alert to its recipient separately.
 
 ## Timer lifecycle
 

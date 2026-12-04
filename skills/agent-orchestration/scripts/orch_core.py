@@ -7435,7 +7435,7 @@ def _landing_receipt(a, repo, path, aliases, catalog, assets, options, rows, rea
                 print(f"review receipt: authorized exception {row['approval']}; head {head}")
                 return
     if available is not None:
-        exception = " or record an authorized exception for this range" if allow_exception else ""
+        exception = " or ask the owner to record an authorized exception for this range" if allow_exception else ""
         if allow_same_family:
             raise ValueError(f"request a fresh-context review of {base}..{head} in this harness{exception}")
         if only_author_family or not families:

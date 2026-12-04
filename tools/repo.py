@@ -750,7 +750,8 @@ def check_private_terms(root, report, run, terms_file=None):
         with open(terms_file, encoding="utf-8-sig") as fh:
             terms = {line.casefold() for line in map(str.strip, fh) if line and not line.startswith("#")}
     except FileNotFoundError:
-        report.note("private-terms: skipped (terms file missing)", compact=True)
+        report.note("private-terms: scan skipped; configure AO_PRIVATE_TERMS or "
+                    "~/.config/agent-orchestration/private-terms.txt (file missing)", compact=True)
         return
     except (OSError, UnicodeError):
         report.error("private-terms", "cannot read the terms file (AO_PRIVATE_TERMS)")
