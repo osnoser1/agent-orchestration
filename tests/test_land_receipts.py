@@ -9,7 +9,7 @@ from tests._isolation import isolate_module as setUpModule, run_cli
 from tests.test_behaviour import INPUTS, SKILL, behaviour
 
 
-class LandReceipts(unittest.TestCase):
+class ReceiptFixture:
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -51,6 +51,14 @@ class LandReceipts(unittest.TestCase):
         return self.cli("land-check", "--repo", str(self.checkout), "--ref", self.ref,
                         "--risk", risk, *self.range, *options, rc=rc)
 
+    def git(self, *args):
+        from subprocess import run
+
+        return run(["git", "-C", str(self.checkout), *args], env=self.env,
+                   capture_output=True, text=True, check=True).stdout.strip()
+
+
+class LandReceipts(ReceiptFixture, unittest.TestCase):
     def test_delegation_and_confirmation_use_the_declared_role(self):
         args = ["--repo", str(self.checkout), "--base", self.base, "--role", "orchestrator", "--risk", "high"]
         routed = self.cli("scope", *args, "--task", "implementation", "--outcome", "Update the index",
@@ -143,12 +151,6 @@ class LandReceipts(unittest.TestCase):
         archive = self.ledger.with_name("ledger.jsonl.archive-0000000000000001")
         archive.write_text("\n{malformed\n")
         self.assertIn(f"{archive.name} line 2", self.land(rc=3))
-
-    def git(self, *args):
-        from subprocess import run
-
-        return run(["git", "-C", str(self.checkout), *args], env=self.env,
-                   capture_output=True, text=True, check=True).stdout.strip()
 
     def test_equivalent_patch_can_reuse_review_with_a_current_author_receipt(self):
         self.scope()

@@ -10,7 +10,7 @@ Use this file at review start and for every re-review.
 - **From `select` only**: when Python is available, every reviewer, including a mid-review quota replacement, comes from a `select` `action:` line. For a quota stop, use [quota recovery](harnesses.md#quota-recovery-switch-in-place-new-child-or-scheduled-resume) with reviewer selection arguments. Pass `--paths` from the brief for `Review-skip` policy. For a refusal, follow the [failure action](supervision.md#failure-mode-retries).
 
 ## Re-reviews and evidence packs
-- **Re-reviews**: after fixes, run [the review gate](verification.md#final-check-before-landing-step-54) for the current range. Follow its `action:` line for the diff or range comparison. If the review was logged under a different name, pass `--repo-name NAME` to the gate. Continue the independent reviewer's context when the harness and pool allow it. Otherwise give a fresh reviewer the diff and prior findings.
+- **Re-reviews**: run the [landing adapter](repo-policy.md#landing-adapter) and follow its `action:` line.
 - **Shared evidence pack**: capture the merge base and head as full commit IDs before dispatch. For a large diff, have a cheap model assemble one `path:line` pack with the range, diff, and verification results. Give each reviewer only the same pack and raw diff for its independent first pass.
 - **Round decision**: run `scripts/orch.py review-round --ref <item> --run-id <turn> --result <result> --base <SHA> --head <SHA> --evidence <result-label-or-URL>` and follow its `action:` line. Use a distinct `--run-id` per turn and full commit SHAs. Add `--delta-from <prior head>` for a delta on the same base. Repeat `--evidence` for multiple results, using labels or stable HTTP(S) URLs free of credentials, queries, and fragments. A linked attestation report can also supply evidence. Use `--repo-dir DIR` for the reviewed checkout. The tool detects tracked changes when that checkout is at `--head`. Use `--dirty` when evidence includes untracked files or tracked changes from another checkout.
 - **At the cap**: include a concrete reproduction for every `regression-vs-base`, `security`, or `data-loss` classification. On `stop-and-redesign`, report the evidence and cut scope, open a redesign issue, or ask the owner.
@@ -25,7 +25,7 @@ Use this file at review start and for every re-review.
 
 ## Review receipts
 
-With `preferences.review.cross_family_high_risk` (default `false`, repo `Review-options` override), run `scope --base REF --ref ITEM --author P:M@E --author-role ROLE` at the committed head. Use the actual author's harness settings, including when a coordinator authored the patch. Use the same item in `review-round` and pass `--reviewer P:M@E --implementer MODEL` using the verified settings. Record the prior head with `--delta-from` for delta review. Pass current `--available` to `review-round` and `land-check` for the range before enqueuing.
+Record the actual author with `scope --base REF --ref ITEM --author P:M@E --author-role ROLE` and reviewer with `review-round --reviewer P:M@E --implementer MODEL`. Pass discovery to the [landing adapter](repo-policy.md#landing-adapter).
 
 Classify judgment-based risk with repo policy. Apply the [harness requirement](harness-settings.md#review-requirement) and follow the landing decision.
 
@@ -37,6 +37,6 @@ When `allow_authorized_exception` is enabled, only the owner records an entry in
 
 When a review signal is configured, add `--reviewer <P:M@E> --implementer <model> --report <link>` to the round. Log both attempts with their verified `--effective` selections. The reviewer run posts the signal. `Review-attest: orchestrator-with-run-id` allows the orchestrator to relay that run and report if the reviewer cannot post.
 
-A configured review signal requires an attestation for the exact current head, even when `land-check` finds equivalent patch evidence. Read the forge signal and verify its author against the harness. Pass JSON fields `signal`, `run_id`, `provider`, `model`, `head`, and `posted_by` (`reviewer` or `orchestrator`) to `land-check --attestation <file>`. Include `author_run_id` for reviewer posts and `report` for relays.
+Pass the forge signal and verified author to the [landing adapter](repo-policy.md#landing-adapter) as `--attestation FILE` and follow its `action:` line.
 
 *Done when*: `land-check` accepts both effective attempts and the current review with a clean or non-blocking decision, or landing is held.

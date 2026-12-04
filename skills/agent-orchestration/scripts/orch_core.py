@@ -62,6 +62,7 @@ from contextlib import contextmanager, redirect_stderr, suppress
 from datetime import datetime, timedelta, timezone, date
 from functools import lru_cache
 from importlib.util import module_from_spec, spec_from_file_location
+from typing import Literal, TypedDict
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -6617,9 +6618,121 @@ def _done_hint(a, all_fus, done_refs, lead="then clear it with"):
     return "; ".join(parts) if parts else lead.replace(" with", "")
 
 
+class ForgeRange(TypedDict):
+    repo: str
+    target: str
+    base: str
+    base_ref: str
+    head: str
+
+
+class LandingDecision(TypedDict):
+    version: Literal[1]
+    decision: Literal["land"]
+    repo: str
+    target: str
+    base_tip: str
+    base_ref: str
+    base: str
+    head: str
+    ledger_repo: str
+    ref: str
+    risk: Literal["low", "medium", "high"]
+    policy: str
+    evidence: str
+
+
+def _landing_forge_call(a, operation, current=None):
+    request = {"operation": operation, "target": a.target}
+    if current is not None:
+        request.update(repo=current["repo"], expected_base=current["base"], expected_base_ref=current["base_ref"],
+                       expected_head=current["head"])
+    if a.adapter == "github":
+        spec = spec_from_file_location("orch_landing", os.path.join(HERE, "orch_landing.py"))
+        module = module_from_spec(spec)
+        spec.loader.exec_module(module)
+        current = module.github_landing(request, a.merge_method or "squash")
+    else:
+        try:
+            result = subprocess.run(
+                [os.path.abspath(os.path.expanduser(a.adapter))], input=json.dumps(request),
+                capture_output=True, encoding="utf-8", check=True,
+            )
+            current = json.loads(result.stdout) if operation == "read" else None
+        except (OSError, ValueError, subprocess.CalledProcessError):
+            raise ValueError(f"check the forge adapter's {operation} operation before retrying") from None
+    if operation != "read":
+        return None
+    if (not isinstance(current, dict) or set(current) != {"repo", "target", "base", "base_ref", "head"}
+            or not all(isinstance(value, str) and value for value in current.values())
+            or current["target"] != a.target
+            or not all(re.fullmatch(r"[^\s]+", current[key]) for key in ("repo", "base_ref"))
+            or not all(COMMIT_SHA.fullmatch(current[key]) for key in ("base", "head"))):
+        raise ValueError("make the forge adapter return a canonical repo, matching target, base ref, and full base and head SHAs")
+    return current
+
+
+def _landing_fingerprint(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def _prepare_landing(a, repo_dir):
+    if not a.adapter or not a.target or not (a.write_receipt or a.receipt) or bool(a.receipt) != bool(a.operation):
+        raise ValueError("pass --adapter and --target with --write-receipt, or with --receipt and --operation")
+    if a.merge_method and a.adapter != "github":
+        raise ValueError("use --merge-method with the github adapter")
+    if any(_opt_str(a, name) is not None for name in ("base", "head", "now")):
+        raise ValueError("use the adapter's live range and current time for landing")
+    saved = None
+    if a.receipt:
+        try:
+            saved = _read_json(os.path.expanduser(a.receipt))
+        except (OSError, ValueError):
+            raise ValueError("restore a readable landing receipt or rerun land-check --write-receipt") from None
+        if (not isinstance(saved, dict) or type(saved.get("version")) is not int
+                or saved["version"] != 1 or saved.get("decision") != "land"):
+            raise ValueError("supply an approved receipt from land-check --write-receipt")
+    current: ForgeRange = _landing_forge_call(a, "read")
+    coordinates = dict(repo=current["repo"], target=current["target"], base_tip=current["base"],
+                       base_ref=current["base_ref"], head=current["head"], ref=_clean_ref(a.ref), risk=a.risk)
+    if saved is not None and any(saved.get(key) != value for key, value in coordinates.items()):
+        raise ValueError("receipt does not match the forge range or item; rerun land-check --write-receipt")
+    rc, out = _git(repo_dir, "merge-base", "--all", current["base"], current["head"])
+    base = out.strip()
+    if rc or not COMMIT_SHA.fullmatch(base):
+        raise ValueError("fetch both forge commits and ensure they have a unique merge base")
+    a.base, a.head = base, current["head"]
+    return current, coordinates, saved
+
+
+def _finish_landing(a, prepared, repo, inputs, evidence, action):
+    current, coordinates, saved = prepared
+    decision: LandingDecision = dict(version=1, decision="land", **coordinates, base=a.base, ledger_repo=repo,
+                                     policy=_landing_fingerprint(inputs), evidence=_landing_fingerprint(evidence))
+    suffix = action.removeprefix("land now")
+    try:
+        if saved is None:
+            _atomic_text(os.path.expanduser(a.write_receipt), json.dumps(decision, sort_keys=True) + "\n", mode=0o600)
+            _action("pass the receipt to land-check --receipt FILE --operation queue or merge" + suffix)
+        else:
+            if saved != decision:
+                raise ValueError("receipt does not match current policy or evidence; rerun land-check --write-receipt")
+            if _landing_forge_call(a, "read") != current:
+                raise ValueError("forge range changed before execution; rerun land-check --write-receipt")
+            _landing_forge_call(a, a.operation, current)
+            _action(("queued" if a.operation == "queue" else "merged") + suffix)
+    except OSError:
+        _action("hold landing; make the landing receipt path writable")
+        return 3
+    except ValueError as exc:
+        _action(f"hold landing; {exc}")
+        return 3
+    return 0
+
+
 def land_check_cmd(a):
     _begin(a)
-    now, ap = get_now(_opt_str(a, "now")), _opt_str(a, "assets") or def_assets()
+    ap = _opt_str(a, "assets") or def_assets()
     cpath = _opt_str(a, "catalog") or DEF_CATALOG
     repo_dir = os.path.expanduser(_opt_str(a, "repo") or _default_repo_dir())
     if not os.path.isdir(repo_dir):
@@ -6634,6 +6747,14 @@ def land_check_cmd(a):
     if invalid:
         _action(f"hold landing; repair {', '.join(invalid)} in repo policy")
         return 3
+    prepared = None
+    if any((a.adapter, a.target, a.operation, a.receipt, a.write_receipt, a.merge_method)):
+        try:
+            prepared = _prepare_landing(a, repo_dir)
+        except ValueError as exc:
+            _action(f"hold landing; {exc}")
+            return 3
+    now = get_now(_opt_str(a, "now"))
     policy = loaded["parsed"]
     assets = _assets_at(ap)
     preference_signal = _review_signal(_preference(assets, "review.signal", "none"))
@@ -6647,6 +6768,9 @@ def land_check_cmd(a):
         _action("hold landing; pass a canonical repository name or alias with --repo-name")
         return 3
     repo = _alias_repo(_repo_key(explicit), aliases) if explicit else _log_repo(None, aliases, repo_dir)
+    if prepared is not None and not repo:
+        _action("hold landing; set Repo-name or pass --repo-name for the review ledger")
+        return 3
     path = _opt_str(a, "ledger") or def_ledger(ap)
     options = _review_options(assets, policy)
     cross_family_pref = _preference(assets, "review.cross_family_high_risk", False)
@@ -6688,14 +6812,15 @@ def land_check_cmd(a):
         _action("hold landing; follow review-round for the findings on this range")
         return 3
     available = _review_discovery(a)
-    catalog = None
+    catalog, attested, qualifying = None, {}, None
     if signal != "none":
         catalog = load_catalog_with_local(cpath, ap) if os.path.exists(cpath) else {"models": []}
         families = _review_families(_exposed_review_models(catalog, assets, available))
         single_family = next(iter(families)) if len(families) == 1 else None
         same_family = None if required and options["scoped_cross_family_requirement"] is True else single_family
-        attested = [row for row in ready if _valid_attestation(a, signal, policy, assets, catalog, ap, repo, row, head,
-                                                               same_family=same_family)]
+        attested = {id(row): accepted for row in ready
+                    if (accepted := _valid_attestation(a, signal, policy, assets, catalog, ap, repo, row, head,
+                                                      same_family=same_family))}
         if not attested:
             if single_family and same_family is None and any(row.get("author_family") == single_family for row in ready):
                 _action("hold landing; defer until discovery exposes another family and verify the review attestation")
@@ -6703,21 +6828,40 @@ def land_check_cmd(a):
                 description = "cross-family review" if available is None else "independent review"
                 _action(f"hold landing; verify the {description} attestation for this exact head")
             return 3
-        ready = attested
+        ready = [row for row in ready if id(row) in attested]
     if required or any(row.get("family") for row in ready):
         try:
             catalog = catalog if catalog is not None else load_catalog_with_local(cpath, ap)
-            _landing_receipt(a, repo, path, aliases, catalog, assets, options, rows, ready, head, required, signal,
-                             available)
+            qualifying = _landing_receipt(a, repo, path, aliases, catalog, assets, options, rows, ready, head,
+                                          required, signal, available)
         except (OSError, UnicodeError):
             _action("hold landing; restore access to the implementation ledger and catalog")
             return 3
         except ValueError as exc:
             _action(f"hold landing; {exc}")
             return 3
+    def approve(action="land now"):
+        if prepared is None:
+            _action(action)
+            return 0
+        selected = qualifying or {"reviews": ready}
+        inputs = {
+            "signal": signal, "options": options, "independent_review_required": required,
+            "attest": _process_choice(policy, "Review-attest", _preference(assets, "review.attest"), "reviewer"),
+            "high_risk": policy.get("High risk", []), "land": policy.get("Land"),
+            "adapter": "github" if a.adapter == "github" else os.path.abspath(os.path.expanduser(a.adapter)),
+            "merge_method": (a.merge_method or "squash") if a.adapter == "github" else None,
+            "harness": getattr(assets, "harness", None), "available": available, "catalog": catalog,
+            "families": sorted(_review_families(_exposed_review_models(catalog, assets, available))) if catalog else [],
+        }
+        if not required and a.risk == "high":
+            inputs.update(hold_hours=hold_hours, followups=[fu for fu, _, _ in fus], landing_action=action)
+        evidence = {"selected": selected, "rounds": rows,
+                    "attestations": [attested[id(row)] for row in ready if id(row) in attested]}
+        return _finish_landing(a, prepared, repo, inputs, evidence, action)
+
     if required or a.risk in ("low", "medium"):
-        _action("land now")
-        return 0
+        return approve()
     if catalog is None:
         catalog = load_catalog_with_local(cpath, ap) if os.path.exists(cpath) else {"models": []}
     exposed = _exposed_review_models(catalog, assets, available)
@@ -6731,8 +6875,7 @@ def land_check_cmd(a):
         if _is_land_followup(fu) and (sk := _land_ref_key(fu.get("ref"))) and (sk == target_key or sk == "current-task")
     ]
     if not fus:
-        _action("land now")
-        return 0
+        return approve()
     lines, usable_pick, soon_dts, later_picks, all_needs, usable_refs = [], None, [], [], [], []
     includes_current_task = False
     cutoff = now + timedelta(hours=hold_hours)
@@ -6762,8 +6905,7 @@ def land_check_cmd(a):
         ref_label = f"{stored_ref.strip()} (applies to any --ref)" if any_ref else stored_ref.strip()
         lines.append(f"followup: {fu.get('kind')} {ref_label} needs {need} — {status}")
     if not lines:
-        _action("land now")
-        return 0
+        return approve()
     stale_tail = (
         "; if current-task is from other work, clear it with "
         + _orch_command(a, "followups", "--done", "current-task", preserve=("assets",)) + " and rerun land-check"
@@ -6792,12 +6934,10 @@ def land_check_cmd(a):
         return 3
     if later_picks:
         dt, need, done_ref = min(later_picks, key=lambda x: x[0])
-        _action(f"land now; schedule a wakeup at {_plus_margin(dt)} to run the cross-family review (needs {need}), fix forward on its findings, {_done_hint(a, all_fus, done_ref, lead='then')}")
-        return 0
+        return approve(f"land now; schedule a wakeup at {_plus_margin(dt)} to run the cross-family review (needs {need}), fix forward on its findings, {_done_hint(a, all_fus, done_ref, lead='then')}")
     uniq = list(dict.fromkeys(all_needs))
     needs_str = ", ".join(uniq[:3]) + (f" (+{len(uniq) - 3} more)" if len(uniq) > 3 else "")
-    _action(f"land now; the cross-family review stays queued as a post-merge follow-up (needs {needs_str}); the next probe/followups --due shows it as due; run it then and fix forward")
-    return 0
+    return approve(f"land now; the cross-family review stays queued as a post-merge follow-up (needs {needs_str}); the next probe/followups --due shows it as due; run it then and fix forward")
 
 
 def _clean_ref(ref):
@@ -7417,14 +7557,15 @@ def _landing_receipt(a, repo, path, aliases, catalog, assets, options, rows, rea
         label = f"{relation} {author_family} -> {qualifying['family']}" if available is None else relation
         print(f"review receipt: {label}; "
               f"run {_shown(qualifying['run_id'], 100)}; author role {author['role']}; head {head}")
-        return
+        return {"author": author, "review": qualifying}
     if not required and signal == "none":
         if available is None:
             fallback = next((row for row in reversed(ready) if _receipt_family(catalog, row) == author_family
                              and row.get("implementer") == author["model"]), None)
             if fallback:
                 print(f"review receipt: same-family fallback ({author_family}); run {_shown(str(fallback.get('run_id')), 100)}; head {head}")
-        return
+                return {"author": author, "review": fallback}
+        return None
     approvals = _preference(assets, "review.authorized_exceptions")
     allow_exception = signal == "none" and options["allow_authorized_exception"]
     if allow_exception and isinstance(approvals, list):
@@ -7433,7 +7574,7 @@ def _landing_receipt(a, repo, path, aliases, catalog, assets, options, rows, rea
                     _alias_repo(row["repo"], aliases) == repo and
                     (row["ref"], row["base"], row["head"]) == (ref, base, head)):
                 print(f"review receipt: authorized exception {row['approval']}; head {head}")
-                return
+                return {"author": author, "exception": row}
     if available is not None:
         exception = " or ask the owner to record an authorized exception for this range" if allow_exception else ""
         if allow_same_family:
@@ -7734,31 +7875,38 @@ def review_round_cmd(a):
 def _valid_attestation(a, signal, policy, assets, catalog, ap, repo, review, head, *, same_family=None):
     path = _opt_str(a, "attestation")
     if not path or not COMMIT_SHA.fullmatch(head):
-        return False
+        return None
     aliases = _repo_aliases(assets)
     ledger_path = _opt_str(a, "ledger") or def_ledger(ap)
     ref = _clean_ref(a.ref)
     try:
         evidence = _map(_read_json(os.path.expanduser(path)))
-        if (review.get("head") != head or evidence.get("signal") != signal
+        # Ranged candidates passed exact-range or patch-equivalence validation in _landing_review.
+        if ((not review.get("base") and review.get("head") != head) or evidence.get("signal") != signal
                 or str(evidence.get("head")).lower() != head
                 or not all(review.get(k) and review[k] == evidence.get(k) for k in ("run_id", "provider"))):
-            return False
-        reviewer = _review_effective(_ledger_attempt(ledger_path, repo, ref, "reviewer", aliases, strict=True), catalog)
-        implementer = _review_effective(_ledger_attempt(ledger_path, repo, ref, "implementer", aliases, strict=True), catalog)
+            return None
+        reviewer_attempt = _ledger_attempt(ledger_path, repo, ref, "reviewer", aliases, strict=True)
+        implementer_attempt = _ledger_attempt(ledger_path, repo, ref, "implementer", aliases, strict=True)
+        reviewer = _review_effective(reviewer_attempt, catalog)
+        implementer = _review_effective(implementer_attempt, catalog)
     except (ValueError, OSError):
-        return False
+        return None
     model = resolve_implementer(catalog, evidence["model"]) if isinstance(evidence.get("model"), str) else None
     if (not reviewer or not implementer or not model or model["id"] != review.get("model")
             or reviewer[0] != review["provider"] or reviewer[1]["id"] != model["id"]
             or implementer[1]["id"] != review.get("implementer")
             or reviewer[1]["family"] == implementer[1]["family"] != same_family):
-        return False
+        return None
     if evidence.get("posted_by") == "reviewer":
-        return evidence.get("author_run_id") == review["run_id"]
-    author = _process_choice(policy, "Review-attest", _preference(assets, "review.attest"), "reviewer")
-    return (evidence.get("posted_by") == "orchestrator" and author == "orchestrator-with-run-id"
-            and bool(review.get("report")) and evidence.get("report") == review["report"])
+        valid = evidence.get("author_run_id") == review["run_id"]
+    else:
+        author = _process_choice(policy, "Review-attest", _preference(assets, "review.attest"), "reviewer")
+        valid = (evidence.get("posted_by") == "orchestrator" and author == "orchestrator-with-run-id"
+                 and bool(review.get("report")) and evidence.get("report") == review["report"])
+    if valid:
+        return {"signal": evidence, "reviewer": reviewer_attempt, "implementer": implementer_attempt}
+    return None
 
 
 def _review_effective(attempt, catalog):
@@ -15107,6 +15255,14 @@ def build_parser():
             p.add_argument("--base", metavar="SHA", help="current merge-base for review evidence")
             p.add_argument("--head", metavar="SHA", help="current PR head (range check defaults to checkout HEAD)")
             p.add_argument("--attestation", metavar="FILE", help="review signal evidence from the forge (JSON)")
+            p.add_argument("--adapter", metavar="EXECUTABLE", help="github (gh CLI), or a forge adapter executable (JSON over stdin)")
+            p.add_argument("--target", help="canonical PR or queue item ID in the forge repository")
+            receipt = p.add_mutually_exclusive_group()
+            receipt.add_argument("--write-receipt", metavar="FILE", help="write the approved landing decision as JSON")
+            receipt.add_argument("--receipt", metavar="FILE", help="validate a previous decision before --operation")
+            p.add_argument("--operation", choices=("queue", "merge"), help="forge operation requiring a current receipt")
+            p.add_argument("--merge-method", choices=("squash", "merge", "rebase"),
+                           help="GitHub direct merge method (default: squash)")
             p.add_argument("--ledger")
         if n == "failure":
             p.add_argument("message", help="the child's error text")

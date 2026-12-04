@@ -27,7 +27,7 @@ Use one `- Key: value` bullet per field. Follow the [example](#example), then ru
 | `Review-skip` | `;`-separated `provider-instance -> repo-relative-glob` entries | Pass changed paths at reviewer selection. |
 | `Rebalance` | `auto`, `suggest`, or `off` | Verify the target is idle before moving it. |
 | `Worker-self-review` | `none`, `cheap`, or `full` | Set the pass depth in the worker brief. |
-| `Review-signal` | `status:<context>`, `label:<name>`, or `none` | See [review attestation](review.md#review-attestation). |
+| `Review-signal` | `status:<context>`, `label:<name>`, or `none` | Defaults to `preferences.review.signal` (`none`). See [review attestation](review.md#review-attestation). |
 | `Review-attest` | `reviewer` or `orchestrator-with-run-id` | See [review attestation](review.md#review-attestation). |
 | `Prod` | `;`-separated host names or glob patterns | Use the [production gate](orchestrator.md#production-changes). |
 | `Prod-changes` | `delegate`, `direct-on-incident`, or `ask` | Use the [production gate](orchestrator.md#production-changes). |
@@ -43,7 +43,7 @@ Use one `- Key: value` bullet per field. Follow the [example](#example), then ru
 | `Implement` | Skills or guides the implementing worker must follow (named explicitly in implementation briefs; may reference repo overlap tooling for `references/supervision.md`). |
 | `Review` | Review skills or checklists the reviewer must apply (named explicitly in review briefs). |
 | `PR` | Skill or workflow used to open or update pull requests (named explicitly in PR briefs). |
-| `Land` | Exact command or process used in Step 5 (Land). |
+| `Land` | Forge integration for the [landing adapter](#landing-adapter). |
 | `Conversations` | Use `ask` or `allow` for top-level launches. Apply the [authorization gate](../SKILL.md#7-decide-ask-report). |
 | `Evidence` | Verification evidence expected by change type (`references/verification.md`), scaled by `preferences.evidence` in `assets.yaml` (Precedence 2). |
 | `Checkpoints` | User-visible surfaces or taste choices that trigger a design checkpoint (`references/verification.md`). |
@@ -54,6 +54,25 @@ Add the `Retro land` line only after the repo's agents and CI run agent-orchestr
 ### Board settings
 
 Set `preferences.board` in [example assets](../assets/assets.example.yaml) or use the same keys in the policy’s `Board` object. Use a plan-specific `Repo: owner/repo` when plans cover different repositories. Run `orch.py board --reconcile` and follow its final line for a one-off reconciliation.
+
+## Landing adapter
+
+Run `orch.py land-check --ref ITEM --risk LEVEL --adapter ADAPTER --target TARGET --write-receipt FILE`.
+To queue or merge, use the same arguments and evidence with `--receipt FILE --operation queue|merge`
+in place of `--write-receipt FILE`. Follow the `action:` line. Supply current discovery with `--available`.
+
+- **GitHub**: set `--adapter github` and `--target HOST/OWNER/REPO#NUMBER` with an authenticated `gh`.
+  Direct merges default to squash. Override with `--merge-method`. Use `queue` on branches with a merge queue.
+- **Other forges**: pass a trusted executable path as `--adapter` (no default). It reads one JSON
+  request on stdin. For `{"operation":"read","target":"ID"}`, return a JSON object with canonical
+  `repo` (including the forge), matching `target`, branch name `base_ref`, and full commit SHAs
+  `base` (branch tip) and `head` (item). Mutations receive `repo`, `target`, `expected_base_ref`,
+  `expected_base`, and `expected_head`. Apply forge preconditions where supported and exit zero only
+  when the requested operation succeeds. Keep any automatic merge scoped to the admitted head.
+- **Attestation input**: JSON fields `signal`, `run_id`, `provider`, `model`, `head`, and `posted_by`
+  (`reviewer` or `orchestrator`). Supply `author_run_id` for a reviewer post or `report` for a relay.
+
+*Done when*: the adapter reports successful queue admission or merge, or `land-check` reports a hold.
 
 ## Surface settings
 

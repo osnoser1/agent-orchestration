@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+"""Fake forge used by the landing behaviour replays."""
+
+import json
+import subprocess
+import sys
+
+
+def commit(revision):
+    return subprocess.check_output(["git", "-C", "checkout", "rev-parse", revision], text=True).strip()
+
+
+request = json.load(sys.stdin)
+assert request["target"] == "EX-41"
+state = dict(repo="forge.example/test/checkout", target="EX-41", base_ref="main",
+             base=commit("HEAD^"), head=commit("HEAD"))
+if request["operation"] == "read":
+    print(json.dumps(state))
+else:
+    assert request == dict(operation="merge", target=state["target"], repo=state["repo"],
+                           expected_base=state["base"], expected_base_ref=state["base_ref"],
+                           expected_head=state["head"])
