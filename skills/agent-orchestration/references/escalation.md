@@ -10,7 +10,7 @@ On `STATUS: ESCALATE`, first rerun `orch.py classify` with the child's `ASSESSME
 
 After the switch, log the new rung with `log --event select` (`references/improvement.md`; an orchestrator switching itself verifies and logs per `references/orchestrator.md`, Orchestrator's own quota, step 3) and re-review the change as a delta (`references/review.md`, Re-reviews).
 
-**Early implementer handback**. When an implementer ends without delivering the required result or reporting an error, run `orch.py log --event complete --role implementer --outcome incomplete --ref <item> --run-id <run-id>`. Pass `--effective <provider:model@effort>` when the recorded selection lacks the actual rung or it changed. Run `escalate --cause status` and follow its `action:` line. Without Python, send one continue message after the first early handback, then select another eligible candidate if it recurs.
+**Early implementer handback**. When an implementer ends without delivering the required result or reporting an error, run `orch.py log --event complete --role implementer --outcome incomplete --ref <item> --run-id <run-id>`. Pass `--effective <provider:model@effort>` when the recorded selection lacks the actual rung or it changed. Run `escalate --cause status` and follow its `action:` line. If the continuation also ends early, use its distinct turn ID as the next `--run-id`. Without Python, send one continue message after the first early handback, then select another eligible candidate if it recurs.
 
 Use a `--current` pair from discovery so the script can compare it against valid switch targets. If the pair has disappeared, run `select` with current discovery.
 

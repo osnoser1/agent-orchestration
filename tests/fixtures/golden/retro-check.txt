@@ -3,14 +3,12 @@ rc: 0
 friction: 1 new row(s) for demo since the retro of 2026-11-20T21:07:00+00:00
 severity: P3 1
 category: navigation 1
-unknown: 0/1 (0%)
 ok: no retro for demo yet (1 new friction row(s), no P0/P1; a retro starts at 3 or any P0/P1)
 === retro-check --repo demo --ledger <TMP>/ledger.jsonl --full
 rc: 0
 friction: 1 new row(s) for demo since the retro of 2026-11-20T21:07:00+00:00
 severity: P3 1
 category: navigation 1
-unknown: 0/1 (0%)
   row 13: 2026-11-20T21:08:00+00:00 P3 navigation PR-2: policy file not linked from AGENTS.md
 ok: no retro for demo yet (1 new friction row(s), no P0/P1; a retro starts at 3 or any P0/P1)
 === retro-check --repo shop --ledger <TMP>/ledger.jsonl
@@ -18,14 +16,12 @@ rc: 0
 friction: 3 new row(s) for shop since the first row (no retro logged)
 severity: P2 1, P3 2
 category: tool-economy 2, automated-checks 1
-unknown: 0/3 (0%)
 action: run retro for shop (3 new friction row(s)) in a fresh session on a clean worktree at origin/main (T3 Code: run_scheduled_task_now on the repo's retro task), scoped to threads and ledger rows since the first row (references/improvement.md)
 === retro-check --repo shop --ledger <TMP>/ledger.jsonl --full
 rc: 0
 friction: 3 new row(s) for shop since the first row (no retro logged)
 severity: P2 1, P3 2
 category: tool-economy 2, automated-checks 1
-unknown: 0/3 (0%)
   row 14: 2026-11-20T21:09:00+00:00 P2 automated-checks PR-7: lint not wired into pre-commit
   row 15: 2026-11-20T21:10:00+00:00 P3 tool-economy PR-8: device screenshot read twice
   row 16: 2026-11-20T21:11:00+00:00 P3 tool-economy PR-8: full test suite rerun for a doc change
@@ -35,14 +31,12 @@ rc: 0
 friction: 1 new row(s) for project-c since the first row (no retro logged)
 severity: P1 1
 category: information-access 1
-unknown: 0/1 (0%)
 action: run retro for project-c (1 new friction row(s), 1 P0/P1) in a fresh session on a clean worktree at origin/main (T3 Code: run_scheduled_task_now on the repo's retro task), scoped to threads and ledger rows since the first row (references/improvement.md)
 === retro-check --repo project-c --ledger <TMP>/ledger.jsonl --full
 rc: 0
 friction: 1 new row(s) for project-c since the first row (no retro logged)
 severity: P1 1
 category: information-access 1
-unknown: 0/1 (0%)
   row 17: 2026-11-20T21:12:00+00:00 P1 information-access CIA-9: runner pool status not readable
 action: run retro for project-c (1 new friction row(s), 1 P0/P1) in a fresh session on a clean worktree at origin/main (T3 Code: run_scheduled_task_now on the repo's retro task), scoped to threads and ledger rows since the first row (references/improvement.md)
 === retro-check --repo /src/none --ledger <TMP>/ledger.jsonl
@@ -88,14 +82,12 @@ rc: 0
 friction: 1 new row(s) for running since the first row (no retro logged)
 severity: P1 1
 category: tool-economy 1
-unknown: 0/1 (0%)
 action: run retro for running (1 new friction row(s), 1 P0/P1) in a fresh session on a clean worktree at origin/main (T3 Code: run_scheduled_task_now on the repo's retro task), scoped to threads and ledger rows since the first row (references/improvement.md)
 === retro-check --repo running --ledger <TMP>/ledger.jsonl --now 2026-11-21T02:30:00Z --full
 rc: 0
 friction: 1 new row(s) for running since the first row (no retro logged)
 severity: P1 1
 category: tool-economy 1
-unknown: 0/1 (0%)
   row 21: 2026-11-20T20:00:00+00:00 P1 tool-economy task-1: duplicate retro
 action: run retro for running (1 new friction row(s), 1 P0/P1) in a fresh session on a clean worktree at origin/main (T3 Code: run_scheduled_task_now on the repo's retro task), scoped to threads and ledger rows since the first row (references/improvement.md)
 === retro-check --repo running --claim fixture-claim --ledger <TMP>/ledger.jsonl --now 2026-11-20T21:00:00Z
@@ -103,14 +95,12 @@ rc: 0
 friction: 1 new row(s) for running since the first row (no retro logged)
 severity: P1 1
 category: tool-economy 1
-unknown: 0/1 (0%)
 action: inspect this claim's unlinked friction and reserve each verified group before filing
 === retro-check --repo running --claim fixture-claim --ledger <TMP>/ledger.jsonl --now 2026-11-20T21:00:00Z --full
 rc: 0
 friction: 1 new row(s) for running since the first row (no retro logged)
 severity: P1 1
 category: tool-economy 1
-unknown: 0/1 (0%)
   row 21: 2026-11-20T20:00:00+00:00 P1 tool-economy task-1: duplicate retro
 action: inspect this claim's unlinked friction and reserve each verified group before filing
 === retro-check --repo running --claim fixture-claim --ledger <TMP>/ledger.jsonl --now 2026-11-20T21:00:00Z --file group-1 --rows 21
@@ -126,7 +116,6 @@ ledger: daily friction drop for example: 2 -> 0 at the same cutoff
 friction: 2 new row(s) for example since the first row (no retro logged)
 severity: P3 2
 category: tool-economy 2
-unknown: 0/2 (0%)
 action: investigate 2 daily ledger drop(s); no retro for example yet (2 new friction row(s), no P0/P1; a retro starts at 3 or any P0/P1)
 === retro-check --repo example --ledger <TMP>/ledger-daily.jsonl --assets <TMP>/ledger-daily.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
@@ -135,7 +124,6 @@ ledger: daily friction drop for example: 2 -> 0 at the same cutoff
 friction: 2 new row(s) for example since the first row (no retro logged)
 severity: P3 2
 category: tool-economy 2
-unknown: 0/2 (0%)
   row 1: 2026-11-19T18:00:00Z P3 tool-economy PR-4: setup check
   row 2: 2026-11-19T19:00:00Z P3 tool-economy PR-5: retry check
 action: investigate 2 daily ledger drop(s); no retro for example yet (2 new friction row(s), no P0/P1; a retro starts at 3 or any P0/P1)

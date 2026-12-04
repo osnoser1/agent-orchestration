@@ -102,6 +102,8 @@ At a batch boundary, refresh on whichever comes first:
 
 The provisional default is `preferences.context.refresh_percent: 75`. Set `preferences.context.refresh_tokens` to an absolute count or leave it at `auto` to use the percentage. An explicit `null` for the effective key disables the token trigger. See [repo overrides and precedence](repo-policy.md#typed-fields). Without Python, compare the observed count with the effective threshold when it can be calculated. Use harness signals when the threshold is disabled or the window is unknown.
 
+**Migration from pre-0.60 assets.** If you copied `refresh_tokens: null` from the old example, use `refresh_tokens: auto` to adopt the provisional default or keep `null` to stay on harness signals.
+
 Early ledger evidence found rework in 51 of 91 measured turns at 75–100% and 46 of 835 below 50%. Revisit after each measured bucket reaches 200 eligible turns ([calibration](https://github.com/osnoser1/agent-orchestration/issues/125)).
 
 To refresh, checkpoint the plan and restart from it: on T3 Code, `t3_thread_send` to this thread with `freshContext: true`, `mode: queue`, and a message naming the plan file; elsewhere, follow the new-conversation route in `references/orchestrator.md`.
@@ -154,15 +156,14 @@ Snapshot keys are canonical `repo`, ISO `updated_at`, optional `signals` (names)
 
 Run `python3 scripts/orch.py failure "<error text>" --ref <item>` (loads `Known failures:` from `--repo` automatically, or pass `--known 'REGEX=>ACTION'` to override) and follow its `action:` line, which already applies the ledger's retry count; log the outcome with `scripts/orch.py log --event complete` plus the `log:` flags it prints (`--ref` is a short item label, never a path). A stall has no error text: use its row.
 
-**Provider refusal**. Pass `--provider`, `--model`, `--role`, and `--run-id` from the effective run. `failure` recognizes provider safety notices through catalog `refusal_text_patterns`. Extend their case-insensitive regexes with `preferences.refusal.text_patterns` (default `{}`), keyed by provider instance, backend, family or `*`. Follow the printed action.
+**Provider refusal**. Pass `--provider`, `--model`, `--role`, and the effective turn's `--run-id` to `failure` and follow its `action:` line. The catalog matches whole structured values with `refusal_patterns` and case-insensitive messages with `refusal_text_patterns`. Extend them through `preferences.refusal.patterns` and `preferences.refusal.text_patterns` (both default to `{}`), keyed by provider instance, backend, family or `*`. Use the new turn's run ID if a retry also refuses.
 
 Without Python, map how the child failed to the next action:
 
 | How the child failed | Next action | Outcome |
 |---|---|---|
 | Quota error | The quota flow in `SKILL.md` Step 6 and `references/harnesses.md`. | `quota` |
-| Provider safety block | Stop the task and report the block to the owner. | `failed` (`refusal`) |
-| Other structured provider refusal | Use up to `preferences.refusal.retries` same-brief retries (default `1`), then exclude the instance and rerun selection. | `failed` (`refusal`) |
+| Provider refusal | Use up to `preferences.refusal.retries` retries (default `1`, also configurable with repo `Refusal`). Keep the brief and provider instance intact. Stop and report the refusal to the owner after the budget. | `failed` (`refusal`) |
 | Early implementer handback | Record the run and follow [escalate](escalation.md). | `incomplete` |
 | Context or turn cap hit | Start a replacement (confirm-stop below) with the partial results (branch, commit, last completed step) and a narrower scope covering only the remaining work. | `failed` |
 | Tool or harness error | Retry once on the same model; if it recurs, rerun `select` with the failing model removed from `--available` and use its candidate. | `failed` |

@@ -7,18 +7,33 @@ from tests._isolation import isolate_module as setUpModule
 
 
 class OrchestrationRegressionTests(RetroWorkspace):
-    def test_safety_text_is_recorded_and_stops_automatic_dispatch(self):
-        self.assets.write_text("preferences: {refusal: {text_patterns: {'*': [Local safety stop]}}}\n")
-        for message in ("Potentially unintended activity", "Local safety stop", "code: content_policy_violation"):
-            rc, out = self.orch("failure", message, "--ref", message, "--provider", "pool-a")
-            self.assertEqual(rc, 0, out)
-            self.assertIn("--failure-class refusal", out)
-            self.assertIn("action: stop this task", out)
-            self.assertEqual(self.rows()[-1]["category"], "refusal")
-            self.assertEqual(self.rows()[-1]["error_excerpt"], message)
+    def test_refusal_policy_is_identical_for_structured_and_free_text(self):
+        self.assets.write_text("preferences: {refusal: {patterns: {pool-a: [local_block]}, "
+                               "text_patterns: {'*': [Local safety stop]}}}\n")
+        cases = (
+            ("claudeAgent", "stop_reason: refusal"),
+            ("codex", "finish_reason: content_filter"),
+            ("pool-a", "Potentially unintended activity"),
+            ("pool-a", "Local safety stop"),
+            ("pool-a", "code: local_block"),
+            ("pool-a", "code: content_policy_violation"),
+        )
+        for provider, message in cases:
+            with self.subTest(provider=provider, message=message):
+                args = ("failure", message, "--ref", message, "--provider", provider, "--known", ".*=>rerun")
+                rc, out = self.orch(*args, "--run-id", "first")
+                self.assertEqual(rc, 0, out)
+                self.assertIn("--failure-class refusal", out)
+                self.assertIn("retry with the same brief on the same provider instance", out)
+                self.assertEqual(self.rows()[-1]["category"], "refusal")
+                self.assertEqual(self.rows()[-1]["error_excerpt"], message)
+                for run in ("second", "first"):
+                    rc, out = self.orch(*args, "--run-id", run)
+                    self.assertEqual(rc, 0, out)
+                    self.assertTrue(out.endswith("action: stop this task and report the provider refusal to the owner\n"), out)
 
     def test_failure_excerpt_redaction_and_friction_categories(self):
-        message = "Connection refused at /private/checkout.py with Bearer fake-value\nextra line"
+        message = "\n  \nConnection refused at /private/checkout.py with Bearer fake-value\nextra line"
         rc, out = self.orch("failure", message, "--ref", "task")
         self.assertEqual(rc, 0, out)
         row = self.rows()[-1]
@@ -35,13 +50,23 @@ class OrchestrationRegressionTests(RetroWorkspace):
         rc, out = self.orch(*opts, "--category", "tool-econmy")
         self.assertEqual(rc, 1, out)
         self.assertIn("action: rerun log with --category tool-economy", out)
-        self.assertEqual(self.orch(*opts, "--category", "instructions")[0], 0)
+        rc, out = self.orch(*opts, "--category", "INSTRUCTION")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("action: rerun log with --category agents-md", out)
+        self.assertEqual(self.orch(*opts, "--category", "Instructions")[0], 0)
         self.assertEqual(self.rows()[-1]["category"], "agents-md")
+        self.assertNotIn("unknown:", self.orch("retro-check", "--repo", "sample")[1])
         self.assertEqual(self.orch(*opts, "--category", "unknown")[0], 0)
         rc, out = self.orch("retro-check", "--repo", "sample")
         self.assertEqual(rc, 0, out)
         self.assertIn("unknown: 1/2 (50%)", out)
-        self.assertIn("reclassify unknown friction before filing", out)
+        self.assertTrue(out.splitlines()[-1].startswith("ok: no retro"), out)
+        self.assertEqual(self.orch(*opts, "--category", "Unknown")[0], 0)
+        out = self.orch("retro-check", "--repo", "sample")[1]
+        self.assertIn("classify unknown friction when grouping evidence for filing", out)
+        repo = self.rows()[0]["repo"]
+        full = self.orch("retro-check", "--repo", repo, "--full")[1]
+        self.assertIn("Dispatch or worker failure (infra) — Connection refused", full)
 
     def test_rank_uses_distinct_recent_runs_and_exact_pool(self):
         self.assets.write_text("providers: [{id: pool-a, policy: spend-first}, {id: pool-b, policy: preserve}]\n")
@@ -54,11 +79,15 @@ class OrchestrationRegressionTests(RetroWorkspace):
                     "--ref", "task", "--role", "implementer",
                     "--effective", f"pool-a:claude-sonnet-5-5@{current}")
         self.assertEqual(self.orch(*complete, "--run-id", "run-one")[0], 0)
-        self.assertEqual(self.orch(*complete, "--run-id", "run-one")[0], 0)
+        rc, out = self.orch(*complete, "--run-id", "run-one")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("use a new --run-id for a different turn", out)
         self.assertEqual(len(self.rows()), 1)
         escalate = ("escalate", "--role", "implementer", "--cause", "status", "--ref", "task",
                     "--current", f"pool-a:claude-sonnet-5-5@{current}", "--complexity", "standard", "--risk", "low")
-        self.assertIn("action: continue", self.orch(*escalate, *available)[1])
+        out = self.orch(*escalate, *available)[1]
+        self.assertIn("action: continue", out)
+        self.assertIn("log the continued turn with a new --run-id", out)
         self.assertEqual(self.orch(*complete, "--run-id", "run-two")[0], 0)
         self.assertIn("rerun select --role implementer", self.orch(*escalate, *available)[1])
         out = self.orch(*select, *available)[1]
@@ -70,6 +99,18 @@ class OrchestrationRegressionTests(RetroWorkspace):
         for settings in ("early_handback_limit: 0", "early_handback_limit: 3", "early_handback_window_hours: 1"):
             self.assets.write_text(config + f"preferences: {{select: {{{settings}}}}}\n")
             self.assertNotIn("demoted", self.orch(*select, *available, now="2026-11-20T23:00:00Z")[1])
+
+    def test_final_completion_after_handback_has_no_duplicate_warning(self):
+        selected = ("log", "--ref", "task", "--role", "implementer")
+        self.assertEqual(self.orch(*selected, "--event", "select", "--complexity", "standard",
+                                   "--risk", "low", "--provider", "pool-a", "--model", "engine",
+                                   "--effort", "medium", "--effective", "pool-a:engine@medium")[0], 0)
+        completed = (*selected, "--event", "complete")
+        self.assertEqual(self.orch(*completed, "--outcome", "incomplete", "--run-id", "first")[0], 0)
+        rc, out = self.orch(*completed, "--outcome", "ok")
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("already has a complete for this attempt", out)
+        self.assertIn("already has a complete for this attempt", self.orch(*completed, "--outcome", "ok")[1])
 
     def test_context_default_percent_and_explicit_disable(self):
         args = ("policy", "--context-window", "100003", "--context-tokens")

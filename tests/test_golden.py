@@ -221,8 +221,10 @@ def matrix():
               for tokens, assets in (("900000", "quota.yaml"), ("239999", "quota-context.yaml"), ("240000", "quota-context.yaml"))]
     policy.append(["policy", "--context-tokens", "750000", "--context-window", "1000000",
                    "--repo", "<TMP>", "--assets", "<TMP>/quota.yaml"])
-    failure = [["failure", "Potentially unintended activity", "--repo", "<TMP>", "--ref", "sample",
-                "--provider", "codex", "--role", "implementer", "--run-id", "run-example", *common()]]
+    failure = [["failure", message, "--repo", "<TMP>", "--ref", "sample", "--provider", provider,
+                "--role", "implementer", "--run-id", "run-example", *common()]
+               for provider, message in (("claudeAgent", "stop_reason: refusal"), ("codex", "finish_reason: content_filter"),
+                                         ("codex", "Potentially unintended activity"))]
     usage_args = ["--from", "manual", "--run-id", "turn-a", "--role", "orchestrator",
                   "--ledger", "<TMP>/new-usage.jsonl", "--now", NOW]
     usage = [["usage", "--from", "manual", "--ledger="],

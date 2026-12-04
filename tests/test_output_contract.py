@@ -454,7 +454,7 @@ class OrchContract(unittest.TestCase):
         retro_final = re.compile(r"^(action|ok): \S")
         started = w.write('{"event":"retro","phase":"start","repo":"running","ts":"2026-11-20T20:00:00+00:00"}\n', "active-retro.jsonl")
         cases["retro-check"] = [
-            Case(["retro-check", "--repo", "big", "--ledger", retro_ledger], 5, retro_final, last="cat-14", hides=("note-499",),
+            Case(["retro-check", "--repo", "big", "--ledger", retro_ledger], 4, retro_final, last="cat-14", hides=("note-499",),
                  env=env, cwd=w.dir, shows=("action: run retro for big (500 new friction row(s), 250 P0/P1)",)),
             Case(["retro-check", "--repo", "big", "--dispatch", "retro-new", "--ledger", retro_ledger, "--now", NOW], 2, retro_final,
                  env=env, cwd=w.dir, shows=("groups: 500 retro group(s) filed or dispatched", "action: hold retro-new")),

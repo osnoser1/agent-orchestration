@@ -121,7 +121,8 @@ preferences:
     signal: none                                # status:<context> | label:<name> | none
     attest: reviewer                            # reviewer | orchestrator-with-run-id
   refusal:
-    retries: 1                                  # same-instance retries for structured refusals without a safety notice
+    retries: 1                                  # same-brief, same-instance retries for any refusal
+    patterns: {}                                 # additional structured refusal-value regexes by selector
     text_patterns: {}                            # additional case-insensitive safety notice regexes by selector
   rebalance: suggest                            # auto | suggest | off
   worker_self_review: cheap                     # none | cheap | full (full allows an extra review if the brief says so)

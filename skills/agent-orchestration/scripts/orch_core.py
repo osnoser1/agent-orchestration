@@ -141,7 +141,7 @@ PREFERENCE_KEYS = (
     "ledger.usage_live_seconds", "ledger.context_unknown_window_ratio", "ledger.session_export_skip_ratio",
     "history.quality_window_minutes", "history.quality_min_turns", "history.quality_signals", "history.quality_events",
     "select.early_handback_limit", "select.early_handback_window_hours",
-    "rebalance", "refusal.retries", "refusal.text_patterns", "review.attest", "review.signal", "review.stop_on_regression", "worker_self_review",
+    "rebalance", "refusal.retries", "refusal.patterns", "refusal.text_patterns", "review.attest", "review.signal", "review.stop_on_regression", "worker_self_review",
     "review.after_cap_blocking", "review.after_cap_nonblocking", "review.max_self_passes",
     "review.cross_family_high_risk", "review.allow_authorized_exception", "review.authorized_exceptions",
     "owner_language", "prod_changes", "prod_window_override", "report_acks",
@@ -7158,7 +7158,7 @@ def log_cmd(a):
         warnings.append(f"warning: complete for {clean_ref} ({role}) has no earlier select; run ledger-check")
     if event == "select" and surface in ("subagent", "conversation") and ("requested" not in entry or "effective" not in entry):
         warnings.append("warning: post-dispatch check missing: after dispatch, log the select with --requested/--effective (references/harnesses.md, **Requested vs effective model (after every dispatch)**)")
-    if event == "complete" and clean_ref and prior_complete:
+    if event == "complete" and clean_ref and prior_complete and prior_complete.get("outcome") != "incomplete":
         warnings.append(f"warning: {clean_ref} ({role}) already has a complete for this attempt (outcome {prior_complete.get('outcome')}); "
                         "history keeps the latest — log one complete per attempt, after the review gate")
     if ("requested" in entry and "effective" in entry and entry["effective"] != entry["requested"]
@@ -7173,7 +7173,10 @@ def log_cmd(a):
     keys = ("event", "repo", "ref", "role")
     dedup_keys = (*keys, "outcome", "run_id") if outcome == "incomplete" else keys if managed_phase else ()
     if not _append_ledger(ledger_path, entry, dedup_keys):
-        print(f"ok: {event} already logged for {clean_ref} ({role})")
+        if outcome == "incomplete":
+            _action("this handback is already logged; use a new --run-id for a different turn before rerunning escalate")
+        else:
+            print(f"ok: {event} already logged for {clean_ref} ({role})")
         return 0
     for line in (*warnings, *notes):
         print(line)
@@ -7801,11 +7804,14 @@ def _log_retro_row(a, event, now, ledger_path, root):
     default_cat, default_sev = _friction_defaults(assets, project)
     cat, sev = _opt_str(a, "category"), _opt_str(a, "severity")
     defaults = []
-    cat = FRICTION_ALIASES.get(cat, cat)
+    if cat is not None:
+        cat = cat.casefold()
+        cat = FRICTION_ALIASES.get(cat, cat)
     if cat is not None and cat not in RETRO_CATEGORIES:
         print("category: " + ", ".join(_capped(RETRO_CATEGORIES)))
-        match = get_close_matches(cat.casefold(), RETRO_CATEGORIES, n=1, cutoff=0)
-        _action(f"rerun log with --category {next(iter(match), default_cat)}")
+        match = get_close_matches(cat, (*RETRO_CATEGORIES, *FRICTION_ALIASES), n=1, cutoff=0)
+        suggested = next(iter(match), default_cat)
+        _action(f"rerun log with --category {FRICTION_ALIASES.get(suggested, suggested)}")
         return 1
     if cat is None:
         cat = default_cat
@@ -8330,15 +8336,13 @@ def retro_check_cmd(a):
     if rows:
         print("severity: " + ", ".join(f"{s} {n}" for s, n in sev.items() if n))
         print("category: " + ", ".join(_capped(f"{c} {n}" for c, n in sorted(cats.items(), key=lambda kv: (-kv[1], kv[0])))))
-    unknown = cats.get("unknown", 0)
-    if rows:
+    if unknown := cats.get("unknown", 0):
         print(f"unknown: {unknown}/{len(rows)} ({unknown / len(rows):.0%})")
-    if unknown:
-        tail += "; reclassify unknown friction before filing"
+        tail += "; classify unknown friction when grouping evidence for filing"
     if _FULL:
         for r in rows:
-            detail = r.get("error_excerpt") or r.get("note")
-            print(f"  row {r['line']}: {r.get('ts')} {r.get('severity')} {r.get('category')} {r.get('ref')}: {detail}")
+            excerpt = f" — {r['error_excerpt']}" if r.get("error_excerpt") else ""
+            print(f"  row {r['line']}: {r.get('ts')} {r.get('severity')} {r.get('category')} {r.get('ref')}: {r.get('note')}{excerpt}")
     if claim:
         _action("inspect this claim's unlinked friction and reserve each verified group before filing" + tail)
         return 0
@@ -8353,8 +8357,8 @@ def retro_check_cmd(a):
         return 0
     levels = f", no {bands}; a retro starts at {RETRO_MIN_ROWS} or any {bands}" if bands else f"; a retro starts at {RETRO_MIN_ROWS} rows"
     status = f"no retro for {name} yet ({len(rows)} new friction row(s){levels})"
-    if audit or unknown:
-        _action("; ".join(filter(None, (audit, status, "reclassify unknown friction before filing" if unknown else ""))))
+    if audit:
+        _action(f"{audit}; {status}")
     else:
         print(f"ok: {status}")
     return 0
@@ -9376,7 +9380,7 @@ def escalate_cmd(a):
         counts = _early_handbacks(ledger_path, resolve, now, hours, repo=repo, ref=ref)
         handbacks = counts.get(_handback_rung(resolve, here), 0)
         if handbacks == 1:
-            _action(f"continue once on {here}; if it hands back early again, log that run and rerun escalate")
+            _action(f"continue once on {here}; if it hands back early again, log the continued turn with a new --run-id and rerun escalate")
             return 0
         if handbacks > 1 and any(pair != cur_offer for pair in avail):
             _action(f"remove {cur_offer} from --available and rerun select --role implementer for the next candidate")
@@ -9499,17 +9503,15 @@ _REFUSAL_FIELD = re.compile(
 )
 
 
-def classify_failure(message, now, known=(), refusals=(), *, safety_block=False, time_zone=None):
+def classify_failure(message, now, known=(), refusals=(), *, refusal_text=(), time_zone=None):
     """Return `(cls, known_hit, reset)`: class in VALID_FAILURE_CLASSES, the matching `--known` entry or None, reset datetime or None."""
     text = " ".join(message.split())
-    if safety_block:
+    values = [match["value"] for match in _REFUSAL_FIELD.finditer(text)]
+    if any(rx.search(text) for rx in refusal_text) or (values and any(rx.fullmatch(value) for rx in refusals for value in values)):
         return "refusal", None, None
     for entry in known:
         if entry[0].search(text):
             return "infra", entry, None
-    values = [match["value"] for match in _REFUSAL_FIELD.finditer(text)]
-    if values and any(rx.fullmatch(value) for rx in refusals for value in values):
-        return "refusal", None, None
     quota = QUOTA_RE.search(text)
     if quota or re.search(r"\bresets?\b", text, _I):
         reset = parse_reset(text, now, time_zone=time_zone)
@@ -9540,9 +9542,8 @@ def prior_failures(ledger_path, ref):
 
 
 def _refusal_patterns(catalog, assets, provider, model, now, *, free_text=False):
-    sources = [_map(catalog.get("refusal_text_patterns" if free_text else "refusal_patterns"))]
-    if free_text:
-        sources.append(_map(_preference(assets, "refusal.text_patterns")))
+    local = _preference(assets, "refusal.text_patterns") if free_text else _preference(assets, "refusal.patterns")
+    sources = (_map(catalog.get("refusal_text_patterns" if free_text else "refusal_patterns")), _map(local))
     pool, _, _ = provider_state(assets, provider, now)
     backend = _map(_infer_probe(pool)).get("kind")
     entry = resolve_implementer(catalog, model) if model else None
@@ -9560,61 +9561,52 @@ def _refusal_patterns(catalog, assets, provider, model, now, *, free_text=False)
 
 
 def _failure_evidence(message, text):
-    lines = message.splitlines()
-    excerpt = _handoff_text(_PROMPTISH.sub("<prompt redacted>", lines[0]) if lines else "", limit=None)
+    line = next((line.strip() for line in message.splitlines() if line.strip()), "")
+    excerpt = _handoff_text(_PROMPTISH.sub("<prompt redacted>", line), limit=None)
     excerpt = _PATHISH.sub("<path>", excerpt)
     excerpt = re.sub(r"(?<![\w.-])[\w.-]+(?:/[\w.-]+)+", "<path>", excerpt)
     return {"error_excerpt": _shown(excerpt, NOTE_MAX),
             "error_hash": hashlib.sha256(text.encode("utf-8", errors="surrogateescape")).hexdigest()}
 
 
-def _refusal_failure(a, path, repo_dir, assets, now, ref, evidence, *, safety_block):
+def _refusal_failure(a, path, repo_dir, assets, now, ref, evidence):
     repo = _log_repo(None, _repo_aliases(assets), root=repo_dir)
     role = _opt_str(a, "role") or "reviewer"
     provider, run = _opt_str(a, "provider") or "unknown", _opt_str(a, "run_id")
     if not repo or not RUN_ID.fullmatch(provider) or (run and not RUN_ID.fullmatch(run)):
         _action("rerun failure with the target --repo, provider instance, and valid --run-id")
         return 1
-    stop = "stop this task and report the provider safety block to the owner"
+    stop = "stop this task and report the provider refusal to the owner"
     policy = _project_options(repo_dir)
     limit = _process_option(_map(policy.get("Refusal")), "retries", _preference(assets, "refusal.retries"), 1, _RETRY_COUNT)
     try:
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
         with _file_lock(os.path.realpath(path) + ".refusals.lock"):
-            earlier, recorded = {}, None
+            attempts, recorded = 0, False
             for _, row in _ledger_entries(path, strict=True):
                 if (row.get("repo"), row.get("ref"), _entry_role(row)) != (repo, ref, role):
                     continue
-                pool = row.get("provider")
-                if row.get("event") == "friction" and row.get("category") == "refusal":
-                    if pool == provider and run and run == row.get("run_id"):
-                        recorded = earlier.get(pool, 0)
-                    earlier[pool] = earlier.get(pool, 0) + 1
+                if (row.get("event") == "friction" and row.get("category") == "refusal"
+                        and row.get("provider") == provider):
+                    attempts += 1
+                    recorded |= bool(run and run == row.get("run_id"))
                 elif row.get("event") == "complete" and row.get("outcome") == "ok":
-                    earlier.clear()
-            attempts = recorded if recorded is not None else earlier.get(provider, 0)
-            if recorded is None:
+                    attempts, recorded = 0, False
+            if recorded:
+                attempts -= 1
+            else:
                 _append_ledger(path, {"event": "friction", "ts": now.isoformat(timespec="seconds"), "repo": repo, "ref": ref,
                                       "category": "refusal", "severity": "P2", "role": role, "provider": provider,
                                       "run_id": run, "note": "provider refused the task", "failure_class": "refusal", **evidence})
-                earlier[provider] = attempts + 1
     except (OSError, UnicodeError):
-        if safety_block:
-            print("note: refusal could not be logged; restore access to the ledger")
-        _action(stop if safety_block else "restore ledger access to record the refusal before retrying")
+        _action("restore ledger access and rerun failure to determine whether a retry remains")
         return 1
     _failure_log_hint("failed", "refusal", f" --ref {ref} --role {role}")
     _detail(f"class: refusal; earlier refusals: {attempts}/{limit}")
-    if safety_block:
-        _action(stop)
-    elif attempts < limit:
-        _action("retry with the same brief on the same provider instance")
+    if attempts < limit:
+        _action("retry with the same brief on the same provider instance; use the new attempt's --run-id if it refuses")
     else:
-        for pool in _capped([f"exclude: --exclude-provider {_shown(p, 60)}" for p, n in earlier.items()
-                             if isinstance(p, str) and p != "unknown" and p != provider and n > limit]):
-            print(pool)
-        target = f"exclude {_shown(provider, 60)} with --exclude-provider" if provider != "unknown" else "exclude the refusing instance"
-        _action(f"{target} and run orch.py select --role {role} for the next candidate; keep the original brief")
+        _action(stop)
     return 0
 
 
@@ -9767,16 +9759,13 @@ def failure_cmd(a):
     assets = _assets_at(ap)
     catalog = load_catalog_with_local(_opt_str(a, "catalog") or DEF_CATALOG, ap)
     provider, model = _opt_str(a, "provider"), _opt_str(a, "model")
-    safety_block = (any(rx.search(text) for rx in _refusal_patterns(catalog, assets, provider, model, now, free_text=True))
-                    or any(match["value"].casefold() in {"content_policy_violation", "safety_policy_violation",
-                                                        "content_filter", "prohibited_content", "blocklist", "image_safety"}
-                           for match in _REFUSAL_FIELD.finditer(text)))
     refusals = _refusal_patterns(catalog, assets, provider, model, now)
-    cls, hit, reset = classify_failure(message, now, known, refusals, safety_block=safety_block,
+    refusal_text = _refusal_patterns(catalog, assets, provider, model, now, free_text=True)
+    cls, hit, reset = classify_failure(message, now, known, refusals, refusal_text=refusal_text,
                                        time_zone=_preference(assets, "quota_reset_timezone"))
     evidence = _failure_evidence(message, text)
     if cls == "refusal":
-        return _refusal_failure(a, ledger_path, repo_dir, assets, now, ref, evidence, safety_block=safety_block)
+        return _refusal_failure(a, ledger_path, repo_dir, assets, now, ref, evidence)
     try:
         repo = _log_repo(None, _repo_aliases(assets), repo_dir) or "unknown"
         cat, sev = _friction_defaults(assets, _map(_project_options(repo_dir).get("Ledger")))
@@ -10661,6 +10650,7 @@ def _process_preference_errors(assets):
         ("context.refresh_percent", _preference(assets, "context.refresh_percent"), _CONTEXT_PERCENT, "integer from 1 to 100 or null"),
         ("select.early_handback_limit", _preference(assets, "select.early_handback_limit"), _NONNEGATIVE_INT, "non-negative integer"),
         ("select.early_handback_window_hours", _preference(assets, "select.early_handback_window_hours"), _POSITIVE_INT, "positive integer"),
+        ("refusal.patterns", _preference(assets, "refusal.patterns"), _valid_refusal_patterns, "map of selectors to non-empty regex lists"),
         ("refusal.text_patterns", _preference(assets, "refusal.text_patterns"), _valid_refusal_patterns, "map of selectors to non-empty regex lists"),
         ("followups.expire_after_days", _preference(assets, "followups.expire_after_days"), _NONNEGATIVE_INT, "non-negative integer"),
         ("supervision.report_progress", _preference(assets, "supervision.report_progress"),
