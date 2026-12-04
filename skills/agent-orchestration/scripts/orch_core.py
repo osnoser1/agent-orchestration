@@ -11,7 +11,7 @@
                     --available ... [--implementer M] [--ui] [--prefer-family F] [--below-tier M]
                     [--pool-busy POOL=N[,...]] [--pool-cap N]
                     [--user-hold --needs N [--after ISO] [--on-recovery]] [--catalog F] [--assets F] [--now ISO]
-  orch.py followups [--due] [--add --kind K --ref R --needs N [--after ISO]] [--done R | --expire [--include-undated]] [--available ...] [--catalog F] [--assets F] [--now ISO]
+  orch.py followups [--due] [--add --kind K --ref R --needs N [--after ISO]] [--done R | --stale | --expire | --restore R] [--available ...] [--catalog F] [--assets F] [--now ISO]
   orch.py log       --event select --ref ITEM --complexity C --risk R --provider P --model M --effort E [--service-tier T --requested P:M@E --effective P:M@E]
                     --event complete --ref ITEM [--role R] --outcome O (inherits selection fields from its select)
                     --event friction --ref ITEM --note TEXT [--repo NAME] [--category SLUG] [--severity P0-P3] | --event retro --repo NAME [--repo-dir DIR] [--phase start [--if-due [--closed-issue REF]] | --claim ID [--defer-rows N,...]]
@@ -32,7 +32,7 @@
   orch.py policy    [--repo DIR] [--check | --context-tokens N] [--catalog F] [--assets F]
   orch.py item      <plan> <id-or-title> [--state STATE] | item sync <plan> [--apply] | item handoff <plan>
   orch.py decide    <plan> <id> "<decision>" [--source THREAD]
-  orch.py plan      close <plan> --note TEXT | orch.py plan-check <plan.md> [--max-lines N] [--max-kb N]
+  orch.py plan      close <plan> --note TEXT | plan reopen <plan> | orch.py plan-check <plan.md> [--max-lines N] [--max-kb N]
   orch.py ledger-check [--repo NAME] [--repo-dir DIR] [--migrate] [--plans-dir DIR] [--ledger F] [--assets F] [--now ISO]
   orch.py retro-check --repo NAME [--dispatch ITEM | --file GROUP --claim ID [--rows N,... | --issue REF | --release]]
   orch.py snapshot  --from t3|codex <input>... [--out F]
@@ -1275,7 +1275,7 @@ def _resume_not_yet(fu, now):
 
 
 def _followup_date(followup):
-    dates = [_ts({"ts": followup.get(key)}) for key in ("recorded_at", "after")]
+    dates = [_ts({"ts": followup.get(key)}) for key in ("recorded_at", "after", "seen_at")]
     return max(filter(None, dates), default=None)
 
 
@@ -1926,7 +1926,7 @@ def _record_resume_lines(ap, ref, needs, after_iso, now, on_recovery=True, fail_
         entry["fail_on_low"] = True
     existing = find_existing_followup(ap, "resume", ref)
     after_txt = f", after {after_iso}" if after_iso else ""
-    if existing and {k: v for k, v in existing.items() if k != "recorded_at"} == entry:
+    if existing and _followup_date(existing) and {k: v for k, v in existing.items() if k not in ("recorded_at", "seen_at")} == entry:
         return "in_place", f"followup already scheduled: [resume] {ref} (needs {needs}{after_txt})"
     record_followup(ap, entry, now=now)
     if existing:
@@ -2823,14 +2823,18 @@ def _eval_select(a, record_followups=True, manual_reset=False, assets_override=N
     catalog = load_catalog_with_local(DEF_CATALOG if not _opt_str(a, "catalog") else _opt_str(a, "catalog"), ap)
     assets_exists = os.path.exists(ap)
     assets = _asset_view(assets_override) if assets_override is not None else _assets_at(ap) if assets_exists else None
+    if note_pending:
+        assets = _observe_followups(ap, assets, now)
 
     def evaluate(snapshot, record):
         return _eval_selection(a, catalog, snapshot, now, ap, assets_exists, record, manual_reset)
 
     result = evaluate(assets, record_followups)
-    if note_pending and result["kind"] != "error" and any(
-            _expired_followup(fu, assets, now) for fu in (assets or {}).get("followups") or [] if isinstance(fu, dict)):
-        result["lines"].append("note: stale follow-ups omitted; run orch.py followups --expire")
+    if note_pending and result["kind"] != "error":
+        stale = sum(_expired_followup(fu, assets, now)
+                    for fu in (assets or {}).get("followups") or [] if isinstance(fu, dict))
+        if stale:
+            result["lines"].append(f"note: {stale} stale follow-up(s); run orch.py followups --stale")
     if note_pending and result["kind"] != "error":
         result["lines"].extend(_pending_approval_notes(catalog, assets, evaluate, _review_discovery(a)))
     return result
@@ -4907,7 +4911,10 @@ def _refresh_approvals(path, catalog, now, bind_resets=False):
 def _edit_followups(path, now):
     with _assets_edit(path, now) as lines:
         assets = load_yaml("\n".join(lines))
-        followups = list(assets.get("followups") or [])
+        followups = assets.get("followups")
+        if followups is not None and not isinstance(followups, list):
+            raise ValueError("repair the followups list in assets.yaml")
+        followups = list(followups or [])
         previous = followups.copy()
         yield _asset_view(assets), followups
         if followups != previous:
@@ -4918,6 +4925,82 @@ def _edit_followups(path, now):
                 lines[fstart:fend] = rendered
             elif rendered:
                 lines.extend(rendered)
+
+
+def _stamp_unseen_followups(followups, now):
+    for index, entry in enumerate(followups):
+        if isinstance(entry, dict) and _followup_date(entry) is None:
+            followups[index] = {**entry, "seen_at": now.isoformat(timespec="seconds")}
+
+
+def _observe_followups(path, assets, now):
+    if any(isinstance(entry, dict) and _followup_date(entry) is None
+           for entry in (assets or {}).get("followups") or []):
+        try:
+            with _edit_followups(path, now) as (_, followups):
+                _stamp_unseen_followups(followups, now)
+        except (OSError, ValueError):
+            print("note: follow-up dates could not be saved; check assets access and format")
+            return assets
+        return _assets_at(path)
+    return assets
+
+
+def _followup_key(entry):
+    return (entry.get("kind"), entry.get("ref"),
+            None if entry.get("kind") == "resume" else entry.get("needs"))
+
+
+def _followup_archive(path):
+    directory, name = os.path.split(os.path.realpath(path))
+    archive = "followups-archive.jsonl"
+    return os.path.join(directory, archive if name == "assets.yaml" else f"{name}.{archive}")
+
+
+def _read_followup_archive(path):
+    try:
+        with open(path, encoding="utf-8") as stream:
+            rows = [json.loads(line) for line in stream if line.strip()]
+    except FileNotFoundError:
+        return []
+    if any(not isinstance(row, dict) or not isinstance(row.get("followup"), dict) for row in rows):
+        raise ValueError("repair the follow-up archive")
+    return rows
+
+
+def _archive_followups(path, stale, now):
+    if not stale:
+        return
+    rows = _read_followup_archive(path)
+    seen = {json.dumps(row["followup"], sort_keys=True) for row in rows}
+    for followup in stale:
+        key = json.dumps(followup, sort_keys=True)
+        if key not in seen:
+            rows.append({"archived_at": now.isoformat(timespec="seconds"), "followup": followup})
+            seen.add(key)
+    _atomic_text(path, "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows))
+
+
+def _restore_followups(path, active, ref, now):
+    latest = {_followup_key(entry): entry for row in _read_followup_archive(path)
+              if (entry := row["followup"]).get("ref") == ref}
+    existing = {_followup_key(entry) for entry in active if isinstance(entry, dict)}
+    restored = [{**entry, "recorded_at": now.isoformat(timespec="seconds")}
+                for key, entry in latest.items() if key not in existing]
+    for entry in restored:
+        entry.pop("seen_at", None)
+    active.extend(restored)
+    return restored, bool(latest)
+
+
+def _print_followup_entries(label, entries):
+    def display(value, limit):
+        value = "".join(char if char.isprintable() else " " for char in str(value))
+        return value if _FULL else _shown(value, limit)
+
+    for line in _capped(f"{label}: [{display(entry.get('kind', '?'), 30)}] "
+                        f"{display(entry.get('ref', '?'), 120)}" for entry in entries):
+        print(line)
 
 
 def find_existing_followup(path, kind, ref, needs=None):
@@ -4938,17 +5021,14 @@ def find_existing_followup(path, kind, ref, needs=None):
 def record_followup(path, item, now=None):
     now = now or get_now()
     with _edit_followups(path, now) as (assets, followups):
+        _stamp_unseen_followups(followups, now)
         if item.get("needs"):
             item = {**item, "needs": _pool_need(assets, item["needs"])}
         stamped = {**item, "recorded_at": now.isoformat(timespec="seconds")}
 
-        def key(entry):
-            return (entry.get("kind"), entry.get("ref"),
-                    None if entry.get("kind") == "resume" else entry.get("needs"))
-
         for i, existing in enumerate(followups):
-            if isinstance(existing, dict) and key(existing) == key(item):
-                if {k: v for k, v in existing.items() if k != "recorded_at"} != item or not existing.get("recorded_at"):
+            if isinstance(existing, dict) and _followup_key(existing) == _followup_key(item):
+                if {k: v for k, v in existing.items() if k not in ("recorded_at", "seen_at")} != item or not existing.get("recorded_at"):
                     followups[i] = stamped
                 break
         else:
@@ -6118,7 +6198,7 @@ def _probe(a, ap, cache_home=None, unsaved=False):
         emit(line)
     for text in _capped([t if _FULL or not short else short for t, compact, short in lines if _FULL or compact]):
         print(text)
-    updated_assets = _assets_at(ap)
+    updated_assets = _observe_followups(ap, _assets_at(ap), now)
     avail_str = _opt_str(a, "available")
     avail = [x.strip() for x in avail_str.split(",") if x.strip()] if avail_str else None
     n_due = (print_followups_status(catalog, updated_assets, now, available=avail, due_only=True)
@@ -6142,29 +6222,43 @@ def followups_cmd(a):
     catalog = load_catalog_with_local(catalog_path, ap) if os.path.exists(catalog_path) else {"models": []}
     avail = _review_discovery(a)
 
-    done_ref = _opt_str(a, "done")
-    expire, include_undated = _opt_bool(a, "expire"), _opt_bool(a, "include_undated")
-    if include_undated and not expire:
-        _action("use --include-undated with --expire after reviewing legacy follow-ups")
-        return 1
-    if done_ref or expire:
-        removed = 0
-        if os.path.exists(ap):
-            with _edit_followups(ap, now) as (assets, followups):
-                def remove(fu):
-                    if not isinstance(fu, dict):
-                        return False
-                    if done_ref:
-                        return str(fu.get("ref") or "") == done_ref
-                    return _expired_followup(fu, assets, now) or (include_undated and _followup_date(fu) is None)
-
-                total = len(followups)
-                followups[:] = [fu for fu in followups if not remove(fu)]
-                removed = total - len(followups)
-        if expire:
-            _action(f"expired {removed} follow-up(s); continue with current work")
+    done_ref, restore_ref = _opt_str(a, "done"), _opt_str(a, "restore")
+    expire, stale_only = _opt_bool(a, "expire"), _opt_bool(a, "stale")
+    if done_ref or restore_ref or expire or stale_only:
+        affected, found = [], False
+        try:
+            if os.path.exists(ap) or (restore_ref and os.path.isfile(_followup_archive(ap))):
+                with _edit_followups(ap, now) as (assets, followups):
+                    _stamp_unseen_followups(followups, now)
+                    if restore_ref:
+                        affected, found = _restore_followups(_followup_archive(ap), followups, restore_ref, now)
+                    elif done_ref:
+                        affected = [entry for entry in followups if isinstance(entry, dict) and entry.get("ref") == done_ref]
+                    else:
+                        affected = [entry for entry in followups if isinstance(entry, dict) and _expired_followup(entry, assets, now)]
+                        if expire:
+                            _archive_followups(_followup_archive(ap), affected, now)
+                    if (done_ref or expire) and affected:
+                        removed = {id(entry) for entry in affected}
+                        followups[:] = [entry for entry in followups if id(entry) not in removed]
+        except (OSError, ValueError, TypeError):
+            _action("repair access and format for the assets and follow-up archive, then retry")
+            return 1
+        if restore_ref:
+            _print_followup_entries("restored", affected)
+            _action(f"restored {len(affected)} follow-up(s)" if affected else
+                    "matching follow-ups are already active" if found else "no archived follow-up matches this ref")
+            return 0
+        if stale_only:
+            _print_followup_entries("stale", affected)
+            _action("review the listed follow-ups; run orch.py followups --expire to archive stale entries"
+                    if affected else "no stale follow-ups")
+        elif expire:
+            _print_followup_entries("archived", affected)
+            _action(f"archived {len(affected)} follow-up(s); use orch.py followups --restore <ref> to recover an entry"
+                    if affected else "no stale follow-ups to archive")
         else:
-            print(f"cleared {removed} followup(s) for {done_ref}")
+            _action(f"cleared {len(affected)} followup(s) for {done_ref}")
         return 0
 
     if _opt_bool(a, "add"):
@@ -6192,7 +6286,7 @@ def followups_cmd(a):
         print(f"followup recorded: [{kind}] {ref_val} (needs {needs})" + (f", after {after}" if after else ""))
         return 0
 
-    assets = _assets_at(ap)
+    assets = _observe_followups(ap, _assets_at(ap), now)
     n_due = print_followups_status(catalog, assets, now, available=avail, due_only=_opt_bool(a, "due"))
     _action(
         f"run the {n_due} due follow-up(s) above, then clear each with followups --done <ref>"
@@ -9779,8 +9873,9 @@ def check(a):
                             f"assets followups[{idx}].kind: bad value {fu.get('kind')} "
                             f"(expected {'|'.join(VALID_FOLLOWUP_KINDS)})"
                         )
-                    if "recorded_at" in fu and not _ts({"ts": fu["recorded_at"]}, require_offset=True):
-                        errs.append(f"assets followups[{idx}].recorded_at: expected ISO time with an offset")
+                    for stamp in ("recorded_at", "seen_at"):
+                        if stamp in fu and not _ts({"ts": fu[stamp]}, require_offset=True):
+                            errs.append(f"assets followups[{idx}].{stamp}: expected ISO time with an offset")
                     for flag in ("on_recovery", "fail_on_low"):
                         if flag in fu and not isinstance(fu.get(flag), bool):
                             errs.append(f"assets followups[{idx}].{flag}: must be true or false")
@@ -11907,7 +12002,8 @@ _ITEM_COLS = (("owner", r"needs owner"), ("id", r"^(?:id|item id)$"), ("item", r
               ("what", r"what|change"), ("state", r"state|status"), ("ref", r"pr|issue|ref|link"),
               ("note", r"^notes?$"), ("after", r"^(?:after|depends on)$"), ("updated", r"^(?:updated|updated at)$"),
               ("threads", r"^threads?$"), ("thread_harnesses", r"^thread harnesses$"), ("decisions", r"^decisions$"),
-              ("failure_class", r"^failure class$"))
+              ("failure_class", r"^failure class$"),
+              ("asked_at", r"^asked at$"), ("rejected_decisions", r"^rejected decisions$"))
 _THREAD_HARNESS = re.compile(r"[a-z0-9][a-z0-9._-]*")
 _ITEM_HEADERS = {"id": "ID", "item": "Item", "state": "State", "ref": "PR / issue", "owner": "Needs owner",
                  "note": "Note", "after": "After", "updated": "Updated"}
@@ -12034,9 +12130,10 @@ def _read_plan(path, *, strict=False):
         updated = datetime.fromtimestamp(info.st_mtime, timezone.utc)
     plain = _unfenced([ln.rstrip("\r\n") for ln in lines])
     span = _state_span(plain)
-    closed = bool(span and any(re.fullmatch(r"<!-- orch:closed [^ ]+ -->", line)
-                              for line in plain[span[0] + 1:span[1]]))
-    return {"path": path, "lines": lines, "plain": plain, "span": span, "closed": closed,
+    closure_markers = [index for index in range(span[0] + 1, span[1])
+                       if re.fullmatch(r"<!-- orch:closed [^ ]+ -->", plain[index])] if span else []
+    return {"path": path, "lines": lines, "plain": plain, "span": span,
+            "closed": bool(closure_markers), "closure_markers": closure_markers,
             "layout": _items_layout(plain, *span) if span else None, "updated": updated, "mode": stat.S_IMODE(info.st_mode)}
 
 
@@ -12046,9 +12143,12 @@ def _item_rows(plan):
 
 
 def _state_kind(state, options):
-    state = state.casefold()
+    state = " ".join(state.casefold().split())
+    if state == "dropped":
+        return "done"
     matches = [(len(p), kind) for kind, prefixes in options["state_prefixes"].items() for prefix in prefixes
-               if state.startswith(p := prefix.casefold()) and (len(state) == len(p) or not state[len(p)].isalnum())]
+               if state.startswith(p := " ".join(prefix.casefold().split()))
+               and (len(state) == len(p) or not state[len(p)].isalnum())]
     return max(matches, default=(0, None))[1]
 
 
@@ -12261,7 +12361,8 @@ def _write_items(plan, rows, now, *, close_note=None):
     eol = next((chars for ln in lines if (chars := ln[len(ln.rstrip("\r\n")):])), "\n")
     headers = dict(_ITEM_HEADERS)
     for key, label in (("threads", "Threads"), ("thread_harnesses", "Thread harnesses"),
-                       ("decisions", "Decisions"), ("failure_class", "Failure class")):
+                       ("decisions", "Decisions"), ("failure_class", "Failure class"),
+                       ("asked_at", "Asked at"), ("rejected_decisions", "Rejected decisions")):
         if any(key in (r.get("changes") or {}) for r in rows):
             headers[key] = label
     for key, heading in headers.items():
@@ -12835,21 +12936,55 @@ def _decision_matches(index, plan, row, options):
     return list(matches.values())
 
 
-def _known_answer(matches, row):
-    answers = []
-    for plan, candidate in matches:
+def _decision_id(candidate, decision):
+    payload = json.dumps([candidate["id"], decision], sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _rejected_decisions(row):
+    entries = json.loads(row.get("rejected_decisions") or "[]")
+    if not isinstance(entries, list) or any(not isinstance(entry, str) for entry in entries):
+        raise ValueError("repair the item's Rejected decisions cell")
+    return set(entries)
+
+
+def _decision_candidates(plan, row, matches):
+    rejected = _rejected_decisions(row)
+    candidates = []
+    for source, candidate in [(plan, row), *matches]:
         with suppress(ValueError):
             for decision in _item_decisions(candidate):
-                question = decision.get("question")
-                if question and row.get("decision") and question != row["decision"]:
-                    continue
-                if stamp := _ts({"ts": decision["at"]}):
-                    answers.append((stamp, decision["text"], plan, candidate))
-    if not answers:
-        return None
-    newest = max(answer[0] for answer in answers)
-    latest = [answer for answer in answers if answer[0] == newest]
-    return latest[0][1:] if len({answer[1] for answer in latest}) == 1 else None
+                key = _decision_id(candidate, decision)
+                if key not in rejected and (stamp := _ts({"ts": decision["at"]})):
+                    candidates.append((stamp, key, decision, source, candidate))
+    return candidates
+
+
+def _known_answer(plan, row, matches):
+    asked_at = _ts({"ts": row.get("asked_at")})
+    fresh, earlier = [], []
+    try:
+        candidates = _decision_candidates(plan, row, matches)
+    except ValueError:
+        return None, None
+    for entry in candidates:
+        stamp, _, decision, _, candidate = entry
+        same_question = row.get("decision") and decision.get("question") == row["decision"]
+        if candidate["id"] == row["id"] and same_question and (asked_at is None or stamp >= asked_at):
+            fresh.append(entry)
+        else:
+            earlier.append(stamp)
+    if fresh:
+        newest = max(entry[0] for entry in fresh)
+        latest = [entry for entry in fresh if entry[0] == newest]
+        if len({entry[2]["text"] for entry in latest}) == 1:
+            _, key, decision, source, candidate = latest[0]
+            return (decision["text"], source, candidate, key), None
+    return None, max(earlier, default=None)
+
+
+def _earlier_decision_note(day):
+    return f"note: earlier decision {day.isoformat()} may apply"
 
 
 def _selection_owner_answer(a, plan):
@@ -12863,9 +12998,10 @@ def _selection_owner_answer(a, plan):
     options = _board_options(_assets_at(ap), _project_options(None))
     if plan:
         row = _item_target(plan, ref)
-        if not _needs_decision(row, options) or not _decision_keys(row["ref"], _plan_repo(plan, options), options):
+        if not _needs_decision(row, options):
             return False
-        index = _decision_rows(pdir, options, plan)
+        index = (_decision_rows(pdir, options, plan)
+                 if _decision_keys(row["ref"], _plan_repo(plan, options), options) else {})
     else:
         index = _decision_rows(pdir, options)
         keys = _decision_keys(ref, options["default_repo"], options)
@@ -12874,12 +13010,14 @@ def _selection_owner_answer(a, plan):
         if len(candidates) != 1:
             return False
         plan, row = next(iter(candidates.values()))
-    answer = _known_answer(_decision_matches(index, plan, row, options), row)
+    answer, earlier = _known_answer(plan, row, _decision_matches(index, plan, row, options))
     if not answer:
+        if earlier:
+            print(_earlier_decision_note(earlier.date()))
         return False
-    text, source, candidate = answer
+    text, source, candidate, key = answer
     print(f"owner answer: {_shown(text, 135)} ({_shown(os.path.basename(source['path']), 60)}/{_shown(candidate['id'], 40)})")
-    print(_decision_command_line("apply: ", _decide_action(a, plan, row, text)))
+    print(_decision_command_line("apply: ", _decide_action(a, plan, row, text, reuse=key)))
     _action("reuse decision above, then rerun select")
     return True
 
@@ -12891,11 +13029,13 @@ def _decision_command_line(prefix, command):
 
 
 def _decision_owner(plan, options):
-    return _plan_owner(plan, options["thread_id_max_chars"]) or "unknown owner"
+    return _plan_owner(plan, options["thread_id_max_chars"])
 
 
-def _decide_action(a, plan, row, text):
+def _decide_action(a, plan, row, text, *, reuse=None):
     flags = ("--source", source) if (source := _opt_str(a, "mine") or _opt_str(a, "source")) else ()
+    if reuse:
+        flags += ("--reuse", reuse)
     target = (os.path.abspath(plan["path"]), row["id"], text)
     preserve = ("assets", "plans_dir", "repo")
     if text.startswith("-"):
@@ -12922,11 +13062,14 @@ def decide_cmd(a):
     options = _board_options(_assets_at(ap), _project_options(a.repo))
     limit = options["thread_id_max_chars"]
     path = _item_path(a, a.plan, ap)
-    text, source = a.decision.strip(), a.source
+    text, source = (a.decision or "").strip(), a.source
     if not _ITEM_ID.fullmatch(a.item):
         _action("pass an existing item ID")
         return 1
-    if not text or not text.isprintable() or (source is not None and not _thread_id(source, limit)):
+    if a.reject and (a.decision is not None or source is not None or a.reuse):
+        _action("pass only a plan and item with decide --reject")
+        return 1
+    if not a.reject and (not text or not text.isprintable() or (source is not None and not _thread_id(source, limit))):
         _action("pass a nonempty single-line decision and a valid source thread ID")
         return 1
 
@@ -12945,11 +13088,29 @@ def decide_cmd(a):
             if plan["closed"]:
                 raise ValueError("use an open plan to record the decision")
             row = target(plan)
+            if a.reject:
+                if not _needs_decision(row, options):
+                    raise ValueError("reject advice on an item with an open owner question")
+                index = _decision_rows(_plans_dir(a, ap), options, plan)
+                matches = _decision_matches(index, plan, row, options)
+                keys = {entry[1] for entry in _decision_candidates(plan, row, matches)}
+                if keys:
+                    keys.update(_rejected_decisions(row))
+                    row["changes"] = {"rejected_decisions": json.dumps(sorted(keys))}
+                    _write_items(plan, _item_rows(plan), get_now(a.now))
+                _action("continue with the open owner question")
+                return 0
+            if a.reuse:
+                index = _decision_rows(_plans_dir(a, ap), options, plan)
+                answer, _ = _known_answer(plan, row, _decision_matches(index, plan, row, options))
+                if not answer or answer[0] != text or answer[3] != a.reuse:
+                    _action("review the current owner question; the suggested answer is no longer current")
+                    return 1
             decisions = _item_decisions(row)
             latest = decisions[-1] if decisions else {}
             if row["needs"] or (latest.get("text"), latest.get("source")) != (text, source):
                 now = get_now(a.now)
-                decisions.append({"at": now.astimezone(timezone.utc).isoformat(timespec="seconds"),
+                decisions.append({"at": now.astimezone(timezone.utc).isoformat(timespec="microseconds"),
                                   "text": text, "source": source,
                                   **({"question": row["decision"]} if row["decision"] else {})})
                 row["changes"] = {"owner": "no", "decisions": json.dumps(decisions, ensure_ascii=False)}
@@ -12966,6 +13127,9 @@ def decide_cmd(a):
             pass
     except ValueError as exc:
         problem = str(exc)
+    if a.reject:
+        _action(problem or "check the plan and its item")
+        return 1
     return _route_decision(path, a.item, text, source, owner, problem)
 
 
@@ -12995,6 +13159,10 @@ def _route_decision(path, item, text, source, owner, problem):
     else:
         _action("find the owning thread and send the decision so it can record it")
     return 0 if recorded else 1
+
+
+def _relay_state(state):
+    return " ".join(state.partition(":")[0].casefold().split())
 
 
 def item_cmd(a):
@@ -13100,12 +13268,17 @@ def item_cmd(a):
                 row = _apply_item(plan, a.item.strip(), changes, options, new=a.new, replace_thread=a.replace_thread,
                                   thread_harness=a.thread_harness)
                 decisions = _item_decisions(row) if not changes or a.json else []
+                if a.needs_owner is not None and (row["owner"] != changes["owner"] or not row.get("asked_at")):
+                    row["changes"].update(asked_at=now.isoformat(timespec="microseconds"), rejected_decisions="")
                 if a.relayed_from is not None:
                     mode = _process_option(_map(policy.get("Supervision")), "report_progress",
                                            _preference(assets, "supervision.report_progress"), "on-state-change",
                                            _PROCESS_MAPS["Supervision"]["report_progress"])
-                    changed = row["line"] is None or any(
-                        key in changes and changes[key] != row.get(key, "") for key in ("state", "owner", "failure_class"))
+                    state_changed = "state" in changes and (
+                        _relay_state(changes["state"]) != _relay_state(row["state"]) or
+                        _state_kind(changes["state"], options) != _state_kind(row["state"], options))
+                    changed = row["line"] is None or state_changed or any(
+                        key in changes and changes[key] != row.get(key, "") for key in ("owner", "failure_class"))
                     report = mode == "always" or changed
                 rows = _item_rows(plan)
                 if not rows:
@@ -13144,7 +13317,8 @@ def item_cmd(a):
                         targets.append((other, candidate, other_owner))
         for other, candidate, thread in _capped(targets):
             route = _decide_action(a, other, candidate, "<owner answer>")
-            print(_decision_command_line(f"decision route: {_shown(thread, 65)} | ", route))
+            prefix = f"decision route: {_shown(thread, 65)} | " if thread else "decision route: "
+            print(_decision_command_line(prefix, route))
     if report is not None:
         decision = "report" if report else "silent"
     if a.json:
@@ -13169,14 +13343,26 @@ def plan_cmd(a):
     ap = _opt_str(a, "assets") or def_assets()
     options = _board_options(_assets_at(ap), _project_options(a.repo))
     path = _item_path(a, a.plan, ap)
-    note = a.note.strip()
-    if not note or not note.isprintable():
+    note = (a.note or "").strip()
+    if a.operation == "reopen" and (a.note is not None or a.outcome is not None):
+        _action("pass --note and --outcome only to plan close")
+        return 1
+    if a.operation == "close" and (not note or not note.isprintable()):
         _action("give --note a single-line closing reason")
         return 1
     try:
         os.stat(path)
         with _file_lock(path + ".items.lock"):
             plan = _read_plan(path, strict=True)
+            if a.operation == "reopen":
+                if not plan["span"]:
+                    raise ValueError("use a plan with a Current state section")
+                if plan["closed"]:
+                    markers = set(plan["closure_markers"])
+                    _atomic_text(path, "".join(line for index, line in enumerate(plan["lines"]) if index not in markers),
+                                 mode=plan["mode"])
+                _action("none; plan open")
+                return 0
             rows = _item_rows(plan)
             if not plan["layout"] or any(not row["wide"] for row in rows):
                 raise ValueError("repair the Items table before closing this plan")
@@ -13185,7 +13371,8 @@ def plan_cmd(a):
                     if _state_kind(row["state"], options) != "done" or row["owner"] != "no":
                         row["changes"] = {"owner": "no", "note": " | ".join(filter(None, [row["note"], note]))}
                         if _state_kind(row["state"], options) != "done":
-                            row["changes"]["state"] = options["state_prefixes"]["done"][0]
+                            row["changes"]["state"] = ("dropped" if a.outcome == "dropped" else
+                                                       options["state_prefixes"]["done"][0])
                 _write_items(plan, rows, get_now(a.now), close_note=note)
             _retire_item_dispatches(path, {row["id"] for row in rows})
     except (OSError, UnicodeError):
@@ -13528,6 +13715,8 @@ def _board_item_json(row, keys, path):
         data["decision_plans"] = row["decision_plans"]
         if "reuse_decision" in row:
             data.update(needs_owner=False, reuse_decision=row["reuse_decision"])
+        if "earlier_decision" in row:
+            data["earlier_decision"] = row["earlier_decision"]
     with suppress(ValueError):
         if decisions := _item_decisions(row):
             data["decisions"] = decisions
@@ -13616,7 +13805,7 @@ def _version_tuple(value):
     return ()
 
 
-def _skill_version_notes(a, pdir):
+def _skill_version_notes(a, pdir, tracked):
     if not a.mine or not os.path.isdir(pdir):
         return [], None
     skill = os.path.dirname(HERE)
@@ -13625,6 +13814,15 @@ def _skill_version_notes(a, pdir):
     if not match:
         raise ValueError("restore the installed version in SKILL.md")
     version = match[1]
+    entries = {}
+    with open(os.path.join(skill, "references", "changelog.md"), encoding="utf-8") as fh:
+        for line in fh:
+            if heading := re.fullmatch(r"## (\d+\.\d+\.\d+)\s*", line):
+                entries[heading[1]] = []
+            elif entries and line.startswith("- "):
+                entries[next(reversed(entries))].append(line[2:].strip())
+    baseline = max((entry for entry in entries if _version_tuple(entry) < _version_tuple(version)),
+                   key=_version_tuple, default=version) if tracked else version
     state = os.path.join(pdir, ".skill-versions.json")
     with _file_lock(state + ".lock"):
         try:
@@ -13638,21 +13836,19 @@ def _skill_version_notes(a, pdir):
             raise ValueError("repair the version acknowledgement for this conversation")
         if a.ack_version and a.ack_version != version:
             raise ValueError(f"acknowledge installed version {version}")
-        if (a.ack_version or not previous) and previous != version:
-            versions[a.mine] = version
-            _atomic_text(state, json.dumps(versions, sort_keys=True) + "\n")
+        if a.ack_version or previous is None:
+            previous = version if a.ack_version else baseline
+            if versions.get(a.mine) != previous:
+                versions[a.mine] = previous
+                _atomic_text(state, json.dumps(versions, sort_keys=True) + "\n")
     if a.ack_version or _version_tuple(previous) >= _version_tuple(version) or not previous:
         return [], None
     notes = [f"skill updated v{previous}→v{version}; re-read SKILL.md and the listed references"]
-    changed = False
-    with open(os.path.join(skill, "references", "changelog.md"), encoding="utf-8") as fh:
-        for line in fh:
-            if match := re.fullmatch(r"## (\d+\.\d+\.\d+)\s*", line):
-                changed = _version_tuple(previous) < _version_tuple(match[1]) <= _version_tuple(version)
-            elif line.startswith("- ") and changed:
-                notes.append(line[2:].strip())
+    for entry in sorted(entries, key=_version_tuple, reverse=True):
+        if _version_tuple(previous) < _version_tuple(entry) <= _version_tuple(version):
+            notes.extend(entries[entry])
     cmd = _orch_command(a, "board", "--ack-version", version, preserve=("mine", "plans_dir", "assets"))
-    return notes, "re-read the skill update and acknowledge with " + cmd
+    return notes, cmd
 
 
 def board_cmd(a):
@@ -13706,19 +13902,24 @@ def board_cmd(a):
                  **_plan_status(plan, snapshot, options, now, states)} for n, (plan, snapshot) in records.items()}
     rows = [(n, row) for n, plan in plans.items() for row in plan["rows"]]
     pending = [(name, row) for name, row in rows if row["group"] == "needs-owner"]
-    answers = {}
+    answers, earlier_answers = {}, {}
     if pending:
         index = _decision_rows(pdir, options, *(p for p, _ in records.values() if p.get("path")))
         for name, row in pending:
             plan = records[name][0]
             matches = _decision_matches(index, plan, row, options)
             row["decision_plans"] = [{"plan": os.path.basename(other["path"]).removesuffix(".md"),
-                                      "item": candidate["id"], "owner": _decision_owner(other, options)}
+                                      "item": candidate["id"],
+                                      **({"owner": thread} if (thread := _decision_owner(other, options)) else {})}
                                      for other, candidate in [(plan, row), *matches] if not other["closed"]]
-            if answer := _known_answer(matches, row):
-                text, _, _ = answer
+            answer, earlier = _known_answer(plan, row, matches)
+            if answer:
+                text, _, _, key = answer
                 row["reuse_decision"] = text
-                answers[name, row["id"]] = _decide_action(a, plan, row, text)
+                answers[name, row["id"]] = _decide_action(a, plan, row, text, reuse=key)
+            elif earlier:
+                row["earlier_decision"] = earlier.date().isoformat()
+                earlier_answers.setdefault(earlier.date(), []).append((name, row["id"]))
     close_due = [name for name, plan in plans.items()
                  if _plan_close_due(records[name][0], plan["rows"], options, now)]
     no_table = [p["plan"] for p in plans.values() if p["needs_table"]]
@@ -13732,12 +13933,12 @@ def board_cmd(a):
     if close_due:
         parts.append(f"review {len(close_due)} finished plan(s) and run orch.py plan close <plan> --note TEXT")
     try:
-        version_notes, version_action = _skill_version_notes(a, pdir) if not (a.json or publish) or a.ack_version else ([], None)
+        version_notes, version_ack = _skill_version_notes(a, pdir, bool(plans)) if not (a.json or publish) or a.ack_version else ([], None)
     except (OSError, ValueError) as exc:
         _action(str(exc) if isinstance(exc, ValueError) else "restore access to the skill and version acknowledgements")
         return 1
-    if version_action:
-        parts.append(version_action)
+    if version_ack:
+        parts.append("read the skill update and follow the acknowledgement above")
     day = _nudge_day(now, options)
     try:
         candidates = _nudge_candidates(a, pdir, plans, day)
@@ -13820,10 +14021,20 @@ def board_cmd(a):
           + (f"; {len(unreadable)} unreadable" if unreadable else ""))
     for note in _capped(version_notes):
         print("note: " + note)
+    if version_ack:
+        if not _FULL and len(version_ack) + len("acknowledge: ") > PLAN_LINE_MAX:
+            version_ack = "rerun board with --full to show the acknowledgement command"
+        print("acknowledge: " + version_ack)
     for name in _capped(close_due):
         print(f"close due: {cell(name)}")
     for cmd in _capped(answers.values()):
         print(_decision_command_line("apply: ", cmd))
+    earlier_lines = []
+    for day, items in earlier_answers.items():
+        note = f"{_earlier_decision_note(day)} ({len(items)} item(s))"
+        earlier_lines.append(note)
+    for note in _capped(earlier_lines):
+        print(note)
     for line in _board_conversation_lines(a, pdir, alerts, now):
         print(line)
     def owner(row):
@@ -13846,10 +14057,13 @@ def board_cmd(a):
                     route = " | rerun board with --full or --json for the plan path and item ID"
                 line = _shown(line, PLAN_LINE_MAX - len(route))
             line += route
-            peers = row["decision_plans"]
-            summary = " | owner: " + cell(peers[0]["owner"])
+            if "earlier_decision" in r:
+                line += " | earlier decision: " + r["earlier_decision"]
+            peers = r["decision_plans"]
+            summary = " | owner: " + cell(peers[0]["owner"]) if peers[0].get("owner") else ""
             if len(peers) > 1:
-                labels = [f"{cell(peer['plan'])}/{cell(peer['item'])} ({cell(peer['owner'])})" for peer in peers[1:]]
+                labels = [f"{cell(peer['plan'])}/{cell(peer['item'])}"
+                          + (f" ({cell(peer['owner'])})" if peer.get("owner") else "") for peer in peers[1:]]
                 summary += " | also: " + ", ".join(_capped(labels))
             if _FULL or len(line + summary) <= PLAN_LINE_MAX:
                 line += summary
@@ -14067,8 +14281,9 @@ def build_parser():
             operation = p.add_mutually_exclusive_group()
             operation.add_argument("--add", action="store_true")
             operation.add_argument("--done")
-            operation.add_argument("--expire", action="store_true", help="clear dated follow-ups older than the configured age")
-            p.add_argument("--include-undated", action="store_true", help="also clear legacy entries with no usable date")
+            operation.add_argument("--stale", action="store_true", help="list stale follow-ups")
+            operation.add_argument("--expire", action="store_true", help="archive stale follow-ups")
+            operation.add_argument("--restore", metavar="REF", help="restore archived follow-ups for this ref")
             p.add_argument("--kind", default="ui-review", choices=list(VALID_FOLLOWUP_KINDS))
             p.add_argument("--ref")
             p.add_argument("--needs")
@@ -14235,15 +14450,18 @@ def build_parser():
             p.add_argument("--failure-class", choices=(*VALID_FAILURE_CLASSES, "none"), help=argparse.SUPPRESS)
             p.add_argument("--skip", metavar="ID", action="append", default=[], help=argparse.SUPPRESS)
         if n == "plan":
-            p.add_argument("operation", choices=("close",))
+            p.add_argument("operation", choices=("close", "reopen"))
             p.add_argument("plan", help="plan file or slug")
-            p.add_argument("--note", required=True, help="reason for closing the plan")
+            p.add_argument("--note", help="reason for closing the plan")
+            p.add_argument("--outcome", choices=("done", "dropped"), help="closure state for open rows (default done)")
             p.add_argument("--repo", metavar="DIR", help="repository policy for the plan")
             p.add_argument("--plans-dir", metavar="DIR", help="plan files (default: plans/ next to assets.yaml)")
         if n == "decide":
             p.add_argument("plan", help="plan file or slug")
             p.add_argument("item", metavar="id", help="existing item ID")
-            p.add_argument("decision", help="the owner's decision")
+            p.add_argument("decision", nargs="?", help="the owner's decision")
+            p.add_argument("--reject", action="store_true", help="dismiss existing advice for the open question")
+            p.add_argument("--reuse", help=argparse.SUPPRESS)
             p.add_argument("--source", metavar="THREAD", help="conversation where the owner answered")
             p.add_argument("--repo", metavar="DIR", help="repository policy for the plan")
             p.add_argument("--plans-dir", metavar="DIR", help="plan files (default: plans/ next to assets.yaml)")

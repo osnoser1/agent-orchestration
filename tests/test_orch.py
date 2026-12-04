@@ -8687,7 +8687,7 @@ class TestBoard(unittest.TestCase):
         lines = out.strip().splitlines()
         self.assertEqual(lines[0], "board: 2 plan(s), 3 item(s), 1 need the owner")
         self.assertEqual(lines[1], "shop: B checkout copy fixes | ready, held | #751 | needs owner: yes, approve the merge | B: needs-owner, blocked"
-                         f" | plan {os.path.join(self.plans, 'shop.md')} | item B | owner: unknown owner")
+                         f" | plan {os.path.join(self.plans, 'shop.md')} | item B")
         self.assertIn("shop: A cart badge count fix | landed | #748 | needs owner: no | A: done, finished", lines)
         self.assertIn("shop: C price rounding | review | #752 | needs owner: ? (maybe) | C: in-progress, blocked (invalid Needs owner cell)", lines)
         self.assertIn("project-c: no Items table in Current state", lines)

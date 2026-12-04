@@ -194,6 +194,7 @@ def matrix():
     plan = [
         ["plan", "close", "<TMP>/decision-plans/example.md", "--note", "Scope dropped", "--now", NOW],
         ["plan", "close", "<TMP>/missing.md", "--note", "Batch complete", "--now", NOW],
+        ["plan", "reopen", "<TMP>/decision-plans/example.md", "--now", NOW],
     ]
     decide = [
         ["decide", "<TMP>/decision-plans/example.md", "review", "Use the current scope", "--source", "other-thread", "--now", NOW],
@@ -238,7 +239,8 @@ def matrix():
             "item": item, "plan": plan, "plan-check": plan_check, "retro-check": retro_check, "exhaust": exhaust, "tick": tick, "ledger-check": ledger_check,
             "review-round": review_round, "rebalance": rebalance, "prod-check": prod_check, "report": report,
             "board": [["board", "--plans-dir", "<TMP>", *flags, "--now", NOW] for flags in ([], ["--json"], ["--publish", "<TMP>/board.json"])]
-                     + [["board", "--assets", "<TMP>/quota.yaml"]]}
+                     + [["board", "--assets", "<TMP>/quota.yaml"],
+                        ["board", "--plans-dir", "<TMP>/decision-plans", "--mine", "example-owner", "--now", NOW]]}
 
 
 def review_revisions(tmp, env):

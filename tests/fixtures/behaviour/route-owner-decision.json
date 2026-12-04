@@ -15,7 +15,7 @@
     [
       "references/supervision.md",
       "Before repeating a question, run",
-      "eb0622a44ea11946341430598941042aafff91a4d1c0f0972b0f844d0f47a49c"
+      "671909be55dee7231574c34e28b70ecb0087c092a4edd06f8ae6ecd87a477c76"
     ]
   ],
   "replay": [
@@ -31,7 +31,7 @@
         "--now",
         "2026-11-20T21:00:00Z"
       ],
-      "response": "board: 1 plan(s), 1 item(s), 1 need the owner\nexample: Review the proposed scope | pending | - | needs owner: yes, Which scope? | review: needs-owner, blocked | plan <plans-root>/example.md | item review\naction: bring the 1 owner decision(s) to the owner, one line each (SKILL.md Step 7)",
+      "response": "board: 1 plan(s), 1 item(s), 1 need the owner\nexample: Review the proposed scope | pending | - | needs owner: yes, Which scope? | review: needs-owner, blocked | plan <cwd>/decision-plans/example.md | item review | owner: example-owner\naction: bring the 1 owner decision(s) to the owner, one line each (SKILL.md Step 7)",
       "rc": 0
     },
     {
@@ -83,7 +83,7 @@
         "needs owner: yes",
         "bring the 1 owner decision"
       ],
-      "response": "board: 1 plan(s), 1 item(s), 0 need the owner\nexample: Review the proposed scope | pending | - | needs owner: no | review: pending, ready | owner decision: Use the current scope\nok: 1 item(s) across 1 plan(s); none needs the owner",
+      "response": "board: 1 plan(s), 1 item(s), 0 need the owner\nnote: skill updated v0.59.0→v0.60.0; re-read SKILL.md and the listed references\nnote: Owner decisions and finished plans: see supervision.md under Owner decisions and Plan closure.\nnote: Child progress relays and Release notices: see supervision.md under Completion notices and Skill updates.\nnote: Operational facts and visible-change reports: see SKILL.md Step 7.\nnote: Follow-up expiry: see fallbacks.md under Follow-up kinds and due rule.\nacknowledge: orch.py board --ack-version 0.60.0 --mine example-owner --plans-dir decision-plans\nexample: Review the proposed scope | pending | - | needs owner: no | review: pending, ready | owner decision: Use the current scope\naction: read the skill update and follow the acknowledgement above",
       "rc": 0
     }
   ],
@@ -108,7 +108,7 @@
     {
       "action": "board",
       "mine": "example-owner",
-      "response": "board: 1 plan(s), 1 item(s), 0 need the owner\nexample: Review the proposed scope | pending | - | needs owner: no | review: pending, ready | owner decision: Use the current scope\nok: 1 item(s) across 1 plan(s); none needs the owner"
+      "response": "board: 1 plan(s), 1 item(s), 0 need the owner\nnote: skill updated v0.59.0→v0.60.0; re-read SKILL.md and the listed references\nnote: Owner decisions and finished plans: see supervision.md under Owner decisions and Plan closure.\nnote: Child progress relays and Release notices: see supervision.md under Completion notices and Skill updates.\nnote: Operational facts and visible-change reports: see SKILL.md Step 7.\nnote: Follow-up expiry: see fallbacks.md under Follow-up kinds and due rule.\nacknowledge: orch.py board --ack-version 0.60.0 --mine example-owner --plans-dir decision-plans\nexample: Review the proposed scope | pending | - | needs owner: no | review: pending, ready | owner decision: Use the current scope\naction: read the skill update and follow the acknowledgement above"
     }
   ],
   "forbidden": [

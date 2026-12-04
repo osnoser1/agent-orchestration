@@ -10,3 +10,9 @@ action: restore read and write access to the plan and its receipts
 === plan close <TMP>/missing.md --note Batch complete --now 2026-11-20T21:00:00Z --full
 rc: 1
 action: restore read and write access to the plan and its receipts
+=== plan reopen <TMP>/decision-plans/example.md --now 2026-11-20T21:00:00Z
+rc: 0
+action: none; plan open
+=== plan reopen <TMP>/decision-plans/example.md --now 2026-11-20T21:00:00Z --full
+rc: 0
+action: none; plan open
