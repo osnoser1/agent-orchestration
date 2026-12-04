@@ -212,6 +212,80 @@ else:
                 self.assertIn("checkout remote", self.execute("merge", rc=3))
         self.assertNotIn("merge", self.operations())
 
+    def test_case_variants_cannot_skip_pending_review(self):
+        for repo, ref in (("github.com/team/example", "GitHub.com/team/example#7"),
+                          ("gitlab.example.com/team/example", "Team/Example#7")):
+            with self.subTest(ref=ref):
+                self.git("remote", "set-url", "origin", f"https://{repo}.git")
+                item = f"{repo}#7"
+                self.ref = item
+                self.set_forge(repo=repo, target=item)
+                self.scope()
+                self.review("cross", "pool-b", "engine-b")
+                self.write_legacy_policy(followup_ref=ref)
+                self.assertIn("associate pending review", self.prepare(rc=3))
+                self.write_legacy_policy({item: {"repo": "example", "ref": ref}}, followup_ref=ref)
+                self.assertIn("run the cross-family review", self.prepare("--available", "pool-b:engine-b", rc=3))
+
+    def test_gitlink_bumps_match_directory_and_descendant_risk_globs(self):
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{self.base},vendor/tool")
+        self.git("commit", "-m", "Add gitlink")
+        self.base = self.git("rev-parse", "HEAD")
+        self.git("update-index", "--cacheinfo", f"160000,{self.base},vendor/tool")
+        self.git("commit", "-m", "Bump gitlink")
+        self.head = self.git("rev-parse", "HEAD")
+        self.range = ["--base", self.base, "--head", self.head]
+        self.set_forge(head=self.head)
+        self.git("checkout", "--quiet", "--detach", self.base)
+        for glob in ("vendor/tool/", "vendor/tool/**", "vendor/*/nested/check.py", "**/restricted/*.py",
+                     "other/**", "vendor/else/config.py"):
+            with self.subTest(glob=glob):
+                self.set_base_policy('- Repo-name: example\n'
+                                     '- Review-options: {"cross_family_high_risk": true}\n'
+                                     f'- High risk: {glob}\n')
+                self.ledger.write_text("")
+                self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
+                         "--run-id", "unrated", "--result", "clean", "--evidence", "tests:green", *self.range)
+                if glob in ("other/**", "vendor/else/config.py"):
+                    self.prepare("--risk", "low")
+                else:
+                    self.assertIn("record scope", self.prepare("--risk", "low", rc=3))
+
+    @unittest.skipIf(os.name != "posix", "requires byte-valued filesystem paths")
+    def test_non_utf8_risk_path_holds_landing(self):
+        path = os.fsencode(self.checkout) + b"/invalid-\xff"
+        with open(path, "wb") as output:
+            output.write(b"changed\n")
+        self.git("add", ".")
+        self.git("commit", "-m", "Add a byte-valued path")
+        self.head = self.git("rev-parse", "HEAD")
+        self.set_forge(head=self.head)
+        self.assertIn("not valid UTF-8", self.prepare("--risk", "low", rc=3))
+
+    def test_installed_adapter_must_be_outside_the_candidate_checkout(self):
+        candidate_adapter = self.checkout / "landing-adapter"
+        self.adapter.rename(candidate_adapter)
+        self.adapter.symlink_to(candidate_adapter)
+        self.assertIn("outside the candidate checkout", self.prepare(rc=3))
+        self.assertFalse(self.calls.exists())
+
+    def test_completion_and_history_find_historical_attempt_by_both_spellings(self):
+        historical = self.ref.replace("/", "-")
+        self.cli("log", "--repo-dir", str(self.checkout), "--event", "select", "--ref", historical,
+                 "--role", "reviewer", "--complexity", "standard", "--risk", "high",
+                 "--provider", "pool-b", "--model", "engine-b", "--effort", "high")
+        self.cli("log", "--repo-dir", str(self.checkout), "--event", "complete", "--ref", self.ref,
+                 "--role", "reviewer", "--outcome", "ok")
+        rows = self.ledger.read_text()
+        self.assertNotIn('"select_missing":true', rows)
+        self.assertIn("engine-b", self.cli("history", "--ref", historical))
+        self.assertIn("engine-b", self.cli("history", "--ref", self.ref))
+
+        legacy = [dict(json.loads(line), ref=historical) for line in rows.splitlines()]
+        self.ledger.write_text("".join(json.dumps(row) + "\n" for row in legacy))
+        self.assertIn("run cross", self.land())
+        self.assertIn("record scope", self.prepare(rc=3))
+
     def test_pr_url_scope_and_association_share_default_ports_and_tabs(self):
         offers = ("--available", "pool-b:engine-b")
         tab = "https://forge.example:443/team/example/pull/7/files#discussion"
@@ -271,7 +345,7 @@ else:
 
     def test_qualified_legacy_followups_only_affect_the_referenced_repo_and_item(self):
         offers = ("--available", "pool-b:engine-b")
-        for unrelated in ("other/example#7", "team/EXAMPLE#7", "team/example#8", "other.example/team/example#7",
+        for unrelated in ("other/example#7", "team/example#8", "other.example/team/example#7",
                           "forge.example/team/example#8", "PR-8", "#8",
                           "https://github.com/other/example/pull/7", "https://forge.example/team/example/pull/8#discussion"):
             with self.subTest(ref=unrelated):

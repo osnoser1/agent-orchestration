@@ -3022,13 +3022,13 @@ def _early_handbacks(path, resolve, now, hours, *, repo=None, ref=None):
     for _, row in _ledger_entries(path):
         if row.get("event") != "complete" or row.get("outcome") != "incomplete" or _entry_role(row) != "implementer":
             continue
-        if ref is not None and (row.get("repo"), row.get("ref")) != (repo, ref):
+        if ref is not None and (row.get("repo"), _ledger_ref_key(row.get("ref"))) != (repo, ref):
             continue
         stamp = _ts(row)
         if stamp is None or not 0 <= (now - stamp).total_seconds() <= hours * 3600:
             continue
         if rung := _handback_rung(resolve, row.get("effective")):
-            counts.setdefault(rung, set()).add((row.get("repo"), row.get("ref"), row.get("run_id")))
+            counts.setdefault(rung, set()).add((row.get("repo"), _ledger_ref_key(row.get("ref")), row.get("run_id")))
     return {rung: len(runs) for rung, runs in counts.items()}
 
 
@@ -6663,27 +6663,28 @@ class ForgeItem(NamedTuple):
         return f"{self.repo}#{self.item_id}"
 
     @property
-    def explicit_host(self) -> bool:
-        host = self.repo.partition("/")[0]
-        return "." in host or ":" in host
-
-    @property
     def policy_key(self) -> tuple[str, str]:
         return _policy_forge_repo(self.repo), self.item_id
 
     def policy_scope(self, ref: str) -> Literal["canonical", "possible", "unrelated"]:
-        if url_key := _legacy_pr_url_key(ref):
-            return "possible" if url_key == self.policy_key else "unrelated"
-        canonical = self.parse(ref)
-        if canonical and canonical.policy_key == self.policy_key:
+        def possible(key):
+            return "possible" if tuple(part.casefold() for part in key) == folded else "unrelated"
+
+        folded = tuple(part.casefold() for part in self.policy_key)
+        if ref == self.ref:
             return "canonical"
+        if url_key := _legacy_pr_url_key(ref):
+            return possible(url_key)
+        first, _, rest = ref.partition("/")
+        host = self.repo.partition("/")[0]
+        if first.casefold() == host.casefold() and (hosted := self.parse(f"{host}/{rest}")):
+            return possible(hosted.policy_key)
         if qualified := _LEGACY_QUALIFIED_REF.fullmatch(ref):
-            host = self.repo.partition("/")[0]
-            repo = _policy_forge_repo(f"{host}/{qualified['path']}")
             # A path without a host can still refer to this forge, but needs an owner association.
-            return "possible" if (repo, qualified["item"]) == self.policy_key else "unrelated"
-        if canonical:
-            return "unrelated"
+            repo = _policy_forge_repo(f"{host}/{qualified['path']}")
+            return possible((repo, qualified["item"]))
+        if canonical := self.parse(ref):
+            return possible(canonical.policy_key)
         short = re.fullmatch(r"(?:#|pr[-_ #]+)([1-9][0-9]*)", ref, re.I)
         if short and self.item_id.isdecimal() and short[1] != self.item_id:
             return "unrelated"
@@ -6739,7 +6740,7 @@ def _review_checkout_ref(root, ref):
     if (item := ForgeItem.parse(label)) and _checkout_has_forge_repo(root, item.repo):
         return label
     # A dotted first segment can be a historical namespace. Only retain forge refs verified by Git.
-    return _clean_ref(label, legacy=True)
+    return _clean_ref(label)
 
 
 class ForgeRange(TypedDict):
@@ -6784,7 +6785,7 @@ def _legacy_policy_key(ref):
 
 
 def _valid_policy_ref(ref):
-    return ref == _clean_ref(ref) or _is_qualified_policy_ref(ref)
+    return ref == _clean_ref(ref) or _is_qualified_policy_ref(ref) or ForgeItem.parse(ref) is not None
 
 
 def _has_scoped_legacy_item_refs(assets):
@@ -6885,6 +6886,12 @@ def _prepare_landing(a, repo_dir):
         raise ValueError("pass --target and --adapter or --forge-state with --write-receipt, or use --adapter with --receipt and --operation")
     if a.forge_state and a.receipt:
         raise ValueError("use a live --adapter for --receipt and --operation")
+    if a.adapter and a.adapter != "github":
+        adapter = os.path.realpath(os.path.expanduser(a.adapter))
+        root = os.path.realpath(repo_dir)
+        if os.path.commonpath((root, adapter)) == root:
+            raise ValueError("run a trusted executable adapter outside the candidate checkout")
+        a.adapter = adapter
     if a.merge_method and a.adapter != "github":
         raise ValueError("use --merge-method with the github adapter")
     if any(_opt_str(a, name) is not None for name in ("base", "head", "now")):
@@ -7005,7 +7012,7 @@ def land_check_cmd(a):
         except ValueError as exc:
             _action(f"hold landing; {exc}")
             return 3
-    ref = item.ref if item is not None else _review_checkout_ref(repo_dir, a.ref)
+    ref = item.ref if item is not None else _clean_ref(a.ref)
     now = get_now(_opt_str(a, "now"))
     aliases = _repo_aliases(assets)
     explicit = _opt_str(a, "repo_name")
@@ -7055,7 +7062,7 @@ def land_check_cmd(a):
     strict = signal != "none" or _opt_str(a, "base") is not None
     try:
         rows = _review_rows(path, repo, ref, aliases=aliases, strict=strict,
-                            validate=required) if repo else []
+                            validate=required, legacy=item is None) if repo else []
         reviews, head = _landing_review(a, repo_dir, rows, allow_empty=required and signal == "none")
     except (OSError, UnicodeError):
         _action("hold landing; restore access to the review ledger")
@@ -7098,7 +7105,8 @@ def land_check_cmd(a):
             catalog = catalog if catalog is not None else load_catalog_with_local(cpath, ap)
             approvals = _preference(approval_assets, "review.authorized_exceptions")
             qualifying = _landing_receipt(a, repo, ref, path, aliases, catalog, assets, options, rows, ready, head,
-                                          required, signal, available, approvals=approvals, legacy_item=legacy_item)
+                                          required, signal, available, approvals=approvals, legacy_item=legacy_item,
+                                          legacy=item is None)
         except (OSError, UnicodeError):
             _action("hold landing; restore access to the implementation ledger and catalog")
             return 3
@@ -7216,14 +7224,16 @@ def land_check_cmd(a):
     return approve(f"land now; the cross-family review stays queued as a post-merge follow-up (needs {needs_str}); the next probe/followups --due shows it as due; run it then and fix forward")
 
 
-def _clean_ref(ref, *, legacy=False):
-    """Keep explicitly hosted forge items and normalize historical ledger labels."""
+def _clean_ref(ref):
+    """Return the historical key for ledger joins, including stored canonical forge refs."""
     label = ref.strip()
-    if not legacy and (item := ForgeItem.parse(label)) and item.explicit_host and label.count("/") > 1:
-        return label
     if re.match(r"(?:[/~\\]|\.\.?/|[A-Za-z]:)", label):  # a filesystem path: keep only its last segment
         label = os.path.basename(label.rstrip("/\\"))
     return re.sub(r"[^A-Za-z0-9._#:-]+", "-", label).strip("-")[:64] or "item"
+
+
+def _ledger_ref_key(ref):
+    return _clean_ref(ref) if isinstance(ref, str) and ref.strip() else None
 
 
 def _append_ledger(ledger_path, entry, dedup_keys=()):
@@ -7466,6 +7476,13 @@ def log_cmd(a):
         _action("set Repo-name in repo policy or pass --repo <canonical name>, then rerun log")
         return 1
     attempt = _ledger_attempt(ledger_path, repo, clean_ref, role, aliases) if clean_ref else {}
+    if event == "complete" and clean_ref and not attempt.get("select"):
+        legacy = _clean_ref(clean_ref)
+        if legacy != clean_ref:
+            prior = _ledger_attempt(ledger_path, repo, legacy, role, aliases)
+            if prior.get("select"):
+                # Keep the key of the original attempt. This completion cannot confer forge identity.
+                clean_ref, attempt = legacy, prior
     prior_select, prior_complete = attempt.get("select"), attempt.get("complete")
 
     managed_phase = role == "orchestrator" and re.fullmatch(r"orch-[0-9a-f]{24}", clean_ref or "")
@@ -7694,13 +7711,14 @@ def _ledger_attempt(path, repo, ref, role, aliases, *, strict=False):
     return current
 
 
-def _review_rows(path, repo, ref=None, *, event="review-round", aliases=None, strict=False, validate=False):
+def _review_rows(path, repo, ref=None, *, event="review-round", aliases=None, strict=False, validate=False, legacy=False):
     rounds = {}
     for pos, row in _ledger_entries(path, strict=strict, validate=validate):
-        if row.get("event") == event and _alias_repo(row.get("repo"), aliases or {}) == repo and (ref is None or row.get("ref") == ref):
+        row_ref = _ledger_ref_key(row.get("ref")) if legacy else row.get("ref")
+        if row.get("event") == event and _alias_repo(row.get("repo"), aliases or {}) == repo and (ref is None or row_ref == ref):
             if validate and not _review_row_shape(row):
                 raise ValueError("repair the malformed review round and rerun land-check")
-            key = (str(row.get("ref")), str(row.get("run_id")) if row.get("run_id") else pos)
+            key = (str(row_ref), str(row.get("run_id")) if row.get("run_id") else pos)
             rounds[key] = row  # an evidence update preserves the round's original position
     return list(rounds.values())
 
@@ -7760,26 +7778,57 @@ def _landing_high_risk(a, root, policy):
     if a.risk == "high":
         return True
     rules = policy.get("High risk", [])
-    patterns = [_glob_re(rule["value"]) for rule in rules if rule["kind"] == "glob"]
+    globs = [rule["value"] for rule in rules if rule["kind"] == "glob"]
     sources = {rule["value"] for rule in rules if rule["kind"] == "source"}
-    if not (patterns or sources):
+    if not (globs or sources):
         return False
     base = _review_commit(root, _opt_str(a, "base"))
     head = _review_commit(root, _opt_str(a, "head") or "HEAD")
     if not base or not head:
         raise ValueError("pass the current --base and --head to classify changed paths")
-    rc, changed = _git(root, "--no-replace-objects", "diff", "--name-only", "--no-renames",
-                       "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", "-z", base, head, "--")
+    try:
+        rc, changed = _git(root, "--no-replace-objects", "diff", "--raw", "--no-renames",
+                           "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", "-z", base, head, "--")
+    except UnicodeDecodeError:
+        raise ValueError("review the committed diff with a path that is not valid UTF-8") from None
     if rc:
         raise ValueError("restore access to the committed diff and rerun land-check")
-    return any(path in sources or any(pattern.fullmatch(path) for pattern in patterns)
-               for path in changed.split("\0") if path)
+    patterns = [_glob_re(glob) for glob in globs]
+    parts = changed.split("\0")[:-1]
+    if len(parts) % 2:
+        raise ValueError("restore access to the committed diff and rerun land-check")
+    for metadata, path in zip(parts[::2], parts[1::2]):
+        if path in sources or any(pattern.fullmatch(path) for pattern in patterns):
+            return True
+        if "160000" in metadata.removeprefix(":").split()[:2] and _gitlink_is_high_risk(path, globs, sources):
+            return True
+    return False
 
 
-def _implementation_receipt(path, repo, ref, aliases, base, head):
+def _gitlink_is_high_risk(path, globs, sources):
+    # A gitlink records a whole subtree. Match when the glob can reach the subtree or any ancestor of a match.
+    if any(source.startswith(path + "/") for source in sources):
+        return True
+    for glob in globs:
+        if _glob_re(glob).fullmatch(path + "/"):
+            return True
+        parts = glob.split("/")
+        if any(_glob_re("/".join(parts[:index]), subtree=False).fullmatch(path)
+               for index in range(1, len(parts))):
+            return True
+        prefix, cross_dirs, _ = glob.partition("**")
+        if cross_dirs and _glob_re(prefix + "**").fullmatch(path + "/"):
+            return True
+    return False
+
+
+def _implementation_receipt(path, repo, ref, aliases, base, head, *, legacy=False):
     rows = [row for _, row in _ledger_entries(path, strict=True)
             if row.get("event") == "implementation" and _alias_repo(row.get("repo"), aliases) == repo
-            and row.get("ref") == ref and row.get("base") == base and row.get("head") == head]
+            and (_ledger_ref_key(row.get("ref")) if legacy else row.get("ref")) == ref
+            and row.get("base") == base and row.get("head") == head]
+    if legacy:
+        rows = [{**row, "ref": ref} for row in rows]
     if rows and any(row != rows[0] for row in rows):
         raise ValueError("reconcile conflicting scope author receipts for the current range")
     return rows[0] if rows else {}
@@ -7821,10 +7870,10 @@ def _qualifying_review(rows, ready, catalog, author, author_family, *, same_fami
 
 
 def _landing_receipt(a, repo, ref, path, aliases, catalog, assets, options, rows, ready, head, required, signal,
-                     available, *, approvals, legacy_item):
+                     available, *, approvals, legacy_item, legacy):
     base = _opt_str(a, "base")
     base = base.lower() if base else base
-    author = _implementation_receipt(path, repo, ref, aliases, base, head)
+    author = _implementation_receipt(path, repo, ref, aliases, base, head, legacy=legacy)
     author_family = _receipt_family(catalog, author)
     if not author_family or author.get("role") not in ("implementer", "orchestrator"):
         if required:
@@ -9204,7 +9253,7 @@ def _print_tier_actions(actions, *, then=None):
 
 def _usage_rows(ledger, role=None, ref=None):
     return (row for _, row in _ledger_entries(ledger) if row.get("event") == "usage"
-            and (role is None or row.get("role") == role) and (ref is None or row.get("ref") == ref))
+            and (role is None or row.get("role") == role) and (ref is None or _ledger_ref_key(row.get("ref")) == ref))
 
 
 def _tier_run_actions(rows, ledger, catalog, assets, now, *, active, history=False, repo=None):
@@ -9370,11 +9419,13 @@ def _usage_history(a, ledger, role, last, assets_path):
 
     def ledger_rows():
         for _, row in _ledger_entries(ledger, strict=True):
-            label = row.get("ref")
-            if a.context and isinstance(label, str) and (repo := canonical_repo(row.get("repo"))):
+            label = _ledger_ref_key(row.get("ref"))
+            if label is not None and label != row["ref"]:
+                row = {**row, "ref": label}
+            if a.context and label and (repo := canonical_repo(row.get("repo"))):
                 ref_repos.setdefault(label, set()).add(repo)
             if row.get("event") == "usage":
-                if (role is None or row.get("role") == role) and (ref is None or row.get("ref") == ref):
+                if (role is None or row.get("role") == role) and (ref is None or label == ref):
                     rows.append(row)
             else:
                 yield row
@@ -9981,7 +10032,7 @@ def prior_failures(ledger_path, ref):
     """
     seen = []
     for _, e in _ledger_entries(ledger_path):
-        if e.get("ref") != ref or e.get("event") == "friction":
+        if _ledger_ref_key(e.get("ref")) != ref or e.get("event") == "friction":
             continue
         if e.get("failure_class") in RETRY_CLASSES:
             seen.append(e["failure_class"])
@@ -10089,7 +10140,7 @@ def _refusal_failure(a, path, repo_dir, assets, now, ref, evidence, family=None)
             # A run ID with a refusal row is idempotent: its decision is replayed from the ledger, never rewritten.
             attempts_by, refused, families, unattributed, replay = {}, set(), set(), 0, None
             for _, row in _ledger_entries(path, strict=True):
-                if (row.get("repo"), row.get("ref"), _entry_role(row)) != (repo, ref, role):
+                if (row.get("repo"), _ledger_ref_key(row.get("ref")), _entry_role(row)) != (repo, ref, role):
                     continue
                 if row.get("event") == "friction" and row.get("category") == "refusal":
                     other = _refusal_row_provider(row)
@@ -10285,7 +10336,7 @@ def _refusal_run_recorded(path, repo, ref, role, run):
         return False
     try:
         return any(row.get("event") == "friction" and row.get("category") == "refusal"
-                   and (row.get("repo"), row.get("ref"), _entry_role(row), row.get("run_id")) == (repo, ref, role, run)
+                   and (row.get("repo"), _ledger_ref_key(row.get("ref")), _entry_role(row), row.get("run_id")) == (repo, ref, role, run)
                    for _, row in _ledger_entries(path, strict=False))
     except (OSError, UnicodeError, ValueError):
         return False
@@ -10398,11 +10449,11 @@ STRAY_DIRS = ("scratch", "tmp")
 STRAY_TOP = 5  # largest files named when only the size budget is exceeded
 
 
-def _glob_re(glob):
+def _glob_re(glob, *, subtree=True):
     """`*` and `?` stay inside one directory, `**` crosses them; a bare path or trailing `/` means that file or directory."""
     if glob.endswith("/"):
         glob += "**"
-    elif not re.search(r"[*?[]", glob):
+    elif subtree and not re.search(r"[*?[]", glob):
         return re.compile(re.escape(glob) + r"(?:/.*)?\Z")
     out, i = [], 0
     while i < len(glob):
@@ -12397,7 +12448,7 @@ def _observe_tick(a, ap, now, options, snapshot, threads, plan_path, state_path,
     last_at = _ts(state) if unchanged else None
     options["rounds"] = {}
     for row in _review_rows(options["ledger"], snapshot["repo"]):
-        ref = row.get("ref")
+        ref = _ledger_ref_key(row.get("ref"))
         recorded = options["rounds"].setdefault(ref, [])
         recorded.append((len(recorded) + 1, row))
     active = _tick_conditions(snapshot, threads, options, now)

@@ -73,7 +73,8 @@ invalid selected policy holds landing. Decision-only `land-check` uses checkout 
   and can be set with `--merge-method`. GitHub.com fetch URLs can use SSH over `ssh.github.com:443`.
   The adapter reads the exact base ref at preflight and before merge. GitHub enforces the
   expected head. The base branch or tip can still change between the final read and the write.
-- **Executable adapter**: pass a trusted executable path as `--adapter`. Use the same
+- **Executable adapter**: pass a trusted executable path outside the candidate checkout as
+  `--adapter`. Use the same
   preflight inputs with `--receipt FILE --operation queue|merge` for a write. The executable
   reads one JSON request on stdin. For `{"operation":"read","target":"HOST/REPO-PATH#ITEM"}`,
   return the canonical `repo` (`HOST/REPO-PATH`), `target`, branch name `base_ref`, and full
@@ -112,10 +113,12 @@ preferences:
 
 Associate each legacy ref with one item. Use the stored spelling for a hostless ref such as `team/example#7`
 or a pull request URL. Recognized pull request tabs and explicit default ports share the PR's
-scope. When the review follow-up gate applies, a pending ref that could
-name the current item holds landing until resolved. Record the association, update the ref to
+scope. When the review follow-up gate applies, an unqualified pending label can hold a receipt
+in any repository until its scope is resolved. Record the association, update the ref to
 the verified canonical item, or close the follow-up if it is complete. Keep existing exception
-approvals and ranges in base `assets.yaml`.
+approvals and ranges in base `assets.yaml`. For a forge receipt, record author, review, and
+attestation evidence under the canonical forge item from a checkout with a matching remote. Re-review
+if the ledger has only historical labels, which still work for decision-only checks.
 
 *Done when*: `orch.py check` accepts the associations and `land-check` reports the current decision.
 
