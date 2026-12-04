@@ -30,13 +30,49 @@ class OrchestrationRegressionTests(RetroWorkspace):
                 rc, out = self.orch(*args, "--run-id", "first")
                 self.assertEqual(rc, 0, out)
                 self.assertIn("--failure-class refusal", out)
-                self.assertIn("retry with the same brief on the same provider instance", out)
+                self.assertIn("retry on the same provider instance in the same thread: reword the brief", out)
                 self.assertEqual(self.rows()[-1]["category"], "refusal")
+                self.assertEqual(self.rows()[-1]["provider"], provider)
                 self.assertEqual(self.rows()[-1]["error_excerpt"], message)
+                self.assertIn("next: retry", self.rows()[-1]["note"])
                 for run in ("second", "first"):
                     rc, out = self.orch(*args, "--run-id", run)
                     self.assertEqual(rc, 0, out)
-                    self.assertTrue(out.endswith("action: stop this task and report the provider refusal to the owner\n"), out)
+                    self.assertIn(f"action: run orch.py select --role reviewer --exclude-provider {provider} ", out)
+                self.assertIn("next: switch", self.rows()[-1]["note"])
+
+    def test_refusal_switches_after_retries_and_stops_at_the_family_limit(self):
+        base = ("--ref", "deploy", "--role", "implementer", "--known", ".*=>rerun")
+        rc, out = self.orch("failure", "stop_reason: refusal", *base, "--provider", "claudeAgent", "--run-id", "a1",
+                            "--long-running")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("in a fresh child with a short brief, not in the blocked thread: reword the brief", out)
+        rc, out = self.orch("failure", "Potentially unintended activity", *base, "--provider", "claudeAgent", "--run-id", "a2")
+        self.assertIn("action: run orch.py select --role implementer --exclude-provider claudeAgent and dispatch its "
+                      "candidate in the same thread with the same accurate brief", out)
+        rc, out = self.orch("failure", "finish_reason: content_filter", *base, "--provider", "codex", "--run-id", "b1", "--full")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("families refused: 2/2", out)
+        self.assertTrue(out.endswith("do not switch providers again\n"), out)
+        rows = [row for row in self.rows() if row.get("category") == "refusal"]
+        self.assertEqual([(r["provider"], r.get("family"), r["note"].rsplit(" ", 1)[-1]) for r in rows],
+                         [("claudeAgent", "anthropic", "retry"), ("claudeAgent", "anthropic", "switch"),
+                          ("codex", "openai", "stop")])
+        self.assertTrue(all(r["error_excerpt"] for r in rows))
+
+    def test_refusal_policy_keys(self):
+        self.assets.write_text("preferences: {refusal: {retries: 0, reword_first: false, max_families: 3}}\n")
+        base = ("--ref", "item", "--known", ".*=>rerun")
+        out = self.orch("failure", "code: content_policy_violation", *base, "--provider", "pool-a", "--run-id", "a")[1]
+        self.assertIn("--exclude-provider pool-a", out)
+        out = self.orch("failure", "code: content_policy_violation", *base, "--provider", "pool-b", "--run-id", "b")[1]
+        self.assertIn("--exclude-provider pool-a --exclude-provider pool-b", out)
+        out = self.orch("failure", "code: content_policy_violation", *base, "--provider", "pool-c", "--run-id", "c")[1]
+        self.assertIn("report the refusals from 3 families", out)
+        self.assets.write_text("preferences: {refusal: {reword_first: false, max_families: 1}}\n")
+        base = ("--ref", "other", "--known", ".*=>rerun", "--provider", "pool-a")
+        self.assertIn(": repeat the same brief;", self.orch("failure", "code: content_policy_violation", *base, "--run-id", "a")[1])
+        self.assertIn("report the refusals from 1 families", self.orch("failure", "code: content_policy_violation", *base, "--run-id", "b")[1])
 
     def test_failure_excerpt_redaction_and_friction_categories(self):
         message = "\n  \nConnection refused at /private/checkout.py with Bearer fake-value\nextra line"

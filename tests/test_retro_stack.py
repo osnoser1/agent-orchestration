@@ -896,17 +896,18 @@ class ReviewConvergenceTests(RetroWorkspace):
         self.assertIn("action: pass --finding-class for a review with findings", out)
         self.assertEqual(self.rows(), before)
 
-    def test_refusal_retries_same_brief_then_stops(self):
+    def test_refusal_retries_reworded_brief_then_switches(self):
         options = ("failure", 'stop_reason: "refusal"', "--ref", "PR-7", "--provider", "pool-a", "--model", "claude-sonnet-5-5")
         rc, out = self.orch(*options, "--run-id", "review-1")
         self.assertEqual(rc, 0, out)
-        self.assertIn("retry with the same brief", out)
+        self.assertIn("retry on the same provider instance in the same thread: reword the brief", out)
         self.assertEqual(self.rows()[0]["category"], "refusal")
+        self.assertEqual(self.rows()[0]["family"], "anthropic")
         self.orch(*options, "--run-id", "review-1")
         self.assertEqual(len(self.rows()), 1)
         rc, out = self.orch(*options, "--run-id", "review-2")
         self.assertEqual(rc, 0, out)
-        self.assertIn("stop this task and report the provider refusal to the owner", out)
+        self.assertIn("action: run orch.py select --role reviewer --exclude-provider pool-a and dispatch", out)
 
     def test_refusal_skips_matching_path_and_keeps_cross_family(self):
         self.assets.write_text("providers: [{id: pool-a, policy: spend-first}, {id: pool-b, policy: preserve}]\n")
@@ -916,7 +917,7 @@ class ReviewConvergenceTests(RetroWorkspace):
         rc, out = self.orch("failure", 'stop_reason: "refusal"', "--provider", "pool-a", "--model", "claude-sonnet-5-5",
                             "--ref", "PR-7", "--run-id", "review-1")
         self.assertEqual(rc, 0, out)
-        self.assertIn("action: stop this task and report the provider refusal to the owner", out)
+        self.assertIn("action: run orch.py select --role reviewer --exclude-provider pool-a and dispatch", out)
         args = ("select", "--role", "reviewer", "--risk", "low", "--complexity", "standard",
                 "--implementer", "gpt-6-2-sol", "--available", "pool-a:claude-sonnet-5-5,pool-b:claude-sonnet-5-5")
         self.assertIn("dispatch reviewer pool-a", self.orch(*args)[1])

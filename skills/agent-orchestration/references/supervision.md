@@ -156,14 +156,16 @@ Snapshot keys are canonical `repo`, ISO `updated_at`, optional `signals` (names)
 
 Run `python3 scripts/orch.py failure "<error text>" --ref <item>` (loads `Known failures:` from `--repo` automatically, or pass `--known 'REGEX=>ACTION'` to override) and follow its `action:` line, which already applies the ledger's retry count; log the outcome with `scripts/orch.py log --event complete` plus the `log:` flags it prints (`--ref` is a short item label, never a path). A stall has no error text: use its row.
 
-**Provider refusal**. Pass `--provider`, `--model`, `--role`, and the effective turn's `--run-id` to `failure` and follow its `action:` line. The catalog matches whole structured values with `refusal_patterns` and case-insensitive messages with `refusal_text_patterns`. Extend them through `preferences.refusal.patterns` and `preferences.refusal.text_patterns` (both default to `{}`), keyed by provider instance, backend, family or `*`. Use the new turn's run ID if a retry also refuses.
+**Provider refusal**. Pass `--provider`, `--model`, `--role`, and the effective turn's `--run-id` to `failure` (add `--long-running` for a long-running thread such as a deploy) and follow its `action:` line. The catalog matches whole structured values with `refusal_patterns` and case-insensitive messages with `refusal_text_patterns`. Extend them through `preferences.refusal.patterns` and `preferences.refusal.text_patterns` (both default to `{}`), keyed by provider instance, backend, family or `*`. Each refusal is logged as `refusal` friction with its provider, family, excerpt, and next step. Use the new turn's provider and run ID if the next attempt also refuses.
+
+A reworded brief states the task's real, legitimate purpose plainly, such as a defensive review, an authorized deploy, or the owner's product decision. It describes the same work accurately and never hides or changes what the task does. A long-running thread resumes in a fresh child with a short brief instead of repeating in the blocked thread.
 
 Without Python, map how the child failed to the next action:
 
 | How the child failed | Next action | Outcome |
 |---|---|---|
 | Quota error | The quota flow in `SKILL.md` Step 6 and `references/harnesses.md`. | `quota` |
-| Provider refusal | Use up to `preferences.refusal.retries` retries (default `1`, also configurable with repo `Refusal`). Keep the brief and provider instance intact. Stop and report the refusal to the owner after the budget. | `failed` (`refusal`) |
+| Provider refusal | Retry the same instance up to `preferences.refusal.retries` times (default `1`), with the brief reworded when `preferences.refusal.reword_first` is true (default), otherwise unchanged. Then exclude that instance and dispatch the next `select --role <role>` candidate with the same accurate brief. Stop and report to the owner once refusals for the item and role span `preferences.refusal.max_families` families (default `2`; the first family still uses its retries). Repo `Refusal` overrides all three. | `failed` (`refusal`) |
 | Early implementer handback | Record the run and follow [escalate](escalation.md). | `incomplete` |
 | Context or turn cap hit | Start a replacement (confirm-stop below) with the partial results (branch, commit, last completed step) and a narrower scope covering only the remaining work. | `failed` |
 | Tool or harness error | Retry once on the same model; if it recurs, rerun `select` with the failing model removed from `--available` and use its candidate. | `failed` |

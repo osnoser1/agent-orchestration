@@ -121,7 +121,9 @@ preferences:
     signal: none                                # status:<context> | label:<name> | none
     attest: reviewer                            # reviewer | orchestrator-with-run-id
   refusal:
-    retries: 1                                  # same-brief, same-instance retries for any refusal
+    retries: 1                                  # same-instance retries for any refusal before switching instance
+    reword_first: true                          # retry with the brief reworded to state its real, legitimate purpose
+    max_families: 2                             # stop and report once refusals for one ref and role span this many families
     patterns: {}                                 # additional structured refusal-value regexes by selector
     text_patterns: {}                            # additional case-insensitive safety notice regexes by selector
   rebalance: suggest                            # auto | suggest | off

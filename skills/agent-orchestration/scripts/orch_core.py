@@ -141,7 +141,7 @@ PREFERENCE_KEYS = (
     "ledger.usage_live_seconds", "ledger.context_unknown_window_ratio", "ledger.session_export_skip_ratio",
     "history.quality_window_minutes", "history.quality_min_turns", "history.quality_signals", "history.quality_events",
     "select.early_handback_limit", "select.early_handback_window_hours",
-    "rebalance", "refusal.retries", "refusal.patterns", "refusal.text_patterns", "review.attest", "review.signal", "review.stop_on_regression", "worker_self_review",
+    "rebalance", "refusal.retries", "refusal.reword_first", "refusal.max_families", "refusal.patterns", "refusal.text_patterns", "review.attest", "review.signal", "review.stop_on_regression", "worker_self_review",
     "review.after_cap_blocking", "review.after_cap_nonblocking", "review.max_self_passes",
     "review.cross_family_high_risk", "review.allow_authorized_exception", "review.authorized_exceptions",
     "owner_language", "prod_changes", "prod_window_override", "report_acks",
@@ -9541,15 +9541,21 @@ def prior_failures(ledger_path, ref):
     return seen
 
 
-def _refusal_patterns(catalog, assets, provider, model, now, *, free_text=False):
-    local = _preference(assets, "refusal.text_patterns") if free_text else _preference(assets, "refusal.patterns")
-    sources = (_map(catalog.get("refusal_text_patterns" if free_text else "refusal_patterns")), _map(local))
+def _refusal_selectors(catalog, assets, provider, model, now):
+    """Return `(backend, harness family, model family)` for a refused provider instance; any may be None."""
     pool, _, _ = provider_state(assets, provider, now)
     backend = _map(_infer_probe(pool)).get("kind")
     entry = resolve_implementer(catalog, model) if model else None
     families = {"antigravity": "google", "claude": "anthropic", "claudeAgent": "anthropic", "codex": "openai"}
     family = families.get(backend) or next((f for prefix, f in families.items() if (provider or "").startswith(prefix)), None)
-    selectors = dict.fromkeys(("*", backend, family, _map(entry).get("family"), provider))
+    return backend, family, _map(entry).get("family")
+
+
+def _refusal_patterns(catalog, assets, provider, model, now, *, free_text=False):
+    local = _preference(assets, "refusal.text_patterns") if free_text else _preference(assets, "refusal.patterns")
+    sources = (_map(catalog.get("refusal_text_patterns" if free_text else "refusal_patterns")), _map(local))
+    backend, family, model_family = _refusal_selectors(catalog, assets, provider, model, now)
+    selectors = dict.fromkeys(("*", backend, family, model_family, provider))
     for source in sources:
         for key in selectors:
             values = source.get(key)
@@ -9569,44 +9575,67 @@ def _failure_evidence(message, text):
             "error_hash": hashlib.sha256(text.encode("utf-8", errors="surrogateescape")).hexdigest()}
 
 
-def _refusal_failure(a, path, repo_dir, assets, now, ref, evidence):
+def _refusal_options(assets, repo_dir):
+    """Refusal policy: retries per instance, reword-first, and the family limit (repo `Refusal` overrides assets)."""
+    project = _map(_project_options(repo_dir).get("Refusal"))
+    return (_process_option(project, "retries", _preference(assets, "refusal.retries"), 1, _RETRY_COUNT),
+            _process_option(project, "reword_first", _preference(assets, "refusal.reword_first"), True, _BOOL),
+            _process_option(project, "max_families", _preference(assets, "refusal.max_families"), 2))
+
+
+def _refusal_failure(a, path, repo_dir, assets, now, ref, evidence, family=None):
     repo = _log_repo(None, _repo_aliases(assets), root=repo_dir)
     role = _opt_str(a, "role") or "reviewer"
     provider, run = _opt_str(a, "provider") or "unknown", _opt_str(a, "run_id")
     if not repo or not RUN_ID.fullmatch(provider) or (run and not RUN_ID.fullmatch(run)):
         _action("rerun failure with the target --repo, provider instance, and valid --run-id")
         return 1
-    stop = "stop this task and report the provider refusal to the owner"
-    policy = _project_options(repo_dir)
-    limit = _process_option(_map(policy.get("Refusal")), "retries", _preference(assets, "refusal.retries"), 1, _RETRY_COUNT)
+    limit, reword, max_families = _refusal_options(assets, repo_dir)
+    model = _opt_str(a, "model")
     try:
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
         with _file_lock(os.path.realpath(path) + ".refusals.lock"):
-            attempts, recorded = 0, False
+            attempts, recorded, refused = 0, False, {}
             for _, row in _ledger_entries(path, strict=True):
                 if (row.get("repo"), row.get("ref"), _entry_role(row)) != (repo, ref, role):
                     continue
-                if (row.get("event") == "friction" and row.get("category") == "refusal"
-                        and row.get("provider") == provider):
-                    attempts += 1
-                    recorded |= bool(run and run == row.get("run_id"))
+                if row.get("event") == "friction" and row.get("category") == "refusal":
+                    other = row.get("provider") or "unknown"
+                    refused[other] = row.get("family") or refused.get(other) or f"instance:{other}"
+                    if other == provider:
+                        attempts += 1
+                        recorded |= bool(run and run == row.get("run_id"))
                 elif row.get("event") == "complete" and row.get("outcome") == "ok":
-                    attempts, recorded = 0, False
+                    attempts, recorded, refused = 0, False, {}
             if recorded:
                 attempts -= 1
-            else:
-                _append_ledger(path, {"event": "friction", "ts": now.isoformat(timespec="seconds"), "repo": repo, "ref": ref,
-                                      "category": "refusal", "severity": "P2", "role": role, "provider": provider,
-                                      "run_id": run, "note": "provider refused the task", "failure_class": "refusal", **evidence})
+            refused[provider] = family or refused.get(provider) or f"instance:{provider}"
+            families = len(set(refused.values()))
+            final = families >= max_families and (families > 1 or attempts >= limit)
+            step = "stop" if final else "retry" if attempts < limit else "switch"
+            if not recorded:
+                row = {"event": "friction", "ts": now.isoformat(timespec="seconds"), "repo": repo, "ref": ref,
+                       "category": "refusal", "severity": "P2", "role": role, "provider": provider, "run_id": run,
+                       "note": f"provider refused the task; next: {step}", "failure_class": "refusal", **evidence}
+                _append_ledger(path, {**row, **({"model": model} if model else {}), **({"family": family} if family else {})})
     except (OSError, UnicodeError):
         _action("restore ledger access and rerun failure to determine whether a retry remains")
         return 1
     _failure_log_hint("failed", "refusal", f" --ref {ref} --role {role}")
-    _detail(f"class: refusal; earlier refusals: {attempts}/{limit}")
-    if attempts < limit:
-        _action("retry with the same brief on the same provider instance; use the new attempt's --run-id if it refuses")
+    _detail(f"class: refusal; earlier refusals on this instance: {attempts}/{limit}; families refused: {families}/{max_families}")
+    where = ("in a fresh child with a short brief, not in the blocked thread" if getattr(a, "long_running", False)
+             else "in the same thread")
+    if step == "stop":
+        _action(f"stop this task and report the refusals from {families} families to the owner with each provider and excerpt; "
+                "do not switch providers again")
+    elif step == "retry":
+        brief = ("reword the brief to state the task's real, legitimate purpose plainly, describing the same work "
+                 "accurately without hiding or changing it" if reword else "repeat the same brief")
+        _action(f"retry on the same provider instance {where}: {brief}; use the new attempt's --run-id if it refuses")
     else:
-        _action(stop)
+        excluded = " ".join(f"--exclude-provider {p}" for p in sorted(refused))
+        _action(f"run orch.py select --role {role} {excluded} and dispatch its candidate {where} "
+                "with the same accurate brief; use the new attempt's --provider and --run-id if it refuses")
     return 0
 
 
@@ -9765,7 +9794,8 @@ def failure_cmd(a):
                                        time_zone=_preference(assets, "quota_reset_timezone"))
     evidence = _failure_evidence(message, text)
     if cls == "refusal":
-        return _refusal_failure(a, ledger_path, repo_dir, assets, now, ref, evidence)
+        _, family, model_family = _refusal_selectors(catalog, assets, provider, model, now)
+        return _refusal_failure(a, ledger_path, repo_dir, assets, now, ref, evidence, model_family or family)
     try:
         repo = _log_repo(None, _repo_aliases(assets), repo_dir) or "unknown"
         cat, sev = _friction_defaults(assets, _map(_project_options(repo_dir).get("Ledger")))
@@ -10612,7 +10642,7 @@ _PROCESS_MAPS = {
                        "after_cap_blocking": _review_blocking_classes,
                        "after_cap_nonblocking": _review_nonblocking_classes, "max_self_passes": _RETRY_COUNT,
                        "cross_family_high_risk": _BOOL, "allow_authorized_exception": _BOOL, "by_harness": _review_harness_scopes},
-    "Refusal": {"retries": _RETRY_COUNT},
+    "Refusal": {"retries": _RETRY_COUNT, "reword_first": _BOOL, "max_families": _POSITIVE_INT},
     "Retro": {"max_groups_per_day": _POSITIVE_INT, "min_gap_hours": lambda v: _RETRY_COUNT(v) and v <= 2**31 - 1,
               "bypass_severity": lambda v: isinstance(v, str) and v in RETRO_BYPASS},
 }
@@ -10701,6 +10731,8 @@ def _process_preference_errors(assets):
         ("relative_reset_lag_minutes", _preference(assets, "relative_reset_lag_minutes"), _NONNEGATIVE_INT, "non-negative integer"),
         ("quota_reset_timezone", _preference(assets, "quota_reset_timezone"), _quota_reset_zone, "IANA time zone or null"),
         ("refusal.retries", _preference(assets, "refusal.retries"), _RETRY_COUNT, "non-negative integer"),
+        ("refusal.reword_first", _preference(assets, "refusal.reword_first"), _BOOL, "boolean"),
+        ("refusal.max_families", _preference(assets, "refusal.max_families"), _POSITIVE_INT, "positive integer"),
         ("rebalance", _preference(assets, "rebalance"), _PROCESS_CHOICES["Rebalance"].__contains__, "auto, suggest, or off"),
         ("worker_self_review", _preference(assets, "worker_self_review"), _PROCESS_CHOICES["Worker-self-review"].__contains__, "none, cheap, or full"),
         ("owner_language", _preference(assets, "owner_language"), _LANGUAGE, "language tag or null"),
@@ -14987,6 +15019,7 @@ def build_parser():
             p.add_argument("--model", help="effective model ID")
             p.add_argument("--role", choices=VALID_ROLES, help="refusal role (default: reviewer)")
             p.add_argument("--run-id", help="refused run ID for idempotent logging")
+            p.add_argument("--long-running", action="store_true", help="refused child was a long-running thread (e.g. deploy)")
         if n == "plan-check":
             p.add_argument("--multi-item", action="store_true", help="require a board-visible plan with stable item IDs")
             p.add_argument("--plans-dir", metavar="DIR", help="board root (default: plans/ next to assets.yaml)")
