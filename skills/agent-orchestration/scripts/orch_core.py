@@ -7769,7 +7769,7 @@ def _landing_high_risk(a, root, policy):
     if not base or not head:
         raise ValueError("pass the current --base and --head to classify changed paths")
     rc, changed = _git(root, "--no-replace-objects", "diff", "--name-only", "--no-renames",
-                       "--no-ext-diff", "--no-textconv", "-z", base, head, "--")
+                       "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", "-z", base, head, "--")
     if rc:
         raise ValueError("restore access to the committed diff and rerun land-check")
     return any(path in sources or any(pattern.fullmatch(path) for pattern in patterns)
