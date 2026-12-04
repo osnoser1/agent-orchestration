@@ -4,7 +4,7 @@ description: Orchestrate coding work across subagents and models by complexity, 
 license: MIT
 compatibility: Any harness with subagents. Optional helper script requires Python 3.9+ (stdlib only).
 metadata:
-  version: "0.61.0"
+  version: "0.62.0"
 ---
 
 # Agent orchestration
@@ -35,7 +35,7 @@ Run `scripts/orch.py select` (`--role implementer|reviewer|orchestrator`) and fo
 ## 4. Brief
 Orchestrators: [route implementation before editing](references/orchestrator.md#route-implementation).
 
-Send one outcome per worker with the selected provider instance, model, and effort (`references/harnesses.md`). Fill `references/brief-template.md`, then verify the effective selection. Retro briefs follow the [dispatch and landing lanes](references/improvement.md#friction-and-the-retro-loop). Persist staged or multi-item state and supervise non-notifying children (`references/supervision.md`). [Child notices](references/supervision.md#completion-notices): act on each completion notice in the same turn and follow the relay decision for ordinary progress.
+Send one outcome per worker with the selected provider instance, model, effort, and service tier (`references/harnesses.md`). Fill `references/brief-template.md`, then verify the effective selection. Retro briefs follow the [dispatch and landing lanes](references/improvement.md#friction-and-the-retro-loop). Persist staged or multi-item state and supervise non-notifying children (`references/supervision.md`). [Child notices](references/supervision.md#completion-notices): act on each completion notice in the same turn and follow the relay decision for ordinary progress.
 
 *Done when*: all applicable brief fields are filled, effective settings are verified, staged and multi-item state persists locally, and every non-notifying child has active supervision.
 

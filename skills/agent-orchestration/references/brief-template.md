@@ -7,6 +7,7 @@ GOAL: <one-sentence outcome>
 OWNER_LANGUAGE: <resolved tag> for all owner-facing text, including interim notes, questions, and reports. Carry it through compaction and handoffs.
 ACKS: Omit routine acknowledgments unless report_acks is enabled. Handle "no reply needed" silently.
 SELECTION: <exact provider instance, model, and effort from select>
+SERVICE_TIER: <service_tier from select>. Keep this tier for native subagents that inherit the parent setting.
 WORKER_SELF_REVIEW: <preferences.worker_self_review (default cheap) or Worker-self-review from repo policy>
 SELF_REVIEW_CAP: Record each pass with `review-round --self --ref <item> --run-id <pass-id>` and follow its `action:` line (references/review.md).
 PHASE: <only for work staged under preferences.below_tier: stage (references/fallbacks.md): "Phase 1: read the code, plan the approach, write the failing tests (red); stop and report before the change itself" or "Phase 2: the change, destructive steps, and review">

@@ -6766,8 +6766,9 @@ class TestLaunchSpec(unittest.TestCase):
                 "escalation cap: at most 2 escalations; never step down mid-phase",
                 "caps: children per pool 2; budget antigravity 10, claudeAgent 4",
                 "workspace: worktree from origin/main; children shared",
+                "SERVICE_TIER: default; native subagents inherit this tier",
                 "rubric: size=2,uncertainty=1,deps=2,consequences=1,verification=1,coordination=2 (hard/medium)",
-                "verify: compare the exact provider instance, model, and effort after launch (references/harnesses.md)",
+                "verify: compare the provider instance, model, effort, and service tier after launch (references/harnesses.md)",
                 "OWNER_LANGUAGE: the owner's message language",
                 f"phase close or handback: run orch.py log --role orchestrator --ref {logged_row['ref']} "
                 f"--repo agent-orchestration --assets {self.assets} --outcome <outcome> [--handback]",
@@ -6820,7 +6821,7 @@ class TestLaunchSpec(unittest.TestCase):
             p_rev = json.load(fh)
         self.assertEqual(
             p_rev["modelSelection"],
-            {"instanceId": "claudeAgent_secondary_01", "model": "claude-opus-5-5", "options": [{"id": "effort", "value": "high"}]},
+            {"instanceId": "claudeAgent_secondary_01", "model": "claude-opus-5-5", "options": [{"id": "effort", "value": "high"}, {"id": "fastMode", "value": False}]},
         )
         self.assertEqual(p_rev["workspaceStrategy"], {"type": "existing_worktree", "worktreePath": "/tmp/wt"})
         h_rev = p_rev["message"].partition("\n\n")[0].splitlines()
@@ -7408,7 +7409,8 @@ class TestQualityEscalation(unittest.TestCase):
         self.assertNotIn("gpt-6-2-sol", "\n".join(lines))
 
     def test_launch_header_names_escalate_and_its_configured_thresholds(self):
-        cand = {"provider": "codex", "pair": "codex:gpt-6-2-sol", "model": {"id": "gpt-6-2-sol"}, "effort": "medium"}
+        cand = {"provider": "codex", "pair": "codex:gpt-6-2-sol", "model": {"id": "gpt-6-2-sol"},
+                "effort": "medium", "service_tier": "default"}
         ws = {"present": False}
         line = next(l for l in orch._build_launch_header("orchestrator", cand, [cand], None, 2, {}, ws, "r", "hard", "low", thresholds=(5, 4))
                     if l.startswith("escalate on"))
@@ -9108,7 +9110,7 @@ class TestManualResetAndApprovedEmergency(unittest.TestCase):
     def test_select_reports_only_pending_grants_that_change_its_decision(self):
         catalog = os.path.join(os.path.dirname(self.assets), "catalog.yaml")
         with open(CATALOG_PATH, encoding="utf-8") as original:
-            _write(catalog, original.read().replace("codex: {fast_quota_multiplier: 2.5}",
+            _write(catalog, original.read().replace("codex: {fast_quota_multiplier: 2.5, standard_service_tiers: [default, standard, flex, auto], t3_tier_option: serviceTier}",
                                                    "pool-a: {fast_quota_multiplier: 2.5}\n  pool-b: {fast_quota_multiplier: 2.5}"))
         self.config["providers"] = [
             {"id": "pool-a", "service_tier": "fast-when-approved", "policy": "normal"},
@@ -9131,7 +9133,7 @@ class TestManualResetAndApprovedEmergency(unittest.TestCase):
     def test_custom_pool_multiplier_is_used_by_select_and_log(self):
         catalog = os.path.join(os.path.dirname(self.assets), "catalog.yaml")
         with open(CATALOG_PATH, encoding="utf-8") as original:
-            _write(catalog, original.read().replace("codex: {fast_quota_multiplier: 2.5}",
+            _write(catalog, original.read().replace("codex: {fast_quota_multiplier: 2.5, standard_service_tiers: [default, standard, flex, auto], t3_tier_option: serviceTier}",
                                                     "pool-a: {fast_quota_multiplier: 3.2}"))
         self.config["providers"] = [
             {"id": "pool-a", "family": "openai", "service_tier": "fast-when-approved",

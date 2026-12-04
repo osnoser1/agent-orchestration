@@ -124,7 +124,7 @@ PREFERENCE_KEYS = (
     "context.refresh_tokens", "evidence", "exhausted_threshold", "implementer_family", "land_hold_hours", "low_threshold", "new_conversations",
     "orchestrator.defaults", "orchestrator.ladder", "orchestrator.max_effort", "orchestrator.max_escalations",
     "orchestrator.phase_effort", "orchestrator.tiers", "orchestrator.unflagged_findings", "pay_per_use", "tier_floors",
-    "ui_fallback", "usage_cache_ttl_seconds",
+    "ui_fallback", "usage_cache_ttl_seconds", "usage.flag_unapproved_fast",
     "board.language", "board.stale_hours", "board.state_prefixes", "board.default_repo", "board.reconcile",
     "board.forge_cache_ttl_seconds", "board.forge_batch_size", "board.forge_timeout_seconds", "board.nudge_timezone", "board.thread_id_max_chars", "ledger.repo_aliases", "review.max_rounds", "tick.interval_minutes",
     "tick.max_quiet_ticks", "tick.pr_hold_hours", "tick.signal_timeout_seconds", "tick.signals", "tick.stall_minutes",
@@ -996,7 +996,7 @@ def _active_approvals(catalog, assets, key, now):
     # Probe must persist a reset deadline before a grant can authorize dispatch.
     return {
         target for _, target, until, _ in _approval_entries(catalog, key, _approval_lists(assets)[key])
-        if target is not None and (until is None or isinstance(until, datetime) and now < until)
+        if target is not None and (until is None or now is not None and isinstance(until, datetime) and now < until)
     }
 
 
@@ -1025,6 +1025,137 @@ def _fast_multiplier(catalog, assets, provider, now):
     return None
 
 
+def _provider_quirk(catalog, assets, provider, field, *, backend=None, family=None):
+    pool = _provider_config(assets, provider) or {"id": provider}
+    backend = backend or _map(_infer_probe(pool)).get("kind")
+    quirks = _map(catalog.get("quirks"))
+    driver_family = _provider_inferred_family({"id": backend}) if backend else None
+    for key in (provider, _pool_id(assets, provider), backend, driver_family, _provider_inferred_family(pool), family):
+        values = _map(quirks.get(key))
+        if field in values:
+            return values[field]
+    return None
+
+
+def _fast_approved(catalog, assets, provider, now=None):
+    """Check standing approval alone or include temporary grants valid at now."""
+    if _provider_config(assets, provider).get("service_tier") == "fast":
+        return True
+    return any(_pool_id(assets, provider) == _pool_id(assets, target)
+               for target in _active_approvals(catalog, assets, "approved_fast", now))
+
+
+def _is_fast_tier(catalog, assets, provider, tier, *, backend=None, family=None):
+    names = _provider_quirk(catalog, assets, provider, "standard_service_tiers", backend=backend, family=family)
+    if not isinstance(tier, str) or not tier.strip():
+        return False
+    standard = names if isinstance(names, list) else ("default", "standard", "auto")
+    return tier.strip().casefold() not in {name.casefold() for name in standard if isinstance(name, str)}
+
+
+def _native_tier_pools(assets, source):
+    pools = [p for p in _map(assets).get("providers") or []
+             if _map(_infer_probe(_map(p))).get("kind") == source and _map(p).get("id")]
+    return pools or [{"id": source, "probe": {"kind": source}}]
+
+
+def _native_usage_provider(assets, source, path):
+    if source not in ("codex", "claude"):
+        return None
+    pools = _native_tier_pools(assets, source)
+    if len(pools) == 1:
+        return pools[0]["id"]
+    if path is None and source == "claude":
+        path = os.path.join(_harness_config().probe_account_home({}, source), "projects")
+    if path:
+        path = os.path.realpath(os.path.expanduser(path))
+        matches = []
+        directory = "sessions" if source == "codex" else "projects"
+        for pool in pools:
+            home = _harness_config().probe_account_home(_map(_infer_probe(pool)), source)
+            root = os.path.realpath(os.path.join(home, directory))
+            if path == root or path.startswith(root + os.sep):
+                matches.append(pool["id"])
+        if len(matches) == 1:
+            return matches[0]
+    return None
+
+
+def _configured_codex_tier(handle):
+    try:
+        import tomllib
+    except ImportError:  # Python 3.9–3.10: recognize simple root and profile assignments.
+        config, profiles, scope = {}, {}, None
+        for line in handle.read().decode("utf-8").splitlines():
+            if line.lstrip().startswith("["):
+                match = re.fullmatch(r'\s*\[profiles\.(?:"([^"]+)"|([\w-]+))\]\s*(?:#.*)?', line)
+                scope = profiles.setdefault(match[1] or match[2], {}) if match else None
+                if scope is None:
+                    scope = {}
+            elif match := re.fullmatch(r"""\s*(profile|service_tier)\s*=\s*(["'])([\w-]+)\2\s*(?:#.*)?""", line):
+                (config if scope is None else scope)[match[1]] = match[3]
+        config["profiles"] = profiles
+    else:
+        config = tomllib.load(handle)
+    profile = config.get("profile")
+    if isinstance(profile, str):
+        selected = _map(_map(config.get("profiles")).get(profile))
+        if "service_tier" in selected:
+            label = profile if profile.isprintable() else ascii(profile)[1:-1]
+            return f"profiles.{_shown(label, 50)}.service_tier", selected["service_tier"]
+    return "service_tier", config.get("service_tier")
+
+
+def _fast_provider_defaults(catalog, assets):
+    for backend, filename, field, standard in (
+        ("codex", "config.toml", "service_tier", "default"),
+        ("claude", "settings.json", "fastMode", "false"),
+    ):
+        for pool in _native_tier_pools(assets, backend):
+            provider = pool["id"]
+            home = _harness_config().probe_account_home(_map(_infer_probe(pool)), backend)
+            path = os.path.abspath(os.path.join(home, filename))
+            try:
+                with open(path, "rb") as handle:
+                    if backend == "codex":
+                        config_field, tier = _configured_codex_tier(handle)
+                    else:
+                        config_field = field
+                        tier = "fast" if _map(json.load(handle)).get(field) is True else None
+            except (OSError, ValueError, RecursionError):
+                continue
+            if _is_fast_tier(catalog, assets, provider, tier, backend=backend):
+                yield provider, path, config_field, standard, tier
+
+
+def _fast_default_actions(catalog, assets, now, defaults=None):
+    if defaults is None:
+        defaults = _fast_provider_defaults(catalog, assets)
+    approvals = list(_approval_entries(catalog, "approved_fast", _preference(assets, "approved_fast", [])))
+    actions, notes = [], []
+    for provider, path, field, standard, tier in defaults:
+        grants = [until for _, target, until, _ in approvals
+                  if target and _pool_id(assets, target) == _pool_id(assets, provider)]
+        label = _shown(provider, 70)
+        location = shlex.quote(ascii(path)[1:-1] if not path.isprintable() else path)
+        if len(location) > 140:
+            location = f"<{os.path.basename(path)} for {label}>"
+        deadlines = [until for until in grants if isinstance(until, datetime)]
+        expiry = max(deadlines, default=None)
+        if _fast_approved(catalog, assets, provider, now):
+            grant = (f"; approval {label} expires {expiry.isoformat()}"
+                     if expiry and not _fast_approved(catalog, assets, provider) else "")
+            value = _shown(tier.strip(), 48) if tier.isprintable() else "<fast tier>"
+            notes.append(f"note: {location} sets {value} globally{grant}; apply fast per dispatch instead")
+            continue
+        reason = (f"approval for {label} expired at {expiry.isoformat()}"
+                  if expiry else f"unapproved fast tier for {label}")
+        actions.append(f"restore {location} {field} to {standard} ({reason})")
+    for line in _capped(list(dict.fromkeys(notes))):
+        print(line)
+    return actions
+
+
 def _valid_fast_multiplier(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 < value < float("inf")
 
@@ -1032,13 +1163,9 @@ def _valid_fast_multiplier(value):
 def _service_tier(catalog, assets, provider, now):
     pool, _, _ = provider_state(assets, provider, now)
     pref = pool.get("service_tier", "default")
-    if pref == "fast" or (
-        pref == "fast-when-approved" and _pool_id(assets, provider) in {
-            _pool_id(assets, target) for target in _active_approvals(catalog, assets, "approved_fast", now)
-        }
-    ):
+    if pref in ("fast", "fast-when-approved") and _fast_approved(catalog, assets, provider, now):
         multiplier = _fast_multiplier(catalog, assets, provider, now)
-        if multiplier is not None:
+        if multiplier is not None or _provider_quirk(catalog, assets, provider, "t3_tier_option"):
             return "fast", multiplier
     return "default", 1
 
@@ -1756,7 +1883,8 @@ def _cand_ref(c):
 
 def _dispatch_ref(c):
     tier = c["service_tier"]
-    quota = f", quota_multiplier={c['quota_multiplier']:g}" if tier == "fast" else ""
+    multiplier = c["quota_multiplier"]
+    quota = f", quota_multiplier={multiplier:g}" if tier == "fast" and multiplier is not None else ""
     return f"{_cand_ref(c)} (service_tier={tier}{quota})"
 
 
@@ -4086,8 +4214,9 @@ def _build_launch_header(role, cand, same_rungs, switch_rung, max_esc, caps, ws,
         strat = ws["strategy"]
         ws_txt = f"worktree from {ws['base']}" if strat == "worktree" else f"existing_worktree at {ws['worktree_path']}" if strat == "existing_worktree" else "root"
         lines.append(f"workspace: {ws_txt}" + (f"; children {ws['children']}" if ws.get("children") else ""))
+    lines.append(f"SERVICE_TIER: {cand['service_tier']}; native subagents inherit this tier")
     lines.append(f"rubric: {rubric_str} ({complexity}/{risk})")
-    lines.append("verify: compare the exact provider instance, model, and effort after launch (references/harnesses.md)")
+    lines.append("verify: compare the provider instance, model, effort, and service tier after launch (references/harnesses.md)")
     return lines
 
 
@@ -4118,8 +4247,7 @@ def _codex_launch(a, payload, cand, assets, now, repo_dir):
         argv.extend(("-C", workdir))
     argv.extend(("--json", "--model", _harness_mid(cand),
                  "-c", "model_reasoning_effort=" + json.dumps(cand["effort"])))
-    if cand["service_tier"] == "fast":
-        argv.extend(("-c", 'service_tier="fast"'))
+    argv.extend(("-c", "service_tier=" + json.dumps(cand["service_tier"])))
     argv.append("--")
     if a.resume:
         argv.append(a.resume)
@@ -4284,8 +4412,13 @@ def launch_cmd(a):
     deg_header = f"reviewer degraded: {deg_why} (step {rev_pick[0]}); state it in the report" if deg_why else None
     h_mid = _harness_mid(cand)
     options = [{"id": effort_key, "value": cand["effort"]}]
-    if cand["service_tier"] == "fast" or prov.startswith("codex"):
-        options.append({"id": "serviceTier", "value": cand["service_tier"]})
+    tier_option = _provider_quirk(catalog, assets, prov, "t3_tier_option")
+    if not tier_option and (prov.startswith("codex") or cand["service_tier"] == "fast"):
+        tier_option = "serviceTier"
+    if tier_option:
+        tier = cand["service_tier"]
+        value = tier == "fast" if tier_option == "fastMode" else tier
+        options.append({"id": tier_option, "value": value})
     ws = parsed["workspace"]
     if ws["strategy"] == "worktree":
         ws_strat = {"type": "worktree", "baseRef": ws["base"], "startFromOrigin": "/" in ws["base"], **({"branch": ws["branch"]} if ws.get("branch") else {})}
@@ -4357,7 +4490,7 @@ def launch_cmd(a):
 
     req_str = f"{prov}:{h_mid}@{cand['effort']}"
     print(role_head)
-    print(f"requested: {req_str}")
+    print(f"requested: {req_str} (service_tier={cand['service_tier']})")
     if role == "orchestrator":
         print("ladder: " + " -> ".join(_cand_ref(r) for r in same_rungs) + (f" ; provider switch: {_cand_ref(switch_rung)}" if switch_rung else ""))
         for r in (same_rungs if _FULL else ()):
@@ -4399,7 +4532,7 @@ def launch_cmd(a):
         act_full = f"call t3_thread_launch with the JSON in the payload: path above; then read the new thread's model (t3_thread_configure with only threadId) and run the log: line above with --effective <P:M@E> filled in{review_tail}"
     if is_codex:
         act_full = ("run command from the payload, record thread.started.thread_id, "
-                    "and verify model and effort in the rollout before running the log line" + review_tail)
+                    "and verify model, effort and service tier in the rollout before running the log line" + review_tail)
     _action(act_full)
     return 0
 
@@ -4432,7 +4565,7 @@ def _run_scheduled_codex_resume(thread_id, payload):
     if result.returncode:
         _action("read the Codex result and run exhaust or failure for the reported error")
         return result.returncode
-    _action("verify model and effort in the resumed session's rollout")
+    _action("verify model, effort and service tier in the resumed session's rollout")
     return 0
 
 
@@ -4890,10 +5023,11 @@ def _write_approval_lists(lines, updates):
         lines[field:end] = replacement
 
 
-def _refresh_approvals(path, catalog, now, bind_resets=False):
+def _refresh_approvals(path, catalog, now, bind_resets=False, *, preserve_fast=()):
     """Prune expired deadlines and bind new reset grants after probe refreshes observations."""
     with _assets_edit(path, now) as lines:
         assets = load_yaml("\n".join(lines))
+        view = _asset_view(assets) if preserve_fast else assets
         updates, expired = {}, []
         for key, before in _approval_lists(assets).items():
             if not isinstance(before, list):
@@ -4901,6 +5035,9 @@ def _refresh_approvals(path, catalog, now, bind_resets=False):
             after = []
             for entry, target, until, model in _approval_entries(catalog, key, before):
                 if isinstance(until, datetime) and until <= now:
+                    if key == "approved_fast" and _pool_id(view, target) in preserve_fast:
+                        after.append(entry)
+                        continue
                     expired.append(f"expired approval: {key} {target} (until {until.isoformat()})")
                     continue
                 if bind_resets and isinstance(until, str):
@@ -5893,7 +6030,10 @@ def _probe(a, ap, cache_home=None, unsaved=False):
         """`compact` False hides the line unless --full; `short` replaces its text in compact mode."""
         lines.append((text, compact, short))
 
-    for line in _refresh_approvals(ap, catalog, now):
+    fast_defaults = list(_fast_provider_defaults(catalog, assets))
+    # Keep the expiry available to check and tick while the fast default is still configured.
+    preserve_fast = {_pool_id(assets, provider) for provider, *_ in fast_defaults}
+    for line in _refresh_approvals(ap, catalog, now, preserve_fast=preserve_fast):
         emit(line)
 
     # 1. Auto-clear expired exhausted entries (provider and group level) and persist them once per scope.
@@ -6204,7 +6344,7 @@ def _probe(a, ap, cache_home=None, unsaved=False):
                 emit(f"  window {w['window']}: {w['status']} ({w['used_percent']}% used{reset})", False)
         tally[st] = tally.get(st, 0) + 1
 
-    for line in _refresh_approvals(ap, catalog, now, bind_resets=True):
+    for line in _refresh_approvals(ap, catalog, now, bind_resets=True, preserve_fast=preserve_fast):
         emit(line)
     for text in _capped([t if _FULL or not short else short for t, compact, short in lines if _FULL or compact]):
         print(text)
@@ -6215,12 +6355,16 @@ def _probe(a, ap, cache_home=None, unsaved=False):
              if avail or (_CURRENT_HARNESS is None and avail_str is None) else 0)
     total = sum(tally.values())
     summary = ", ".join(f"{tally[k]} {k}" for k in ("ok", "low", "exhausted", "unverified") if tally.get(k))
-    _action(
+    decision = (
         (f"probed {total} provider(s) ({summary}); " if total else "no provider was probed; ")
         + ("results not saved (no assets file): offer probe --init to the user, then run select" if unsaved else "run select to apply them")
         + (f"; {n_due} follow-up(s) due above" if n_due else "")
     )
 
+    if restore_actions := _fast_default_actions(catalog, updated_assets, now, fast_defaults):
+        _print_tier_actions(restore_actions, then=decision)
+    else:
+        _action(decision)
     return worst
 
 
@@ -8422,6 +8566,10 @@ def usage_cmd(a):
                                        clock=clock, live_seconds=live_seconds) if bulk
                    else ((module.prepare(a, source_bytes, resolve_model, attribution,
                                          _log_repo(None, aliases, root) if a.repo else None), False),))
+        provider = _native_usage_provider(assets, a.source, a.input or a.sessions)
+        if provider:
+            entries = (({**entry, "provider": entry.get("provider", provider)}
+                        if "service_tier" in entry else entry, mapped) for entry, mapped in entries)
         added, already_recorded, input_duplicates, matched, unknown, over_limit = _append_usage(
             a.ledger or def_ledger(ap), entries, max_rows, now.isoformat(timespec="seconds"))
     except module.UsageError as exc:
@@ -8500,6 +8648,176 @@ def _quality_recapture(a, rows, lines):
         lines.append(f'run: if [ "$#" -eq 0 ]; then set -- {defaults[source]}; fi')
     lines.append(f'run: usage_ledger=$(mktemp) && {command} "$@" --ledger "$usage_ledger"')
     return 'recapture in a fresh ledger with the command above, then report on "$usage_ledger"'
+
+
+def _flag_unapproved_fast(assets, policy):
+    return _process_option(_map(policy.get("Usage")), "flag_unapproved_fast",
+                           _preference(assets, "usage.flag_unapproved_fast"), True, _BOOL)
+
+
+def _print_tier_actions(actions, *, then=None):
+    actions = list(dict.fromkeys(actions))
+    if len(actions) == 1:
+        decision = actions[0]
+        if then and len(f"action: {decision}; then {then}") > PLAN_LINE_MAX:
+            print("next: " + then)
+            then = None
+        _action(decision + (f"; then {then}" if then else ""))
+    else:
+        for line in _capped(["note: " + action for action in actions]):
+            print(line)
+        if then:
+            print("next: " + then)
+        _action("apply the service-tier changes listed above" + ("; then follow the next step" if then else ""))
+
+
+def _usage_rows(ledger, role=None, ref=None):
+    return (row for _, row in _ledger_entries(ledger) if row.get("event") == "usage"
+            and (role is None or row.get("role") == role) and (ref is None or row.get("ref") == ref))
+
+
+def _tier_run_actions(rows, ledger, catalog, assets, now, *, active, history=False, repo=None):
+    module = _usage_module()
+    observations, latest = {}, {}
+    for row in rows:
+        thread, tier = row.get("tier_thread"), row.get("service_tier")
+        if not (isinstance(thread, str) and module.RUN_ID.fullmatch(thread)
+                and isinstance(tier, str) and tier.strip()):
+            continue
+        if not history and thread not in active:
+            continue
+        observed = (module._stamp(row.get("observed_at")) or module._stamp(row.get("tier_observed_at"))
+                    or _ts(row) or now)
+        if thread not in latest or observed >= latest[thread][0]:
+            latest[thread] = (observed, row)
+        if history:
+            observations[len(observations)] = (observed, row)
+
+    resolve_model = _catalog_model_resolver(catalog)
+
+    def context(row):
+        source = row.get("source")
+        backend = source if source in ("codex", "claude") else None
+        provider = row.get("provider")
+        family = None
+        if isinstance(provider, str) and POOL_ID.fullmatch(provider):
+            providers = [provider]
+            if source == "t3" and not _provider_config(assets, provider):
+                driver = row.get("provider_driver")
+                if isinstance(driver, str):
+                    backend = driver
+                model = row.get("model") or row.get("requested_model")
+                if isinstance(model, str):
+                    family = _map(resolve_model(model)[0]).get("family")
+        elif backend:
+            providers = [pool["id"] for pool in _native_tier_pools(assets, backend)]
+        else:
+            providers = []
+        return providers, backend, family
+
+    def is_fast(row, providers, backend, family):
+        return bool(providers) and all(_is_fast_tier(catalog, assets, p, row["service_tier"],
+                                                    backend=backend, family=family) for p in providers)
+
+    actions, friction, affected = {}, {}, {}
+    ambiguous = 0
+    for observed, row in reversed(list((observations if history else latest).values())):
+        thread = row["tier_thread"]
+        tiers = context(row)
+        if not is_fast(row, *tiers):
+            continue
+        providers = tiers[0]
+        start = module._stamp(row.get("tier_observed_at"))
+        # A grant that expires at the terminal event still covered the entire run.
+        approval_time = observed - timedelta(microseconds=1) if start and start < observed else observed
+        approved = [_fast_approved(catalog, assets, p, approval_time if history else now) for p in providers]
+        if any(approved):
+            ambiguous += not all(approved)
+            continue
+        key = module.thread_key(thread)
+        affected[key] = affected.get(key, 0) + 1
+        if key in friction:
+            continue
+        if thread in active:
+            current = latest[thread][1]
+            current_tiers = context(current)
+            if (is_fast(current, *current_tiers)
+                    and not any(_fast_approved(catalog, assets, p, now) for p in current_tiers[0])):
+                actions[key] = f"switch {shlex.quote(thread)} to default; check the provider's default config"
+        entry = {"event": "friction", "ts": now.isoformat(timespec="seconds"),
+                 "category": "tool-economy", "severity": "P2", "failure_class": "unapproved-fast-tier",
+                 "thread_key": key, "note": "Observed fast service tier without a matching active approval."}
+        if label := (row.get("repo") or repo):
+            entry["repo"] = label
+        if isinstance(ref := row.get("ref"), str):
+            entry["ref"] = _clean_ref(ref)
+        friction[key] = entry
+    if ambiguous:
+        print(f"note: {ambiguous} fast run(s) have ambiguous provider approval")
+    new = set()
+    if friction:
+        try:
+            new = _append_tier_friction(ledger, friction)
+        except (OSError, UnicodeError):
+            print("note: restore ledger write access to record service-tier friction")
+    if history:
+        actions = {key: action for key, action in actions.items() if key in new}
+        past = affected.keys() - actions.keys()
+        if past:
+            print(f"note: {sum(affected[key] for key in past)} past unapproved fast run(s) "
+                  f"on {len(past)} thread(s)")
+    return list(actions.values())
+
+
+def _append_tier_friction(ledger, pending):
+    ledger = os.path.realpath(ledger)
+    os.makedirs(os.path.dirname(ledger), exist_ok=True)
+    with _file_lock(ledger + ".lock"):
+        seen = {row.get("thread_key") for _, row in _ledger_entries(ledger, strict=True)
+                if row.get("event") == "friction" and row.get("failure_class") == "unapproved-fast-tier"
+                and isinstance(row.get("thread_key"), str)}
+        new = pending.keys() - seen
+        if new:
+            with open(ledger, "a", encoding="utf-8") as fh:
+                fh.writelines(json.dumps(row, separators=(",", ":")) + "\n"
+                              for key, row in pending.items() if key in new)
+        return new
+
+
+def _history_active_threads(pdir, options):
+    active, closed = set(), set()
+    with suppress(OSError, ValueError):
+        active.update(_active_worker_ids(pdir, options))
+    for _, snapshot in _snapshots(pdir, None, {}):
+        for thread in (snapshot or {}).get("threads", ()):
+            (closed if thread["state"] in _CLOSED_STATES else active).add(thread["id"])
+    return active - closed
+
+
+def _history_tier_actions(a, assets_path, ledger, rows):
+    with suppress(OSError, ValueError, _AssetsReadError):
+        assets = _assets_at(assets_path)
+        policy = _project_options()
+        if _flag_unapproved_fast(assets, policy):
+            # Avoid loading a catalog for legacy ledgers with no tier observations.
+            tiered = [row for row in rows if "service_tier" in row]
+            if tiered:
+                catalog = load_catalog_with_local(_opt_str(a, "catalog") or DEF_CATALOG, assets_path)
+                pdir = _plans_dir(a, assets_path)
+                active = _history_active_threads(pdir, _board_options(assets, policy))
+                return _tier_run_actions(tiered, ledger, catalog, assets, get_now(_opt_str(a, "now")),
+                                         active=active, history=True)
+    return []
+
+
+def _tick_tier_actions(a, assets_path, options, now, active, repo=None):
+    assets, policy = options["tier_assets"], options["tier_policy"]
+    catalog = load_catalog_with_local(_opt_str(a, "catalog") or DEF_CATALOG, assets_path)
+    actions = _fast_default_actions(catalog, assets, now)
+    if active and _flag_unapproved_fast(assets, policy):
+        ledger = options["ledger"]
+        actions.extend(_tier_run_actions(_usage_rows(ledger), ledger, catalog, assets, now, active=active, repo=repo))
+    return actions
 
 
 def _usage_history(a, ledger, role, last, assets_path):
@@ -8594,8 +8912,15 @@ def _usage_history(a, ledger, role, last, assets_path):
         lines.append(closing)
     else:
         lines = module.report(rows, a.hide_amounts, _capped, by=a.by)
-    for line in lines:
-        print(line)
+    actions = _history_tier_actions(a, assets_path, ledger, rows)
+    if actions:
+        closing = lines.pop()
+        for line in lines:
+            print(line)
+        _print_tier_actions(actions, then=closing.removeprefix("action: ") if closing.startswith("action: ") else None)
+    else:
+        for line in lines:
+            print(line)
     return 0
 
 
@@ -8643,7 +8968,13 @@ def history_cmd(a):
         if ref not in logged and (not want or ref == want) and last is None and not want_role:
             shown.add(ref)
             lines.append(f"{ref}: no ledger entry; pending " + ", ".join(str(fu.get("kind", "review")) for fu in pending[ref]))
-    if want and not lines:
+    usage_rows = _usage_rows(ledger_path, want_role, want)
+    if want or last is not None:
+        usage_rows = list(usage_rows)
+    if last is not None:
+        usage_rows = usage_rows[-last:] if last > 0 else ()
+    actions = _history_tier_actions(a, ap, ledger_path, usage_rows)
+    if want and not (lines or usage_rows):
         print(f"error: no ledger entry or follow-up for ref {want}")
         print("error: 1 problem(s); action: rerun history without --ref to list the refs")
         return 1
@@ -8653,7 +8984,10 @@ def history_cmd(a):
     tail = f"ok: {len(shown)} ref(s); {n_pending} pending follow-up(s)"  # one line per ref and role
     if unreferenced and not want:
         tail += f"; {unreferenced} ledger entr{'y has' if unreferenced == 1 else 'ies have'} no ref (log with --ref to track them)"
-    print(tail)
+    if actions:
+        _print_tier_actions(actions)
+    else:
+        print(tail)
     return 0
 
 
@@ -8729,7 +9063,10 @@ def history_by(a, ledger_path, ap, role):
         lines.append(f"{shown.get(k, k)}: " + "; ".join(parts))
     for line in _capped(lines):
         print(line)
-    print(f"ok: {len(lines)} combination(s) for role {role}")
+    if actions := _history_tier_actions(a, ap, ledger_path, _usage_rows(ledger_path, role)):
+        _print_tier_actions(actions)
+    else:
+        print(f"ok: {len(lines)} combination(s) for role {role}")
     return 0
 
 
@@ -9695,8 +10032,18 @@ def check(a):
             for key, values in c["quirks"].items():
                 if not POOL_ID.fullmatch(key) or not isinstance(values, dict):
                     errs.append(f"catalog quirks.{key}: expected a provider instance or backend map")
-                elif "fast_quota_multiplier" in values and not _valid_fast_multiplier(values["fast_quota_multiplier"]):
-                    errs.append(f"catalog quirks.{key}.fast_quota_multiplier: must be a positive finite number")
+                else:
+                    if "fast_quota_multiplier" in values and not _valid_fast_multiplier(values["fast_quota_multiplier"]):
+                        errs.append(f"catalog quirks.{key}.fast_quota_multiplier: must be a positive finite number")
+                    if "standard_service_tiers" in values:
+                        names = values["standard_service_tiers"]
+                        if not isinstance(names, list) or not all(
+                                isinstance(name, str) and _usage_module().TIER_ID.fullmatch(name) for name in names):
+                            errs.append(f"catalog quirks.{key}.standard_service_tiers: must be a list of tier names")
+                    if "t3_tier_option" in values:
+                        option = values["t3_tier_option"]
+                        if not isinstance(option, str) or not _usage_module().TIER_ID.fullmatch(option):
+                            errs.append(f"catalog quirks.{key}.t3_tier_option: must be an option ID")
     if "refusal_patterns" in c and not _valid_refusal_patterns(c["refusal_patterns"]):
         errs.append("catalog refusal_patterns: expected a map of selectors to non-empty regex lists")
     ids = set()
@@ -9955,7 +10302,10 @@ def check(a):
     if unknown_windows:
         label = "warning: unknown approval reset windows"
         print(f"{label}: " + ", ".join(sorted(unknown_windows)) if _FULL else _cap_inline_list(label, sorted(unknown_windows)))
-    print("ok: catalog and assets valid" + (" (no assets file: defaults apply)" if no_assets else ""))
+    if fast_defaults := _fast_default_actions(c, _asset_view(loaded_assets), now):
+        _print_tier_actions(fast_defaults)
+    else:
+        print("ok: catalog and assets valid" + (" (no assets file: defaults apply)" if no_assets else ""))
     return 0
 
 
@@ -9985,6 +10335,7 @@ POLICY_KEYS = (
     "Retro land",
     "Repo-name",
     "Ledger",
+    "Usage",
     "Context",
     "Tick",
     "Board",
@@ -10138,6 +10489,7 @@ def _review_harness_scopes(value):
 
 _PROCESS_MAPS = {
     "Context": {"refresh_tokens": _POSITIVE_INT},
+    "Usage": {"flag_unapproved_fast": _BOOL},
     "Ledger": {"daily_min_ratio": _RATIO, "daily_min_baseline_rows": _POSITIVE_INT, "daily_timezone": _timezone_valid,
                "friction_default_category": _FRICTION_CATEGORY, "friction_default_severity": _FRICTION_SEVERITY,
                "usage_enabled": _BOOL, "usage_source_bytes": _POSITIVE_INT, "usage_max_rows": _POSITIVE_INT},
@@ -10198,6 +10550,7 @@ def _process_preference_errors(assets):
         ("ledger.daily_timezone", _preference(assets, "ledger.daily_timezone"), _timezone_valid, "local or an IANA time zone"),
         ("ledger.friction_default_category", _preference(assets, "ledger.friction_default_category"), _FRICTION_CATEGORY, "friction category"),
         ("ledger.friction_default_severity", _preference(assets, "ledger.friction_default_severity"), _FRICTION_SEVERITY, "P0 through P3"),
+        ("usage.flag_unapproved_fast", _preference(assets, "usage.flag_unapproved_fast"), _BOOL, "boolean"),
         ("ledger.usage_enabled", _preference(assets, "ledger.usage_enabled"), _BOOL, "boolean"),
         ("ledger.usage_source_bytes", _preference(assets, "ledger.usage_source_bytes"), _POSITIVE_INT, "positive integer"),
         ("ledger.usage_max_rows", _preference(assets, "ledger.usage_max_rows"), _POSITIVE_INT, "positive integer"),
@@ -11264,12 +11617,13 @@ def _run_tick(a, ap, now, options, snapshot_path, state_path):
             with suppress(FileNotFoundError, PermissionError):
                 os.unlink(lock_path)
         else:
-            return _observe_tick(a, ap, now, options, snapshot, threads,
-                                 plan_path, state_path, managed=managed)
+            crossings, decision = _observe_tick(a, ap, now, options, snapshot, threads,
+                                                plan_path, state_path, managed=managed)
+            return crossings, decision, {thread["id"] for thread in threads}, snapshot["repo"]
     if os.name == "nt":
         with suppress(FileNotFoundError, PermissionError):
             os.unlink(lock_path)
-    return [], "stop supervision; all items closed"
+    return [], "stop supervision; all items closed", set(), snapshot["repo"]
 
 
 def _observe_tick(a, ap, now, options, snapshot, threads, plan_path, state_path, *, managed=None):
@@ -11740,8 +12094,11 @@ def _conversation_steps(a, pdir, assignments):
     codex = alert.get("harness") == "codex"
     if kind not in ("quota", "failed"):
         if codex:
+            thread = shlex.quote(alert["thread"])
+            command = f"""codex exec resume -c 'service_tier="<tier>"' {thread} {_CONTINUE_WORK}"""
             return ["confirm the turn is idle and resume from its original working directory",
-                    *_conversation_command("Run: ", f"codex exec resume {shlex.quote(alert['thread'])} {_CONTINUE_WORK}"),
+                    "Fill <tier> with the current service_tier from orch.py select.",
+                    *_conversation_command("Run: ", command),
                     "Close stdin with < /dev/null for a headless continuation."]
         return [f"resume the worker with {_CONTINUE_WORK}"]
 
@@ -11762,7 +12119,7 @@ def _conversation_steps(a, pdir, assignments):
     steps.append("Fill <role>, <complexity>, and <risk> from the dispatch. Fill <available> with discovery's comma-separated "
                  "provider:model pairs or @file. Carry over dispatch-specific flags and follow select's action.")
     if codex:
-        steps.append("After an in-place Codex selection, resume the same ID from its original working directory with --model and model_reasoning_effort.")
+        steps.append("After an in-place Codex selection, resume the same ID from its original working directory with --model, model_reasoning_effort and service_tier from select.")
         steps.append("Apply the selected option through this harness. If none can continue this session, follow the selection action.")
     elif kind == "quota":
         steps.append(f"If select permits a switch in place, switch the worker to the selected model and send {_CONTINUE_WORK}")
@@ -11844,7 +12201,7 @@ def _active_worker_ids(pdir, options):
             for tid in row["threads"]}
 
 
-def _batch_tick(a, pdir, options):
+def _batch_tick(a, ap, pdir, options):
     now = get_now(_opt_str(a, "now"))
     try:
         max_id_chars = options["board"]["thread_id_max_chars"]
@@ -11921,7 +12278,12 @@ def _batch_tick(a, pdir, options):
         decisions.append(_conversation_refresh(unobserved, budget, partial))
     elif listing.get("coverage") == "partial":
         decisions.append("refresh the snapshot with the remaining open listing pages and rerun tick")
-    _action("; ".join(decisions) or "none")
+    active = {row["thread"] for row in observations if row["thread"] in threads
+              and row["classification"] not in ("finished-unreported", "not open", "cancelled")}
+    if tier_actions := _tick_tier_actions(a, ap, options, now, active):
+        _print_tier_actions(tier_actions, then="; ".join(decisions) or None)
+    else:
+        _action("; ".join(decisions) or "none")
     return 0
 
 
@@ -11931,6 +12293,7 @@ def tick_cmd(a):
     assets = _assets_at(ap)
     policy = _project_options(_opt_str(a, "repo"))
     options = _tick_options(assets, policy)
+    options.update(tier_assets=assets, tier_policy=policy)
     options["board"] = _board_options(assets, policy)
     options["ledger"] = def_ledger(ap)
     options["quality_ledger"] = _quality_claim_ledger(ap, assets, _opt_str(a, "repo"))
@@ -11945,14 +12308,16 @@ def tick_cmd(a):
         if (a.harness and (a.batch_snapshot or not a.snapshot)) or (a.batch_snapshot and a.snapshot):
             _action("choose tick --snapshot FILE or tick --from HARNESS LISTING...")
             return 1
-        return _batch_tick(a, _plans_dir(a, ap), options)
+        return _batch_tick(a, ap, _plans_dir(a, ap), options)
     if len(a.snapshot) != 1 or a.plans_dir or a.mine is not None:
         _action("pass tick <snapshot> or tick --plans-dir <dir> --snapshot <file>")
         return 1
     path = os.path.realpath(os.path.expanduser(a.snapshot[0]))
     state = path.removesuffix(_THREAD_SNAPSHOT) + ".tick.json"
     try:
-        crossings, decision = _run_tick(a, ap, get_now(_opt_str(a, "now")), options, path, state)
+        now = get_now(_opt_str(a, "now"))
+        crossings, decision, active, repo = _run_tick(a, ap, now, options, path, state)
+        tier_actions = _tick_tier_actions(a, ap, options, now, active, repo)
     except ValueError as exc:
         print("error: 1 problem(s); action: " + (str(exc) if type(exc) is ValueError else "repair invalid tick or thread JSON"))
         return 1
@@ -11961,7 +12326,10 @@ def tick_cmd(a):
         return 1
     for detail in _capped(crossings):
         print("crossing: " + detail)
-    _action(decision)
+    if tier_actions:
+        _print_tier_actions(tier_actions, then=decision if decision != "none" else None)
+    else:
+        _action(decision)
     return 0
 
 

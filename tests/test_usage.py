@@ -808,6 +808,8 @@ class UsageTests(unittest.TestCase):
                 return json.dumps({"type": kind, "timestamp": START, "payload": payload}) + "\n"
 
             return (row("session_meta", id=session, cwd=cwd) + ("{\n" if damaged else "")
+                    + row("event_msg", type="thread_settings_applied",
+                          thread_settings={"service_tier": "ultrafast"})
                     + row("event_msg", type="task_started", turn_id=session)
                     + row("turn_context", turn_id=session, model="engine-a")
                     + row("event_msg", type="task_complete", turn_id=session))
@@ -820,7 +822,7 @@ class UsageTests(unittest.TestCase):
         rc, out = self.run_cli(*args)
         self.assertEqual(rc, 0, out)
         self.assertIn("1 recorded, 0 already recorded, 0 matched to plan threads, 1 unknown", out)
-        self.assertEqual([row["role"] for row in self.rows()], ["unknown"])
+        self.assertEqual([(row["role"], row["service_tier"]) for row in self.rows()], [("unknown", "ultrafast")])
 
         broken.write_text(rollout("session-b", "/elsewhere", damaged=True), encoding="utf-8")
         with patch.object(self, "ledger", self.root / "unambiguous-codex.jsonl"):
