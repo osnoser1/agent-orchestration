@@ -27,7 +27,7 @@ Use one `- Key: value` bullet per field. Follow the [example](#example), then ru
 | `Review-skip` | `;`-separated `provider-instance -> repo-relative-glob` entries | Pass changed paths at reviewer selection. |
 | `Rebalance` | `auto`, `suggest`, or `off` | Verify the target is idle before moving it. |
 | `Worker-self-review` | `none`, `cheap`, or `full` | Set the pass depth in the worker brief. |
-| `Review-signal` | `status:<context>`, `label:<name>`, or `none` | See [review attestation](review.md#review-attestation). |
+| `Review-signal` | `status:<context>`, `label:<name>`, or `none` | Defaults to `preferences.review.signal` (`none`). See [review attestation](review.md#review-attestation). |
 | `Review-attest` | `reviewer` or `orchestrator-with-run-id` | See [review attestation](review.md#review-attestation). |
 | `Prod` | `;`-separated host names or glob patterns | Use the [production gate](orchestrator.md#production-changes). |
 | `Prod-changes` | `delegate`, `direct-on-incident`, or `ask` | Use the [production gate](orchestrator.md#production-changes). |
@@ -43,7 +43,7 @@ Use one `- Key: value` bullet per field. Follow the [example](#example), then ru
 | `Implement` | Skills or guides the implementing worker must follow (named explicitly in implementation briefs; may reference repo overlap tooling for `references/supervision.md`). |
 | `Review` | Review skills or checklists the reviewer must apply (named explicitly in review briefs). |
 | `PR` | Skill or workflow used to open or update pull requests (named explicitly in PR briefs). |
-| `Land` | Exact command or process used in Step 5 (Land). |
+| `Land` | Adapter or documented process that consumes the [landing receipt](#landing-adapter) to queue or merge. |
 | `Conversations` | Use `ask` or `allow` for top-level launches. Apply the [authorization gate](../SKILL.md#7-decide-ask-report). |
 | `Evidence` | Verification evidence expected by change type (`references/verification.md`), scaled by `preferences.evidence` in `assets.yaml` (Precedence 2). |
 | `Checkpoints` | User-visible surfaces or taste choices that trigger a design checkpoint (`references/verification.md`). |
@@ -54,6 +54,73 @@ Add the `Retro land` line only after the repo's agents and CI run agent-orchestr
 ### Board settings
 
 Set `preferences.board` in [example assets](../assets/assets.example.yaml) or use the same keys in the policy’s `Board` object. Use a plan-specific `Repo: owner/repo` when plans cover different repositories. Run `orch.py board --reconcile` and follow its final line for a one-off reconciliation.
+
+## Landing adapter
+
+Run trusted installed tooling. Run `orch.py land-check --ref ITEM --risk LEVEL --target ITEM --write-receipt FILE` and follow its `action:` line.
+Use the same canonical `HOST/REPO-PATH#ITEM` as the item ref in `scope`, `review-round`,
+and attestation attempt logs. Record from a checkout whose effective fetch URL matches the forge
+repository. A fork checkout can use its upstream remote. Supply current discovery with `--available`.
+
+Fetch the exact live base tip and head from the trusted remote. Receipt checks use the base tip's
+`.agents/orchestration.md`, or its `AGENTS.md` Orchestration section, for repository policy and
+ledger identity. With no `Repo-name`, use the forge repository basename. An unreadable base or
+invalid selected policy holds landing. Decision-only `land-check` uses checkout policy.
+
+- **GitHub direct merge**: use `--adapter github` with an authenticated `gh`, a canonical
+  `HOST/OWNER/REPO#NUMBER`, a branch that permits direct merge, and an effective review signal of `none`.
+  Use `--receipt FILE --operation merge` after preflight. The merge method defaults to squash
+  and can be set with `--merge-method`. GitHub.com fetch URLs can use SSH over `ssh.github.com:443`.
+  The adapter reads the exact base ref at preflight and before merge. GitHub enforces the
+  expected head. The base branch or tip can still change between the final read and the write.
+- **Executable adapter**: pass a trusted executable path outside the candidate checkout as
+  `--adapter`. Use the same
+  preflight inputs with `--receipt FILE --operation queue|merge` for a write. The executable
+  reads one JSON request on stdin. For `{"operation":"read","target":"HOST/REPO-PATH#ITEM"}`,
+  return the canonical `repo` (`HOST/REPO-PATH`), `target`, branch name `base_ref`, and full
+  commit SHAs `base` (live branch tip) and `head` (item). Writes also receive `repo`,
+  `expected_base_ref`, `expected_base`, and `expected_head`. Check those values before writing,
+  apply forge preconditions where available, and exit zero on success.
+  For a configured review signal, the request also carries `attestation`. Verify its item,
+  head, signal, author, and run from the live forge. Own live verification and available
+  atomic preconditions. Return the verified attestation as the `attestation` field in the read response and recheck it before each write.
+- **Documented process**: pass `--forge-state FILE` with the five range fields above. The
+  repository's `Land` process verifies live signal provenance when configured, reruns
+  preflight with current evidence, and compares the receipts immediately before each write.
+  The consumer owns live provenance and applying the forge's available atomic preconditions.
+- **Queues**: use an executable adapter or documented process that enforces the receipt
+  at admission and again at merge. A queue that merges independently, including GitHub's
+  native queue, needs its own merge-time gate to use this protocol.
+- **Attestation input**: supply JSON with `target` (the canonical item the signal came from),
+  `head` (the full SHA it attests to), `signal`, `run_id`, `provider`, `model`, and `posted_by`
+  (`reviewer` or `orchestrator`). Supply `author_run_id` for a reviewer post or `report` for a relay.
+  Decision-only `land-check` still accepts older files without `target`.
+
+*Done when*: `land-check` issues a receipt for the `Land` process or reports a hold.
+
+### Legacy review state
+
+For a pending review or approved exception recorded under a legacy ref, the owner can associate
+that ref with a canonical forge item in base `assets.yaml`. `preferences.review.legacy_item_refs`
+is base-only and defaults to `{}`. Use the canonical ledger repository name in `repo`.
+
+```yaml
+preferences:
+  review:
+    legacy_item_refs:
+      "forge.example/team/example#7": {repo: example, ref: PR-7}
+```
+
+Associate each legacy ref with one item. Use the stored spelling for a hostless ref such as `team/example#7`
+or a pull request URL. Recognized pull request tabs and explicit default ports share the PR's
+scope. When the review follow-up gate applies, an unqualified pending label can hold a receipt
+in any repository until its scope is resolved. Record the association, update the ref to
+the verified canonical item, or close the follow-up if it is complete. Keep existing exception
+approvals and ranges in base `assets.yaml`. For a forge receipt, record author, review, and
+attestation evidence under the canonical forge item from a checkout with a matching remote. Re-review
+if the ledger has only historical labels, which still work for decision-only checks.
+
+*Done when*: `orch.py check` accepts the associations and `land-check` reports the current decision.
 
 ## Surface settings
 

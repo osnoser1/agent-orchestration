@@ -47,7 +47,7 @@ After review findings are resolved and before landing, verify six items:
 3. **User-visible evidence**: when the change is user-visible, get the delegated reviewer's verdict on concrete visual or behavioral evidence (screenshots, recordings, or transcripts) scaled to `preferences.evidence` and repo `Evidence:` (**Evidence review outside the orchestrator**).
 4. **Repo budgets and limits**: verify any size, bundle, performance, lint, or schema budgets the target repository defines.
 5. **Maintainability**: confirm clean module boundaries and proportionate tests; `orch.py scope` lists stray scratch files (check debug leftovers yourself).
-6. **Review gate**: run `scripts/orch.py land-check --ref <item> --risk <level>` whenever a review round recorded `--base`, a review signal is configured, or the risk is high. Use `--repo DIR` for the target checkout. For a recorded range, pass `--base <current merge-base SHA>` and `--head <current PR SHA>` (default `HEAD`). Pass discovered `--available` and [attestation evidence](review.md#review-attestation) when applicable. Follow its `action:` line for stale or dirty evidence and quota holds. Apply [review receipts](review.md#review-receipts) for a required independent review.
+6. **Review gate**: run `orch.py land-check` through the repository's [landing process](repo-policy.md#landing-adapter) and follow its `action:` line.
 
 Send any follow-up fixes to the implementing child via the harness's continue mechanism (`references/harnesses.md`).
 

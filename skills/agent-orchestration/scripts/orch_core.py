@@ -62,6 +62,7 @@ from contextlib import contextmanager, redirect_stderr, suppress
 from datetime import datetime, timedelta, timezone, date
 from functools import lru_cache
 from importlib.util import module_from_spec, spec_from_file_location
+from typing import Literal, NamedTuple, Optional, TypedDict
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -144,7 +145,7 @@ PREFERENCE_KEYS = (
     "select.early_handback_limit", "select.early_handback_window_hours",
     "rebalance", "refusal.retries", "refusal.reword_first", "refusal.max_families", "refusal.patterns", "refusal.text_patterns", "review.attest", "review.signal", "review.stop_on_regression", "worker_self_review",
     "review.after_cap_blocking", "review.after_cap_nonblocking", "review.max_self_passes",
-    "review.cross_family_high_risk", "review.allow_authorized_exception", "review.authorized_exceptions",
+    "review.cross_family_high_risk", "review.allow_authorized_exception", "review.authorized_exceptions", "review.legacy_item_refs",
     "owner_language", "prod_changes", "prod_window_override", "report_acks",
     "retro.bypass_severity", "retro.max_groups_per_day", "retro.min_gap_hours",
     "relative_reset_lag_minutes", "quota_reset_timezone",
@@ -3021,13 +3022,13 @@ def _early_handbacks(path, resolve, now, hours, *, repo=None, ref=None):
     for _, row in _ledger_entries(path):
         if row.get("event") != "complete" or row.get("outcome") != "incomplete" or _entry_role(row) != "implementer":
             continue
-        if ref is not None and (row.get("repo"), row.get("ref")) != (repo, ref):
+        if ref is not None and (row.get("repo"), _ledger_ref_key(row.get("ref"))) != (repo, ref):
             continue
         stamp = _ts(row)
         if stamp is None or not 0 <= (now - stamp).total_seconds() <= hours * 3600:
             continue
         if rung := _handback_rung(resolve, row.get("effective")):
-            counts.setdefault(rung, set()).add((row.get("repo"), row.get("ref"), row.get("run_id")))
+            counts.setdefault(rung, set()).add((row.get("repo"), _ledger_ref_key(row.get("ref")), row.get("run_id")))
     return {rung: len(runs) for rung, runs in counts.items()}
 
 
@@ -6617,16 +6618,366 @@ def _done_hint(a, all_fus, done_refs, lead="then clear it with"):
     return "; ".join(parts) if parts else lead.replace(" with", "")
 
 
+_LANDING_PATH_PART = r"[A-Za-z0-9_.~-]+"
+_LANDING_PATH = rf"{_LANDING_PATH_PART}(?:/{_LANDING_PATH_PART})*"
+_LANDING_REPO = rf"[a-z0-9][a-z0-9.-]*(?::[0-9]+)?/{_LANDING_PATH}"
+_LANDING_ID = r"[A-Za-z0-9][A-Za-z0-9_.:-]*"
+_LANDING_ITEM = re.compile(rf"(?P<repo>{_LANDING_REPO})#(?P<item>{_LANDING_ID})")
+_LEGACY_QUALIFIED_REF = re.compile(rf"(?P<path>{_LANDING_PATH_PART}/{_LANDING_PATH})#(?P<item>{_LANDING_ID})")
+_LEGACY_PR_URL = re.compile(
+    rf"(?P<scheme>https?)://(?P<repo>{_LANDING_REPO})/pull/(?P<item>[1-9][0-9]*)"
+    r"(?:/(?:files|commits|checks|conversation|changes))?/?(?:[?#]\S*)?", re.I)
+_LEGACY_REFS_BASE_ONLY = "put preferences.review.legacy_item_refs in base assets.yaml"
+
+
+def _forge_repo_identity(repo):
+    return repo.lower() if repo.startswith("github.com/") else repo
+
+
+def _policy_forge_repo(repo, default_port=None):
+    host, _, path = repo.partition("/")
+    name, separator, port = host.lower().partition(":")
+    if default_port and port.lstrip("0") == default_port:
+        separator, port = "", ""
+    return _forge_repo_identity(f"{name}{separator}{port}/{path}")
+
+
+def _legacy_pr_url_key(ref):
+    if url := _LEGACY_PR_URL.fullmatch(ref):
+        default_port = "443" if url["scheme"].lower() == "https" else "80"
+        return _policy_forge_repo(url["repo"], default_port), url["item"]
+    return None
+
+
+class ForgeItem(NamedTuple):
+    repo: str
+    item_id: str
+
+    @classmethod
+    def parse(cls, ref: str) -> Optional["ForgeItem"]:
+        match = _LANDING_ITEM.fullmatch(ref)
+        return cls(match["repo"], match["item"]) if match else None
+
+    @property
+    def ref(self) -> str:
+        return f"{self.repo}#{self.item_id}"
+
+    @property
+    def policy_key(self) -> tuple[str, str]:
+        return _policy_forge_repo(self.repo), self.item_id
+
+    def policy_scope(self, ref: str) -> Literal["canonical", "possible", "unrelated"]:
+        def possible(key):
+            return "possible" if tuple(part.casefold() for part in key) == folded else "unrelated"
+
+        folded = tuple(part.casefold() for part in self.policy_key)
+        if ref == self.ref:
+            return "canonical"
+        if url_key := _legacy_pr_url_key(ref):
+            return possible(url_key)
+        first, _, rest = ref.partition("/")
+        host = self.repo.partition("/")[0]
+        if first.casefold() == host.casefold() and (hosted := self.parse(f"{host}/{rest}")):
+            return possible(hosted.policy_key)
+        if qualified := _LEGACY_QUALIFIED_REF.fullmatch(ref):
+            # A path without a host can still refer to this forge, but needs an owner association.
+            repo = _policy_forge_repo(f"{host}/{qualified['path']}")
+            return possible((repo, qualified["item"]))
+        if canonical := self.parse(ref):
+            return possible(canonical.policy_key)
+        short = re.fullmatch(r"(?:#|pr[-_ #]+)([1-9][0-9]*)", ref, re.I)
+        if short and self.item_id.isdecimal() and short[1] != self.item_id:
+            return "unrelated"
+        return "possible"
+
+
+def _landing_remote_repo(url):
+    from urllib.parse import urlsplit
+
+    try:
+        if "://" in url:
+            parsed = urlsplit(url)
+            ports = {"http": 80, "https": 443, "git": 9418, "ssh": 22, "git+ssh": 22, "ssh+git": 22}
+            if parsed.scheme not in ports or parsed.query or parsed.fragment:
+                return None
+            host = parsed.hostname or ""
+            if host == "ssh.github.com" and parsed.scheme in ("ssh", "git+ssh", "ssh+git") and parsed.port == 443:
+                host = "github.com"
+            elif parsed.port and parsed.port != ports[parsed.scheme]:
+                host += f":{parsed.port}"
+            path = parsed.path.strip("/")
+        else:
+            match = re.fullmatch(r"(?:[^@/]+@)?([^:/]+):/?(.+)", url)
+            if not match:
+                return None
+            host, path = match.groups()
+        return f"{host.lower()}/{path.rstrip('/').removesuffix('.git')}"
+    except ValueError:
+        return None
+
+
+def _checkout_has_forge_repo(root, repo):
+    # Git resolves insteadOf and selects the first fetch URL. A matching upstream is enough for a fork.
+    rc, names = _git(root, "remote")
+    if rc == 0:
+        for name in names.splitlines():
+            status, url = _git(root, "remote", "get-url", "--", name)
+            if status:
+                continue
+            actual = _landing_remote_repo(url.strip())
+            if actual and _forge_repo_identity(actual) == _forge_repo_identity(repo):
+                return True
+    return False
+
+
+def _landing_checkout(root, repo):
+    if not _checkout_has_forge_repo(root, repo):
+        raise ValueError("choose a checkout remote whose effective fetch URL matches the canonical forge repository")
+
+
+def _review_checkout_ref(root, ref):
+    label = ref.strip()
+    if (item := ForgeItem.parse(label)) and _checkout_has_forge_repo(root, item.repo):
+        return label
+    # A dotted first segment can be a historical namespace. Only retain forge refs verified by Git.
+    return _clean_ref(label)
+
+
+class ForgeRange(TypedDict):
+    repo: str
+    target: str
+    base: str
+    base_ref: str
+    head: str
+
+
+class LandingDecision(TypedDict):
+    version: Literal[1]
+    decision: Literal["land"]
+    repo: str
+    target: str
+    base_tip: str
+    base_ref: str
+    base: str
+    head: str
+    ledger_repo: str
+    ref: str
+    risk: Literal["low", "medium", "high"]
+    policy: str
+    evidence: str
+
+
+class LandingPreflight(NamedTuple):
+    item: ForgeItem
+    state: ForgeRange
+    coordinates: dict[str, str]
+    saved: Optional[LandingDecision]
+
+
+def _is_qualified_policy_ref(ref):
+    return bool(_LEGACY_QUALIFIED_REF.fullmatch(ref) or _LEGACY_PR_URL.fullmatch(ref))
+
+
+def _legacy_policy_key(ref):
+    if url_key := _legacy_pr_url_key(ref):
+        return url_key
+    return ref if _LEGACY_QUALIFIED_REF.fullmatch(ref) else _land_ref_key(ref)
+
+
+def _valid_policy_ref(ref):
+    return ref == _clean_ref(ref) or _is_qualified_policy_ref(ref) or ForgeItem.parse(ref) is not None
+
+
+def _has_scoped_legacy_item_refs(assets):
+    missing = object()
+    return any(_preference(scope, "review.legacy_item_refs", missing) is not missing
+               for scope in _map(_map(assets).get("harnesses")).values())
+
+
+def _legacy_item_refs(value):
+    if not isinstance(value, dict):
+        return None
+    by_label, targets = {}, set()
+    for target, row in value.items():
+        item = ForgeItem.parse(target) if isinstance(target, str) else None
+        if (item is None or item.policy_key in targets
+                or not isinstance(row, dict) or set(row) != {"repo", "ref"}
+                or not all(isinstance(field, str) for field in row.values())
+                or not _typed_process_field("Repo-name", row["repo"])
+                or not _valid_policy_ref(row["ref"]) or item.policy_scope(row["ref"]) != "possible"):
+            return None
+        label = _legacy_policy_key(row["ref"])
+        if not label or label == "current-task" or label in by_label:
+            return None
+        by_label[label] = item
+        targets.add(item.policy_key)
+    return by_label
+
+
+def _forge_landing_followups(followups, item: ForgeItem, by_label):
+    matching = []
+    for followup in followups:
+        if not _is_land_followup(followup):
+            continue
+        ref = str(followup.get("ref") or "").strip()
+        label = _legacy_policy_key(ref)
+        scope = item.policy_scope(ref)
+        if scope == "canonical" or label == "current-task":
+            matching.append((followup, ref, label == "current-task"))
+        elif scope == "possible":
+            associated = by_label.get(label)
+            if associated is None:
+                raise ValueError("ask the owner to associate pending review "
+                                 f"{shlex.quote(_shown(ref))} via preferences.review.legacy_item_refs")
+            if associated.policy_key == item.policy_key:
+                matching.append((followup, ref, False))
+    return matching
+
+
+def _landing_forge_call(a, operation, current=None, *, attestation=None):
+    request = {"operation": operation, "target": a.target}
+    if attestation is not None:
+        request["attestation"] = attestation
+    if current is not None:
+        request.update(repo=current["repo"], expected_base=current["base"], expected_base_ref=current["base_ref"],
+                       expected_head=current["head"])
+    if a.forge_state:
+        try:
+            current = _read_json(os.path.expanduser(a.forge_state))
+        except (OSError, ValueError):
+            raise ValueError("supply a readable --forge-state JSON file") from None
+    elif a.adapter == "github":
+        spec = spec_from_file_location("orch_landing", os.path.join(HERE, "orch_landing.py"))
+        module = module_from_spec(spec)
+        spec.loader.exec_module(module)
+        current = module.github_landing(request, a.merge_method or "squash")
+    else:
+        try:
+            result = subprocess.run(
+                [os.path.abspath(os.path.expanduser(a.adapter))], input=json.dumps(request),
+                capture_output=True, encoding="utf-8", check=True,
+            )
+            current = json.loads(result.stdout) if operation == "read" else None
+        except (OSError, ValueError, subprocess.CalledProcessError):
+            raise ValueError(f"check the forge adapter's {operation} operation before retrying") from None
+    if operation != "read":
+        return None
+    if attestation is not None:
+        if not isinstance(current, dict) or current.pop("attestation", None) != attestation:
+            raise ValueError("verify the live review attestation for this forge item with the trusted executable adapter")
+    if (not isinstance(current, dict) or set(current) != {"repo", "target", "base", "base_ref", "head"}
+            or not all(isinstance(value, str) and value for value in current.values())
+            or current["target"] != a.target
+            or not all(re.fullmatch(r"[^\s]+", current[key]) for key in ("repo", "base_ref"))
+            or not all(COMMIT_SHA.fullmatch(current[key]) for key in ("base", "head"))):
+        raise ValueError("make the forge adapter return a canonical repo, matching target, base ref, and full base and head SHAs")
+    return current
+
+
+def _landing_fingerprint(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def _prepare_landing(a, repo_dir):
+    if a.adapter == "github" and a.operation == "queue":
+        raise ValueError("the built-in GitHub adapter supports direct merge only; use a trusted executable adapter "
+                         "or --forge-state process that checks the receipt at queue and merge")
+    if not (a.adapter or a.forge_state) or not a.target or not (a.write_receipt or a.receipt) or bool(a.receipt) != bool(a.operation):
+        raise ValueError("pass --target and --adapter or --forge-state with --write-receipt, or use --adapter with --receipt and --operation")
+    if a.forge_state and a.receipt:
+        raise ValueError("use a live --adapter for --receipt and --operation")
+    if a.adapter and a.adapter != "github":
+        adapter = os.path.realpath(os.path.expanduser(a.adapter))
+        root = os.path.realpath(repo_dir)
+        if os.path.commonpath((root, adapter)) == root:
+            raise ValueError("run a trusted executable adapter outside the candidate checkout")
+        a.adapter = adapter
+    if a.merge_method and a.adapter != "github":
+        raise ValueError("use --merge-method with the github adapter")
+    if any(_opt_str(a, name) is not None for name in ("base", "head", "now")):
+        raise ValueError("use the adapter's live range and current time for landing")
+    saved = None
+    if a.receipt:
+        try:
+            saved = _read_json(os.path.expanduser(a.receipt))
+        except (OSError, ValueError):
+            raise ValueError("restore a readable landing receipt or rerun land-check --write-receipt") from None
+        if (not isinstance(saved, dict) or type(saved.get("version")) is not int
+                or saved["version"] != 1 or saved.get("decision") != "land"):
+            raise ValueError("supply an approved receipt from land-check --write-receipt")
+    current: ForgeRange = _landing_forge_call(a, "read")
+    item = ForgeItem.parse(current["target"])
+    if not item or item.repo != current["repo"]:
+        raise ValueError("use a canonical target HOST/REPO-PATH#ITEM in the forge repository")
+    _landing_checkout(repo_dir, item.repo)
+    if a.ref != item.ref:
+        raise ValueError("use the same canonical forge item for --ref and --target")
+    coordinates = dict(repo=item.repo, target=item.ref, base_tip=current["base"],
+                       base_ref=current["base_ref"], head=current["head"], ref=item.ref, risk=a.risk)
+    if saved is not None and any(saved.get(key) != value for key, value in coordinates.items()):
+        raise ValueError("receipt does not match the forge range or item; rerun land-check --write-receipt")
+    rc, out = _git(repo_dir, "--no-replace-objects", "merge-base", "--all", current["base"], current["head"])
+    base = out.strip()
+    if rc or not COMMIT_SHA.fullmatch(base):
+        raise ValueError("fetch both forge commits and ensure they have a unique merge base")
+    a.base, a.head = base, current["head"]
+    return LandingPreflight(item, current, coordinates, saved)
+
+
+def _finish_landing(a, prepared: LandingPreflight, repo, inputs, evidence, action, adapter_attestation):
+    _, current, coordinates, saved = prepared
+    decision: LandingDecision = dict(version=1, decision="land", **coordinates, base=a.base, ledger_repo=repo,
+                                     policy=_landing_fingerprint(inputs), evidence=_landing_fingerprint(evidence))
+    suffix = action.removeprefix("land now")
+    try:
+        if saved is None:
+            _atomic_text(os.path.expanduser(a.write_receipt), json.dumps(decision, sort_keys=True) + "\n", mode=0o600)
+            if a.forge_state:
+                next_step = "pass the receipt to the repository's landing process"
+            else:
+                operation = "merge" if a.adapter == "github" else "queue or merge"
+                next_step = f"pass the receipt to land-check --receipt FILE --operation {operation}"
+            _action(next_step + suffix)
+        else:
+            if saved != decision:
+                raise ValueError("receipt does not match current policy or evidence; rerun land-check --write-receipt")
+            if _landing_forge_call(a, "read", attestation=adapter_attestation) != current:
+                raise ValueError("forge range changed before execution; rerun land-check --write-receipt")
+            _landing_forge_call(a, a.operation, current, attestation=adapter_attestation)
+            _action(("queued" if a.operation == "queue" else "merged") + suffix)
+    except OSError:
+        _action("hold landing; make the landing receipt path writable")
+        return 3
+    except ValueError as exc:
+        _action(f"hold landing; {exc}")
+        return 3
+    return 0
+
+
 def land_check_cmd(a):
     _begin(a)
-    now, ap = get_now(_opt_str(a, "now")), _opt_str(a, "assets") or def_assets()
+    ap = _opt_str(a, "assets") or def_assets()
     cpath = _opt_str(a, "catalog") or DEF_CATALOG
     repo_dir = os.path.expanduser(_opt_str(a, "repo") or _default_repo_dir())
     if not os.path.isdir(repo_dir):
         _action("hold landing; pass a readable checkout with --repo")
         return 3
     repo_dir = _default_repo_dir(repo_dir)
-    loaded = _load_repo_policy(repo_dir, check_fs=False, decode_errors="strict")
+    prepared = None
+    receipt_mode = any(_opt_str(a, option) for option in (
+        "adapter", "forge_state", "target", "operation", "receipt", "write_receipt", "merge_method"))
+    try:
+        if receipt_mode:
+            prepared = _prepare_landing(a, repo_dir)
+        loaded = _load_repo_policy(repo_dir, check_fs=False, decode_errors="strict",
+                                   base_tip=prepared.state["base"] if prepared is not None else None)
+    except ValueError as exc:
+        _action(f"hold landing; {exc}")
+        return 3
+    item = prepared.item if prepared is not None else None
+    if prepared is not None and loaded["errors"]:
+        _action("hold landing; repair live base policy: " + _shown(loaded["errors"][0], 180))
+        return 3
     if loaded.get("read_error"):
         _action("hold landing; make repo policy readable")
         return 3
@@ -6635,18 +6986,61 @@ def land_check_cmd(a):
         _action(f"hold landing; repair {', '.join(invalid)} in repo policy")
         return 3
     policy = loaded["parsed"]
-    assets = _assets_at(ap)
+    raw_assets = _read_assets(ap)
+    assets = _asset_view(raw_assets)
+    if receipt_mode and _has_scoped_legacy_item_refs(raw_assets):
+        _action(f"hold landing; {_LEGACY_REFS_BASE_ONLY}")
+        return 3
     preference_signal = _review_signal(_preference(assets, "review.signal", "none"))
     if preference_signal is None:
         _action("hold landing; repair preferences.review.signal in assets.yaml")
         return 3
     signal = policy.get("Review-signal", preference_signal)
+    adapter = _opt_str(a, "adapter")
+    if adapter == "github" and signal != "none":
+        _action("hold landing; use a trusted executable adapter or --forge-state process to verify the live review signal")
+        return 3
+    attestation = _read_review_attestation(a) if signal != "none" else {}
+    adapter_attestation = attestation if adapter and signal != "none" else None
+    if adapter_attestation is not None:
+        if adapter_attestation.get("signal") != signal:
+            _action("hold landing; supply a current review attestation for the configured signal to the trusted executable adapter")
+            return 3
+        try:
+            if _landing_forge_call(a, "read", attestation=adapter_attestation) != prepared.state:
+                raise ValueError("forge range changed while verifying the live review attestation; rerun land-check")
+        except ValueError as exc:
+            _action(f"hold landing; {exc}")
+            return 3
+    ref = item.ref if item is not None else _clean_ref(a.ref)
+    now = get_now(_opt_str(a, "now"))
     aliases = _repo_aliases(assets)
     explicit = _opt_str(a, "repo_name")
     if explicit is not None and not _typed_process_field("Repo-name", explicit.strip()):
         _action("hold landing; pass a canonical repository name or alias with --repo-name")
         return 3
-    repo = _alias_repo(_repo_key(explicit), aliases) if explicit else _log_repo(None, aliases, repo_dir)
+    requested_repo = _alias_repo(_repo_key(explicit), aliases) if explicit else None
+    if item is not None:
+        repo = _alias_repo(policy.get("Repo-name") or item.repo.rsplit("/", 1)[-1], aliases)
+        if requested_repo and requested_repo != repo:
+            _action("hold landing; use the trusted base repository identity for the review ledger")
+            return 3
+    else:
+        repo = requested_repo or _log_repo(None, aliases, repo_dir)
+    legacy_item = None
+    approval_assets = assets
+    if item is not None:
+        approval_assets = raw_assets
+        associations = _preference(raw_assets, "review.legacy_item_refs", {})
+        by_label = _legacy_item_refs(associations)
+        if by_label is None:
+            _action("hold landing; repair preferences.review.legacy_item_refs in assets.yaml")
+            return 3
+        legacy_item = next((associations[owner_item.ref] for owner_item in by_label.values()
+                            if owner_item.policy_key == item.policy_key), None)
+        if legacy_item and legacy_item["repo"] != repo:
+            _action("hold landing; use the ledger repository in the owner's legacy item association")
+            return 3
     path = _opt_str(a, "ledger") or def_ledger(ap)
     options = _review_options(assets, policy)
     cross_family_pref = _preference(assets, "review.cross_family_high_risk", False)
@@ -6667,8 +7061,8 @@ def land_check_cmd(a):
         return 3
     strict = signal != "none" or _opt_str(a, "base") is not None
     try:
-        rows = _review_rows(path, repo, _clean_ref(a.ref), aliases=aliases, strict=strict,
-                            validate=required) if repo else []
+        rows = _review_rows(path, repo, ref, aliases=aliases, strict=strict,
+                            validate=required, legacy=item is None) if repo else []
         reviews, head = _landing_review(a, repo_dir, rows, allow_empty=required and signal == "none")
     except (OSError, UnicodeError):
         _action("hold landing; restore access to the review ledger")
@@ -6688,51 +7082,84 @@ def land_check_cmd(a):
         _action("hold landing; follow review-round for the findings on this range")
         return 3
     available = _review_discovery(a)
-    catalog = None
+    catalog, attested, qualifying = None, {}, None
     if signal != "none":
         catalog = load_catalog_with_local(cpath, ap) if os.path.exists(cpath) else {"models": []}
         families = _review_families(_exposed_review_models(catalog, assets, available))
         single_family = next(iter(families)) if len(families) == 1 else None
         same_family = None if required and options["scoped_cross_family_requirement"] is True else single_family
-        attested = [row for row in ready if _valid_attestation(a, signal, policy, assets, catalog, ap, repo, row, head,
-                                                               same_family=same_family)]
+        attested = {id(row): accepted for row in ready
+                    if (accepted := _valid_attestation(a, attestation, signal, policy, assets, catalog, ap, repo, row, head,
+                                                      item=item, same_family=same_family))}
         if not attested:
             if single_family and same_family is None and any(row.get("author_family") == single_family for row in ready):
                 _action("hold landing; defer until discovery exposes another family and verify the review attestation")
             else:
                 description = "cross-family review" if available is None else "independent review"
-                _action(f"hold landing; verify the {description} attestation for this exact head")
+                scope = "this forge item and exact head" if item is not None else "this exact head"
+                _action(f"hold landing; verify the {description} attestation for {scope}")
             return 3
-        ready = attested
+        ready = [row for row in ready if id(row) in attested]
     if required or any(row.get("family") for row in ready):
         try:
             catalog = catalog if catalog is not None else load_catalog_with_local(cpath, ap)
-            _landing_receipt(a, repo, path, aliases, catalog, assets, options, rows, ready, head, required, signal,
-                             available)
+            approvals = _preference(approval_assets, "review.authorized_exceptions")
+            qualifying = _landing_receipt(a, repo, ref, path, aliases, catalog, assets, options, rows, ready, head,
+                                          required, signal, available, approvals=approvals, legacy_item=legacy_item,
+                                          legacy=item is None)
         except (OSError, UnicodeError):
             _action("hold landing; restore access to the implementation ledger and catalog")
             return 3
         except ValueError as exc:
             _action(f"hold landing; {exc}")
             return 3
-    if required or a.risk in ("low", "medium"):
-        _action("land now")
-        return 0
+    check_followups = (a.risk == "high" and not required) or (prepared is not None and required)
+
+    def approve(action="land now"):
+        if prepared is None:
+            _action(action)
+            return 0
+        selected = qualifying or {"reviews": ready}
+        inputs = {
+            "signal": signal, "options": options, "independent_review_required": required,
+            "legacy_item": legacy_item, "policy_source": loaded.get("source_rel"),
+            "attest": _process_choice(policy, "Review-attest", _preference(assets, "review.attest"), "reviewer"),
+            "high_risk": policy.get("High risk", []), "land": policy.get("Land"),
+            "adapter": (os.path.realpath(os.path.expanduser(a.adapter))
+                        if a.adapter and a.adapter != "github" else a.adapter),
+            "merge_method": (a.merge_method or "squash") if a.adapter == "github" else None,
+            "harness": getattr(assets, "harness", None), "available": available, "catalog": catalog,
+            "families": sorted(_review_families(_exposed_review_models(catalog, assets, available))) if catalog else [],
+        }
+        if check_followups:
+            inputs.update(hold_hours=hold_hours, followups=[fu for fu, _, _ in fus], landing_action=action)
+        evidence = {"selected": selected, "rounds": rows,
+                    "attestations": [attested[id(row)] for row in ready if id(row) in attested]}
+        return _finish_landing(a, prepared, repo, inputs, evidence, action, adapter_attestation)
+
+    if not check_followups:
+        return approve()
     if catalog is None:
         catalog = load_catalog_with_local(cpath, ap) if os.path.exists(cpath) else {"models": []}
     exposed = _exposed_review_models(catalog, assets, available)
     raw_hh = _preference(assets, "land_hold_hours")
     hold_hours = float(raw_hh) if (isinstance(raw_hh, (int, float)) and not isinstance(raw_hh, bool) and raw_hh >= 0) else DEFAULT_LAND_HOLD_HOURS
     all_fus = [fu for fu in (assets.get("followups") or []) if isinstance(fu, dict)]
-    target_key = _land_ref_key(a.ref)
-    fus = [
-        (fu, str(fu.get("ref") or ""), sk == "current-task" and target_key != "current-task")
-        for fu in all_fus
-        if _is_land_followup(fu) and (sk := _land_ref_key(fu.get("ref"))) and (sk == target_key or sk == "current-task")
-    ]
+    if item is not None:
+        try:
+            fus = _forge_landing_followups(all_fus, item, by_label)
+        except ValueError as exc:
+            _action(f"hold landing; {exc}")
+            return 3
+    else:
+        target_key = _land_ref_key(a.ref)
+        fus = [
+            (fu, str(fu.get("ref") or ""), sk == "current-task" and target_key != "current-task")
+            for fu in all_fus
+            if _is_land_followup(fu) and (sk := _land_ref_key(fu.get("ref"))) and (sk == target_key or sk == "current-task")
+        ]
     if not fus:
-        _action("land now")
-        return 0
+        return approve()
     lines, usable_pick, soon_dts, later_picks, all_needs, usable_refs = [], None, [], [], [], []
     includes_current_task = False
     cutoff = now + timedelta(hours=hold_hours)
@@ -6762,8 +7189,7 @@ def land_check_cmd(a):
         ref_label = f"{stored_ref.strip()} (applies to any --ref)" if any_ref else stored_ref.strip()
         lines.append(f"followup: {fu.get('kind')} {ref_label} needs {need} — {status}")
     if not lines:
-        _action("land now")
-        return 0
+        return approve()
     stale_tail = (
         "; if current-task is from other work, clear it with "
         + _orch_command(a, "followups", "--done", "current-task", preserve=("assets",)) + " and rerun land-check"
@@ -6792,20 +7218,22 @@ def land_check_cmd(a):
         return 3
     if later_picks:
         dt, need, done_ref = min(later_picks, key=lambda x: x[0])
-        _action(f"land now; schedule a wakeup at {_plus_margin(dt)} to run the cross-family review (needs {need}), fix forward on its findings, {_done_hint(a, all_fus, done_ref, lead='then')}")
-        return 0
+        return approve(f"land now; schedule a wakeup at {_plus_margin(dt)} to run the cross-family review (needs {need}), fix forward on its findings, {_done_hint(a, all_fus, done_ref, lead='then')}")
     uniq = list(dict.fromkeys(all_needs))
     needs_str = ", ".join(uniq[:3]) + (f" (+{len(uniq) - 3} more)" if len(uniq) > 3 else "")
-    _action(f"land now; the cross-family review stays queued as a post-merge follow-up (needs {needs_str}); the next probe/followups --due shows it as due; run it then and fix forward")
-    return 0
+    return approve(f"land now; the cross-family review stays queued as a post-merge follow-up (needs {needs_str}); the next probe/followups --due shows it as due; run it then and fix forward")
 
 
 def _clean_ref(ref):
-    """Ledger label for an item: a short slug, never a path (references/improvement.md)."""
+    """Return the historical key for ledger joins, including stored canonical forge refs."""
     label = ref.strip()
     if re.match(r"(?:[/~\\]|\.\.?/|[A-Za-z]:)", label):  # a filesystem path: keep only its last segment
         label = os.path.basename(label.rstrip("/\\"))
     return re.sub(r"[^A-Za-z0-9._#:-]+", "-", label).strip("-")[:64] or "item"
+
+
+def _ledger_ref_key(ref):
+    return _clean_ref(ref) if isinstance(ref, str) and ref.strip() else None
 
 
 def _append_ledger(ledger_path, entry, dedup_keys=()):
@@ -7035,7 +7463,11 @@ def log_cmd(a):
             return 1
 
     ref = _opt_str(a, "ref")
-    clean_ref = _clean_ref(ref) if ref else None
+    try:
+        clean_ref = _review_checkout_ref(root, ref) if ref else None
+    except ValueError as exc:
+        _action(str(exc))
+        return 1
     assets = _assets_at(ap)
     aliases = _repo_aliases(assets)
     repo = _log_repo(a, aliases, root)
@@ -7044,6 +7476,13 @@ def log_cmd(a):
         _action("set Repo-name in repo policy or pass --repo <canonical name>, then rerun log")
         return 1
     attempt = _ledger_attempt(ledger_path, repo, clean_ref, role, aliases) if clean_ref else {}
+    if event == "complete" and clean_ref and not attempt.get("select"):
+        legacy = _clean_ref(clean_ref)
+        if legacy != clean_ref:
+            prior = _ledger_attempt(ledger_path, repo, legacy, role, aliases)
+            if prior.get("select"):
+                # Keep the key of the original attempt. This completion cannot confer forge identity.
+                clean_ref, attempt = legacy, prior
     prior_select, prior_complete = attempt.get("select"), attempt.get("complete")
 
     managed_phase = role == "orchestrator" and re.fullmatch(r"orch-[0-9a-f]{24}", clean_ref or "")
@@ -7272,13 +7711,14 @@ def _ledger_attempt(path, repo, ref, role, aliases, *, strict=False):
     return current
 
 
-def _review_rows(path, repo, ref=None, *, event="review-round", aliases=None, strict=False, validate=False):
+def _review_rows(path, repo, ref=None, *, event="review-round", aliases=None, strict=False, validate=False, legacy=False):
     rounds = {}
     for pos, row in _ledger_entries(path, strict=strict, validate=validate):
-        if row.get("event") == event and _alias_repo(row.get("repo"), aliases or {}) == repo and (ref is None or row.get("ref") == ref):
+        row_ref = _ledger_ref_key(row.get("ref")) if legacy else row.get("ref")
+        if row.get("event") == event and _alias_repo(row.get("repo"), aliases or {}) == repo and (ref is None or row_ref == ref):
             if validate and not _review_row_shape(row):
                 raise ValueError("repair the malformed review round and rerun land-check")
-            key = (str(row.get("ref")), str(row.get("run_id")) if row.get("run_id") else pos)
+            key = (str(row_ref), str(row.get("run_id")) if row.get("run_id") else pos)
             rounds[key] = row  # an evidence update preserves the round's original position
     return list(rounds.values())
 
@@ -7307,7 +7747,7 @@ def _review_commit(root, revision):
     value = revision if revision == "HEAD" else revision.lower()
     if value != "HEAD" and not COMMIT_SHA.fullmatch(value):
         return None
-    rc, out = _git(root, "rev-parse", "--verify", "--end-of-options", value + "^{commit}")
+    rc, out = _git(root, "--no-replace-objects", "rev-parse", "--verify", "--end-of-options", value + "^{commit}")
     commit = out.strip()
     return commit if rc == 0 and COMMIT_SHA.fullmatch(commit) and value in ("HEAD", commit) else None
 
@@ -7338,25 +7778,57 @@ def _landing_high_risk(a, root, policy):
     if a.risk == "high":
         return True
     rules = policy.get("High risk", [])
-    patterns = [_glob_re(rule["value"]) for rule in rules if rule["kind"] == "glob"]
+    globs = [rule["value"] for rule in rules if rule["kind"] == "glob"]
     sources = {rule["value"] for rule in rules if rule["kind"] == "source"}
-    if not (patterns or sources):
+    if not (globs or sources):
         return False
     base = _review_commit(root, _opt_str(a, "base"))
     head = _review_commit(root, _opt_str(a, "head") or "HEAD")
     if not base or not head:
         raise ValueError("pass the current --base and --head to classify changed paths")
-    rc, changed = _git(root, "diff", "--name-only", "--no-renames", "-z", base, head, "--")
+    try:
+        rc, changed = _git(root, "--no-replace-objects", "diff", "--raw", "--no-renames",
+                           "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", "-z", base, head, "--")
+    except UnicodeDecodeError:
+        raise ValueError("review the committed diff with a path that is not valid UTF-8") from None
     if rc:
         raise ValueError("restore access to the committed diff and rerun land-check")
-    return any(path in sources or any(pattern.fullmatch(path) for pattern in patterns)
-               for path in changed.split("\0") if path)
+    patterns = [_glob_re(glob) for glob in globs]
+    parts = changed.split("\0")[:-1]
+    if len(parts) % 2:
+        raise ValueError("restore access to the committed diff and rerun land-check")
+    for metadata, path in zip(parts[::2], parts[1::2]):
+        if path in sources or any(pattern.fullmatch(path) for pattern in patterns):
+            return True
+        if "160000" in metadata.removeprefix(":").split()[:2] and _gitlink_is_high_risk(path, globs, sources):
+            return True
+    return False
 
 
-def _implementation_receipt(path, repo, ref, aliases, base, head):
+def _gitlink_is_high_risk(path, globs, sources):
+    # A gitlink records a whole subtree. Match when the glob can reach the subtree or any ancestor of a match.
+    if any(source.startswith(path + "/") for source in sources):
+        return True
+    for glob in globs:
+        if _glob_re(glob).fullmatch(path + "/"):
+            return True
+        parts = glob.split("/")
+        if any(_glob_re("/".join(parts[:index]), subtree=False).fullmatch(path)
+               for index in range(1, len(parts))):
+            return True
+        prefix, cross_dirs, _ = glob.partition("**")
+        if cross_dirs and _glob_re(prefix + "**").fullmatch(path + "/"):
+            return True
+    return False
+
+
+def _implementation_receipt(path, repo, ref, aliases, base, head, *, legacy=False):
     rows = [row for _, row in _ledger_entries(path, strict=True)
             if row.get("event") == "implementation" and _alias_repo(row.get("repo"), aliases) == repo
-            and row.get("ref") == ref and row.get("base") == base and row.get("head") == head]
+            and (_ledger_ref_key(row.get("ref")) if legacy else row.get("ref")) == ref
+            and row.get("base") == base and row.get("head") == head]
+    if legacy:
+        rows = [{**row, "ref": ref} for row in rows]
     if rows and any(row != rows[0] for row in rows):
         raise ValueError("reconcile conflicting scope author receipts for the current range")
     return rows[0] if rows else {}
@@ -7397,10 +7869,11 @@ def _qualifying_review(rows, ready, catalog, author, author_family, *, same_fami
     return selected
 
 
-def _landing_receipt(a, repo, path, aliases, catalog, assets, options, rows, ready, head, required, signal, available):
-    ref, base = _clean_ref(a.ref), _opt_str(a, "base")
+def _landing_receipt(a, repo, ref, path, aliases, catalog, assets, options, rows, ready, head, required, signal,
+                     available, *, approvals, legacy_item, legacy):
+    base = _opt_str(a, "base")
     base = base.lower() if base else base
-    author = _implementation_receipt(path, repo, ref, aliases, base, head)
+    author = _implementation_receipt(path, repo, ref, aliases, base, head, legacy=legacy)
     author_family = _receipt_family(catalog, author)
     if not author_family or author.get("role") not in ("implementer", "orchestrator"):
         if required:
@@ -7417,23 +7890,24 @@ def _landing_receipt(a, repo, path, aliases, catalog, assets, options, rows, rea
         label = f"{relation} {author_family} -> {qualifying['family']}" if available is None else relation
         print(f"review receipt: {label}; "
               f"run {_shown(qualifying['run_id'], 100)}; author role {author['role']}; head {head}")
-        return
+        return {"author": author, "review": qualifying}
     if not required and signal == "none":
         if available is None:
             fallback = next((row for row in reversed(ready) if _receipt_family(catalog, row) == author_family
                              and row.get("implementer") == author["model"]), None)
             if fallback:
                 print(f"review receipt: same-family fallback ({author_family}); run {_shown(str(fallback.get('run_id')), 100)}; head {head}")
-        return
-    approvals = _preference(assets, "review.authorized_exceptions")
+                return {"author": author, "review": fallback}
+        return None
     allow_exception = signal == "none" and options["allow_authorized_exception"]
     if allow_exception and isinstance(approvals, list):
+        approval_refs = {ref, legacy_item["ref"]} if legacy_item else {ref}
         for row in approvals:
             if (_authorized_review_exception(row) and
                     _alias_repo(row["repo"], aliases) == repo and
-                    (row["ref"], row["base"], row["head"]) == (ref, base, head)):
+                    row["ref"] in approval_refs and (row["base"], row["head"]) == (base, head)):
                 print(f"review receipt: authorized exception {row['approval']}; head {head}")
-                return
+                return {"author": author, "exception": row}
     if available is not None:
         exception = " or ask the owner to record an authorized exception for this range" if allow_exception else ""
         if allow_same_family:
@@ -7448,7 +7922,7 @@ def _landing_receipt(a, repo, path, aliases, catalog, assets, options, rows, rea
 def _authorized_review_exception(row):
     return (isinstance(row, dict) and set(row) == {"repo", "ref", "base", "head", "approval"}
             and all(isinstance(value, str) for value in row.values())
-            and _typed_process_field("Repo-name", row["repo"]) and row["ref"] == _clean_ref(row["ref"])
+            and _typed_process_field("Repo-name", row["repo"]) and _valid_policy_ref(row["ref"])
             and COMMIT_SHA.fullmatch(row["base"]) and COMMIT_SHA.fullmatch(row["head"])
             and _review_report(row["approval"]))
 
@@ -7486,7 +7960,7 @@ def _review_patch_id(root, base, head):
         return None
     try:
         diff = subprocess.run(
-            ["git", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames",
+            ["git", "--no-replace-objects", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames",
              "--binary", "--full-index", "--src-prefix=a/", "--dst-prefix=b/", "--unified=3",
              "--submodule=short", "--ignore-submodules=none", base, head, "--"],
             cwd=root, capture_output=True, check=True,
@@ -7666,12 +8140,12 @@ def review_round_cmd(a):
         _action("pass --repo with the canonical repository name")
         return 1
     path = _opt_str(a, "ledger") or def_ledger(ap)
-    ref = _clean_ref(a.ref)
     use_local_policy = a.repo_dir is not None or a.repo is None or repo == _log_repo(None, aliases, repo_dir)
     policy = _project_options(repo_dir) if use_local_policy else {}
     options = _review_options(assets, policy)
     self_limit = options["max_self_passes"]
     try:
+        ref = _review_checkout_ref(repo_dir, a.ref)
         row = {"repo": repo, "ref": ref, "run_id": a.run_id}
         if a.self_review:
             row.update(event="self-review", role="implementer")
@@ -7731,34 +8205,52 @@ def review_round_cmd(a):
     return 0
 
 
-def _valid_attestation(a, signal, policy, assets, catalog, ap, repo, review, head, *, same_family=None):
+def _read_review_attestation(a):
     path = _opt_str(a, "attestation")
-    if not path or not COMMIT_SHA.fullmatch(head):
-        return False
+    if path:
+        try:
+            return _map(_read_json(os.path.expanduser(path)))
+        except (ValueError, OSError):
+            pass
+    return {}
+
+
+def _valid_attestation(a, evidence, signal, policy, assets, catalog, ap, repo, review, head, *,
+                       item: Optional[ForgeItem] = None, same_family=None):
+    if not evidence or not COMMIT_SHA.fullmatch(head):
+        return None
     aliases = _repo_aliases(assets)
     ledger_path = _opt_str(a, "ledger") or def_ledger(ap)
-    ref = _clean_ref(a.ref)
+    ref = item.ref if item is not None else review["ref"]
+    if (item is not None or "target" in evidence) and evidence.get("target") != ref:
+        return None
+    # Ranged candidates passed exact-range or patch-equivalence validation in _landing_review.
+    if ((not review.get("base") and review.get("head") != head) or evidence.get("signal") != signal
+            or str(evidence.get("head")).lower() != head
+            or not all(review.get(k) and review[k] == evidence.get(k) for k in ("run_id", "provider"))):
+        return None
     try:
-        evidence = _map(_read_json(os.path.expanduser(path)))
-        if (review.get("head") != head or evidence.get("signal") != signal
-                or str(evidence.get("head")).lower() != head
-                or not all(review.get(k) and review[k] == evidence.get(k) for k in ("run_id", "provider"))):
-            return False
-        reviewer = _review_effective(_ledger_attempt(ledger_path, repo, ref, "reviewer", aliases, strict=True), catalog)
-        implementer = _review_effective(_ledger_attempt(ledger_path, repo, ref, "implementer", aliases, strict=True), catalog)
+        reviewer_attempt = _ledger_attempt(ledger_path, repo, ref, "reviewer", aliases, strict=True)
+        implementer_attempt = _ledger_attempt(ledger_path, repo, ref, "implementer", aliases, strict=True)
+        reviewer = _review_effective(reviewer_attempt, catalog)
+        implementer = _review_effective(implementer_attempt, catalog)
     except (ValueError, OSError):
-        return False
+        return None
     model = resolve_implementer(catalog, evidence["model"]) if isinstance(evidence.get("model"), str) else None
     if (not reviewer or not implementer or not model or model["id"] != review.get("model")
             or reviewer[0] != review["provider"] or reviewer[1]["id"] != model["id"]
             or implementer[1]["id"] != review.get("implementer")
             or reviewer[1]["family"] == implementer[1]["family"] != same_family):
-        return False
+        return None
     if evidence.get("posted_by") == "reviewer":
-        return evidence.get("author_run_id") == review["run_id"]
-    author = _process_choice(policy, "Review-attest", _preference(assets, "review.attest"), "reviewer")
-    return (evidence.get("posted_by") == "orchestrator" and author == "orchestrator-with-run-id"
-            and bool(review.get("report")) and evidence.get("report") == review["report"])
+        valid = evidence.get("author_run_id") == review["run_id"]
+    else:
+        author = _process_choice(policy, "Review-attest", _preference(assets, "review.attest"), "reviewer")
+        valid = (evidence.get("posted_by") == "orchestrator" and author == "orchestrator-with-run-id"
+                 and bool(review.get("report")) and evidence.get("report") == review["report"])
+    if valid:
+        return {"signal": evidence, "reviewer": reviewer_attempt, "implementer": implementer_attempt}
+    return None
 
 
 def _review_effective(attempt, catalog):
@@ -8761,7 +9253,7 @@ def _print_tier_actions(actions, *, then=None):
 
 def _usage_rows(ledger, role=None, ref=None):
     return (row for _, row in _ledger_entries(ledger) if row.get("event") == "usage"
-            and (role is None or row.get("role") == role) and (ref is None or row.get("ref") == ref))
+            and (role is None or row.get("role") == role) and (ref is None or _ledger_ref_key(row.get("ref")) == ref))
 
 
 def _tier_run_actions(rows, ledger, catalog, assets, now, *, active, history=False, repo=None):
@@ -8927,11 +9419,13 @@ def _usage_history(a, ledger, role, last, assets_path):
 
     def ledger_rows():
         for _, row in _ledger_entries(ledger, strict=True):
-            label = row.get("ref")
-            if a.context and isinstance(label, str) and (repo := canonical_repo(row.get("repo"))):
+            label = _ledger_ref_key(row.get("ref"))
+            if label is not None and label != row["ref"]:
+                row = {**row, "ref": label}
+            if a.context and label and (repo := canonical_repo(row.get("repo"))):
                 ref_repos.setdefault(label, set()).add(repo)
             if row.get("event") == "usage":
-                if (role is None or row.get("role") == role) and (ref is None or row.get("ref") == ref):
+                if (role is None or row.get("role") == role) and (ref is None or label == ref):
                     rows.append(row)
             else:
                 yield row
@@ -9538,7 +10032,7 @@ def prior_failures(ledger_path, ref):
     """
     seen = []
     for _, e in _ledger_entries(ledger_path):
-        if e.get("ref") != ref or e.get("event") == "friction":
+        if _ledger_ref_key(e.get("ref")) != ref or e.get("event") == "friction":
             continue
         if e.get("failure_class") in RETRY_CLASSES:
             seen.append(e["failure_class"])
@@ -9646,7 +10140,7 @@ def _refusal_failure(a, path, repo_dir, assets, now, ref, evidence, family=None)
             # A run ID with a refusal row is idempotent: its decision is replayed from the ledger, never rewritten.
             attempts_by, refused, families, unattributed, replay = {}, set(), set(), 0, None
             for _, row in _ledger_entries(path, strict=True):
-                if (row.get("repo"), row.get("ref"), _entry_role(row)) != (repo, ref, role):
+                if (row.get("repo"), _ledger_ref_key(row.get("ref")), _entry_role(row)) != (repo, ref, role):
                     continue
                 if row.get("event") == "friction" and row.get("category") == "refusal":
                     other = _refusal_row_provider(row)
@@ -9842,7 +10336,7 @@ def _refusal_run_recorded(path, repo, ref, role, run):
         return False
     try:
         return any(row.get("event") == "friction" and row.get("category") == "refusal"
-                   and (row.get("repo"), row.get("ref"), _entry_role(row), row.get("run_id")) == (repo, ref, role, run)
+                   and (row.get("repo"), _ledger_ref_key(row.get("ref")), _entry_role(row), row.get("run_id")) == (repo, ref, role, run)
                    for _, row in _ledger_entries(path, strict=False))
     except (OSError, UnicodeError, ValueError):
         return False
@@ -9955,11 +10449,11 @@ STRAY_DIRS = ("scratch", "tmp")
 STRAY_TOP = 5  # largest files named when only the size budget is exceeded
 
 
-def _glob_re(glob):
+def _glob_re(glob, *, subtree=True):
     """`*` and `?` stay inside one directory, `**` crosses them; a bare path or trailing `/` means that file or directory."""
     if glob.endswith("/"):
         glob += "**"
-    elif not re.search(r"[*?[]", glob):
+    elif subtree and not re.search(r"[*?[]", glob):
         return re.compile(re.escape(glob) + r"(?:/.*)?\Z")
     out, i = [], 0
     while i < len(glob):
@@ -10043,7 +10537,7 @@ def _scope_author(a, root, base, head):
     model = resolve_implementer(catalog, effective[1]) if effective else None
     if not model or not repo or not a.ref or not a.author_role or not head:
         raise ValueError("pass --ref, --author P:M@E and --author-role from the effective author of the committed range")
-    ref = _clean_ref(a.ref)
+    ref = _review_checkout_ref(root, a.ref)
     path = _opt_str(a, "ledger") or def_ledger(ap)
     row = {"event": "implementation", "repo": repo, "ref": ref, "base": base, "head": head,
            "role": a.author_role, "provider": effective[0], "model": model["id"],
@@ -10320,6 +10814,8 @@ def check(a):
         if isinstance(loaded_assets, dict):
             harness_errors, harness_notes = _harness_config().configuration_issues(loaded_assets)
             errs.extend(harness_errors)
+            if _has_scoped_legacy_item_refs(loaded_assets):
+                errs.append(f"assets: {_LEGACY_REFS_BASE_ONLY}")
             if not harness_errors:
                 for harness in _map(loaded_assets.get("harnesses")):
                     scoped = _harness_config().effective_assets(loaded_assets, harness)
@@ -10822,6 +11318,8 @@ def _process_preference_errors(assets):
         ("review.authorized_exceptions", _preference(assets, "review.authorized_exceptions"),
          lambda values: isinstance(values, list) and all(_authorized_review_exception(row) for row in values),
          "list of approved repository, item, range and approval links"),
+        ("review.legacy_item_refs", _preference(assets, "review.legacy_item_refs", {}),
+         lambda value: _legacy_item_refs(value) is not None, "map of canonical forge items to unique legacy repository and ref pairs"),
         ("review.signal", _preference(assets, "review.signal", "none"), _review_signal, "status:<context>, label:<name>, or none"),
         ("review.attest", _preference(assets, "review.attest"), _PROCESS_CHOICES["Review-attest"].__contains__, "reviewer or orchestrator-with-run-id"),
         ("relative_reset_lag_minutes", _preference(assets, "relative_reset_lag_minutes"), _NONNEGATIVE_INT, "non-negative integer"),
@@ -10845,7 +11343,7 @@ def _process_preference_errors(assets):
                 "boolean" if isinstance(SURFACE_DEFAULTS[key], bool) else "positive integer")
                for key, value in _surface_preferences(assets).items())
     return [f"assets preferences.{key}: expected {expected}" for key, value, valid, expected in (*fields, *board, *surface)
-            if (value is not None or key == "review.signal") and not valid(value)]
+            if (value is not None or key in ("review.signal", "review.legacy_item_refs")) and not valid(value)]
 
 
 def _signal_map(value):
@@ -10875,9 +11373,55 @@ def _read_policy_file(path, decode_errors):
         return None, str(exc)
 
 
-def _extract_agents_orchestration(agents_path, decode_errors):
+def _base_policy_reader(repo_dir, tip):
+    """Read policy bytes from the verified tip without consulting the index or worktree."""
+    def object_read(*args):
+        try:
+            return subprocess.check_output(
+                ["git", "--no-replace-objects", *args], cwd=repo_dir, stderr=subprocess.DEVNULL,
+                env={**os.environ, "GIT_NO_LAZY_FETCH": "1"},
+            )
+        except (OSError, subprocess.CalledProcessError):
+            raise ValueError("fetch the exact live base commit and its tree from the trusted remote") from None
+
+    def entries(revision, *paths):
+        rows = object_read("ls-tree", "-z", revision, "--", *paths)
+        result = {}
+        for row in rows.split(b"\0")[:-1]:
+            meta, _, name = row.partition(b"\t")
+            mode, _, sha = meta.split()
+            result[name.decode("ascii")] = (mode, sha.decode("ascii"))
+        return result
+
+    if object_read("cat-file", "-t", tip) != b"commit\n":
+        raise ValueError("fetch the exact live base commit from the trusted remote")
+    root = entries(tip, ".agents", "AGENTS.md")
+
+    def read(rel):
+        if rel.startswith(".agents/"):
+            parent = root.get(".agents")
+            if parent is None:
+                return None, None
+            if parent[0] != b"040000":
+                return None, "expected a committed .agents directory"
+            filename = "orchestration.md"
+            entry = entries(parent[1], filename).get(filename)
+        else:
+            entry = root.get(rel)
+        if entry is None:
+            return None, None
+        if entry[0] not in (b"100644", b"100755"):
+            return None, "expected a regular committed policy file"
+        try:
+            return object_read("cat-file", "blob", entry[1]).decode("utf-8-sig").splitlines(), None
+        except UnicodeError:
+            return None, "expected UTF-8 policy text"
+
+    return read
+
+
+def _extract_agents_orchestration(agents_path, all_lines, err):
     """Return `(found, sec_lines, read_err)` for `AGENTS.md` `## Orchestration`."""
-    all_lines, err = _read_policy_file(agents_path, decode_errors)
     if err is not None:
         return True, [], f"cannot read {agents_path}: {err}"
     if all_lines is None:
@@ -10913,20 +11457,24 @@ def _has_policy_bullets(lines):
     return any(re.match(r"^[-*]\s+[^:\n]+?:", l) for l in lines)
 
 
-def _locate_repo_policy(repo_dir, decode_errors="replace"):
+def _locate_repo_policy(repo_dir, decode_errors="replace", *, read_file=None):
     """Return `(rel_label, file_path, lines, warnings, read_err)` or None."""
     dot_path = os.path.join(repo_dir, ".agents", "orchestration.md")
     agents_path = os.path.join(repo_dir, "AGENTS.md")
-    lines, err = _read_policy_file(dot_path, decode_errors)
+    if read_file is None:
+        def read_file(rel):
+            return _read_policy_file(os.path.join(repo_dir, rel), decode_errors)
+
+    lines, err = read_file(".agents/orchestration.md")
     if err is not None:
         return ".agents/orchestration.md", dot_path, [], [], f"cannot read .agents/orchestration.md: {err}"
     if lines is not None:
         warnings = []
-        ag_found, ag_lines, _ = _extract_agents_orchestration(agents_path, decode_errors)
+        ag_found, ag_lines, _ = _extract_agents_orchestration(agents_path, *read_file("AGENTS.md"))
         if ag_found and _has_policy_bullets(ag_lines):
             warnings.append("both .agents/orchestration.md and AGENTS.md ## Orchestration exist; ignoring AGENTS.md section")
         return ".agents/orchestration.md", dot_path, lines, warnings, None
-    ag_found, ag_lines, ag_err = _extract_agents_orchestration(agents_path, decode_errors)
+    ag_found, ag_lines, ag_err = _extract_agents_orchestration(agents_path, *read_file("AGENTS.md"))
     if ag_err is not None:
         return "AGENTS.md", agents_path, [], [], ag_err
     return ("AGENTS.md", agents_path, ag_lines, [], None) if ag_found else None
@@ -11422,8 +11970,9 @@ def _review_availability(a, available, policy=None):
     return [pair for pair in available if pair.partition(":")[0] not in excludes]
 
 
-def _load_repo_policy(repo_dir, catalog=None, check_links=False, check_fs=True, decode_errors="replace"):
-    located = _locate_repo_policy(repo_dir, decode_errors=decode_errors)
+def _load_repo_policy(repo_dir, catalog=None, check_links=False, check_fs=True, decode_errors="replace", *, base_tip=None):
+    reader = _base_policy_reader(repo_dir, base_tip) if base_tip is not None else None
+    located = _locate_repo_policy(repo_dir, decode_errors=decode_errors, read_file=reader)
     if located is None:
         return {"found": False, "fields": {}, "parsed": {}, "warnings": [], "errors": [], "invalid_fields": set()}
     source_rel, source_path, sec_lines, loc_warnings, read_err = located
@@ -11899,7 +12448,7 @@ def _observe_tick(a, ap, now, options, snapshot, threads, plan_path, state_path,
     last_at = _ts(state) if unchanged else None
     options["rounds"] = {}
     for row in _review_rows(options["ledger"], snapshot["repo"]):
-        ref = row.get("ref")
+        ref = _ledger_ref_key(row.get("ref"))
         recorded = options["rounds"].setdefault(ref, [])
         recorded.append((len(recorded) + 1, row))
     active = _tick_conditions(snapshot, threads, options, now)
@@ -15107,7 +15656,17 @@ def build_parser():
             p.add_argument("--base", metavar="SHA", help="current merge-base for review evidence")
             p.add_argument("--head", metavar="SHA", help="current PR head (range check defaults to checkout HEAD)")
             p.add_argument("--attestation", metavar="FILE", help="review signal evidence from the forge (JSON)")
-            p.add_argument("--ledger")
+            source = p.add_mutually_exclusive_group()
+            source.add_argument("--adapter", metavar="EXECUTABLE", help="github (gh CLI), or a forge adapter executable (JSON over stdin)")
+            source.add_argument("--forge-state", metavar="FILE", help="live forge range JSON from the repository integration")
+            p.add_argument("--target", help="canonical forge item (HOST/REPO-PATH#ITEM); use the same --ref")
+            receipt = p.add_mutually_exclusive_group()
+            receipt.add_argument("--write-receipt", metavar="FILE", help="write the approved landing decision as JSON")
+            receipt.add_argument("--receipt", metavar="FILE", help="validate a previous decision before --operation")
+            p.add_argument("--operation", choices=("queue", "merge"), help="forge operation requiring a current receipt")
+            p.add_argument("--merge-method", choices=("squash", "merge", "rebase"),
+                           help="GitHub direct merge method (default: squash)")
+            p.add_argument("--ledger", help=argparse.SUPPRESS)
         if n == "failure":
             p.add_argument("message", help="the child's error text")
             p.add_argument("--ref", required=True, help="short item label (no paths)")

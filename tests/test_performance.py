@@ -177,15 +177,28 @@ class PerformanceGuard(unittest.TestCase):
         self.assertIn("test_slow", lines[1])
         self.assertTrue(lines[-1].startswith("action:"))
 
-    def test_suite_shards_partition_discovery_in_order(self):
-        cases = [unittest.FunctionTestCase(lambda: None) for _ in range(11)]
+    def test_suite_shards_partition_discovery_by_test_id(self):
+        def make_case(number):
+            def run_case():
+                pass
+
+            run_case.__name__ = f"example_{number}"
+            return unittest.FunctionTestCase(run_case)
+
+        cases = [make_case(number) for number in range(11)]
         suite = unittest.TestSuite([unittest.TestSuite(cases[:5]), unittest.TestSuite(cases[5:])])
         self.assertEqual(performance.shard_spec("2/3"), (2, 3))
         for invalid in ("0/3", "4/3", "1/0", "2", "1/two"):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 performance.shard_spec(invalid)
-        for index in range(1, 4):
-            self.assertEqual(list(performance.suite_shard(suite, index, 3)), cases[index - 1 :: 3])
+        shards = [list(performance.suite_shard(suite, index, 3)) for index in range(1, 4)]
+        self.assertCountEqual([case for shard in shards for case in shard], cases)
+        self.assertTrue(all(shards))
+
+        expanded = unittest.TestSuite([make_case(-1), suite])
+        for index, shard in enumerate(shards, start=1):
+            unchanged = [case for case in performance.suite_shard(expanded, index, 3) if case in cases]
+            self.assertEqual(unchanged, shard)
 
     def test_check_pr_prints_net_line_growth_and_warns_softly(self):
         with tempfile.TemporaryDirectory() as tmp:
