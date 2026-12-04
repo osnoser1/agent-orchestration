@@ -15321,7 +15321,7 @@ def build_parser():
             p.add_argument("--operation", choices=("queue", "merge"), help="forge operation requiring a current receipt")
             p.add_argument("--merge-method", choices=("squash", "merge", "rebase"),
                            help="GitHub direct merge method (default: squash)")
-            p.add_argument("--ledger")
+            p.add_argument("--ledger", help=argparse.SUPPRESS)
         if n == "failure":
             p.add_argument("message", help="the child's error text")
             p.add_argument("--ref", required=True, help="short item label (no paths)")
