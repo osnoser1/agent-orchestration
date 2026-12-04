@@ -167,8 +167,15 @@ class OrchContract(unittest.TestCase):
         }
         cases["select"] += self.select_scenarios(w)
         cases["launch"] = self.launch_cases(w, assets, avail)
-        cases["followups"] = [Case(["followups", "--due", "--available", "claude:claude-opus-5-5", *w.common(assets)], 3, ORCH_FINAL,
-                                   last="item-29", env=env, cwd=w.dir)]
+        stale_assets = w.write("providers: []\nfollowups:\n" + "".join(
+            f"  - kind: resume\n    ref: stale-{i:02}\n    needs: any\n    seen_at: 2026-11-01T00:00:00Z\n"
+            for i in range(30)), "stale-assets.yaml")
+        cases["followups"] = [
+            Case(["followups", "--due", "--available", "claude:claude-opus-5-5", *w.common(assets)], 3, ORCH_FINAL,
+                 last="item-29", env=env, cwd=w.dir),
+            Case(["followups", "--stale", *w.common(stale_assets)], 12, ORCH_FINAL,
+                 last="stale-29", env=env, cwd=w.dir, shows=("stale: [resume] stale-00",)),
+        ]
         cases["log"] = [
             Case(["log", "--complexity", "standard", "--risk", "low", "--provider", "claude", "--model", "claude-opus-5-5",
                   "--effort", "high", "--ledger", os.path.join(w.dir, "ledger.jsonl"), *w.common()],
@@ -305,6 +312,11 @@ class OrchContract(unittest.TestCase):
         ]
         decision_plan = w.write("## Current state\n- Owner thread: plan-owner\n"
                                 + Path(item_plan).read_text().split("\n", 1)[1], "decisions.md")
+        close_plan = w.write(Path(decision_plan).read_text(), "close.md")
+        cases["plan"] = [
+            Case(["plan", "close", close_plan, "--note", "Batch finished", *w.common()],
+                 1, ORCH_FINAL, env=env, cwd=w.dir, shows=("action: none; plan closed",)),
+        ]
         cases["decide"] = [
             Case(["decide", decision_plan, "i-9ab8da42", "Use the current scope", "--source", "another-thread", *w.common()],
                  2, ORCH_FINAL, env=env, cwd=w.dir, shows=("action: send the message above to plan-owner",)),
@@ -313,7 +325,7 @@ class OrchContract(unittest.TestCase):
         ]
         cases["board"] = [
             Case(["board", "--plans-dir", plans], 13, re.compile(r"^(action|ok): \S"), last="p29: item", env=env, cwd=w.dir,
-                 shows=("board: 30 plan(s), 150 item(s), 30 need the owner; skipped 30 file(s)", "action: bring the 30 owner decision(s)")),
+                 shows=("board: 30 plan(s), 150 item(s), 30 need the owner", "action: bring the 30 owner decision(s)")),
             Case(["board", "--plans-dir", os.path.join(w.dir, "x" * 300)], 2, re.compile(r"^(action|ok): \S"), env=env, cwd=w.dir),
             Case(["board", "--plans-dir", plans, "--publish", os.path.join(w.dir, "missing", "board.json")],
                  1, CHECK_FINAL, rc=1, env=env, cwd=w.dir),
@@ -369,7 +381,7 @@ class OrchContract(unittest.TestCase):
                            (".conversations.tick.json", json.dumps(state))):
             w.write(data, os.path.join("board-conversations", name))
         cases["board"].append(Case(["board", "--plans-dir", board_only, "--mine", "owner-a", *w.common()],
-                                   25, ORCH_FINAL, last="plan/item-29", env=env, cwd=w.dir,
+                                   31, ORCH_FINAL, last="plan/item-29", env=env, cwd=w.dir,
                                    shows=("conversation: plan/item-00 | interrupted", "… 20 more")))
         empty_snapshot = w.write('{"threads": []}', "empty-snapshot.json")
         cases["tick"].append(Case(["tick", "--plans-dir", batch_dirs[0], "--snapshot", empty_snapshot, *w.common()],

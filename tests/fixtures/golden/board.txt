@@ -1,6 +1,6 @@
 === board --plans-dir <TMP> --now 2026-11-20T21:00:00Z
 rc: 0
-board: 4 plan(s), 3 item(s), 1 need the owner; 1 open thread(s); skipped 1 file(s) without Current state
+board: 4 plan(s), 3 item(s), 1 need the owner; 1 open thread(s)
 plan-items: B checkout copy fixes | ready, held | #751 | needs owner: yes, approve the confirm-lane merge | B: needs-owner, blocked | plan <TMP>/plan-items.md | item B
 plan-items: A cart badge count fix | landed | #748 | needs owner: no | A: done, finished
 plan-items: C price rounding in receipts | review | #752 | needs owner: ? (maybe) | C: in-progress, blocked (invalid Needs owner cell)
@@ -10,7 +10,7 @@ worker: worker-1 | implementer | running | PR-2
 action: bring the 1 owner decision(s) to the owner, one line each (SKILL.md Step 7); add an Items table to 2 plan(s) and fix 1 Needs owner cell(s) (references/supervision.md#items-table)
 === board --plans-dir <TMP> --now 2026-11-20T21:00:00Z --full
 rc: 0
-board: 4 plan(s), 3 item(s), 1 need the owner; 1 open thread(s); skipped 1 file(s) without Current state
+board: 4 plan(s), 3 item(s), 1 need the owner; 1 open thread(s)
 plan-items: B checkout copy fixes | ready, held | #751 | needs owner: yes, approve the confirm-lane merge | B: needs-owner, blocked | plan <TMP>/plan-items.md | item B
 plan-items: A cart badge count fix | landed | #748 | needs owner: no | A: done, finished
 plan-items: C price rounding in receipts | review | #752 | needs owner: ? (maybe) | C: in-progress, blocked (invalid Needs owner cell)
@@ -95,7 +95,13 @@ rc: 0
      "threads": [],
      "needs_owner": true,
      "updated_at": null,
-     "plan_path": "<TMP>/plan-items.md"
+     "plan_path": "<TMP>/plan-items.md",
+     "decision_plans": [
+      {
+       "plan": "plan-items",
+       "item": "B"
+      }
+     ]
     },
     {
      "item": "C price rounding in receipts",
@@ -229,7 +235,13 @@ rc: 0
      "threads": [],
      "needs_owner": true,
      "updated_at": null,
-     "plan_path": "<TMP>/plan-items.md"
+     "plan_path": "<TMP>/plan-items.md",
+     "decision_plans": [
+      {
+       "plan": "plan-items",
+       "item": "B"
+      }
+     ]
     },
     {
      "item": "C price rounding in receipts",
@@ -292,7 +304,7 @@ rc: 0
 }
 === board --plans-dir <TMP> --publish <TMP>/board.json --now 2026-11-20T21:00:00Z
 rc: 0
-board: 4 plan(s), 3 item(s), 1 need the owner; 1 open thread(s); skipped 1 file(s) without Current state
+board: 4 plan(s), 3 item(s), 1 need the owner; 1 open thread(s)
 plan-items: B checkout copy fixes | ready, held | #751 | needs owner: yes, approve the confirm-lane merge | B: needs-owner, blocked | plan <TMP>/plan-items.md | item B
 plan-items: A cart badge count fix | landed | #748 | needs owner: no | A: done, finished
 plan-items: C price rounding in receipts | review | #752 | needs owner: ? (maybe) | C: in-progress, blocked (invalid Needs owner cell)
@@ -302,7 +314,7 @@ worker: worker-1 | implementer | running | PR-2
 action: bring the 1 owner decision(s) to the owner, one line each (SKILL.md Step 7); add an Items table to 2 plan(s) and fix 1 Needs owner cell(s) (references/supervision.md#items-table)
 === board --plans-dir <TMP> --publish <TMP>/board.json --now 2026-11-20T21:00:00Z --full
 rc: 0
-board: 4 plan(s), 3 item(s), 1 need the owner; 1 open thread(s); skipped 1 file(s) without Current state
+board: 4 plan(s), 3 item(s), 1 need the owner; 1 open thread(s)
 plan-items: B checkout copy fixes | ready, held | #751 | needs owner: yes, approve the confirm-lane merge | B: needs-owner, blocked | plan <TMP>/plan-items.md | item B
 plan-items: A cart badge count fix | landed | #748 | needs owner: no | A: done, finished
 plan-items: C price rounding in receipts | review | #752 | needs owner: ? (maybe) | C: in-progress, blocked (invalid Needs owner cell)
@@ -322,3 +334,26 @@ ok: no plans folder at plans; pass --plans-dir
 rc: 0
 board: 0 plan(s), 0 item(s), 0 need the owner
 ok: no plans folder at plans; pass --plans-dir
+=== board --plans-dir <TMP>/decision-plans --mine example-owner --now 2026-11-20T21:00:00Z
+rc: 0
+board: 1 plan(s), 1 item(s), 1 need the owner
+note: skill updated v0.59.0→v0.60.0; re-read SKILL.md and the listed references
+note: Owner decisions and finished plans: see supervision.md under Owner decisions and Plan closure.
+note: Child progress relays and Release notices: see supervision.md under Completion notices and Skill updates.
+note: Operational facts and visible-change reports: see SKILL.md Step 7.
+note: Follow-up expiry: see fallbacks.md under Follow-up kinds and due rule.
+acknowledge: orch.py board --ack-version 0.60.0 --mine example-owner --plans-dir <TMP>/decision-plans
+example: Review the proposed scope | pending | - | needs owner: yes, Which scope? | review: needs-owner, blocked | plan <TMP>/decision-plans/example.md | item review | owner: example-owner
+action: bring the 1 owner decision(s) to the owner, one line each (SKILL.md Step 7); read the skill update and follow the acknowledgement above
+=== board --plans-dir <TMP>/decision-plans --mine example-owner --now 2026-11-20T21:00:00Z --full
+rc: 0
+board: 1 plan(s), 1 item(s), 1 need the owner
+note: skill updated v0.59.0→v0.60.0; re-read SKILL.md and the listed references
+note: Owner decisions and finished plans: see supervision.md under Owner decisions and Plan closure.
+note: Child progress relays and Release notices: see supervision.md under Completion notices and Skill updates.
+note: Operational facts and visible-change reports: see SKILL.md Step 7.
+note: Follow-up expiry: see fallbacks.md under Follow-up kinds and due rule.
+acknowledge: orch.py board --ack-version 0.60.0 --mine example-owner --plans-dir <TMP>/decision-plans
+example: Review the proposed scope | pending | - | needs owner: yes, Which scope? | review: needs-owner, blocked | plan <TMP>/decision-plans/example.md | item review | owner: example-owner
+plan: example | updated 0h ago | 0 lagging | owner: example-owner
+action: bring the 1 owner decision(s) to the owner, one line each (SKILL.md Step 7); read the skill update and follow the acknowledgement above

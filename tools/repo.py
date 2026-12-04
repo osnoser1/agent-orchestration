@@ -1653,6 +1653,14 @@ def release_state(root, run=sh, check_fn=run_checks):
     return state
 
 
+def release_notice_lines(root, full):
+    try:
+        threads = load_orch().release_notification_threads(root)
+    except (OSError, ValueError):
+        return ["note: release recipients unavailable; restore access to the local plans before sending notices"]
+    return capped([f"release notice: {thread}" for thread in threads], full)
+
+
 def cmd_release(root, publish, run=sh, check_fn=run_checks, out=print, full=False):
     state = release_state(root, run, check_fn)
     for line in capped(["error: release: " + p for p in state["problems"]], full):
@@ -1667,6 +1675,8 @@ def cmd_release(root, publish, run=sh, check_fn=run_checks, out=print, full=Fals
     for argv in steps:  # at most three commands: the approval payload, so shown in full
         out("  " + " ".join(argv))
     if not publish:
+        for line in release_notice_lines(root, full):
+            out(line)
         out("ok: dry run v%s (%d step(s)); action: show the steps above to the user, then rerun with --publish only under "
             "the owner's request or a recorded standing authorization that names releases" % (version, len(steps)))
         return 0
@@ -1679,6 +1689,8 @@ def cmd_release(root, publish, run=sh, check_fn=run_checks, out=print, full=Fals
             out("recover: or fix the cause and rerun `python3 tools/repo.py release --publish` (finished steps are skipped)")
             out("error: 1 problem(s); action: follow the recover: line above")
             return 1
+    for line in release_notice_lines(root, full):
+        out(line)
     out("ok: released v%s" % version)
     return 0
 

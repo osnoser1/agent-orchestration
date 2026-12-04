@@ -76,7 +76,14 @@ preferences:
     pr_hold_hours: 24                            # held PR threshold
     signal_timeout_seconds: 5                    # timeout per host signal command
     signals: {}                                 # local name -> string argv, e.g. {memory: [memory-guard, status, "32"]}
+  supervision:
+    report_progress: on-state-change           # on-state-change | always
+  release:
+    notify: active-only                        # active-only | all | none
+  followups:
+    expire_after_days: 7                       # days after recording or scheduled date (0 disables)
   board:
+    close_after_days: 2                        # days after completion before suggesting plan close
     stale_hours: 24                             # age marking an active plan stale
     language: en                                # dashboard language tag
     reconcile: false                            # board and tick opt in to forge reconciliation

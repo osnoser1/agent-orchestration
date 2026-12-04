@@ -59,11 +59,23 @@ Create and update rows with `orch.py item` using a title or existing ID. Pass `-
 
 ### Owner decisions
 
-Find the plan path and item ID on the `board` row. Run `orch.py decide <plan> <id> "<decision>" --source <receiving-thread>` and follow its `action:` line in the same turn. Send the generated message to the owning thread even if the plan write fails. Without Python, clear `Needs owner`, append the timestamped answer and its source to the item note when writable, and notify the owning thread.
+Find the plan path, item ID, and owning thread on the `board` row. When updating another thread’s plan, pass `--source <receiving-thread>` to `orch.py item` and use any `decision route:` it prints. Record the answer in the same turn with `orch.py decide <plan> <id> "<decision>" --source <receiving-thread>` and follow its `action:` line. Send the generated message to the owning thread even if the plan write fails. Without Python, clear `Needs owner`, append the timestamped answer and its source to the item note when writable, and notify the owning thread.
 
-Before repeating a question, read `orch.py item <plan> <id> --json` for the current item and its recorded answers. If the latest answer covers the question, act on it. A state that explicitly waits for the owner moves to the configured blocked state until the owning thread applies the answer. Other states are preserved.
+Before repeating a question, run `orch.py board --mine <thread>` or use `select --plan <plan> --ref <id>`. On `action: reuse decision`, run the printed command after confirming the answer covers the question. Reuse requires the same item ID and question text, and the answer must be at least as recent as a recorded question timestamp. An earlier-decision note leaves the question open. To dismiss current advice for that question, run `orch.py decide --reject <plan> <id>` and follow its `action:` line. Mirrored items are found by shared forge ref or an identical external ref. Set `Repo: owner/repo` for bare issue numbers. Without Python, read the matching plan rows and check their recorded answers before contacting the owner. A state that explicitly waits for the owner moves to the configured blocked state until the owning thread applies the answer. Other states are preserved.
 
 *Done when*: the answer is recorded on the item and the owning thread has it. If the plan is unwritable, the owning thread has the answer and the request to record it.
+
+### Plan closure
+
+When the board flags a finished plan (all items done and owner flags clear for `preferences.board.close_after_days`, default `2`), confirm completion and run `orch.py plan close <plan> --note "<reason>"`. Pass `--outcome dropped` if the unfinished work was dropped. The default `done` marks unfinished rows as completed. Read archived rows with `orch.py item <plan> <id> --json`. Run `orch.py plan reopen <plan>` to return the plan to the board with its closure notes and row states intact. Update states for any work that resumes. Keep briefs in `plans/briefs/` when organizing a batch.
+
+*Done when*: each finished plan is closed or has a recorded reason to stay open.
+
+### Skill updates
+
+At the first `orch.py board --mine <thread>` phase check, a thread with an existing plan starts from the previous release listed in the changelog. A thread without a plan starts from the installed version. On an update notice, read `SKILL.md` and the references listed in the [changelog](changelog.md), then run the printed `board --ack-version` command. Maintainers send notices to recipients listed by `tools/repo.py release` after publication. `preferences.release.notify` defaults to `active-only` (owners of plans with in-progress items). Set `all` for every known plan owner or `none` to rely on phase checks.
+
+*Done when*: the owner thread has acknowledged the version it read and notices go only to listed recipients.
 
 ### Dispatch receipt
 
@@ -97,7 +109,9 @@ When a child reports completion (a harness task notification, or its final or `f
 
 **Managed completion**. Verify the result and run `orch.py item <plan> <id> --complete-event <run-id> --thread <child-id> --state <state>`. Use the same observed child run ID for native notices and snapshot recovery. Pass its printed event ID to `report --event` for the owner update. Replayed notices resume the item action even if the owner report already ran. Reserve every ensuing launch with its stable step ID using [dispatch receipts](#dispatch-receipt).
 
-*Done when*: the item records the verified state and each unblocked item's next step is reserved, started, or accounted for by its selector decision.
+**Progress relays**. Record an ordinary child message with `orch.py item <plan> <id> --from <child-id>` and any changed fields. Pass `--failure-class <class>` for a classified failure, or `--failure-class none` when it clears. Follow `action: report` or `action: silent`. Under `preferences.supervision.report_progress: on-state-change` (default), report on a changed item state, owner decision, or failure class. State comparison ignores capitalization, extra whitespace, and a colon-delimited progress suffix that leaves the state category unchanged. Set `always` to relay every update. On `silent`, record any progress in the item note and finish the turn quietly. Include relevant progress with the next state change. Without Python, compare those fields with the plan before relaying.
+
+*Done when*: the item records the verified state, each unblocked item's next step is accounted for, and the owner receives only the relays called for by the active setting.
 
 Before relaying a child's environment or "cannot" blocker to the user (a device reserved, a tool missing, no capacity, access denied), check it against the tool or evidence: run the tool's own status or list command, or read the error. When capacity exists or the tool is at fault, steer the child onto the working path instead of relaying the claim.
 

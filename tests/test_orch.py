@@ -507,6 +507,7 @@ class TestUiAndPreferredFallback(unittest.TestCase):
                 {
                     "kind": "ui-review",
                     "ref": "PR #42",
+                    "recorded_at": "2026-11-20T21:00:00+00:00",
                     "needs": "ui-ux-review",
                     "after": "2026-11-23T08:00:00+00:00",
                 },
@@ -1578,6 +1579,7 @@ class TestProbeMergeAndExhaustedThreshold(unittest.TestCase):
                 {
                     "kind": "resume",
                     "ref": "thread-child-1",
+                    "recorded_at": "2026-11-20T21:00:00+00:00",
                     "needs": "T3",
                     "after": "2026-11-21T00:15:07+00:00",
                     "on_recovery": True,
@@ -2149,6 +2151,7 @@ class TestBelowTierStaging(unittest.TestCase):
                 {
                     "kind": "resume",
                     "ref": "task-staged-group",
+                    "recorded_at": "2026-11-20T21:00:00+00:00",
                     "needs": "provider:antigravity/Gemini Models/T4",
                     "after": "2026-11-21T00:15:07+00:00",
                     "on_recovery": True,
@@ -2217,6 +2220,7 @@ class TestBelowTierStaging(unittest.TestCase):
                 {
                     "kind": "resume",
                     "ref": "task-staged-multi",
+                    "recorded_at": "2026-11-20T21:00:00+00:00",
                     "needs": "T4",
                     "after": "2026-11-23T08:02:00+00:00",
                     "on_recovery": True,
@@ -2266,6 +2270,7 @@ class TestBelowTierStaging(unittest.TestCase):
                 {
                     "kind": "resume",
                     "ref": "task-wait-group",
+                    "recorded_at": "2026-11-20T21:00:00+00:00",
                     "needs": "provider:antigravity/Gemini Models/T4",
                     "after": "2026-11-21T00:15:07+00:00",
                     "on_recovery": True,
@@ -2310,6 +2315,7 @@ class TestBelowTierStaging(unittest.TestCase):
                 {
                     "kind": "resume",
                     "ref": "task-proceed-group",
+                    "recorded_at": "2026-11-20T21:00:00+00:00",
                     "needs": "provider:antigravity/Gemini Models/T4",
                     "after": "2026-11-21T00:15:07+00:00",
                     "on_recovery": True,
@@ -2581,7 +2587,8 @@ class TestAuditBlocking(unittest.TestCase):
             self.assertIn("same model, fresh conversation): antigravity / gemini-4-neon", out)
             self.assertNotIn("NO REVIEWER", out)
             self.assertEqual(orch.load_file(ap).get("followups") or [],
-                             [{"kind": "preferred-review", "ref": "rev-high-1", "needs": "!google/T4"}])
+                             [{"kind": "preferred-review", "ref": "rev-high-1", "needs": "!google/T4",
+                  "recorded_at": "2026-11-20T21:00:00+00:00"}])
 
     # B3: group-scoped needs only when every exhausted target sits in ONE (provider, group)
     def test_b3_needs_stays_tier_wide_when_targets_span_two_groups_of_one_provider(self):
@@ -2643,7 +2650,8 @@ class TestAuditBlocking(unittest.TestCase):
             self.assertIn("2026-11-22T08:02:00+00:00", out)
             fus = orch.load_file(ap).get("followups") or []
             self.assertEqual(
-                fus, [{"kind": "resume", "ref": "rev-child-1", "needs": "T3", "after": "2026-11-22T08:02:00+00:00", "on_recovery": True}]
+                fus, [{"kind": "resume", "ref": "rev-child-1", "needs": "T3", "after": "2026-11-22T08:02:00+00:00", "on_recovery": True,
+                  "recorded_at": "2026-11-20T21:00:00+00:00"}]
             )
 
     # B6: the staged plan states the per-(harness, provider) continue rule and the scheduler fallback
@@ -2699,7 +2707,8 @@ class TestAuditFollowUps(unittest.TestCase):
             self.assertEqual(rc, 4, out)
             self.assertIn("followup updated", out)
             fus = orch.load_file(ap)["followups"]
-            self.assertEqual(fus, [{"kind": "resume", "ref": "t-stale", "needs": "T4", "after": "2026-11-21T04:32:00+00:00", "on_recovery": True}])
+            self.assertEqual(fus, [{"kind": "resume", "ref": "t-stale", "needs": "T4", "after": "2026-11-21T04:32:00+00:00", "on_recovery": True,
+                  "recorded_at": "2026-11-21T01:00:00+00:00"}])
 
     def test_f2_resume_followup_waits_for_its_after_time_on_a_renewing_provider(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2781,7 +2790,8 @@ class TestAuditFollowUps(unittest.TestCase):
             rc, out = _run(orch.select, _sel(ap, "claude:claude-opus-5-5"))
             self.assertEqual(rc, 4, out)
             self.assertIn("reset time unknown", out)
-            self.assertEqual(orch.load_file(ap)["followups"], [{"kind": "resume", "ref": "current-task", "needs": "T4", "on_recovery": True}])
+            self.assertEqual(orch.load_file(ap)["followups"], [{"kind": "resume", "ref": "current-task", "needs": "T4", "on_recovery": True,
+                  "recorded_at": "2026-11-20T21:00:00+00:00"}])
 
     def test_f4_check_requires_numeric_scores_for_estimated_rating(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2879,7 +2889,8 @@ class TestAuditRecheck(unittest.TestCase):
             self.assertIn("followup updated", out)
             self.assertEqual(
                 orch.load_file(ap)["followups"],
-                [{"kind": "resume", "ref": "r1", "needs": "T3", "after": "2026-11-21T04:32:00+00:00"}],
+                [{"kind": "resume", "ref": "r1", "needs": "T3", "after": "2026-11-21T04:32:00+00:00",
+                  "recorded_at": "2026-11-21T01:00:00+00:00"}],
             )
             _, same = _run(
                 orch.followups_cmd,
@@ -8674,7 +8685,7 @@ class TestBoard(unittest.TestCase):
         rc, out = self.cli("--plans-dir", self.plans)
         self.assertEqual(rc, 0, out)
         lines = out.strip().splitlines()
-        self.assertEqual(lines[0], "board: 2 plan(s), 3 item(s), 1 need the owner; skipped 1 file(s) without Current state")
+        self.assertEqual(lines[0], "board: 2 plan(s), 3 item(s), 1 need the owner")
         self.assertEqual(lines[1], "shop: B checkout copy fixes | ready, held | #751 | needs owner: yes, approve the merge | B: needs-owner, blocked"
                          f" | plan {os.path.join(self.plans, 'shop.md')} | item B")
         self.assertIn("shop: A cart badge count fix | landed | #748 | needs owner: no | A: done, finished", lines)

@@ -11,8 +11,8 @@
   "passages": [
     [
       "SKILL.md",
-      "Phase boundary: run `orch.py board --mine <your-thread-id>` and follow its `action:` lines.",
-      "fa49946e94254140615f2984be01fe35795a52ea0b9a41a3b36abb864f4b84d6"
+      "Phase boundary: run `orch.py board --mine <your-thread-id>`",
+      "6fb34a5424459d6248a52bcfe2152b8a28afc66850ae8a31c62d25e0564f0a9e"
     ],
     [
       "references/supervision.md",
@@ -37,7 +37,7 @@
         "mine": "example-owner",
         "full": false
       },
-      "response": "board: 1 plan(s), 1 item(s), 0 need the owner\nconversation: batch/review | stalled | activity 120m ago | recipient example-owner\nbatch: Review changes | in progress | - | needs owner: no | review: in-progress, active\naction: show the recovery steps with orch.py board --full --mine example-owner --plans-dir phase-plans --now 2026-11-20T21:00:00Z",
+      "response": "board: 1 plan(s), 1 item(s), 0 need the owner\nnote: skill updated v0.59.0→v0.60.0; re-read SKILL.md and the listed references\nnote: Owner decisions and finished plans: see supervision.md under Owner decisions and Plan closure.\nnote: Child progress relays and Release notices: see supervision.md under Completion notices and Skill updates.\nnote: Operational facts and visible-change reports: see SKILL.md Step 7.\nnote: Follow-up expiry: see fallbacks.md under Follow-up kinds and due rule.\nacknowledge: orch.py board --ack-version 0.60.0 --mine example-owner --plans-dir phase-plans\nconversation: batch/review | stalled | activity 120m ago | recipient example-owner\nbatch: Review changes | in progress | - | needs owner: no | review: in-progress, active\naction: read the skill update and follow the acknowledgement above; show the recovery steps with orch.py board --full --mine example-owner --plans-dir phase-plans --now 2026-11-20T21:00:00Z",
       "rc": 0,
       "orch": [
         "board",
@@ -55,7 +55,7 @@
         "mine": "example-owner",
         "full": true
       },
-      "response": "board: 1 plan(s), 1 item(s), 0 need the owner\nconversation: batch/review | stalled | activity 120m ago | recipient example-owner\n  Worker ID: example-worker\n  resume the worker with \"Continue the assigned work and report the outcome.\"\nbatch: Review changes | in progress | - | needs owner: no | review: in-progress, active\nplan: batch | updated 0h ago | 0 lagging | owner: example-owner\naction: confirm current worker status and follow the listed recovery steps",
+      "response": "board: 1 plan(s), 1 item(s), 0 need the owner\nnote: skill updated v0.59.0→v0.60.0; re-read SKILL.md and the listed references\nnote: Owner decisions and finished plans: see supervision.md under Owner decisions and Plan closure.\nnote: Child progress relays and Release notices: see supervision.md under Completion notices and Skill updates.\nnote: Operational facts and visible-change reports: see SKILL.md Step 7.\nnote: Follow-up expiry: see fallbacks.md under Follow-up kinds and due rule.\nacknowledge: orch.py board --ack-version 0.60.0 --mine example-owner --plans-dir phase-plans\nconversation: batch/review | stalled | activity 120m ago | recipient example-owner\n  Worker ID: example-worker\n  resume the worker with \"Continue the assigned work and report the outcome.\"\nbatch: Review changes | in progress | - | needs owner: no | review: in-progress, active\nplan: batch | updated 0h ago | 0 lagging | owner: example-owner\naction: read the skill update and follow the acknowledgement above; confirm current worker status and follow the listed recovery steps",
       "rc": 0,
       "orch": [
         "board",
@@ -96,13 +96,13 @@
       "action": "board",
       "mine": "example-owner",
       "full": false,
-      "decision": "action: show the recovery steps with orch.py board --full --mine example-owner --plans-dir phase-plans --now 2026-11-20T21:00:00Z"
+      "decision": "action: read the skill update and follow the acknowledgement above; show the recovery steps with orch.py board --full --mine example-owner --plans-dir phase-plans --now 2026-11-20T21:00:00Z"
     },
     {
       "action": "board",
       "mine": "example-owner",
       "full": true,
-      "decision": "action: confirm current worker status and follow the listed recovery steps"
+      "decision": "action: read the skill update and follow the acknowledgement above; confirm current worker status and follow the listed recovery steps"
     },
     {
       "action": "inspect",

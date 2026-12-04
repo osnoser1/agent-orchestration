@@ -4,7 +4,7 @@ description: Orchestrate coding work across subagents and models by complexity, 
 license: MIT
 compatibility: Any harness with subagents. Optional helper script requires Python 3.9+ (stdlib only).
 metadata:
-  version: "0.59.0"
+  version: "0.60.0"
 ---
 
 # Agent orchestration
@@ -35,7 +35,7 @@ Run `scripts/orch.py select` (`--role implementer|reviewer|orchestrator`) and fo
 ## 4. Brief
 Orchestrators: [route implementation before editing](references/orchestrator.md#route-implementation).
 
-Send one outcome per worker with the selected provider instance, model, and effort (`references/harnesses.md`). Fill `references/brief-template.md`, then verify the effective selection. Retro briefs follow the [dispatch and landing lanes](references/improvement.md#friction-and-the-retro-loop). Persist staged or multi-item state, supervise non-notifying children, and act on each completion notice in the same turn (`references/supervision.md`).
+Send one outcome per worker with the selected provider instance, model, and effort (`references/harnesses.md`). Fill `references/brief-template.md`, then verify the effective selection. Retro briefs follow the [dispatch and landing lanes](references/improvement.md#friction-and-the-retro-loop). Persist staged or multi-item state and supervise non-notifying children (`references/supervision.md`). [Child notices](references/supervision.md#completion-notices): act on each completion notice in the same turn and follow the relay decision for ordinary progress.
 
 *Done when*: all applicable brief fields are filled, effective settings are verified, staged and multi-item state persists locally, and every non-notifying child has active supervision.
 
@@ -64,11 +64,14 @@ Each gate's rules live in `references/verification.md` unless named otherwise.
 ## 7. Decide, ask, report
 Execute routine choices yourself: in-place model switches, staged Phase 1 launches and phase-boundary switches, same-conversation scheduled resumes, supervision checks, single reruns of known infrastructure failures, delegated design checkpoints (`design_checkpoints: delegate`), and a `select` candidate from a `low` or `preserve` pool. Waiting for a preferred model to renew is not by itself a reason to hold or to ask: dispatch what its `action:` line names now and choose the reviewer when its step starts. Before deferring an item, asking whether to wait, or announcing a stop over quota or reviewer family, run `scripts/orch.py defer` and follow its `action:` line. Follow a manual-reset request from the action line of `select` or `exhaust` (`references/assets-updates.md`). Ask the user once before destructive or irreversible actions, publishing, spending emergency models/efforts outside the active grants in [approval windows](references/assets-updates.md), spending pay-per-use APIs under `preferences.pay_per_use: ask` (under `never`, keep them excluded), opening a new top-level conversation when `preferences.new_conversations: ask`, proceeding when `preferences.ui_fallback: ask`, approving a taste checkpoint when `preferences.design_checkpoints: ask` (default), or resolving ambiguity that changes the outcome. Log every owner correction as a `friction` row (`references/improvement.md`).
 
-**Reporting to the user** uses one line per event to say what finished, what is next, and what the user must decide. Use `OWNER_LANGUAGE` for all owner-facing text, including interim notes, and restate it after compaction or handoff. Run `scripts/orch.py report --event <id> --kind <kind>` and follow its `action:` line. Skip acks and resource releases (`preferences.report_acks: false` by default). Honor “no reply needed” by leaving the thread quiet. Name each change, then its PR or issue number. Use `orch.py history` for model questions and `orch.py board` for open work and owner decisions. Keep model details in the report unless the owner asks or needs them to decide.
+**Reporting to the user** uses one line per event to say what finished, what is next, and what the user must decide. Use `OWNER_LANGUAGE` for all owner-facing text, including interim notes, and restate it after compaction or handoff. Run `scripts/orch.py report --event <id> --kind <kind>` and follow its `action:` line. Skip acks and resource releases (`preferences.report_acks: false` by default). Honor “no reply needed” by leaving the thread quiet. Name each change, then its PR or issue number. For user-visible copy or behavior, give its surface, trigger, and any relevant limits on effects such as blocking, navigation, or forced updates. Use `orch.py history` for model questions and `orch.py board` for open work and owner decisions. Keep model details in the report unless the owner asks or needs them to decide.
 
 **Owner decisions**. [Record and route answers](references/supervision.md#owner-decisions) from any thread in the same turn. Check before re-asking.
 
 Update your plan with `orch.py item` at each state change and run `item sync` at batch boundaries. Record `--thread <id> --thread-harness <harness>`. Run or schedule [tick](references/supervision.md#supervision-loop). Follow `action:`.
-Phase boundary: run `orch.py board --mine <your-thread-id>` and follow its `action:` lines.
+
+Operational facts: document project, infrastructure, and procedure facts another agent needs in the repo in the same turn. Link them from `AGENTS.md` or the runbook index. Use private memory for owner preferences and pointers. If a memory names a host, service, window, or procedure, check the repo docs and open a docs PR for any missing facts.
+
+Phase boundary: run `orch.py board --mine <your-thread-id>` and follow its `action:` line, including [version acknowledgements](references/supervision.md#skill-updates).
 
 *Done when*: routine decisions are reported one line each and every listed high-impact or taste gate waits for one explicit approval.
