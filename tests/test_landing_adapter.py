@@ -49,11 +49,35 @@ else:
 """)
         self.adapter.chmod(0o700)
         self.set_forge()
+        policy = self.policy.read_text().split("- Surface:", 1)[0]
+        self.set_base_policy(policy)
         self.scope()
         self.review("cross", "pool-b", "engine-b")
 
     def set_forge(self, **fields):
         self.forge.write_text(json.dumps({**self.target, **fields}))
+
+    def set_base_policy(self, text, path=".agents/orchestration.md", *, mode="100644", tree=None):
+        """Build a commit on the base side without changing the candidate or its index."""
+        content = self.root / "base-policy.txt"
+        content.write_text(text)
+        base_env = self.env
+        self.env = {**base_env, "GIT_INDEX_FILE": str(self.root / "base-index")}
+        try:
+            self.git("read-tree", tree or self.base)
+            blob = self.git("hash-object", "-w", str(content))
+            self.git("update-index", "--add", "--cacheinfo", f"{mode},{blob},{path}")
+            tree = self.git("write-tree")
+            tip = self.git("commit-tree", tree, "-p", self.base, "-m", "base policy")
+        finally:
+            self.env = base_env
+        self.target["base"] = tip
+        state = json.loads(self.forge.read_text())
+        self.forge.write_text(json.dumps(dict(state, base=tip)))
+        return tip
+
+    def base_policy(self):
+        return self.git("show", self.target["base"] + ":.agents/orchestration.md") + "\n"
 
     def operations(self):
         return [json.loads(line)["operation"] for line in self.calls.read_text().splitlines()]
@@ -69,6 +93,7 @@ else:
         return self.gate("--receipt", str(self.receipt), "--operation", operation, *options, rc=rc)
 
     def rebase(self):
+        policy = self.base_policy()
         old_head = self.head
         self.git("checkout", "--quiet", "--detach", self.base)
         (self.checkout / "unrelated").write_text("new base\n")
@@ -78,7 +103,8 @@ else:
         self.git("cherry-pick", old_head)
         self.head = self.git("rev-parse", "HEAD")
         self.range = ["--base", self.base, "--head", self.head]
-        self.set_forge(base=self.base, head=self.head)
+        self.set_forge(head=self.head)
+        self.set_base_policy(policy)
         self.scope()
 
     def test_same_head_queues_and_merges_with_preconditions(self):
@@ -87,6 +113,7 @@ else:
         self.assertEqual((decision["decision"], decision["repo"], decision["ref"], decision["target"],
                           decision["base"], decision["head"], decision["risk"]),
                          ("land", self.target["repo"], self.ref, self.ref, self.base, self.head, "high"))
+        self.assertEqual(decision["base_tip"], self.target["base"])
         self.execute("queue")
         self.execute("merge")
         self.assertEqual(self.operations(), ["read", "read", "read", "queue", "read", "read", "merge"])
@@ -146,13 +173,13 @@ else:
         self.git("remote", "set-url", "--add", "origin", "https://forge.example/team/example.git")
         self.git("remote", "set-url", "--push", "origin", "https://forge.example/team/example.git")
         self.assertIn("checkout remote", self.execute("merge", rc=3))
-        result = self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
-                          "--run-id", "wrong-remote", "--result", "clean", "--evidence", "checks:green",
-                          *self.range, rc=1)
-        self.assertIn("checkout remote", result)
-        attempt = self.cli("log", "--event", "select", "--repo-dir", str(self.checkout),
-                           "--ref", self.ref, "--role", "reviewer", rc=1)
-        self.assertIn("checkout remote", attempt)
+        self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
+                 "--run-id", "wrong-remote", "--result", "clean", "--evidence", "checks:green", *self.range)
+        self.cli("log", "--event", "select", "--repo-dir", str(self.checkout), "--ref", self.ref,
+                 "--role", "reviewer", "--complexity", "standard", "--risk", "high",
+                 "--provider", "pool-b", "--model", "engine-b", "--effort", "high")
+        rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
+        self.assertEqual([row["ref"] for row in rows[-2:]], [self.ref.replace("/", "-")] * 2)
         self.assertNotIn("merge", self.operations())
         self.git("remote", "add", "upstream", "https://forge.example/team/example.git")
         self.execute("merge")
@@ -184,6 +211,63 @@ else:
                 self.git("remote", "set-url", "origin", unrelated)
                 self.assertIn("checkout remote", self.execute("merge", rc=3))
         self.assertNotIn("merge", self.operations())
+
+    def test_pr_url_scope_and_association_share_default_ports_and_tabs(self):
+        offers = ("--available", "pool-b:engine-b")
+        tab = "https://forge.example:443/team/example/pull/7/files#discussion"
+        self.write_legacy_policy(followup_ref=tab)
+        self.assertIn("associate pending review", self.prepare(*offers, rc=3))
+        association = {self.ref: {"repo": "example", "ref": "https://forge.example/team/example/pull/7"}}
+        self.write_legacy_policy(association, followup_ref=tab)
+        self.assertIn("run the cross-family review", self.prepare(*offers, rc=3))
+        for other in ("https://forge.example:8443/team/example/pull/7/checks",
+                      "http://forge.example:443/team/example/pull/7",
+                      "https://forge.example/team/example/pull/8/commits",
+                      "https://forge.example/other/example/pull/7/files"):
+            self.write_legacy_policy(followup_ref=other)
+            self.prepare(*offers)
+
+    def test_candidate_cannot_disable_the_live_base_signal_or_choose_the_ledger_repo(self):
+        self.set_base_policy(self.base_policy() + "- Review-signal: status:independent\n")
+        self.policy.write_text("- Repo-name: candidate\n- Review-signal: none\n")
+        why = self.prepare("--repo-name", "example", rc=3)
+        self.assertIn("configured signal", why)
+        self.assertFalse(self.receipt.exists())
+
+        self.set_base_policy("- Repo-name: example\n")
+        result = self.prepare("--repo-name", "candidate", rc=3)
+        self.assertIn("trusted base repository identity", result)
+        self.prepare()
+        self.assertEqual(json.loads(self.receipt.read_text())["ledger_repo"], "example")
+        self.execute("merge")
+
+    def test_base_policy_precedence_and_cross_family_requirement_ignore_candidate(self):
+        fallback = self.set_base_policy("## Orchestration\n- Repo-name: example\n"
+                                        '- Review-options: {"cross_family_high_risk": true}\n', "AGENTS.md")
+        self.policy.write_text("- Repo-name: example\n"
+                               '- Review-options: {"cross_family_high_risk": false}\n')
+        rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
+        stripped = [row for row in rows if row["event"] != "review-round"]
+        self.ledger.write_text("".join(json.dumps(row) + "\n" for row in stripped))
+        self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref, "--run-id", "unrated",
+                 "--result", "clean", "--evidence", "tests:green", *self.range)
+        self.assertIn("select --role reviewer", self.prepare(rc=3))
+        self.assertIn("action: land now", self.land())
+
+        preferred = self.set_base_policy("- Repo-name: example\n", tree=fallback)
+        self.prepare()
+        self.git("replace", fallback, preferred)
+        self.set_forge(base=fallback)
+        self.assertIn("select --role reviewer", self.prepare(rc=3))
+
+    def test_unreadable_or_invalid_base_policy_holds(self):
+        for policy, mode in (("- Review-signal: invalid\n", "100644"), ("policy.md", "120000")):
+            with self.subTest(mode=mode):
+                self.set_base_policy(policy, mode=mode)
+                self.assertIn("live base policy", self.prepare(rc=3))
+        self.set_forge(base="f" * 40)
+        self.assertIn("fetch both forge commits", self.prepare(rc=3))
+        self.assertFalse(self.receipt.exists())
 
     def test_qualified_legacy_followups_only_affect_the_referenced_repo_and_item(self):
         offers = ("--available", "pool-b:engine-b")
@@ -223,7 +307,7 @@ else:
         offers = ("--available", "pool-b:engine-b")
         self.write_legacy_policy(followup_ref="PR-7")
         self.assertIn("associate pending review", self.prepare(*offers, rc=3))
-        self.policy.write_text("- Repo-name: example\n")
+        self.set_base_policy("- Repo-name: example\n")
         self.assertIn("associate pending review", self.prepare(*offers, rc=3))
 
         assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
@@ -241,8 +325,8 @@ else:
         self.prepare(*offers)
 
     def test_owner_exception_uses_only_the_associated_item_and_exact_range(self):
-        self.policy.write_text('- Repo-name: example\n'
-                               '- Review-options: {"cross_family_high_risk": true, "allow_authorized_exception": true}\n')
+        self.set_base_policy('- Repo-name: example\n'
+                             '- Review-options: {"cross_family_high_risk": true, "allow_authorized_exception": true}\n')
         self.ledger.write_text("")
         self.scope()
         association = {self.ref: {"repo": "example", "ref": "PR-7"}}
@@ -302,15 +386,15 @@ else:
         self.review("new-clean", "pool-b", "engine-b")
         self.assertIn("current policy or evidence", self.execute("merge", rc=3))
         self.prepare()
-        self.policy.write_text(self.policy.read_text().replace(
+        self.set_base_policy(self.base_policy().replace(
             '"cross_family_high_risk": true', '"cross_family_high_risk": true, "max_rounds": 4'))
-        self.assertIn("current policy or evidence", self.execute("queue", rc=3))
+        self.assertIn("receipt does not match the forge range", self.execute("queue", rc=3))
         self.assertTrue(set(self.operations()) <= {"read"})
 
     def test_exception_is_bound_to_its_approval(self):
         rows = self.ledger.read_text().splitlines()
         self.ledger.write_text("".join(line + "\n" for line in rows if json.loads(line)["event"] != "review-round"))
-        self.policy.write_text(self.policy.read_text().replace(
+        self.set_base_policy(self.base_policy().replace(
             '"cross_family_high_risk": true', '"cross_family_high_risk": true, "allow_authorized_exception": true'))
         assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
         entry = dict(repo="example", ref=self.ref, base=self.base, head=self.head,
@@ -328,15 +412,13 @@ else:
         self.execute("queue", rc=3)
         self.receipt.write_text(json.dumps(approved))
         self.assertIn("receipt does not match", self.execute("merge", "--available", "pool-b:engine-b", rc=3))
-        with self.policy.open("a") as output:
-            output.write('- Review-signal: status:independent\n')
-        self.assertIn("supply a current review attestation", self.execute("merge", rc=3))
+        self.set_base_policy(self.base_policy() + "- Review-signal: status:independent\n")
+        self.assertIn("receipt does not match the forge range", self.execute("merge", rc=3))
         self.assertTrue(set(self.operations()) <= {"read"})
 
     def review_attestation(self):
         signal = "status:independent"
-        with self.policy.open("a") as output:
-            output.write(f"- Review-signal: {signal}\n")
+        self.set_base_policy(self.base_policy() + f"- Review-signal: {signal}\n")
         for role, pool, model in (("implementer", "pool-a", "engine-a"), ("reviewer", "pool-b", "engine-b")):
             effective = f"{pool}:{model}@high"
             self.cli("log", "--event", "select", "--repo-dir", str(self.checkout), "--repo", "example",
@@ -402,15 +484,16 @@ else:
         self.assertEqual([op for op in self.operations() if op != "read"], ["queue", "merge"])
 
     def test_legacy_owner_repo_ref_keeps_historical_ledger_normalization(self):
-        self.ref = "team/example#7"
-        self.scope()
-        self.review("legacy", "pool-b", "engine-b")
-        self.cli("log", "--event", "select", "--repo-dir", str(self.checkout), "--ref", self.ref,
-                 "--role", "reviewer", "--complexity", "standard", "--risk", "high", "--provider", "pool-b",
-                 "--model", "engine-b", "--effort", "high")
-        rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
-        self.assertEqual([row["ref"] for row in rows[-3:]], ["team-example#7"] * 3)
-        self.assertIn("run legacy", self.land())
+        for index, ref in enumerate(("team/example#7", "team.example/example#7", "team.example/sub/example#7")):
+            self.ref = ref
+            self.scope()
+            self.review(f"legacy-{index}", "pool-b", "engine-b")
+            self.cli("log", "--event", "select", "--repo-dir", str(self.checkout), "--ref", self.ref,
+                     "--role", "reviewer", "--complexity", "standard", "--risk", "high", "--provider", "pool-b",
+                     "--model", "engine-b", "--effort", "high")
+            rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
+            self.assertEqual([row["ref"] for row in rows[-3:]], [ref.replace("/", "-")] * 3)
+            self.assertIn(f"run legacy-{index}", self.land())
 
     def test_dirty_review_cannot_reuse_a_receipt(self):
         self.prepare()
@@ -467,7 +550,7 @@ else:
         self.assertFalse(self.receipt.exists())
         self.set_forge(base_ref=branch, pr_base=self.head)
         self.github_gate("--write-receipt", str(self.receipt))
-        self.assertEqual(json.loads(self.receipt.read_text())["base_tip"], self.base)
+        self.assertEqual(json.loads(self.receipt.read_text())["base_tip"], self.target["base"])
         self.github_gate("--receipt", str(self.receipt), "--operation", "merge")
         calls = [json.loads(line) for line in self.github_calls.read_text().splitlines()]
         self.assertIn(["repos/team/example/git/ref/heads/release/week%2312%2B%25"], calls)
@@ -499,8 +582,10 @@ else:
         attestation, evidence = self.review_attestation()
         attestation.write_text(json.dumps(evidence))
         options = ("--attestation", str(attestation))
-        before = self.github_calls.read_text()
-        for land in (("--write-receipt", str(self.receipt)), ("--receipt", str(self.receipt), "--operation", "merge")):
-            with self.subTest(land=land):
-                self.assertIn("trusted executable adapter", self.github_gate(*land, *options, rc=3))
-        self.assertEqual(self.github_calls.read_text(), before)
+        self.assertIn("trusted executable adapter", self.github_gate("--write-receipt", str(self.receipt), *options, rc=3))
+        saved = json.loads(self.receipt.read_text())
+        saved["base_tip"] = self.target["base"]
+        self.receipt.write_text(json.dumps(saved))
+        self.assertIn("trusted executable adapter", self.github_gate("--receipt", str(self.receipt),
+                                                                    "--operation", "merge", *options, rc=3))
+        self.assertNotIn('"PUT"', self.github_calls.read_text())

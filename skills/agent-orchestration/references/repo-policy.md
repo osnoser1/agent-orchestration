@@ -57,10 +57,15 @@ Set `preferences.board` in [example assets](../assets/assets.example.yaml) or us
 
 ## Landing adapter
 
-Run `orch.py land-check --ref ITEM --risk LEVEL --target ITEM --write-receipt FILE` and follow its
-`action:` line. Use the same canonical `HOST/REPO-PATH#ITEM` as the item ref in `scope`, `review-round`,
+Run trusted installed tooling. Run `orch.py land-check --ref ITEM --risk LEVEL --target ITEM --write-receipt FILE` and follow its `action:` line.
+Use the same canonical `HOST/REPO-PATH#ITEM` as the item ref in `scope`, `review-round`,
 and attestation attempt logs. Record from a checkout whose effective fetch URL matches the forge
 repository. A fork checkout can use its upstream remote. Supply current discovery with `--available`.
+
+Fetch the exact live base tip and head from the trusted remote. Receipt checks use the base tip's
+`.agents/orchestration.md`, or its `AGENTS.md` Orchestration section, for repository policy and
+ledger identity. With no `Repo-name`, use the forge repository basename. An unreadable base or
+invalid selected policy holds landing. Decision-only `land-check` uses checkout policy.
 
 - **GitHub direct merge**: use `--adapter github` with an authenticated `gh`, a canonical
   `HOST/OWNER/REPO#NUMBER`, a branch that permits direct merge, and an effective review signal of `none`.
@@ -76,12 +81,12 @@ repository. A fork checkout can use its upstream remote. Supply current discover
   `expected_base_ref`, `expected_base`, and `expected_head`. Check those values before writing,
   apply forge preconditions where available, and exit zero on success.
   For a configured review signal, the request also carries `attestation`. Verify its item,
-  head, signal, author, and run from the live forge. Return the verified attestation as the
-  `attestation` field in the read response and recheck it before each write.
+  head, signal, author, and run from the live forge. Own live verification and available
+  atomic preconditions. Return the verified attestation as the `attestation` field in the read response and recheck it before each write.
 - **Documented process**: pass `--forge-state FILE` with the five range fields above. The
   repository's `Land` process verifies live signal provenance when configured, reruns
   preflight with current evidence, and compares the receipts immediately before each write.
-  Apply the forge's available write preconditions.
+  The consumer owns live provenance and applying the forge's available atomic preconditions.
 - **Queues**: use an executable adapter or documented process that enforces the receipt
   at admission and again at merge. A queue that merges independently, including GitHub's
   native queue, needs its own merge-time gate to use this protocol.
@@ -106,7 +111,8 @@ preferences:
 ```
 
 Associate each legacy ref with one item. Use the stored spelling for a hostless ref such as `team/example#7`
-or an absolute `/pull/N` URL. When the review follow-up gate applies, a pending ref that could
+or a pull request URL. Recognized pull request tabs and explicit default ports share the PR's
+scope. When the review follow-up gate applies, a pending ref that could
 name the current item holds landing until resolved. Record the association, update the ref to
 the verified canonical item, or close the follow-up if it is complete. Keep existing exception
 approvals and ranges in base `assets.yaml`.

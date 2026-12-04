@@ -37,8 +37,6 @@ When `allow_authorized_exception` is enabled, only the owner records an entry in
 
 When a review signal is configured, add `--reviewer <P:M@E> --implementer <model> --report <link>` to the round. Log both attempts with their verified `--effective` selections. The reviewer run posts the signal. `Review-attest: orchestrator-with-run-id` allows the orchestrator to relay that run and report if the reviewer cannot post.
 
-Read the signal on the forge item and verify its author and head. Pass that evidence to the
-[executable adapter or documented landing process](repo-policy.md#landing-adapter) as `--attestation FILE`
-and follow its `action:` line.
+Pass live signal evidence as `--attestation FILE` through the [landing process](repo-policy.md#landing-adapter) and follow its `action:` line.
 
 *Done when*: `land-check` accepts both effective attempts and the current review with a clean or non-blocking decision, or landing is held.

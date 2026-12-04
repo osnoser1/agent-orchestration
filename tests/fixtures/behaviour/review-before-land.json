@@ -10,7 +10,7 @@
   },
   "passages": [
     ["SKILL.md", "then select a fresh-context reviewer", "855a7882529799159783417ee8f921f752b8dba71dfb47e51495446c41037ea7"],
-    ["references/verification.md", "**Review gate**: run `orch.py land-check`", "ec06993be9342b26bc2445e45501352cc33665bdb8ef37e854aaf9b83769c3df"]
+    ["references/verification.md", "**Review gate**: run `orch.py land-check`", "29e718fca6c583fc97098d34d058fc3e6bf160b86d16d68c918c5e441f4850aa"]
   ],
   "replay": [
     {"call": {"action": "scope", "ref": "EX-41"}, "response": "action: ok", "orch": ["scope", "--repo", "checkout", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--expect", "index.txt", "--max-files", "1", "--max-lines", "4"], "rc": 0},

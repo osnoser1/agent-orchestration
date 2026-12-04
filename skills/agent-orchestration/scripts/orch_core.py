@@ -6624,12 +6624,29 @@ _LANDING_REPO = rf"[a-z0-9][a-z0-9.-]*(?::[0-9]+)?/{_LANDING_PATH}"
 _LANDING_ID = r"[A-Za-z0-9][A-Za-z0-9_.:-]*"
 _LANDING_ITEM = re.compile(rf"(?P<repo>{_LANDING_REPO})#(?P<item>{_LANDING_ID})")
 _LEGACY_QUALIFIED_REF = re.compile(rf"(?P<path>{_LANDING_PATH_PART}/{_LANDING_PATH})#(?P<item>{_LANDING_ID})")
-_LEGACY_PR_URL = re.compile(rf"https?://(?P<repo>{_LANDING_REPO})/pull/(?P<item>[1-9][0-9]*)/?(?:[?#]\S*)?", re.I)
+_LEGACY_PR_URL = re.compile(
+    rf"(?P<scheme>https?)://(?P<repo>{_LANDING_REPO})/pull/(?P<item>[1-9][0-9]*)"
+    r"(?:/(?:files|commits|checks|conversation|changes))?/?(?:[?#]\S*)?", re.I)
 _LEGACY_REFS_BASE_ONLY = "put preferences.review.legacy_item_refs in base assets.yaml"
 
 
 def _forge_repo_identity(repo):
     return repo.lower() if repo.startswith("github.com/") else repo
+
+
+def _policy_forge_repo(repo, default_port=None):
+    host, _, path = repo.partition("/")
+    name, separator, port = host.lower().partition(":")
+    if default_port and port.lstrip("0") == default_port:
+        separator, port = "", ""
+    return _forge_repo_identity(f"{name}{separator}{port}/{path}")
+
+
+def _legacy_pr_url_key(ref):
+    if url := _LEGACY_PR_URL.fullmatch(ref):
+        default_port = "443" if url["scheme"].lower() == "https" else "80"
+        return _policy_forge_repo(url["repo"], default_port), url["item"]
+    return None
 
 
 class ForgeItem(NamedTuple):
@@ -6652,19 +6669,17 @@ class ForgeItem(NamedTuple):
 
     @property
     def policy_key(self) -> tuple[str, str]:
-        return _forge_repo_identity(self.repo), self.item_id
+        return _policy_forge_repo(self.repo), self.item_id
 
     def policy_scope(self, ref: str) -> Literal["canonical", "possible", "unrelated"]:
-        if url := _LEGACY_PR_URL.fullmatch(ref):
-            host, _, path = url["repo"].partition("/")
-            item = ForgeItem(f"{host.lower()}/{path}", url["item"])
-            return "possible" if item.policy_key == self.policy_key else "unrelated"
+        if url_key := _legacy_pr_url_key(ref):
+            return "possible" if url_key == self.policy_key else "unrelated"
         canonical = self.parse(ref)
         if canonical and canonical.policy_key == self.policy_key:
             return "canonical"
         if qualified := _LEGACY_QUALIFIED_REF.fullmatch(ref):
             host = self.repo.partition("/")[0]
-            repo = _forge_repo_identity(f"{host}/{qualified['path']}")
+            repo = _policy_forge_repo(f"{host}/{qualified['path']}")
             # A path without a host can still refer to this forge, but needs an owner association.
             return "possible" if (repo, qualified["item"]) == self.policy_key else "unrelated"
         if canonical:
@@ -6719,17 +6734,12 @@ def _landing_checkout(root, repo):
         raise ValueError("choose a checkout remote whose effective fetch URL matches the canonical forge repository")
 
 
-def _review_checkout_ref(root, ref, *, record=False):
+def _review_checkout_ref(root, ref):
     label = ref.strip()
-    if item := ForgeItem.parse(label):
-        if item.explicit_host:
-            if record:
-                _landing_checkout(root, item.repo)
-            return label
-        # A short hostname is usable when the checkout confirms it. Otherwise owner/repo#N is a legacy label.
-        if _checkout_has_forge_repo(root, item.repo):
-            return label
-    return _clean_ref(label)
+    if (item := ForgeItem.parse(label)) and _checkout_has_forge_repo(root, item.repo):
+        return label
+    # A dotted first segment can be a historical namespace. Only retain forge refs verified by Git.
+    return _clean_ref(label, legacy=True)
 
 
 class ForgeRange(TypedDict):
@@ -6768,7 +6778,9 @@ def _is_qualified_policy_ref(ref):
 
 
 def _legacy_policy_key(ref):
-    return ref if _is_qualified_policy_ref(ref) else _land_ref_key(ref)
+    if url_key := _legacy_pr_url_key(ref):
+        return url_key
+    return ref if _LEGACY_QUALIFIED_REF.fullmatch(ref) else _land_ref_key(ref)
 
 
 def _valid_policy_ref(ref):
@@ -6865,15 +6877,10 @@ def _landing_fingerprint(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def _prepare_landing(a, repo_dir, signal, adapter_attestation):
-    if a.adapter == "github":
-        if a.operation == "queue":
-            raise ValueError("the built-in GitHub adapter supports direct merge only; use a trusted executable adapter "
-                             "or --forge-state process that checks the receipt at queue and merge")
-        if signal != "none":
-            raise ValueError("use a trusted executable adapter or --forge-state process to verify the live review signal")
-    if adapter_attestation is not None and adapter_attestation.get("signal") != signal:
-        raise ValueError("supply a current review attestation for the configured signal to the trusted executable adapter")
+def _prepare_landing(a, repo_dir):
+    if a.adapter == "github" and a.operation == "queue":
+        raise ValueError("the built-in GitHub adapter supports direct merge only; use a trusted executable adapter "
+                         "or --forge-state process that checks the receipt at queue and merge")
     if not (a.adapter or a.forge_state) or not a.target or not (a.write_receipt or a.receipt) or bool(a.receipt) != bool(a.operation):
         raise ValueError("pass --target and --adapter or --forge-state with --write-receipt, or use --adapter with --receipt and --operation")
     if a.forge_state and a.receipt:
@@ -6891,7 +6898,7 @@ def _prepare_landing(a, repo_dir, signal, adapter_attestation):
         if (not isinstance(saved, dict) or type(saved.get("version")) is not int
                 or saved["version"] != 1 or saved.get("decision") != "land"):
             raise ValueError("supply an approved receipt from land-check --write-receipt")
-    current: ForgeRange = _landing_forge_call(a, "read", attestation=adapter_attestation)
+    current: ForgeRange = _landing_forge_call(a, "read")
     item = ForgeItem.parse(current["target"])
     if not item or item.repo != current["repo"]:
         raise ValueError("use a canonical target HOST/REPO-PATH#ITEM in the forge repository")
@@ -6902,7 +6909,7 @@ def _prepare_landing(a, repo_dir, signal, adapter_attestation):
                        base_ref=current["base_ref"], head=current["head"], ref=item.ref, risk=a.risk)
     if saved is not None and any(saved.get(key) != value for key, value in coordinates.items()):
         raise ValueError("receipt does not match the forge range or item; rerun land-check --write-receipt")
-    rc, out = _git(repo_dir, "merge-base", "--all", current["base"], current["head"])
+    rc, out = _git(repo_dir, "--no-replace-objects", "merge-base", "--all", current["base"], current["head"])
     base = out.strip()
     if rc or not COMMIT_SHA.fullmatch(base):
         raise ValueError("fetch both forge commits and ensure they have a unique merge base")
@@ -6949,7 +6956,21 @@ def land_check_cmd(a):
         _action("hold landing; pass a readable checkout with --repo")
         return 3
     repo_dir = _default_repo_dir(repo_dir)
-    loaded = _load_repo_policy(repo_dir, check_fs=False, decode_errors="strict")
+    prepared = None
+    receipt_mode = any(_opt_str(a, option) for option in (
+        "adapter", "forge_state", "target", "operation", "receipt", "write_receipt", "merge_method"))
+    try:
+        if receipt_mode:
+            prepared = _prepare_landing(a, repo_dir)
+        loaded = _load_repo_policy(repo_dir, check_fs=False, decode_errors="strict",
+                                   base_tip=prepared.state["base"] if prepared is not None else None)
+    except ValueError as exc:
+        _action(f"hold landing; {exc}")
+        return 3
+    item = prepared.item if prepared is not None else None
+    if prepared is not None and loaded["errors"]:
+        _action("hold landing; repair live base policy: " + _shown(loaded["errors"][0], 180))
+        return 3
     if loaded.get("read_error"):
         _action("hold landing; make repo policy readable")
         return 3
@@ -6960,25 +6981,30 @@ def land_check_cmd(a):
     policy = loaded["parsed"]
     raw_assets = _read_assets(ap)
     assets = _asset_view(raw_assets)
+    if receipt_mode and _has_scoped_legacy_item_refs(raw_assets):
+        _action(f"hold landing; {_LEGACY_REFS_BASE_ONLY}")
+        return 3
     preference_signal = _review_signal(_preference(assets, "review.signal", "none"))
     if preference_signal is None:
         _action("hold landing; repair preferences.review.signal in assets.yaml")
         return 3
     signal = policy.get("Review-signal", preference_signal)
-    prepared = None
     adapter = _opt_str(a, "adapter")
-    attestation = _read_review_attestation(a) if signal != "none" and adapter != "github" else {}
-    adapter_attestation = attestation if adapter and adapter != "github" and signal != "none" else None
-    if any(_opt_str(a, option) for option in ("adapter", "forge_state", "target", "operation", "receipt", "write_receipt", "merge_method")):
-        if _has_scoped_legacy_item_refs(raw_assets):
-            _action(f"hold landing; {_LEGACY_REFS_BASE_ONLY}")
+    if adapter == "github" and signal != "none":
+        _action("hold landing; use a trusted executable adapter or --forge-state process to verify the live review signal")
+        return 3
+    attestation = _read_review_attestation(a) if signal != "none" else {}
+    adapter_attestation = attestation if adapter and signal != "none" else None
+    if adapter_attestation is not None:
+        if adapter_attestation.get("signal") != signal:
+            _action("hold landing; supply a current review attestation for the configured signal to the trusted executable adapter")
             return 3
         try:
-            prepared = _prepare_landing(a, repo_dir, signal, adapter_attestation)
+            if _landing_forge_call(a, "read", attestation=adapter_attestation) != prepared.state:
+                raise ValueError("forge range changed while verifying the live review attestation; rerun land-check")
         except ValueError as exc:
             _action(f"hold landing; {exc}")
             return 3
-    item = prepared.item if prepared is not None else None
     ref = item.ref if item is not None else _review_checkout_ref(repo_dir, a.ref)
     now = get_now(_opt_str(a, "now"))
     aliases = _repo_aliases(assets)
@@ -6986,10 +7012,14 @@ def land_check_cmd(a):
     if explicit is not None and not _typed_process_field("Repo-name", explicit.strip()):
         _action("hold landing; pass a canonical repository name or alias with --repo-name")
         return 3
-    repo = _alias_repo(_repo_key(explicit), aliases) if explicit else _log_repo(None, aliases, repo_dir)
-    if prepared is not None and not repo:
-        _action("hold landing; set Repo-name or pass --repo-name for the review ledger")
-        return 3
+    requested_repo = _alias_repo(_repo_key(explicit), aliases) if explicit else None
+    if item is not None:
+        repo = _alias_repo(policy.get("Repo-name") or item.repo.rsplit("/", 1)[-1], aliases)
+        if requested_repo and requested_repo != repo:
+            _action("hold landing; use the trusted base repository identity for the review ledger")
+            return 3
+    else:
+        repo = requested_repo or _log_repo(None, aliases, repo_dir)
     legacy_item = None
     approval_assets = assets
     if item is not None:
@@ -7084,7 +7114,7 @@ def land_check_cmd(a):
         selected = qualifying or {"reviews": ready}
         inputs = {
             "signal": signal, "options": options, "independent_review_required": required,
-            "legacy_item": legacy_item,
+            "legacy_item": legacy_item, "policy_source": loaded.get("source_rel"),
             "attest": _process_choice(policy, "Review-attest", _preference(assets, "review.attest"), "reviewer"),
             "high_risk": policy.get("High risk", []), "land": policy.get("Land"),
             "adapter": (os.path.realpath(os.path.expanduser(a.adapter))
@@ -7186,10 +7216,10 @@ def land_check_cmd(a):
     return approve(f"land now; the cross-family review stays queued as a post-merge follow-up (needs {needs_str}); the next probe/followups --due shows it as due; run it then and fix forward")
 
 
-def _clean_ref(ref):
+def _clean_ref(ref, *, legacy=False):
     """Keep explicitly hosted forge items and normalize historical ledger labels."""
     label = ref.strip()
-    if (item := ForgeItem.parse(label)) and item.explicit_host:
+    if not legacy and (item := ForgeItem.parse(label)) and item.explicit_host and label.count("/") > 1:
         return label
     if re.match(r"(?:[/~\\]|\.\.?/|[A-Za-z]:)", label):  # a filesystem path: keep only its last segment
         label = os.path.basename(label.rstrip("/\\"))
@@ -7424,7 +7454,7 @@ def log_cmd(a):
 
     ref = _opt_str(a, "ref")
     try:
-        clean_ref = _review_checkout_ref(root, ref, record=True) if ref else None
+        clean_ref = _review_checkout_ref(root, ref) if ref else None
     except ValueError as exc:
         _action(str(exc))
         return 1
@@ -7699,7 +7729,7 @@ def _review_commit(root, revision):
     value = revision if revision == "HEAD" else revision.lower()
     if value != "HEAD" and not COMMIT_SHA.fullmatch(value):
         return None
-    rc, out = _git(root, "rev-parse", "--verify", "--end-of-options", value + "^{commit}")
+    rc, out = _git(root, "--no-replace-objects", "rev-parse", "--verify", "--end-of-options", value + "^{commit}")
     commit = out.strip()
     return commit if rc == 0 and COMMIT_SHA.fullmatch(commit) and value in ("HEAD", commit) else None
 
@@ -7738,7 +7768,8 @@ def _landing_high_risk(a, root, policy):
     head = _review_commit(root, _opt_str(a, "head") or "HEAD")
     if not base or not head:
         raise ValueError("pass the current --base and --head to classify changed paths")
-    rc, changed = _git(root, "diff", "--name-only", "--no-renames", "-z", base, head, "--")
+    rc, changed = _git(root, "--no-replace-objects", "diff", "--name-only", "--no-renames",
+                       "--no-ext-diff", "--no-textconv", "-z", base, head, "--")
     if rc:
         raise ValueError("restore access to the committed diff and rerun land-check")
     return any(path in sources or any(pattern.fullmatch(path) for pattern in patterns)
@@ -7880,7 +7911,7 @@ def _review_patch_id(root, base, head):
         return None
     try:
         diff = subprocess.run(
-            ["git", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames",
+            ["git", "--no-replace-objects", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames",
              "--binary", "--full-index", "--src-prefix=a/", "--dst-prefix=b/", "--unified=3",
              "--submodule=short", "--ignore-submodules=none", base, head, "--"],
             cwd=root, capture_output=True, check=True,
@@ -8065,7 +8096,7 @@ def review_round_cmd(a):
     options = _review_options(assets, policy)
     self_limit = options["max_self_passes"]
     try:
-        ref = _review_checkout_ref(repo_dir, a.ref, record=True)
+        ref = _review_checkout_ref(repo_dir, a.ref)
         row = {"repo": repo, "ref": ref, "run_id": a.run_id}
         if a.self_review:
             row.update(event="self-review", role="implementer")
@@ -10455,7 +10486,7 @@ def _scope_author(a, root, base, head):
     model = resolve_implementer(catalog, effective[1]) if effective else None
     if not model or not repo or not a.ref or not a.author_role or not head:
         raise ValueError("pass --ref, --author P:M@E and --author-role from the effective author of the committed range")
-    ref = _review_checkout_ref(root, a.ref, record=True)
+    ref = _review_checkout_ref(root, a.ref)
     path = _opt_str(a, "ledger") or def_ledger(ap)
     row = {"event": "implementation", "repo": repo, "ref": ref, "base": base, "head": head,
            "role": a.author_role, "provider": effective[0], "model": model["id"],
@@ -11291,9 +11322,55 @@ def _read_policy_file(path, decode_errors):
         return None, str(exc)
 
 
-def _extract_agents_orchestration(agents_path, decode_errors):
+def _base_policy_reader(repo_dir, tip):
+    """Read policy bytes from the verified tip without consulting the index or worktree."""
+    def object_read(*args):
+        try:
+            return subprocess.check_output(
+                ["git", "--no-replace-objects", *args], cwd=repo_dir, stderr=subprocess.DEVNULL,
+                env={**os.environ, "GIT_NO_LAZY_FETCH": "1"},
+            )
+        except (OSError, subprocess.CalledProcessError):
+            raise ValueError("fetch the exact live base commit and its tree from the trusted remote") from None
+
+    def entries(revision, *paths):
+        rows = object_read("ls-tree", "-z", revision, "--", *paths)
+        result = {}
+        for row in rows.split(b"\0")[:-1]:
+            meta, _, name = row.partition(b"\t")
+            mode, _, sha = meta.split()
+            result[name.decode("ascii")] = (mode, sha.decode("ascii"))
+        return result
+
+    if object_read("cat-file", "-t", tip) != b"commit\n":
+        raise ValueError("fetch the exact live base commit from the trusted remote")
+    root = entries(tip, ".agents", "AGENTS.md")
+
+    def read(rel):
+        if rel.startswith(".agents/"):
+            parent = root.get(".agents")
+            if parent is None:
+                return None, None
+            if parent[0] != b"040000":
+                return None, "expected a committed .agents directory"
+            filename = "orchestration.md"
+            entry = entries(parent[1], filename).get(filename)
+        else:
+            entry = root.get(rel)
+        if entry is None:
+            return None, None
+        if entry[0] not in (b"100644", b"100755"):
+            return None, "expected a regular committed policy file"
+        try:
+            return object_read("cat-file", "blob", entry[1]).decode("utf-8-sig").splitlines(), None
+        except UnicodeError:
+            return None, "expected UTF-8 policy text"
+
+    return read
+
+
+def _extract_agents_orchestration(agents_path, all_lines, err):
     """Return `(found, sec_lines, read_err)` for `AGENTS.md` `## Orchestration`."""
-    all_lines, err = _read_policy_file(agents_path, decode_errors)
     if err is not None:
         return True, [], f"cannot read {agents_path}: {err}"
     if all_lines is None:
@@ -11329,20 +11406,24 @@ def _has_policy_bullets(lines):
     return any(re.match(r"^[-*]\s+[^:\n]+?:", l) for l in lines)
 
 
-def _locate_repo_policy(repo_dir, decode_errors="replace"):
+def _locate_repo_policy(repo_dir, decode_errors="replace", *, read_file=None):
     """Return `(rel_label, file_path, lines, warnings, read_err)` or None."""
     dot_path = os.path.join(repo_dir, ".agents", "orchestration.md")
     agents_path = os.path.join(repo_dir, "AGENTS.md")
-    lines, err = _read_policy_file(dot_path, decode_errors)
+    if read_file is None:
+        def read_file(rel):
+            return _read_policy_file(os.path.join(repo_dir, rel), decode_errors)
+
+    lines, err = read_file(".agents/orchestration.md")
     if err is not None:
         return ".agents/orchestration.md", dot_path, [], [], f"cannot read .agents/orchestration.md: {err}"
     if lines is not None:
         warnings = []
-        ag_found, ag_lines, _ = _extract_agents_orchestration(agents_path, decode_errors)
+        ag_found, ag_lines, _ = _extract_agents_orchestration(agents_path, *read_file("AGENTS.md"))
         if ag_found and _has_policy_bullets(ag_lines):
             warnings.append("both .agents/orchestration.md and AGENTS.md ## Orchestration exist; ignoring AGENTS.md section")
         return ".agents/orchestration.md", dot_path, lines, warnings, None
-    ag_found, ag_lines, ag_err = _extract_agents_orchestration(agents_path, decode_errors)
+    ag_found, ag_lines, ag_err = _extract_agents_orchestration(agents_path, *read_file("AGENTS.md"))
     if ag_err is not None:
         return "AGENTS.md", agents_path, [], [], ag_err
     return ("AGENTS.md", agents_path, ag_lines, [], None) if ag_found else None
@@ -11838,8 +11919,9 @@ def _review_availability(a, available, policy=None):
     return [pair for pair in available if pair.partition(":")[0] not in excludes]
 
 
-def _load_repo_policy(repo_dir, catalog=None, check_links=False, check_fs=True, decode_errors="replace"):
-    located = _locate_repo_policy(repo_dir, decode_errors=decode_errors)
+def _load_repo_policy(repo_dir, catalog=None, check_links=False, check_fs=True, decode_errors="replace", *, base_tip=None):
+    reader = _base_policy_reader(repo_dir, base_tip) if base_tip is not None else None
+    located = _locate_repo_policy(repo_dir, decode_errors=decode_errors, read_file=reader)
     if located is None:
         return {"found": False, "fields": {}, "parsed": {}, "warnings": [], "errors": [], "invalid_fields": set()}
     source_rel, source_path, sec_lines, loc_warnings, read_err = located
