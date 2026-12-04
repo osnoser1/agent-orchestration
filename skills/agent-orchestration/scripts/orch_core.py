@@ -9881,8 +9881,13 @@ def failure_cmd(a):
     cls, hit, reset = classify_failure(message, now, known, refusals, refusal_text=refusal_text,
                                        time_zone=_preference(assets, "quota_reset_timezone"))
     evidence = _failure_evidence(message, text)
-    recorded = _refusal_run_recorded(ledger_path, _log_repo(None, _repo_aliases(assets), root=repo_dir), ref,
-                                     _opt_str(a, "role") or "reviewer", _opt_str(a, "run_id"))
+    recorded = False
+    if _opt_str(a, "run_id"):
+        try:
+            recorded = _refusal_run_recorded(ledger_path, _log_repo(None, _repo_aliases(assets), root=repo_dir), ref,
+                                             _opt_str(a, "role") or "reviewer", _opt_str(a, "run_id"))
+        except (_AssetsReadError, OSError, UnicodeError, ValueError):
+            recorded = False  # the refusal path reports repo or ledger problems itself
     if cls == "refusal" or recorded:
         # A run ID that already has a refusal row stays on the refusal path, whatever this call's text classifies as.
         _, family, model_family = _refusal_selectors(catalog, assets, provider, model, now)

@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import subprocess
 import sys
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -179,6 +180,16 @@ class OrchestrationRegressionTests(RetroWorkspace):
         self.assertIn("earlier refusals on this instance: 0/1; families refused: 1/2", out)
         self.assertEqual(len(self.rows()), before)
         self.assertEqual(len([r for r in self.rows() if r.get("run_id") == "r1"]), 1)
+
+    def test_failure_survives_non_utf8_origin(self):
+        repo = self.root / "repo"
+        repo.mkdir()
+        self.git("init", "-q", cwd=repo)
+        subprocess.run(["git", "remote", "add", "origin", os.fsencode(str(self.root)) + b"/caf\xe9.git"], cwd=repo, check=True)
+        for extra in ((), ("--run-id", "r1")):
+            rc, out = self.orch("failure", "Connection refused", "--ref", "odd", "--repo", str(repo), *extra)
+            self.assertNotIn("Traceback", out)
+            self.assertIn("action:", out.splitlines()[-1])
 
     def test_refusal_exclusions_are_capped(self):
         self.assets.write_text("preferences: {refusal: {retries: 0}}\n")
