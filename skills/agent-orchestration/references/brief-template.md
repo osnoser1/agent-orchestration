@@ -26,6 +26,6 @@ Resolve `OWNER_LANGUAGE` from assets, repo policy, then the owner's message lang
 
 The orchestrator owns independent review. Workers use tests and a diff read for `cheap` self-review. A worker may launch a reviewer only when the brief explicitly sets `full`. `none` adds no self-review beyond the brief's required verification.
 
-Require a child that creates or edits agent-facing docs (`AGENTS.md`, `CLAUDE.md`, skills, or references) to run the target repo's writing guide (or `writing-for-agents` when none exists) as review → fix → re-review, capped at 3 passes, with the rounds reported; the independent review repeats it (`references/verification.md`). `## Obstacles / not verified` lists skipped checks, missing tools, unverified branches, residual doc-review findings, or `"None"`.
+Require a child that creates or edits agent-facing docs (`AGENTS.md`, `CLAUDE.md`, skills, or references) to review → fix → re-review those docs using the target repo's writing guide when available, capped at 3 passes, with the rounds reported; the independent review repeats it (`references/verification.md`). `## Obstacles / not verified` lists skipped checks, missing tools, unverified branches, residual doc-review findings, or `"None"`.
 
 Give reviewers the same out-of-scope rule as implementers. At the cap, use the [review disposition](review.md#re-reviews-and-evidence-packs).

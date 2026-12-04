@@ -71,7 +71,6 @@ REPO_ROOT = os.path.dirname(HERE)
 
 SKILL_WORD_BUDGET = 1500  # SKILL.md body words
 AGENTS_MAX_LINES = 150
-VENDORED_PREFIXES = (".agents/skills/writing-for-agents/",)  # `npx skills update` owns these
 CAP = 10  # list items shown per rule unless --full
 RULE_FIX = {  # one fix hint per rule, joined into the closing `error: N problem(s); action: …` line
     "version": "restore matching version fields",
@@ -228,7 +227,7 @@ def semver_tuple(v):
 
 
 def list_md(root):
-    """Tracked (or untracked, not ignored) *.md files, minus vendored skills.
+    """Tracked (or untracked, not ignored) *.md files.
 
     Asks git first (`.git` is a file in worktrees and submodules); walks the tree only when git fails.
     """
@@ -242,7 +241,6 @@ def list_md(root):
     return sorted(
         p for p in rels
         if p.endswith(".md")
-        and not p.startswith(VENDORED_PREFIXES)
         and os.path.isfile(os.path.join(root, p))
     )
 
