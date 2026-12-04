@@ -73,14 +73,17 @@ class HarnessConformance(unittest.TestCase):
         outgoing = fixture["dispatch"] if harness == "t3" else {
             "instance": fixture["provider"], "model": "engine-a", "effort": "high", "tier": "default",
         }
-        settings.write_text(json.dumps({"settings": outgoing}), encoding="utf-8")
-        self.assertIn("action: dispatch pool-a/engine-a @ high", cli(*arguments, "--before-dispatch", settings))
+        request = json.loads(receipt.read_text())["id"]
+        binding = {"requestId": request, "destination": "project-example"}
+        settings.write_text(json.dumps({**binding, "settings": outgoing}), encoding="utf-8")
+        self.assertIn("action: dispatch pool-a/engine-a @ high",
+                      cli("select", "--receipt", receipt, "--before-dispatch", settings))
         observed = fixture["effective"] if harness == "t3" else {
             **fixture["effective"]["payload"], "instance": fixture["provider"], "service_tier": "default",
         }
-        settings.write_text(json.dumps({"settings": observed}), encoding="utf-8")
+        settings.write_text(json.dumps({**binding, "threadId": evidence["thread"], "settings": observed}), encoding="utf-8")
         result = cli("log", "--receipt", receipt, "--read-back", settings, want=3 if harness == "t3" else 0)
-        self.assertIn("action: reconfigure" if harness == "t3" else "action: continue", result)
+        self.assertIn("reconfigure model" if harness == "t3" else "action: continue", result)
         row = json.loads(ledger.read_text(encoding="utf-8"))
         self.assertEqual(row["effective"], evidence["effective"])
         self.assertEqual(row["dispatch"]["id"], json.loads(receipt.read_text(encoding="utf-8"))["id"])

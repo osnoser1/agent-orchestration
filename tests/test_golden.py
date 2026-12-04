@@ -327,6 +327,10 @@ def run_case(argv):
             body = body.replace(src, dst)
         if argv[0] == "schedule-codex":
             body = body.replace(sys.executable, "<PYTHON>")
+        if argv[0] == "launch":
+            body = re.sub(r"ao-[0-9a-f]{32}", "<REQUEST>", body)
+            body = re.sub(r"orch-[0-9a-f]{24}", "<PHASE-REF>", body)
+            body = re.sub(r"dispatch-[0-9a-f]{32}", "<ITEM-REF>", body)
         for placeholder, commit in revisions.items():
             body = body.replace(commit, placeholder)
         return normalize_skill_update(body)

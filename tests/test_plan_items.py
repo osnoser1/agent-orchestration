@@ -626,26 +626,32 @@ class PlanItems(unittest.TestCase):
             "rubric: {size: 0, uncertainty: 0, deps: 0, consequences: 0, verification: 0, coordination: 0}\n"
         )
         output = self.run_orch("launch", spec, "--no-probe")
-        command = next(line for line in output.splitlines() if line.startswith("log: "))
-        flags = shlex.split(command)[3:]
-        supplied = [v.replace("<P:M@E>", "codex:gpt-6.2-sol@unknown") for v in flags]
-        if "--assets" in supplied:
-            pos = supplied.index("--assets")
-            del supplied[pos:pos + 2]
-        ref = flags[flags.index("--ref") + 1]
-        payload = json.loads((self.root / "phase.payload.json").read_text())
+        ref = next(line.removeprefix("ref: ") for line in output.splitlines() if line.startswith("ref: "))
+        receipt = next(line.removeprefix("receipt: ") for line in output.splitlines() if line.startswith("receipt: "))
+        draft = self.root / "phase.payload.json"
+        payload = json.loads(draft.read_text())
+        payload["projectId"] = "project-example"
+        draft.write_text(json.dumps(payload))
+        self.assertIn("call t3_thread_launch", self.run_orch("select", "--receipt", receipt, "--before-dispatch", draft))
         self.assertIn(f"--role orchestrator --ref {ref}", payload["message"])
         self.assertIn("native notices in the same turn", payload["message"])
-        select = ("log", *supplied)
+        observed = self.root / "observed.json"
+        settings = dict(payload["modelSelection"])
+        efforts = [option["value"] for option in settings["options"] if option["id"] == "reasoningEffort"]
+        settings["options"] = [option for option in settings["options"] if option["id"] != "reasoningEffort"]
+        observed.write_text(json.dumps({"settings": settings, "clientRequestId": payload["clientRequestId"],
+                                        "projectId": payload["projectId"], "threadId": "phase-thread",
+                                        "runId": "phase-run", "unobservable": ["effort"]}))
+        select = ("log", "--receipt", receipt, "--read-back", observed)
         close = ("log", "--ref", ref, "--role", "orchestrator", "--outcome", "ok", "--handback", "--repo", self.root.name)
-        self.run_orch(*select)
+        self.assertIn("unsupported read-back", self.run_orch(*select))
         self.run_orch(*close)
-        self.assertIn("select already logged", self.run_orch(*select))
+        self.assertIn("unsupported read-back", self.run_orch(*select))
         self.assertIn("complete already logged", self.run_orch(*close))
         history = self.run_orch("history", "--role", "orchestrator", "--by", "model,effort")
         self.assertIn("unknown", history)
         ledger = [json.loads(line) for line in (self.root / "ledger.jsonl").read_text().splitlines()]
-        target_effort = supplied[supplied.index("--effort") + 1]
+        target_effort, = efforts
         self.assertEqual([(r["event"], r["effort"], r["effective"], r["surface"]) for r in ledger],
                          [(ev, target_effort, "codex:gpt-6-2-sol@unknown", "conversation")
                           for ev in ("select", "complete")])

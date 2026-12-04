@@ -1,4 +1,4 @@
 ---
 bump: minor
 ---
-- Bind worker dispatch and resume settings to selection receipts, recheck spend eligibility before use, and log harness read-back with a reconfiguration decision.
+- Use one selection receipt for launches, resumes, and model switches. Recheck outgoing settings and spend before sending, then record same-run evidence and any reconfiguration in the decision ledger.

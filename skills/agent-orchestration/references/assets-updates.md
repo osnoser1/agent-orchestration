@@ -23,6 +23,6 @@ To record manually observed quota, enter `used_percent`, `window`, `resets_at`, 
 
 ## Approval windows
 
-Use a target string or a map with `target` and optional `until`. For a fixed deadline, use an ISO 8601 timestamp with an offset. Use `reset` or a window selector like `reset:7d` for a quota-window grant. Run `orch.py check` and follow its final line, then run `orch.py probe`. Run [`orch.py select --before-dispatch`](harnesses.md#service-tier-at-dispatch) and follow its `action:` line.
+Use a target string or a map with `target` and optional `until`. For a fixed deadline, use an ISO 8601 timestamp with an offset. Use `reset` or a window selector like `reset:7d` for a quota-window grant. Run `orch.py check` and follow its final line, then run `orch.py probe`. At send time follow the [receipt preflight](harnesses.md#service-tier-at-dispatch).
 
 Edit `assets.yaml` in place, preserve comments, update top-level `updated`, and confirm in one line. When the file is missing, seed it from `assets/assets.example.yaml` with only the providers the user named. Keep personal data outside git repositories.

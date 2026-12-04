@@ -7,7 +7,7 @@
     "labels": ["retro", "retro:pr-only"]
   },
   "passages": [
-    ["references/improvement.md", "include the publish lane in the brief", "3193ee3ad3136659622e4eb103793c940f9c64cf42635f9f2db8ae493503a446"]
+    ["references/improvement.md", "include the publish lane in the brief", "9ace76f822739fb908b8eb780f0e41b0c9bdae5de6561138a78d78437434efb2"]
   ],
   "replay": [
     {

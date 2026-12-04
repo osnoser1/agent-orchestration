@@ -59,9 +59,13 @@ If a preferred offer is exhausted, apply `preferences.ui_fallback` (default `pro
 
 Add entries under top-level `followups` in [assets](../assets/assets.example.yaml), using the same `ref` for the work item. For deferred launch or quota recovery, use `kind: resume` and set `needs` to the required offer. Set `after` to the scheduled retry time with a UTC offset if known. Set `on_recovery: true` for a quota lockout that may clear early. Before resuming, confirm current discovery contains a usable offer matching `needs`, and honor `after` for scheduled deferrals. Keep one resume per ref and remove it after verifying that it started.
 
-### Service tier
+### Dispatch, resume and service tier
 
-Use `default` for standard routing. Use `fast` for standing owner approval, or `fast-when-approved` while a matching grant in `preferences.approved_fast` is active. Match the grant to the canonical provider pool and verify its [expiry](assets-updates.md#approval-windows). A reset-based grant needs a recorded deadline. If the grant is missing, pending, expired, or unverifiable, use the standard tier. Pass and verify the tier using the [harness matrix](harnesses.md#harness-matrix). Apply temporary fast grants per dispatch, keeping the persistent provider setting at standard.
+Use `default` for standard routing. Use `fast` for standing owner approval, or `fast-when-approved` while a matching grant in `preferences.approved_fast` is active. Match the grant to the canonical provider pool and verify its [expiry](assets-updates.md#approval-windows). A reset-based grant needs a recorded deadline. If the grant is missing, pending, expired, or unverifiable, use the standard tier. Apply temporary fast grants per dispatch and keep the persistent provider setting at standard.
+
+Immediately before a send or recovery, recheck quota, offers and approval at the current time. Pin the exact instance, model route and effort. Establish the outgoing tier through an explicit option or verified parent inheritance on a harness that can spend at a paid tier. If the tier cannot be established, hold that send.
+
+Read back native settings for the dispatched thread and run. Use a manual log with the item ref, request, effective settings and any evidence gaps. Prefer executed model and tier evidence over configuration. Match instance, model route, effort and tier manually. Resolve mismatches before further work. For T3, send the verified settings directly to the harness tool. For Codex CLI use `codex exec --json` with `--model`, `-c model_reasoning_effort=...` and `-c service_tier=...`. For a resume use `codex exec resume --json` with the same overrides and the original session ID.
 
 ### Reviewer selection
 

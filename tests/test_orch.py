@@ -6705,34 +6705,48 @@ class TestLaunchSpec(unittest.TestCase):
         self.assertIn("requested: codex:gpt-6.2-sol@medium", out)
         self.assertIn("ladder: codex/gpt-6.2-sol @ medium -> codex/gpt-6.2-sol @ high ; provider switch: claudeAgent/claude-opus-5-5 @ high", out)
         self.assertIn(f"payload: {payload_path}", out)
-        self.assertRegex(out, r"log: orch\.py log .*--role orchestrator .*--ref orch-[a-f0-9]{24}")
-        self.assertIn("--requested codex:gpt-6.2-sol@medium --effective <P:M@E>", out)
         action = out.strip().splitlines()[-1]
-        location = payload_path if payload_path in action else "the payload: path above"
         self.assertLessEqual(len(action), 350, action)
-        self.assertEqual(
-            action,
-            f"action: call t3_thread_launch with the JSON in {location}; then read the new thread's model "
-            "(t3_thread_configure with only threadId) and run the log: line above with --effective <P:M@E> filled in",
-        )
-
-        # Parse the emitted log: line, fill in <what the thread reports>, and run orch.py log with it
-        log_line = next(l for l in out.splitlines() if l.startswith("log: orch.py log "))
-        filled = log_line[len("log: orch.py "):].replace("<P:M@E>", "codex:gpt-6.2-sol@medium")
-        ledger_path = os.path.join(self.tmp.name, "parsed-ledger.jsonl")
-        parsed_log_args = orch.build_parser().parse_args(filled.split() + ["--ledger", ledger_path, "--assets", self.assets, "--now", "2026-11-20T21:00:00Z"])
-        rc_l, out_l = _run(orch.log_cmd, parsed_log_args)
+        self.assertIn("orch.py select --receipt", action)
+        self.assertIn("--before-dispatch", action)
+        receipt = next(line.removeprefix("receipt: ") for line in out.splitlines() if line.startswith("receipt: "))
+        with open(payload_path, encoding="utf-8") as fh:
+            payload = json.load(fh)
+        payload["projectId"] = "project-example"
+        _write(payload_path, json.dumps(payload))
+        before = orch.build_parser().parse_args(["select", "--receipt", receipt, "--before-dispatch", payload_path,
+                                                  "--now", "2026-11-20T21:00:00Z"])
+        incorrect = {**payload, "settings": payload["modelSelection"],
+                     "modelSelection": {**payload["modelSelection"], "instanceId": "other"}}
+        _write(payload_path, json.dumps(incorrect))
+        rc_b, output = _run(orch.select, before)
+        self.assertEqual(rc_b, 1, output)
+        self.assertIn("actual modelSelection", output)
+        _write(payload_path, json.dumps(payload))
+        rc_b, output = _run(orch.select, before)
+        self.assertEqual(rc_b, 0, output)
+        checked = Path(next(line.removeprefix("checked payload: ") for line in output.splitlines()
+                            if line.startswith("checked payload: ")))
+        self.assertEqual(payload, json.loads(checked.read_text()))
+        self.assertIn("action: call t3_thread_launch now with the checked payload", output)
+        capture_path = os.path.join(self.tmp.name, "observed.json")
+        _write(capture_path, json.dumps({
+            "clientRequestId": payload["clientRequestId"], "projectId": payload["projectId"],
+            "threadId": "child-example", "runId": "run-example", "settings": payload["modelSelection"],
+        }))
+        log_args = orch.build_parser().parse_args(["log", "--receipt", receipt, "--read-back", capture_path,
+                                                   "--now", "2026-11-20T21:00:00Z"])
+        rc_l, out_l = _run(orch.log_cmd, log_args)
         self.assertEqual(rc_l, 0, out_l)
-        with open(ledger_path, encoding="utf-8") as fh:
-            logged_row = json.loads(fh.read().strip())
+        self.assertIn("action: continue", out_l)
+        ledger_path = Path(self.assets).with_name("ledger.jsonl")
+        logged_row = json.loads(ledger_path.read_text())
         self.assertEqual(logged_row["repo"], "agent-orchestration")
         self.assertEqual(logged_row["role"], "orchestrator")
         self.assertEqual(logged_row["surface"], "conversation")
         self.assertEqual(logged_row["requested"], "codex:gpt-6-2-sol@medium")
         self.assertEqual(logged_row["effective"], "codex:gpt-6-2-sol@medium")
 
-        with open(payload_path, encoding="utf-8") as fh:
-            payload = json.load(fh)
         self.assertIn("--ref " + logged_row["ref"], payload["message"])
         self.assertEqual(payload["title"], "agent-orchestration: orchestrator role PRs")
         self.assertEqual(
@@ -6750,10 +6764,8 @@ class TestLaunchSpec(unittest.TestCase):
             payload["workspaceStrategy"],
             {"type": "worktree", "baseRef": "origin/main", "startFromOrigin": True},
         )
-        self.assertEqual(
-            payload["clientRequestId"],
-            "launch-agent-orchestration-orchestrator-role-prs-codex-gpt-6.2-sol-medium-202611202100",
-        )
+        self.assertRegex(payload["clientRequestId"], r"^ao-[a-f0-9]{32}$")
+        self.assertEqual(logged_row["dispatch"]["id"], payload["clientRequestId"])
         msg = payload["message"]
         header, sep, body = msg.partition("\n\n")
         self.assertEqual(sep, "\n\n")
@@ -6777,11 +6789,10 @@ class TestLaunchSpec(unittest.TestCase):
                 "workspace: worktree from origin/main; children shared",
                 "SERVICE_TIER: default; native subagents inherit this tier",
                 "rubric: size=2,uncertainty=1,deps=2,consequences=1,verification=1,coordination=2 (hard/medium)",
-                "verify: compare the provider instance, model, effort, and service tier after launch (references/harnesses.md)",
+                "verify: follow the dispatch receipt and same-run read-back (references/harnesses.md)",
                 "OWNER_LANGUAGE: the owner's message language",
                 f"phase close or handback: run orch.py log --role orchestrator --ref {logged_row['ref']} "
                 f"--repo agent-orchestration --assets {assets_arg} --outcome <outcome> [--handback]",
-                "ledger: log effective effort as @unknown when the harness cannot verify it",
                 "completion: handle native notices in the same turn; route non-notifying workers through the snapshot tick",
             ],
         )
@@ -6923,7 +6934,8 @@ class TestLaunchSpec(unittest.TestCase):
         rc, out = self._launch(rev_deg, name="deg-rev.launch.yaml")
         self.assertEqual(rc, 0, out)
         self.assertIn("[note] reviewer degraded: no other model meets T2; using the implementer's model in a fresh conversation. State this in the report.", out)
-        self.assertTrue(out.strip().splitlines()[-1].endswith("; state the reviewer degradation in the report"), out)
+        self.assertIn("; state the reviewer degradation in the report", out)
+        self.assertIn("--before-dispatch", out.strip().splitlines()[-1])
         with open(os.path.join(self.tmp.name, "deg-rev.payload.json"), encoding="utf-8") as fh:
             p_deg = json.load(fh)
         h_deg = p_deg["message"].partition("\n\n")[0].splitlines()

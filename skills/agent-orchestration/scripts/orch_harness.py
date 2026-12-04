@@ -3,7 +3,6 @@
 from copy import deepcopy
 import os
 import re
-from typing import NamedTuple, Optional
 
 
 _HARNESS_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -355,62 +354,3 @@ def configuration_issues(assets):
         _routines(scope, path, errors)
         _adapters(scope, path, errors)
     return errors, _duplicate_probe_notes(pools)
-
-
-class WorkerSettings(NamedTuple):
-    instance: Optional[str]
-    model: Optional[str]
-    effort: Optional[str]
-    tier: Optional[str]
-
-
-def worker_settings(evidence, effort_key, tier_key, normalize):
-    """Read direct settings or explicit, verified inheritance from an adapter capture."""
-    if not isinstance(evidence, dict) or not isinstance(evidence.get("settings"), dict):
-        raise ValueError("expected an adapter object with a settings map")
-    fields = WorkerSettings._fields
-    inherited = evidence.get("inherit", [])
-    if not isinstance(inherited, list) or any(field not in fields for field in inherited):
-        raise ValueError("inherit must list worker settings fields")
-
-    def read(raw):
-        options = raw.get("options", {})
-        if isinstance(options, list) and all(isinstance(row, dict) and isinstance(row.get("id"), str)
-                                             and "value" in row for row in options):
-            option_map = {row["id"]: row["value"] for row in options}
-            if len(option_map) != len(options):
-                raise ValueError("settings contain duplicate option IDs")
-            options = option_map
-        if not isinstance(options, dict):
-            raise ValueError("settings options must be a map or a list of id/value pairs")
-        model = raw.get("executedModel")
-        return {
-            "instance": [raw.get(key) for key in ("instance", "instanceId", "providerInstanceId")],
-            "model": [model if model is not None else raw.get("model")],
-            "effort": [raw.get("effort"), *(options.get(key) for key in dict.fromkeys(
-                (effort_key, "effort", "reasoningEffort", "thought_level", "model_reasoning_effort")
-            ) if key)],
-            "tier": [(raw.get("tier"), "tier"), (raw.get("service_tier"), "service_tier"),
-                     *((options.get(key), key) for key in dict.fromkeys(
-                         (tier_key, "serviceTier", "service_tier", "fastMode")
-                     ) if key)],
-        }
-
-    def raw_values(values, field):
-        return values[field] if field == "tier" else [(value, field) for value in values[field]]
-
-    direct = read(evidence["settings"])
-    parent = _map(evidence.get("parent"))
-    verified = parent.get("verified") is True and isinstance(parent.get("settings"), dict)
-    parent_values = read(parent["settings"]) if inherited and verified else None
-    values = {}
-    for field in fields:
-        raw = raw_values(direct, field)
-        if parent_values and field in inherited and all(value is None for value, _ in raw):
-            raw = raw_values(parent_values, field)
-        normalized = {normalize(field, value, key) for value, key in raw if value is not None}
-        normalized.discard(None)
-        if len(normalized) > 1:
-            raise ValueError(f"settings report conflicting values for {field}")
-        values[field] = next(iter(normalized), None)
-    return WorkerSettings(**values)
