@@ -9612,6 +9612,18 @@ def _refusal_select(a, role):
     return tokens
 
 
+def _refusal_row_provider(row):
+    """Provider instance a refusal row names, or None when the call gave none.
+
+    Rows without `provider_given` predate it and stored the placeholder `unknown` for an omitted --provider.
+    """
+    value = row.get("provider")
+    if not isinstance(value, str) or not value:
+        return None
+    given = row.get("provider_given")
+    return value if given is True or (given is None and value != "unknown") else None
+
+
 def _refusal_failure(a, path, repo_dir, assets, now, ref, evidence, family=None):
     repo = _log_repo(None, _repo_aliases(assets), root=repo_dir)
     role = _opt_str(a, "role") or "reviewer"
@@ -9631,24 +9643,25 @@ def _refusal_failure(a, path, repo_dir, assets, now, ref, evidence, family=None)
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
         with _file_lock(os.path.realpath(path) + ".refusals.lock"):
             # Retries count per provider instance; the family limit counts only families recorded on each row.
-            attempts, recorded, refused, families, unattributed = 0, False, set(), set(), 0
+            attempts, recorded, same_run, refused, families, unattributed = 0, False, False, set(), set(), 0
             for _, row in _ledger_entries(path, strict=True):
                 if (row.get("repo"), row.get("ref"), _entry_role(row)) != (repo, ref, role):
                     continue
                 if row.get("event") == "friction" and row.get("category") == "refusal":
-                    other = row.get("provider")
-                    if isinstance(other, str) and other:
+                    other = _refusal_row_provider(row)
+                    if other is not None:
                         refused.add(other)
-                    if isinstance(row.get("family"), str) and row["family"]:
+                    legacy_blank = other is None and "provider_given" not in row  # never a family
+                    if not legacy_blank and isinstance(row.get("family"), str) and row["family"]:
                         families.add(row["family"])
                     else:
                         unattributed += 1
-                    if other == provider:
-                        attempts += 1
-                        recorded |= bool(run and run == row.get("run_id"))
+                    attempts += other == provider
+                    if run and run == row.get("run_id"):
+                        recorded, same_run = True, same_run or other == provider
                 elif row.get("event") == "complete" and row.get("outcome") == "ok":
-                    attempts, recorded, refused, families, unattributed = 0, False, set(), set(), 0
-            if recorded:
+                    attempts, recorded, same_run, refused, families, unattributed = 0, False, False, set(), set(), 0
+            if same_run:
                 attempts -= 1
             else:
                 if provider is not None:
@@ -9662,7 +9675,8 @@ def _refusal_failure(a, path, repo_dir, assets, now, ref, evidence, family=None)
             step = "stop" if final else "retry" if attempts < limit else "switch"
             if not recorded:
                 row = {"event": "friction", "ts": now.isoformat(timespec="seconds"), "repo": repo, "ref": ref,
-                       "category": "refusal", "severity": "P2", "role": role, "provider": provider, "run_id": run,
+                       "category": "refusal", "severity": "P2", "role": role, "provider": provider,
+                       "provider_given": provider is not None, "run_id": run,
                        "note": f"provider refused the task; next: {step}", "failure_class": "refusal", **evidence}
                 _append_ledger(path, {**row, **({"model": model} if model else {}), **({"family": family} if family else {})})
     except (OSError, UnicodeError):
@@ -9681,9 +9695,9 @@ def _refusal_failure(a, path, repo_dir, assets, now, ref, evidence, family=None)
                  "accurately without hiding or changing it" if reword else "repeat the same brief")
         _action(f"retry on the same provider instance {where}: {brief}; use the new attempt's --run-id if it refuses")
     else:
-        excludes = " ".join(shlex.join(["--exclude-provider", p]) for p in sorted(refused))
-        rerun = (f"run orch.py {shlex.join(['select', *original, '--role', role])} {excludes}" if original is not None
-                 else f"rerun the original orch.py select for this item with the same inputs plus --role {role} {excludes}")
+        excludes = "".join(" " + shlex.join(["--exclude-provider", p]) for p in sorted(refused))
+        rerun = (f"run orch.py {shlex.join(['select', *original, '--role', role])}{excludes}" if original is not None
+                 else f"rerun the original orch.py select for this item with the same inputs plus --role {role}{excludes}")
         if not _FULL and len(rerun) > REFUSAL_COMMAND_CHARS:
             names = sorted(refused)
             rerun = ("rerun this failure call with the same --run-id and --full to print the select command excluding "

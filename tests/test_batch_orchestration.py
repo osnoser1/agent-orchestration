@@ -112,6 +112,34 @@ class OrchestrationRegressionTests(RetroWorkspace):
         self.assertNotIn("--exclude-provider", out)
         self.assertIsNone(self.rows()[-1]["provider"])
 
+    def test_refusal_reads_legacy_rows_without_a_provider(self):
+        rc, out = self.orch("failure", "finish_reason: content_filter", "--ref", "seed", "--model", "gpt-6-2-sol", "--run-id", "s")
+        repo = self.rows()[-1]["repo"]
+        legacy = {"event": "friction", "category": "refusal", "repo": repo, "ref": "legacy", "role": "reviewer",
+                  "provider": "unknown", "family": "openai", "run_id": "old-1", "note": "provider refused the task"}
+        with open(self.ledger, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(legacy) + "\n")
+        base = ("failure", "finish_reason: content_filter", "--ref", "legacy", "--model", "gpt-6-2-sol", "--full")
+        rc, out = self.orch(*base, "--run-id", "old-1")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(len([r for r in self.rows() if r.get("ref") == "legacy"]), 1)
+        self.assertIn("families refused: 0/2; unattributed refusals: 1", out)
+        self.assertIn("earlier refusals on this instance: 0/1", out)
+        rc, out = self.orch(*base, "--run-id", "new-1")
+        self.assertIn("families refused: 1/2", out)
+        self.assertIn("plus --role reviewer, then follow its action line", out)
+        self.assertNotIn("--exclude-provider", out)
+        row = self.rows()[-1]
+        self.assertEqual((row["provider"], row["provider_given"]), (None, False))
+        rc, out = self.orch(*base, "--provider", "unknown", "--run-id", "pool-1")
+        rc, out = self.orch(*base, "--provider", "unknown", "--run-id", "pool-2")
+        self.assertIn("--exclude-provider unknown", out)
+        self.assertEqual(self.rows()[-1]["provider_given"], True)
+        before = len(self.rows())
+        rc, out = self.orch(*base, "--provider", "unknown", "--run-id", "pool-2")
+        self.assertEqual(len(self.rows()), before)
+        self.assertIn("earlier refusals on this instance: 1/1", out)
+
     def test_refusal_exclusions_are_capped(self):
         self.assets.write_text("preferences: {refusal: {retries: 0}}\n")
         base = ("--ref", "many", "--known", ".*=>rerun", "--model", "gpt-6-2-sol")
