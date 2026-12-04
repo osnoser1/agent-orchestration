@@ -1,6 +1,6 @@
 ## Summary
 
-<!-- What changed? Add Closes #N for each resolved issue. -->
+<!-- What changed? Add Closes #N for each resolved issue. For guarded paths, add one changes/<branch-slug>.md fragment with its bump level and changelog bullets. -->
 
 ## Generality
 

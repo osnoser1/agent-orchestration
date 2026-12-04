@@ -24,6 +24,7 @@ if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 from tests._isolation import isolate_module as setUpModule, run_orch  # noqa: E402
 from tests.harness_fixture_evidence import t3_projection  # noqa: E402
+from tools.behaviour import normalize_skill_update  # noqa: E402
 
 SCRIPTS = os.path.join(REPO_ROOT, "skills", "agent-orchestration", "scripts")
 ORCH = os.path.join(SCRIPTS, "orch.py")
@@ -327,7 +328,7 @@ def run_case(argv):
             body = body.replace(sys.executable, "<PYTHON>")
         for placeholder, commit in revisions.items():
             body = body.replace(commit, placeholder)
-        return body
+        return normalize_skill_update(body)
 
 
 def render(argvs):

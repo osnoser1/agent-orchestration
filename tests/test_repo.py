@@ -91,44 +91,6 @@ def read(root, rel):
         return fh.read()
 
 
-LS_REMOTE = ("git", "ls-remote", "--tags", "origin", "refs/tags/v1.0.0", "refs/tags/v1.0.0^{}")
-LOCAL_TAG = ("git", "rev-parse", "--verify", "--quiet", "refs/tags/v1.0.0^{commit}")
-RELEASE_VIEW = ("gh", "release", "view", "v1.0.0", "--repo", "acme/widgets")
-
-
-class FakeRun:
-    """Stand-in for repo.sh: answers git/gh calls from a table and records them."""
-
-    def __init__(self, overrides=None):
-        self.answers = {
-            ("git", "status", "--porcelain"): (0, ""),
-            ("git", "rev-parse", "--abbrev-ref", "HEAD"): (0, "main\n"),
-            ("git", "fetch", "--quiet", "origin", "+refs/heads/main:refs/remotes/origin/main"): (0, ""),
-            ("git", "rev-parse", "HEAD"): (0, "abc123\n"),
-            ("git", "rev-parse", "--verify", "--quiet", "refs/remotes/origin/main^{commit}"): (0, "abc123\n"),
-            ("git", "remote", "get-url", "origin"): (0, "git@github.com:acme/widgets.git\n"),
-            LOCAL_TAG: (1, ""),
-            LS_REMOTE: (0, ""),
-            RELEASE_VIEW: (1, "release not found"),
-        }
-        self.answers.update(overrides or {})
-        self.calls = []
-
-    def __call__(self, argv, cwd):
-        self.calls.append(tuple(argv))
-        return self.answers.get(tuple(argv), (0, ""))
-
-
-def ok_check(root):
-    return repo.Report()
-
-
-def failing_check(root):
-    r = repo.Report()
-    r.error("links", "boom")
-    return r
-
-
 class TestRealRepo(unittest.TestCase):
     def test_check_passes_on_this_tree(self):
         self.assertEqual(repo.run_checks(REPO_ROOT).errors, [])
@@ -138,7 +100,7 @@ class TestRealRepo(unittest.TestCase):
         with contextlib.redirect_stdout(buf):
             rc = repo.main(["check", "--self-test", "--full"])
         self.assertEqual(rc, 0, buf.getvalue())
-        for rule in ("version", "harness", "links", "budget", "leak", "private-terms", "model", "pinned", "skills"):
+        for rule in ("version", "fragment", "harness", "links", "budget", "leak", "private-terms", "model", "pinned", "skills"):
             self.assertIn("%s fired" % rule, buf.getvalue())
 
     def test_harness_registry_is_alphabetical(self):
@@ -167,89 +129,6 @@ class TestCheckRules(unittest.TestCase):
         with open(path, "w", encoding="utf-8") as fh:
             fh.write("[bad](missing.md) /home/alice/x claude-opus-9-9\n")
         self.assertEqual(repo.run_checks(root).errors, [])
-
-
-class TestBump(unittest.TestCase):
-    def run_bump(self, root, version):
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            rc = repo.cmd_bump(root, version)
-        return rc, buf.getvalue()
-
-    def test_bump_rewrites_every_file_and_keeps_formatting(self):
-        root = fixture_dir(self)
-        before = {f: read(root, f) for f in (".claude-plugin/plugin.json", "skills/agent-orchestration/SKILL.md")}
-        rc, _ = self.run_bump(root, "1.2.0")
-        self.assertEqual(rc, 0)
-        for rel, text in before.items():
-            self.assertEqual(read(root, rel), text.replace("1.0.0", "1.2.0"))
-        self.assertEqual(repo.run_checks(root).errors, [])
-
-    def test_bump_preserves_crlf(self):
-        root = fixture_dir(self)
-        path = os.path.join(root, ".claude-plugin/plugin.json")
-        with open(path, "w", encoding="utf-8", newline="") as fh:
-            fh.write('{\r\n  "version": "1.0.0"\r\n}\r\n')
-        self.assertEqual(self.run_bump(root, "1.0.1")[0], 0)
-        self.assertEqual(read(root, ".claude-plugin/plugin.json"), '{\r\n  "version": "1.0.1"\r\n}\r\n')
-
-    def test_bump_refuses_bad_or_non_increasing_versions(self):
-        root = fixture_dir(self)
-        snapshot = read(root, ".claude-plugin/plugin.json")
-        for bad in ("1.0", "v1.0.1", "1.0.0", "0.9.9", "01.0.0", "1.0.1-rc1"):
-            rc, out = self.run_bump(root, bad)
-            self.assertEqual(rc, 1, bad)
-            self.assertIn("error:", out)
-        self.assertEqual(read(root, ".claude-plugin/plugin.json"), snapshot)
-
-    def test_bump_compares_numerically(self):
-        root = fixture_dir(self)
-        self.assertEqual(self.run_bump(root, "1.0.9")[0], 0)
-        self.assertEqual(self.run_bump(root, "1.0.10")[0], 0)
-        self.assertEqual(self.run_bump(root, "1.0.9")[0], 1)
-
-    def test_bump_refuses_when_files_disagree(self):
-        root = fixture_dir(self)
-        path = os.path.join(root, ".claude-plugin/plugin.json")
-        with open(path, "w", encoding="utf-8") as fh:
-            fh.write('{"version": "1.0.5"}\n')
-        before = read(root, "skills/agent-orchestration/SKILL.md")
-        self.assertEqual(self.run_bump(root, "2.0.0")[0], 1)
-        self.assertEqual(read(root, "skills/agent-orchestration/SKILL.md"), before)
-
-
-class TestBumpNext(unittest.TestCase):
-    def bump(self, root, part, tags="", rc=0, version=None):
-        lines = []
-        code = repo.cmd_bump(root, version, out=lines.append, part=part, run=lambda argv, cwd: (rc, tags))
-        return code, lines
-
-    def test_next_steps_above_the_higher_of_files_and_tags(self):
-        cases = [("patch", "", "1.0.1"), ("minor", "v0.9.0\n", "1.1.0"), ("major", "", "2.0.0"),
-                 ("patch", "v1.0.0\nv1.0.3\nv1.0.10\nnot-a-tag\nv2.0.0-rc1\n", "1.0.11"), ("minor", "v1.2.7\n", "1.3.0")]
-        for part, tags, want in cases:
-            root = fixture_dir(self)
-            code, lines = self.bump(root, part, tags)
-            self.assertEqual((code, lines[-1]), (0, "ok: bumped 2 file(s) 1.0.0 -> %s" % want), (part, tags))
-            self.assertIn('"version": "%s"' % want, read(root, ".claude-plugin/plugin.json"))
-
-    def test_next_and_explicit_version_are_exclusive(self):
-        root = fixture_dir(self)
-        for version, part in (("1.2.0", "patch"), (None, None)):
-            code, lines = self.bump(root, part, version=version)
-            self.assertEqual(code, 1)
-            self.assertIn("not both or neither", lines[0])
-        self.assertIn('"1.0.0"', read(root, ".claude-plugin/plugin.json"))
-
-    def test_next_refuses_when_git_tags_are_unreadable(self):
-        root = fixture_dir(self)
-        code, lines = self.bump(root, "patch", "fatal: not a git repository", rc=128)
-        self.assertEqual(code, 1)
-        self.assertIn("cannot list git tags", lines[0])
-
-    def test_cli_accepts_next(self):
-        a = repo.build_parser().parse_args(["bump", "--next", "minor"])
-        self.assertEqual((a.version, a.next), (None, "minor"))
 
 
 class TestPointers(unittest.TestCase):
@@ -360,31 +239,140 @@ class TestGoldenDiff(unittest.TestCase):
 
 
 class TestRelease(unittest.TestCase):
-    TAG = ("git", "tag", "-a", "v1.0.0", "-m", "Release v1.0.0", "abc123")
-    PUSH = ("git", "push", "origin", "refs/tags/v1.0.0")
-    GH = ("gh", "release", "create", "v1.0.0", "--repo", "acme/widgets", "--generate-notes", "--verify-tag")
-    ALL = [TAG, PUSH, GH]
-
-    def release(self, run, publish=False, check_fn=ok_check):
+    def prepare(self, mode=None, fragments=()):
         root = fixture_dir(self)
-        lines = []
-        rc = repo.cmd_release(root, publish, run, check_fn, out=lines.append)
-        return rc, lines
+        for path, text in fragments:
+            write(root, path, text)
+        if mode:
+            write(root, ".agents/orchestration.md", f"# Policy\n\n- release.mode: {mode}\n")
+        repo._git_repo(root, ("-b", "trunk"))
+        git(root, "config", "user.name", "fixture")
+        git(root, "config", "user.email", "fixture@example.com")
+        git(root, "config", "commit.gpgsign", "false")
+        remote = tempfile.mkdtemp(prefix="test-release-origin-")
+        self.addCleanup(shutil.rmtree, remote, True)
+        git(remote, "init", "--bare", "-q", "-b", "trunk")
+        git(root, "remote", "add", "origin", remote)
+        git(root, "push", "-q", "origin", "trunk")
+        return root, remote
 
-    def assertBlocked(self, run, message):
-        rc, lines = self.release(run, publish=True)
+    def run_release(self, root, publish, fail_pr=False, fail_release=False):
+        calls, lines = [], []
+
+        def run(argv, cwd):
+            calls.append(tuple(argv))
+            if argv == ["git", "remote", "get-url", "origin"]:
+                return 0, "https://github.com/acme/widgets.git\n"
+            if argv[:3] == ["env", "GOLDEN_UPDATE=1", sys.executable]:
+                return 0, ""
+            if argv[:3] == ["gh", "pr", "list"]:
+                return 0, ""
+            if argv[:3] == ["gh", "pr", "create"]:
+                return (1, "HTTP 502") if fail_pr else (0, "https://github.com/acme/widgets/pull/1\n")
+            if argv[:3] == ["gh", "release", "view"]:
+                return 1, "release not found"
+            if argv[:3] == ["gh", "release", "create"]:
+                return (1, "HTTP 502") if fail_release else (0, "")
+            return repo.sh(argv, cwd)
+
+        with patch.object(repo, "release_notice_lines", return_value=[]):
+            rc = repo.cmd_release(root, publish, run, out=lines.append)
+        return rc, lines, calls
+
+    def test_missing_or_invalid_fragments_block_publish(self):
+        cases = (
+            ((), "action: merge a valid changes/<branch-slug>.md"),
+            ((("changes/invalid.md", "---\nbump: minor\n---\n"),), "write changelog bullets"),
+        )
+        for fragments, expected in cases:
+            with self.subTest(fragments=fragments):
+                root, remote = self.prepare(fragments=fragments)
+                rc, lines, calls = self.run_release(root, publish=True)
+                self.assertEqual(rc, 1, lines)
+                self.assertIn(expected, "\n".join(lines))
+                self.assertFalse(any(call[:2] in (("git", "commit"), ("git", "push"), ("git", "tag")) for call in calls))
+                self.assertEqual(git(remote, "tag", "--list"), "")
+
+    def test_release_uses_highest_bump_and_builds_one_deterministic_entry(self):
+        cases = (("patch", "1.0.1"), ("minor", "1.1.0"), ("major", "2.0.0"))
+        for level, want in cases:
+            with self.subTest(level=level):
+                root, _ = self.prepare(fragments=(
+                    ("changes/z-quiet.md", repo.FIX_FRAGMENT),
+                    ("changes/b-second.md", f"---\nbump: {level}\n---\n\n- Second.\n"),
+                    ("changes/a-first.md", "---\nbump: patch\n---\n\n- First.\n- Second.\n"),
+                ))
+                version, files, fragments = repo.release_plan(root, "HEAD")
+                self.assertEqual(version, want)
+                self.assertEqual(fragments, ["changes/a-first.md", "changes/b-second.md", "changes/z-quiet.md"])
+                self.assertIn(f"## {want}\n\n- First.\n- Second.\n\n## 1.0.0", files[repo.CHANGELOG_PATH])
+                self.assertNotIn(repo.NO_ORCHESTRATOR_CHANGES, files[repo.CHANGELOG_PATH])
+                self.assertEqual(files[".claude-plugin/plugin.json"], read(root, ".claude-plugin/plugin.json").replace("1.0.0", want))
+                self.assertEqual(files[repo.SKILL_PATH + "SKILL.md"], repo.FIX_SKILL.replace("1.0.0", want))
+
+    def test_default_pr_mode_dry_run_retry_and_post_merge_tag(self):
+        root, remote = self.prepare(fragments=((repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT),))
+        original = git(root, "rev-parse", "HEAD")
+        git(root, "config", "push.followTags", "true")
+        git(root, "tag", "-a", "local-only", "-m", "Unrelated local tag")
+        rc, lines, calls = self.run_release(root, publish=False)
+        self.assertEqual(rc, 0, lines)
+        self.assertIn("open a release PR into trunk", "\n".join(lines))
+        self.assertIn("standing authorization", lines[-1])
+        self.assertFalse(any(call[:2] in (("git", "commit"), ("git", "push")) for call in calls))
+        rc, lines, _ = self.run_release(root, publish=True, fail_pr=True)
         self.assertEqual(rc, 1, lines)
-        self.assertTrue(any(message in l for l in lines), lines)
-        self.assertEqual([c for c in run.calls if c in self.ALL], [], "nothing may run while blocked")
+        self.assertIn("HTTP 502", "\n".join(lines))
+        release_sha = git(remote, "rev-parse", "refs/heads/release/v1.0.1")
+        rc, lines, calls = self.run_release(root, publish=True)
+        self.assertEqual(rc, 0, lines)
+        self.assertIn("ok: release PR https://github.com/acme/widgets/pull/1", lines[-1])
+        self.assertFalse(any(call[:2] in (("git", "commit"), ("git", "push")) for call in calls))
+        self.assertEqual(git(remote, "rev-parse", "refs/heads/trunk"), original)
+        self.assertEqual(git(remote, "tag", "--list"), "")
+        git(remote, "update-ref", "refs/heads/trunk", release_sha.strip())
+        git(root, "pull", "--ff-only", "origin", "trunk")
+        write(root, "changes/next.md", repo.FIX_FRAGMENT)
+        git(root, "add", "-A")
+        git(root, "commit", "-qm", "subsequent change")
+        git(root, "push", "-q", "--no-follow-tags", "origin", "trunk")
+        rc, lines, _ = self.run_release(root, publish=True)
+        self.assertEqual(rc, 0, lines)
+        self.assertEqual(git(remote, "rev-parse", "refs/tags/v1.0.1^{commit}"), release_sha)
+        self.assertNotEqual(git(remote, "rev-parse", "refs/heads/trunk"), release_sha)
 
-    # preconditions
-    def test_dirty_tree(self):
-        self.assertBlocked(FakeRun({("git", "status", "--porcelain"): (0, " M x\n")}), "working tree is not clean")
+    def test_commit_mode_pushes_and_resumes_at_release_creation(self):
+        root, remote = self.prepare("commit", ((repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT),))
+        rc, lines, calls = self.run_release(root, publish=True, fail_release=True)
+        self.assertEqual(rc, 1, lines)
+        self.assertIn("rerun release --publish", lines[-1])
+        tag = git(remote, "rev-parse", "refs/tags/v1.0.1^{commit}")
+        self.assertEqual(git(remote, "rev-parse", "refs/heads/trunk"), tag)
+        self.assertTrue(any(call[:2] == ("env", "GOLDEN_UPDATE=1") for call in calls))
+        self.assertFalse(any(call[:2] == ("gh", "pr") for call in calls))
+        self.assertEqual(git(root, "status", "--porcelain"), "")
+        git(root, "pull", "--ff-only", "origin", "trunk")
+        self.assertFalse(Path(root, repo.FIX_FRAGMENT_PATH).exists())
+        self.assertIn("## 1.0.1\n\n- No orchestrator-facing changes.", read(root, repo.CHANGELOG_PATH))
+        rc, lines, calls = self.run_release(root, publish=True)
+        self.assertEqual(rc, 0, lines)
+        self.assertFalse(any(call[:2] in (("git", "commit"), ("git", "push"), ("git", "tag")) for call in calls))
+        self.assertTrue(any(call[:3] == ("gh", "release", "create") for call in calls))
+
+    def test_release_blocks_dirty_checkout_and_diverged_head(self):
+        root, _ = self.prepare(fragments=((repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT),))
+        repo._append(root, "README.md", "\nChanged.\n")
+        rc, lines, _ = self.run_release(root, publish=True)
+        self.assertEqual(rc, 1, lines)
+        self.assertIn("working tree is not clean", "\n".join(lines))
+        git(root, "commit", "-qam", "local")
+        rc, lines, _ = self.run_release(root, publish=True)
+        self.assertEqual(rc, 1, lines)
+        self.assertIn("HEAD is not origin/trunk", "\n".join(lines))
 
     def test_release_lists_only_in_progress_owners_by_default(self):
         root = Path(fixture_dir(self))
-        assets = root / "assets.yaml"
-        plans = root / "plans"
+        assets, plans = root / "assets.yaml", root / "plans"
         plans.mkdir()
         template = ("## Current state\n- Owner thread: {owner}\n"
                     "| ID | Item | State | Needs owner |\n|---|---|---|---|\n"
@@ -394,153 +382,8 @@ class TestRelease(unittest.TestCase):
         for mode, expected in (("active-only", {"active"}), ("all", {"active", "idle", "finished"}), ("none", set())):
             assets.write_text("preferences:\n  release: {notify: " + mode + "}\nproviders: []\n")
             with patch.dict(os.environ, {"AGENT_ORCHESTRATION_ASSETS": str(assets)}):
-                lines = []
-                self.assertEqual(repo.cmd_release(root, False, FakeRun(), ok_check, out=lines.append), 0)
-            self.assertEqual({line.removeprefix("release notice: ") for line in lines
-                              if line.startswith("release notice: ")}, expected)
-
-    def test_detached_head_at_origin_main_releases(self):
-        rc, lines = self.release(FakeRun({("git", "rev-parse", "--abbrev-ref", "HEAD"): (0, "HEAD\n")}))
-        self.assertEqual(rc, 0, lines)
-        self.assertIn("note: releasing from detached HEAD at origin/main", lines)
-
-    def test_branch_at_origin_main_releases_with_note(self):
-        run = FakeRun({("git", "rev-parse", "--abbrev-ref", "HEAD"): (0, "feat/x\n")})
-        rc, lines = self.release(run, publish=True)
-        self.assertEqual(rc, 0, lines)
-        self.assertIn("note: releasing from feat/x at origin/main", lines)
-        self.assertEqual([c for c in run.calls if c in self.ALL], self.ALL)
-
-    def test_on_main_adds_no_branch_note(self):
-        rc, lines = self.release(FakeRun())
-        self.assertEqual(rc, 0, lines)
-        self.assertFalse(any("releasing from" in l for l in lines), lines)
-
-    def test_branch_not_at_origin_main_is_blocked(self):
-        self.assertBlocked(FakeRun({
-            ("git", "rev-parse", "--abbrev-ref", "HEAD"): (0, "feat/x\n"),
-            ("git", "rev-parse", "--verify", "--quiet", "refs/remotes/origin/main^{commit}"): (0, "def456\n"),
-        }), "HEAD is not origin/main")
-
-    def test_branch_note_only_after_head_matches_origin(self):
-        state = repo.release_state(".", run=FakeRun({
-            ("git", "rev-parse", "--abbrev-ref", "HEAD"): (0, "old\n"),
-            ("git", "rev-parse", "--verify", "--quiet", "refs/remotes/origin/main^{commit}"): (0, "def456\n"),
-        }), check_fn=lambda root: repo.Report())
-        self.assertFalse(any("releasing from" in n for n in state["notes"]), state["notes"])
-
-    def test_unreadable_branch_name_neither_blocks_nor_notes(self):
-        rc, lines = self.release(FakeRun({("git", "rev-parse", "--abbrev-ref", "HEAD"): (128, "")}))
-        self.assertEqual(rc, 0, lines)
-        self.assertFalse(any("releasing from" in l for l in lines), lines)
-
-    def test_fetch_updates_origin_main_explicitly_and_tags_the_checked_commit(self):
-        run = FakeRun()
-        rc, _ = self.release(run, publish=True)
-        self.assertEqual(rc, 0)
-        self.assertIn(("git", "fetch", "--quiet", "origin", "+refs/heads/main:refs/remotes/origin/main"), run.calls)
-        self.assertIn(("git", "tag", "-a", "v1.0.0", "-m", "Release v1.0.0", "abc123"), run.calls)
-
-    def test_head_differs_from_origin(self):
-        self.assertBlocked(FakeRun({("git", "rev-parse", "--verify", "--quiet", "refs/remotes/origin/main^{commit}"): (0, "def456\n")}), "HEAD is not origin/main")
-
-    def test_failing_check_blocks_release(self):
-        rc, lines = self.release(FakeRun(), publish=True, check_fn=failing_check)
-        self.assertEqual(rc, 1)
-        self.assertTrue(any("check has 1 error" in l for l in lines))
-
-    def test_version_mismatch_blocks_release(self):
-        root = fixture_dir(self)
-        with open(os.path.join(root, ".claude-plugin/plugin.json"), "w", encoding="utf-8") as fh:
-            fh.write('{"version": "1.0.1"}\n')
-        lines = []
-        rc = repo.cmd_release(root, True, FakeRun(), ok_check, out=lines.append)
-        self.assertEqual(rc, 1)
-        self.assertTrue(any("versions are not in sync" in l for l in lines))
-
-    def test_all_problems_are_reported_together(self):
-        rc, lines = self.release(FakeRun({
-            ("git", "status", "--porcelain"): (0, " M x\n"),
-            ("git", "rev-parse", "--verify", "--quiet", "refs/remotes/origin/main^{commit}"): (0, "def456\n"),
-        }))
-        self.assertEqual(rc, 1)
-        self.assertEqual(len([l for l in lines if l.startswith("error: release:")]), 2)
-
-    def test_unreachable_origin_blocks_release(self):
-        self.assertBlocked(FakeRun({("git", "fetch", "--quiet", "origin", "+refs/heads/main:refs/remotes/origin/main"): (1, "")}), "git fetch origin main failed")
-        self.assertBlocked(FakeRun({LS_REMOTE: (128, "")}), "cannot query origin tags")
-
-    def test_origin_url_must_name_a_github_repo(self):
-        self.assertBlocked(FakeRun({("git", "remote", "get-url", "origin"): (0, "/srv/git/widgets\n")}), "cannot derive owner/repo")
-
-    def test_tag_at_another_commit_blocks_release(self):
-        self.assertBlocked(FakeRun({LOCAL_TAG: (0, "def456\n")}), "exists locally at def456, not at HEAD")
-        self.assertBlocked(FakeRun({LS_REMOTE: (0, "def456\trefs/tags/v1.0.0\n")}), "exists on origin at def456, not at HEAD")
-
-    def test_existing_release_blocks_release(self):
-        run = FakeRun({LS_REMOTE: (0, "abc123\trefs/tags/v1.0.0\n"), RELEASE_VIEW: (0, "{}")})
-        self.assertBlocked(run, "release v1.0.0 already exists")
-
-    def test_release_lookup_failure_is_not_read_as_absent(self):
-        run = FakeRun({LS_REMOTE: (0, "abc123\trefs/tags/v1.0.0\n"), RELEASE_VIEW: (1, "HTTP 502")})
-        self.assertBlocked(run, "cannot query GitHub releases")
-
-    # fresh publish
-    def test_dry_run_prints_commands_and_runs_none(self):
-        run = FakeRun()
-        rc, lines = self.release(run, publish=False)
-        self.assertEqual(rc, 0)
-        self.assertTrue(any("dry run" in l for l in lines))
-        self.assertIn("show the steps above to the user", lines[-1])
-        self.assertIn("a recorded standing authorization that names releases", lines[-1])
-        for cmd in self.ALL:
-            self.assertIn("  " + " ".join(cmd), lines)
-            self.assertNotIn(cmd, run.calls)
-
-    def test_publish_runs_tag_push_release_in_order(self):
-        run = FakeRun()
-        self.assertEqual(self.release(run, publish=True)[0], 0)
-        self.assertEqual([c for c in run.calls if c in self.ALL], self.ALL)
-
-    def test_gh_gets_the_repo_and_push_names_the_full_ref(self):
-        self.assertEqual(self.GH[4:6], ("--repo", "acme/widgets"))
-        self.assertEqual(self.PUSH[-1], "refs/tags/v1.0.0")
-        run = FakeRun({("git", "remote", "get-url", "origin"): (0, "https://github.com/acme/widgets\n")})
-        self.assertEqual(self.release(run, publish=True)[0], 0)
-        self.assertIn(self.GH, run.calls)
-
-    def test_failed_step_stops_the_run_and_prints_recovery(self):
-        run = FakeRun({self.PUSH: (1, "denied")})
-        rc, lines = self.release(run, publish=True)
-        self.assertEqual(rc, 1)
-        self.assertNotIn(self.GH, run.calls)
-        self.assertTrue(any("denied" in l for l in lines))
-        self.assertTrue(any(l.startswith("recover:") and "release --publish" in l for l in lines))
-
-    # resume after a partial publish
-    def test_gh_failure_prints_the_exact_recovery_command(self):
-        rc, lines = self.release(FakeRun({self.GH: (1, "HTTP 502")}), publish=True)
-        self.assertEqual(rc, 1)
-        self.assertIn("recover: tag v1.0.0 is on origin; finish with: " + " ".join(self.GH), lines)
-
-    def test_rerun_after_push_succeeded_resumes_at_gh(self):
-        # first run pushed the tag, then `gh release create` failed; origin and local both hold the tag at HEAD
-        run = FakeRun({LOCAL_TAG: (0, "abc123\n"), LS_REMOTE: (0, "abc123\trefs/tags/v1.0.0\n")})
-        rc, lines = self.release(run, publish=True)
-        self.assertEqual(rc, 0, lines)
-        self.assertEqual([c for c in run.calls if c in self.ALL], [self.GH])
-        self.assertTrue(any(l.startswith("note:") and "resuming at gh" in l for l in lines))
-
-    def test_rerun_resumes_at_push_when_only_the_local_tag_exists(self):
-        run = FakeRun({LOCAL_TAG: (0, "abc123\n")})
-        self.assertEqual(self.release(run, publish=True)[0], 0)
-        self.assertEqual([c for c in run.calls if c in self.ALL], [self.PUSH, self.GH])
-
-    def test_annotated_remote_tag_is_compared_by_its_peeled_commit(self):
-        listing = "tagobj1\trefs/tags/v1.0.0\nabc123\trefs/tags/v1.0.0^{}\n"
-        run = FakeRun({LS_REMOTE: (0, listing)})
-        self.assertEqual(self.release(run, publish=True)[0], 0)
-        self.assertEqual([c for c in run.calls if c in self.ALL], [self.TAG, self.GH])
+                lines = repo.release_notice_lines(root, False)
+            self.assertEqual({line.removeprefix("release notice: ") for line in lines}, expected)
 
 
 def git_fixture(test, init_args=()):
@@ -589,51 +432,132 @@ class TestFileDiscovery(unittest.TestCase):
 
 
 class TestBaseGuard(unittest.TestCase):
-    def test_renaming_a_shipped_file_still_needs_a_bump(self):
-        root = git_fixture(self)
-        git(root, "mv", "skills/agent-orchestration/references/harnesses.md", "moved.md")
+    COMPLETE_BODY = "## Generality\nAny provider.\n## Configurability\nFixed format.\n## Determinism\nCompare fragments.\n"
+
+    def guards(self, root, body=COMPLETE_BODY):
         errors = repo.run_checks(root, base="HEAD").errors
-        self.assertTrue(any(e.startswith("version:") and "changed since HEAD" in e for e in errors), errors)
+        git(root, "add", "-A")
+        git(root, "commit", "-qm", "change")
+        write(root, "body.md", body)
+        lines = []
+        rc = repo.cmd_check_pr(root, "HEAD~1", os.path.join(root, "body.md"), out=lines.append)
+        return errors, rc, lines
 
-    def test_failed_git_diff_is_an_error_not_a_pass(self):
+    def test_checks_require_exactly_one_new_valid_fragment(self):
+        cases = (
+            ((), "found 0"),
+            (((repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT),), None),
+            (((repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT), ("changes/other.md", repo.FIX_FRAGMENT)), "found 2"),
+            (((repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT.replace("patch", "tiny")),), "exactly one bump"),
+            (((repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT.replace(repo.NO_ORCHESTRATOR_CHANGES, "- TODO")),), "changelog bullets"),
+            ((("changes/nested/wrong.md", repo.FIX_FRAGMENT),), "branch-slug"),
+        )
+        for fragments, finding in cases:
+            with self.subTest(fragments=fragments):
+                root = git_fixture(self)
+                repo._append(root, repo.SKILL_PATH + "SKILL.md", "\nSkill update.\n")
+                for path, text in fragments:
+                    write(root, path, text)
+                errors, rc, lines = self.guards(root)
+                if finding is None:
+                    self.assertEqual(errors, [])
+                    self.assertEqual(rc, 0, lines)
+                else:
+                    self.assertTrue(any(error.startswith("fragment:") and finding in error for error in errors), errors)
+                    self.assertEqual(rc, 1, lines)
+                    self.assertIn(finding, "\n".join(lines))
+
+    def test_existing_fragments_cannot_be_edited_or_removed(self):
+        for remove in (True, False):
+            with self.subTest(remove=remove):
+                root = fixture_dir(self)
+                write(root, repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT)
+                repo._git_repo(root)
+                if remove:
+                    Path(root, repo.FIX_FRAGMENT_PATH).unlink()
+                else:
+                    repo._append(root, repo.FIX_FRAGMENT_PATH, "- Another note.\n")
+                errors, rc, lines = self.guards(root)
+                self.assertTrue(any("preserve existing fragments" in error for error in errors), errors)
+                self.assertEqual(rc, 1, lines)
+
+    def test_direct_version_and_changelog_edits_are_rejected_even_with_fragment(self):
         root = git_fixture(self)
+        write(root, repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT)
+        for path in (".claude-plugin/plugin.json", repo.SKILL_PATH + "SKILL.md"):
+            repo._edit(root, path, "1.0.0", "1.0.1")
+        repo._append(root, repo.CHANGELOG_PATH, "\n## 1.0.1\n\n- Hand-edited.\n")
+        errors, rc, lines = self.guards(root)
+        self.assertEqual(len(errors), 3, errors)
+        self.assertEqual(rc, 1, lines)
+        self.assertEqual(sum("updated by release" in line for line in lines), 3, lines)
 
-        def run(argv, cwd):
-            return (128, "fatal: boom") if argv[:2] == ["git", "diff"] else repo.sh(argv, cwd)
+    def test_exact_mechanical_release_skips_pr_body_but_tampering_fails(self):
+        for tamper in (None, "extra-file", "version-file", "changelog", "fragment"):
+            with self.subTest(tamper=tamper):
+                root = fixture_dir(self)
+                write(root, repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT)
+                repo._git_repo(root)
+                _, files, removed = repo.release_plan(root, "HEAD")
+                for path, content in files.items():
+                    write(root, path, content)
+                for path in removed:
+                    Path(root, path).unlink()
+                if tamper == "extra-file":
+                    write(root, "other.txt", "unexpected")
+                elif tamper == "version-file":
+                    repo._append(root, repo.SKILL_PATH + "SKILL.md", "\nUnexpected.\n")
+                elif tamper == "changelog":
+                    repo._append(root, repo.CHANGELOG_PATH, "\n- Unexpected.\n")
+                elif tamper == "fragment":
+                    write(root, repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT)
+                errors, rc, lines = self.guards(root, body="")
+                if tamper is None:
+                    self.assertEqual(errors, [])
+                    self.assertEqual(rc, 0, lines)
+                    self.assertEqual(lines[-1], "ok: mechanical release matches the pending fragments")
+                else:
+                    self.assertTrue(errors)
+                    self.assertEqual(rc, 1, lines)
 
-        errors = repo.run_checks(root, base="HEAD", run=run).errors
-        self.assertTrue(any(e.startswith("version-git:") and "git diff" in e and "boom" in e for e in errors), errors)
-
-    def test_failed_ls_files_is_an_error_not_a_pass(self):
+    def test_renaming_a_guarded_file_still_needs_a_fragment(self):
         root = git_fixture(self)
+        git(root, "mv", repo.SKILL_PATH + "references/harnesses.md", "moved.md")
+        errors = repo.run_checks(root, base="HEAD").errors
+        self.assertTrue(any(error.startswith("fragment:") and "exactly one" in error for error in errors), errors)
 
-        def run(argv, cwd):
-            return (128, "fatal: boom") if argv[:3] == ["git", "ls-files", "--others"] else repo.sh(argv, cwd)
+    def test_mechanical_pr_must_use_the_current_base(self):
+        root = fixture_dir(self)
+        write(root, repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT)
+        repo._git_repo(root)
+        git(root, "branch", "base")
+        _, files, fragments = repo.release_plan(root, "HEAD")
+        for path, content in files.items():
+            write(root, path, content)
+        for path in fragments:
+            Path(root, path).unlink()
+        git(root, "add", "-A")
+        git(root, "commit", "-qm", "release")
+        git(root, "branch", "release")
+        git(root, "switch", "-q", "base")
+        write(root, "changes/new.md", repo.FIX_FRAGMENT)
+        git(root, "add", "-A")
+        git(root, "commit", "-qm", "new pending fragment")
+        git(root, "switch", "-q", "release")
+        lines = []
+        self.assertEqual(repo.cmd_check_pr(root, "base", "unused.md", out=lines.append), 1, lines)
+        self.assertIn("the base advanced", "\n".join(lines))
 
-        errors = repo.run_checks(root, base="HEAD", run=run).errors
-        self.assertTrue(any(e.startswith("version-git:") and "ls-files" in e for e in errors), errors)
-
-    def test_a_skipped_bump_check_shows_in_the_closing_line(self):
+    def test_git_failures_are_errors(self):
         root = git_fixture(self)
-        write(root, "skills/agent-orchestration/references/harnesses.md", "# Harnesses\n\n" + repo.FIX_TABLE + "\nMore.\n")
+        for command in ("ls-files", "diff", "merge-base"):
+            with self.subTest(command=command):
+                def run(argv, cwd):
+                    return (128, "fatal: boom") if argv[:2] == ["git", command] else repo.sh(argv, cwd)
 
-        def run(argv, cwd):
-            return (128, "") if argv[:2] == ["git", "show"] else repo.sh(argv, cwd)
-
-        report = repo.run_checks(root, base="HEAD", run=run)
-        self.assertEqual(report.errors, [])
-        self.assertIn("skipping bump check", report.closing())
-
-    def test_missing_merge_base_closing_line_points_at_git_not_bump(self):
-        root = git_fixture(self)
-        closing = repo.run_checks(root, base="no-such-ref").closing()
-        self.assertIn("run: git fetch", closing)
-        self.assertNotIn("bump", closing)
-
-    def test_missing_merge_base_is_an_error(self):
-        root = git_fixture(self)
-        errors = repo.run_checks(root, base="no-such-ref").errors
-        self.assertTrue(any(e.startswith("version-git:") and "merge-base" in e for e in errors), errors)
+                report = repo.run_checks(root, base="HEAD", run=run)
+                self.assertTrue(any(error.startswith("version-git:") and "boom" in error for error in report.errors), report.errors)
+                self.assertIn("run: git fetch", report.closing())
 
 
 class TestPrivateTerms(unittest.TestCase):
@@ -756,7 +680,7 @@ class TestCliRule(unittest.TestCase):
         self.assertEqual(report.errors, [])
         self.assertIn("--last", parsers["orch"]["history"])
         self.assertIn("--self-test", parsers["repo"]["check"])
-        self.assertIn("--help", parsers["repo"]["bump"])
+        self.assertIn("--help", parsers["repo"]["release"])
 
     def test_missing_script_is_an_error(self):
         root = fixture_dir(self)

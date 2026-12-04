@@ -174,8 +174,10 @@ class PlanItems(unittest.TestCase):
         state = self.plans / ".skill-versions.json"
         state.write_text(json.dumps({"owner-a": "0.59.0"}), encoding="utf-8")
         for _ in range(2):
-            output = self.run_orch("board", "--mine", "owner-a")
+            output = self.run_orch("board", "--mine", "owner-a", "--full")
             self.assertRegex(output, r"skill updated v[\d.]+→v[\d.]+; re-read SKILL.md")
+            self.assertIn("Time-only quota resets use preferences.quota_reset_timezone", output)
+            self.assertIn("Explicit service tier on every dispatch and resume", output)
             self.assertIn("acknowledge: orch.py board --ack-version", output)
         version = re.search(r"skill updated v[\d.]+→v([\d.]+)", output)[1]
         self.run_orch("board", "--mine", "owner-a", "--ack-version", version)

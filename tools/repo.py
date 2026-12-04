@@ -8,7 +8,6 @@ Commands:
   check --self-test                 build broken fixture trees and assert every rule fires
   check-pr --body-file FILE         report workflow deltas and validate skill PR bodies
   load                             estimate Markdown loaded by common workflows
-  bump X.Y.Z | --next PART          write a new, higher version to every file in tools/versions.json
   behaviour [--live ...]           replay action traces or opt into paired live evaluation
   conformance [--harness ID ...]   replay versioned harness evidence offline
   golden-diff [--base REF]          per-group count and decision changes of tests/fixtures/golden vs REF
@@ -30,7 +29,7 @@ an effort suffix (`-high`, ...) on a catalog id needs no entry.
 
 Output: one line per problem, `error: <rule>: <message>` (fails the run);
 `note:` lines appear with --full, except when a check needs to report that it skipped optional input.
-Rules: version, version-git (git could not answer for --base), harness, links, pointers, budget,
+Rules: version, version-git (git could not answer for --base), fragment, harness, links, pointers, budget,
 leak, private-terms, model, pinned, knobs, skills, cli, done-when.
 
 Rule `pointers`: in skills/**/*.md, README.md and AGENTS.md, a section pointer ``(`references/x.md`, **Heading**``
@@ -54,6 +53,7 @@ file to its exempt section titles; an entry naming a missing section is an error
 import argparse
 import ast
 import glob
+import hashlib
 import importlib.util
 import json
 import os
@@ -74,7 +74,8 @@ AGENTS_MAX_LINES = 150
 VENDORED_PREFIXES = (".agents/skills/writing-for-agents/",)  # `npx skills update` owns these
 CAP = 10  # list items shown per rule unless --full
 RULE_FIX = {  # one fix hint per rule, joined into the closing `error: N problem(s); action: …` line
-    "version": "run python3 tools/repo.py bump <X.Y.Z> (the version files must agree first)",
+    "version": "restore matching version fields",
+    "fragment": "add one valid changes/<branch-slug>.md and restore any protected files",
     "version-git": "run: git fetch --unshallow (or git fetch origin), then rerun with the same --base",
     "harness": "edit the list or table to match tools/harnesses.json (alphabetical)",
     "links": "fix or remove the broken link or anchor",
@@ -106,6 +107,15 @@ FENCE_OPEN_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
 FENCE_CLOSE_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})\s*$")  # a closing fence carries no info string
 SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 SKILL_PATH = "skills/agent-orchestration/"
+CHANGELOG_PATH = SKILL_PATH + "references/changelog.md"
+VERSIONS_PATH = "tools/versions.json"
+FRAGMENT_PATH = re.compile(r"changes/[a-z0-9][a-z0-9._-]*\.md")
+BUMP_LEVELS = ("patch", "minor", "major")
+NO_ORCHESTRATOR_CHANGES = "- No orchestrator-facing changes."
+CHANGELOG_BACKFILL = (
+    "6479041c660b023cd93834ab92f9d51ca0efd7802657ecd5a7ea7a6e896fa403",
+    "52dcf8b683b6d2a0f7e541e4d46dbfbf6b503da9d265dddea18e85fcad860ed1",
+)
 LOAD_ROUTES = "tools/workflow-load.json"
 ORCH_ENTRY = SKILL_PATH + "scripts/orch.py"
 ORCH_CORE = SKILL_PATH + "scripts/orch_core.py"
@@ -169,7 +179,7 @@ class Report:
             groups.setdefault(t.split(":", 1)[0], []).append("error: " + t)
         return [line for lines in groups.values() for line in capped(lines, False)] + self.compact_notes
 
-    def closing(self):
+    def closing(self, command="check"):
         """The last line: `ok: …` or `error: N problem(s); action: …`."""
         errors = self.errors
         if not errors:
@@ -180,16 +190,18 @@ class Report:
             if rule not in rules:
                 rules.append(rule)
         hints = "; ".join("%s: %s" % (r, RULE_FIX[r]) if r in RULE_FIX else r for r in rules)
-        return "error: %d problem(s); action: %s, then rerun python3 tools/repo.py check" % (len(errors), hints)
+        return "error: %d problem(s); action: %s, then rerun python3 tools/repo.py %s" % (len(errors), hints, command)
 
 
 def sh(argv, cwd):
     """Run a command; return (returncode, output): stdout, plus stderr when it fails. Missing binaries return 127."""
     try:
-        p = subprocess.run(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GH_PROMPT_DISABLED="1")
+        p = subprocess.run(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
     except OSError as exc:
         return 127, str(exc)
-    return p.returncode, p.stdout if p.returncode == 0 else p.stdout + p.stderr
+    output = p.stdout if p.returncode == 0 else p.stdout + p.stderr
+    return p.returncode, os.fsdecode(output)
 
 
 def read_text(root, rel):
@@ -281,7 +293,7 @@ def heading_slugs(text):
 
 # ---------- rule: version ----------
 def version_cfg(root, report):
-    cfg = load_json(root, "tools/versions.json", report, "version")
+    cfg = load_json(root, VERSIONS_PATH, report, "version")
     if not isinstance(cfg, dict) or not isinstance(cfg.get("files"), list) or not cfg["files"]:
         if cfg is not None:
             report.error("version", "tools/versions.json needs a non-empty \"files\" list")
@@ -331,56 +343,175 @@ def check_versions(root, report):
     return cfg, next(iter(found.values()))
 
 
-def check_base(root, report, cfg, current, base, run):
-    """PR guard: guarded paths changed since the merge-base => version must increase."""
-    rc, mb = run(["git", "merge-base", base, "HEAD"], root)
-    mb = mb.strip()
-    if rc != 0 or not mb:
-        report.error("version-git", "cannot find a merge-base with %s; run: git fetch --unshallow (or git fetch origin)" % base)
-        return
-    rc, diff = run(["git", "diff", "--name-only", "--no-renames", mb], root)  # a rename must list its old path too
-    if rc != 0:
-        report.error("version-git", "git diff against merge-base %s failed: %s" % (mb[:7], diff.strip() or "no output"))
-        return
-    rc, untracked = run(["git", "ls-files", "--others", "--exclude-standard"], root)
-    if rc != 0:
-        report.error("version-git", "git ls-files failed: %s" % (untracked.strip() or "no output"))
-        return
-    changed = {p for p in (diff + "\n" + untracked).split("\n") if p}
-    guards = tuple(cfg.get("guarded_paths") or [])
-    touched = sorted(p for p in changed if p.startswith(guards))
-    if not touched:
-        report.note("no files under %s changed since %s; no version bump needed" % (", ".join(guards), base))
-        return
-    first = cfg["files"][0]
-    rc, old_text = run(["git", "show", "%s:%s" % (mb, first["file"])], root)
-    hit = find_version(old_text, first["pattern"]) if rc == 0 else None
-    if hit is None:
-        report.note("%s has no version at merge-base %s; skipping bump check" % (first["file"], mb[:7]), brief=True)
-        return
-    old = hit[0]
-    if not SEMVER.match(old):
-        report.note("%s has a non-semver version %r at merge-base; skipping bump check" % (first["file"], old), brief=True)
-        return
-    if current is None:
-        return  # sync error already reported
-    if semver_tuple(current) <= semver_tuple(old):
-        report.error(
-            "version",
-            "%d file(s) under %s changed since %s (e.g. %s) but version is %s (was %s); run: python3 tools/repo.py bump <X.Y.Z>"
-            % (len(touched), ", ".join(guards), base, touched[0], current, old),
-        )
-        return
-    rc, tip_text = run(["git", "show", "%s:%s" % (base, first["file"])], root)
-    tip_hit = find_version(tip_text, first["pattern"]) if rc == 0 else None
-    if tip_hit is not None and SEMVER.match(tip_hit[0]):
-        tip = tip_hit[0]
-        if semver_tuple(current) <= semver_tuple(tip):
-            report.error(
-                "version",
-                "version %s is not above %s on %s; rebase on %s, then run: python3 tools/repo.py bump --next <level>"
-                % (current, tip, base, base),
-            )
+def git_output(root, run, *args):
+    rc, output = run(["git", *args], root)
+    if rc:
+        detail = output.strip().splitlines()
+        raise ValueError(f"git {args[0]} failed" + (f": {detail[0]}" if detail else ""))
+    return output
+
+
+def git_files(root, run, ref, *paths):
+    output = git_output(root, run, "ls-tree", "-r", "-z", ref, "--", *paths)
+    return {path: meta.split(" ", 1)[0] for meta, path in
+            (row.split("\t", 1) for row in output.split("\0") if row)}
+
+
+def parse_fragment(path, text):
+    front, body = split_frontmatter(text.replace("\r\n", "\n"))
+    match = re.fullmatch(r"---\nbump: (patch|minor|major)[ \t]*\n---\n", front)
+    lines = [line.rstrip() for line in body.splitlines() if line.strip()]
+    if not FRAGMENT_PATH.fullmatch(path):
+        raise ValueError(f"{path}: use changes/<branch-slug>.md")
+    if not match:
+        raise ValueError(f"{path}: expected front matter with exactly one bump: patch|minor|major")
+    if not lines or any(not line.startswith("- ") or "<!--" in line or
+                        re.match(r"- (?:TODO\b|TBD\b|\.\.\.$)", line, re.I) for line in lines):
+        raise ValueError(f"{path}: write changelog bullets or {NO_ORCHESTRATOR_CHANGES}")
+    return match[1], lines
+
+
+def release_plan(root, base, run=sh):
+    """Return the version, replacements and file modes derived entirely from a committed base."""
+    modes = git_files(root, run, base, "changes")
+    paths = sorted(modes)
+    if not paths:
+        return None
+
+    def read(path):
+        return git_output(root, run, "show", f"{base}:{path}")
+
+    fragments = []
+    for path in paths:
+        if modes[path] != "100644":
+            raise ValueError(f"{path}: use a regular, non-executable fragment file")
+        fragments.append(parse_fragment(path, read(path)))
+    level = max((level for level, _ in fragments), key=BUMP_LEVELS.index)
+    entries = json.loads(read(VERSIONS_PATH))["files"]
+    modes.update(git_files(root, run, base, CHANGELOG_PATH, *(entry["file"] for entry in entries)))
+    changes, versions = {}, set()
+    for entry in entries:
+        path = entry["file"]
+        if modes.get(path) != "100644":
+            raise ValueError(f"{path}: expected a regular, non-executable version file")
+        source = read(path)
+        hit = find_version(source, entry["pattern"])
+        if not hit or not SEMVER.fullmatch(hit[0]):
+            raise ValueError(f"{path}: expected exactly one X.Y.Z version at {base}")
+        versions.add(hit[0])
+        changes[path] = (source, hit[1])
+    if len(versions) != 1:
+        raise ValueError(f"version files disagree at {base}")
+    major, minor, patch = semver_tuple(versions.pop())
+    version = "%d.%d.%d" % {
+        "major": (major + 1, 0, 0), "minor": (major, minor + 1, 0), "patch": (major, minor, patch + 1),
+    }[level]
+    replacements = {path: text[:start] + version + text[end:] for path, (text, (start, end)) in changes.items()}
+    if CHANGELOG_PATH in modes and modes[CHANGELOG_PATH] != "100644":
+        raise ValueError(f"{CHANGELOG_PATH}: expected a regular, non-executable changelog")
+    changelog = read(CHANGELOG_PATH) if CHANGELOG_PATH in modes else "# Orchestrator changelog\n"
+    newline = "\r\n" if "\r\n" in changelog else "\n"
+    head, sep, rest = changelog.partition(newline + "## ")
+    if re.search(rf"(?m)^## {re.escape(version)}[ \t]*$", changelog):
+        raise ValueError(f"{CHANGELOG_PATH}: already has a section for v{version}")
+    bullets = list(dict.fromkeys(line for _, lines in fragments for line in lines))
+    if len(bullets) > 1 and NO_ORCHESTRATOR_CHANGES in bullets:
+        bullets.remove(NO_ORCHESTRATOR_CHANGES)
+    section = newline.join((head.rstrip(), "", f"## {version}", "", *bullets, ""))
+    replacements[CHANGELOG_PATH] = section + (sep + rest if sep else "")
+    return version, replacements, paths
+
+
+def mechanical_release(root, base, changed, run, head=None):
+    plan = release_plan(root, base, run)
+    if plan is None:
+        return None
+    _, replacements, fragments = plan
+    if changed != set(replacements).union(fragments):
+        return None
+    if head:
+        modes = git_files(root, run, head, *sorted(changed))
+        if modes != dict.fromkeys(replacements, "100644"):
+            return None
+        matches = all(git_output(root, run, "show", f"{head}:{path}") == text for path, text in replacements.items())
+    else:
+        matches = all(not os.path.lexists(os.path.join(root, path)) for path in fragments)
+        for path, text in replacements.items():
+            file = Path(root, path)
+            if file.is_symlink() or not file.is_file() or file.stat().st_mode & 0o111 or file.read_bytes() != text.encode("utf-8"):
+                return None
+    return plan if matches else None
+
+
+def check_base(root, report, base, run, head=None):
+    """Check ordinary changes and recognize a mechanically generated release."""
+    try:
+        merge_base = git_output(root, run, "merge-base", base, head or "HEAD").strip()
+        args = [merge_base, head] if head else [merge_base]
+        changes = git_output(root, run, "diff", "--name-only", "--no-renames", "-z", *args).split("\0")
+        if head is None:
+            changes += git_output(root, run, "ls-files", "--others", "--exclude-standard", "-z").split("\0")
+        changed = set(filter(None, changes))
+
+        def read(path):
+            if head:
+                return git_output(root, run, "show", f"{head}:{path}")
+            return read_text(root, path)
+
+        if not changed:
+            return False
+        cfg = json.loads(git_output(root, run, "show", f"{merge_base}:{VERSIONS_PATH}"))
+        guarded = any(path.startswith(tuple(cfg["guarded_paths"])) for path in changed)
+        fragment_paths = sorted(path for path in changed if path.startswith("changes/"))
+        if not guarded and not fragment_paths:
+            return False
+        if CHANGELOG_PATH in changed:
+            try:
+                if mechanical_release(root, merge_base, changed, run, head):
+                    base_tip = git_output(root, run, "rev-parse", "--verify", f"{base}^{{commit}}").strip()
+                    if merge_base == base_tip:
+                        return True
+                    report.error("fragment", "the base advanced; regenerate the release from the current default branch")
+                    return False
+            except ValueError:
+                pass  # report the protected edits below
+            rc, original = run(["git", "show", f"{merge_base}:{CHANGELOG_PATH}"], root)
+            # #164 migration. Match the exact before/after text and require the guard to ship with it.
+            migrated = (rc == 0 and "tools/repo.py" in changed
+                        and hashlib.sha256(original.encode()).hexdigest() == CHANGELOG_BACKFILL[0]
+                        and hashlib.sha256(read(CHANGELOG_PATH).encode()).hexdigest() == CHANGELOG_BACKFILL[1])
+            if not migrated:
+                report.error("fragment", f"{CHANGELOG_PATH} is updated by release; move your notes to a fragment")
+
+        for entry in cfg["files"]:
+            path, pattern = entry["file"], entry["pattern"]
+            if path in changed:
+                old = find_version(git_output(root, run, "show", f"{merge_base}:{path}"), pattern)
+                new = find_version(read(path), pattern)
+                if old is None or new is None or old[0] != new[0]:
+                    report.error("fragment", f"{path}: version fields are updated by release")
+
+        if (guarded or fragment_paths) and len(fragment_paths) != 1:
+            report.error("fragment", f"guarded changes require exactly one new fragment (found {len(fragment_paths)})")
+        if fragment_paths:
+            existing = git_files(root, run, merge_base, "changes")
+            current = git_files(root, run, head, "changes") if head else {}
+            for path in fragment_paths:
+                file = Path(root, path)
+                valid_file = (current.get(path) == "100644" if head else
+                              not file.is_symlink() and file.is_file() and not file.stat().st_mode & 0o111)
+                if path in existing or not valid_file:
+                    report.error("fragment", f"{path}: add a new regular fragment; preserve existing fragments")
+                    continue
+                try:
+                    parse_fragment(path, read(path))
+                except ValueError as exc:
+                    report.error("fragment", str(exc))
+    except FileNotFoundError as exc:
+        report.error("fragment", f"restore the protected file {os.path.relpath(exc.filename, root)}")
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        report.error("version-git", str(exc))
+    return False
 
 
 # ---------- rule: harness ----------
@@ -869,9 +1000,9 @@ def run_checks(root, base=None, run=sh, terms_file=None):
     for rel in md_files:
         with open(os.path.join(root, rel), encoding="utf-8") as fh:
             texts[rel] = fh.read()
-    cfg, current = check_versions(root, report)
-    if base and cfg is not None:
-        check_base(root, report, cfg, current, base, run)
+    check_versions(root, report)
+    if base:
+        check_base(root, report, base, run)
     check_harnesses(root, report)
     check_links(root, report, md_files, texts)
     check_pointers(root, report, md_files, texts)
@@ -1104,6 +1235,16 @@ def cmd_check_pr(root, base, body_file, out=print, run=sh, orch_line_warning=ORC
         return 1
     for line in capped(load_deltas, full):
         out(line)
+    report = Report()
+    mechanical = check_base(root, report, base, run, "HEAD")
+    if report.errors:
+        for line in report.render_compact(full):
+            out(line)
+        out(report.closing("check-pr"))
+        return 1
+    if mechanical:
+        out("ok: mechanical release matches the pending fragments")
+        return 0
     if not diff:
         out("ok: PR does not change the published skill")
         return 0
@@ -1155,11 +1296,15 @@ def build_parser():
 """
 FIX_REPO = FIX_ORCH.replace('("check", "select")', '("check",)')
 FIX_TERMS_PATH = "private-terms-fixture.txt"
+FIX_FRAGMENT_PATH = "changes/fixture.md"
+FIX_FRAGMENT = "---\nbump: patch\n---\n\n- No orchestrator-facing changes.\n"
 FIX_FILES = {
     "README.md": "# Readme\n\nRun `orch.py check`, `orch.py select --full` and `repo.py check`.\n\n| Harness | Path |\n|---|---|\n| Alpha | a |\n| Beta | b |\n| Others via `skills` | x |\n",
     "AGENTS.md": "# AGENTS.md\n\n- Be brief.\n",
+    ".gitignore": "__pycache__/\n",
     ".claude-plugin/plugin.json": '{\n  "name": "demo",\n  "version": "1.0.0"\n}\n',
     "skills/agent-orchestration/SKILL.md": FIX_SKILL,
+    CHANGELOG_PATH: "# Orchestrator changelog\n\n## 1.0.0\n\n- First release.\n",
     "skills/agent-orchestration/references/harnesses.md": "# Harnesses\n\n" + FIX_TABLE,
     "skills/agent-orchestration/references/repo-policy.md": "## Contract\n\n| `Demo` | Example field |\n",
     "skills/agent-orchestration/assets/assets.example.yaml": "preferences:\n  demo:\n    limit: 3\nproviders: []\n",
@@ -1197,6 +1342,7 @@ def _edit(root, rel, old, new):
 
 
 def _write(root, rel, text):
+    os.makedirs(os.path.dirname(os.path.join(root, rel)), exist_ok=True)
     with open(os.path.join(root, rel), "w", encoding="utf-8", newline="") as fh:
         fh.write(text)
 
@@ -1226,24 +1372,20 @@ def self_test_cases():
         ("version files disagree", "version", lambda r: _edit(r, ".claude-plugin/plugin.json", "1.0.0", "1.0.1"), None),
         ("--base without git history", "version-git", lambda r: None, "origin/main"),
         ("version not X.Y.Z", "version", lambda r: _edit(r, ".claude-plugin/plugin.json", "1.0.0", "v1"), None),
-        ("shipped file changed, version same (--base)", "version",
-         lambda r: (_git_repo(r), _append(r, "skills/agent-orchestration/SKILL.md", "More text.\n")), "HEAD"),
-        ("shipped file changed, version bumped (--base)", None,
-         lambda r: (_git_repo(r), _append(r, "skills/agent-orchestration/SKILL.md", "More text.\n"),
-                    _edit(r, ".claude-plugin/plugin.json", "1.0.0", "1.0.1"),
-                    _edit(r, "skills/agent-orchestration/SKILL.md", '"1.0.0"', '"1.0.1"')), "HEAD"),
-        ("shipped file changed, version stale vs base tip (--base)", "version",
-         lambda r: (_git_repo(r),
-                    _edit(r, ".claude-plugin/plugin.json", "1.0.0", "1.0.1"),
-                    _edit(r, "skills/agent-orchestration/SKILL.md", '"1.0.0"', '"1.0.1"'),
-                    sh(["git"] + GIT_FIXTURE_CFG + ["commit", "-q", "-am", "main bump"], r),
-                    sh(["git", "branch", "main-tip"], r),
-                    sh(["git", "checkout", "-q", "HEAD~1"], r),
-                    _append(r, "skills/agent-orchestration/SKILL.md", "More text.\n"),
-                    _edit(r, ".claude-plugin/plugin.json", "1.0.0", "1.0.1"),
-                    _edit(r, "skills/agent-orchestration/SKILL.md", '"1.0.0"', '"1.0.1"')), "main-tip"),
-        ("shipped file renamed away (--base)", "version",
-         lambda r: (_git_repo(r), sh(["git", "mv", "skills/agent-orchestration/references/harnesses.md", "moved.md"], r)), "HEAD"),
+        ("guarded file changed without a fragment", "fragment",
+         lambda r: (_git_repo(r), _append(r, SKILL_PATH + "SKILL.md", "More text.\n")), "HEAD"),
+        ("guarded file changed with a fragment", None,
+         lambda r: (_git_repo(r), _append(r, SKILL_PATH + "SKILL.md", "More text.\n"),
+                    _write(r, FIX_FRAGMENT_PATH, FIX_FRAGMENT)), "HEAD"),
+        ("guarded file changed with an invalid fragment", "fragment",
+         lambda r: (_git_repo(r), _append(r, SKILL_PATH + "SKILL.md", "More text.\n"),
+                    _write(r, FIX_FRAGMENT_PATH, FIX_FRAGMENT.replace("patch", "fix"))), "HEAD"),
+        ("ordinary PR changes a version", "fragment",
+         lambda r: (_git_repo(r), _edit(r, ".claude-plugin/plugin.json", "1.0.0", "1.0.1"),
+                    _edit(r, SKILL_PATH + "SKILL.md", '"1.0.0"', '"1.0.1"'),
+                    _write(r, FIX_FRAGMENT_PATH, FIX_FRAGMENT)), "HEAD"),
+        ("shipped file renamed away (--base)", "fragment",
+         lambda r: (_git_repo(r), sh(["git", "mv", SKILL_PATH + "references/harnesses.md", "moved.md"], r)), "HEAD"),
         ("unshipped file changed (--base)", None, lambda r: (_git_repo(r), _append(r, "README.md", "\nMore.\n")), "HEAD"),
         ("harness registry unsorted", "harness", lambda r: _edit(r, "tools/harnesses.json", '["Alpha", "Beta"]', '["Beta", "Alpha"]'), None),
         ("README table drops a harness", "harness", lambda r: _edit(r, "README.md", "| Beta | b |\n", ""), None),
@@ -1375,11 +1517,19 @@ def cmd_self_test(out=print, full=False):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
     with tempfile.TemporaryDirectory(prefix="repo-pr-selftest-") as tmp:
+        write_fixture(tmp)
+        _git_repo(tmp)
+        _append(tmp, SKILL_PATH + "SKILL.md", "\nSkill update.\n")
+        _write(tmp, FIX_FRAGMENT_PATH, FIX_FRAGMENT)
+        rc, detail = sh(["git", "add", "-A"], tmp)
+        assert rc == 0, detail
+        rc, detail = sh(["git"] + GIT_FIXTURE_CFG + ["commit", "-qm", "update skill"], tmp)
+        assert rc == 0, detail
         for name, body, changes, want in pr_self_test_cases():
             _write(tmp, "body.md", body)
             lines = []
-            rc = cmd_check_pr(tmp, "base", os.path.join(tmp, "body.md"), out=lines.append,
-                              run=lambda argv, cwd: (0, changes))
+            base = "HEAD~1" if changes else "HEAD"
+            rc = cmd_check_pr(tmp, base, os.path.join(tmp, "body.md"), out=lines.append)
             cases += 1
             if rc == want:
                 if full:
@@ -1393,69 +1543,6 @@ def cmd_self_test(out=print, full=False):
         out("error: %d problem(s); action: fix the rule or its fixture in tools/repo.py, then rerun check --self-test" % failures)
         return 1
     out("ok: self-test: %d cases, every rule fires" % cases)
-    return 0
-
-
-# ---------- bump ----------
-def next_version(root, part, run=sh):
-    """(X.Y.Z, source) one `part` above the higher of the version files and the latest local vX.Y.Z tag, or (None, error)."""
-    report = Report()
-    _, current = check_versions(root, report)
-    if current is None:
-        return None, "versions must agree before bumping: " + "; ".join(report.errors or ["unreadable"])
-    rc, tags = run(["git", "tag", "--list", "v*"], root)
-    if rc != 0:
-        return None, "cannot list git tags (%s); pass X.Y.Z instead" % (tags.strip() or "git failed")
-    found = [t.strip()[1:] for t in tags.split("\n") if SEMVER.match(t.strip()[1:])]
-    top = max([current] + found, key=semver_tuple)
-    major, minor, patch = semver_tuple(top)
-    bumped = {"major": (major + 1, 0, 0), "minor": (major, minor + 1, 0), "patch": (major, minor, patch + 1)}[part]
-    return "%d.%d.%d" % bumped, ("tag v" + top if top != current else "version files") + " at " + top
-
-
-def cmd_bump(root, new, out=print, full=False, part=None, run=sh):
-    if (new is None) == (part is None):
-        out("error: bump: pass either X.Y.Z or --next patch|minor|major, not both or neither")
-        out("error: 1 problem(s); action: rerun bump with exactly one of them")
-        return 1
-    if part:
-        new, source = next_version(root, part, run)
-        if new is None:
-            out("error: bump: " + source)
-            out("error: 1 problem(s); action: fix the cause above, then rerun bump --next %s" % part)
-            return 1
-        if full:
-            out("note: --next %s from %s" % (part, source))
-    if not SEMVER.match(new):
-        out("error: bump: %r is not X.Y.Z" % new)
-        out("error: 1 problem(s); action: pass a version like 1.2.3")
-        return 1
-    report = Report()
-    cfg, current = check_versions(root, report)
-    if current is None:
-        for line in report.render_compact(full):
-            out(line)
-        out("error: bump: versions must agree before bumping")
-        out("error: %d problem(s); action: fix the version files listed above, then rerun bump" % (len(report.errors) + 1))
-        return 1
-    if semver_tuple(new) <= semver_tuple(current):
-        out("error: bump: %s must be higher than the current %s" % (new, current))
-        out("error: 1 problem(s); action: pass a higher X.Y.Z")
-        return 1
-    # Plan every write before touching any file.
-    plans = []
-    for entry in cfg["files"]:
-        path = os.path.join(root, entry["file"])
-        with open(path, encoding="utf-8", newline="") as fh:
-            text = fh.read()
-        start, end = find_version(text, entry["pattern"])[1]
-        plans.append((path, entry["file"], text[:start] + new + text[end:]))
-    for path, rel, text in plans:
-        with open(path, "w", encoding="utf-8", newline="") as fh:
-            fh.write(text)
-        if full:
-            out("bumped %s: %s -> %s" % (rel, current, new))
-    out("ok: bumped %d file(s) %s -> %s" % (len(plans), current, new))
     return 0
 
 
@@ -1577,80 +1664,192 @@ def peeled_sha(ls_remote_out):
     return sha
 
 
-def release_state(root, run=sh, check_fn=run_checks):
-    """Verify release preconditions and work out what is left to do.
+def release_mode(root):
+    path = Path(root, ".agents/orchestration.md")
+    if not path.is_file():
+        return "pr"
+    values = [value.strip() for value in re.findall(r"(?m)^- release\.mode:([^\n]*)$", path.read_text(encoding="utf-8"))]
+    if len(values) > 1 or (values and values[0] not in ("pr", "commit")):
+        raise ValueError("set release.mode to pr or commit in .agents/orchestration.md")
+    return values[0] if values else "pr"
 
-    Returns a dict: version, repo (owner/name), tag, steps (argv lists still to run), notes, problems.
-    A rerun after a partial publish resumes: a tag already at HEAD (local and/or origin) skips its steps.
-    `run` and `check_fn` are injectable so tests need no git or network.
-    """
+
+def changed_paths(root, base, head, run):
+    refs = (base, head) if head else (base,)
+    output = git_output(root, run, "diff", "--name-only", "--no-renames", "-z", *refs)
+    return set(filter(None, output.split("\0")))
+
+
+def pending_release_commit(root, head, run):
+    commit = git_output(root, run, "log", "-1", "--first-parent", "--format=%H", head, "--", CHANGELOG_PATH).strip()
+    if not commit:
+        return None
+    rc, parent = run(["git", "rev-parse", "--verify", "--quiet", f"{commit}^1"], root)
+    parent = parent.strip()
+    if rc or not parent:
+        return None
+    plan = mechanical_release(root, parent, changed_paths(root, parent, commit, run), run, commit)
+    return (commit, plan[0]) if plan else None
+
+
+def release_state(root, run=sh, check_fn=run_checks):
+    """Plan the next release from a clean checkout of the remote default branch."""
     problems, notes = [], []
-    state = {"version": None, "repo": None, "tag": None, "steps": [], "notes": notes, "problems": problems}
+    state = {"repo": None, "steps": [], "notes": notes, "problems": problems, "plan": None}
     report = Report()
     _, version = check_versions(root, report)
-    state["version"] = version
     if version is None:
         problems.append("versions are not in sync: " + "; ".join(report.errors or ["unreadable"]))
     rc, out = run(["git", "status", "--porcelain"], root)
-    if rc != 0:
-        problems.append("git status failed")
-    elif out.strip():
-        problems.append("working tree is not clean")
-    # Any clean worktree works: HEAD == origin/main pins the commit, not the branch name. The explicit refspec
-    # updates refs/remotes/origin/main even when remote.origin.fetch does not cover main.
-    rc, _ = run(["git", "fetch", "--quiet", "origin", "+refs/heads/main:refs/remotes/origin/main"], root)
-    if rc != 0:
-        problems.append("git fetch origin main failed")
-    rc_h, head = run(["git", "rev-parse", "HEAD"], root)
-    rc_o, origin = run(["git", "rev-parse", "--verify", "--quiet", "refs/remotes/origin/main^{commit}"], root)
-    head = head.strip()
-    if rc_h != 0 or rc_o != 0 or head != origin.strip():
-        problems.append("HEAD is not origin/main (push or pull first)")
-    else:
-        rc, out = run(["git", "rev-parse", "--abbrev-ref", "HEAD"], root)
-        if rc == 0 and out.strip() != "main":
-            notes.append("releasing from %s at origin/main" % (out.strip() if out.strip() not in ("", "HEAD") else "detached HEAD"))
+    if rc or out.strip():
+        problems.append("git status failed" if rc else "working tree is not clean")
+    try:
+        remote_head = git_output(root, run, "ls-remote", "--symref", "origin", "HEAD")
+        match = re.search(r"(?m)^ref: refs/heads/([^\s]+)\tHEAD$", remote_head)
+        if not match:
+            raise ValueError("cannot discover the default branch from origin")
+        branch = state["branch"] = match[1]
+        remote_ref = f"refs/remotes/origin/{branch}"
+        git_output(root, run, "fetch", "--quiet", "origin", f"+refs/heads/{branch}:{remote_ref}")
+        head = git_output(root, run, "rev-parse", "HEAD").strip()
+        origin = git_output(root, run, "rev-parse", "--verify", "--quiet", remote_ref + "^{commit}").strip()
+        if not head or head != origin:
+            problems.append(f"HEAD is not origin/{branch} (pull first)")
+        else:
+            rc, out = run(["git", "rev-parse", "--abbrev-ref", "HEAD"], root)
+            if rc == 0 and out.strip() != branch:
+                notes.append(f"releasing from {out.strip() if out.strip() not in ('', 'HEAD') else 'detached HEAD'} at origin/{branch}")
+        state["head"] = head
+        state["mode"] = release_mode(root)
+        url = git_output(root, run, "remote", "get-url", "origin")
+        match = GITHUB_REMOTE_RE.search(url.strip())
+        if match:
+            state["repo"] = "%s/%s" % match.groups()
+        else:
+            problems.append("cannot derive owner/repo from the origin URL (gh needs --repo)")
+    except (OSError, ValueError) as exc:
+        problems.append(str(exc))
     checked = check_fn(root)
     if checked.errors:
         problems.append("check has %d error(s); run: python3 tools/repo.py check" % len(checked.errors))
-    rc, url = run(["git", "remote", "get-url", "origin"], root)
-    m = GITHUB_REMOTE_RE.search(url.strip()) if rc == 0 else None
-    if m:
-        state["repo"] = "%s/%s" % m.groups()
-    else:
-        problems.append("cannot derive owner/repo from the origin URL (gh needs --repo)")
-    if not version:
-        return state
-    tag = state["tag"] = "v" + version
-    rc, local = run(["git", "rev-parse", "--verify", "--quiet", "refs/tags/%s^{commit}" % tag], root)
-    local = local.strip() if rc == 0 else None
-    rc, listing = run(["git", "ls-remote", "--tags", "origin", "refs/tags/" + tag, "refs/tags/%s^{}" % tag], root)
-    if rc != 0:
-        problems.append("cannot query origin tags")
-        return state
-    remote = peeled_sha(listing)
-    if local and local != head:
-        problems.append("tag %s exists locally at %s, not at HEAD %s" % (tag, local[:7], head[:7]))
-    if remote and remote != head:
-        problems.append("tag %s exists on origin at %s, not at HEAD %s" % (tag, remote[:7], head[:7]))
-    if remote and remote == head and state["repo"]:
-        rc, text = run(["gh", "release", "view", tag, "--repo", state["repo"]], root)
-        if rc == 0:
-            problems.append("release %s already exists" % tag)
-        elif "not found" not in text.lower():
-            problems.append("cannot query GitHub releases: %s" % (text.strip() or "no output"))
     if problems:
         return state
-    if local:
-        notes.append("tag %s already exists locally at HEAD; not recreating it" % tag)
-    else:
-        state["steps"].append(["git", "tag", "-a", tag, "-m", "Release " + tag, head])  # tag the checked commit
-    if remote:
-        notes.append("tag %s is already on origin at HEAD and has no release yet; resuming at gh" % tag)
-    else:
-        state["steps"].append(["git", "push", "origin", "refs/tags/" + tag])
-    state["steps"].append(["gh", "release", "create", tag, "--repo", state["repo"], "--generate-notes", "--verify-tag"])
+
+    try:
+        committed = pending_release_commit(root, head, run)
+        if committed and committed[1] == version:
+            state["version"] = version
+            state["tag"] = "v" + version
+            # A release may land before unrelated contributors' changes. Tag
+            # the verified release commit, even if the default branch advanced.
+            steps = release_tag_steps(root, run, state, committed[0], allow_published=True)
+            if steps:
+                state["steps"] = steps
+                return state
+        plan = release_plan(root, head, run)
+        if not plan:
+            problems.append("no pending change fragments or unpublished mechanical release")
+            state["action"] = "merge a valid changes/<branch-slug>.md fragment into the default branch"
+            return state
+        version = plan[0]
+        state["plan"] = plan
+        state["version"] = version
+        state["tag"] = "v" + version
+        tag_steps = release_tag_steps(root, run, state, None)
+        if state["mode"] == "commit":
+            state["steps"] = tag_steps
+        state["target"] = "release/" + state["tag"] if state["mode"] == "pr" else branch
+    except (OSError, ValueError) as exc:
+        problems.append(str(exc))
     return state
+
+
+def release_tag_steps(root, run, state, head, allow_published=False):
+    tag, repo = state["tag"], state["repo"]
+    rc, local = run(["git", "rev-parse", "--verify", "--quiet", f"refs/tags/{tag}^{{commit}}"], root)
+    local = local.strip() if rc == 0 else None
+    listing = git_output(root, run, "ls-remote", "--tags", "origin", f"refs/tags/{tag}", f"refs/tags/{tag}^{{}}")
+    remote = peeled_sha(listing)
+    for where, sha in (("locally", local), ("on origin", remote)):
+        if sha and sha != head:
+            target = f"HEAD {head[:7]}" if head else "the planned release commit"
+            raise ValueError(f"tag {tag} exists {where} at {sha[:7]}, not at {target}")
+    if remote:
+        rc, text = run(["gh", "release", "view", tag, "--repo", repo], root)
+        if rc == 0:
+            if allow_published:
+                return None
+            raise ValueError(f"release {tag} already exists")
+        if "not found" not in text.lower():
+            raise ValueError(f"cannot query GitHub releases: {text.strip() or 'no output'}")
+    steps = []
+    if not local:
+        steps.append(["git", "tag", "-a", tag, "-m", "Release " + tag, head or "<release-commit>"])
+    if not remote:
+        steps.append(["git", "push", "--no-follow-tags", "origin", "refs/tags/" + tag])
+    steps.append(["gh", "release", "create", tag, "--repo", repo, "--generate-notes", "--verify-tag"])
+    return steps
+
+
+def release_step(root, run, argv):
+    rc, output = run(argv, root)
+    if rc:
+        details = output.strip().splitlines()
+        raise ValueError(" ".join(argv) + " failed" + (": " + details[0] if details else ""))
+    return output.strip()
+
+
+def publish_release_commit(root, run, state):
+    version, replacements, fragments = state["plan"]
+    head, target = state["head"], state["target"]
+    target_ref = "refs/heads/" + target
+    if state["mode"] == "pr":
+        sha = peeled_sha(git_output(root, run, "ls-remote", "--heads", "origin", target_ref))
+        if sha:
+            # Retry after a successful push and a failed PR creation.
+            git_output(root, run, "fetch", "--quiet", "origin", target_ref)
+            if run(["git", "merge-base", "--is-ancestor", head, sha], root)[0] or not mechanical_release(
+                root, head, changed_paths(root, head, sha, run), run, sha
+            ):
+                raise ValueError(f"origin/{target} differs from the planned release; reconcile that branch")
+            return sha
+    with tempfile.TemporaryDirectory(prefix="ao-release-") as folder:
+        checkout = os.path.join(folder, "checkout")
+        git_output(root, run, "worktree", "add", "--detach", "--quiet", checkout, head)
+        try:
+            for path, text in replacements.items():
+                file = Path(checkout, path)
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_bytes(text.encode("utf-8"))
+            for fragment in fragments:
+                Path(checkout, fragment).unlink()
+            release_step(checkout, run, ["env", "GOLDEN_UPDATE=1", sys.executable, "-m", "unittest", "tests.test_golden"])
+            expected = set(replacements).union(fragments)
+            git_output(checkout, run, "add", "--", *sorted(expected))
+            untracked = git_output(checkout, run, "ls-files", "--others", "--exclude-standard", "--", GOLDEN_DIR)
+            if untracked or changed_paths(checkout, head, None, run) != expected:
+                raise ValueError("release changed unexpected paths; normalize golden snapshots")
+            git_output(checkout, run, "commit", "-m", "Release v" + version)
+            sha = git_output(checkout, run, "rev-parse", "HEAD").strip()
+            if run(["git", "merge-base", "--is-ancestor", head, sha], root)[0] or not mechanical_release(
+                root, head, changed_paths(root, head, sha, run), run, sha
+            ):
+                raise ValueError("release output changed beyond the version fields, changelog and consumed fragments; normalize golden snapshots")
+            git_output(checkout, run, "push", "--no-follow-tags", "origin", f"{sha}:{target_ref}")
+        finally:
+            git_output(root, run, "worktree", "remove", "--force", checkout)
+    return sha
+
+
+def open_release_pr(root, run, state):
+    repo, target, tag = state["repo"], state["target"], state["tag"]
+    args = ["gh", "pr", "list", "--repo", repo, "--head", target, "--state", "open",
+            "--json", "url", "--jq", ".[0].url // empty"]
+    existing = release_step(root, run, args)
+    if existing:
+        return existing
+    return release_step(root, run, ["gh", "pr", "create", "--repo", repo, "--head", target, "--base", state["branch"],
+                                    "--title", "Release " + tag, "--body", "Mechanical release from pending change fragments."])
 
 
 def release_notice_lines(root, full):
@@ -1666,32 +1865,45 @@ def cmd_release(root, publish, run=sh, check_fn=run_checks, out=print, full=Fals
     for line in capped(["error: release: " + p for p in state["problems"]], full):
         out(line)
     if state["problems"]:
-        out("error: %d problem(s); action: fix the problems above, then rerun python3 tools/repo.py release" % len(state["problems"]))
+        action = state.get("action", "fix the problems above")
+        out(f"error: {len(state['problems'])} problem(s); action: {action}, then rerun python3 tools/repo.py release")
         return 1
-    for n in state["notes"]:
-        out("note: " + n)
+    for line in state["notes"]:
+        out("note: " + line)
     version, steps = state["version"], state["steps"]
-    out("%s release v%s:" % ("publishing" if publish else "dry run (pass --publish to run)", version))
-    for argv in steps:  # at most three commands: the approval payload, so shown in full
+    out(f"{'publishing' if publish else 'dry run (pass --publish to run)'} release v{version}:")
+    if state["plan"]:
+        count = len(state["plan"][2])
+        out(f"  consume {count} fragment(s), regenerate golden snapshots, commit and push to {state['target']}")
+        if state["mode"] == "pr":
+            out(f"  open a release PR into {state['branch']}; tag and publish after it lands")
+    for argv in steps:
         out("  " + " ".join(argv))
     if not publish:
-        for line in release_notice_lines(root, full):
-            out(line)
-        out("ok: dry run v%s (%d step(s)); action: show the steps above to the user, then rerun with --publish only under "
-            "the owner's request or a recorded standing authorization that names releases" % (version, len(steps)))
+        if steps:
+            for line in release_notice_lines(root, full):
+                out(line)
+        out(f"ok: dry run v{version}; action: show the steps above to the user, then rerun with --publish only under "
+            "the owner's request or a recorded standing authorization that names releases")
         return 0
-    for argv in steps:
-        rc, text = run(argv, root)
-        if rc != 0:
-            out("error: release: %s failed: %s" % (" ".join(argv), text.strip()))
-            if argv[0] == "gh":
-                out("recover: tag %s is on origin; finish with: %s" % (state["tag"], " ".join(argv)))
-            out("recover: or fix the cause and rerun `python3 tools/repo.py release --publish` (finished steps are skipped)")
-            out("error: 1 problem(s); action: follow the recover: line above")
-            return 1
+
+    try:
+        if state["plan"]:
+            sha = publish_release_commit(root, run, state)
+            if state["mode"] == "pr":
+                url = open_release_pr(root, run, state)
+                out(f"ok: release PR {url}; action: after it lands, update to origin/{state['branch']} and rerun release --publish")
+                return 0
+            steps = release_tag_steps(root, run, state, sha)
+        for argv in steps:
+            release_step(root, run, argv)
+    except (OSError, ValueError) as exc:
+        out(f"error: release: {exc}")
+        out("error: 1 problem(s); action: fix the cause above, sync with the remote default branch and rerun release --publish")
+        return 1
     for line in release_notice_lines(root, full):
         out(line)
-    out("ok: released v%s" % version)
+    out(f"ok: released v{version}")
     return 0
 
 
@@ -1828,7 +2040,7 @@ def build_parser():
         return p
 
     c = add("check", "run repo-wide rules", "check --base origin/main")
-    c.add_argument("--base", help="git ref (e.g. origin/main): shipped changes since the merge-base need a version bump")
+    c.add_argument("--base", help="git ref (e.g. origin/main): guarded changes since the merge-base need a fragment")
     c.add_argument("--self-test", action="store_true", help="assert every rule fires on a broken fixture tree")
     p = add("check-pr", "report workflow deltas and validate required skill PR body sections", "check-pr --body-file pr.md")
     p.add_argument("--base", default="origin/main", help="PR base ref (default: origin/main)")
@@ -1850,10 +2062,6 @@ def build_parser():
     perf.add_argument("--shard", default="1/1", metavar="INDEX/COUNT",
                       help="one-based test partition with --suite (default: 1/1)")
     perf.add_argument("--suite-seconds", type=float, default=60, help="suite wall budget in seconds (default: 60)")
-    b = add("bump", "write a higher X.Y.Z to every version file", "bump --next patch  # or: bump 1.2.0")
-    b.add_argument("version", nargs="?", help="explicit X.Y.Z (or use --next)")
-    b.add_argument("--next", choices=("patch", "minor", "major"),
-                   help="one step above the higher of the version files and the latest local vX.Y.Z tag")
     g = add("golden-diff", "summarise golden snapshot changes against a git ref", "golden-diff --base v0.20.0")
     g.add_argument("--base", default="origin/main", help="git ref to compare tests/fixtures/golden against (default: origin/main)")
     e = add("behaviour", "check the skill's observable actions", "behaviour")
@@ -1870,8 +2078,8 @@ def build_parser():
     f = add("conformance", "replay versioned harness fixtures offline", "conformance --harness t3 --harness-version 0.1.13")
     f.add_argument("--harness", choices=("claude", "codex", "t3"), help="replay one harness (default: all fixtures)")
     f.add_argument("--harness-version", metavar="VERSION", help="report unverified when the fixture version differs")
-    r = add("release", "verify preconditions, then tag and publish a release", "release  # dry run before authorized --publish")
-    r.add_argument("--publish", action="store_true", help="run the tag, push and gh release commands (default: dry run)")
+    r = add("release", "plan or publish a release from pending fragments", "release  # dry run before authorized --publish")
+    r.add_argument("--publish", action="store_true", help="write and publish the release commit or PR (default: dry run)")
     return ap
 
 
@@ -1894,8 +2102,6 @@ def main(argv=None):
         return cmd_load(os.path.abspath(a.root), full=a.full)
     if a.cmd == "perf":
         return cmd_perf(a)
-    if a.cmd == "bump":
-        return cmd_bump(os.path.abspath(a.root), a.version, full=a.full, part=a.next)
     if a.cmd == "golden-diff":
         return cmd_golden_diff(os.path.abspath(a.root), a.base, full=a.full)
     if a.cmd == "behaviour":
