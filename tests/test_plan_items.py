@@ -169,6 +169,7 @@ class PlanItems(unittest.TestCase):
     def test_board_repeats_version_notice_until_explicit_acknowledgement(self):
         self.plan.write_text(HEADER + "- Owner thread: owner-a\n")
         state = self.plans / ".skill-versions.json"
+        state.write_text(json.dumps({"owner-a": "0.59.0"}), encoding="utf-8")
         for _ in range(2):
             output = self.run_orch("board", "--mine", "owner-a")
             self.assertIn("skill updated v0.59.0→v", output)

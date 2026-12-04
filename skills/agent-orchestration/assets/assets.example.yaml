@@ -22,6 +22,7 @@ preferences:
   approved_emergency: []                           # model-id@effort, model-id, provider-id:*, or {target: ..., until: reset}
   approved_fast: []                                # provider IDs or {target: ..., until: "2030-01-01T22:00:00-05:00"}
   usage_cache_ttl_seconds: 300                     # seconds `probe` reuses a cached Claude usage reading
+  quota_reset_timezone: null                      # IANA zone to use for time-only quota messages that omit a zone
   relative_reset_lag_minutes: 60                   # earlier recorded resets `exhaust` considers for relative messages (0 uses ±2 minutes)
   land_hold_hours: 4                               # hours `land-check` holds a high-risk landing for a renewing cross-family review (0 disables)
   evidence: null                                  # optional user evidence priorities, e.g. "red-green tests; browser screenshots on UI changes"
@@ -41,6 +42,7 @@ preferences:
     usage_enabled: false                         # opt in to local usage and claim telemetry
     usage_source_bytes: 67108864                  # maximum bytes per usage source file (64 MiB)
     usage_max_rows: 10000                         # maximum usage rows across the ledger and archives
+    session_export_skip_ratio: 0.1                # action when invalid session rows exceed this share
     usage_live_seconds: 300                       # maximum age of a live transcript tail (0 disables)
     context_unknown_window_ratio: 0.5             # warn when the missing-window share exceeds this fraction
     rotate_bytes: 0                              # 0 disables rotation during a ledger audit
@@ -51,6 +53,7 @@ preferences:
     friction_default_category: unknown
     friction_default_severity: P3
   history:
+    quality_events: false                         # include distinct events by context bucket
     quality_window_minutes: 30                   # minutes after a turn in which an event can match
     quality_min_turns: 5                         # per-bucket turns and total positives for comparison
     quality_signals:                            # replace the event selectors, or use {} to disable derivation

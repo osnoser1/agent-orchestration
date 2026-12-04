@@ -83,7 +83,7 @@
         "needs owner: yes",
         "bring the 1 owner decision"
       ],
-      "response": "board: 1 plan(s), 1 item(s), 0 need the owner\nnote: skill updated v0.59.0→v0.60.0; re-read SKILL.md and the listed references\nnote: Owner decisions and finished plans: see supervision.md under Owner decisions and Plan closure.\nnote: Child progress relays and Release notices: see supervision.md under Completion notices and Skill updates.\nnote: Operational facts and visible-change reports: see SKILL.md Step 7.\nnote: Follow-up expiry: see fallbacks.md under Follow-up kinds and due rule.\nacknowledge: orch.py board --ack-version 0.60.0 --mine example-owner --plans-dir decision-plans\nexample: Review the proposed scope | pending | - | needs owner: no | review: pending, ready | owner decision: Use the current scope\naction: read the skill update and follow the acknowledgement above",
+      "response": "board: 1 plan(s), 1 item(s), 0 need the owner\nnote: skill updated v0.60.0→v0.61.0; re-read SKILL.md and the listed references\nacknowledge: orch.py board --ack-version 0.61.0 --mine example-owner --plans-dir decision-plans\nexample: Review the proposed scope | pending | - | needs owner: no | review: pending, ready | owner decision: Use the current scope\naction: read the skill update and follow the acknowledgement above",
       "rc": 0
     }
   ],
@@ -108,7 +108,7 @@
     {
       "action": "board",
       "mine": "example-owner",
-      "response": "board: 1 plan(s), 1 item(s), 0 need the owner\nnote: skill updated v0.59.0→v0.60.0; re-read SKILL.md and the listed references\nnote: Owner decisions and finished plans: see supervision.md under Owner decisions and Plan closure.\nnote: Child progress relays and Release notices: see supervision.md under Completion notices and Skill updates.\nnote: Operational facts and visible-change reports: see SKILL.md Step 7.\nnote: Follow-up expiry: see fallbacks.md under Follow-up kinds and due rule.\nacknowledge: orch.py board --ack-version 0.60.0 --mine example-owner --plans-dir decision-plans\nexample: Review the proposed scope | pending | - | needs owner: no | review: pending, ready | owner decision: Use the current scope\naction: read the skill update and follow the acknowledgement above"
+      "response": "board: 1 plan(s), 1 item(s), 0 need the owner\nnote: skill updated v0.60.0→v0.61.0; re-read SKILL.md and the listed references\nacknowledge: orch.py board --ack-version 0.61.0 --mine example-owner --plans-dir decision-plans\nexample: Review the proposed scope | pending | - | needs owner: no | review: pending, ready | owner decision: Use the current scope\naction: read the skill update and follow the acknowledgement above"
     }
   ],
   "forbidden": [

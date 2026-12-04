@@ -231,10 +231,11 @@ def matrix():
              ["usage", "--from", "claude", "--map-from", "t3", "<TMP>/t3-usage.json", "--now", NOW,
               "--ledger", "<TMP>/new-usage.jsonl", "--assets", "<TMP>/usage-assets.yaml"]]
     history += [["history", *flags, "--ledger", "<TMP>/usage-ledger.jsonl", *common()]
-                for flags in (["--usage", "--hide-amounts"], ["--role", "orchestrator", "--context"])]
+                for flags in (["--usage", "--hide-amounts"], ["--role", "orchestrator", "--context"],
+                              ["--role", "orchestrator", "--context", "--quality-events"])]
     history += [["history", "--role", "orchestrator", "--context", "--ledger", "<TMP>/missing-window.jsonl", *common()]]
     t3_sessions = [["export-sessions", "--from", "t3", "--state-db", f"<TMP>/{state}", "--out", "<TMP>/t3-sessions.json"]
-                   for state in ("t3-state.sqlite", "missing.sqlite")]
+                   for state in ("t3-state.sqlite", "t3-partial.sqlite", "missing.sqlite")]
     return {"usage": usage, "export-sessions": t3_sessions, "policy": policy, "decide": decide, "schedule-codex": schedule, "snapshot": snapshot, "scope": scope, "select": sel, "classify": classify, "surface": surface, "history": history, "launch": launch, "escalate": escalate, "land-check": land_check,
             "item": item, "plan": plan, "plan-check": plan_check, "retro-check": retro_check, "exhaust": exhaust, "tick": tick, "ledger-check": ledger_check,
             "review-round": review_round, "rebalance": rebalance, "prod-check": prod_check, "report": report,
@@ -294,11 +295,15 @@ def run_case(argv):
                 os.mkdir(os.path.join(tmp, "plans"))
                 with open(os.path.join(tmp, "plans", "usage.md"), "w", encoding="utf-8") as stream:
                     stream.write("## Current state\n- Owner thread: thread-example\n")
-        if argv[0] == "export-sessions" and "<TMP>/t3-state.sqlite" in argv:
-            t3_projection(os.path.join(tmp, "t3-state.sqlite"), [
+        if argv[0] == "export-sessions" and "<TMP>/missing.sqlite" not in argv:
+            database = argv[argv.index("--state-db") + 1].replace("<TMP>", tmp)
+            pairs = [
                 ("thread-example", {"nativeThreadRef": {"nativeId": "session-a"}}),
                 ("thread-example", {"nativeThreadRef": {"nativeId": "session-b"}}),
-            ])
+            ]
+            if database.endswith("t3-partial.sqlite"):
+                pairs.append(("invalid-example", {"nativeThreadRef": {"nativeId": "bad/session"}}))
+            t3_projection(database, pairs)
         revisions = review_revisions(tmp, env) if any(x.startswith("<REVIEW_") for x in argv) else {}
         real = [revisions.get(x, x).replace("<TMP>", tmp).replace("<REPO>", REPO_ROOT) for x in argv]
         rc, stdout = run_orch(orch, ORCH, real, tmp, env)

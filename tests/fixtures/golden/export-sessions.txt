@@ -4,6 +4,14 @@ ok: exported 2 session reference(s) across 1 T3 thread(s)
 === export-sessions --from t3 --state-db <TMP>/t3-state.sqlite --out <TMP>/t3-sessions.json --full
 rc: 0
 ok: exported 2 session reference(s) across 1 T3 thread(s)
+=== export-sessions --from t3 --state-db <TMP>/t3-partial.sqlite --out <TMP>/t3-sessions.json
+rc: 0
+export-sessions: exported 2 session reference(s) across 1 T3 thread(s); 1 invalid row(s) skipped
+action: supplement the partial export with saved T3 thread reads using --map-from t3
+=== export-sessions --from t3 --state-db <TMP>/t3-partial.sqlite --out <TMP>/t3-sessions.json --full
+rc: 0
+export-sessions: exported 2 session reference(s) across 1 T3 thread(s); 1 invalid row(s) skipped
+action: supplement the partial export with saved T3 thread reads using --map-from t3
 === export-sessions --from t3 --state-db <TMP>/missing.sqlite --out <TMP>/t3-sessions.json
 rc: 1
 error: T3 state database is missing or unreadable

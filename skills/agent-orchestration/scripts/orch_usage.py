@@ -1,6 +1,6 @@
 """Normalize numeric run observations and compare recorded context refreshes."""
 
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict, deque
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
@@ -57,6 +57,7 @@ METRICS = tuple(T3_FIELDS)
 QUALITY = {"rework": "rework", "stall": "stall", "missed_notice": "missed notice"}
 QUALITY_WINDOW_MINUTES = 30
 QUALITY_MIN_TURNS = 5
+SESSION_EXPORT_SKIP_RATIO = 0.1
 QUALITY_EVENT_FIELDS = {
     "review-round": ("result",),
     "friction": ("category", "severity", "failure_class"),
@@ -215,30 +216,35 @@ def t3_session_export(database):
 
     table = "orchestration_v2_projection_provider_threads"
     pairs = set()
+    valid, skipped = 0, 0
     try:
         with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as con:
             columns = {column[1] for column in con.execute(f"PRAGMA table_info({table})")}
             if not {"thread_id", "payload_json"} <= columns:
                 raise UsageError("T3 state is missing the provider-thread projection or required columns")
             for thread, raw in con.execute(f"SELECT thread_id, payload_json FROM {table}"):
-                payload = _map(json.loads(raw))
+                try:
+                    payload = _map(json.loads(raw))
+                except (TypeError, ValueError, RecursionError):
+                    skipped += 1
+                    continue
                 ref = payload.get("nativeThreadRef", {})
                 if ref is None:
                     continue
                 native = _map(ref).get("nativeId")
                 if not (isinstance(thread, str) and thread.isprintable() and thread.strip()
                         and isinstance(native, str) and RUN_ID.fullmatch(native)):
-                    raise UsageError("T3 provider-thread projection has invalid thread_id or nativeThreadRef.nativeId")
+                    skipped += 1
+                    continue
+                valid += 1
                 pairs.add((thread, native))
     except sqlite3.Error:
         raise UsageError("could not read the T3 state database") from None
-    except UsageError:
-        raise
-    except (TypeError, ValueError, RecursionError):
-        raise UsageError("T3 provider-thread projection has invalid payload_json") from None
     if not pairs:
-        raise UsageError("T3 provider-thread projection has no native sessions")
-    return [{"threadId": thread, "providerThreadId": native} for thread, native in sorted(pairs)]
+        detail = f" ({skipped} invalid row(s) skipped)" if skipped else ""
+        raise UsageError("T3 provider-thread projection has no native sessions" + detail)
+    rows = [{"threadId": thread, "providerThreadId": native} for thread, native in sorted(pairs)]
+    return rows, skipped, valid + skipped
 
 
 def _t3_session_evidence(data):
@@ -285,7 +291,6 @@ def _session_aliases(mapping, limit, scan, attribution):
     if len(mapping) < 2 or mapping[0] != "t3":
         raise UsageError("pass --map-from t3 FILE [FILE ...] with a T3 session export or thread reads")
     explicit, runs, broad = defaultdict(set), defaultdict(set), defaultdict(set)
-    explicit_threads = set()
     for path in mapping[1:]:
         try:
             for tid, provider_id, bounded_runs, windows, fallback in _t3_session_evidence(
@@ -293,7 +298,6 @@ def _session_aliases(mapping, limit, scan, attribution):
             ):
                 if isinstance(provider_id, str) and RUN_ID.fullmatch(provider_id):
                     explicit[provider_id].add(tid)
-                    explicit_threads.add(tid)
                 if bounded_runs:
                     runs[tid].update(windows)
                 if fallback:
@@ -302,9 +306,10 @@ def _session_aliases(mapping, limit, scan, attribution):
             raise
         except (ValueError, RecursionError):
             raise UsageError("save valid T3 thread JSON for --map-from t3") from None
+    windows_by_thread = {tid: runs.get(tid, broad.get(tid, ())) for tid in runs.keys() | broad.keys()}
     windows_by_key = defaultdict(set)
-    for tid in (runs.keys() | broad.keys()) - explicit_threads:
-        for window in runs.get(tid, broad.get(tid, ())):
+    for windows in windows_by_thread.values():
+        for window in windows:
             windows_by_key[window.cwd, window.model].add(window)
     if not (explicit or windows_by_key):
         raise UsageError("export T3 sessions or save t3_thread_read results with worktreePath and timestamps")
@@ -314,19 +319,39 @@ def _session_aliases(mapping, limit, scan, attribution):
         known = [tid for tid in threads if attribution(tid)[:2] != ("unknown", None)]
         if len(known) == 1:
             exact[session] = known[0]
-    candidates = defaultdict(set)
+    matches = defaultdict(dict)
+    occupied = set()
 
-    def record(session, cwd, model, when):
-        if not (isinstance(session, str) and RUN_ID.fullmatch(session)) or session in explicit:
+    def record(session, cwd, model, when, damaged=False):
+        if not (isinstance(session, str) and RUN_ID.fullmatch(session)):
             return
-        if isinstance(cwd, str) and isinstance(model, str) and (stamp := _stamp(when)):
+        owners = explicit.get(session)
+        if not owners and not (isinstance(cwd, str) and isinstance(model, str)):
+            return
+        if not (stamp := _stamp(when)):
+            return
+        if owners:
+            for tid in owners:
+                for window in windows_by_thread.get(tid, ()):
+                    if window.start <= stamp <= window.end:
+                        occupied.add(window)
+        else:
             for window in windows_by_key.get((cwd, model), ()):
                 if window.start <= stamp <= window.end:
-                    candidates[window.thread].add(session)
+                    matches[window][session] = matches[window].get(session, False) or not damaged
 
     if not scan(record if windows_by_key else None):
         return exact
-    return {**_unique_aliases(candidates), **exact}
+    candidates = defaultdict(set)
+    supported = set()
+    for window in matches.keys() - occupied:
+        for session, usable in matches[window].items():
+            candidates[window.thread].add(session)
+            if usable:
+                supported.add((session, window.thread))
+    inferred = {session: tid for session, tid in _unique_aliases(candidates).items()
+                if (session, tid) in supported}
+    return {**inferred, **exact}
 
 
 def _unique_aliases(candidates):
@@ -346,19 +371,21 @@ def _delta(current, previous, last):
     return current if current == last else None
 
 
-def _codex_turns(data, record=None):
+def _codex_turns(data, record=None, *, damaged=False):
     previous = {}
     values, latest = {}, {}
     active, thread, started, model, window, cwd = None, None, None, None, None, None
-    for row in _jsonl_rows(data):
+    subagent = False
+    for row in _jsonl_rows(data, skip_invalid=damaged):
         payload = _map(row.get("payload"))
         if row.get("type") == "session_meta":
             thread = payload.get("id")
             cwd = payload.get("cwd")
+            subagent = "subagent" in _map(payload.get("source"))
         if row.get("type") == "turn_context" and active and payload.get("turn_id") == active:
             model = payload.get("model")
-            if record is not None:
-                record(thread, cwd, model, started)
+            if record is not None and not subagent:
+                record(thread, cwd, model, started, damaged=damaged)
         if row.get("type") != "event_msg":
             continue
         kind = payload.get("type")
@@ -367,6 +394,9 @@ def _codex_turns(data, record=None):
             values, latest = {}, {}
             started, model = row.get("timestamp"), None
             window = _metric(payload.get("model_context_window"), positive=True)
+            if active and record is not None and not subagent:
+                # An exact session can reserve its window before model evidence arrives.
+                record(thread, cwd, None, started, damaged=damaged)
         elif kind == "token_count":
             info = _map(payload.get("info"))
             if not info:
@@ -393,19 +423,26 @@ def _codex_turns(data, record=None):
             values.update(context_input_tokens=_metric(latest.get("input_tokens")),
                           context_cached_input_tokens=_metric(latest.get("cached_input_tokens")),
                           duration_ms=duration if duration is not None else _duration(started, row.get("timestamp")))
-            yield Observation(active, thread, row.get("timestamp"), values, model, window)
+            yield Observation(active, thread, row.get("timestamp"), values, model, window, sidechain=subagent)
             active = None
 
 
-def _jsonl_rows(data):
+def _jsonl_rows(data, *, skip_invalid=False):
     for line in BytesIO(data):
-        if line.strip():
-            yield _map(json.loads(line))
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except (ValueError, RecursionError):
+            if not skip_invalid:
+                raise
+        else:
+            yield _map(row)
 
 
-def _claude_requests(data, record=None):
+def _claude_requests(data, record=None, *, damaged=False):
     seen = set()
-    for row in _jsonl_rows(data):
+    for row in _jsonl_rows(data, skip_invalid=damaged):
         if row.get("type") != "assistant":
             continue
         message = _map(row.get("message"))
@@ -415,7 +452,7 @@ def _claude_requests(data, record=None):
         session = row.get("sessionId")
         sidechain = row.get("isSidechain") is True
         if record is not None and not sidechain:
-            record(session, row.get("cwd"), model, row.get("timestamp"))
+            record(session, row.get("cwd"), model, row.get("timestamp"), damaged=damaged)
         usage = _map(message.get("usage"))
         fresh, cache_read, cache_write, output = (_metric(usage.get(key)) for key in (
             "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens",
@@ -571,6 +608,8 @@ def bulk_entries(a, limit, resolve_model, attribution, counts, mapped_attributio
 
     def native_attribute(observation):
         role, ref, repo = attribution(observation.thread_id)
+        if a.source == "codex" and observation.sidechain and role == "orchestrator":
+            return "unknown", None, None, None
         return role, ref, repo, None
 
     if a.source == "t3" and a.input and a.sessions is None:
@@ -657,8 +696,13 @@ def _bulk_jsonl(parse, data, record, counts, live_tail, skip_incomplete):
             except (ValueError, RecursionError):
                 data, live = data[:tail], True
         if skip_incomplete:
-            # Validate before contributing any rows or session evidence to the replay.
-            deque(_jsonl_rows(data), maxlen=0)
+            # Validate before emitting usage. Recover only evidence if validation fails.
+            try:
+                deque(_jsonl_rows(data), maxlen=0)
+            except (ValueError, RecursionError):
+                if record is not None:
+                    deque(parse(data, record, damaged=True), maxlen=0)
+                raise
         yield from parse(data, record)
     except (ValueError, RecursionError):
         counts["files"] += 1
@@ -741,7 +785,7 @@ def _thread_scopes(thread, ref):
 def _quality_index(events, now, canonical_repo, owners):
     # Every configured type can establish coverage for its signal, including clean outcomes.
     recorded, positives = defaultdict(list), defaultdict(list)
-    for stamp, thread, repo, ref, configured, matches in events:
+    for event_id, (stamp, thread, repo, ref, configured, matches) in enumerate(events):
         if stamp > now:
             continue
         repo = canonical_repo(repo)
@@ -755,7 +799,7 @@ def _quality_index(events, now, canonical_repo, owners):
             continue
         for scope in scopes:
             for signal in configured:
-                recorded[scope, signal].append(stamp)
+                recorded[scope, signal].append((stamp, event_id, signal in matches))
             for signal in matches:
                 positives[scope, signal].append(stamp)
     for index in (recorded, positives):
@@ -764,12 +808,13 @@ def _quality_index(events, now, canonical_repo, owners):
     return recorded, positives
 
 
-def _derived_quality(rows, events, now, window_minutes, canonical_repo, ref_repos, owners):
+def _derived_quality(rows, windows, events, now, window_minutes, canonical_repo, ref_repos, owners, event_view):
     recorded, positives = _quality_index(events, now, canonical_repo, owners)
     coverage_start, in_range, unlinked = {}, set(), 0
     derived = []
+    intervals = defaultdict(set)
     window_seconds = window_minutes * 60
-    for row in rows:
+    for row, window in zip(rows, windows):
         when = _stamp(row.get("observed_at"))
         thread, ref = _identity(row, "thread_key"), _identity(row, "ref")
         repo = canonical_repo(_identity(row, "repo"))
@@ -792,22 +837,47 @@ def _derived_quality(rows, events, now, window_minutes, canonical_repo, ref_repo
         if window_seconds > now - start:
             continue
         end = start + window_seconds
+        bucket = _context_bucket(row, window) if event_view else None
         for signal in QUALITY:
             for scope in scopes:
                 key = scope, signal
                 if not (timestamps := recorded.get(key)):
                     continue
-                since = timestamps[0]
-                pos = bisect_left(timestamps, start)
-                if pos < len(timestamps) and timestamps[pos] <= end:
+                since = timestamps[0][0]
+                pos = bisect_left(timestamps, (start,))
+                has_event = pos < len(timestamps) and timestamps[pos][0] <= end
+                if has_event:
                     in_range.add(signal)
                 coverage_start[signal] = min(coverage_start.get(signal, since), since)
                 if start < since:
                     continue
+                if event_view and has_event:
+                    intervals[bucket, key].add((start, end))
                 stamps = positives.get(key, ())
                 pos = bisect_left(stamps, start)
                 signals[signal] = signals.get(signal, False) or (pos < len(stamps) and stamps[pos] <= end)
-    return derived, coverage_start, in_range, unlinked
+    by_bucket = defaultdict(dict)
+    for (bucket, key), ranges in intervals.items():
+        timestamps = recorded[key]
+        matched = by_bucket[bucket].setdefault(key[1], {})
+        # Traverse the union of the join windows once per scope and bucket.
+        stop = 0
+        for start, end in sorted(ranges):
+            begin = max(stop, bisect_left(timestamps, (start,)))
+            stop = bisect_right(timestamps, (end, len(events)))
+            for _, event_id, positive in timestamps[begin:stop]:
+                matched[event_id] = positive
+    return derived, coverage_start, in_range, unlinked, by_bucket
+
+
+def _format_quality_events(rows, windows, event_rates):
+    for bucket in sorted({_context_bucket(row, window) for row, window in zip(rows, windows)}):
+        rates = []
+        for key, name in QUALITY.items():
+            matched = event_rates[bucket].get(key, {})
+            rate = f"{sum(matched.values())}/{len(matched)}" if matched else "n/a"
+            rates.append(f"{name} {rate}")
+        yield f"{bucket[1]}: " + ", ".join(rates)
 
 
 def _format_quality(rows, windows, derived, hide, minimum):
@@ -881,7 +951,7 @@ def _format_models(rows, hide):
 
 
 def context_report(rows, hide, cap, resolve_model, unknown_ratio, *, events, now, window_minutes,
-                   minimum, canonical_repo, ref_repos, owners, enabled):
+                   minimum, canonical_repo, ref_repos, owners, enabled, event_view=False):
     windows, unknown = [], Counter()
     for row in rows:
         model = row.get("model")
@@ -894,9 +964,12 @@ def context_report(rows, hide, cap, resolve_model, unknown_ratio, *, events, now
             unknown[model] += 1
     named = [model for model in unknown if model is not None]
     model = min(named, key=lambda name: (-unknown[name], name)) if named else None
-    derived, starts, in_range, unlinked = _derived_quality(rows, events, now.timestamp(), window_minutes,
-                                                 canonical_repo, ref_repos, owners)
+    derived, starts, in_range, unlinked, event_rates = _derived_quality(
+        rows, windows, events, now.timestamp(), window_minutes, canonical_repo, ref_repos, owners, event_view)
     lines, sparse, assessed = _report_context(rows, windows, derived, hide, cap, minimum)
+    if event_view:
+        lines.extend(["quality events by context window share (positive / matching configured events):",
+                      *cap(_format_quality_events(rows, windows, event_rates))])
     dates = ", ".join(f"{name} {datetime.fromtimestamp(starts[key], timezone.utc).date() if key in starts else 'n/a'}"
                       for key, name in QUALITY.items())
     lines.append(f"quality coverage from (UTC): {dates}")
