@@ -80,9 +80,11 @@ When the board flags a finished plan (all items done and owner flags clear for `
 
 ### Skill updates
 
-At the first `orch.py board --mine <thread>` phase check, a thread with an existing plan starts from the previous release listed in the changelog. A thread without a plan starts from the installed version. On an update notice, read `SKILL.md` and the references listed in the [changelog](changelog.md), then run the printed `board --ack-version` command. Maintainers send notices to recipients listed by `tools/repo.py release` after publication. `preferences.release.notify` defaults to `active-only` (owners of plans with in-progress items). Set `all` for every known plan owner or `none` to rely on phase checks.
+At the first `orch.py board --mine <thread>` phase check, a thread with an existing plan starts from the previous release listed in the changelog. A thread without a plan starts from the installed version. On an update notice, read `SKILL.md` and the references listed in the [changelog](changelog.md), then run the printed `board --ack-version` command. Board records the version automatically when every intervening release says there are no orchestrator-facing changes.
 
-*Done when*: the owner thread has acknowledged the version it read and notices go only to listed recipients.
+Maintainers send notices to recipients listed by `tools/repo.py release` after publication. `preferences.release.notify` defaults to `active-only` (owners of plans with in-progress items). Set `all` for every known plan owner or `none` to rely on phase checks.
+
+*Done when*: the owner thread has acknowledged any requested update and notices go only to listed recipients.
 
 ### Dispatch receipt
 

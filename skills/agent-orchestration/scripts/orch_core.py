@@ -14536,15 +14536,18 @@ def _skill_version_notes(a, pdir, tracked):
             raise ValueError(f"acknowledge installed version {version}")
         if a.ack_version or previous is None:
             previous = version if a.ack_version else baseline
-            if versions.get(a.mine) != previous:
-                versions[a.mine] = previous
-                _atomic_text(state, json.dumps(versions, sort_keys=True) + "\n")
+        updates = [entries[entry] for entry in sorted(entries, key=_version_tuple, reverse=True)
+                   if _version_tuple(previous) < _version_tuple(entry) <= _version_tuple(version)]
+        quiet = "No orchestrator-facing changes."
+        if version in entries and updates and all(notes == [quiet] for notes in updates):
+            previous = version
+        if versions.get(a.mine) != previous:
+            versions[a.mine] = previous
+            _atomic_text(state, json.dumps(versions, sort_keys=True) + "\n")
     if a.ack_version or _version_tuple(previous) >= _version_tuple(version) or not previous:
         return [], None
     notes = [f"skill updated v{previous}→v{version}; re-read SKILL.md and the listed references"]
-    for entry in sorted(entries, key=_version_tuple, reverse=True):
-        if _version_tuple(previous) < _version_tuple(entry) <= _version_tuple(version):
-            notes.extend(entries[entry])
+    notes.extend(note for update in updates for note in update if note != quiet)
     cmd = _orch_command(a, "board", "--ack-version", version, preserve=("mine", "plans_dir", "assets"))
     return notes, cmd
 

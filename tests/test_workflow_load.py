@@ -21,6 +21,7 @@ class WorkflowLoad(unittest.TestCase):
                    "## Other\nNot loaded.\n")
         self.routes = {"example": ["references/a.md#parent", "references/a.md#child", "references/b.md#next"]}
         self.write_routes()
+        repo._write(self.root, repo.VERSIONS_PATH, repo.FIX_FILES[repo.VERSIONS_PATH])
 
     def write(self, path, text):
         target = self.root / repo.SKILL_PATH / path
@@ -77,6 +78,8 @@ class WorkflowLoad(unittest.TestCase):
         self.git("commit", "-qam", "base moved")
         self.git("checkout", "-qb", "topic", base)
         self.write("references/b.md", "## Next\nNext text and three more.\n")
+        repo._write(self.root, repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT)
+        self.git("add", repo.FIX_FRAGMENT_PATH)
         self.git("commit", "-qam", "trim")
         self.write("references/b.md", "## Different\nThe dirty file is ignored.\n")
         rc, output = self.check_pr("main")
@@ -85,7 +88,7 @@ class WorkflowLoad(unittest.TestCase):
 
     def test_check_pr_bootstraps_then_rejects_committed_broken_route(self):
         self.git("init", "-q")
-        self.git("add", "skills")
+        self.git("add", "skills", repo.VERSIONS_PATH)
         self.git("commit", "-qm", "before load map")
         base = self.git("rev-parse", "HEAD")
         self.git("add", repo.LOAD_ROUTES)

@@ -107,6 +107,18 @@ def fixture_checkout(cwd, env):
     return base, git("rev-parse", "HEAD")
 
 
+def normalize_skill_update(output):
+    """Mask release-dependent notice text while retaining its placement and action."""
+    return re.sub(
+        r"(?m)^note: skill updated v\d+\.\d+\.\d+→v\d+\.\d+\.\d+; ([^\n]+)\n"
+        r"(?:note: [^\n]*\n)*"
+        r"(acknowledge: orch\.py board --ack-version )\d+\.\d+\.\d+",
+        r"note: skill updated v<PREVIOUS>→v<VERSION>; \1\n"
+        r"note: <CHANGELOG>\n\2<VERSION>",
+        output,
+    )
+
+
 def replay_rows(case, skill, inputs, cli=call_orch):
     """Run a scenario in order, sharing its disposable assets, plan and ledger."""
     with tempfile.TemporaryDirectory(prefix="ao-replay-") as folder:
@@ -123,7 +135,7 @@ def replay_rows(case, skill, inputs, cli=call_orch):
                 continue
             result = cli(skill / "scripts/orch.py", *row["orch"], cwd=cwd, env=env,
                          capture_output=True, text=True, encoding="utf-8", timeout=ORCH_COMMAND_TIMEOUT)
-            response = result.stdout.rstrip().replace(str(cwd), "<cwd>")
+            response = normalize_skill_update(result.stdout.rstrip().replace(str(cwd), "<cwd>"))
             yield row, {**row, "response": response, "rc": result.returncode}
 
 

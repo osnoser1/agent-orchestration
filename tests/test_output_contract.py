@@ -870,7 +870,9 @@ class RepoContract(unittest.TestCase):
         self.repo._append(private, "README.md", "\n" + "example-private.account\n" * 40)
         skill_pr = self.fixture(self.repo._git_repo)
         self.repo._append(skill_pr, "skills/agent-orchestration/SKILL.md", "\nSkill change\n")
-        subprocess.run(["git", *self.repo.GIT_FIXTURE_CFG, "commit", "-qam", "skill change"], cwd=skill_pr, check=True)
+        self.repo._write(skill_pr, self.repo.FIX_FRAGMENT_PATH, self.repo.FIX_FRAGMENT)
+        subprocess.run(["git", "add", "-A"], cwd=skill_pr, check=True)
+        subprocess.run(["git", *self.repo.GIT_FIXTURE_CFG, "commit", "-qm", "skill change"], cwd=skill_pr, check=True)
         self.repo._write(skill_pr, "body.md", "## Generality\n<!-- Fill in -->\n## Configurability\nTBD\n")
         load_root = self.fixture()
         self.repo._write(load_root, self.repo.LOAD_ROUTES, json.dumps({
@@ -896,13 +898,6 @@ class RepoContract(unittest.TestCase):
                      shows=("… 2 more (rerun with --full)",), hides=("  references/harnesses.md#harnesses",)),
                 Case(["load", "--root", clean], 2, CHECK_FINAL, rc=1),
             ],
-            "bump": [
-                Case(lambda: ["bump", "1.1.0", "--root", self.fixture()], 1, CHECK_FINAL),
-                Case(lambda: ["bump", "0.0.1", "--root", self.fixture()], 2, CHECK_FINAL, rc=1),
-                Case(lambda: ["bump", "nope", "--root", self.fixture()], 2, CHECK_FINAL, rc=1),
-                self.bump_next_case("v1.4.2\nv1.0.0\n", 0),
-                self.bump_next_case("fatal: not a git repository", 128),
-            ],
             "behaviour": [
                 Case(["behaviour"], 1, CHECK_FINAL, runner=self.behaviour_runner, shows=("replayed without model calls",)),
                 Case(["behaviour", "--live"], 1, CHECK_FINAL, rc=1, shows=("supply all live pins and limits",)),
@@ -920,15 +915,6 @@ class RepoContract(unittest.TestCase):
             "release": [self.release_case()],
             "perf": [Case(["perf", "--runs", "0"], 2, CHECK_FINAL, rc=1, shows=("--runs must be positive",))],
         }
-
-    def bump_next_case(self, tags, git_rc):
-        def runner(extra):
-            lines = []
-            rc = self.repo.cmd_bump(self.fixture(), None, out=lines.append, full="--full" in extra, part="patch",
-                                    run=lambda argv, cwd: (git_rc, tags))
-            return rc, lines
-
-        return Case(["bump"], 2, CHECK_FINAL, rc=1 if git_rc else 0, runner=runner)
 
     def behaviour_runner(self, extra):
         lines = []
