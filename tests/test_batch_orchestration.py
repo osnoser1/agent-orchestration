@@ -165,6 +165,13 @@ class OrchestrationRegressionTests(RetroWorkspace):
         self.assertEqual(rc, 1, out)
         self.assertTrue(out.endswith("error: run r1 already recorded for pool-a\naction: rerun failure with a new --run-id\n"), out)
         self.assertEqual(len(self.rows()), before)
+        # Same ref and run ID under another role is a different run: a generic failure stays generic.
+        rc, out = self.orch("failure", "Connection refused", "--ref", "repeat", "--role", "implementer",
+                            "--provider", "pool-b", "--run-id", "r1")
+        self.assertEqual(rc, 0, out)
+        self.assertNotEqual(self.rows()[-1].get("category"), "refusal")
+        self.assertNotIn("already recorded", out)
+        before = len(self.rows())
         self.assertEqual(self.orch("log", "--event", "complete", "--ref", "repeat", "--role", "reviewer", "--outcome", "ok")[0], 0)
         before = len(self.rows())
         rc, out = self.orch(*base, "--provider", "pool-a", "--model", "gpt-6-2-sol", "--run-id", "r1", "--full")
