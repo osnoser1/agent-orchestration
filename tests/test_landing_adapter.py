@@ -118,6 +118,95 @@ else:
         self.cli("land-check", *args, "--receipt", str(self.receipt), "--operation", "merge", rc=3)
         self.assertFalse(self.calls.exists())
 
+    def write_legacy_policy(self, association=None, *, followup=False, approval=None):
+        assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
+        preferences = {}
+        if association is not None:
+            preferences["legacy_item_refs"] = association
+        if approval is not None:
+            preferences["authorized_exceptions"] = [approval]
+        content = "preferences:\n  review: " + json.dumps(preferences) + "\n"
+        if followup:
+            content += 'followups: [{kind: preferred-review, ref: PR-7, needs: "!family-a/T4"}]\n'
+        assets.write_text(content)
+        return assets
+
+    def test_fetch_url_rewrite_and_first_url_are_enforced(self):
+        self.prepare()
+        self.git("config", "url.https://forge.example/another-team/.insteadOf", "git@forge.example:team/")
+        self.git("remote", "set-url", "--add", "origin", "https://forge.example/team/example.git")
+        self.git("remote", "set-url", "--push", "origin", "https://forge.example/team/example.git")
+        self.assertIn("checkout remote", self.execute("merge", rc=3))
+        result = self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
+                          "--run-id", "wrong-remote", "--result", "clean", "--evidence", "checks:green",
+                          *self.range, rc=1)
+        self.assertIn("checkout remote", result)
+        attempt = self.cli("log", "--event", "select", "--repo-dir", str(self.checkout),
+                           "--ref", self.ref, "--role", "reviewer", rc=1)
+        self.assertIn("checkout remote", attempt)
+        self.assertNotIn("merge", self.operations())
+        self.git("remote", "add", "upstream", "https://forge.example/team/example.git")
+        self.execute("merge")
+
+    def test_github_fetch_paths_are_case_insensitive_only_on_github(self):
+        self.git("remote", "set-url", "origin", "https://forge.example/TEAM/EXAMPLE.git")
+        self.assertIn("checkout remote", self.prepare(rc=3))
+        self.git("remote", "set-url", "origin", "git@github.com:TEAM/EXAMPLE.git")
+        self.ref = "github.com/team/example#7"
+        self.scope()
+        self.review("github", "pool-b", "engine-b")
+        self.set_forge(repo="github.com/team/example", target=self.ref)
+        self.prepare()
+
+    def test_pending_legacy_review_is_held_until_associated(self):
+        self.policy.write_text("- Repo-name: example\n")
+        offers = ("--available", "pool-b:engine-b")
+        self.write_legacy_policy(followup=True)
+        self.assertIn("associate pending review", self.prepare(*offers, rc=3))
+
+        association = {self.ref: {"repo": "example", "ref": "PR-7"}}
+        assets = self.write_legacy_policy(association, followup=True)
+        assets.write_text(f'preferences:\n  review:\n    legacy_item_refs:\n'
+                          f'      "{self.ref}": {{repo: example, ref: PR-7}}\n'
+                          'followups: [{kind: preferred-review, ref: PR-7, needs: "!family-a/T4"}]\n')
+        before = assets.read_bytes()
+        self.assertIn("run the cross-family review", self.prepare(*offers, rc=3))
+        self.assertEqual(assets.read_bytes(), before)
+
+        self.git("remote", "add", "other", "https://forge.example/other/example.git")
+        self.ref = "forge.example/other/example#7"
+        self.set_forge(repo="forge.example/other/example", target=self.ref)
+        self.review("other", "pool-b", "engine-b")
+        self.prepare(*offers)
+
+    def test_owner_exception_uses_only_the_associated_item_and_exact_range(self):
+        self.policy.write_text('- Repo-name: example\n'
+                               '- Review-options: {"cross_family_high_risk": true, "allow_authorized_exception": true}\n')
+        self.ledger.write_text("")
+        self.scope()
+        association = {self.ref: {"repo": "example", "ref": "PR-7"}}
+        approved = dict(repo="example", ref="PR-7", base=self.base, head=self.head,
+                        approval="https://example.invalid/approvals/7")
+        self.write_legacy_policy(approval=approved)
+        self.prepare(rc=3)
+        for wrong in (dict(repo="elsewhere"), dict(ref="PR-8"), dict(head=self.base)):
+            self.write_legacy_policy(association, approval={**approved, **wrong})
+            self.prepare(rc=3)
+        self.write_legacy_policy(association, approval=approved)
+        self.assertIn("authorized exception", self.prepare())
+        self.execute("queue")
+
+        self.ref = "forge.example/team/example#8"
+        self.set_forge(target=self.ref)
+        self.scope()
+        self.prepare(rc=3)
+
+        self.git("remote", "add", "other", "https://forge.example/other/example.git")
+        self.ref = "forge.example/other/example#7"
+        self.set_forge(repo="forge.example/other/example", target=self.ref)
+        self.scope()
+        self.prepare(rc=3)
+
     def test_head_changes_after_preflight_or_during_execution(self):
         self.prepare()
         self.set_forge(head=self.base)
@@ -184,7 +273,8 @@ else:
             output.write(f"- Review-signal: {signal}\n")
         for role, pool, model in (("implementer", "pool-a", "engine-a"), ("reviewer", "pool-b", "engine-b")):
             effective = f"{pool}:{model}@high"
-            self.cli("log", "--event", "select", "--repo", "example", "--ref", self.ref, "--role", role,
+            self.cli("log", "--event", "select", "--repo-dir", str(self.checkout), "--repo", "example",
+                     "--ref", self.ref, "--role", role,
                      "--complexity", "standard", "--risk", "high", "--provider", pool, "--model", model,
                      "--effort", "high", "--requested", effective, "--effective", effective)
         attestation = self.root / "signal.json"

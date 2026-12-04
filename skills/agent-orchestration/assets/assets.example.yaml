@@ -113,6 +113,7 @@ preferences:
     cross_family_high_risk: false
     allow_authorized_exception: false
     authorized_exceptions: []  # see references/review.md under Review receipts
+    legacy_item_refs: {}  # see references/repo-policy.md under Legacy review state
     max_rounds: 3
     stop_on_regression: true  # stop on a regression introduced by the previous fix
     after_cap_blocking: [regression-vs-base, security, data-loss]

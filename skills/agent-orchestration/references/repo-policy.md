@@ -59,7 +59,8 @@ Set `preferences.board` in [example assets](../assets/assets.example.yaml) or us
 
 Run `orch.py land-check --ref ITEM --risk LEVEL --target ITEM --write-receipt FILE` and follow its
 `action:` line. Use the same canonical `HOST/REPO-PATH#ITEM` as the item ref in `scope`, `review-round`,
-and attestation attempt logs. Use a checkout with a fetch remote matching the forge repository.
+and attestation attempt logs. Record from a checkout whose effective fetch URL matches the forge
+repository. A fork checkout can use its upstream remote.
 Supply current discovery with `--available`.
 
 - **Adapter**: pass `--adapter ADAPTER`. To queue or merge after preflight, replace `--write-receipt FILE`
@@ -80,6 +81,26 @@ Supply current discovery with `--available`.
   (`reviewer` or `orchestrator`). Supply `author_run_id` for a reviewer post or `report` for a relay.
 
 *Done when*: `land-check` issues a receipt for the `Land` process or reports a hold.
+
+### Legacy review state
+
+For a pending review or an approved exception recorded under a short ref, the owner can associate
+that ref with a canonical forge item in base `assets.yaml`. `preferences.review.legacy_item_refs`
+defaults to `{}`. Use the canonical ledger repository name in `repo`.
+
+```yaml
+preferences:
+  review:
+    legacy_item_refs:
+      "forge.example/team/example#7": {repo: example, ref: PR-7}
+```
+
+Associate each legacy label with one item. Resolve an ambiguous pending review by updating its ref
+to the verified canonical item or closing it if it is complete. Leave an existing exception's
+approval and range intact in base `assets.yaml`. Re-record any review, author, or attestation
+evidence under the canonical item using the reviewed range.
+
+*Done when*: `orch.py check` accepts the associations and `land-check` reports the current decision.
 
 ## Surface settings
 

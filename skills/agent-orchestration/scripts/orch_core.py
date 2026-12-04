@@ -145,7 +145,7 @@ PREFERENCE_KEYS = (
     "select.early_handback_limit", "select.early_handback_window_hours",
     "rebalance", "refusal.retries", "refusal.reword_first", "refusal.max_families", "refusal.patterns", "refusal.text_patterns", "review.attest", "review.signal", "review.stop_on_regression", "worker_self_review",
     "review.after_cap_blocking", "review.after_cap_nonblocking", "review.max_self_passes",
-    "review.cross_family_high_risk", "review.allow_authorized_exception", "review.authorized_exceptions",
+    "review.cross_family_high_risk", "review.allow_authorized_exception", "review.authorized_exceptions", "review.legacy_item_refs",
     "owner_language", "prod_changes", "prod_window_override", "report_acks",
     "retro.bypass_severity", "retro.max_groups_per_day", "retro.min_gap_hours",
     "relative_reset_lag_minutes", "quota_reset_timezone",
@@ -6628,8 +6628,11 @@ def _landing_remote_repo(url):
     try:
         if "://" in url:
             parsed = urlsplit(url)
+            ports = {"http": 80, "https": 443, "git": 9418, "ssh": 22, "git+ssh": 22, "ssh+git": 22}
+            if parsed.scheme not in ports or parsed.query or parsed.fragment:
+                return None
             host = parsed.hostname or ""
-            if parsed.port and parsed.scheme not in ("ssh", "git+ssh", "ssh+git"):
+            if parsed.port and parsed.port != ports[parsed.scheme]:
                 host += f":{parsed.port}"
             path = parsed.path.strip("/")
         else:
@@ -6643,10 +6646,17 @@ def _landing_remote_repo(url):
 
 
 def _landing_checkout(root, repo):
-    # Use fetch identities, including upstream remotes in fork checkouts.
-    rc, lines = _git(root, "config", "--null", "--get-regexp", r"^remote\..*\.url$")
-    if rc or not any(_landing_remote_repo(entry.partition("\n")[2]) == repo for entry in lines.split("\0")):
-        raise ValueError("choose a checkout remote matching the canonical forge repository")
+    # Git resolves insteadOf and selects the first fetch URL. A matching upstream is enough for a fork.
+    rc, names = _git(root, "remote")
+    if rc == 0:
+        for name in names.splitlines():
+            status, url = _git(root, "remote", "get-url", "--", name)
+            if status:
+                continue
+            actual = _landing_remote_repo(url.strip())
+            if actual == repo or (actual and repo.startswith("github.com/") and actual.lower() == repo.lower()):
+                return
+    raise ValueError("choose a checkout remote whose effective fetch URL matches the canonical forge repository")
 
 
 def _validate_review_checkout(root, ref):
@@ -6676,6 +6686,46 @@ class LandingDecision(TypedDict):
     risk: Literal["low", "medium", "high"]
     policy: str
     evidence: str
+
+
+def _legacy_item_refs(value):
+    if not isinstance(value, dict):
+        return None
+    by_label = {}
+    for item, row in value.items():
+        if (not isinstance(item, str) or not _LANDING_ITEM.fullmatch(item)
+                or not isinstance(row, dict) or set(row) != {"repo", "ref"}
+                or not all(isinstance(field, str) for field in row.values())
+                or not _typed_process_field("Repo-name", row["repo"])
+                or row["ref"] != _clean_ref(row["ref"]) or _LANDING_ITEM.fullmatch(row["ref"])):
+            return None
+        label = _land_ref_key(row["ref"])
+        if not label or label == "current-task" or label in by_label:
+            return None
+        if pr := re.fullmatch(r"pr-([1-9][0-9]*)", label):
+            number = item.rsplit("#", 1)[1]
+            if number.isdecimal() and number != pr[1]:
+                return None
+        by_label[label] = item
+    return by_label
+
+
+def _forge_landing_followups(followups, item, by_label):
+    matching = []
+    for followup in followups:
+        if not _is_land_followup(followup):
+            continue
+        ref = str(followup.get("ref") or "").strip()
+        label = _land_ref_key(ref)
+        if ref == item or label == "current-task":
+            matching.append((followup, ref, label == "current-task"))
+        elif not _LANDING_ITEM.fullmatch(ref):
+            if label not in by_label:
+                raise ValueError("ask the owner to associate pending review "
+                                 f"{shlex.quote(_shown(ref))} via preferences.review.legacy_item_refs")
+            if by_label[label] == item:
+                matching.append((followup, ref, False))
+    return matching
 
 
 def _landing_forge_call(a, operation, current=None):
@@ -6807,7 +6857,8 @@ def land_check_cmd(a):
             return 3
     now = get_now(_opt_str(a, "now"))
     policy = loaded["parsed"]
-    assets = _assets_at(ap)
+    raw_assets = _read_assets(ap)
+    assets = _asset_view(raw_assets)
     preference_signal = _review_signal(_preference(assets, "review.signal", "none"))
     if preference_signal is None:
         _action("hold landing; repair preferences.review.signal in assets.yaml")
@@ -6822,6 +6873,19 @@ def land_check_cmd(a):
     if prepared is not None and not repo:
         _action("hold landing; set Repo-name or pass --repo-name for the review ledger")
         return 3
+    legacy_item = None
+    approval_assets = assets
+    if prepared is not None:
+        approval_assets = raw_assets
+        associations = _preference(raw_assets, "review.legacy_item_refs", {})
+        by_label = _legacy_item_refs(associations)
+        if by_label is None:
+            _action("hold landing; repair preferences.review.legacy_item_refs in assets.yaml")
+            return 3
+        legacy_item = associations.get(a.ref)
+        if legacy_item and legacy_item["repo"] != repo:
+            _action("hold landing; use the ledger repository in the owner's legacy item association")
+            return 3
     path = _opt_str(a, "ledger") or def_ledger(ap)
     options = _review_options(assets, policy)
     cross_family_pref = _preference(assets, "review.cross_family_high_risk", False)
@@ -6883,8 +6947,9 @@ def land_check_cmd(a):
     if required or any(row.get("family") for row in ready):
         try:
             catalog = catalog if catalog is not None else load_catalog_with_local(cpath, ap)
+            approvals = _preference(approval_assets, "review.authorized_exceptions")
             qualifying = _landing_receipt(a, repo, path, aliases, catalog, assets, options, rows, ready, head,
-                                          required, signal, available)
+                                          required, signal, available, approvals=approvals, legacy_item=legacy_item)
         except (OSError, UnicodeError):
             _action("hold landing; restore access to the implementation ledger and catalog")
             return 3
@@ -6898,6 +6963,7 @@ def land_check_cmd(a):
         selected = qualifying or {"reviews": ready}
         inputs = {
             "signal": signal, "options": options, "independent_review_required": required,
+            "legacy_item": legacy_item,
             "attest": _process_choice(policy, "Review-attest", _preference(assets, "review.attest"), "reviewer"),
             "high_risk": policy.get("High risk", []), "land": policy.get("Land"),
             "adapter": (os.path.realpath(os.path.expanduser(a.adapter))
@@ -6920,12 +6986,19 @@ def land_check_cmd(a):
     raw_hh = _preference(assets, "land_hold_hours")
     hold_hours = float(raw_hh) if (isinstance(raw_hh, (int, float)) and not isinstance(raw_hh, bool) and raw_hh >= 0) else DEFAULT_LAND_HOLD_HOURS
     all_fus = [fu for fu in (assets.get("followups") or []) if isinstance(fu, dict)]
-    target_key = _land_ref_key(a.ref)
-    fus = [
-        (fu, str(fu.get("ref") or ""), sk == "current-task" and target_key != "current-task")
-        for fu in all_fus
-        if _is_land_followup(fu) and (sk := _land_ref_key(fu.get("ref"))) and (sk == target_key or sk == "current-task")
-    ]
+    if prepared is not None:
+        try:
+            fus = _forge_landing_followups(all_fus, a.ref, by_label)
+        except ValueError as exc:
+            _action(f"hold landing; {exc}")
+            return 3
+    else:
+        target_key = _land_ref_key(a.ref)
+        fus = [
+            (fu, str(fu.get("ref") or ""), sk == "current-task" and target_key != "current-task")
+            for fu in all_fus
+            if _is_land_followup(fu) and (sk := _land_ref_key(fu.get("ref"))) and (sk == target_key or sk == "current-task")
+        ]
     if not fus:
         return approve()
     lines, usable_pick, soon_dts, later_picks, all_needs, usable_refs = [], None, [], [], [], []
@@ -7230,6 +7303,11 @@ def log_cmd(a):
 
     ref = _opt_str(a, "ref")
     clean_ref = _clean_ref(ref) if ref else None
+    try:
+        _validate_review_checkout(root, clean_ref or "")
+    except ValueError as exc:
+        _action(str(exc))
+        return 1
     assets = _assets_at(ap)
     aliases = _repo_aliases(assets)
     repo = _log_repo(a, aliases, root)
@@ -7591,7 +7669,8 @@ def _qualifying_review(rows, ready, catalog, author, author_family, *, same_fami
     return selected
 
 
-def _landing_receipt(a, repo, path, aliases, catalog, assets, options, rows, ready, head, required, signal, available):
+def _landing_receipt(a, repo, path, aliases, catalog, assets, options, rows, ready, head, required, signal, available,
+                     *, approvals, legacy_item):
     ref, base = _clean_ref(a.ref), _opt_str(a, "base")
     base = base.lower() if base else base
     author = _implementation_receipt(path, repo, ref, aliases, base, head)
@@ -7620,13 +7699,13 @@ def _landing_receipt(a, repo, path, aliases, catalog, assets, options, rows, rea
                 print(f"review receipt: same-family fallback ({author_family}); run {_shown(str(fallback.get('run_id')), 100)}; head {head}")
                 return {"author": author, "review": fallback}
         return None
-    approvals = _preference(assets, "review.authorized_exceptions")
     allow_exception = signal == "none" and options["allow_authorized_exception"]
     if allow_exception and isinstance(approvals, list):
+        approval_refs = {ref, legacy_item["ref"]} if legacy_item else {ref}
         for row in approvals:
             if (_authorized_review_exception(row) and
                     _alias_repo(row["repo"], aliases) == repo and
-                    (row["ref"], row["base"], row["head"]) == (ref, base, head)):
+                    row["ref"] in approval_refs and (row["base"], row["head"]) == (base, head)):
                 print(f"review receipt: authorized exception {row['approval']}; head {head}")
                 return {"author": author, "exception": row}
     if available is not None:
@@ -11026,6 +11105,8 @@ def _process_preference_errors(assets):
         ("review.authorized_exceptions", _preference(assets, "review.authorized_exceptions"),
          lambda values: isinstance(values, list) and all(_authorized_review_exception(row) for row in values),
          "list of approved repository, item, range and approval links"),
+        ("review.legacy_item_refs", _preference(assets, "review.legacy_item_refs"),
+         lambda value: _legacy_item_refs(value) is not None, "map of canonical forge items to unique legacy repository and ref pairs"),
         ("review.signal", _preference(assets, "review.signal", "none"), _review_signal, "status:<context>, label:<name>, or none"),
         ("review.attest", _preference(assets, "review.attest"), _PROCESS_CHOICES["Review-attest"].__contains__, "reviewer or orchestrator-with-run-id"),
         ("relative_reset_lag_minutes", _preference(assets, "relative_reset_lag_minutes"), _NONNEGATIVE_INT, "non-negative integer"),
