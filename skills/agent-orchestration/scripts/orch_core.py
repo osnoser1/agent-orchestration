@@ -6748,7 +6748,7 @@ def land_check_cmd(a):
         _action(f"hold landing; repair {', '.join(invalid)} in repo policy")
         return 3
     prepared = None
-    if any((a.adapter, a.target, a.operation, a.receipt, a.write_receipt, a.merge_method)):
+    if any(_opt_str(a, option) for option in ("adapter", "target", "operation", "receipt", "write_receipt", "merge_method")):
         try:
             prepared = _prepare_landing(a, repo_dir)
         except ValueError as exc:
