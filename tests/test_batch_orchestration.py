@@ -45,7 +45,8 @@ class OrchestrationRegressionTests(RetroWorkspace):
 
     def test_refusal_switches_after_retries_and_stops_at_the_family_limit(self):
         self.assets.write_text("providers: [{id: pool-a, policy: spend-first}, {id: pool-b, policy: spend-first}]\n")
-        original = "--complexity standard --risk low --available pool-a:claude-sonnet-5-5,pool-b:gpt-6-2-sol --ref deploy"
+        original = ("orch.py select --complexity standard --risk low --available pool-a:claude-sonnet-5-5,pool-b:gpt-6-2-sol "
+                    "--ref deploy --paths src/orch.py docs/x.md 'docs/my notes.md'")
         base = ("--ref", "deploy", "--role", "implementer", "--known", ".*=>rerun", "--select", original)
         rc, out = self.orch("failure", "stop_reason: refusal", *base, "--provider", "pool-a", "--model", "claude-sonnet-5-5",
                             "--run-id", "a1", "--long-running")
@@ -53,14 +54,21 @@ class OrchestrationRegressionTests(RetroWorkspace):
         self.assertIn("in a fresh child with a short brief, not in the blocked thread: reword the brief", out)
         rc, out = self.orch("failure", "Potentially unintended activity", *base, "--provider", "pool-a",
                             "--model", "claude-sonnet-5-5", "--run-id", "a2")
+        self.assertIn("rerun this failure call with the same --run-id and --full to print the select command excluding pool-a", out)
+        rc, out = self.orch("failure", "Potentially unintended activity", *base, "--provider", "pool-a",
+                            "--model", "claude-sonnet-5-5", "--run-id", "a2", "--full")
         action = out.splitlines()[-1]
         command = action.removeprefix("action: run orch.py ").split(", then follow its action line")[0]
         self.assertEqual(command, "select --complexity standard --risk low --available "
-                                  "pool-a:claude-sonnet-5-5,pool-b:gpt-6-2-sol --ref deploy --role implementer --exclude-provider pool-a")
+                                  "pool-a:claude-sonnet-5-5,pool-b:gpt-6-2-sol --ref deploy --paths src/orch.py docs/x.md "
+                                  "'docs/my notes.md' --role implementer --exclude-provider pool-a")
         rc, out = self.orch(*shlex.split(command))
         self.assertEqual(rc, 0, out)
         self.assertIn("pool-b", out.splitlines()[-1])
         self.assertNotIn("pool-a", out.splitlines()[-1])
+        rc, out = self.orch(*shlex.split(command), "--exclude-provider", "pool-b")
+        self.assertEqual(rc, 2, out)
+        self.assertIn("action: all candidates refused deploy; report to the owner", out)
         rc, out = self.orch("failure", "finish_reason: content_filter", *base, "--provider", "pool-b", "--model", "gpt-6-2-sol",
                             "--run-id", "b1", "--full")
         self.assertEqual(rc, 0, out)
@@ -92,6 +100,17 @@ class OrchestrationRegressionTests(RetroWorkspace):
             out = self.orch("failure", "code: content_policy_violation", *base, "--provider", provider, "--run-id", run, "--full")[1]
         self.assertIn("families refused: 0/2; unattributed refusals: 4", out)
         self.assertIn("--exclude-provider pool-x --exclude-provider pool-y", out)
+
+    def test_refusal_excludes_an_instance_named_unknown(self):
+        base = ("--ref", "named", "--known", ".*=>rerun", "--model", "gpt-6-2-sol")
+        for run in ("u1", "u2"):
+            out = self.orch("failure", "finish_reason: content_filter", *base, "--provider", "unknown", "--run-id", run)[1]
+        self.assertIn("--role reviewer --exclude-provider unknown, then", out)
+        base = ("--ref", "absent", "--known", ".*=>rerun", "--model", "gpt-6-2-sol")
+        for run in ("n1", "n2"):
+            out = self.orch("failure", "finish_reason: content_filter", *base, "--run-id", run)[1]
+        self.assertNotIn("--exclude-provider", out)
+        self.assertIsNone(self.rows()[-1]["provider"])
 
     def test_refusal_exclusions_are_capped(self):
         self.assets.write_text("preferences: {refusal: {retries: 0}}\n")

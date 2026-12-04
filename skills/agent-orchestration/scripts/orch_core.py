@@ -3074,6 +3074,11 @@ def _eval_selection(a, catalog, assets, now, ap, assets_exists, record_followups
             "resume_iso": None,
         }
     excluded = set(_opt_list(a, "exclude_provider"))
+    if avail and excluded and all(pair.partition(":")[0] in excluded for pair in avail):
+        item = _opt_str(a, "ref") or "this item"
+        return {"rc": 2, "kind": "stop", "lines": lines, "candidate": None, "provider": None, "reviewer_stage": None,
+                "provisional": False, "resume_iso": None,
+                "action": f"all candidates refused {item}; report to the owner with each refusal's provider and excerpt"}
     avail = [pair for pair in avail if pair.partition(":")[0] not in excluded]
     raw_role = _opt_str(a, "role")
     impl_id = _opt_str(a, "implementer")
@@ -9596,7 +9601,9 @@ def _refusal_select(a, role):
         tokens = shlex.split(raw)
     except ValueError as exc:
         raise ValueError(f"--select: {exc}")
-    tokens = [t for t in tokens if t not in ("select", "orch.py") and not t.endswith("/orch.py")]
+    head = next((i for i, t in enumerate(tokens) if t.startswith("-")), len(tokens))
+    if "select" in tokens[:head]:  # drop a leading `[python3 ]orch.py select` prefix; keep every argument as given
+        tokens = tokens[tokens.index("select") + 1:]
     with redirect_stderr(io.StringIO()):
         try:
             build_parser().parse_args(["select", *tokens, "--role", role])
@@ -9608,8 +9615,8 @@ def _refusal_select(a, role):
 def _refusal_failure(a, path, repo_dir, assets, now, ref, evidence, family=None):
     repo = _log_repo(None, _repo_aliases(assets), root=repo_dir)
     role = _opt_str(a, "role") or "reviewer"
-    provider, run = _opt_str(a, "provider") or "unknown", _opt_str(a, "run_id")
-    if not repo or not RUN_ID.fullmatch(provider) or (run and not RUN_ID.fullmatch(run)):
+    provider, run = _opt_str(a, "provider"), _opt_str(a, "run_id")
+    if not repo or (provider is not None and not RUN_ID.fullmatch(provider)) or (run and not RUN_ID.fullmatch(run)):
         _action("rerun failure with the target --repo, provider instance, and valid --run-id")
         return 1
     try:
@@ -9630,7 +9637,7 @@ def _refusal_failure(a, path, repo_dir, assets, now, ref, evidence, family=None)
                     continue
                 if row.get("event") == "friction" and row.get("category") == "refusal":
                     other = row.get("provider")
-                    if isinstance(other, str) and other != "unknown":
+                    if isinstance(other, str) and other:
                         refused.add(other)
                     if isinstance(row.get("family"), str) and row["family"]:
                         families.add(row["family"])
@@ -9644,8 +9651,7 @@ def _refusal_failure(a, path, repo_dir, assets, now, ref, evidence, family=None)
             if recorded:
                 attempts -= 1
             else:
-                refused.discard("unknown")
-                if provider != "unknown":
+                if provider is not None:
                     refused.add(provider)
                 if family:
                     families.add(family)
