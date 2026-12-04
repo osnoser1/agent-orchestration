@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import sys
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -38,39 +39,83 @@ class OrchestrationRegressionTests(RetroWorkspace):
                 for run in ("second", "first"):
                     rc, out = self.orch(*args, "--run-id", run)
                     self.assertEqual(rc, 0, out)
-                    self.assertIn(f"action: run orch.py select --role reviewer --exclude-provider {provider} ", out)
+                    self.assertIn("action: rerun the original orch.py select for this item with the same inputs plus "
+                                  f"--role reviewer --exclude-provider {provider}, then follow its action line", out)
                 self.assertIn("next: switch", self.rows()[-1]["note"])
 
     def test_refusal_switches_after_retries_and_stops_at_the_family_limit(self):
-        base = ("--ref", "deploy", "--role", "implementer", "--known", ".*=>rerun")
-        rc, out = self.orch("failure", "stop_reason: refusal", *base, "--provider", "claudeAgent", "--run-id", "a1",
-                            "--long-running")
+        self.assets.write_text("providers: [{id: pool-a, policy: spend-first}, {id: pool-b, policy: spend-first}]\n")
+        original = "--complexity standard --risk low --available pool-a:claude-sonnet-5-5,pool-b:gpt-6-2-sol --ref deploy"
+        base = ("--ref", "deploy", "--role", "implementer", "--known", ".*=>rerun", "--select", original)
+        rc, out = self.orch("failure", "stop_reason: refusal", *base, "--provider", "pool-a", "--model", "claude-sonnet-5-5",
+                            "--run-id", "a1", "--long-running")
         self.assertEqual(rc, 0, out)
         self.assertIn("in a fresh child with a short brief, not in the blocked thread: reword the brief", out)
-        rc, out = self.orch("failure", "Potentially unintended activity", *base, "--provider", "claudeAgent", "--run-id", "a2")
-        self.assertIn("action: run orch.py select --role implementer --exclude-provider claudeAgent and dispatch its "
-                      "candidate in the same thread with the same accurate brief", out)
-        rc, out = self.orch("failure", "finish_reason: content_filter", *base, "--provider", "codex", "--run-id", "b1", "--full")
+        rc, out = self.orch("failure", "Potentially unintended activity", *base, "--provider", "pool-a",
+                            "--model", "claude-sonnet-5-5", "--run-id", "a2")
+        action = out.splitlines()[-1]
+        command = action.removeprefix("action: run orch.py ").split(", then follow its action line")[0]
+        self.assertEqual(command, "select --complexity standard --risk low --available "
+                                  "pool-a:claude-sonnet-5-5,pool-b:gpt-6-2-sol --ref deploy --role implementer --exclude-provider pool-a")
+        rc, out = self.orch(*shlex.split(command))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("pool-b", out.splitlines()[-1])
+        self.assertNotIn("pool-a", out.splitlines()[-1])
+        rc, out = self.orch("failure", "finish_reason: content_filter", *base, "--provider", "pool-b", "--model", "gpt-6-2-sol",
+                            "--run-id", "b1", "--full")
         self.assertEqual(rc, 0, out)
         self.assertIn("families refused: 2/2", out)
         self.assertTrue(out.endswith("do not switch providers again\n"), out)
         rows = [row for row in self.rows() if row.get("category") == "refusal"]
-        self.assertEqual([(r["provider"], r.get("family"), r["note"].rsplit(" ", 1)[-1]) for r in rows],
-                         [("claudeAgent", "anthropic", "retry"), ("claudeAgent", "anthropic", "switch"),
-                          ("codex", "openai", "stop")])
+        self.assertEqual([(r["provider"], r["model"], r.get("family"), r["note"].rsplit(" ", 1)[-1]) for r in rows],
+                         [("pool-a", "claude-sonnet-5-5", "anthropic", "retry"), ("pool-a", "claude-sonnet-5-5", "anthropic", "switch"),
+                          ("pool-b", "gpt-6-2-sol", "openai", "stop")])
         self.assertTrue(all(r["error_excerpt"] for r in rows))
+        rc, out = self.orch("failure", "stop_reason: refusal", "--ref", "x", "--provider", "pool-a", "--model", "claude-sonnet-5-5",
+                            "--select", "--risk low")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("--select must hold the original select arguments", out)
+
+    def test_refusal_families_come_from_each_row(self):
+        base = ("--ref", "multi", "--known", ".*=>rerun")
+        self.orch("log", "--event", "friction", "--category", "refusal", "--ref", "multi", "--note", "manual entry")
+        rc, out = self.orch("failure", "finish_reason: content_filter", *base, "--provider", "pool-m", "--model", "gpt-6-2-sol",
+                            "--run-id", "m1", "--full")
+        self.assertIn("families refused: 1/2", out)
+        self.assertIn("retry on the same provider instance", out)
+        rc, out = self.orch("failure", "stop_reason: refusal", *base, "--provider", "pool-m", "--model", "claude-sonnet-5-5",
+                            "--run-id", "m2", "--full")
+        self.assertIn("families refused: 2/2", out)
+        self.assertTrue(out.endswith("do not switch providers again\n"), out)
+        base = ("--ref", "opaque", "--known", ".*=>rerun")
+        for run, provider in (("o1", "pool-x"), ("o2", "pool-x"), ("o3", "pool-y"), ("o4", "pool-y")):
+            out = self.orch("failure", "code: content_policy_violation", *base, "--provider", provider, "--run-id", run, "--full")[1]
+        self.assertIn("families refused: 0/2; unattributed refusals: 4", out)
+        self.assertIn("--exclude-provider pool-x --exclude-provider pool-y", out)
+
+    def test_refusal_exclusions_are_capped(self):
+        self.assets.write_text("preferences: {refusal: {retries: 0}}\n")
+        base = ("--ref", "many", "--known", ".*=>rerun", "--model", "gpt-6-2-sol")
+        for n in range(11):
+            out = self.orch("failure", "finish_reason: content_filter", *base, "--provider", f"pool-{n:02d}", "--run-id", f"r{n}")[1]
+        self.assertIn("rerun this failure call with the same --run-id and --full to print the select command "
+                      "excluding pool-00, pool-01, pool-02 … 8 more (rerun with --full), then follow its action line", out)
+        self.assertNotIn("pool-03", out)
+        self.assertEqual(len([r for r in self.rows() if r.get("category") == "refusal"]), 11)
+        out = self.orch("failure", "finish_reason: content_filter", *base, "--provider", "pool-10", "--run-id", "r10", "--full")[1]
+        self.assertIn("--exclude-provider pool-10, then", out)
 
     def test_refusal_policy_keys(self):
         self.assets.write_text("preferences: {refusal: {retries: 0, reword_first: false, max_families: 3}}\n")
         base = ("--ref", "item", "--known", ".*=>rerun")
-        out = self.orch("failure", "code: content_policy_violation", *base, "--provider", "pool-a", "--run-id", "a")[1]
+        out = self.orch("failure", "code: content_policy_violation", *base, "--provider", "pool-a", "--model", "claude-sonnet-5-5", "--run-id", "a")[1]
         self.assertIn("--exclude-provider pool-a", out)
-        out = self.orch("failure", "code: content_policy_violation", *base, "--provider", "pool-b", "--run-id", "b")[1]
+        out = self.orch("failure", "code: content_policy_violation", *base, "--provider", "pool-b", "--model", "gpt-6-2-sol", "--run-id", "b")[1]
         self.assertIn("--exclude-provider pool-a --exclude-provider pool-b", out)
-        out = self.orch("failure", "code: content_policy_violation", *base, "--provider", "pool-c", "--run-id", "c")[1]
+        out = self.orch("failure", "code: content_policy_violation", *base, "--provider", "pool-c", "--model", "gemini-4-neon", "--run-id", "c")[1]
         self.assertIn("report the refusals from 3 families", out)
         self.assets.write_text("preferences: {refusal: {reword_first: false, max_families: 1}}\n")
-        base = ("--ref", "other", "--known", ".*=>rerun", "--provider", "pool-a")
+        base = ("--ref", "other", "--known", ".*=>rerun", "--provider", "pool-a", "--model", "claude-sonnet-5-5")
         self.assertIn(": repeat the same brief;", self.orch("failure", "code: content_policy_violation", *base, "--run-id", "a")[1])
         self.assertIn("report the refusals from 1 families", self.orch("failure", "code: content_policy_violation", *base, "--run-id", "b")[1])
 

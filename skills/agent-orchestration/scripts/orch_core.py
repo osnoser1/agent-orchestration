@@ -53,11 +53,12 @@ Output caps lists at 10 by default. Use `--full` for every detail. `<command> --
 """
 import argparse, fnmatch, glob, hashlib, json, os, re, shutil, subprocess, sys, tempfile
 from difflib import get_close_matches
+import io
 import posixpath
 import shlex
 import stat
 import uuid
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, redirect_stderr, suppress
 from datetime import datetime, timedelta, timezone, date
 from functools import lru_cache
 from importlib.util import module_from_spec, spec_from_file_location
@@ -9583,6 +9584,27 @@ def _refusal_options(assets, repo_dir):
             _process_option(project, "max_families", _preference(assets, "refusal.max_families"), 2))
 
 
+REFUSAL_COMMAND_CHARS = 200  # compact limit for the printed select command; --full prints it whole
+
+
+def _refusal_select(a, role):
+    """Tokens of the original `select` call from `failure --select`, or None when absent; ValueError when select rejects them."""
+    raw = _opt_str(a, "select")
+    if raw is None:
+        return None
+    try:
+        tokens = shlex.split(raw)
+    except ValueError as exc:
+        raise ValueError(f"--select: {exc}")
+    tokens = [t for t in tokens if t not in ("select", "orch.py") and not t.endswith("/orch.py")]
+    with redirect_stderr(io.StringIO()):
+        try:
+            build_parser().parse_args(["select", *tokens, "--role", role])
+        except SystemExit:
+            raise ValueError("--select must hold the original select arguments, including --available")
+    return tokens
+
+
 def _refusal_failure(a, path, repo_dir, assets, now, ref, evidence, family=None):
     repo = _log_repo(None, _repo_aliases(assets), root=repo_dir)
     role = _opt_str(a, "role") or "reviewer"
@@ -9590,28 +9612,47 @@ def _refusal_failure(a, path, repo_dir, assets, now, ref, evidence, family=None)
     if not repo or not RUN_ID.fullmatch(provider) or (run and not RUN_ID.fullmatch(run)):
         _action("rerun failure with the target --repo, provider instance, and valid --run-id")
         return 1
+    try:
+        original = _refusal_select(a, role)
+    except ValueError as exc:
+        print(f"error: {exc}")
+        _action("rerun failure with --select set to the arguments of the original select call")
+        return 1
     limit, reword, max_families = _refusal_options(assets, repo_dir)
     model = _opt_str(a, "model")
     try:
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
         with _file_lock(os.path.realpath(path) + ".refusals.lock"):
-            attempts, recorded, refused = 0, False, {}
+            # Retries count per provider instance; the family limit counts only families recorded on each row.
+            attempts, recorded, refused, families, unattributed = 0, False, set(), set(), 0
             for _, row in _ledger_entries(path, strict=True):
                 if (row.get("repo"), row.get("ref"), _entry_role(row)) != (repo, ref, role):
                     continue
                 if row.get("event") == "friction" and row.get("category") == "refusal":
-                    other = row.get("provider") or "unknown"
-                    refused[other] = row.get("family") or refused.get(other) or f"instance:{other}"
+                    other = row.get("provider")
+                    if isinstance(other, str) and other != "unknown":
+                        refused.add(other)
+                    if isinstance(row.get("family"), str) and row["family"]:
+                        families.add(row["family"])
+                    else:
+                        unattributed += 1
                     if other == provider:
                         attempts += 1
                         recorded |= bool(run and run == row.get("run_id"))
                 elif row.get("event") == "complete" and row.get("outcome") == "ok":
-                    attempts, recorded, refused = 0, False, {}
+                    attempts, recorded, refused, families, unattributed = 0, False, set(), set(), 0
             if recorded:
                 attempts -= 1
-            refused[provider] = family or refused.get(provider) or f"instance:{provider}"
-            families = len(set(refused.values()))
-            final = families >= max_families and (families > 1 or attempts >= limit)
+            else:
+                refused.discard("unknown")
+                if provider != "unknown":
+                    refused.add(provider)
+                if family:
+                    families.add(family)
+                else:
+                    unattributed += 1
+            count = len(families)
+            final = count >= max_families and (count > 1 or attempts >= limit)
             step = "stop" if final else "retry" if attempts < limit else "switch"
             if not recorded:
                 row = {"event": "friction", "ts": now.isoformat(timespec="seconds"), "repo": repo, "ref": ref,
@@ -9622,20 +9663,28 @@ def _refusal_failure(a, path, repo_dir, assets, now, ref, evidence, family=None)
         _action("restore ledger access and rerun failure to determine whether a retry remains")
         return 1
     _failure_log_hint("failed", "refusal", f" --ref {ref} --role {role}")
-    _detail(f"class: refusal; earlier refusals on this instance: {attempts}/{limit}; families refused: {families}/{max_families}")
-    where = ("in a fresh child with a short brief, not in the blocked thread" if getattr(a, "long_running", False)
-             else "in the same thread")
+    _detail(f"class: refusal; earlier refusals on this instance: {attempts}/{limit}; families refused: {count}/{max_families}"
+            + (f"; unattributed refusals: {unattributed}" if unattributed else ""))
     if step == "stop":
-        _action(f"stop this task and report the refusals from {families} families to the owner with each provider and excerpt; "
+        _action(f"stop this task and report the refusals from {count} families to the owner with each provider and excerpt; "
                 "do not switch providers again")
     elif step == "retry":
+        where = ("in a fresh child with a short brief, not in the blocked thread" if getattr(a, "long_running", False)
+                 else "in the same thread")
         brief = ("reword the brief to state the task's real, legitimate purpose plainly, describing the same work "
                  "accurately without hiding or changing it" if reword else "repeat the same brief")
         _action(f"retry on the same provider instance {where}: {brief}; use the new attempt's --run-id if it refuses")
     else:
-        excluded = " ".join(f"--exclude-provider {p}" for p in sorted(refused))
-        _action(f"run orch.py select --role {role} {excluded} and dispatch its candidate {where} "
-                "with the same accurate brief; use the new attempt's --provider and --run-id if it refuses")
+        excludes = " ".join(shlex.join(["--exclude-provider", p]) for p in sorted(refused))
+        rerun = (f"run orch.py {shlex.join(['select', *original, '--role', role])} {excludes}" if original is not None
+                 else f"rerun the original orch.py select for this item with the same inputs plus --role {role} {excludes}")
+        if not _FULL and len(rerun) > REFUSAL_COMMAND_CHARS:
+            names = sorted(refused)
+            rerun = ("rerun this failure call with the same --run-id and --full to print the select command excluding "
+                     + ", ".join(names[:3]) + (f" {_more(len(names) - 3)}" if len(names) > 3 else ""))
+        fresh = " in a fresh child with a short brief" if getattr(a, "long_running", False) else ""
+        _action(f"{rerun}, then follow its action line to dispatch the candidate{fresh} with the same accurate brief; "
+                "use the new attempt's --provider and --run-id if it refuses")
     return 0
 
 
@@ -15020,6 +15069,7 @@ def build_parser():
             p.add_argument("--role", choices=VALID_ROLES, help="refusal role (default: reviewer)")
             p.add_argument("--run-id", help="refused run ID for idempotent logging")
             p.add_argument("--long-running", action="store_true", help="refused child was a long-running thread (e.g. deploy)")
+            p.add_argument("--select", metavar="ARGS", help="refusal: the original select arguments, to rerun with exclusions")
         if n == "plan-check":
             p.add_argument("--multi-item", action="store_true", help="require a board-visible plan with stable item IDs")
             p.add_argument("--plans-dir", metavar="DIR", help="board root (default: plans/ next to assets.yaml)")

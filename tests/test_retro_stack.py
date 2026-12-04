@@ -907,7 +907,7 @@ class ReviewConvergenceTests(RetroWorkspace):
         self.assertEqual(len(self.rows()), 1)
         rc, out = self.orch(*options, "--run-id", "review-2")
         self.assertEqual(rc, 0, out)
-        self.assertIn("action: run orch.py select --role reviewer --exclude-provider pool-a and dispatch", out)
+        self.assertIn("plus --role reviewer --exclude-provider pool-a, then follow its action line", out)
 
     def test_refusal_skips_matching_path_and_keeps_cross_family(self):
         self.assets.write_text("providers: [{id: pool-a, policy: spend-first}, {id: pool-b, policy: preserve}]\n")
@@ -917,7 +917,7 @@ class ReviewConvergenceTests(RetroWorkspace):
         rc, out = self.orch("failure", 'stop_reason: "refusal"', "--provider", "pool-a", "--model", "claude-sonnet-5-5",
                             "--ref", "PR-7", "--run-id", "review-1")
         self.assertEqual(rc, 0, out)
-        self.assertIn("action: run orch.py select --role reviewer --exclude-provider pool-a and dispatch", out)
+        self.assertIn("plus --role reviewer --exclude-provider pool-a, then follow its action line", out)
         args = ("select", "--role", "reviewer", "--risk", "low", "--complexity", "standard",
                 "--implementer", "gpt-6-2-sol", "--available", "pool-a:claude-sonnet-5-5,pool-b:claude-sonnet-5-5")
         self.assertIn("dispatch reviewer pool-a", self.orch(*args)[1])
