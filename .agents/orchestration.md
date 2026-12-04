@@ -3,4 +3,3 @@
 - PR: use the [PR template](../.github/pull_request_template.md), including Verification and Not verified. Squash merge.
 - Land: squash merge once checks are green
 - High risk: .github/workflows/**; tools/pinned-rules.json; class:release publishing; class:changes to quota or selection rules
-- Known failures: /Failed to check for deleted skills/ => rerun
