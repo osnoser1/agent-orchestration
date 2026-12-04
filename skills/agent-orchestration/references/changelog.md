@@ -1,5 +1,9 @@
 # Orchestrator changelog
 
+## 0.63.1
+
+- No orchestrator-facing changes.
+
 ## 0.63.0
 
 - Provider refusals (reworded retry, instance switch, family limit): see supervision.md under Failure-mode retries.
