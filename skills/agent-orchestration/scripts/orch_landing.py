@@ -34,7 +34,9 @@ def github_landing(request, merge_method):
     resource = f"repos/{slug}/pulls/{number}"
     try:
         pull = _gh(host, resource)
-        canonical = f"{host}/{pull['base']['repo']['full_name']}".lower()
+        canonical = f"{host.lower()}/{pull['base']['repo']['full_name']}"
+        if f"{canonical}#{pull['number']}" != target:
+            raise ValueError("use the canonical GitHub repository and pull number returned by the forge")
         if pull["state"] != "open" or pull["draft"]:
             raise ValueError("make the pull request open and ready before landing")
         state = {"repo": canonical, "target": target, "base": pull["base"]["sha"],

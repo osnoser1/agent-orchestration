@@ -12,7 +12,9 @@ from tests.test_land_receipts import ReceiptFixture, setUpModule
 class LandingAdapter(ReceiptFixture, unittest.TestCase):
     def setUp(self):
         super().setUp()
-        self.target = dict(repo="forge.example/team/example", target="7", base=self.base, base_ref="main", head=self.head)
+        self.ref = "forge.example/team/example#7"
+        self.git("remote", "add", "origin", "git@forge.example:team/example.git")
+        self.target = dict(repo="forge.example/team/example", target=self.ref, base=self.base, base_ref="main", head=self.head)
         self.forge = self.root / "forge.json"
         self.calls = self.root / "calls.jsonl"
         self.receipt = self.root / "receipt.json"
@@ -51,7 +53,7 @@ else:
 
     def gate(self, *options, rc=0):
         return self.cli("land-check", "--repo", str(self.checkout), "--ref", self.ref, "--risk", "high",
-                        "--adapter", str(self.adapter), "--target", "7", *options, rc=rc)
+                        "--adapter", str(self.adapter), "--target", self.ref, *options, rc=rc)
 
     def prepare(self, *options, rc=0):
         return self.gate("--write-receipt", str(self.receipt), *options, rc=rc)
@@ -77,10 +79,44 @@ else:
         decision = json.loads(self.receipt.read_text())
         self.assertEqual((decision["decision"], decision["repo"], decision["ref"], decision["target"],
                           decision["base"], decision["head"], decision["risk"]),
-                         ("land", self.target["repo"], self.ref, "7", self.base, self.head, "high"))
+                         ("land", self.target["repo"], self.ref, self.ref, self.base, self.head, "high"))
         self.execute("queue")
         self.execute("merge")
         self.assertEqual(self.operations(), ["read", "read", "read", "queue", "read", "read", "merge"])
+
+    def test_other_repo_with_the_same_range_cannot_use_evidence(self):
+        other_repo = "forge.example/another-team/example"
+        other = f"{other_repo}#7"
+        self.set_forge(repo=other_repo, target=other)
+        self.assertIn("checkout remote", self.prepare("--target", other, rc=3))
+        self.assertFalse(self.receipt.exists())
+
+        self.git("remote", "set-url", "origin", f"https://{other_repo}.git")
+        self.assertIn("record scope", self.prepare("--target", other, "--ref", other, rc=3))
+        self.assertFalse(self.receipt.exists())
+
+    def test_receipt_cannot_execute_after_checkout_remote_changes(self):
+        self.prepare()
+        self.git("remote", "set-url", "origin", "https://forge.example/another-team/example.git")
+        self.assertIn("checkout remote", self.execute("merge", rc=3))
+        self.assertNotIn("merge", self.operations())
+
+    def test_other_pr_with_the_same_range_cannot_use_evidence(self):
+        self.set_forge(target="forge.example/team/example#42")
+        self.assertIn("same canonical forge item", self.prepare("--target", "forge.example/team/example#42", rc=3))
+        self.assertFalse(self.receipt.exists())
+        other = "forge.example/team/example#42"
+        self.assertIn("record scope", self.prepare("--target", other, "--ref", other, rc=3))
+        self.assertFalse(self.receipt.exists())
+
+    def test_documented_process_can_request_a_receipt_without_an_adapter(self):
+        args = ("--repo", str(self.checkout), "--ref", self.ref, "--target", self.ref, "--risk", "high",
+                "--forge-state", str(self.forge))
+        result = self.cli("land-check", *args, "--write-receipt", str(self.receipt))
+        self.assertIn("pass the receipt to the repository's landing process", result)
+        self.assertEqual(json.loads(self.receipt.read_text())["head"], self.head)
+        self.cli("land-check", *args, "--receipt", str(self.receipt), "--operation", "merge", rc=3)
+        self.assertFalse(self.calls.exists())
 
     def test_head_changes_after_preflight_or_during_execution(self):
         self.prepare()
@@ -186,7 +222,7 @@ with Path("calls.jsonl").open("a") as calls:
     calls.write(json.dumps(args[3:]) + "\\n")
 state = json.loads(Path("forge.json").read_text())
 if args[3:] == ["repos/team/example/pulls/7"]:
-    print(json.dumps(dict(state="open", draft=False, node_id="PR_7",
+    print(json.dumps(dict(number=7, state="open", draft=False, node_id="PR_7",
                           base=dict(repo=dict(full_name="team/example"), sha=state["base"], ref=state["base_ref"]),
                           head=dict(sha=state["head"]))))
 elif args[3] == "graphql":

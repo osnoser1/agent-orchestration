@@ -11,8 +11,8 @@ def commit(revision):
 
 
 request = json.load(sys.stdin)
-assert request["target"] == "EX-41"
-state = dict(repo="forge.example/test/checkout", target="EX-41", base_ref="main",
+assert request["target"] == "forge.example/test/checkout#41"
+state = dict(repo="forge.example/test/checkout", target="forge.example/test/checkout#41", base_ref="main",
              base=commit("HEAD^"), head=commit("HEAD"))
 if request["operation"] == "read":
     print(json.dumps(state))

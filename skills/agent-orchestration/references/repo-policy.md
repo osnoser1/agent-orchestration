@@ -43,7 +43,7 @@ Use one `- Key: value` bullet per field. Follow the [example](#example), then ru
 | `Implement` | Skills or guides the implementing worker must follow (named explicitly in implementation briefs; may reference repo overlap tooling for `references/supervision.md`). |
 | `Review` | Review skills or checklists the reviewer must apply (named explicitly in review briefs). |
 | `PR` | Skill or workflow used to open or update pull requests (named explicitly in PR briefs). |
-| `Land` | Forge integration for the [landing adapter](#landing-adapter). |
+| `Land` | Adapter or documented process that consumes the [landing receipt](#landing-adapter) to queue or merge. |
 | `Conversations` | Use `ask` or `allow` for top-level launches. Apply the [authorization gate](../SKILL.md#7-decide-ask-report). |
 | `Evidence` | Verification evidence expected by change type (`references/verification.md`), scaled by `preferences.evidence` in `assets.yaml` (Precedence 2). |
 | `Checkpoints` | User-visible surfaces or taste choices that trigger a design checkpoint (`references/verification.md`). |
@@ -57,22 +57,29 @@ Set `preferences.board` in [example assets](../assets/assets.example.yaml) or us
 
 ## Landing adapter
 
-Run `orch.py land-check --ref ITEM --risk LEVEL --adapter ADAPTER --target TARGET --write-receipt FILE`.
-To queue or merge, use the same arguments and evidence with `--receipt FILE --operation queue|merge`
-in place of `--write-receipt FILE`. Follow the `action:` line. Supply current discovery with `--available`.
+Run `orch.py land-check --ref ITEM --risk LEVEL --target ITEM --write-receipt FILE` and follow its
+`action:` line. Use the same canonical `HOST/REPO-PATH#ITEM` as the item ref in `scope`, `review-round`,
+and attestation attempt logs. Use a checkout with a fetch remote matching the forge repository.
+Supply current discovery with `--available`.
 
-- **GitHub**: set `--adapter github` and `--target HOST/OWNER/REPO#NUMBER` with an authenticated `gh`.
-  Direct merges default to squash. Override with `--merge-method`. Use `queue` on branches with a merge queue.
-- **Other forges**: pass a trusted executable path as `--adapter` (no default). It reads one JSON
-  request on stdin. For `{"operation":"read","target":"ID"}`, return a JSON object with canonical
-  `repo` (including the forge), matching `target`, branch name `base_ref`, and full commit SHAs
-  `base` (branch tip) and `head` (item). Mutations receive `repo`, `target`, `expected_base_ref`,
-  `expected_base`, and `expected_head`. Apply forge preconditions where supported and exit zero only
-  when the requested operation succeeds. Keep any automatic merge scoped to the admitted head.
+- **Adapter**: pass `--adapter ADAPTER`. To queue or merge after preflight, replace `--write-receipt FILE`
+  with `--receipt FILE --operation queue|merge` and reuse the same inputs and evidence.
+- **GitHub**: use `--adapter github` with an authenticated `gh` and a canonical `HOST/OWNER/REPO#NUMBER`.
+  Direct merges default to squash. Override with `--merge-method`.
+- **Executable adapter**: pass the path of a trusted executable. It reads one JSON request on stdin.
+  For `{"operation":"read","target":"HOST/REPO-PATH#ITEM"}`, return a forge-state object with
+  canonical `repo` (`HOST/REPO-PATH`), matching `target`, branch name `base_ref`, and full commit
+  SHAs `base` (branch tip) and `head` (item). Mutations receive `repo`, `target`,
+  `expected_base_ref`, `expected_base`, and `expected_head`. Apply forge preconditions where
+  supported, keep automatic merges scoped to the admitted head, and exit zero on success.
+- **Documented process**: without an adapter, pass `--forge-state FILE` containing the live
+  forge-state object described above. The documented `Land` process consumes the receipt. Before
+  queueing or merging, it reruns preflight with live state and current evidence, compares the
+  receipt with the new decision, and uses the expected head where supported.
 - **Attestation input**: JSON fields `signal`, `run_id`, `provider`, `model`, `head`, and `posted_by`
   (`reviewer` or `orchestrator`). Supply `author_run_id` for a reviewer post or `report` for a relay.
 
-*Done when*: the adapter reports successful queue admission or merge, or `land-check` reports a hold.
+*Done when*: `land-check` issues a receipt for the `Land` process or reports a hold.
 
 ## Surface settings
 

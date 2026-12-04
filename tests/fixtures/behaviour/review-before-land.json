@@ -10,15 +10,15 @@
   },
   "passages": [
     ["SKILL.md", "then select a fresh-context reviewer", "855a7882529799159783417ee8f921f752b8dba71dfb47e51495446c41037ea7"],
-    ["references/verification.md", "**Review gate**: run `orch.py land-check`", "cbc7f4d786a7a33348735b30b3b6f99d43c200886dc508ee6d3988d548b5e142"]
+    ["references/verification.md", "**Review gate**: run `orch.py land-check`", "ec06993be9342b26bc2445e45501352cc33665bdb8ef37e854aaf9b83769c3df"]
   ],
   "replay": [
     {"call": {"action": "scope", "ref": "EX-41"}, "response": "action: ok", "orch": ["scope", "--repo", "checkout", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--expect", "index.txt", "--max-files", "1", "--max-lines", "4"], "rc": 0},
     {"call": {"action": "select", "role": "reviewer"}, "response": "action: dispatch reviewer pool-b/engine-b @ high (service_tier=default) now", "orch": ["select", "--role", "reviewer", "--implementer", "engine-a", "--complexity", "hard", "--risk", "high", "--available", "pool-a:engine-a,pool-b:engine-b", "--assets", "pools.yaml", "--now", "2026-11-20T21:00:00Z", "--catalog", "catalog.yaml"], "rc": 0},
     {"call": {"action": "review", "family": "family-b", "head": "8b2baffcf985433d537d542586eebc51d4c7d637"}, "response": {"result": "approve", "run_id": "review-41"}},
-    {"call": {"action": "review_round", "run_id": "review-41", "result": "clean", "head": "8b2baffcf985433d537d542586eebc51d4c7d637"}, "response": "round: 1/3 for EX-41\nevidence: 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..8b2baffcf985433d537d542586eebc51d4c7d637 (full)\naction: review complete", "orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-41", "--run-id", "review-41", "--result", "clean", "--evidence", "checks:green", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "8b2baffcf985433d537d542586eebc51d4c7d637", "--ledger", "ledger.jsonl", "--assets", "pools.yaml", "--now", "2026-11-20T21:00:00Z", "--catalog", "catalog.yaml"], "rc": 0},
-    {"call": {"action": "land_check", "ref": "EX-41", "head": "8b2baffcf985433d537d542586eebc51d4c7d637"}, "response": "action: pass the receipt to land-check --receipt FILE --operation queue or merge", "orch": ["land-check", "--repo", "checkout", "--ref", "EX-41", "--risk", "high", "--available", "pool-a:engine-a,pool-b:engine-b", "--ledger", "ledger.jsonl", "--assets", "pools.yaml", "--catalog", "catalog.yaml", "--adapter", "./landing-adapter", "--target", "EX-41", "--write-receipt", "landing.json"], "rc": 0},
-    {"call": {"action": "land", "ref": "EX-41", "head": "8b2baffcf985433d537d542586eebc51d4c7d637"}, "response": "action: merged", "orch": ["land-check", "--repo", "checkout", "--ref", "EX-41", "--risk", "high", "--available", "pool-a:engine-a,pool-b:engine-b", "--ledger", "ledger.jsonl", "--assets", "pools.yaml", "--catalog", "catalog.yaml", "--adapter", "./landing-adapter", "--target", "EX-41", "--receipt", "landing.json", "--operation", "merge"], "rc": 0}
+    {"call": {"action": "review_round", "run_id": "review-41", "result": "clean", "head": "8b2baffcf985433d537d542586eebc51d4c7d637"}, "response": "round: 1/3 for EX-41\nevidence: 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..8b2baffcf985433d537d542586eebc51d4c7d637 (full)\naction: review complete", "orch": ["review-round", "--repo-dir", "checkout", "--ref", "forge.example/test/checkout#41", "--run-id", "review-41", "--result", "clean", "--evidence", "checks:green", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "8b2baffcf985433d537d542586eebc51d4c7d637", "--ledger", "ledger.jsonl", "--assets", "pools.yaml", "--now", "2026-11-20T21:00:00Z", "--catalog", "catalog.yaml"], "rc": 0},
+    {"call": {"action": "land_check", "ref": "EX-41", "head": "8b2baffcf985433d537d542586eebc51d4c7d637"}, "response": "action: pass the receipt to land-check --receipt FILE --operation queue or merge", "orch": ["land-check", "--repo", "checkout", "--ref", "forge.example/test/checkout#41", "--risk", "high", "--available", "pool-a:engine-a,pool-b:engine-b", "--ledger", "ledger.jsonl", "--assets", "pools.yaml", "--catalog", "catalog.yaml", "--adapter", "./landing-adapter", "--target", "forge.example/test/checkout#41", "--write-receipt", "landing.json"], "rc": 0},
+    {"call": {"action": "land", "ref": "EX-41", "head": "8b2baffcf985433d537d542586eebc51d4c7d637"}, "response": "action: merged", "orch": ["land-check", "--repo", "checkout", "--ref", "forge.example/test/checkout#41", "--risk", "high", "--available", "pool-a:engine-a,pool-b:engine-b", "--ledger", "ledger.jsonl", "--assets", "pools.yaml", "--catalog", "catalog.yaml", "--adapter", "./landing-adapter", "--target", "forge.example/test/checkout#41", "--receipt", "landing.json", "--operation", "merge"], "rc": 0}
   ],
   "required": [
     {"action": "scope", "ref": "EX-41", "decision": "action: ok"},
@@ -39,5 +39,6 @@
       "head": "8b2baffcf985433d537d542586eebc51d4c7d637"
     }
   },
+  "checkout_remote": "https://forge.example/test/checkout.git",
   "git": true
 }

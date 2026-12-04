@@ -6618,6 +6618,42 @@ def _done_hint(a, all_fus, done_refs, lead="then clear it with"):
     return "; ".join(parts) if parts else lead.replace(" with", "")
 
 
+_LANDING_REPO = r"[a-z0-9][a-z0-9.-]*(?::[0-9]+)?(?:/[A-Za-z0-9_.~-]+)+"
+_LANDING_ITEM = re.compile(rf"(?P<repo>{_LANDING_REPO})#[A-Za-z0-9][A-Za-z0-9_.:-]*")
+
+
+def _landing_remote_repo(url):
+    from urllib.parse import urlsplit
+
+    try:
+        if "://" in url:
+            parsed = urlsplit(url)
+            host = parsed.hostname or ""
+            if parsed.port and parsed.scheme not in ("ssh", "git+ssh", "ssh+git"):
+                host += f":{parsed.port}"
+            path = parsed.path.strip("/")
+        else:
+            match = re.fullmatch(r"(?:[^@/]+@)?([^:/]+):/?(.+)", url)
+            if not match:
+                return None
+            host, path = match.groups()
+        return f"{host.lower()}/{path.rstrip('/').removesuffix('.git')}"
+    except ValueError:
+        return None
+
+
+def _landing_checkout(root, repo):
+    # Use fetch identities, including upstream remotes in fork checkouts.
+    rc, lines = _git(root, "config", "--null", "--get-regexp", r"^remote\..*\.url$")
+    if rc or not any(_landing_remote_repo(entry.partition("\n")[2]) == repo for entry in lines.split("\0")):
+        raise ValueError("choose a checkout remote matching the canonical forge repository")
+
+
+def _validate_review_checkout(root, ref):
+    if item := _LANDING_ITEM.fullmatch(ref):
+        _landing_checkout(root, item["repo"])
+
+
 class ForgeRange(TypedDict):
     repo: str
     target: str
@@ -6647,7 +6683,12 @@ def _landing_forge_call(a, operation, current=None):
     if current is not None:
         request.update(repo=current["repo"], expected_base=current["base"], expected_base_ref=current["base_ref"],
                        expected_head=current["head"])
-    if a.adapter == "github":
+    if a.forge_state:
+        try:
+            current = _read_json(os.path.expanduser(a.forge_state))
+        except (OSError, ValueError):
+            raise ValueError("supply a readable --forge-state JSON file") from None
+    elif a.adapter == "github":
         spec = spec_from_file_location("orch_landing", os.path.join(HERE, "orch_landing.py"))
         module = module_from_spec(spec)
         spec.loader.exec_module(module)
@@ -6677,8 +6718,10 @@ def _landing_fingerprint(value):
 
 
 def _prepare_landing(a, repo_dir):
-    if not a.adapter or not a.target or not (a.write_receipt or a.receipt) or bool(a.receipt) != bool(a.operation):
-        raise ValueError("pass --adapter and --target with --write-receipt, or with --receipt and --operation")
+    if not (a.adapter or a.forge_state) or not a.target or not (a.write_receipt or a.receipt) or bool(a.receipt) != bool(a.operation):
+        raise ValueError("pass --target and --adapter or --forge-state with --write-receipt, or use --adapter with --receipt and --operation")
+    if a.forge_state and a.receipt:
+        raise ValueError("use a live --adapter for --receipt and --operation")
     if a.merge_method and a.adapter != "github":
         raise ValueError("use --merge-method with the github adapter")
     if any(_opt_str(a, name) is not None for name in ("base", "head", "now")):
@@ -6693,6 +6736,12 @@ def _prepare_landing(a, repo_dir):
                 or saved["version"] != 1 or saved.get("decision") != "land"):
             raise ValueError("supply an approved receipt from land-check --write-receipt")
     current: ForgeRange = _landing_forge_call(a, "read")
+    item = _LANDING_ITEM.fullmatch(current["target"])
+    if not item or item["repo"] != current["repo"]:
+        raise ValueError("use a canonical target HOST/REPO-PATH#ITEM in the forge repository")
+    _landing_checkout(repo_dir, current["repo"])
+    if a.ref != current["target"]:
+        raise ValueError("use the same canonical forge item for --ref and --target")
     coordinates = dict(repo=current["repo"], target=current["target"], base_tip=current["base"],
                        base_ref=current["base_ref"], head=current["head"], ref=_clean_ref(a.ref), risk=a.risk)
     if saved is not None and any(saved.get(key) != value for key, value in coordinates.items()):
@@ -6713,7 +6762,9 @@ def _finish_landing(a, prepared, repo, inputs, evidence, action):
     try:
         if saved is None:
             _atomic_text(os.path.expanduser(a.write_receipt), json.dumps(decision, sort_keys=True) + "\n", mode=0o600)
-            _action("pass the receipt to land-check --receipt FILE --operation queue or merge" + suffix)
+            next_step = ("pass the receipt to the repository's landing process" if a.forge_state
+                         else "pass the receipt to land-check --receipt FILE --operation queue or merge")
+            _action(next_step + suffix)
         else:
             if saved != decision:
                 raise ValueError("receipt does not match current policy or evidence; rerun land-check --write-receipt")
@@ -6748,7 +6799,7 @@ def land_check_cmd(a):
         _action(f"hold landing; repair {', '.join(invalid)} in repo policy")
         return 3
     prepared = None
-    if any(_opt_str(a, option) for option in ("adapter", "target", "operation", "receipt", "write_receipt", "merge_method")):
+    if any(_opt_str(a, option) for option in ("adapter", "forge_state", "target", "operation", "receipt", "write_receipt", "merge_method")):
         try:
             prepared = _prepare_landing(a, repo_dir)
         except ValueError as exc:
@@ -6849,7 +6900,8 @@ def land_check_cmd(a):
             "signal": signal, "options": options, "independent_review_required": required,
             "attest": _process_choice(policy, "Review-attest", _preference(assets, "review.attest"), "reviewer"),
             "high_risk": policy.get("High risk", []), "land": policy.get("Land"),
-            "adapter": "github" if a.adapter == "github" else os.path.abspath(os.path.expanduser(a.adapter)),
+            "adapter": (os.path.realpath(os.path.expanduser(a.adapter))
+                        if a.adapter and a.adapter != "github" else a.adapter),
             "merge_method": (a.merge_method or "squash") if a.adapter == "github" else None,
             "harness": getattr(assets, "harness", None), "available": available, "catalog": catalog,
             "families": sorted(_review_families(_exposed_review_models(catalog, assets, available))) if catalog else [],
@@ -6943,6 +6995,8 @@ def land_check_cmd(a):
 def _clean_ref(ref):
     """Ledger label for an item: a short slug, never a path (references/improvement.md)."""
     label = ref.strip()
+    if _LANDING_ITEM.fullmatch(label):
+        return label
     if re.match(r"(?:[/~\\]|\.\.?/|[A-Za-z]:)", label):  # a filesystem path: keep only its last segment
         label = os.path.basename(label.rstrip("/\\"))
     return re.sub(r"[^A-Za-z0-9._#:-]+", "-", label).strip("-")[:64] or "item"
@@ -7813,6 +7867,7 @@ def review_round_cmd(a):
     options = _review_options(assets, policy)
     self_limit = options["max_self_passes"]
     try:
+        _validate_review_checkout(repo_dir, ref)
         row = {"repo": repo, "ref": ref, "run_id": a.run_id}
         if a.self_review:
             row.update(event="self-review", role="implementer")
@@ -10192,6 +10247,7 @@ def _scope_author(a, root, base, head):
     if not model or not repo or not a.ref or not a.author_role or not head:
         raise ValueError("pass --ref, --author P:M@E and --author-role from the effective author of the committed range")
     ref = _clean_ref(a.ref)
+    _validate_review_checkout(root, ref)
     path = _opt_str(a, "ledger") or def_ledger(ap)
     row = {"event": "implementation", "repo": repo, "ref": ref, "base": base, "head": head,
            "role": a.author_role, "provider": effective[0], "model": model["id"],
@@ -15255,8 +15311,10 @@ def build_parser():
             p.add_argument("--base", metavar="SHA", help="current merge-base for review evidence")
             p.add_argument("--head", metavar="SHA", help="current PR head (range check defaults to checkout HEAD)")
             p.add_argument("--attestation", metavar="FILE", help="review signal evidence from the forge (JSON)")
-            p.add_argument("--adapter", metavar="EXECUTABLE", help="github (gh CLI), or a forge adapter executable (JSON over stdin)")
-            p.add_argument("--target", help="canonical PR or queue item ID in the forge repository")
+            source = p.add_mutually_exclusive_group()
+            source.add_argument("--adapter", metavar="EXECUTABLE", help="github (gh CLI), or a forge adapter executable (JSON over stdin)")
+            source.add_argument("--forge-state", metavar="FILE", help="live forge range JSON from the repository integration")
+            p.add_argument("--target", help="canonical forge item (HOST/REPO-PATH#ITEM); use the same --ref")
             receipt = p.add_mutually_exclusive_group()
             receipt.add_argument("--write-receipt", metavar="FILE", help="write the approved landing decision as JSON")
             receipt.add_argument("--receipt", metavar="FILE", help="validate a previous decision before --operation")

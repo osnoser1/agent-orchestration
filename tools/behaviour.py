@@ -129,6 +129,9 @@ def replay_rows(case, skill, inputs, cli=call_orch):
             base, head = fixture_checkout(cwd / "checkout", env)
             if (base, head) != (case["context"]["base"], case["context"]["head"]):
                 raise ValueError("fixture commit IDs do not match")
+            if remote := case.get("checkout_remote"):
+                subprocess.run(["git", "-C", str(cwd / "checkout"), "remote", "add", "origin", remote],
+                               env=env, check=True, timeout=GIT_COMMAND_TIMEOUT)
         for row in case["replay"]:
             if "orch" not in row:
                 yield row, row
