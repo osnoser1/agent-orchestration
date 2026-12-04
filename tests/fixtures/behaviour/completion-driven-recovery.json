@@ -85,7 +85,7 @@
         "--now",
         "2026-11-20T21:00:00Z"
       ],
-      "response": "action: select and prepare the next step for each listed ready item",
+      "response": "action: add Owner thread: <owning-thread-id> as the first field under Current state in event-plan.md; then select and prepare the next step for each listed ready item",
       "rc": 0
     },
     {
@@ -135,7 +135,7 @@
         "--thread",
         "worker-formatter"
       ],
-      "response": "action: none; dispatch recorded",
+      "response": "action: add Owner thread: <owning-thread-id> as the first field under Current state in event-plan.md",
       "rc": 0
     },
     {
@@ -177,7 +177,7 @@
         "--state",
         "done"
       ],
-      "response": "action: none",
+      "response": "action: add Owner thread: <owning-thread-id> as the first field under Current state in event-plan.md",
       "rc": 0
     },
     {

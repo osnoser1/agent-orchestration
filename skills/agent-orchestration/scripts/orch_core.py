@@ -52,11 +52,13 @@ Exit codes (only the final `action:` line carries the decision):
 Output caps lists at 10 by default. Use `--full` for every detail. `<command> --help` shows one example (tests/test_output_contract.py).
 """
 import argparse, fnmatch, glob, hashlib, json, os, re, shutil, subprocess, sys, tempfile
+from difflib import get_close_matches
+import io
 import posixpath
 import shlex
 import stat
 import uuid
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, redirect_stderr, suppress
 from datetime import datetime, timedelta, timezone, date
 from functools import lru_cache
 from importlib.util import module_from_spec, spec_from_file_location
@@ -84,7 +86,7 @@ VALID_NEW_CONVERSATIONS = ("ask", "allow")
 VALID_DESIGN_CHECKPOINTS = ("ask", "delegate")
 SERVICE_TIERS = ("default", "fast")
 SERVICE_TIER_POLICIES = (*SERVICE_TIERS, "fast-when-approved")
-VALID_OUTCOMES = ("ok", "failed", "quota", "stall", "rework")
+VALID_OUTCOMES = ("ok", "failed", "quota", "stall", "rework", "incomplete")
 VALID_SURFACES = ("subagent", "conversation")
 VALID_ROLES = ("implementer", "reviewer", "orchestrator")
 VALID_CAUSES = ("rework", "findings", "status")  # quality-escalation triggers (references/escalation.md)
@@ -101,6 +103,11 @@ VALID_FOLLOWUP_KINDS = ("ui-review", "preferred-review", "resume")
 RESUME_MARGIN = timedelta(minutes=2)
 STALE_INSTALL_DAYS = 7
 RETRO_CATEGORIES = ("navigation", "automated-checks", "coding-standards", "agents-md", "tool-economy", "no-ops", "information-access", "refusal", "unknown")
+FRICTION_ALIASES = {"instructions": "agents-md"}
+FAILURE_CATEGORIES = {"infra": "no-ops", "tool": "tool-economy", "refusal": "refusal"}
+CONTEXT_REFRESH_PERCENT = 75
+EARLY_HANDBACK_LIMIT = 2
+EARLY_HANDBACK_WINDOW_HOURS = 24
 SEVERITIES = ("P0", "P1", "P2", "P3")
 RETRO_MIN_ROWS = 3  # minimum new friction rows when the configured severity bypass does not apply
 RETRO_DAILY_CAP = 3  # default shared filing and dispatch cap per repo
@@ -121,7 +128,7 @@ PREFERENCE_KEYS = (
     "surface.orchestrator_min_phases", "surface.orchestrator_min_children", "surface.orchestrator_min_hours",
     "surface.delegate_high_risk", "surface.orchestrator_on_stacked", "surface.orchestrator_on_other_repo", "surface.orchestrator_on_owner_steers",
     "approved_emergency", "approved_fast", "below_tier", "design_checkpoints", "escalation.findings", "escalation.max",
-    "context.refresh_tokens", "evidence", "exhausted_threshold", "implementer_family", "land_hold_hours", "low_threshold", "new_conversations",
+    "context.refresh_tokens", "context.refresh_percent", "evidence", "exhausted_threshold", "implementer_family", "land_hold_hours", "low_threshold", "new_conversations",
     "orchestrator.defaults", "orchestrator.ladder", "orchestrator.max_effort", "orchestrator.max_escalations",
     "orchestrator.phase_effort", "orchestrator.tiers", "orchestrator.unflagged_findings", "pay_per_use", "tier_floors",
     "ui_fallback", "usage_cache_ttl_seconds", "usage.flag_unapproved_fast",
@@ -134,7 +141,8 @@ PREFERENCE_KEYS = (
     "ledger.usage_enabled", "ledger.usage_source_bytes", "ledger.usage_max_rows",
     "ledger.usage_live_seconds", "ledger.context_unknown_window_ratio", "ledger.session_export_skip_ratio",
     "history.quality_window_minutes", "history.quality_min_turns", "history.quality_signals", "history.quality_events",
-    "rebalance", "refusal.retries", "review.attest", "review.signal", "review.stop_on_regression", "worker_self_review",
+    "select.early_handback_limit", "select.early_handback_window_hours",
+    "rebalance", "refusal.retries", "refusal.reword_first", "refusal.max_families", "refusal.patterns", "refusal.text_patterns", "review.attest", "review.signal", "review.stop_on_regression", "worker_self_review",
     "review.after_cap_blocking", "review.after_cap_nonblocking", "review.max_self_passes",
     "review.cross_family_high_risk", "review.allow_authorized_exception", "review.authorized_exceptions",
     "owner_language", "prod_changes", "prod_window_override", "report_acks",
@@ -2999,6 +3007,51 @@ def _pending_approval_notes(catalog, assets, evaluate, available=None):
     return _capped(dict.fromkeys(notes))
 
 
+def _handback_rung(resolve, value):
+    parsed = _parse_pme(value, allow_slash=True)
+    if parsed:
+        provider, model, effort = parsed
+        entry, _ = resolve(model)
+        return provider, entry["id"] if entry else norm(model), effort
+    return None
+
+
+def _early_handbacks(path, resolve, now, hours, *, repo=None, ref=None):
+    counts = {}
+    for _, row in _ledger_entries(path):
+        if row.get("event") != "complete" or row.get("outcome") != "incomplete" or _entry_role(row) != "implementer":
+            continue
+        if ref is not None and (row.get("repo"), row.get("ref")) != (repo, ref):
+            continue
+        stamp = _ts(row)
+        if stamp is None or not 0 <= (now - stamp).total_seconds() <= hours * 3600:
+            continue
+        if rung := _handback_rung(resolve, row.get("effective")):
+            counts.setdefault(rung, set()).add((row.get("repo"), row.get("ref"), row.get("run_id")))
+    return {rung: len(runs) for rung, runs in counts.items()}
+
+
+def _rank_handbacks(a, catalog, assets, ap, now):
+    limit = _process_option({}, "early_handback_limit", _preference(assets, "select.early_handback_limit"),
+                            EARLY_HANDBACK_LIMIT, _NONNEGATIVE_INT)
+    hours = _process_option({}, "early_handback_window_hours", _preference(assets, "select.early_handback_window_hours"),
+                            EARLY_HANDBACK_WINDOW_HOURS)
+    counts = (_early_handbacks(_opt_str(a, "ledger") or def_ledger(ap), _catalog_model_resolver(catalog), now, hours)
+              if limit else {})
+
+    def rank(rows, key):
+        demoted = {}
+        for row in rows:
+            rung = (row["provider"], row["model"]["id"], row["effort"])
+            if (count := counts.get(rung, 0)) and count >= limit:
+                demoted[rung] = count
+        rows.sort(key=lambda row: ((row["provider"], row["model"]["id"], row["effort"]) in demoted, key(row)))
+        return _capped(f"note: demoted {provider}:{model}@{effort} ({count} early handbacks in {hours}h)"
+                       for (provider, model, effort), count in sorted(demoted.items()))
+
+    return rank
+
+
 def _eval_selection(a, catalog, assets, now, ap, assets_exists, record_followups, manual_reset):
     lines = []
     detail = lambda s: lines.append(s) if _FULL else None
@@ -3021,6 +3074,11 @@ def _eval_selection(a, catalog, assets, now, ap, assets_exists, record_followups
             "resume_iso": None,
         }
     excluded = set(_opt_list(a, "exclude_provider"))
+    if avail and excluded and all(pair.partition(":")[0] in excluded for pair in avail):
+        item = _opt_str(a, "ref") or "this item"
+        return {"rc": 2, "kind": "stop", "lines": lines, "candidate": None, "provider": None, "reviewer_stage": None,
+                "provisional": False, "resume_iso": None,
+                "action": f"all candidates refused {item}; report to the owner with each refusal's provider and excerpt"}
     avail = [pair for pair in avail if pair.partition(":")[0] not in excluded]
     raw_role = _opt_str(a, "role")
     impl_id = _opt_str(a, "implementer")
@@ -3124,7 +3182,8 @@ def _eval_selection(a, catalog, assets, now, ap, assets_exists, record_followups
         prefer_family=rank_family,
         fail_on_low=bool(a.fail_on_low),
     )
-    cands.sort(key=lambda c: c["key"])
+    rank = _rank_handbacks(a, catalog, assets, ap, now)
+    lines.extend(rank(cands, lambda c: c["key"]))
     detail(f"tier {tier} (>= {floors[tier]})")
     native_review = len(_review_families(_exposed_review_models(catalog, assets, _review_discovery(a)))) == 1
     if not cands:
@@ -3141,7 +3200,7 @@ def _eval_selection(a, catalog, assets, now, ap, assets_exists, record_followups
             pick_top=True,
             task_floor=floors[tier],
         )
-        below_cands.sort(key=lambda c: (-c["score"], c["key"]))
+        lines.extend(rank(below_cands, lambda c: (-c["score"], c["key"])))
         saw_ex_tier, earliest_dt, resume_needs, ex_cands = exhausted_tier_candidates(
             catalog,
             assets,
@@ -7072,8 +7131,20 @@ def log_cmd(a):
             _action("rerun log with --effective provider:model@effort")
             return 1
         entry["effective"] = canon_eff
-    elif event == "complete" and role == "orchestrator" and _map(prior_select).get("effective"):
+    elif event == "complete" and (role == "orchestrator" or outcome == "incomplete") and _map(prior_select).get("effective"):
         entry["effective"] = prior_select["effective"]
+    run_id = _opt_str(a, "run_id")
+    if outcome == "incomplete":
+        if event != "complete" or role != "implementer" or fclass or not clean_ref or not RUN_ID.fullmatch(run_id or ""):
+            _action("log incomplete implementer handbacks with --event complete --role implementer --ref ITEM --run-id ID")
+            return 1
+        if "effective" not in entry:
+            _action("pass the observed implementer rung with --effective provider:model@effort")
+            return 1
+        entry["run_id"] = run_id
+    elif run_id:
+        _action("use log --run-id with --outcome incomplete")
+        return 1
     if raw_tier is None and event == "complete" and "quota_multiplier" in _map(prior_select):
         multiplier = prior_select["quota_multiplier"]
     elif service_tier == "fast":
@@ -7093,7 +7164,7 @@ def log_cmd(a):
         warnings.append(f"warning: complete for {clean_ref} ({role}) has no earlier select; run ledger-check")
     if event == "select" and surface in ("subagent", "conversation") and ("requested" not in entry or "effective" not in entry):
         warnings.append("warning: post-dispatch check missing: after dispatch, log the select with --requested/--effective (references/harnesses.md, **Requested vs effective model (after every dispatch)**)")
-    if event == "complete" and clean_ref and prior_complete:
+    if event == "complete" and clean_ref and prior_complete and prior_complete.get("outcome") != "incomplete":
         warnings.append(f"warning: {clean_ref} ({role}) already has a complete for this attempt (outcome {prior_complete.get('outcome')}); "
                         "history keeps the latest — log one complete per attempt, after the review gate")
     if ("requested" in entry and "effective" in entry and entry["effective"] != entry["requested"]
@@ -7105,9 +7176,13 @@ def log_cmd(a):
         notes.append(f"note: inherited {', '.join(inherited)} from the select of {clean_ref} ({role})")
 
     # Generated phase refs identify one selection and closure, including replay after a handback.
-    dedup_keys = ("event", "repo", "ref", "role") if managed_phase else ()
+    keys = ("event", "repo", "ref", "role")
+    dedup_keys = (*keys, "outcome", "run_id") if outcome == "incomplete" else keys if managed_phase else ()
     if not _append_ledger(ledger_path, entry, dedup_keys):
-        print(f"ok: {event} already logged for {clean_ref} ({role})")
+        if outcome == "incomplete":
+            _action("this handback is already logged; use a new --run-id for a different turn before rerunning escalate")
+        else:
+            print(f"ok: {event} already logged for {clean_ref} ({role})")
         return 0
     for line in (*warnings, *notes):
         print(line)
@@ -7735,7 +7810,16 @@ def _log_retro_row(a, event, now, ledger_path, root):
     default_cat, default_sev = _friction_defaults(assets, project)
     cat, sev = _opt_str(a, "category"), _opt_str(a, "severity")
     defaults = []
-    if cat not in RETRO_CATEGORIES:
+    if cat is not None:
+        cat = cat.casefold()
+        cat = FRICTION_ALIASES.get(cat, cat)
+    if cat is not None and cat not in RETRO_CATEGORIES:
+        print("category: " + ", ".join(_capped(RETRO_CATEGORIES)))
+        match = get_close_matches(cat, (*RETRO_CATEGORIES, *FRICTION_ALIASES), n=1, cutoff=0)
+        suggested = next(iter(match), default_cat)
+        _action(f"rerun log with --category {FRICTION_ALIASES.get(suggested, suggested)}")
+        return 1
+    if cat is None:
         cat = default_cat
         defaults.append(f"--category {cat}")
     if sev not in SEVERITIES:
@@ -8258,9 +8342,13 @@ def retro_check_cmd(a):
     if rows:
         print("severity: " + ", ".join(f"{s} {n}" for s, n in sev.items() if n))
         print("category: " + ", ".join(_capped(f"{c} {n}" for c, n in sorted(cats.items(), key=lambda kv: (-kv[1], kv[0])))))
+    if unknown := cats.get("unknown", 0):
+        print(f"unknown: {unknown}/{len(rows)} ({unknown / len(rows):.0%})")
+        tail += "; classify unknown friction when grouping evidence for filing"
     if _FULL:
         for r in rows:
-            print(f"  row {r['line']}: {r.get('ts')} {r.get('severity')} {r.get('category')} {r.get('ref')}: {r.get('note')}")
+            excerpt = f" — {r['error_excerpt']}" if r.get("error_excerpt") else ""
+            print(f"  row {r['line']}: {r.get('ts')} {r.get('severity')} {r.get('category')} {r.get('ref')}: {r.get('note')}{excerpt}")
     if claim:
         _action("inspect this claim's unlinked friction and reserve each verified group before filing" + tail)
         return 0
@@ -9291,6 +9379,18 @@ def escalate_cmd(a):
     cap = oprefs["max_escalations"] if role == "orchestrator" else eprefs["max"]
     ref = _clean_ref(ref)
     ledger_path = _opt_str(a, "ledger") or def_ledger(ap)
+    if role == "implementer" and cause == "status" and not approved:
+        repo = _log_repo(None, _repo_aliases(assets), _default_repo_dir(_opt_str(a, "repo")))
+        hours = _process_option({}, "early_handback_window_hours", _preference(assets, "select.early_handback_window_hours"),
+                                EARLY_HANDBACK_WINDOW_HOURS)
+        counts = _early_handbacks(ledger_path, resolve, now, hours, repo=repo, ref=ref)
+        handbacks = counts.get(_handback_rung(resolve, here), 0)
+        if handbacks == 1:
+            _action(f"continue once on {here}; if it hands back early again, log the continued turn with a new --run-id and rerun escalate")
+            return 0
+        if handbacks > 1 and any(pair != cur_offer for pair in avail):
+            _action(f"remove {cur_offer} from --available and rerun select --role implementer for the next candidate")
+            return 0
     done = sum(1 for _, e in _ledger_entries(ledger_path)
                if e.get("event") == "escalate" and isinstance(e.get("ref"), str) and _clean_ref(e["ref"]) == ref and _entry_role(e) == role)
     if done >= cap:
@@ -9409,15 +9509,15 @@ _REFUSAL_FIELD = re.compile(
 )
 
 
-def classify_failure(message, now, known=(), refusals=(), *, time_zone=None):
+def classify_failure(message, now, known=(), refusals=(), *, refusal_text=(), time_zone=None):
     """Return `(cls, known_hit, reset)`: class in VALID_FAILURE_CLASSES, the matching `--known` entry or None, reset datetime or None."""
     text = " ".join(message.split())
+    values = [match["value"] for match in _REFUSAL_FIELD.finditer(text)]
+    if any(rx.search(text) for rx in refusal_text) or (values and any(rx.fullmatch(value) for rx in refusals for value in values)):
+        return "refusal", None, None
     for entry in known:
         if entry[0].search(text):
             return "infra", entry, None
-    values = [match["value"] for match in _REFUSAL_FIELD.finditer(text)]
-    if values and any(rx.fullmatch(value) for rx in refusals for value in values):
-        return "refusal", None, None
     quota = QUOTA_RE.search(text)
     if quota or re.search(r"\bresets?\b", text, _I):
         reset = parse_reset(text, now, time_zone=time_zone)
@@ -9447,65 +9547,171 @@ def prior_failures(ledger_path, ref):
     return seen
 
 
-def _refusal_patterns(catalog, assets, provider, model, now):
-    source = _map(catalog.get("refusal_patterns"))
+def _refusal_selectors(catalog, assets, provider, model, now):
+    """Return `(backend, harness family, model family)` for a refused provider instance; any may be None."""
     pool, _, _ = provider_state(assets, provider, now)
     backend = _map(_infer_probe(pool)).get("kind")
     entry = resolve_implementer(catalog, model) if model else None
     families = {"antigravity": "google", "claude": "anthropic", "claudeAgent": "anthropic", "codex": "openai"}
     family = families.get(backend) or next((f for prefix, f in families.items() if (provider or "").startswith(prefix)), None)
-    selectors = dict.fromkeys(("*", backend, family, _map(entry).get("family"), provider))
-    for key in selectors:
-        values = source.get(key)
-        for pattern in values if isinstance(values, list) else ():
-            try:
-                yield re.compile(pattern)
-            except (re.error, TypeError):
-                continue
+    return backend, family, _map(entry).get("family")
 
 
-def _refusal_failure(a, path, repo_dir, assets, now, ref):
+def _refusal_patterns(catalog, assets, provider, model, now, *, free_text=False):
+    local = _preference(assets, "refusal.text_patterns") if free_text else _preference(assets, "refusal.patterns")
+    sources = (_map(catalog.get("refusal_text_patterns" if free_text else "refusal_patterns")), _map(local))
+    backend, family, model_family = _refusal_selectors(catalog, assets, provider, model, now)
+    selectors = dict.fromkeys(("*", backend, family, model_family, provider))
+    for source in sources:
+        for key in selectors:
+            values = source.get(key)
+            for pattern in values if isinstance(values, list) else ():
+                try:
+                    yield re.compile(pattern, re.I if free_text else 0)
+                except (re.error, TypeError):
+                    continue
+
+
+def _failure_evidence(message, text):
+    line = next((line.strip() for line in message.splitlines() if line.strip()), "")
+    excerpt = _handoff_text(_PROMPTISH.sub("<prompt redacted>", line), limit=None)
+    excerpt = _PATHISH.sub("<path>", excerpt)
+    excerpt = re.sub(r"(?<![\w.-])[\w.-]+(?:/[\w.-]+)+", "<path>", excerpt)
+    return {"error_excerpt": _shown(excerpt, NOTE_MAX),
+            "error_hash": hashlib.sha256(text.encode("utf-8", errors="surrogateescape")).hexdigest()}
+
+
+def _refusal_options(assets, repo_dir):
+    """Refusal policy: retries per instance, reword-first, and the family limit (repo `Refusal` overrides assets)."""
+    project = _map(_project_options(repo_dir).get("Refusal"))
+    return (_process_option(project, "retries", _preference(assets, "refusal.retries"), 1, _RETRY_COUNT),
+            _process_option(project, "reword_first", _preference(assets, "refusal.reword_first"), True, _BOOL),
+            _process_option(project, "max_families", _preference(assets, "refusal.max_families"), 2))
+
+
+REFUSAL_COMMAND_CHARS = 200  # compact limit for the printed select command; --full prints it whole
+
+
+def _refusal_select(a, role):
+    """Tokens of the original `select` call from `failure --select`, or None when absent; ValueError when select rejects them."""
+    raw = _opt_str(a, "select")
+    if raw is None:
+        return None
+    try:
+        tokens = shlex.split(raw)
+    except ValueError as exc:
+        raise ValueError(f"--select: {exc}")
+    head = next((i for i, t in enumerate(tokens) if t.startswith("-")), len(tokens))
+    if "select" in tokens[:head]:  # drop a leading `[python3 ]orch.py select` prefix; keep every argument as given
+        tokens = tokens[tokens.index("select") + 1:]
+    with redirect_stderr(io.StringIO()):
+        try:
+            build_parser().parse_args(["select", *tokens, "--role", role])
+        except SystemExit:
+            raise ValueError("--select must hold the original select arguments, including --available")
+    return tokens
+
+
+def _refusal_row_provider(row):
+    """Provider instance a refusal row names, or None when the call gave none.
+
+    Rows without `provider_given` predate it and stored the placeholder `unknown` for an omitted --provider.
+    """
+    value = row.get("provider")
+    if not isinstance(value, str) or not value:
+        return None
+    given = row.get("provider_given")
+    return value if given is True or (given is None and value != "unknown") else None
+
+
+def _refusal_failure(a, path, repo_dir, assets, now, ref, evidence, family=None):
     repo = _log_repo(None, _repo_aliases(assets), root=repo_dir)
     role = _opt_str(a, "role") or "reviewer"
-    provider, run = _opt_str(a, "provider") or "unknown", _opt_str(a, "run_id")
-    if not repo or not RUN_ID.fullmatch(provider) or (run and not RUN_ID.fullmatch(run)):
+    provider, run = _opt_str(a, "provider"), _opt_str(a, "run_id")
+    if not repo or (provider is not None and not RUN_ID.fullmatch(provider)) or (run and not RUN_ID.fullmatch(run)):
         _action("rerun failure with the target --repo, provider instance, and valid --run-id")
         return 1
-    policy = _project_options(repo_dir)
-    limit = _process_option(_map(policy.get("Refusal")), "retries", _preference(assets, "refusal.retries"), 1, _RETRY_COUNT)
+    try:
+        original = _refusal_select(a, role)
+    except ValueError as exc:
+        print(f"error: {exc}")
+        _action("rerun failure with --select set to the arguments of the original select call")
+        return 1
+    limit, reword, max_families = _refusal_options(assets, repo_dir)
+    model = _opt_str(a, "model")
     try:
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
         with _file_lock(os.path.realpath(path) + ".refusals.lock"):
-            earlier, recorded = {}, None
+            # Retries count per provider instance; the family limit counts only families recorded on each row.
+            # A run ID with a refusal row is idempotent: its decision is replayed from the ledger, never rewritten.
+            attempts_by, refused, families, unattributed, replay = {}, set(), set(), 0, None
             for _, row in _ledger_entries(path, strict=True):
                 if (row.get("repo"), row.get("ref"), _entry_role(row)) != (repo, ref, role):
                     continue
-                pool = row.get("provider")
                 if row.get("event") == "friction" and row.get("category") == "refusal":
-                    if pool == provider and run and run == row.get("run_id"):
-                        recorded = earlier.get(pool, 0)
-                    earlier[pool] = earlier.get(pool, 0) + 1
+                    other = _refusal_row_provider(row)
+                    prior = attempts_by.get(other, 0)
+                    attempts_by[other] = prior + 1
+                    if other is not None:
+                        refused.add(other)
+                    legacy_blank = other is None and "provider_given" not in row  # never a family
+                    if not legacy_blank and isinstance(row.get("family"), str) and row["family"]:
+                        families.add(row["family"])
+                    else:
+                        unattributed += 1
+                    if run and replay is None and run == row.get("run_id"):
+                        replay = (other, prior, set(refused), set(families), unattributed)
                 elif row.get("event") == "complete" and row.get("outcome") == "ok":
-                    earlier.clear()
-            attempts = recorded if recorded is not None else earlier.get(provider, 0)
-            if recorded is None:
-                _append_ledger(path, {"event": "friction", "ts": now.isoformat(timespec="seconds"), "repo": repo, "ref": ref,
-                                      "category": "refusal", "severity": "P2", "role": role, "provider": provider,
-                                      "run_id": run, "note": "provider refused the task"})
-                earlier[provider] = attempts + 1
+                    attempts_by, refused, families, unattributed = {}, set(), set(), 0
+            if replay is not None:
+                recorded_provider, attempts, refused, families, unattributed = replay
+                if recorded_provider is not None and provider != recorded_provider:
+                    print(f"error: run {run} already recorded for {recorded_provider}")
+                    _action("rerun failure with a new --run-id")
+                    return 1
+            else:
+                attempts = attempts_by.get(provider, 0)
+                if provider is not None:
+                    refused.add(provider)
+                if family:
+                    families.add(family)
+                else:
+                    unattributed += 1
+            count = len(families)
+            final = count >= max_families and (count > 1 or attempts >= limit)
+            step = "stop" if final else "retry" if attempts < limit else "switch"
+            if replay is None:
+                row = {"event": "friction", "ts": now.isoformat(timespec="seconds"), "repo": repo, "ref": ref,
+                       "category": "refusal", "severity": "P2", "role": role, "provider": provider,
+                       "provider_given": provider is not None, "run_id": run,
+                       "note": f"provider refused the task; next: {step}", "failure_class": "refusal", **evidence}
+                _append_ledger(path, {**row, **({"model": model} if model else {}), **({"family": family} if family else {})})
     except (OSError, UnicodeError):
-        _action("restore ledger access to record the refusal before retrying")
+        _action("restore ledger access and rerun failure to determine whether a retry remains")
         return 1
     _failure_log_hint("failed", "refusal", f" --ref {ref} --role {role}")
-    _detail(f"class: refusal; earlier refusals: {attempts}/{limit}")
-    if attempts < limit:
-        _action("retry with the same brief on the same provider instance")
+    _detail(f"class: refusal; earlier refusals on this instance: {attempts}/{limit}; families refused: {count}/{max_families}"
+            + (f"; unattributed refusals: {unattributed}" if unattributed else ""))
+    if step == "stop":
+        _action(f"stop this task and report the refusals from {count} families to the owner with each provider and excerpt; "
+                "do not switch providers again")
+    elif step == "retry":
+        where = ("in a fresh child with a short brief, not in the blocked thread" if getattr(a, "long_running", False)
+                 else "in the same thread")
+        brief = ("reword the brief to state the task's real, legitimate purpose plainly, describing the same work "
+                 "accurately without hiding or changing it" if reword else "repeat the same brief")
+        _action(f"retry on the same provider instance {where}: {brief}; use the new attempt's --run-id if it refuses")
     else:
-        for pool in _capped([f"exclude: --exclude-provider {_shown(p, 60)}" for p, n in earlier.items()
-                             if isinstance(p, str) and p != "unknown" and p != provider and n > limit]):
-            print(pool)
-        target = f"exclude {_shown(provider, 60)} with --exclude-provider" if provider != "unknown" else "exclude the refusing instance"
-        _action(f"{target} and run orch.py select --role {role} for the next candidate; keep the original brief")
+        excludes = "".join(" " + shlex.join(["--exclude-provider", p]) for p in sorted(refused))
+        rerun = (f"run orch.py {shlex.join(['select', *original, '--role', role])}{excludes}" if original is not None
+                 else f"rerun the original orch.py select for this item with the same inputs plus --role {role}{excludes}")
+        if not _FULL and len(rerun) > REFUSAL_COMMAND_CHARS:
+            names = sorted(refused)
+            rerun = ("rerun this failure call with the same --run-id and --full to print the select command excluding "
+                     + ", ".join(names[:3]) + (f" {_more(len(names) - 3)}" if len(names) > 3 else ""))
+        fresh = " in a fresh child with a short brief" if getattr(a, "long_running", False) else ""
+        _action(f"{rerun}, then follow its action line to dispatch the candidate{fresh} with the same accurate brief; "
+                "use the new attempt's --provider and --run-id if it refuses")
     return 0
 
 
@@ -9630,6 +9836,18 @@ def prod_check_cmd(a):
     return 0
 
 
+def _refusal_run_recorded(path, repo, ref, role, run):
+    """True when the ledger holds a refusal row for this repo, ref, role and run ID (unreadable ledger: False)."""
+    if not (run and repo):
+        return False
+    try:
+        return any(row.get("event") == "friction" and row.get("category") == "refusal"
+                   and (row.get("repo"), row.get("ref"), _entry_role(row), row.get("run_id")) == (repo, ref, role, run)
+                   for _, row in _ledger_entries(path, strict=False))
+    except (OSError, UnicodeError, ValueError):
+        return False
+
+
 def failure_cmd(a):
     _begin(a)
     now = get_now(_opt_str(a, "now"))
@@ -9657,17 +9875,29 @@ def failure_cmd(a):
     ledger_path = _opt_str(a, "ledger") or def_ledger(ap)
     assets = _assets_at(ap)
     catalog = load_catalog_with_local(_opt_str(a, "catalog") or DEF_CATALOG, ap)
-    refusals = _refusal_patterns(catalog, assets, _opt_str(a, "provider"), _opt_str(a, "model"), now)
-    cls, hit, reset = classify_failure(
-        message, now, known, refusals, time_zone=_preference(assets, "quota_reset_timezone"))
-    if cls == "refusal":
-        return _refusal_failure(a, ledger_path, repo_dir, assets, now, ref)
+    provider, model = _opt_str(a, "provider"), _opt_str(a, "model")
+    refusals = _refusal_patterns(catalog, assets, provider, model, now)
+    refusal_text = _refusal_patterns(catalog, assets, provider, model, now, free_text=True)
+    cls, hit, reset = classify_failure(message, now, known, refusals, refusal_text=refusal_text,
+                                       time_zone=_preference(assets, "quota_reset_timezone"))
+    evidence = _failure_evidence(message, text)
+    recorded = False
+    if _opt_str(a, "run_id"):
+        try:
+            recorded = _refusal_run_recorded(ledger_path, _log_repo(None, _repo_aliases(assets), root=repo_dir), ref,
+                                             _opt_str(a, "role") or "reviewer", _opt_str(a, "run_id"))
+        except (_AssetsReadError, OSError, UnicodeError, ValueError):
+            recorded = False  # the refusal path reports repo or ledger problems itself
+    if cls == "refusal" or recorded:
+        # A run ID that already has a refusal row stays on the refusal path, whatever this call's text classifies as.
+        _, family, model_family = _refusal_selectors(catalog, assets, provider, model, now)
+        return _refusal_failure(a, ledger_path, repo_dir, assets, now, ref, evidence, model_family or family)
     try:
         repo = _log_repo(None, _repo_aliases(assets), repo_dir) or "unknown"
         cat, sev = _friction_defaults(assets, _map(_project_options(repo_dir).get("Ledger")))
         row = {"ts": now.isoformat(timespec="seconds"), "event": "friction", "repo": repo, "ref": ref,
-               "category": cat, "severity": sev, "note": f"Dispatch or worker failure ({cls})", "failure_class": cls,
-               "error_hash": hashlib.sha256(text.encode("utf-8", errors="surrogateescape")).hexdigest()}
+               "category": FAILURE_CATEGORIES.get(cls, cat), "severity": sev,
+               "note": f"Dispatch or worker failure ({cls})", "failure_class": cls, **evidence}
         _append_ledger(ledger_path, row, dedup_keys=("event", "repo", "ref", "error_hash"))
     except (_AssetsReadError, OSError, UnicodeError):
         print("note: failure friction could not be logged; restore read access to assets and write access to the ledger")
@@ -10044,8 +10274,9 @@ def check(a):
                         option = values["t3_tier_option"]
                         if not isinstance(option, str) or not _usage_module().TIER_ID.fullmatch(option):
                             errs.append(f"catalog quirks.{key}.t3_tier_option: must be an option ID")
-    if "refusal_patterns" in c and not _valid_refusal_patterns(c["refusal_patterns"]):
-        errs.append("catalog refusal_patterns: expected a map of selectors to non-empty regex lists")
+    for key in ("refusal_patterns", "refusal_text_patterns"):
+        if key in c and not _valid_refusal_patterns(c[key]):
+            errs.append(f"catalog {key}: expected a map of selectors to non-empty regex lists")
     ids = set()
     for m in c.get("models", []):
         for k in ("id", "name", "family", "cost", "rating"):
@@ -10368,6 +10599,7 @@ POLICY_LINK_RE = re.compile(r"!?\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\
 POLICY_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 _NONNEGATIVE_INT = lambda v: _is_int(v) and 0 <= v <= 2**31 - 1  # noqa: E731 (bounded for timedelta conversions)
 _POSITIVE_INT = lambda v: _NONNEGATIVE_INT(v) and v > 0  # noqa: E731
+_CONTEXT_PERCENT = lambda v: _is_int(v) and 1 <= v <= 100  # noqa: E731
 _NAMES = lambda v: isinstance(v, list) and all(isinstance(name, str) and re.fullmatch(r"[\w.-]+", name) for name in v)  # noqa: E731
 _LANGUAGE = lambda v: isinstance(v, str) and bool(re.fullmatch(r"[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*", v))  # noqa: E731
 _RATIO = lambda v: type(v) in (int, float) and 0 <= v <= 1  # noqa: E731
@@ -10488,7 +10720,8 @@ def _review_harness_scopes(value):
 
 
 _PROCESS_MAPS = {
-    "Context": {"refresh_tokens": _POSITIVE_INT},
+    "Context": {"refresh_tokens": lambda v: v is None or _POSITIVE_INT(v),
+                "refresh_percent": lambda v: v is None or _CONTEXT_PERCENT(v)},
     "Usage": {"flag_unapproved_fast": _BOOL},
     "Ledger": {"daily_min_ratio": _RATIO, "daily_min_baseline_rows": _POSITIVE_INT, "daily_timezone": _timezone_valid,
                "friction_default_category": _FRICTION_CATEGORY, "friction_default_severity": _FRICTION_SEVERITY,
@@ -10505,7 +10738,7 @@ _PROCESS_MAPS = {
                        "after_cap_blocking": _review_blocking_classes,
                        "after_cap_nonblocking": _review_nonblocking_classes, "max_self_passes": _RETRY_COUNT,
                        "cross_family_high_risk": _BOOL, "allow_authorized_exception": _BOOL, "by_harness": _review_harness_scopes},
-    "Refusal": {"retries": _RETRY_COUNT},
+    "Refusal": {"retries": _RETRY_COUNT, "reword_first": _BOOL, "max_families": _POSITIVE_INT},
     "Retro": {"max_groups_per_day": _POSITIVE_INT, "min_gap_hours": lambda v: _RETRY_COUNT(v) and v <= 2**31 - 1,
               "bypass_severity": lambda v: isinstance(v, str) and v in RETRO_BYPASS},
 }
@@ -10538,7 +10771,13 @@ def _board_options(assets, policy):
 def _process_preference_errors(assets):
     retro = _PROCESS_MAPS["Retro"]
     fields = (
-        ("context.refresh_tokens", _preference(assets, "context.refresh_tokens"), _POSITIVE_INT, "positive integer"),
+        ("context.refresh_tokens", _preference(assets, "context.refresh_tokens"),
+         lambda v: v == "auto" or _POSITIVE_INT(v), "positive integer, auto, or null"),
+        ("context.refresh_percent", _preference(assets, "context.refresh_percent"), _CONTEXT_PERCENT, "integer from 1 to 100 or null"),
+        ("select.early_handback_limit", _preference(assets, "select.early_handback_limit"), _NONNEGATIVE_INT, "non-negative integer"),
+        ("select.early_handback_window_hours", _preference(assets, "select.early_handback_window_hours"), _POSITIVE_INT, "positive integer"),
+        ("refusal.patterns", _preference(assets, "refusal.patterns"), _valid_refusal_patterns, "map of selectors to non-empty regex lists"),
+        ("refusal.text_patterns", _preference(assets, "refusal.text_patterns"), _valid_refusal_patterns, "map of selectors to non-empty regex lists"),
         ("followups.expire_after_days", _preference(assets, "followups.expire_after_days"), _NONNEGATIVE_INT, "non-negative integer"),
         ("supervision.report_progress", _preference(assets, "supervision.report_progress"),
          _PROCESS_MAPS["Supervision"]["report_progress"], "on-state-change or always"),
@@ -10588,6 +10827,8 @@ def _process_preference_errors(assets):
         ("relative_reset_lag_minutes", _preference(assets, "relative_reset_lag_minutes"), _NONNEGATIVE_INT, "non-negative integer"),
         ("quota_reset_timezone", _preference(assets, "quota_reset_timezone"), _quota_reset_zone, "IANA time zone or null"),
         ("refusal.retries", _preference(assets, "refusal.retries"), _RETRY_COUNT, "non-negative integer"),
+        ("refusal.reword_first", _preference(assets, "refusal.reword_first"), _BOOL, "boolean"),
+        ("refusal.max_families", _preference(assets, "refusal.max_families"), _POSITIVE_INT, "positive integer"),
         ("rebalance", _preference(assets, "rebalance"), _PROCESS_CHOICES["Rebalance"].__contains__, "auto, suggest, or off"),
         ("worker_self_review", _preference(assets, "worker_self_review"), _PROCESS_CHOICES["Worker-self-review"].__contains__, "none, cheap, or full"),
         ("owner_language", _preference(assets, "owner_language"), _LANGUAGE, "language tag or null"),
@@ -11296,20 +11537,41 @@ def _fmt_known_failure_item(it):
     return f"/{it['display_regex']}/ => {act}"
 
 
-def _context_refresh_action(repo_dir, assets_path, input_tokens):
-    if input_tokens < 0:
-        _action("pass a non-negative input-token count")
+def _context_refresh_action(a, repo_dir, assets_path, input_tokens):
+    window = _opt_int(a, "context_window")
+    if input_tokens < 0 or (window is not None and window <= 0):
+        _action("pass a non-negative input-token count and a positive context-window size")
         return 1
     policy = _load_repo_policy(repo_dir, check_fs=False)
     if "Context" in policy["invalid_fields"] or policy.get("read_error"):
         print("warn: context policy unavailable; check it with orch.py policy --check")
-    local = _preference(_assets_at(assets_path), "context.refresh_tokens")
-    if local is not None and not _POSITIVE_INT(local):
-        print("warn: invalid context.refresh_tokens in assets; check it with orch.py check")
-    threshold = _process_option(_map(policy["parsed"].get("Context")), "refresh_tokens", local, None)
-    if threshold is None:
-        _action("keep context (no token threshold configured; refresh on harness signals)")
-    elif input_tokens >= threshold:
+    assets = _assets_at(assets_path)
+    options = _map(policy["parsed"].get("Context"))
+    missing = object()
+    local = {}
+    for key, value, valid in (
+        ("refresh_tokens", _preference(assets, "context.refresh_tokens", missing), _POSITIVE_INT),
+        ("refresh_percent", _preference(assets, "context.refresh_percent", missing), _CONTEXT_PERCENT),
+    ):
+        if value is None or valid(value):
+            local[key] = value
+        elif value is not missing and (key, value) != ("refresh_tokens", "auto"):
+            print(f"warn: invalid context.{key} in assets; check it with orch.py check")
+    thresholds = ((key, layer[key]) for layer in (options, local)
+                  for key in ("refresh_tokens", "refresh_percent") if key in layer)
+    key, value = next(thresholds, ("refresh_percent", CONTEXT_REFRESH_PERCENT))
+    if value is None:
+        _action("keep context (token threshold disabled; refresh on harness signals)")
+        return 0
+    if key == "refresh_percent" and window is None:
+        if model := _opt_str(a, "context_model"):
+            catalog = load_catalog_with_local(_opt_str(a, "catalog") or DEF_CATALOG, assets_path)
+            window = _map(resolve_implementer(catalog, model)).get("context_window")
+        if not _POSITIVE_INT(window):
+            _action("keep context (unknown window; pass --context-window or refresh on harness signals)")
+            return 0
+    threshold = value if key == "refresh_tokens" else (window * value + 99) // 100
+    if input_tokens >= threshold:
         _action(f"refresh context (reached {threshold} input tokens)")
     else:
         _action(f"keep context (below {threshold} input tokens)")
@@ -11326,7 +11588,10 @@ def policy_cmd(a):
         return 1
     ap = _opt_str(a, "assets") or def_assets()
     if (input_tokens := _opt_int(a, "context_tokens")) is not None:
-        return _context_refresh_action(repo_dir, ap, input_tokens)
+        return _context_refresh_action(a, repo_dir, ap, input_tokens)
+    if _opt_int(a, "context_window") is not None or _opt_str(a, "context_model"):
+        _action("use --context-window or --context-model with --context-tokens")
+        return 1
     cat_path = _opt_str(a, "catalog") or DEF_CATALOG
     catalog = load_catalog_with_local(cat_path, ap) if os.path.exists(cat_path) else {"models": []}
     res = _load_repo_policy(
@@ -12836,6 +13101,7 @@ def _write_items(plan, rows, now, *, close_note=None):
         if not result[i].endswith(("\n", "\r")):
             result[i] += eol
     _atomic_text(plan["path"], "".join(result), mode=plan["mode"])
+    plan["items_written"] = True
 
 
 _PLAN_FIELD = re.compile(r"^\s*(?:[-*]\s+)?(?:\*\*)?([a-z][a-z /_-]*?)(?:\*\*)?\s*:\s*(?:\*\*)?(.*)$", re.I)
@@ -13013,6 +13279,17 @@ def _lagging_rows(plan, states):
     return lagging, incomplete
 
 
+def _item_owner_action(a, plan, options, decision="none", *, owner=None):
+    if not plan.get("items_written") or _owning_thread(plan, {}, options["thread_id_max_chars"]):
+        return decision
+    if a is not None:
+        marker = {"t3": "T3CODE_THREAD_ID", "codex": "CODEX_THREAD_ID"}.get(_CURRENT_HARNESS)
+        owner = _opt_str(a, "owner_thread") or (os.environ.get(marker) if marker else None)
+    value = owner if _thread_id(owner, options["thread_id_max_chars"]) else "<owning-thread-id>"
+    action = f"add Owner thread: {value} as the first field under Current state in {_shown(os.path.basename(plan['path']))}"
+    return action if decision == "none" or decision.startswith("none;") else f"{action}; then {decision}"
+
+
 def _sync_items(a, plan, options, ap, now):
     states = _forge_states(_collect_plan_refs([plan], options), options, ap, now)
     lagging, incomplete = _lagging_rows(plan, states)
@@ -13045,11 +13322,12 @@ def _sync_items(a, plan, options, ap, now):
     if n_owner := sum(row["needs"] is True for row in lagging):
         print(f"note: {n_owner} item(s) still need the owner")
     if changed:
-        _action("rerun item sync for rows changed during reconciliation")
+        _action(_item_owner_action(a, plan, options, "rerun item sync for rows changed during reconciliation"))
     elif lagging and not a.apply:
         _action(f"run the listed item commands or rerun item sync with --apply ({len(lagging)} lagging)")
     else:
-        _action("none" if not lagging else f"none; updated {len(lagging)} lagging item(s)")
+        decision = _item_owner_action(a, plan, options)
+        _action(decision if decision != "none" or not lagging else f"none; updated {len(lagging)} lagging item(s)")
 
 
 _HANDOFF_SECRET_FIELD = re.compile(
@@ -13071,7 +13349,7 @@ _HANDOFF_TOKEN = re.compile(
 _HANDOFF_PEM = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)")
 
 
-def _handoff_text(value):
+def _handoff_text(value, limit=155):
     value = _HANDOFF_PEM.sub("<redacted>", value)
     value = _HANDOFF_SECRET_FIELD.sub("<redacted>", value)
     value = _HANDOFF_AUTH_HEADER.sub("<redacted>", value)
@@ -13082,7 +13360,8 @@ def _handoff_text(value):
     value = _HANDOFF_BEARER.sub("Bearer <redacted>", value)
     value = _HANDOFF_TOKEN.sub("<redacted>", value)
     value = _SECRETISH.sub("<redacted>", value)
-    return _shown("".join(ch for ch in value if ch.isprintable()), 155)
+    value = "".join(ch for ch in value if ch.isprintable())
+    return value if limit is None else _shown(value, limit)
 
 
 def _handoff(plan, options, selector=None):
@@ -13256,6 +13535,7 @@ def _item_completion(a, plan, row, state, options, now):
             _apply_item(plan, item, {"state": state}, options, new=False)
             _write_items(plan, _item_rows(plan), now)
             plan = _read_plan(path, strict=True)
+            plan["items_written"] = True
         record["applied"] = True
         _write_dispatch_receipts(path, receipts)
     if _state_kind(_item_target(plan, item)["state"], options) == "done":
@@ -13272,7 +13552,7 @@ def _ready_items(plan, options, receipts, skip=()):
     return [row for row in rows if row["readiness"] == "ready" and row["id"] not in reserved and row["id"] not in skip]
 
 
-def _advance_items(plan, options, receipts, skip=()):
+def _advance_items(plan, options, receipts, skip=(), *, a=None):
     pending = [(key, record) for key, record in _pending_dispatch(receipts, plan, options) if record["item"] not in skip]
     ready = _ready_items(plan, options, receipts, skip)
     lines = [f"reconcile: {_shown(record['item'], 60)} --dispatch {_shown(record['step'], 80)} request {key}"
@@ -13284,7 +13564,8 @@ def _advance_items(plan, options, receipts, skip=()):
         ["select and prepare the next step for each listed ready item"] if ready else [])
     if len(lines) > CAP and not _FULL:
         decisions.append("rerun with --full for remaining items")
-    _action("; then ".join(decisions) or "none")
+    decision = "; then ".join(decisions) or "none"
+    _action(_item_owner_action(a, plan, options, decision))
 
 
 def _item_decisions(row):
@@ -13491,7 +13772,7 @@ def decide_cmd(a):
             raise ValueError("use the ID of an existing item with a valid Needs owner cell")
         return row
 
-    owner, problem = None, None
+    owner, problem, owner_action = None, None, "none"
     try:
         os.stat(path)
         with _file_lock(path + ".items.lock"):
@@ -13529,6 +13810,7 @@ def decide_cmd(a):
                 if _state_kind(row["state"], options) == "needs-owner":
                     row["changes"]["state"] = options["state_prefixes"]["blocked"][0]
                 _write_items(plan, _item_rows(plan), now)
+                owner_action = _item_owner_action(None, plan, options, owner=owner)
     except (OSError, UnicodeError):
         problem = "the decision could not be saved to the plan"
         try:
@@ -13542,10 +13824,10 @@ def decide_cmd(a):
     if a.reject:
         _action(problem or "check the plan and its item")
         return 1
-    return _route_decision(path, a.item, text, source, owner, problem)
+    return _route_decision(path, a.item, text, source, owner, problem, owner_action)
 
 
-def _route_decision(path, item, text, source, owner, problem):
+def _route_decision(path, item, text, source, owner, problem, owner_action="none"):
     recorded = problem is None
     origin = f" (received in {source})" if source else ""
     message = f"Owner decision for {os.path.basename(path)}/{item}{origin}: {text}"
@@ -13565,7 +13847,8 @@ def _route_decision(path, item, text, source, owner, problem):
     else:
         detail = "rerun with --full to get the message, then send it to"
     if owner:
-        _action(f"{detail} {shlex.quote(owner)}" if source != owner or not recorded else "continue from the recorded decision")
+        follow = f"{detail} {shlex.quote(owner)}" if source != owner or not recorded else "continue from the recorded decision"
+        _action(follow if owner_action == "none" else f"{owner_action}; then {follow}")
     elif recorded:
         _action("add Owner thread: <id> to the plan and rerun decide to route the recorded decision")
     else:
@@ -13603,6 +13886,8 @@ def item_cmd(a):
             if a.relayed_from is None:
                 raise ValueError("pass --from with --failure-class")
             changes["failure_class"] = "" if a.failure_class == "none" else a.failure_class
+        if a.owner_thread is not None and not _thread_id(a.owner_thread, options["thread_id_max_chars"]):
+            raise ValueError("pass a valid owning conversation ID with --owner-thread")
         if a.abandon_dispatch and (a.dispatch is None or changes):
             raise ValueError("pass --dispatch STEP --abandon-dispatch after confirming no child was created")
         if mode and (changes or a.new or a.json or a.dispatch is not None or a.complete_event is not None):
@@ -13644,7 +13929,7 @@ def item_cmd(a):
                 if row is None or row["id"] != a.item or not row["wide"]:
                     raise ValueError("complete using an existing item ID")
                 plan, receipts = _item_completion(a, plan, row, changes["state"], options, now)
-            _advance_items(plan, options, receipts)
+            _advance_items(plan, options, receipts, a=a)
             return 0
         if a.dispatch is not None:
             if (not RUN_ID.fullmatch(a.dispatch) or a.new or a.json or a.replace_thread
@@ -13663,7 +13948,7 @@ def item_cmd(a):
                         or not row["wide"] or "id" not in plan["layout"]["columns"]):
                     raise ValueError("dispatch using an existing explicit item ID")
                 decision = _item_dispatch(a, plan, row, changes, options, now)
-            _action(decision)
+            _action(_item_owner_action(a, plan, options, decision))
             return 0
         if a.json and not (changes or a.new):
             plan = _read_plan(path)
@@ -13733,6 +14018,7 @@ def item_cmd(a):
             print(_decision_command_line(prefix, route))
     if report is not None:
         decision = "report" if report else "silent"
+    decision = _item_owner_action(a, plan, options, decision)
     if a.json:
         harnesses = (json.loads(written["thread_harnesses"] or "{}") if "thread_harnesses" in written
                      else row.get("thread_harnesses", {}))
@@ -13937,7 +14223,7 @@ def _owning_thread(plan, snapshot, max_id_chars):
     if plan["span"]:
         fields = _plan_fields(plan["plain"][:plan["span"][1]], {"owner thread": "owner"})
         values = [v.strip("`") for v in fields.get("owner", [])]
-        if len(values) == 1 and _thread_id(values[0], max_id_chars):
+        if len(values) == 1 and values[0] != "<owning-thread-id>" and _thread_id(values[0], max_id_chars):
             return values[0]
     threads = [t for t in snapshot.get("threads", [])
                if t["state"] not in _CLOSED_STATES and _thread_id(t["id"], max_id_chars)]
@@ -14628,6 +14914,7 @@ def build_parser():
         if n == "select":
             p.add_argument("--plan", metavar="FILE", help=argparse.SUPPRESS)
             p.add_argument("--plans-dir", metavar="DIR", help=argparse.SUPPRESS)
+            p.add_argument("--ledger", help=argparse.SUPPRESS)
             p.add_argument("--role", choices=list(VALID_ROLES), default=None, help="implementer (default), reviewer, or orchestrator")
             p.add_argument("--complexity", choices=list(TIER))
             p.add_argument("--risk", choices=["low", "medium", "high"])
@@ -14726,6 +15013,7 @@ def build_parser():
             p.add_argument("--service-tier", help=argparse.SUPPRESS)
             p.add_argument("--reviewer")
             p.add_argument("--outcome", choices=list(VALID_OUTCOMES))
+            p.add_argument("--run-id", metavar="ID", help=argparse.SUPPRESS)
             p.add_argument("--findings", type=int)
             p.add_argument("--unflagged", type=int, metavar="N", help="orchestrator: findings exposing a gap in its brief or plan")
             p.add_argument("--handback", action="store_true", help=argparse.SUPPRESS)
@@ -14827,6 +15115,8 @@ def build_parser():
             p.add_argument("--model", help="effective model ID")
             p.add_argument("--role", choices=VALID_ROLES, help="refusal role (default: reviewer)")
             p.add_argument("--run-id", help="refused run ID for idempotent logging")
+            p.add_argument("--long-running", action="store_true", help="refused child was a long-running thread (e.g. deploy)")
+            p.add_argument("--select", metavar="ARGS", help="refusal: the original select arguments, to rerun with exclusions")
         if n == "plan-check":
             p.add_argument("--multi-item", action="store_true", help="require a board-visible plan with stable item IDs")
             p.add_argument("--plans-dir", metavar="DIR", help="board root (default: plans/ next to assets.yaml)")
@@ -14848,6 +15138,7 @@ def build_parser():
             owner.add_argument("--no-needs-owner", action="store_true", help="clear the owner decision")
             p.add_argument("--after", metavar="ID,...", help="replace prerequisites (empty clears them)")
             p.add_argument("--thread", action="append", metavar="ID", help="replace assignments (repeatable; empty clears them)")
+            p.add_argument("--owner-thread", metavar="ID", help=argparse.SUPPRESS)
             p.add_argument("--thread-harness", metavar="ID", help="harness for supplied --thread IDs (e.g. t3 or codex)")
             p.add_argument("--replace-thread", metavar="OLD-ID", help="replace only OLD-ID with the single --thread value")
             p.add_argument("--json", action="store_true", help="output the item as JSON")
@@ -14970,6 +15261,9 @@ def build_parser():
             mode = p.add_mutually_exclusive_group()
             mode.add_argument("--check", action="store_true", help="verify relative links and linked SKILL.md files exist")
             mode.add_argument("--context-tokens", type=int, metavar="N", help="compare observed input tokens with the effective refresh threshold")
+            context = p.add_mutually_exclusive_group()
+            context.add_argument("--context-window", type=int, metavar="N", help="observed context-window size")
+            context.add_argument("--context-model", metavar="MODEL", help="resolve the window from the catalog")
         if n in ("exhaust", "status"):
             p.add_argument("provider")
         if n == "exhaust":

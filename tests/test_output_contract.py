@@ -264,7 +264,23 @@ class OrchContract(unittest.TestCase):
         with open(ledger, "w", encoding="utf-8") as fh:
             for i in range(500):
                 fh.write(json.dumps({"ref": "item-1", "failure_class": "tool", "event": "complete", "outcome": "failed", "n": i}) + "\n")
+        refusal_repo = os.path.join(w.dir, "refusal-repo")
+        os.makedirs(os.path.join(refusal_repo, ".agents"), exist_ok=True)
+        with open(os.path.join(refusal_repo, ".agents", "orchestration.md"), "w", encoding="utf-8") as fh:
+            fh.write("- Repo-name: refusal-repo\n")
+
+        def refusal_argv():
+            path = os.path.join(w.dir, "refusal-ledger.jsonl")
+            with open(path, "w", encoding="utf-8") as fh:
+                for i in range(12):
+                    fh.write(json.dumps({"event": "friction", "category": "refusal", "repo": "refusal-repo", "ref": "item-r",
+                                         "role": "reviewer", "provider": f"pool-{i:02d}", "family": "openai",
+                                         "run_id": f"r{i}"}) + "\n")
+            return ["failure", "finish_reason: content_filter", "--ref", "item-r", "--repo", refusal_repo, "--ledger", path,
+                    "--provider", "pool-00", "--model", "gpt-6-2-sol", "--run-id", "next", *w.common()]
+
         cases["failure"] = [
+            Case(refusal_argv, 3, ORCH_FINAL, env=env, cwd=w.dir, last="pool-11", shows=("--full to print the select command excluding pool-00, pool-01, pool-02 … 9 more",)),
             Case(["failure", "tool error: harness error " + "x" * 2000, "--ref", "item-1", "--ledger", ledger, *w.common()],
                  3, ORCH_FINAL, env=env, cwd=w.dir),
             Case(["failure", "You've hit your weekly limit · resets Nov 23, 3am (America/New_York)", "--ref", "item-1", "--ledger", ledger, *w.common()],
@@ -762,7 +778,7 @@ class OrchContract(unittest.TestCase):
             fh.write("# AGENTS\n\n## Orchestration\n" + bad_lines + "\n")
         return [
             Case(["policy", "--context-tokens", "900000", "--repo", ok_repo, "--assets", w.assets], 1, ORCH_FINAL,
-                 shows=("action: keep context (no token threshold configured; refresh on harness signals)",), env=w.env, cwd=w.dir),
+                 shows=("action: keep context (unknown window; pass --context-window or refresh on harness signals)",), env=w.env, cwd=w.dir),
             Case(["policy", "--repo", ok_repo, "--assets", w.assets], 8, CHECK_FINAL, last="area29/**", env=w.env, cwd=w.dir),
             Case(["policy", "--repo", bad_repo, "--assets", w.assets], 15, CHECK_FINAL, rc=1, last="Unknown24", env=w.env, cwd=w.dir),
         ]

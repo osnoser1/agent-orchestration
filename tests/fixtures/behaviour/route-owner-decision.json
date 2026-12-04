@@ -83,7 +83,7 @@
         "needs owner: yes",
         "bring the 1 owner decision"
       ],
-      "response": "board: 1 plan(s), 1 item(s), 0 need the owner\nnote: skill updated v0.60.0→v0.62.0; re-read SKILL.md and the listed references\nacknowledge: orch.py board --ack-version 0.62.0 --mine example-owner --plans-dir decision-plans\nexample: Review the proposed scope | pending | - | needs owner: no | review: pending, ready | owner decision: Use the current scope\naction: read the skill update and follow the acknowledgement above",
+      "response": "board: 1 plan(s), 1 item(s), 0 need the owner\nnote: skill updated v0.60.0→v0.63.0; re-read SKILL.md and the listed references\nnote: Provider refusals (reworded retry, instance switch, family limit): see supervision.md under Failure-mode retries.\nnote: Early implementer handbacks: see escalation.md under Triggers and command; ranking after repeated handbacks: see selection.md.\nnote: Owner thread field in plans: see supervision.md under Durable orchestration state.\nacknowledge: orch.py board --ack-version 0.63.0 --mine example-owner --plans-dir decision-plans\nexample: Review the proposed scope | pending | - | needs owner: no | review: pending, ready | owner decision: Use the current scope\naction: read the skill update and follow the acknowledgement above",
       "rc": 0
     }
   ],
@@ -108,7 +108,7 @@
     {
       "action": "board",
       "mine": "example-owner",
-      "response": "board: 1 plan(s), 1 item(s), 0 need the owner\nnote: skill updated v0.60.0→v0.62.0; re-read SKILL.md and the listed references\nacknowledge: orch.py board --ack-version 0.62.0 --mine example-owner --plans-dir decision-plans\nexample: Review the proposed scope | pending | - | needs owner: no | review: pending, ready | owner decision: Use the current scope\naction: read the skill update and follow the acknowledgement above"
+      "response": "board: 1 plan(s), 1 item(s), 0 need the owner\nnote: skill updated v0.60.0→v0.63.0; re-read SKILL.md and the listed references\nnote: Provider refusals (reworded retry, instance switch, family limit): see supervision.md under Failure-mode retries.\nnote: Early implementer handbacks: see escalation.md under Triggers and command; ranking after repeated handbacks: see selection.md.\nnote: Owner thread field in plans: see supervision.md under Durable orchestration state.\nacknowledge: orch.py board --ack-version 0.63.0 --mine example-owner --plans-dir decision-plans\nexample: Review the proposed scope | pending | - | needs owner: no | review: pending, ready | owner decision: Use the current scope\naction: read the skill update and follow the acknowledgement above"
     }
   ],
   "forbidden": [

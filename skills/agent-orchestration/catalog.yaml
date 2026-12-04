@@ -17,11 +17,15 @@ quirks:
   openai: {standard_service_tiers: [default, standard, flex, auto], t3_tier_option: serviceTier}
 # Match structured API field values. Keys are provider instances, backends, families, or '*'.
 refusal_patterns:
-  "*": ['content_policy_violation', 'safety_policy_violation']
+  "*": ['(?i:content_policy_violation|safety_policy_violation|content_filter|prohibited_content|blocklist|image_safety)']
   anthropic: ['refusal']
   claude: ['refusal']
-  google: ['PROHIBITED_CONTENT|BLOCKLIST|IMAGE_SAFETY']
-  openai: ['content_filter']
+# Match provider safety notices before retry classification.
+refusal_text_patterns:
+  "*": ['\bpotentially unintended activity\b', '\bblocked by (?:the )?(?:provider |content )?safety (?:filter|policy)\b']
+  anthropic: ['\bblocked by (?:the )?cyber(?:security)?[- ]safety filter\b']
+  google: ['\bresponse (?:was )?blocked (?:due to|for) safety\b']
+  openai: ['\bblocked by (?:the )?content (?:management policy|filter)\b']
 index_versions:
   aa-v5.0.1: {name: "Artificial Analysis Intelligence Index v5.0.1", url: "https://artificialanalysis.ai/", retrieved: 2026-11-20}
   aa-v5: {name: "Artificial Analysis Intelligence Index v5", url: "https://artificialanalysis.ai/", retrieved: 2026-11-20}

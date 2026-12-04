@@ -35,6 +35,13 @@ Store multi-item batch and staged-run state in a user-local plan file (such as `
 
 Keep the plan file a snapshot, not a log: a `## Current state` section rewritten in place (about 150 lines), with dated history appended to `<slug>.log.md` next to it. After each refresh, run `scripts/orch.py plan-check <plan file>` and follow its `action:` line.
 
+Put the owning conversation ID in the first field of `Current state`:
+
+```markdown
+## Current state
+- Owner thread: <owning-thread-id>
+```
+
 Carry everything required to resume cold after context compaction or a new session:
 
 1. **Provider quota snapshot**: current status, `used_percent`, and `resets_at` from `scripts/orch.py probe`.
@@ -55,7 +62,7 @@ Refresh durable state whenever a batch launches, a child switches models, comple
 
 ### Items table
 
-Create and update rows with `orch.py item` using a title or existing ID. Pass `--new` for a new single-token title. Without Python, maintain `| Item | State | PR / issue | Needs owner |` in `Current state`, with `no` or `yes: <decision>` in `Needs owner`. Optional columns are `ID`, `After`, `Note`, and `Updated`. Put the work's own forge refs in `PR / issue` and prerequisite IDs in `After`. Repeat `--thread <id>` to replace the assignment list. Pass `--thread-harness <harness>` to tag those IDs for coverage checks. Omit the flags to preserve assignments or pass `--thread ''` to clear them. Use `--replace-thread=<old-id> --thread=<new-id> --thread-harness=<harness>` to replace one assignment and preserve its peers.
+Create and update rows with `orch.py item` using a title or existing ID. Pass `--new` for a new single-token title and follow the write's `action:` line. Pass `--owner-thread <id>` to fill the routing instruction when another conversation owns the plan or the harness cannot identify the owner. Without Python, maintain `| Item | State | PR / issue | Needs owner |` in `Current state`, with `no` or `yes: <decision>` in `Needs owner`. Optional columns are `ID`, `After`, `Note`, and `Updated`. Put the work's own forge refs in `PR / issue` and prerequisite IDs in `After`. Repeat `--thread <id>` to replace the assignment list. Pass `--thread-harness <harness>` to tag those IDs for coverage checks. Omit the flags to preserve assignments or pass `--thread ''` to clear them. Use `--replace-thread=<old-id> --thread=<new-id> --thread-harness=<harness>` to replace one assignment and preserve its peers.
 
 ### Owner decisions
 
@@ -91,13 +98,17 @@ At a batch boundary, refresh on whichever comes first:
 
 - The harness reports that its own context reserve has been reached or warns that its context limit is near.
 - The harness warns of compaction.
-- Input tokens reach a configured `preferences.context.refresh_tokens` or [repo override](repo-policy.md#typed-fields). Pass the harness meter or latest call's input-token count to `orch.py policy --context-tokens <count>` and follow its `action:` line. Pass `--repo` for a different target checkout. Without Python, compare the count with the repo override when set, otherwise with the assets preference when set.
+- Input tokens reach the effective threshold. Run `orch.py policy --context-tokens <count> --context-window <size>` and follow its `action:` line. Use `--context-model <catalog-id>` when the catalog supplies the window and `--repo` for another checkout.
 
-The optional token threshold can limit the cost of replaying long histories and defaults to `null` (disabled) pending [calibration](https://github.com/osnoser1/agent-orchestration/issues/125). After compaction, reload the durable plan before resuming work.
+The provisional default is `preferences.context.refresh_percent: 75`. Set `preferences.context.refresh_tokens` to an absolute count or leave it at `auto` to use the percentage. An explicit `null` for the effective key disables the token trigger. See [repo overrides and precedence](repo-policy.md#typed-fields). Without Python, compare the observed count with the effective threshold when it can be calculated. Use harness signals when the threshold is disabled or the window is unknown.
+
+**Migration from pre-0.60 assets.** If you copied `refresh_tokens: null` from the old example, use `refresh_tokens: auto` to adopt the provisional default or keep `null` to stay on harness signals.
+
+Early ledger evidence found rework in 51 of 91 measured turns at 75–100% and 46 of 835 below 50%. Revisit after each measured bucket reaches 200 eligible turns ([calibration](https://github.com/osnoser1/agent-orchestration/issues/125)).
 
 To refresh, checkpoint the plan and restart from it: on T3 Code, `t3_thread_send` to this thread with `freshContext: true`, `mode: queue`, and a message naming the plan file; elsewhere, follow the new-conversation route in `references/orchestrator.md`.
 
-*Done when*: any refresh trigger at the boundary has led to a fresh context (or compacted turn) using a plan file that `plan-check` passes.
+*Done when*: any refresh trigger at the boundary has led to a fresh context (or compacted turn) using a plan file that `plan-check` passes. Reload the durable plan after compaction.
 
 ### Refresh telemetry
 
@@ -145,14 +156,17 @@ Snapshot keys are canonical `repo`, ISO `updated_at`, optional `signals` (names)
 
 Run `python3 scripts/orch.py failure "<error text>" --ref <item>` (loads `Known failures:` from `--repo` automatically, or pass `--known 'REGEX=>ACTION'` to override) and follow its `action:` line, which already applies the ledger's retry count; log the outcome with `scripts/orch.py log --event complete` plus the `log:` flags it prints (`--ref` is a short item label, never a path). A stall has no error text: use its row.
 
-**Provider refusal**: pass `--provider`, `--model`, `--role`, and `--run-id` from the effective run. `failure` logs refusal friction and applies `preferences.refusal.retries` (default 1). Retry the same brief on that instance, then take the next candidate from `select` with the listed instances excluded. Keep the brief intact throughout.
+**Provider refusal**. Pass `--provider`, `--model`, `--role`, and the effective turn's `--run-id` to `failure` and follow its `action:` line. Add `--select "<original select arguments>"` so a switch prints a runnable `select` that excludes the refused instances, and `--long-running` for a long-running thread such as a deploy. The catalog matches whole structured values with `refusal_patterns` and case-insensitive messages with `refusal_text_patterns`. Extend them through `preferences.refusal.patterns` and `preferences.refusal.text_patterns` (both default to `{}`), keyed by provider instance, backend, family or `*`. Each refusal is logged as `refusal` friction with its provider, model, family, excerpt, and next step. The family limit counts the families recorded on those rows; rows without a family never count as one. Use the new turn's provider and run ID if the next attempt also refuses; repeating a recorded run ID with the same provider replays its decision, and with another provider it fails and asks for a new run ID; neither writes.
+
+A reworded brief states the task's real, legitimate purpose plainly, such as a defensive review, an authorized deploy, or the owner's product decision. It describes the same work accurately and never hides or changes what the task does. A long-running thread resumes in a fresh child with a short brief instead of repeating in the blocked thread.
 
 Without Python, map how the child failed to the next action:
 
 | How the child failed | Next action | Outcome |
 |---|---|---|
 | Quota error | The quota flow in `SKILL.md` Step 6 and `references/harnesses.md`. | `quota` |
-| Provider refusal | Use up to `preferences.refusal.retries` same-brief retries (default `1`), then exclude the instance and rerun selection. | `failed` (`refusal`) |
+| Provider refusal | Retry the same instance up to `preferences.refusal.retries` times (default `1`), with the brief reworded when `preferences.refusal.reword_first` is true (default), otherwise unchanged. Then exclude that instance and dispatch the next `select --role <role>` candidate with the same accurate brief. Stop and report to the owner once refusals for the item and role span `preferences.refusal.max_families` families (default `2`; the first family still uses its retries). Repo `Refusal` overrides all three. | `failed` (`refusal`) |
+| Early implementer handback | Record the run and follow [escalate](escalation.md). | `incomplete` |
 | Context or turn cap hit | Start a replacement (confirm-stop below) with the partial results (branch, commit, last completed step) and a narrower scope covering only the remaining work. | `failed` |
 | Tool or harness error | Retry once on the same model; if it recurs, rerun `select` with the failing model removed from `--available` and use its candidate. | `failed` |
 | Transient infrastructure or CI failure | The single rerun in `references/verification.md`. | `ok` when the rerun passes, else `failed` |

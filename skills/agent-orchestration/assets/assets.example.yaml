@@ -29,6 +29,9 @@ preferences:
   land_hold_hours: 4                               # hours `land-check` holds a high-risk landing for a renewing cross-family review (0 disables)
   evidence: null                                  # optional user evidence priorities, e.g. "red-green tests; browser screenshots on UI changes"
   tier_floors: {T1: 20, T2: 40, T3: 50, T4: 57}   # optional override of references/selection.md floors
+  select:
+    early_handback_limit: 2                       # 0 disables implementer demotion
+    early_handback_window_hours: 24               # lookback for distinct incomplete runs
   escalation:                                      # orch.py escalate for workers
     findings: 3                                   # findings that trigger escalation
     max: 2                                        # escalations per item (0..3)
@@ -71,7 +74,8 @@ preferences:
       board-nudge.reason.lag: missed_notice
       board-nudge.reason.stale: missed_notice
   context:
-    refresh_tokens: null                        # null disables; set a positive input-token threshold to opt in
+    refresh_percent: 75                         # provisional share of context window; null disables
+    refresh_tokens: auto                        # auto uses refresh_percent; positive tokens override; null disables
   tick:
     interval_minutes: 30                        # schedule cadence and quiet tick spacing
     jitter_seconds: 5                            # early tolerance for quiet credit, capped at half an interval
@@ -117,7 +121,11 @@ preferences:
     signal: none                                # status:<context> | label:<name> | none
     attest: reviewer                            # reviewer | orchestrator-with-run-id
   refusal:
-    retries: 1                                  # retries on the same provider instance and brief
+    retries: 1                                  # same-instance retries for any refusal before switching instance
+    reword_first: true                          # retry with the brief reworded to state its real, legitimate purpose
+    max_families: 2                             # stop and report once refusals for one ref and role span this many families
+    patterns: {}                                 # additional structured refusal-value regexes by selector
+    text_patterns: {}                            # additional case-insensitive safety notice regexes by selector
   rebalance: suggest                            # auto | suggest | off
   worker_self_review: cheap                     # none | cheap | full (full allows an extra review if the brief says so)
   prod_changes: delegate                        # delegate | direct-on-incident | ask
