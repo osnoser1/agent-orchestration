@@ -60,13 +60,13 @@ Set `preferences.board` in [example assets](../assets/assets.example.yaml) or us
 Run `orch.py land-check --ref ITEM --risk LEVEL --target ITEM --write-receipt FILE` and follow its
 `action:` line. Use the same canonical `HOST/REPO-PATH#ITEM` as the item ref in `scope`, `review-round`,
 and attestation attempt logs. Record from a checkout whose effective fetch URL matches the forge
-repository. A fork checkout can use its upstream remote.
-Supply current discovery with `--available`.
+repository. A fork checkout can use its upstream remote. Supply current discovery with `--available`.
 
 - **Adapter**: pass `--adapter ADAPTER`. To queue or merge after preflight, replace `--write-receipt FILE`
   with `--receipt FILE --operation queue|merge` and reuse the same inputs and evidence.
 - **GitHub**: use `--adapter github` with an authenticated `gh` and a canonical `HOST/OWNER/REPO#NUMBER`.
-  Direct merges default to squash. Override with `--merge-method`.
+  GitHub.com fetch URLs can use SSH over `ssh.github.com:443`. Direct merges default to squash.
+  Override with `--merge-method`.
 - **Executable adapter**: pass the path of a trusted executable. It reads one JSON request on stdin.
   For `{"operation":"read","target":"HOST/REPO-PATH#ITEM"}`, return a forge-state object with
   canonical `repo` (`HOST/REPO-PATH`), matching `target`, branch name `base_ref`, and full commit
@@ -77,14 +77,16 @@ Supply current discovery with `--available`.
   forge-state object described above. The documented `Land` process consumes the receipt. Before
   queueing or merging, it reruns preflight with live state and current evidence, compares the
   receipt with the new decision, and uses the expected head where supported.
-- **Attestation input**: JSON fields `signal`, `run_id`, `provider`, `model`, `head`, and `posted_by`
+- **Attestation input**: supply JSON with `target` (the canonical item the signal came from),
+  `head` (the full SHA it attests to), `signal`, `run_id`, `provider`, `model`, and `posted_by`
   (`reviewer` or `orchestrator`). Supply `author_run_id` for a reviewer post or `report` for a relay.
+  Decision-only `land-check` still accepts older files without `target`.
 
 *Done when*: `land-check` issues a receipt for the `Land` process or reports a hold.
 
 ### Legacy review state
 
-For a pending review or an approved exception recorded under a short ref, the owner can associate
+For a pending review or approved exception recorded under a legacy ref, the owner can associate
 that ref with a canonical forge item in base `assets.yaml`. `preferences.review.legacy_item_refs`
 defaults to `{}`. Use the canonical ledger repository name in `repo`.
 
@@ -95,10 +97,11 @@ preferences:
       "forge.example/team/example#7": {repo: example, ref: PR-7}
 ```
 
-Associate each legacy label with one item. Resolve an ambiguous pending review by updating its ref
-to the verified canonical item or closing it if it is complete. Leave an existing exception's
-approval and range intact in base `assets.yaml`. Re-record any review, author, or attestation
-evidence under the canonical item using the reviewed range.
+Associate each legacy ref with one item. For a ref without a host, such as `team/example#7`, use its
+stored spelling. An unassociated pending ref that could name the current item holds landing when
+the review follow-up gate applies. Resolve it by recording the association, updating the ref to
+the verified canonical item, or closing the follow-up if it is complete. Keep existing exception
+approvals and ranges in base `assets.yaml`.
 
 *Done when*: `orch.py check` accepts the associations and `land-check` reports the current decision.
 

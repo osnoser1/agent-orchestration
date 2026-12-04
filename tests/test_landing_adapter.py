@@ -118,7 +118,7 @@ else:
         self.cli("land-check", *args, "--receipt", str(self.receipt), "--operation", "merge", rc=3)
         self.assertFalse(self.calls.exists())
 
-    def write_legacy_policy(self, association=None, *, followup=False, approval=None):
+    def write_legacy_policy(self, association=None, *, followup_ref=None, approval=None):
         assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
         preferences = {}
         if association is not None:
@@ -126,8 +126,10 @@ else:
         if approval is not None:
             preferences["authorized_exceptions"] = [approval]
         content = "preferences:\n  review: " + json.dumps(preferences) + "\n"
-        if followup:
-            content += 'followups: [{kind: preferred-review, ref: PR-7, needs: "!family-a/T4"}]\n'
+        if followup_ref is not None:
+            content += "followups: " + json.dumps([
+                {"kind": "preferred-review", "ref": followup_ref, "needs": "!family-a/T4"},
+            ]) + "\n"
         assets.write_text(content)
         return assets
 
@@ -158,15 +160,56 @@ else:
         self.set_forge(repo="github.com/team/example", target=self.ref)
         self.prepare()
 
+    def test_github_ssh_over_443_is_an_effective_fetch_identity(self):
+        self.ref = "github.com/team/example#7"
+        self.set_forge(repo="github.com/team/example", target=self.ref)
+        endpoint = "ssh://git@ssh.github.com:443/TEAM/EXAMPLE.git"
+        self.git("config", f"url.{endpoint}.insteadOf", "https://github.com/team/example.git")
+        self.git("remote", "set-url", "origin", "https://github.com/team/example.git")
+        self.scope()
+        self.review("github", "pool-b", "engine-b")
+        self.prepare()
+
+        for unrelated in ("ssh://git@ssh.github.com:22/TEAM/EXAMPLE.git",
+                          "https://ssh.github.com:443/TEAM/EXAMPLE.git",
+                          "ssh://git@ssh.example:443/TEAM/EXAMPLE.git"):
+            with self.subTest(url=unrelated):
+                self.git("remote", "set-url", "origin", unrelated)
+                self.assertIn("checkout remote", self.execute("merge", rc=3))
+        self.assertNotIn("merge", self.operations())
+
+    def test_qualified_legacy_followups_only_affect_the_referenced_repo_and_item(self):
+        offers = ("--available", "pool-b:engine-b")
+        for unrelated in ("other/example#7", "team/EXAMPLE#7", "team/example#8", "other.example/team/example#7",
+                          "forge.example/team/example#8", "PR-8", "#8"):
+            with self.subTest(ref=unrelated):
+                self.write_legacy_policy(followup_ref=unrelated)
+                self.prepare(*offers)
+
+        for possible in ("team/example#7", "#7", "release-candidate"):
+            with self.subTest(ref=possible):
+                self.write_legacy_policy(followup_ref=possible)
+                self.assertIn("associate pending review", self.prepare(*offers, rc=3))
+
+        association = {self.ref: {"repo": "example", "ref": "team/example#7"}}
+        self.write_legacy_policy(association, followup_ref="team/example#7")
+        self.assertIn("run the cross-family review", self.prepare(*offers, rc=3))
+
+    def test_null_legacy_associations_fail_check_and_receipt_preflight(self):
+        assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
+        assets.write_text("preferences:\n  review:\n    legacy_item_refs: null\n")
+        self.assertIn("preferences.review.legacy_item_refs", self.cli("check", rc=1))
+        self.assertIn("repair preferences.review.legacy_item_refs", self.prepare(rc=3))
+        self.assertIn("action: land now", self.land())
+
     def test_pending_legacy_review_is_held_until_associated(self):
         offers = ("--available", "pool-b:engine-b")
-        self.write_legacy_policy(followup=True)
+        self.write_legacy_policy(followup_ref="PR-7")
         self.assertIn("associate pending review", self.prepare(*offers, rc=3))
         self.policy.write_text("- Repo-name: example\n")
         self.assertIn("associate pending review", self.prepare(*offers, rc=3))
 
-        association = {self.ref: {"repo": "example", "ref": "PR-7"}}
-        assets = self.write_legacy_policy(association, followup=True)
+        assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
         assets.write_text(f'preferences:\n  review:\n    legacy_item_refs:\n'
                           f'      "{self.ref}": {{repo: example, ref: PR-7}}\n'
                           'followups: [{kind: preferred-review, ref: PR-7, needs: "!family-a/T4"}]\n')
@@ -196,6 +239,11 @@ else:
         self.write_legacy_policy(association, approval=approved)
         self.assertIn("authorized exception", self.prepare())
         self.execute("queue")
+
+        qualified_ref = "team/example#7"
+        association[self.ref]["ref"] = qualified_ref
+        self.write_legacy_policy(association, approval=dict(approved, ref=qualified_ref))
+        self.assertIn("authorized exception", self.prepare())
 
         self.ref = "forge.example/team/example#8"
         self.set_forge(target=self.ref)
@@ -268,7 +316,7 @@ else:
         self.assertIn("verify the cross-family review attestation", self.execute("merge", rc=3))
         self.assertTrue(set(self.operations()) <= {"read"})
 
-    def test_equivalent_review_needs_a_signal_for_the_new_head(self):
+    def review_attestation(self):
         signal = "status:independent"
         with self.policy.open("a") as output:
             output.write(f"- Review-signal: {signal}\n")
@@ -280,7 +328,32 @@ else:
                      "--effort", "high", "--requested", effective, "--effective", effective)
         attestation = self.root / "signal.json"
         evidence = dict(signal=signal, run_id="cross", author_run_id="cross", provider="pool-b",
-                        model="engine-b", head=self.head, posted_by="reviewer")
+                        model="engine-b", head=self.head, posted_by="reviewer", target=self.ref)
+        return attestation, evidence
+
+    def test_receipt_requires_the_attestation_for_the_same_forge_item(self):
+        attestation, evidence = self.review_attestation()
+        options = ("--attestation", str(attestation))
+        state = ("--repo", str(self.checkout), "--ref", self.ref, "--target", self.ref, "--risk", "high",
+                 "--forge-state", str(self.forge), "--write-receipt", str(self.receipt), *options)
+        wrong_item = dict(evidence, target="forge.example/team/example#8")
+        attestation.write_text(json.dumps(wrong_item))
+        self.assertIn("verify the cross-family review attestation", self.prepare(*options, rc=3))
+        self.assertIn("verify the cross-family review attestation", self.cli("land-check", *state, rc=3))
+
+        attestation.write_text(json.dumps(evidence))
+        self.cli("land-check", *state)
+        self.prepare(*options)
+        for invalid in ({key: value for key, value in evidence.items() if key != "target"},
+                        wrong_item, dict(evidence, target="forge.example/other/example#7"),
+                        dict(evidence, target="team/example#7")):
+            with self.subTest(attested_target=invalid.get("target")):
+                attestation.write_text(json.dumps(invalid))
+                self.assertIn("verify the cross-family review attestation", self.execute("queue", *options, rc=3))
+        self.assertNotIn("queue", self.operations())
+
+    def test_equivalent_review_needs_a_signal_for_the_new_head(self):
+        attestation, evidence = self.review_attestation()
         attestation.write_text(json.dumps(evidence))
         options = ("--attestation", str(attestation))
         self.prepare(*options)
