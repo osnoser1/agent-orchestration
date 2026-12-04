@@ -1,9 +1,14 @@
 """Regressions for failure capture, early handbacks, context and plan routing."""
 import json
 import os
+from pathlib import Path
+import sys
 
-from tests.test_retro_stack import ORCH, RetroWorkspace, run_cli
-from tests._isolation import isolate_module as setUpModule
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+from tests._isolation import isolate_module as setUpModule, run_cli  # noqa: E402
+from tests.test_retro_stack import ORCH, RetroWorkspace  # noqa: E402
 
 
 class OrchestrationRegressionTests(RetroWorkspace):
@@ -13,6 +18,7 @@ class OrchestrationRegressionTests(RetroWorkspace):
         cases = (
             ("claudeAgent", "stop_reason: refusal"),
             ("codex", "finish_reason: content_filter"),
+            ("antigravity", "blockReason: IMAGE_SAFETY"),
             ("pool-a", "Potentially unintended activity"),
             ("pool-a", "Local safety stop"),
             ("pool-a", "code: local_block"),
