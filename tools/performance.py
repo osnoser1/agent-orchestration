@@ -1,5 +1,6 @@
 """Offline CLI timings and a profiled unittest budget for repo.py perf."""
 
+from hashlib import sha256
 import io
 import json
 import math
@@ -233,7 +234,10 @@ def test_cases(suite):
 def suite_shard(suite, index, count):
     if count == 1:
         return suite
-    return unittest.TestSuite(test for offset, test in enumerate(test_cases(suite)) if offset % count == index - 1)
+    return unittest.TestSuite(
+        test for test in test_cases(suite)
+        if int.from_bytes(sha256(test.id().encode("utf-8")).digest()[:8], "big") % count == index - 1
+    )
 
 
 def run_suite(root, index, count, *, full=False):
