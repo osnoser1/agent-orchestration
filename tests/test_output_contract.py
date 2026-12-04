@@ -257,7 +257,7 @@ class OrchContract(unittest.TestCase):
             Case(["schedule-codex", "resume", "example-resume", "--at", NOW, "--spec", "missing.json", "--session", "00000000-0000-4000-8000-000000000001", "--now", NOW],
                  1, CHECK_FINAL, rc=1, env=env, cwd=w.dir, shows=("future --at",)),
         ]
-        cases["status"] = [Case(["status", "claude", "low", *w.common()], 3, re.compile(r"^claude: low$"), env=env, cwd=w.dir)]
+        cases["status"] = [Case(["status", "claude", "low", *w.common()], 1, CHECK_FINAL, env=env, cwd=w.dir, shows=("ok: claude: low",))]
         cases["exhaust"] = self.exhaust_cases(w, avail)
         cases["defer"] = self.defer_cases(w, avail, assets)
         ledger = os.path.join(w.dir, "big-ledger.jsonl")
@@ -890,8 +890,9 @@ class RepoContract(unittest.TestCase):
             ],
             "check-pr": [
                 Case(["check-pr", "--body-file", "unused.md", "--root", private, "--base", "HEAD"], 2, CHECK_FINAL),
-                Case(["check-pr", "--body-file", "body.md", "--base", "HEAD~1", "--root", skill_pr], 5, CHECK_FINAL, rc=1,
-                     cwd=skill_pr, shows=("fill in ## Generality", "fill in ## Configurability", "expected one ## Determinism")),
+                Case(["check-pr", "--body-file", "body.md", "--base", "HEAD~1", "--root", skill_pr], 7, CHECK_FINAL, rc=1,
+                     cwd=skill_pr, shows=("fill in ## Generality", "fill in ## Configurability", "expected one ## Determinism",
+                                          "expected one ## Verification", "expected one ## Not verified")),
             ],
             "load": [
                 Case(["load", "--root", load_root], 13, CHECK_FINAL, last="workflow 11:",

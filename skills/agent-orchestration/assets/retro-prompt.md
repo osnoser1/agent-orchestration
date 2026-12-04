@@ -1,6 +1,6 @@
 # Scheduled retro
 
-Use the active agent-orchestration skill and the target repo's policy in a fresh session. Run from the target repo checkout. Replace `<repo>` with its canonical ledger name.
+Use the active agent-orchestration skill and the target repo's policy in a fresh session. Run from the target repo checkout.
 
 1. Run `scripts/orch.py log --event retro --phase start --if-due --repo <repo>`. Follow its decision. Continue on `run retro` with the printed claim ID.
 2. Run `scripts/orch.py retro-check --repo <repo> --claim <claim> --full`. Record ledger gaps as evidence. Verify each candidate and choose groups from the listed unlinked rows.

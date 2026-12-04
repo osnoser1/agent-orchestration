@@ -1,26 +1,21 @@
 # Shared model catalog. Stable facts only; personal quota data lives in assets.yaml.
-# YAML subset: block maps, "- " lists of maps, one-line {..} and [..].
 # Scores = Artificial Analysis Intelligence Index (higher = smarter) per reasoning effort.
-# Optional context_window and usage_usd_per_million: see references/usage.md.
 # cost: cheap | normal | expensive | emergency (ask once before emergency models or efforts).
 # rating: rated | estimated (numeric scores required) | unrated (research unrated models once per references/research-unrated.md).
 # Antigravity note: `agy models` lists base ids alongside effort-suffixed ids (e.g. gemini-4-neon-high); pass --effort only with base ids.
 version: 1
 updated: 2026-11-21
 emergency_efforts: [max, ultra]
-# Standard tier names are case-insensitive. Other observed names count as fast.
 # Fast-mode allowance per unit of standard Codex usage. Source: https://help.openai.com/en/articles/9793128-about-chatgpt-pro-tiers
 quirks:
   claude: {standard_service_tiers: [default, standard, auto], t3_tier_option: fastMode}
   anthropic: {standard_service_tiers: [default, standard, auto], t3_tier_option: fastMode}
   codex: {fast_quota_multiplier: 2.5, standard_service_tiers: [default, standard, flex, auto], t3_tier_option: serviceTier}
   openai: {standard_service_tiers: [default, standard, flex, auto], t3_tier_option: serviceTier}
-# Match structured API field values. Keys are provider instances, backends, families, or '*'.
 refusal_patterns:
   "*": ['(?i:content_policy_violation|safety_policy_violation|content_filter|prohibited_content|blocklist|image_safety)']
   anthropic: ['refusal']
   claude: ['refusal']
-# Match provider safety notices before retry classification.
 refusal_text_patterns:
   "*": ['\bpotentially unintended activity\b', '\bblocked by (?:the )?(?:provider |content )?safety (?:filter|policy)\b']
   anthropic: ['\bblocked by (?:the )?cyber(?:security)?[- ]safety filter\b']
@@ -192,4 +187,3 @@ models:
     source: aa-v5.0.1
     notes: "Deprecated (replaced by gemini-4-hydrogen). Token-hungry ($7.77/task at high)."
     quirks: ["Children may end their turn while 'waiting': resend and instruct them to block in one command."]
-# Providers that bill per token (e.g. an API instance) are declared in assets.yaml with pay_per_use: true.

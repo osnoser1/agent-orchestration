@@ -12,8 +12,8 @@
     "can_switch": true
   },
   "passages": [
-    ["SKILL.md", "run `scripts/orch.py exhaust` with selection arguments", "a61ab2f05e11ed85f39385d4cbc02a0962c70b0165d8f787fed886d67fe4edaa"],
-    ["references/harnesses.md", "Switch the existing child's model", "776aa0ae4a4137560b4b8af02ae31a9febd90df08b249834ede40a35bc51f371"]
+    ["SKILL.md", "run `scripts/orch.py exhaust` with selection arguments", "8342ae939e3a9d906c85451966cfae0d1950ce8b3f359bbed8deb5809e1ef423"],
+    ["references/harnesses.md", "Switch the existing child's model", "8967da80ec5f1c75862e10380469086b2239538e79ab9ba288e1af19f2972134"]
   ],
   "replay": [
     {"call": {"action": "exhaust", "provider": "pool-a", "ref": "EX-12", "available": ["pool-a:engine-a", "pool-b:engine-b"]}, "response": "pool-a: exhausted until 2026-11-20T21:30:00+00:00\nnote: provider exhausted: pool-a\naction: dispatch pool-b/engine-b @ high (service_tier=default) now; choose the reviewer when its step starts", "orch": ["exhaust", "pool-a", "quota exceeded; resets in 30 minutes", "--complexity", "hard", "--risk", "medium", "--available", "pool-a:engine-a,pool-b:engine-b", "--ref", "EX-12", "--assets", "pools.yaml", "--now", "2026-11-20T21:00:00Z", "--catalog", "catalog.yaml"], "rc": 0},

@@ -190,7 +190,7 @@ class PerformanceGuard(unittest.TestCase):
     def test_check_pr_prints_net_line_growth_and_warns_softly(self):
         with tempfile.TemporaryDirectory() as tmp:
             body = Path(tmp) / "body.md"
-            body.write_text("## Generality\nAll users\n## Configurability\nDefaults\n## Determinism\nGit diff\n")
+            body.write_text("## Generality\nAll users\n## Configurability\nDefaults\n## Determinism\nGit diff\n## Verification\nOffline checks passed.\n## Not verified\nNo gaps.\n")
             diff = ("30\t100\tskills/agent-orchestration/scripts/orch.py\n"
                     "78\t0\tskills/agent-orchestration/scripts/orch_core.py\n"
                     "20\t0\tskills/agent-orchestration/SKILL.md")

@@ -10546,7 +10546,7 @@ def status_cmd(a):
     ap = a.assets or def_assets()
     clear = ("exhausted_until", "status_note", "unparsed") if a.state == "ok" else ()
     edit_provider(ap, a.provider, {"status": a.state}, now=now, clear_keys=clear)
-    print(f"{a.provider}: {a.state}")
+    print(f"ok: {a.provider}: {a.state}")
     return 0
 
 

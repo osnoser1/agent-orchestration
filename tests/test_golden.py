@@ -94,6 +94,7 @@ def matrix():
     classify = [["classify", *[x for k, v in zip(rubric, r) for x in (k, v)], "--assets", "<TMP>/quota.yaml"]
                 for r in ("000000", "100000", "111111", "212112", "222222", "020201")]
     led = ["--ledger", "<TMP>/ledger.jsonl", *common()]
+    status = [["status", "codex", "low", *common()]]
     history = [["history", *x, *led] for x in ([], ["--last", "2"], ["--ref", "PR-1"], ["--ref", "nope"])]
     history += [["history", "--role", r, *by, *led] for r in ("implementer", "reviewer", "orchestrator")
                 for by in ([], ["--by", "model,effort"])]
@@ -243,7 +244,7 @@ def matrix():
     history += [["history", "--role", "orchestrator", "--context", "--ledger", "<TMP>/missing-window.jsonl", *common()]]
     t3_sessions = [["export-sessions", "--from", "t3", "--state-db", f"<TMP>/{state}", "--out", "<TMP>/t3-sessions.json"]
                    for state in ("t3-state.sqlite", "t3-partial.sqlite", "missing.sqlite")]
-    return {"failure": failure, "usage": usage, "export-sessions": t3_sessions, "policy": policy, "decide": decide, "schedule-codex": schedule, "snapshot": snapshot, "scope": scope, "select": sel, "classify": classify, "surface": surface, "history": history, "launch": launch, "escalate": escalate, "land-check": land_check,
+    return {"failure": failure, "usage": usage, "export-sessions": t3_sessions, "policy": policy, "decide": decide, "schedule-codex": schedule, "snapshot": snapshot, "scope": scope, "select": sel, "classify": classify, "surface": surface, "history": history, "status": status, "launch": launch, "escalate": escalate, "land-check": land_check,
             "item": item, "plan": plan, "plan-check": plan_check, "retro-check": retro_check, "exhaust": exhaust, "tick": tick, "ledger-check": ledger_check,
             "review-round": review_round, "rebalance": rebalance, "prod-check": prod_check, "report": report,
             "board": [["board", "--plans-dir", "<TMP>", *flags, "--now", NOW] for flags in ([], ["--json"], ["--publish", "<TMP>/board.json"])]

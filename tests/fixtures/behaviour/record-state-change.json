@@ -7,7 +7,7 @@
     "new_ref": "PR-62"
   },
   "passages": [
-    ["SKILL.md", "Update your plan with `orch.py item` at each state change", "6fb34a5424459d6248a52bcfe2152b8a28afc66850ae8a31c62d25e0564f0a9e"]
+    ["SKILL.md", "Update your plan with `orch.py item` at each state change", "7d3e0fc2853500aac4cb379b90be3d4c79d07b810d3989c5a7dca7dc1cc6b1d6"]
   ],
   "replay": [
     {"call": {"action": "item", "plan": "shopping-example.md", "item": "EX-51", "state": "review", "ref": "PR-62"}, "response": "item: EX-51 Search -> review\naction: add Owner thread: <owning-thread-id> as the first field under Current state in shopping-example.md; then fill <id> and <harness> from the dispatch and run orch.py item ./shopping-example.md EX-51 '--thread=<id>' '--thread-harness=<harness>'", "orch": ["item", "shopping-example.md", "EX-51", "--state", "review", "--ref", "PR-62", "--assets", "pools.yaml", "--now", "2026-11-20T21:00:00Z"], "rc": 0}

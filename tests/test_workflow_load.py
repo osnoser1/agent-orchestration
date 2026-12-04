@@ -63,7 +63,7 @@ class WorkflowLoad(unittest.TestCase):
 
     def check_pr(self, base):
         body = self.root / "body.md"
-        body.write_text("## Generality\nAll users\n## Configurability\nDefaults\n## Determinism\nGit diff\n",
+        body.write_text("## Generality\nAll users\n## Configurability\nDefaults\n## Determinism\nGit diff\n## Verification\nOffline checks passed.\n## Not verified\nNo gaps.\n",
                         encoding="utf-8")
         lines = []
         rc = repo.cmd_check_pr(self.root, base, body, out=lines.append)
