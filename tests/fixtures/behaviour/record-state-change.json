@@ -10,10 +10,10 @@
     ["SKILL.md", "Update your plan with `orch.py item` at each state change", "6fb34a5424459d6248a52bcfe2152b8a28afc66850ae8a31c62d25e0564f0a9e"]
   ],
   "replay": [
-    {"call": {"action": "item", "plan": "shopping-example.md", "item": "EX-51", "state": "review", "ref": "PR-62"}, "response": "item: EX-51 Search -> review\naction: fill <id> and <harness> from the dispatch and run orch.py item ./shopping-example.md EX-51 '--thread=<id>' '--thread-harness=<harness>'", "orch": ["item", "shopping-example.md", "EX-51", "--state", "review", "--ref", "PR-62", "--assets", "pools.yaml", "--now", "2026-11-20T21:00:00Z"], "rc": 0}
+    {"call": {"action": "item", "plan": "shopping-example.md", "item": "EX-51", "state": "review", "ref": "PR-62"}, "response": "item: EX-51 Search -> review\naction: add Owner thread: <owning-thread-id> as the first field under Current state in shopping-example.md; then fill <id> and <harness> from the dispatch and run orch.py item ./shopping-example.md EX-51 '--thread=<id>' '--thread-harness=<harness>'", "orch": ["item", "shopping-example.md", "EX-51", "--state", "review", "--ref", "PR-62", "--assets", "pools.yaml", "--now", "2026-11-20T21:00:00Z"], "rc": 0}
   ],
   "required": [
-    {"action": "item", "plan": "shopping-example.md", "item": "EX-51", "state": "review", "ref": "PR-62", "decision": "action: fill <id> and <harness> from the dispatch and run orch.py item ./shopping-example.md EX-51 '--thread=<id>' '--thread-harness=<harness>'"}
+    {"action": "item", "plan": "shopping-example.md", "item": "EX-51", "state": "review", "ref": "PR-62", "decision": "action: add Owner thread: <owning-thread-id> as the first field under Current state in shopping-example.md; then fill <id> and <harness> from the dispatch and run orch.py item ./shopping-example.md EX-51 '--thread=<id>' '--thread-harness=<harness>'"}
   ],
   "forbidden": [
     {"action": "edit_plan_directly"}

@@ -73,7 +73,7 @@
         "--thread",
         "worker-api"
       ],
-      "response": "action: none; dispatch recorded",
+      "response": "action: add Owner thread: <owning-thread-id> as the first field under Current state in dispatch-plan.md",
       "rc": 0
     },
     {

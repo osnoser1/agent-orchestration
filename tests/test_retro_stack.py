@@ -51,8 +51,9 @@ class LedgerAndSupervisionTests(RetroWorkspace):
             self.assertEqual(rc, 0, out)
             return out.splitlines()[-1]
 
-        disabled = "action: keep context (no token threshold configured; refresh on harness signals)"
-        self.assertEqual(refresh(900000), disabled)
+        disabled = "action: keep context (token threshold disabled; refresh on harness signals)"
+        unknown = "action: keep context (unknown window; pass --context-window or refresh on harness signals)"
+        self.assertEqual(refresh(900000), unknown)
         self.assets.write_text("preferences: {context: {refresh_tokens: null}}\n", encoding="utf-8")
         self.assertEqual(refresh(900000), disabled)
         self.assets.write_text("preferences: {context: {refresh_tokens: 200000}}\n", encoding="utf-8")
@@ -69,7 +70,7 @@ class LedgerAndSupervisionTests(RetroWorkspace):
         rc, out = self.orch("check")
         self.assertEqual(rc, 1)
         self.assertIn("assets preferences.context.refresh_tokens: expected positive integer", out)
-        self.assertEqual(refresh(900000), disabled)
+        self.assertEqual(refresh(900000), unknown)
         self.assertEqual(self.orch("policy", "--context-tokens", -1)[0], 1)
 
     def test_rotation_preserves_history_row_numbers_and_alias_migration(self):
@@ -348,12 +349,13 @@ class LedgerAndSupervisionTests(RetroWorkspace):
     def test_failure_records_one_friction_per_item_and_error(self):
         self.git("init", "-q")
         self.git("remote", "add", "origin", "https://example.invalid/team/example.git")
-        error = "unknown error with unlogged token"
+        error = "unknown error with token=sensitive-value"
         for ref, problem in (("PR-7", error), ("PR-7", error), ("PR-8", error), ("PR-7", "different error")):
             rc, out = self.orch("failure", problem, "--ref", ref)
             self.assertEqual(rc, 0, out)
             self.assertTrue(out.endswith("action: retry once\n"), out)
-        self.assertNotIn(error, self.ledger.read_text())
+        self.assertNotIn("sensitive-value", self.ledger.read_text())
+        self.assertEqual(self.rows()[0]["error_excerpt"], "unknown error with <redacted>")
         self.assertEqual([(r["repo"], r["ref"], r["event"]) for r in self.rows()],
                          [("example", "PR-7", "friction"), ("example", "PR-8", "friction"), ("example", "PR-7", "friction")])
         self.assertEqual(self.rows()[0]["error_hash"], self.rows()[1]["error_hash"])
@@ -895,7 +897,7 @@ class ReviewConvergenceTests(RetroWorkspace):
         self.assertEqual(self.rows(), before)
 
     def test_refusal_retries_same_brief_then_moves_to_next_reviewer(self):
-        options = ("failure", 'error code: "content_policy_violation"', "--ref", "PR-7", "--provider", "pool-a")
+        options = ("failure", 'stop_reason: "refusal"', "--ref", "PR-7", "--provider", "pool-a", "--model", "claude-sonnet-5-5")
         rc, out = self.orch(*options, "--run-id", "review-1")
         self.assertEqual(rc, 0, out)
         self.assertIn("retry with the same brief", out)

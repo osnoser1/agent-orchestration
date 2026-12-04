@@ -52,7 +52,7 @@ Expired `exhausted_until` / `resets_at` timestamps (provider or group) clear to 
    4. Require an active model or provider approval for `cost: emergency`.
    5. Exclude models with `rating: unrated` (note for one-time research).
    6. Exclude models whose eligible rated efforts fall below the tier floor.
-2. **Rank** remaining candidates by:
+2. **Rank** remaining candidates. For implementers, move a rung with at least `preferences.select.early_handback_limit` distinct incomplete runs (default `2`, `0` disables) in `preferences.select.early_handback_window_hours` (default `24`) after eligible rungs without repeated handbacks. Group by exact provider instance, catalog model, and effort. Within each group, rank by:
    1. **Preferred strength/family (implementer)**. `--ui` ranks `ui-ux-review` strengths first. `--prefer-family <family>` sets a task-specific family, including repo `Models:` preferences. For non-UI work without that flag, `preferences.implementer_family` ranks a catalog family first among usable, tier-meeting offers. It defaults to `null` (pool ranking). When the configured family has no eligible offer, proceed with the best eligible offer.
    2. **Quota health**: on T3+ work, `low` lowers rank. Over pace also lowers rank for `normal` and `preserve` pools. `manual_reset: true` skips both ranking penalties.
    3. **Weak score**: on T3+ work, a model with `confidence: low` or a best eligible rated score within the role's max effort less than 3 points above the tier floor sorts after the others; it stays a candidate.

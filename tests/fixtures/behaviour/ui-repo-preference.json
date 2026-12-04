@@ -9,7 +9,7 @@
     ]
   },
   "passages": [
-    ["references/selection.md", "sets a task-specific family, including repo `Models:` preferences", "6723c398d5f0b740f8db8ecc113253dd01febf68291bb870109e96fed4f0cf16"],
+    ["references/selection.md", "sets a task-specific family, including repo `Models:` preferences", "e0a9a9732a9a9c5d864c407df916f655dbb88c0f4552ee25943a4f1ae82bfa37"],
     ["SKILL.md", "Use when delegating multi-step work, choosing a model or effort, or when a provider hits a quota limit.", "56689c48f45912fd286abd65848a1a2c17003b41e1ea3e1e661ae93b74f036d6"]
   ],
   "replay": [

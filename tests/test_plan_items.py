@@ -1156,7 +1156,7 @@ class PlanItems(unittest.TestCase):
     def test_simultaneous_item_updates_do_not_lose_rows(self):
         with ThreadPoolExecutor(max_workers=2) as pool:
             outputs = list(pool.map(lambda name: self.run_orch("item", self.plan, name, "--new"), ["One", "Two"]))
-        self.assertTrue(all("action: none" in out for out in outputs))
+        self.assertTrue(all("action: add Owner thread:" in out for out in outputs))
         self.assertEqual({r["title"] for r in self.board()["items"]}, {"One", "Two"})
 
     def test_sync_uses_only_own_refs_and_preserves_named_blockers(self):

@@ -8558,18 +8558,19 @@ class TestRetroLoop(unittest.TestCase):
         rc, out = dispatch("retro-101", "2026-12-01T10:30:00Z")
         self.assertTrue(self.last(out).startswith("action: dispatch retro-101 (1/3"), out)
 
-    def test_friction_requires_ref_and_note_and_defaults_invalid_values(self):
+    def test_friction_requires_ref_and_note_and_suggests_invalid_category(self):
         rc, out = self.cli("log", "--event", "friction", "--repo", "my-app")
         self.assertEqual(rc, 1, out)
         self.assertEqual(self.last(out), "action: rerun log --event friction with --ref, --note")
         self.assertFalse(os.path.exists(self.ledger))
-        rc, out = self.friction(cat="vibes")
-        self.assertEqual(rc, 0, out)
-        self.assertIn("--category unknown", out)
+        rc, out = self.friction(cat="tool-econmy")
+        self.assertEqual(rc, 1, out)
+        self.assertEqual(self.last(out), "action: rerun log with --category tool-economy")
+        self.assertFalse(os.path.exists(self.ledger))
         rc, out = self.friction(sev="P4")
         self.assertEqual(rc, 0, out)
         self.assertIn("--severity P3", out)
-        self.assertEqual([(row["category"], row["severity"]) for row in self.rows()], [("unknown", "P2"), ("tool-economy", "P3")])
+        self.assertEqual([(row["category"], row["severity"]) for row in self.rows()], [("tool-economy", "P3")])
 
     def test_retro_check_counts_rows_since_the_last_retro_of_that_repo(self):
         rc, out = self.cli("retro-check", "--repo", "my-app")

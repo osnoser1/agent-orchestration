@@ -1,0 +1,9 @@
+=== failure Potentially unintended activity --repo <TMP> --ref sample --provider codex --role implementer --run-id run-example --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
+rc: 0
+log: --event complete --outcome failed --failure-class refusal --ref sample --role implementer
+action: stop this task and report the provider safety block to the owner
+=== failure Potentially unintended activity --repo <TMP> --ref sample --provider codex --role implementer --run-id run-example --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
+rc: 0
+log: --event complete --outcome failed --failure-class refusal --ref sample --role implementer
+class: refusal; earlier refusals: 0/1
+action: stop this task and report the provider safety block to the owner
