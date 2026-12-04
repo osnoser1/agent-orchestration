@@ -18,6 +18,7 @@ class LandingAdapter(ReceiptFixture, unittest.TestCase):
         self.forge = self.root / "forge.json"
         self.calls = self.root / "calls.jsonl"
         self.receipt = self.root / "receipt.json"
+        self.live_attestation = self.root / "live-attestation.json"
         self.adapter = self.root / "adapter"
         self.adapter.write_text(f"#!{sys.executable}\n" + """
 import json
@@ -31,12 +32,18 @@ with Path("calls.jsonl").open("a") as calls:
     calls.write(json.dumps(request) + "\\n")
 assert request.pop("target") == target["target"]
 operation = request.pop("operation")
+supplied = request.pop("attestation", None)
+live_file = Path("live-attestation.json")
+live = json.loads(live_file.read_text()) if live_file.exists() else None
+verified = (live is not None and supplied == live and live["head"] == target["head"]
+            and live["target"] == target["target"])
 if operation == "read":
     next_head = target.pop("next_head", None)
-    print(json.dumps(target))
+    print(json.dumps(dict(target, attestation=live) if verified else target))
     if next_head:
         state.write_text(json.dumps(dict(target, head=next_head)))
 else:
+    assert supplied is None or verified
     assert request == dict(repo=target["repo"], expected_base=target["base"],
                            expected_base_ref=target["base_ref"], expected_head=target["head"])
 """)
@@ -181,25 +188,35 @@ else:
     def test_qualified_legacy_followups_only_affect_the_referenced_repo_and_item(self):
         offers = ("--available", "pool-b:engine-b")
         for unrelated in ("other/example#7", "team/EXAMPLE#7", "team/example#8", "other.example/team/example#7",
-                          "forge.example/team/example#8", "PR-8", "#8"):
+                          "forge.example/team/example#8", "PR-8", "#8",
+                          "https://github.com/other/example/pull/7", "https://forge.example/team/example/pull/8#discussion"):
             with self.subTest(ref=unrelated):
                 self.write_legacy_policy(followup_ref=unrelated)
                 self.prepare(*offers)
 
-        for possible in ("team/example#7", "#7", "release-candidate"):
+        for possible in ("team/example#7", "#7", "release-candidate", "https://forge.example/team/example/pull/7"):
             with self.subTest(ref=possible):
                 self.write_legacy_policy(followup_ref=possible)
                 self.assertIn("associate pending review", self.prepare(*offers, rc=3))
 
-        association = {self.ref: {"repo": "example", "ref": "team/example#7"}}
-        self.write_legacy_policy(association, followup_ref="team/example#7")
-        self.assertIn("run the cross-family review", self.prepare(*offers, rc=3))
+        for ref in ("team/example#7", "https://forge.example/team/example/pull/7"):
+            with self.subTest(associated=ref):
+                association = {self.ref: {"repo": "example", "ref": ref}}
+                self.write_legacy_policy(association, followup_ref=ref)
+                self.assertIn("run the cross-family review", self.prepare(*offers, rc=3))
 
     def test_null_legacy_associations_fail_check_and_receipt_preflight(self):
         assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
         assets.write_text("preferences:\n  review:\n    legacy_item_refs: null\n")
         self.assertIn("preferences.review.legacy_item_refs", self.cli("check", rc=1))
         self.assertIn("repair preferences.review.legacy_item_refs", self.prepare(rc=3))
+        self.assertIn("action: land now", self.land())
+
+    def test_legacy_associations_are_base_only(self):
+        assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
+        assets.write_text("harnesses:\n  fixture:\n    preferences:\n      review:\n        legacy_item_refs: {}\n")
+        self.assertIn("legacy_item_refs in base assets.yaml", self.cli("check", rc=1))
+        self.assertIn("legacy_item_refs in base assets.yaml", self.prepare(rc=3))
         self.assertIn("action: land now", self.land())
 
     def test_pending_legacy_review_is_held_until_associated(self):
@@ -313,7 +330,7 @@ else:
         self.assertIn("receipt does not match", self.execute("merge", "--available", "pool-b:engine-b", rc=3))
         with self.policy.open("a") as output:
             output.write('- Review-signal: status:independent\n')
-        self.assertIn("verify the cross-family review attestation", self.execute("merge", rc=3))
+        self.assertIn("supply a current review attestation", self.execute("merge", rc=3))
         self.assertTrue(set(self.operations()) <= {"read"})
 
     def review_attestation(self):
@@ -331,6 +348,13 @@ else:
                         model="engine-b", head=self.head, posted_by="reviewer", target=self.ref)
         return attestation, evidence
 
+    def test_external_receipt_requires_live_attestation_from_adapter(self):
+        attestation, evidence = self.review_attestation()
+        attestation.write_text(json.dumps(evidence))
+        self.assertIn("verify the live review attestation",
+                      self.prepare("--attestation", str(attestation), rc=3))
+        self.assertFalse(self.receipt.exists())
+
     def test_receipt_requires_the_attestation_for_the_same_forge_item(self):
         attestation, evidence = self.review_attestation()
         options = ("--attestation", str(attestation))
@@ -338,33 +362,55 @@ else:
                  "--forge-state", str(self.forge), "--write-receipt", str(self.receipt), *options)
         wrong_item = dict(evidence, target="forge.example/team/example#8")
         attestation.write_text(json.dumps(wrong_item))
-        self.assertIn("verify the cross-family review attestation", self.prepare(*options, rc=3))
+        self.assertIn("verify the live review attestation", self.prepare(*options, rc=3))
         self.assertIn("verify the cross-family review attestation", self.cli("land-check", *state, rc=3))
 
         attestation.write_text(json.dumps(evidence))
         self.cli("land-check", *state)
+        self.live_attestation.write_text(json.dumps(evidence))
         self.prepare(*options)
         for invalid in ({key: value for key, value in evidence.items() if key != "target"},
                         wrong_item, dict(evidence, target="forge.example/other/example#7"),
                         dict(evidence, target="team/example#7")):
             with self.subTest(attested_target=invalid.get("target")):
                 attestation.write_text(json.dumps(invalid))
-                self.assertIn("verify the cross-family review attestation", self.execute("queue", *options, rc=3))
+                self.assertIn("verify the live review attestation", self.execute("queue", *options, rc=3))
         self.assertNotIn("queue", self.operations())
 
-    def test_equivalent_review_needs_a_signal_for_the_new_head(self):
+    def test_equivalent_review_requires_live_evidence_for_queue_and_merge(self):
         attestation, evidence = self.review_attestation()
         attestation.write_text(json.dumps(evidence))
+        self.live_attestation.write_text(json.dumps(evidence))
         options = ("--attestation", str(attestation))
         self.prepare(*options)
         self.rebase()
-        self.assertIn("verify the cross-family review attestation", self.prepare(*options, rc=3))
-        attestation.write_text(json.dumps(dict(evidence, head=self.head)))
+        current = dict(evidence, head=self.head)
+        attestation.write_text(json.dumps(current))
+        self.assertIn("verify the live review attestation", self.prepare(*options, rc=3))
+
+        self.live_attestation.write_text(json.dumps(current))
         self.assertIn("equivalent patch", self.prepare(*options))
-        self.execute("merge", *options)
-        attestation.write_text(json.dumps(evidence))
-        self.execute("queue", *options, rc=3)
-        self.assertNotIn("queue", self.operations())
+        for operation in ("queue", "merge"):
+            self.execute(operation, *options)
+        calls = [json.loads(line) for line in self.calls.read_text().splitlines()]
+        writes = [call for call in calls if call["operation"] in ("queue", "merge")]
+        self.assertEqual([call["attestation"] for call in writes], [current, current])
+
+        self.live_attestation.write_text(json.dumps(dict(current, author_run_id="another-run")))
+        for operation in ("queue", "merge"):
+            self.assertIn("verify the live review attestation", self.execute(operation, *options, rc=3))
+        self.assertEqual([op for op in self.operations() if op != "read"], ["queue", "merge"])
+
+    def test_legacy_owner_repo_ref_keeps_historical_ledger_normalization(self):
+        self.ref = "team/example#7"
+        self.scope()
+        self.review("legacy", "pool-b", "engine-b")
+        self.cli("log", "--event", "select", "--repo-dir", str(self.checkout), "--ref", self.ref,
+                 "--role", "reviewer", "--complexity", "standard", "--risk", "high", "--provider", "pool-b",
+                 "--model", "engine-b", "--effort", "high")
+        rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
+        self.assertEqual([row["ref"] for row in rows[-3:]], ["team-example#7"] * 3)
+        self.assertIn("run legacy", self.land())
 
     def test_dirty_review_cannot_reuse_a_receipt(self):
         self.prepare()
@@ -373,37 +419,88 @@ else:
         self.assertIn("dirty tree", self.execute("merge", rc=3))
         self.assertNotIn("merge", self.operations())
 
-    def test_github_uses_expected_head_on_both_mutations(self):
+    def github_gate(self, *options, rc=0):
+        return self.gate("--adapter", "github", *options, rc=rc)
+
+    def install_github_double(self):
         gh = self.root / "gh"
         gh.write_text(f"#!{sys.executable}\n" + """
 import json
 from pathlib import Path
 import sys
+from urllib.parse import quote
 
 args = sys.argv[1:]
 assert args[:3] == ["api", "--hostname", "forge.example"]
-with Path("calls.jsonl").open("a") as calls:
-    calls.write(json.dumps(args[3:]) + "\\n")
-state = json.loads(Path("forge.json").read_text())
-if args[3:] == ["repos/team/example/pulls/7"]:
-    print(json.dumps(dict(number=7, state="open", draft=False, node_id="PR_7",
-                          base=dict(repo=dict(full_name="team/example"), sha=state["base"], ref=state["base_ref"]),
-                          head=dict(sha=state["head"]))))
-elif args[3] == "graphql":
-    print(json.dumps(dict(data=dict(enqueuePullRequest=dict(mergeQueueEntry=dict(id="queue-id"))))))
-else:
+args = args[3:]
+with Path("github-calls.jsonl").open("a") as calls:
+    calls.write(json.dumps(args) + "\\n")
+path = Path("forge.json")
+state = json.loads(path.read_text())
+if args == ["repos/team/example/pulls/7"]:
+    print(json.dumps(dict(number=7, state="open", draft=False,
+                          base=dict(repo=dict(full_name="team/example"), sha=state["pr_base"], ref=state["base_ref"]),
+                          head=dict(repo=dict(full_name="fork/example"), sha=state["head"]))))
+elif args == ["repos/team/example/git/ref/" + quote("heads/" + state["base_ref"], safe="/")]:
+    print(json.dumps(dict(ref=state.get("returned_ref") or "refs/heads/" + state["base_ref"],
+                          object=dict(type="commit", sha=state["base"]))))
+    if changes := state.get("changes_after_ref_read"):
+        if len(changes) == 1:
+            state.update(changes[0])
+        path.write_text(json.dumps(dict(state, changes_after_ref_read=changes[1:])))
+elif args[:4] == ["-X", "PUT", "repos/team/example/pulls/7/merge", "-f"]:
     print(json.dumps(dict(merged=True)))
+else:
+    raise AssertionError(args)
 """)
         gh.chmod(0o700)
         self.env["PATH"] = str(self.root) + os.pathsep + self.env["PATH"]
-        gate = ("--repo", str(self.checkout), "--ref", self.ref, "--risk", "high",
-                "--adapter", "github", "--target", "forge.example/team/example#7")
-        self.cli("land-check", *gate, "--write-receipt", str(self.receipt))
-        for operation in ("queue", "merge"):
-            self.cli("land-check", *gate, "--receipt", str(self.receipt), "--operation", operation)
-        calls = [json.loads(line) for line in self.calls.read_text().splitlines()]
-        queue = next(call for call in calls if call[0] == "graphql")
-        self.assertIn("expectedHeadOid: $head", queue[2])
-        self.assertIn(f"head={self.head}", queue)
-        self.assertEqual(calls[-1], ["-X", "PUT", "repos/team/example/pulls/7/merge", "-f", f"sha={self.head}",
-                                     "-f", "merge_method=squash"])
+        self.set_forge(pr_base=self.base)
+        self.github_calls = self.root / "github-calls.jsonl"
+
+    def test_github_direct_merge_reads_the_exact_base_ref_in_the_base_repo(self):
+        self.install_github_double()
+        branch = "release/week#12+%"
+        self.set_forge(base=self.head, base_ref=branch, pr_base=self.base)
+        # Both commits exist locally. The review over base..head is stale when the live base already has head.
+        self.assertIn("re-review", self.github_gate("--write-receipt", str(self.receipt), rc=3))
+        self.assertFalse(self.receipt.exists())
+        self.set_forge(base_ref=branch, pr_base=self.head)
+        self.github_gate("--write-receipt", str(self.receipt))
+        self.assertEqual(json.loads(self.receipt.read_text())["base_tip"], self.base)
+        self.github_gate("--receipt", str(self.receipt), "--operation", "merge")
+        calls = [json.loads(line) for line in self.github_calls.read_text().splitlines()]
+        self.assertIn(["repos/team/example/git/ref/heads/release/week%2312%2B%25"], calls)
+        self.assertEqual(calls[-1], ["-X", "PUT", "repos/team/example/pulls/7/merge", "-f",
+                                     f"sha={self.head}", "-f", "merge_method=squash"])
+
+    def test_github_rejects_base_or_head_drift_with_an_unchanged_snapshot(self):
+        self.install_github_double()
+        self.github_gate("--write-receipt", str(self.receipt))
+        for changes in (dict(base=self.head), dict(base_ref="another"), dict(head=self.base)):
+            with self.subTest(changes=changes):
+                self.set_forge(pr_base=self.base, changes_after_ref_read=[{}, changes])
+                result = self.github_gate("--receipt", str(self.receipt), "--operation", "merge", rc=3)
+                self.assertIn("forge range changed before execution", result)
+        self.set_forge(pr_base=self.base, returned_ref="refs/heads/main/suffix")
+        self.github_gate("--write-receipt", str(self.receipt), rc=3)
+        self.assertNotIn('"PUT"', self.github_calls.read_text())
+
+    def test_github_native_queue_is_refused_before_writes(self):
+        self.install_github_double()
+        self.github_gate("--write-receipt", str(self.receipt))
+        self.assertIn("direct merge only", self.github_gate("--receipt", str(self.receipt), "--operation", "queue", rc=3))
+        self.assertNotIn('"PUT"', self.github_calls.read_text())
+        self.assertNotIn('"graphql"', self.github_calls.read_text())
+
+    def test_github_rejects_unverified_configured_signal_at_preflight_and_merge(self):
+        self.install_github_double()
+        self.github_gate("--write-receipt", str(self.receipt))
+        attestation, evidence = self.review_attestation()
+        attestation.write_text(json.dumps(evidence))
+        options = ("--attestation", str(attestation))
+        before = self.github_calls.read_text()
+        for land in (("--write-receipt", str(self.receipt)), ("--receipt", str(self.receipt), "--operation", "merge")):
+            with self.subTest(land=land):
+                self.assertIn("trusted executable adapter", self.github_gate(*land, *options, rc=3))
+        self.assertEqual(self.github_calls.read_text(), before)

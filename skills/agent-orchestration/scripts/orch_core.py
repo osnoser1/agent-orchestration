@@ -6624,6 +6624,8 @@ _LANDING_REPO = rf"[a-z0-9][a-z0-9.-]*(?::[0-9]+)?/{_LANDING_PATH}"
 _LANDING_ID = r"[A-Za-z0-9][A-Za-z0-9_.:-]*"
 _LANDING_ITEM = re.compile(rf"(?P<repo>{_LANDING_REPO})#(?P<item>{_LANDING_ID})")
 _LEGACY_QUALIFIED_REF = re.compile(rf"(?P<path>{_LANDING_PATH_PART}/{_LANDING_PATH})#(?P<item>{_LANDING_ID})")
+_LEGACY_PR_URL = re.compile(rf"https?://(?P<repo>{_LANDING_REPO})/pull/(?P<item>[1-9][0-9]*)/?(?:[?#]\S*)?", re.I)
+_LEGACY_REFS_BASE_ONLY = "put preferences.review.legacy_item_refs in base assets.yaml"
 
 
 def _forge_repo_identity(repo):
@@ -6644,10 +6646,19 @@ class ForgeItem(NamedTuple):
         return f"{self.repo}#{self.item_id}"
 
     @property
+    def explicit_host(self) -> bool:
+        host = self.repo.partition("/")[0]
+        return "." in host or ":" in host
+
+    @property
     def policy_key(self) -> tuple[str, str]:
         return _forge_repo_identity(self.repo), self.item_id
 
     def policy_scope(self, ref: str) -> Literal["canonical", "possible", "unrelated"]:
+        if url := _LEGACY_PR_URL.fullmatch(ref):
+            host, _, path = url["repo"].partition("/")
+            item = ForgeItem(f"{host.lower()}/{path}", url["item"])
+            return "possible" if item.policy_key == self.policy_key else "unrelated"
         canonical = self.parse(ref)
         if canonical and canonical.policy_key == self.policy_key:
             return "canonical"
@@ -6689,7 +6700,7 @@ def _landing_remote_repo(url):
         return None
 
 
-def _landing_checkout(root, repo):
+def _checkout_has_forge_repo(root, repo):
     # Git resolves insteadOf and selects the first fetch URL. A matching upstream is enough for a fork.
     rc, names = _git(root, "remote")
     if rc == 0:
@@ -6699,13 +6710,26 @@ def _landing_checkout(root, repo):
                 continue
             actual = _landing_remote_repo(url.strip())
             if actual and _forge_repo_identity(actual) == _forge_repo_identity(repo):
-                return
-    raise ValueError("choose a checkout remote whose effective fetch URL matches the canonical forge repository")
+                return True
+    return False
 
 
-def _validate_review_checkout(root, ref):
-    if item := ForgeItem.parse(ref):
-        _landing_checkout(root, item.repo)
+def _landing_checkout(root, repo):
+    if not _checkout_has_forge_repo(root, repo):
+        raise ValueError("choose a checkout remote whose effective fetch URL matches the canonical forge repository")
+
+
+def _review_checkout_ref(root, ref, *, record=False):
+    label = ref.strip()
+    if item := ForgeItem.parse(label):
+        if item.explicit_host:
+            if record:
+                _landing_checkout(root, item.repo)
+            return label
+        # A short hostname is usable when the checkout confirms it. Otherwise owner/repo#N is a legacy label.
+        if _checkout_has_forge_repo(root, item.repo):
+            return label
+    return _clean_ref(label)
 
 
 class ForgeRange(TypedDict):
@@ -6739,12 +6763,22 @@ class LandingPreflight(NamedTuple):
     saved: Optional[LandingDecision]
 
 
+def _is_qualified_policy_ref(ref):
+    return bool(_LEGACY_QUALIFIED_REF.fullmatch(ref) or _LEGACY_PR_URL.fullmatch(ref))
+
+
 def _legacy_policy_key(ref):
-    return ref if _LEGACY_QUALIFIED_REF.fullmatch(ref) else _land_ref_key(ref)
+    return ref if _is_qualified_policy_ref(ref) else _land_ref_key(ref)
 
 
 def _valid_policy_ref(ref):
-    return ref == _clean_ref(ref) or bool(_LEGACY_QUALIFIED_REF.fullmatch(ref))
+    return ref == _clean_ref(ref) or _is_qualified_policy_ref(ref)
+
+
+def _has_scoped_legacy_item_refs(assets):
+    missing = object()
+    return any(_preference(scope, "review.legacy_item_refs", missing) is not missing
+               for scope in _map(_map(assets).get("harnesses")).values())
 
 
 def _legacy_item_refs(value):
@@ -6787,8 +6821,10 @@ def _forge_landing_followups(followups, item: ForgeItem, by_label):
     return matching
 
 
-def _landing_forge_call(a, operation, current=None):
+def _landing_forge_call(a, operation, current=None, *, attestation=None):
     request = {"operation": operation, "target": a.target}
+    if attestation is not None:
+        request["attestation"] = attestation
     if current is not None:
         request.update(repo=current["repo"], expected_base=current["base"], expected_base_ref=current["base_ref"],
                        expected_head=current["head"])
@@ -6813,6 +6849,9 @@ def _landing_forge_call(a, operation, current=None):
             raise ValueError(f"check the forge adapter's {operation} operation before retrying") from None
     if operation != "read":
         return None
+    if attestation is not None:
+        if not isinstance(current, dict) or current.pop("attestation", None) != attestation:
+            raise ValueError("verify the live review attestation for this forge item with the trusted executable adapter")
     if (not isinstance(current, dict) or set(current) != {"repo", "target", "base", "base_ref", "head"}
             or not all(isinstance(value, str) and value for value in current.values())
             or current["target"] != a.target
@@ -6826,7 +6865,15 @@ def _landing_fingerprint(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def _prepare_landing(a, repo_dir):
+def _prepare_landing(a, repo_dir, signal, adapter_attestation):
+    if a.adapter == "github":
+        if a.operation == "queue":
+            raise ValueError("the built-in GitHub adapter supports direct merge only; use a trusted executable adapter "
+                             "or --forge-state process that checks the receipt at queue and merge")
+        if signal != "none":
+            raise ValueError("use a trusted executable adapter or --forge-state process to verify the live review signal")
+    if adapter_attestation is not None and adapter_attestation.get("signal") != signal:
+        raise ValueError("supply a current review attestation for the configured signal to the trusted executable adapter")
     if not (a.adapter or a.forge_state) or not a.target or not (a.write_receipt or a.receipt) or bool(a.receipt) != bool(a.operation):
         raise ValueError("pass --target and --adapter or --forge-state with --write-receipt, or use --adapter with --receipt and --operation")
     if a.forge_state and a.receipt:
@@ -6844,7 +6891,7 @@ def _prepare_landing(a, repo_dir):
         if (not isinstance(saved, dict) or type(saved.get("version")) is not int
                 or saved["version"] != 1 or saved.get("decision") != "land"):
             raise ValueError("supply an approved receipt from land-check --write-receipt")
-    current: ForgeRange = _landing_forge_call(a, "read")
+    current: ForgeRange = _landing_forge_call(a, "read", attestation=adapter_attestation)
     item = ForgeItem.parse(current["target"])
     if not item or item.repo != current["repo"]:
         raise ValueError("use a canonical target HOST/REPO-PATH#ITEM in the forge repository")
@@ -6863,7 +6910,7 @@ def _prepare_landing(a, repo_dir):
     return LandingPreflight(item, current, coordinates, saved)
 
 
-def _finish_landing(a, prepared: LandingPreflight, repo, inputs, evidence, action):
+def _finish_landing(a, prepared: LandingPreflight, repo, inputs, evidence, action, adapter_attestation):
     _, current, coordinates, saved = prepared
     decision: LandingDecision = dict(version=1, decision="land", **coordinates, base=a.base, ledger_repo=repo,
                                      policy=_landing_fingerprint(inputs), evidence=_landing_fingerprint(evidence))
@@ -6871,15 +6918,18 @@ def _finish_landing(a, prepared: LandingPreflight, repo, inputs, evidence, actio
     try:
         if saved is None:
             _atomic_text(os.path.expanduser(a.write_receipt), json.dumps(decision, sort_keys=True) + "\n", mode=0o600)
-            next_step = ("pass the receipt to the repository's landing process" if a.forge_state
-                         else "pass the receipt to land-check --receipt FILE --operation queue or merge")
+            if a.forge_state:
+                next_step = "pass the receipt to the repository's landing process"
+            else:
+                operation = "merge" if a.adapter == "github" else "queue or merge"
+                next_step = f"pass the receipt to land-check --receipt FILE --operation {operation}"
             _action(next_step + suffix)
         else:
             if saved != decision:
                 raise ValueError("receipt does not match current policy or evidence; rerun land-check --write-receipt")
-            if _landing_forge_call(a, "read") != current:
+            if _landing_forge_call(a, "read", attestation=adapter_attestation) != current:
                 raise ValueError("forge range changed before execution; rerun land-check --write-receipt")
-            _landing_forge_call(a, a.operation, current)
+            _landing_forge_call(a, a.operation, current, attestation=adapter_attestation)
             _action(("queued" if a.operation == "queue" else "merged") + suffix)
     except OSError:
         _action("hold landing; make the landing receipt path writable")
@@ -6907,16 +6957,6 @@ def land_check_cmd(a):
     if invalid:
         _action(f"hold landing; repair {', '.join(invalid)} in repo policy")
         return 3
-    prepared = None
-    if any(_opt_str(a, option) for option in ("adapter", "forge_state", "target", "operation", "receipt", "write_receipt", "merge_method")):
-        try:
-            prepared = _prepare_landing(a, repo_dir)
-        except ValueError as exc:
-            _action(f"hold landing; {exc}")
-            return 3
-    item = prepared.item if prepared is not None else None
-    ref = item.ref if item is not None else _clean_ref(a.ref)
-    now = get_now(_opt_str(a, "now"))
     policy = loaded["parsed"]
     raw_assets = _read_assets(ap)
     assets = _asset_view(raw_assets)
@@ -6925,6 +6965,22 @@ def land_check_cmd(a):
         _action("hold landing; repair preferences.review.signal in assets.yaml")
         return 3
     signal = policy.get("Review-signal", preference_signal)
+    prepared = None
+    adapter = _opt_str(a, "adapter")
+    attestation = _read_review_attestation(a) if signal != "none" and adapter != "github" else {}
+    adapter_attestation = attestation if adapter and adapter != "github" and signal != "none" else None
+    if any(_opt_str(a, option) for option in ("adapter", "forge_state", "target", "operation", "receipt", "write_receipt", "merge_method")):
+        if _has_scoped_legacy_item_refs(raw_assets):
+            _action(f"hold landing; {_LEGACY_REFS_BASE_ONLY}")
+            return 3
+        try:
+            prepared = _prepare_landing(a, repo_dir, signal, adapter_attestation)
+        except ValueError as exc:
+            _action(f"hold landing; {exc}")
+            return 3
+    item = prepared.item if prepared is not None else None
+    ref = item.ref if item is not None else _review_checkout_ref(repo_dir, a.ref)
+    now = get_now(_opt_str(a, "now"))
     aliases = _repo_aliases(assets)
     explicit = _opt_str(a, "repo_name")
     if explicit is not None and not _typed_process_field("Repo-name", explicit.strip()):
@@ -6996,7 +7052,7 @@ def land_check_cmd(a):
         single_family = next(iter(families)) if len(families) == 1 else None
         same_family = None if required and options["scoped_cross_family_requirement"] is True else single_family
         attested = {id(row): accepted for row in ready
-                    if (accepted := _valid_attestation(a, signal, policy, assets, catalog, ap, repo, row, head,
+                    if (accepted := _valid_attestation(a, attestation, signal, policy, assets, catalog, ap, repo, row, head,
                                                       item=item, same_family=same_family))}
         if not attested:
             if single_family and same_family is None and any(row.get("author_family") == single_family for row in ready):
@@ -7041,7 +7097,7 @@ def land_check_cmd(a):
             inputs.update(hold_hours=hold_hours, followups=[fu for fu, _, _ in fus], landing_action=action)
         evidence = {"selected": selected, "rounds": rows,
                     "attestations": [attested[id(row)] for row in ready if id(row) in attested]}
-        return _finish_landing(a, prepared, repo, inputs, evidence, action)
+        return _finish_landing(a, prepared, repo, inputs, evidence, action, adapter_attestation)
 
     if not check_followups:
         return approve()
@@ -7131,9 +7187,9 @@ def land_check_cmd(a):
 
 
 def _clean_ref(ref):
-    """Ledger label for an item: a short slug, never a path (references/improvement.md)."""
+    """Keep explicitly hosted forge items and normalize historical ledger labels."""
     label = ref.strip()
-    if _LANDING_ITEM.fullmatch(label):
+    if (item := ForgeItem.parse(label)) and item.explicit_host:
         return label
     if re.match(r"(?:[/~\\]|\.\.?/|[A-Za-z]:)", label):  # a filesystem path: keep only its last segment
         label = os.path.basename(label.rstrip("/\\"))
@@ -7367,9 +7423,8 @@ def log_cmd(a):
             return 1
 
     ref = _opt_str(a, "ref")
-    clean_ref = _clean_ref(ref) if ref else None
     try:
-        _validate_review_checkout(root, clean_ref or "")
+        clean_ref = _review_checkout_ref(root, ref, record=True) if ref else None
     except ValueError as exc:
         _action(str(exc))
         return 1
@@ -8005,13 +8060,12 @@ def review_round_cmd(a):
         _action("pass --repo with the canonical repository name")
         return 1
     path = _opt_str(a, "ledger") or def_ledger(ap)
-    ref = _clean_ref(a.ref)
     use_local_policy = a.repo_dir is not None or a.repo is None or repo == _log_repo(None, aliases, repo_dir)
     policy = _project_options(repo_dir) if use_local_policy else {}
     options = _review_options(assets, policy)
     self_limit = options["max_self_passes"]
     try:
-        _validate_review_checkout(repo_dir, ref)
+        ref = _review_checkout_ref(repo_dir, a.ref, record=True)
         row = {"repo": repo, "ref": ref, "run_id": a.run_id}
         if a.self_review:
             row.update(event="self-review", role="implementer")
@@ -8071,23 +8125,31 @@ def review_round_cmd(a):
     return 0
 
 
-def _valid_attestation(a, signal, policy, assets, catalog, ap, repo, review, head, *,
-                       item: Optional[ForgeItem] = None, same_family=None):
+def _read_review_attestation(a):
     path = _opt_str(a, "attestation")
-    if not path or not COMMIT_SHA.fullmatch(head):
+    if path:
+        try:
+            return _map(_read_json(os.path.expanduser(path)))
+        except (ValueError, OSError):
+            pass
+    return {}
+
+
+def _valid_attestation(a, evidence, signal, policy, assets, catalog, ap, repo, review, head, *,
+                       item: Optional[ForgeItem] = None, same_family=None):
+    if not evidence or not COMMIT_SHA.fullmatch(head):
         return None
     aliases = _repo_aliases(assets)
     ledger_path = _opt_str(a, "ledger") or def_ledger(ap)
     ref = item.ref if item is not None else review["ref"]
+    if (item is not None or "target" in evidence) and evidence.get("target") != ref:
+        return None
+    # Ranged candidates passed exact-range or patch-equivalence validation in _landing_review.
+    if ((not review.get("base") and review.get("head") != head) or evidence.get("signal") != signal
+            or str(evidence.get("head")).lower() != head
+            or not all(review.get(k) and review[k] == evidence.get(k) for k in ("run_id", "provider"))):
+        return None
     try:
-        evidence = _map(_read_json(os.path.expanduser(path)))
-        if (item is not None or "target" in evidence) and evidence.get("target") != ref:
-            return None
-        # Ranged candidates passed exact-range or patch-equivalence validation in _landing_review.
-        if ((not review.get("base") and review.get("head") != head) or evidence.get("signal") != signal
-                or str(evidence.get("head")).lower() != head
-                or not all(review.get(k) and review[k] == evidence.get(k) for k in ("run_id", "provider"))):
-            return None
         reviewer_attempt = _ledger_attempt(ledger_path, repo, ref, "reviewer", aliases, strict=True)
         implementer_attempt = _ledger_attempt(ledger_path, repo, ref, "implementer", aliases, strict=True)
         reviewer = _review_effective(reviewer_attempt, catalog)
@@ -10393,8 +10455,7 @@ def _scope_author(a, root, base, head):
     model = resolve_implementer(catalog, effective[1]) if effective else None
     if not model or not repo or not a.ref or not a.author_role or not head:
         raise ValueError("pass --ref, --author P:M@E and --author-role from the effective author of the committed range")
-    ref = _clean_ref(a.ref)
-    _validate_review_checkout(root, ref)
+    ref = _review_checkout_ref(root, a.ref, record=True)
     path = _opt_str(a, "ledger") or def_ledger(ap)
     row = {"event": "implementation", "repo": repo, "ref": ref, "base": base, "head": head,
            "role": a.author_role, "provider": effective[0], "model": model["id"],
@@ -10671,6 +10732,8 @@ def check(a):
         if isinstance(loaded_assets, dict):
             harness_errors, harness_notes = _harness_config().configuration_issues(loaded_assets)
             errs.extend(harness_errors)
+            if _has_scoped_legacy_item_refs(loaded_assets):
+                errs.append(f"assets: {_LEGACY_REFS_BASE_ONLY}")
             if not harness_errors:
                 for harness in _map(loaded_assets.get("harnesses")):
                     scoped = _harness_config().effective_assets(loaded_assets, harness)

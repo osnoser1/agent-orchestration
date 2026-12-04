@@ -62,21 +62,29 @@ Run `orch.py land-check --ref ITEM --risk LEVEL --target ITEM --write-receipt FI
 and attestation attempt logs. Record from a checkout whose effective fetch URL matches the forge
 repository. A fork checkout can use its upstream remote. Supply current discovery with `--available`.
 
-- **Adapter**: pass `--adapter ADAPTER`. To queue or merge after preflight, replace `--write-receipt FILE`
-  with `--receipt FILE --operation queue|merge` and reuse the same inputs and evidence.
-- **GitHub**: use `--adapter github` with an authenticated `gh` and a canonical `HOST/OWNER/REPO#NUMBER`.
-  GitHub.com fetch URLs can use SSH over `ssh.github.com:443`. Direct merges default to squash.
-  Override with `--merge-method`.
-- **Executable adapter**: pass the path of a trusted executable. It reads one JSON request on stdin.
-  For `{"operation":"read","target":"HOST/REPO-PATH#ITEM"}`, return a forge-state object with
-  canonical `repo` (`HOST/REPO-PATH`), matching `target`, branch name `base_ref`, and full commit
-  SHAs `base` (branch tip) and `head` (item). Mutations receive `repo`, `target`,
-  `expected_base_ref`, `expected_base`, and `expected_head`. Apply forge preconditions where
-  supported, keep automatic merges scoped to the admitted head, and exit zero on success.
-- **Documented process**: without an adapter, pass `--forge-state FILE` containing the live
-  forge-state object described above. The documented `Land` process consumes the receipt. Before
-  queueing or merging, it reruns preflight with live state and current evidence, compares the
-  receipt with the new decision, and uses the expected head where supported.
+- **GitHub direct merge**: use `--adapter github` with an authenticated `gh`, a canonical
+  `HOST/OWNER/REPO#NUMBER`, a branch that permits direct merge, and an effective review signal of `none`.
+  Use `--receipt FILE --operation merge` after preflight. The merge method defaults to squash
+  and can be set with `--merge-method`. GitHub.com fetch URLs can use SSH over `ssh.github.com:443`.
+  The adapter reads the exact base ref at preflight and before merge. GitHub enforces the
+  expected head. The base branch or tip can still change between the final read and the write.
+- **Executable adapter**: pass a trusted executable path as `--adapter`. Use the same
+  preflight inputs with `--receipt FILE --operation queue|merge` for a write. The executable
+  reads one JSON request on stdin. For `{"operation":"read","target":"HOST/REPO-PATH#ITEM"}`,
+  return the canonical `repo` (`HOST/REPO-PATH`), `target`, branch name `base_ref`, and full
+  commit SHAs `base` (live branch tip) and `head` (item). Writes also receive `repo`,
+  `expected_base_ref`, `expected_base`, and `expected_head`. Check those values before writing,
+  apply forge preconditions where available, and exit zero on success.
+  For a configured review signal, the request also carries `attestation`. Verify its item,
+  head, signal, author, and run from the live forge. Return the verified attestation as the
+  `attestation` field in the read response and recheck it before each write.
+- **Documented process**: pass `--forge-state FILE` with the five range fields above. The
+  repository's `Land` process verifies live signal provenance when configured, reruns
+  preflight with current evidence, and compares the receipts immediately before each write.
+  Apply the forge's available write preconditions.
+- **Queues**: use an executable adapter or documented process that enforces the receipt
+  at admission and again at merge. A queue that merges independently, including GitHub's
+  native queue, needs its own merge-time gate to use this protocol.
 - **Attestation input**: supply JSON with `target` (the canonical item the signal came from),
   `head` (the full SHA it attests to), `signal`, `run_id`, `provider`, `model`, and `posted_by`
   (`reviewer` or `orchestrator`). Supply `author_run_id` for a reviewer post or `report` for a relay.
@@ -88,7 +96,7 @@ repository. A fork checkout can use its upstream remote. Supply current discover
 
 For a pending review or approved exception recorded under a legacy ref, the owner can associate
 that ref with a canonical forge item in base `assets.yaml`. `preferences.review.legacy_item_refs`
-defaults to `{}`. Use the canonical ledger repository name in `repo`.
+is base-only and defaults to `{}`. Use the canonical ledger repository name in `repo`.
 
 ```yaml
 preferences:
@@ -97,10 +105,10 @@ preferences:
       "forge.example/team/example#7": {repo: example, ref: PR-7}
 ```
 
-Associate each legacy ref with one item. For a ref without a host, such as `team/example#7`, use its
-stored spelling. An unassociated pending ref that could name the current item holds landing when
-the review follow-up gate applies. Resolve it by recording the association, updating the ref to
-the verified canonical item, or closing the follow-up if it is complete. Keep existing exception
+Associate each legacy ref with one item. Use the stored spelling for a hostless ref such as `team/example#7`
+or an absolute `/pull/N` URL. When the review follow-up gate applies, a pending ref that could
+name the current item holds landing until resolved. Record the association, update the ref to
+the verified canonical item, or close the follow-up if it is complete. Keep existing exception
 approvals and ranges in base `assets.yaml`.
 
 *Done when*: `orch.py check` accepts the associations and `land-check` reports the current decision.
