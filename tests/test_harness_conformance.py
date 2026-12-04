@@ -57,21 +57,33 @@ class HarnessConformance(unittest.TestCase):
             "    reset_at: 2026-11-21T00:00:00Z\n", encoding="utf-8",
         )
 
-        def cli(*args):
+        def cli(*args, want=0):
             result = run_cli(ORCH, "--harness", harness, *map(str, args), "--assets", str(assets),
                              "--now", NOW, cwd=root, capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(result.returncode, want, result.stdout + result.stderr)
             return result.stdout
 
-        selection = cli("select", "--complexity", "standard", "--risk", "low",
-                        "--catalog", CATALOG, "--available", available)
-        self.assertIn("dispatch pool-a/engine-a @ high", selection)
+        receipt, settings, ledger = (root / name for name in ("receipt.json", "settings.json", "ledger.jsonl"))
+        arguments = ("select", "--complexity", "standard", "--risk", "low",
+                     "--catalog", CATALOG, "--available", available, "--receipt", receipt, "--ledger", ledger)
+        selection = cli(*arguments)
+        self.assertIn("requested: pool-a/engine-a @ high", selection)
         self.assertNotIn("pool-c", selection)
         self.assertNotIn("pool-d", selection)
-        log = cli("log", "--event", "select", "--repo", "example", "--ledger", root / "ledger.jsonl",
-                  "--complexity", "standard", "--risk", "low", "--provider", "pool-a", "--model", "engine-a",
-                  "--effort", "high", "--requested", fixture["requested"], "--effective", evidence["effective"])
-        self.assertEqual("differs from requested" in log, harness == "t3")
+        outgoing = fixture["dispatch"] if harness == "t3" else {
+            "instance": fixture["provider"], "model": "engine-a", "effort": "high", "tier": "default",
+        }
+        settings.write_text(json.dumps({"settings": outgoing}), encoding="utf-8")
+        self.assertIn("action: dispatch pool-a/engine-a @ high", cli(*arguments, "--before-dispatch", settings))
+        observed = fixture["effective"] if harness == "t3" else {
+            **fixture["effective"]["payload"], "instance": fixture["provider"], "service_tier": "default",
+        }
+        settings.write_text(json.dumps({"settings": observed}), encoding="utf-8")
+        result = cli("log", "--receipt", receipt, "--read-back", settings, want=3 if harness == "t3" else 0)
+        self.assertIn("action: reconfigure" if harness == "t3" else "action: continue", result)
+        row = json.loads(ledger.read_text(encoding="utf-8"))
+        self.assertEqual(row["effective"], evidence["effective"])
+        self.assertEqual(row["dispatch"]["id"], json.loads(receipt.read_text(encoding="utf-8"))["id"])
 
         plans = root / "plans"
         plans.mkdir()

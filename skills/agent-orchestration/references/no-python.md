@@ -61,7 +61,7 @@ Add entries under top-level `followups` in [assets](../assets/assets.example.yam
 
 ### Service tier
 
-Use `default` for standard routing. Use `fast` for standing owner approval, or `fast-when-approved` while a matching grant in `preferences.approved_fast` is active. Match the grant to the canonical provider pool and verify its [expiry](assets-updates.md#approval-windows). A reset-based grant needs a recorded deadline. If the grant is missing, pending, expired, or unverifiable, use the standard tier. Pass and verify the tier per [harness](harnesses.md#service-tier-at-dispatch). Apply temporary fast grants per dispatch, keeping the persistent provider setting at standard.
+Use `default` for standard routing. Use `fast` for standing owner approval, or `fast-when-approved` while a matching grant in `preferences.approved_fast` is active. Match the grant to the canonical provider pool and verify its [expiry](assets-updates.md#approval-windows). A reset-based grant needs a recorded deadline. If the grant is missing, pending, expired, or unverifiable, use the standard tier. Pass and verify the tier using the [harness matrix](harnesses.md#harness-matrix). Apply temporary fast grants per dispatch, keeping the persistent provider setting at standard.
 
 ### Reviewer selection
 

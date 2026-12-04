@@ -2953,13 +2953,18 @@ def _manual_reset_selection(res, provider, scoped=False):
             "action": _manual_reset_action(provider, res["action"], scoped=scoped)}
 
 
-def _eval_select(a, record_followups=True, manual_reset=False, assets_override=None, note_pending=False):
-    """Run select's exact filtering, ranking, fallback, and reviewer logic without printing."""
+def _selection_inputs(a, assets_override=None):
     now = get_now(_opt_str(a, "now"))
     ap = _opt_str(a, "assets") or def_assets()
     catalog = load_catalog_with_local(DEF_CATALOG if not _opt_str(a, "catalog") else _opt_str(a, "catalog"), ap)
     assets_exists = os.path.exists(ap)
     assets = _asset_view(assets_override) if assets_override is not None else _assets_at(ap) if assets_exists else None
+    return catalog, assets, now, ap, assets_exists
+
+
+def _eval_select(a, record_followups=True, manual_reset=False, assets_override=None, note_pending=False):
+    """Run select's exact filtering, ranking, fallback, and reviewer logic without printing."""
+    catalog, assets, now, ap, assets_exists = _selection_inputs(a, assets_override)
     if note_pending:
         assets = _observe_followups(ap, assets, now)
 
@@ -3606,6 +3611,8 @@ def select(a):
         return 1
     if _selection_owner_answer(a, plan[0] if plan else None):
         return 0
+    if _opt_str(a, "receipt") or _opt_str(a, "before_dispatch") or _opt_str(a, "operation"):
+        return _select_dispatch_receipt(a)
     res = _eval_select(a, record_followups=True, manual_reset=True, note_pending=True)
     if rule := _opt_str(a, "surface_rule"):
         print(f"surface: {_rule_surface(rule)} ({rule})")
@@ -3616,6 +3623,256 @@ def select(a):
     else:
         _action(res["action"])
     return res["rc"]
+
+
+_WORKER_DECISIONS = ("dispatch", "dispatch_reviewer", "dispatch_orchestrator", "stage")
+
+
+def _read_worker_json(path):
+    with open(path, encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def _save_worker_receipt(path, receipt):
+    _atomic_text(path, json.dumps(receipt, indent=2) + "\n")
+
+
+def _read_worker_receipt(path):
+    receipt = _read_worker_json(path)
+    if not isinstance(receipt, dict) or receipt.get("version") != 1:
+        raise ValueError("expected a version 1 worker selection receipt")
+    return receipt
+
+
+def _worker_binding(a, ap):
+    inputs = ("ref", "role", "complexity", "risk", "coordination", "implementer", "ui", "prefer_family",
+              "fallback", "below_tier", "fail_on_low", "phase", "current", "plan", "plans_dir",
+              "surface_rule", "paths", "exclude_provider")
+    return {
+        **{key: getattr(a, key, None) for key in inputs},
+        "operation": _opt_str(a, "operation") or "dispatch",
+        "cwd": os.getcwd(),
+        "harness": _CURRENT_HARNESS,
+        "assets": os.path.realpath(ap),
+        "catalog": os.path.realpath(_opt_str(a, "catalog") or DEF_CATALOG),
+        "ledger": os.path.realpath(_opt_str(a, "ledger") or def_ledger(ap)),
+    }
+
+
+def _worker_requested(candidate, assets):
+    return _harness_config().WorkerSettings(_pool_id(assets, candidate["provider"]), candidate["model"]["id"],
+                                            candidate["effort"], candidate["service_tier"])
+
+
+def _worker_observation(path, provider, catalog, assets):
+    resolve = _catalog_model_resolver(catalog)
+    tier_key = _provider_quirk(catalog, assets, provider, "t3_tier_option")
+
+    def normalize(field, value, option):
+        if field == "tier" and option == "fastMode" and isinstance(value, bool):
+            return "fast" if value else "default"
+        if not isinstance(value, str) or not value.strip() or not value.isprintable():
+            raise ValueError(f"settings {field} must be a non-empty string or null")
+        value = value.strip()
+        if field == "instance":
+            return _pool_id(assets, value)
+        if field == "model":
+            model, _, _ = _resolve_offer_model(resolve, value, _provider_config(assets, provider))
+            return model["id"] if model else value
+        token = value.casefold()
+        if field == "tier":
+            if token in ("fast", "priority"):
+                return "fast"
+            if not _is_fast_tier(catalog, assets, provider, token):
+                return "default"
+        return token
+
+    return _harness_config().worker_settings(_read_worker_json(path), _effort_option_key(assets, provider),
+                                             tier_key, normalize)._asdict()
+
+
+def _worker_comparison(requested, observed, required):
+    mismatches = [field for field, value in observed.items()
+                  if value != requested[field] and (value is not None or field in required)]
+    unknowns = [field for field, value in observed.items() if value is None]
+    return mismatches, unknowns
+
+
+def _select_dispatch_receipt(a):
+    raw_path, evidence = _opt_str(a, "receipt"), _opt_str(a, "before_dispatch")
+    if not raw_path:
+        _action("pass --receipt FILE to select with --operation or --before-dispatch")
+        return 1
+    if _opt_str(a, "phase"):
+        _action("use the worker's selection arguments without --phase for a dispatch or resume receipt")
+        return 1
+    path = os.path.realpath(raw_path)
+    try:
+        with _file_lock(path + ".lock"):
+            if evidence:
+                receipt = _read_worker_receipt(path)
+                return _check_worker_dispatch(a, path, receipt, evidence)
+            if os.path.exists(path):
+                _action("use a new receipt path for a new operation, or pass --before-dispatch to recheck this receipt")
+                return 1
+            catalog, assets, now, ap, assets_exists = _selection_inputs(a)
+            res = _eval_selection(a, catalog, assets, now, ap, assets_exists, True, True)
+            for line in res["lines"]:
+                print(line)
+            if res["rc"] or res["kind"] not in _WORKER_DECISIONS:
+                _action(res["action"])
+                return res["rc"]
+            candidate = res["candidate"]
+            binding = _worker_binding(a, ap)
+            if path == binding["ledger"]:
+                raise ValueError("receipt and ledger must use different files")
+            receipt = {
+                "version": 1,
+                "id": uuid.uuid4().hex,
+                "binding": binding,
+                "selection_kind": res["kind"],
+                "provider": candidate["provider"],
+                "model": _harness_mid(candidate),
+                "requested": _worker_requested(candidate, assets)._asdict(),
+                "provisional": res["provisional"],
+            }
+            _save_worker_receipt(path, receipt)
+            print(f"requested: {_dispatch_ref(candidate)}")
+            _action("rerun the same select with --before-dispatch FILE containing the outgoing settings")
+            return 0
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"error: {exc}")
+        _action("check the receipt path and adapter settings, then rerun select")
+        return 1
+
+
+def _check_worker_dispatch(a, path, receipt, evidence):
+    catalog, assets, now, ap, assets_exists = _selection_inputs(a)
+    binding = receipt["binding"]
+    if binding != _worker_binding(a, ap):
+        _action("use the original selection arguments and operation for this receipt")
+        return 3
+    if receipt.get("status") == "mismatch":
+        _action("reconfigure the worker and rerun log --read-back for this receipt")
+        return 3
+    if receipt.get("status"):
+        _action("this receipt already has a read-back; use a new receipt for another operation")
+        return 3
+    provider = receipt["provider"]
+    res = _eval_selection(a, catalog, assets, now, ap, assets_exists, False, True)
+    candidate = res["candidate"]
+    if res["rc"] or res["kind"] not in _WORKER_DECISIONS:
+        for line in res["lines"]:
+            print(line)
+        if _provider_config(assets, provider).get("pay_per_use"):
+            _action(f"withhold pay-per-use dispatch; {res['action']}")
+        else:
+            _action(res["action"])
+        return res["rc"] or 3
+    pool = _provider_config(assets, provider)
+    if pool.get("pay_per_use"):
+        _action("withhold pay-per-use dispatch and follow a fresh select decision")
+        return 3
+    requested = _worker_requested(candidate, assets)._asdict()
+    if (res["kind"], candidate["provider"], _harness_mid(candidate), requested) != (
+        receipt["selection_kind"], provider, receipt["model"], receipt["requested"]
+    ):
+        _action("selection changed; rerun select with a new receipt and use its requested settings")
+        return 3
+    model = candidate["model"]
+    eligible, gated_efforts = _emergency_access(catalog, assets, model, provider, now)
+    if not eligible or requested["effort"] in gated_efforts:
+        _action("refresh emergency approval and rerun select with a new receipt")
+        return 3
+    sensitive = (requested["tier"] == "fast" or pool.get("service_tier", "default") != "default"
+                 or model.get("cost") == "emergency" or requested["effort"] in _emergency_efforts(catalog))
+    actual = _worker_observation(evidence, provider, catalog, assets)
+    mismatches, unknowns = _worker_comparison(requested, actual, ())
+    if "instance" in unknowns or (sensitive and unknowns):
+        _action(f"establish the effective worker settings ({', '.join(unknowns)}) before {binding['operation']}")
+        return 3
+    if mismatches:
+        _action(f"set the requested worker settings ({', '.join(mismatches)}) and repeat preflight")
+        return 3
+    receipt["preflight"] = {"at": now.isoformat(), "settings": actual, "tier_sensitive": sensitive}
+    _save_worker_receipt(path, receipt)
+    operation = binding["operation"]
+    decision = res["action"]
+    if operation == "resume":
+        decision = re.sub(r"^(stage: )?dispatch\b", r"\1resume", decision)
+        if decision.startswith("launch the orchestrator on "):
+            decision = decision.replace("launch the orchestrator on", "resume the orchestrator on", 1)
+    _action(f"{decision}; then run log --receipt FILE --read-back FILE")
+    return 0
+
+
+def _worker_readback_action(status, mismatches):
+    if status == "mismatch":
+        _action(f"reconfigure the worker ({', '.join(mismatches)}) and rerun log --read-back before continuing")
+        return 3
+    _action("continue; record unsupported read-back fields in the handback" if status == "unsupported" else "continue")
+    return 0
+
+
+def _log_dispatch_receipt(a):
+    path, evidence = _opt_str(a, "receipt"), _opt_str(a, "read_back")
+    conflicting = ("outcome", "provider", "model", "effort", "requested", "effective", "service_tier",
+                   "ref", "role", "complexity", "risk", "catalog", "ledger", "surface", "surface_rule")
+    if (not path or not evidence or _opt_str(a, "event") not in (None, "select")
+            or any(_opt_str(a, key) is not None for key in conflicting)):
+        _action("pass --receipt FILE and --read-back FILE with log; the receipt supplies selection flags")
+        return 1
+    path = os.path.realpath(path)
+    try:
+        with _file_lock(path + ".lock"):
+            receipt = _read_worker_receipt(path)
+            if receipt["binding"]["ledger"] == path:
+                raise ValueError("receipt and ledger must use different files")
+            if not (preflight := receipt.get("preflight")):
+                _action("run select --before-dispatch to record preflight before logging read-back")
+                return 3
+            binding = receipt["binding"]
+            if _CURRENT_HARNESS != binding["harness"] or os.getcwd() != binding["cwd"]:
+                _action("log read-back using the receipt's original harness and checkout")
+                return 1
+            ap = binding["assets"]
+            catalog = load_catalog_with_local(binding["catalog"], ap)
+            provider, requested = receipt["provider"], receipt["requested"]
+            observed = _worker_observation(evidence, provider, catalog, _assets_at(ap))
+            required = set(receipt.get("mismatches", ()))
+            if preflight["tier_sensitive"]:
+                required.add("tier")
+            differences, unknowns = _worker_comparison(requested, observed, required)
+            status = "mismatch" if differences else "unsupported" if unknowns else "match"
+            if receipt.get("observed") == observed:
+                return _worker_readback_action(status, differences)
+            if receipt.get("status") in ("match", "unsupported"):
+                _action("this receipt already has a completed read-back; use a new receipt for another operation")
+                return 3
+            # Deduplicate retries if the ledger append succeeded and saving the receipt failed.
+            ordinal = receipt.get("observation", 0) + 1
+            row = {"id": receipt["id"], "operation": binding["operation"], "observation": ordinal,
+                   "requested": requested, "preflight": preflight, "observed": observed, "status": status}
+            role = binding["role"] or ("reviewer" if binding["implementer"] else "implementer")
+            actual_tier = observed["tier"] if observed["tier"] in SERVICE_TIERS else requested["tier"]
+            values = dict(vars(a), role=role, ref=binding["ref"], assets=ap, catalog=binding["catalog"],
+                          ledger=binding["ledger"], provider=provider, model=receipt["model"],
+                          effort=requested["effort"], service_tier=actual_tier, ui=binding["ui"],
+                          complexity=binding["complexity"], risk=binding["risk"],
+                          surface_rule=binding["surface_rule"], provisional=receipt["provisional"],
+                          requested=f"{provider}:{receipt['model']}@{requested['effort']}")
+            if (observed["instance"] and observed["model"] and observed["effort"] in EFFORT_ORDER):
+                values["effective"] = f"{observed['instance']}:{observed['model']}@{observed['effort']}"
+            rc = log_cmd(argparse.Namespace(**values), dispatch=row)
+            if rc:
+                return rc
+            receipt.update(observed=observed, status=status, observation=ordinal, mismatches=differences)
+            _save_worker_receipt(path, receipt)
+            return _worker_readback_action(status, differences)
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"error: {exc}")
+        _action("check the receipt, ledger path and adapter read-back, then rerun log")
+        return 1
 
 
 def _parse_pool_busy(raw):
@@ -7387,8 +7644,10 @@ def _ledger_entries(ledger_path, strict=False, validate=False):
 _entry_role = lambda e: e.get("role") if e.get("role") in (*VALID_ROLES, "unknown") else "implementer"  # noqa: E731
 
 
-def log_cmd(a):
+def log_cmd(a, dispatch=None):
     _begin(a)
+    if dispatch is None and (_opt_str(a, "receipt") or _opt_str(a, "read_back")):
+        return _log_dispatch_receipt(a)
     now = get_now(_opt_str(a, "now"))
     ap = _opt_str(a, "assets") or def_assets()
     ledger_path = _opt_str(a, "ledger") or def_ledger(ap)
@@ -7490,7 +7749,7 @@ def log_cmd(a):
     inherited = []
     if event == "select":
         missing = [f"--{k}" for k in core_fields if _opt_str(a, k) is None]
-        if missing:
+        if missing and dispatch is None:
             print(f"error: select requires {', '.join(missing)}")
             _action(f"rerun log with {', '.join(missing)}")
             return 1
@@ -7530,6 +7789,10 @@ def log_cmd(a):
         "outcome": outcome,
         "findings": _opt_int(a, "findings"),
     }
+    if dispatch is not None:
+        entry["dispatch"] = dispatch
+        if dispatch["status"] == "mismatch":
+            entry["mismatch"] = True
     if handback:
         entry["handback"] = True
     if surface_rule:
@@ -7601,12 +7864,14 @@ def log_cmd(a):
             warnings.append(f'warning: --outcome {outcome} logged without --failure-class; rerun orch.py failure "<error>" --ref {clean_ref or "<ref>"} for the flags')
     if entry.get("select_missing") and clean_ref:
         warnings.append(f"warning: complete for {clean_ref} ({role}) has no earlier select; run ledger-check")
-    if event == "select" and surface in ("subagent", "conversation") and ("requested" not in entry or "effective" not in entry):
+    if dispatch is None and event == "select" and surface in ("subagent", "conversation") and (
+        "requested" not in entry or "effective" not in entry
+    ):
         warnings.append("warning: post-dispatch check missing: after dispatch, log the select with --requested/--effective (references/harnesses.md, **Requested vs effective model (after every dispatch)**)")
     if event == "complete" and clean_ref and prior_complete and prior_complete.get("outcome") != "incomplete":
         warnings.append(f"warning: {clean_ref} ({role}) already has a complete for this attempt (outcome {prior_complete.get('outcome')}); "
                         "history keeps the latest — log one complete per attempt, after the review gate")
-    if ("requested" in entry and "effective" in entry and entry["effective"] != entry["requested"]
+    if (dispatch is None and "requested" in entry and "effective" in entry and entry["effective"] != entry["requested"]
             and (not entry["effective"].endswith("@unknown")
                  or entry["effective"].rpartition("@")[0] != entry["requested"].rpartition("@")[0])):
         entry["mismatch"] = True
@@ -7617,6 +7882,8 @@ def log_cmd(a):
     # Generated phase refs identify one selection and closure, including replay after a handback.
     keys = ("event", "repo", "ref", "role")
     dedup_keys = (*keys, "outcome", "run_id") if outcome == "incomplete" else keys if managed_phase else ()
+    if dispatch is not None:
+        dedup_keys = ("dispatch",)
     if not _append_ledger(ledger_path, entry, dedup_keys):
         if outcome == "incomplete":
             _action("this handback is already logged; use a new --run-id for a different turn before rerunning escalate")
@@ -15406,8 +15673,10 @@ def build_parser():
     sub = ap.add_subparsers(dest="cmd", required=True, metavar="<command>")  # the docstring lists the commands
     for n in EXAMPLES:
         usage = (
-            "orch.py log [options] [--event select|complete|friction|retro] [--handback] [--category SLUG --severity P0-P3 --note TEXT] [--phase start [--if-due [--closed-issue REF]] | --claim ID [--defer-rows N,...]] [--ui] [--surface subagent|conversation] [--surface-rule RULE] [--service-tier default|fast] [--repo NAME] [--repo-dir DIR] [--assets F] [--catalog F] [--ledger F] [--now ISO] [--full]"
+            "orch.py log [options] [--receipt FILE --read-back FILE] [--event select|complete|friction|retro] [--handback] [--category SLUG --severity P0-P3 --note TEXT] [--phase start [--if-due [--closed-issue REF]] | --claim ID [--defer-rows N,...]] [--ui] [--surface subagent|conversation] [--surface-rule RULE] [--service-tier default|fast] [--repo NAME] [--repo-dir DIR] [--assets F] [--catalog F] [--ledger F] [--now ISO] [--full]"
             if n == "log"
+            else "orch.py select [options] [--receipt FILE [--operation dispatch|resume] [--before-dispatch FILE]]"
+            if n == "select"
             else "orch.py launch <spec> [options]"
             if n == "launch"
             else "orch.py defer [options] [--assets F] [--catalog F] [--now ISO]"
@@ -15464,6 +15733,9 @@ def build_parser():
             p.add_argument("--surface-rule", choices=SURFACE_RULES, metavar="RULE",
                            help=argparse.SUPPRESS if n == "log" else "rule returned by surface")
         if n == "select":
+            p.add_argument("--receipt", metavar="FILE", help=argparse.SUPPRESS)
+            p.add_argument("--operation", choices=("dispatch", "resume"), help=argparse.SUPPRESS)
+            p.add_argument("--before-dispatch", metavar="FILE", help=argparse.SUPPRESS)
             p.add_argument("--plan", metavar="FILE", help=argparse.SUPPRESS)
             p.add_argument("--plans-dir", metavar="DIR", help=argparse.SUPPRESS)
             p.add_argument("--ledger", help=argparse.SUPPRESS)
@@ -15546,6 +15818,8 @@ def build_parser():
             )
             p.add_argument("--available")
         if n == "log":
+            p.add_argument("--receipt", metavar="FILE", help=argparse.SUPPRESS)
+            p.add_argument("--read-back", metavar="FILE", help=argparse.SUPPRESS)
             p.add_argument("--ledger", help=argparse.SUPPRESS)
             p.add_argument("--catalog", help=argparse.SUPPRESS)
             p.add_argument("--event", choices=["select", "complete", "friction", "retro"], help=argparse.SUPPRESS)
