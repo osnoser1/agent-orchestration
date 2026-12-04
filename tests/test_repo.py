@@ -4,6 +4,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -94,6 +95,22 @@ def read(root, rel):
 class TestRealRepo(unittest.TestCase):
     def test_check_passes_on_this_tree(self):
         self.assertEqual(repo.run_checks(REPO_ROOT).errors, [])
+
+    def test_repo_orchestration_policy_stays_valid(self):
+        script = Path(REPO_ROOT, repo.ORCH_ENTRY)
+        result = run_cli(script, "policy", "--repo", REPO_ROOT, "--check", cwd=REPO_ROOT,
+                         capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("ok: policy valid", result.stdout)
+
+    def test_one_time_backfill_accepts_only_the_reviewed_changelog(self):
+        text = read(REPO_ROOT, repo.CHANGELOG_PATH)
+        updated = text.split("\n## ", 1)[0].rstrip() + "\n\n" + text[text.index("## 0.63.0\n"):]
+        original = re.sub(r"(?ms)^## 0\.62\.0\n.*?(?=^## 0\.60\.0\n)", "", updated)
+        self.assertTrue(repo.is_changelog_backfill(original, updated))
+        self.assertFalse(repo.is_changelog_backfill(updated, updated))
+        self.assertFalse(repo.is_changelog_backfill(original, updated + "\n## 0.58.0\n\n- Extra note.\n"))
+        self.assertFalse(repo.is_changelog_backfill(original, updated.replace("quota resets", "quota changes")))
 
     def test_self_test_fires_every_rule(self):
         buf = io.StringIO()
@@ -239,12 +256,14 @@ class TestGoldenDiff(unittest.TestCase):
 
 
 class TestRelease(unittest.TestCase):
-    def prepare(self, mode=None, fragments=()):
+    def prepare(self, mode=None, fragments=(), tagged=True):
         root = fixture_dir(self)
         for path, text in fragments:
             write(root, path, text)
-        if mode:
-            write(root, ".agents/orchestration.md", f"# Policy\n\n- release.mode: {mode}\n")
+        if mode is not None:
+            cfg = json.loads(read(root, repo.VERSIONS_PATH))
+            cfg["release"] = {"mode": mode}
+            write(root, repo.VERSIONS_PATH, json.dumps(cfg))
         repo._git_repo(root, ("-b", "trunk"))
         git(root, "config", "user.name", "fixture")
         git(root, "config", "user.email", "fixture@example.com")
@@ -254,13 +273,19 @@ class TestRelease(unittest.TestCase):
         git(remote, "init", "--bare", "-q", "-b", "trunk")
         git(root, "remote", "add", "origin", remote)
         git(root, "push", "-q", "origin", "trunk")
+        if tagged:
+            git(root, "tag", "-a", "v1.0.0", "-m", "Existing release")
+            git(root, "push", "-q", "origin", "refs/tags/v1.0.0")
         return root, remote
 
-    def run_release(self, root, publish, fail_pr=False, fail_release=False):
+    def run_release(self, root, publish, fail_pr=False, fail_release=False, overrides=None,
+                    check_fn=repo.run_checks, before_branch_push=None):
         calls, lines = [], []
 
         def run(argv, cwd):
             calls.append(tuple(argv))
+            if overrides and tuple(argv) in overrides:
+                return overrides[tuple(argv)]
             if argv == ["git", "remote", "get-url", "origin"]:
                 return 0, "https://github.com/acme/widgets.git\n"
             if argv[:3] == ["env", "GOLDEN_UPDATE=1", sys.executable]:
@@ -273,10 +298,12 @@ class TestRelease(unittest.TestCase):
                 return 1, "release not found"
             if argv[:3] == ["gh", "release", "create"]:
                 return (1, "HTTP 502") if fail_release else (0, "")
+            if before_branch_push and argv[:2] == ["git", "push"] and argv[-1].endswith(":refs/heads/trunk"):
+                before_branch_push()
             return repo.sh(argv, cwd)
 
         with patch.object(repo, "release_notice_lines", return_value=[]):
-            rc = repo.cmd_release(root, publish, run, out=lines.append)
+            rc = repo.cmd_release(root, publish, run, check_fn, out=lines.append)
         return rc, lines, calls
 
     def test_missing_or_invalid_fragments_block_publish(self):
@@ -291,7 +318,15 @@ class TestRelease(unittest.TestCase):
                 self.assertEqual(rc, 1, lines)
                 self.assertIn(expected, "\n".join(lines))
                 self.assertFalse(any(call[:2] in (("git", "commit"), ("git", "push"), ("git", "tag")) for call in calls))
-                self.assertEqual(git(remote, "tag", "--list"), "")
+                self.assertEqual(git(remote, "tag", "--list").splitlines(), ["v1.0.0"])
+
+    def test_untagged_current_version_blocks_the_next_release(self):
+        root, _ = self.prepare(fragments=((repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT),), tagged=False)
+        git(root, "tag", "v1.0.0")  # a tag that only exists locally is insufficient
+        rc, lines, calls = self.run_release(root, publish=True)
+        self.assertEqual(rc, 1, lines)
+        self.assertIn("action: tag the release commit for v1.0.0 first", lines[-1])
+        self.assertFalse(any(call[:2] in (("git", "commit"), ("git", "push"), ("git", "tag")) for call in calls))
 
     def test_release_uses_highest_bump_and_builds_one_deterministic_entry(self):
         cases = (("patch", "1.0.1"), ("minor", "1.1.0"), ("major", "2.0.0"))
@@ -329,17 +364,27 @@ class TestRelease(unittest.TestCase):
         self.assertIn("ok: release PR https://github.com/acme/widgets/pull/1", lines[-1])
         self.assertFalse(any(call[:2] in (("git", "commit"), ("git", "push")) for call in calls))
         self.assertEqual(git(remote, "rev-parse", "refs/heads/trunk"), original)
-        self.assertEqual(git(remote, "tag", "--list"), "")
-        git(remote, "update-ref", "refs/heads/trunk", release_sha.strip())
-        git(root, "pull", "--ff-only", "origin", "trunk")
-        write(root, "changes/next.md", repo.FIX_FRAGMENT)
+        self.assertEqual(git(remote, "tag", "--list").splitlines(), ["v1.0.0"])
+        git(root, "fetch", "origin", "refs/heads/release/v1.0.1")
+        write(root, "changes/next.md", repo.FIX_FRAGMENT.replace("bump: patch", "bump: minor"))
         git(root, "add", "-A")
-        git(root, "commit", "-qm", "subsequent change")
+        git(root, "commit", "-qm", "another fragment lands first")
+        git(root, "merge", "--squash", release_sha.strip())
+        git(root, "commit", "-qm", "squash merge the release")
+        squashed = git(root, "rev-parse", "HEAD")
+        repo._append(root, "README.md", "\nLater work.\n")
+        git(root, "commit", "-qam", "subsequent change")
         git(root, "push", "-q", "--no-follow-tags", "origin", "trunk")
         rc, lines, _ = self.run_release(root, publish=True)
         self.assertEqual(rc, 0, lines)
-        self.assertEqual(git(remote, "rev-parse", "refs/tags/v1.0.1^{commit}"), release_sha)
-        self.assertNotEqual(git(remote, "rev-parse", "refs/heads/trunk"), release_sha)
+        self.assertEqual(git(remote, "rev-parse", "refs/tags/v1.0.1^{commit}"), squashed)
+        self.assertNotEqual(squashed, release_sha)
+        self.assertTrue(Path(root, "changes/next.md").is_file())
+        self.assertEqual(git(remote, "tag", "--list").splitlines(), ["v1.0.0", "v1.0.1"])
+        view = ("gh", "release", "view", "v1.0.1", "--repo", "acme/widgets")
+        rc, lines, _ = self.run_release(root, publish=False, overrides={view: (0, "already published")})
+        self.assertEqual(rc, 0, lines)
+        self.assertIn("dry run v1.1.0", lines[-1])
 
     def test_commit_mode_pushes_and_resumes_at_release_creation(self):
         root, remote = self.prepare("commit", ((repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT),))
@@ -369,6 +414,84 @@ class TestRelease(unittest.TestCase):
         rc, lines, _ = self.run_release(root, publish=True)
         self.assertEqual(rc, 1, lines)
         self.assertIn("HEAD is not origin/trunk", "\n".join(lines))
+
+    def test_release_tag_guards_check_commit_and_release_status(self):
+        head, other = "a" * 40, "b" * 40
+        tag = "v1.0.1"
+        ref = f"refs/tags/{tag}"
+        local = ("git", "rev-parse", "--verify", "--quiet", ref + "^{commit}")
+        remote = ("git", "ls-remote", "--tags", "origin", ref, ref + "^{}")
+        view = ("gh", "release", "view", tag, "--repo", "acme/widgets")
+        annotated = f"{other}\t{ref}\n{head}\t{ref}^{{}}\n"
+        defaults = {local: (1, ""), remote: (0, ""), view: (1, "release not found")}
+
+        def responses(overrides):
+            answers = {**defaults, **overrides}
+            return lambda argv, _: answers[tuple(argv)]
+
+        cases = (
+            ({local: (0, other)}, "exists locally"),
+            ({remote: (0, f"{other}\t{ref}")}, "exists on origin"),
+            ({remote: (0, annotated), view: (0, "exists")}, "already exists"),
+            ({remote: (0, annotated), view: (1, "HTTP 503")}, "cannot query GitHub releases"),
+            ({remote: (0, annotated), view: (1, "repository not found")}, "cannot query GitHub releases"),
+            ({remote: (1, "not reachable")}, "not reachable"),
+        )
+        state = {"repo": "acme/widgets", "tag": tag}
+        for overrides, expected in cases:
+            with self.subTest(expected=expected), self.assertRaisesRegex(ValueError, expected):
+                repo.release_tag_steps(".", responses(overrides), state, head)
+
+        steps = repo.release_tag_steps(".", responses({remote: (0, annotated)}), state, head)
+        self.assertEqual([step[1:3] for step in steps], [["tag", "-a"], ["release", "create"]])
+        steps = repo.release_tag_steps(".", responses({local: (0, head)}), state, head)
+        self.assertEqual([step[1:3] for step in steps], [["push", "--no-follow-tags"], ["release", "create"]])
+
+    def test_release_preconditions_block_publish_before_writes(self):
+        root, _ = self.prepare(fragments=((repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT),))
+        failing_report = repo.Report()
+        failing_report.error("links", "missing file")
+        cases = (
+            ({("git", "ls-remote", "--symref", "origin", "HEAD"): (1, "origin unreachable")}, repo.run_checks, "origin unreachable"),
+            ({("git", "ls-remote", "--symref", "origin", "HEAD"): (0, "")}, repo.run_checks, "cannot discover the default branch"),
+            ({("git", "remote", "get-url", "origin"): (0, "/tmp/remote")}, repo.run_checks, "cannot derive owner/repo"),
+            ({}, lambda _: failing_report, "check has 1 error(s)"),
+        )
+        for overrides, check_fn, expected in cases:
+            with self.subTest(expected=expected):
+                rc, lines, calls = self.run_release(root, publish=True, overrides=overrides, check_fn=check_fn)
+                self.assertEqual(rc, 1, lines)
+                self.assertIn(expected, "\n".join(lines))
+                self.assertFalse(any(call[:2] in (("git", "commit"), ("git", "push"), ("git", "tag")) for call in calls))
+
+    def test_release_rejects_invalid_mode_and_version_disagreement(self):
+        root, _ = self.prepare("invalid", ((repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT),))
+        repo._edit(root, ".claude-plugin/plugin.json", "1.0.0", "1.1.0")
+        git(root, "commit", "-qam", "configure invalid release")
+        git(root, "push", "-q", "origin", "trunk")
+        rc, lines, _ = self.run_release(root, publish=True)
+        self.assertEqual(rc, 1, lines)
+        output = "\n".join(lines)
+        self.assertIn("set release.mode to pr or commit in tools/versions.json", output)
+        self.assertIn("versions are not in sync", output)
+
+    def test_commit_mode_push_failure_leaves_the_remote_untouched(self):
+        root, remote = self.prepare("commit", ((repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT),))
+        competitor = tempfile.mkdtemp(prefix="test-release-competing-")
+        self.addCleanup(shutil.rmtree, competitor, True)
+        git(competitor, "clone", "-q", remote, ".")
+        repo._append(competitor, "README.md", "\nCompeting change.\n")
+        git(competitor, "commit", "-qam", "advance trunk")
+
+        def advance():
+            git(competitor, "push", "-q", "origin", "trunk")
+
+        rc, lines, calls = self.run_release(root, publish=True, before_branch_push=advance)
+        self.assertEqual(rc, 1, lines)
+        self.assertIn("git push --no-follow-tags origin", "\n".join(lines))
+        self.assertEqual(git(remote, "rev-parse", "trunk"), git(competitor, "rev-parse", "HEAD"))
+        self.assertEqual(git(remote, "tag", "--list").splitlines(), ["v1.0.0"])
+        self.assertFalse(any(call[:2] == ("git", "tag") or call[:2] == ("gh", "release") for call in calls))
 
     def test_release_lists_only_in_progress_owners_by_default(self):
         root = Path(fixture_dir(self))
@@ -466,6 +589,22 @@ class TestBaseGuard(unittest.TestCase):
                     self.assertTrue(any(error.startswith("fragment:") and finding in error for error in errors), errors)
                     self.assertEqual(rc, 1, lines)
                     self.assertIn(finding, "\n".join(lines))
+
+    def test_changelog_pointer_headings_in_committed_fragments(self):
+        for section, valid in (("Harnesses", True), ("Missing heading", False)):
+            with self.subTest(section=section):
+                root = git_fixture(self)
+                write(root, repo.FIX_FRAGMENT_PATH,
+                      f"---\nbump: patch\n---\n\n- Dispatch: see harnesses.md under {section}.\n")
+                errors, rc, lines = self.guards(root)
+                if valid:
+                    self.assertEqual(errors, [])
+                    self.assertEqual(rc, 0, lines)
+                else:
+                    self.assertTrue(any("has no heading 'Missing heading'" in error for error in errors), errors)
+                    self.assertEqual(rc, 1, lines)
+                    self.assertIn("has no heading 'Missing heading'", "\n".join(lines))
+                    self.assertIn("--body-file <file>", lines[-1])
 
     def test_existing_fragments_cannot_be_edited_or_removed(self):
         for remove in (True, False):
@@ -648,7 +787,7 @@ class TestMarkdownRules(unittest.TestCase):
 class TestCliRule(unittest.TestCase):
     def test_mentions_come_from_code_only_with_flags_per_mention(self):
         text = (
-            "Prose orch.py nope is ignored. Run `orch.py check --full` then `repo.py bump 1.0.0 --root X`.\n"
+            "Prose orch.py nope is ignored. Run `orch.py check --full` then `repo.py release --root X`.\n"
             "```bash\n"
             "python3 scripts/orch.py select --a 1 \\\n  --b 2   # orch.py log --c\n"
             "```\n"
@@ -656,7 +795,7 @@ class TestCliRule(unittest.TestCase):
         )
         self.assertEqual(repo.cli_mentions(text), [
             (1, "orch", "check", ["--full"]),
-            (1, "repo", "bump", ["--root"]),
+            (1, "repo", "release", ["--root"]),
             (3, "orch", "select", ["--a", "--b"]),
             (7, "orch", "status", []),
         ])

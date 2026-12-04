@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import stat
 import sys
 from pathlib import Path
@@ -183,6 +184,34 @@ class PlanItems(unittest.TestCase):
         self.run_orch("board", "--mine", "owner-a", "--ack-version", version)
         self.assertNotIn("skill updated", self.run_orch("board", "--mine", "owner-a"))
         self.assertEqual(json.loads(state.read_text())["owner-a"], version)
+
+    def test_board_auto_acknowledges_only_quiet_updates(self):
+        skill = self.root / "skill"
+        shutil.copytree(ORCH.parent.parent, skill)
+        entry = skill / "SKILL.md"
+        entry.write_text(re.sub(r'(?m)^  version: "[^"]+"', '  version: "1.0.2"', entry.read_text()), encoding="utf-8")
+        (skill / "references/changelog.md").write_text(
+            "# Changelog\n\n## 1.0.2\n\n- No orchestrator-facing changes.\n"
+            "\n## 1.0.1\n\n- Updated the dispatch instructions.\n", encoding="utf-8")
+        self.plan.write_text(HEADER + "- Owner thread: owner-a\n")
+        state = self.plans / ".skill-versions.json"
+
+        def board_from(previous):
+            state.write_text(json.dumps({"owner-a": previous}), encoding="utf-8")
+            result = run_cli(skill / "scripts/orch.py", "board", "--mine", "owner-a", "--assets", self.assets,
+                             cwd=self.root, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            return result.stdout, json.loads(state.read_text())["owner-a"]
+
+        quiet, acknowledged = board_from("1.0.1")
+        self.assertNotIn("skill updated", quiet)
+        self.assertNotIn("--ack-version", quiet)
+        self.assertEqual(acknowledged, "1.0.2")
+        mixed, acknowledged = board_from("1.0.0")
+        self.assertIn("Updated the dispatch instructions.", mixed)
+        self.assertIn("--ack-version 1.0.2", mixed)
+        self.assertNotIn("No orchestrator-facing changes.", mixed)
+        self.assertEqual(acknowledged, "1.0.0")
 
     def test_finished_plan_age_and_supervision_override(self):
         self.assets.write_text("preferences:\n  board: {close_after_days: 1}\n"

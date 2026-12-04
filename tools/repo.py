@@ -371,10 +371,10 @@ def parse_fragment(path, text):
     return match[1], lines
 
 
-def release_plan(root, base, run=sh):
-    """Return the version, replacements and file modes derived entirely from a committed base."""
+def release_plan(root, base, run=sh, *, consumed=None):
+    """Build a release from the committed base, optionally using only the fragments it consumed."""
     modes = git_files(root, run, base, "changes")
-    paths = sorted(modes)
+    paths = sorted(modes if consumed is None else consumed)
     if not paths:
         return None
 
@@ -383,7 +383,7 @@ def release_plan(root, base, run=sh):
 
     fragments = []
     for path in paths:
-        if modes[path] != "100644":
+        if modes.get(path) != "100644":
             raise ValueError(f"{path}: use a regular, non-executable fragment file")
         fragments.append(parse_fragment(path, read(path)))
     level = max((level for level, _ in fragments), key=BUMP_LEVELS.index)
@@ -422,8 +422,8 @@ def release_plan(root, base, run=sh):
     return version, replacements, paths
 
 
-def mechanical_release(root, base, changed, run, head=None):
-    plan = release_plan(root, base, run)
+def mechanical_release(root, base, changed, run, head=None, *, consumed=None):
+    plan = release_plan(root, base, run, consumed=consumed)
     if plan is None:
         return None
     _, replacements, fragments = plan
@@ -443,6 +443,11 @@ def mechanical_release(root, base, changed, run, head=None):
     return plan if matches else None
 
 
+def is_changelog_backfill(original, updated):
+    """Recognize the exact one-time insertion of the v0.61.0 and v0.62.0 notes."""
+    return tuple(hashlib.sha256(text.encode()).hexdigest() for text in (original, updated)) == CHANGELOG_BACKFILL
+
+
 def check_base(root, report, base, run, head=None):
     """Check ordinary changes and recognize a mechanically generated release."""
     try:
@@ -460,6 +465,9 @@ def check_base(root, report, base, run, head=None):
 
         if not changed:
             return False
+        if head:
+            notes = git_files(root, run, head, CHANGELOG_PATH, "changes")
+            check_changelog_pointers(report, notes, read)
         cfg = json.loads(git_output(root, run, "show", f"{merge_base}:{VERSIONS_PATH}"))
         guarded = any(path.startswith(tuple(cfg["guarded_paths"])) for path in changed)
         fragment_paths = sorted(path for path in changed if path.startswith("changes/"))
@@ -477,9 +485,7 @@ def check_base(root, report, base, run, head=None):
                 pass  # report the protected edits below
             rc, original = run(["git", "show", f"{merge_base}:{CHANGELOG_PATH}"], root)
             # #164 migration. Match the exact before/after text and require the guard to ship with it.
-            migrated = (rc == 0 and "tools/repo.py" in changed
-                        and hashlib.sha256(original.encode()).hexdigest() == CHANGELOG_BACKFILL[0]
-                        and hashlib.sha256(read(CHANGELOG_PATH).encode()).hexdigest() == CHANGELOG_BACKFILL[1])
+            migrated = rc == 0 and "tools/repo.py" in changed and is_changelog_backfill(original, read(CHANGELOG_PATH))
             if not migrated:
                 report.error("fragment", f"{CHANGELOG_PATH} is updated by release; move your notes to a fragment")
 
@@ -635,6 +641,40 @@ def norm_title(s):
     return " ".join(re.sub(r"[`*]", "", s).split()).lower()
 
 
+def matches_heading(titles, title):
+    return any(t == title or t.startswith((title + " (", title + ":")) for t in titles)
+
+
+CHANGELOG_POINTER = re.compile(r"\bsee +`?((?:references/)?[\w.-]+\.md)`? +under +([^;\n]+)", re.I)
+
+
+def check_changelog_pointers(report, paths, read):
+    """Check printed 'see FILE under SECTION' pointers in release notes."""
+    cache = {}
+    for path in sorted(paths):
+        if path != CHANGELOG_PATH and not FRAGMENT_PATH.fullmatch(path):
+            continue
+        body = blank_code(strip_pr_comments(read(path)), inline=False)
+        for match in CHANGELOG_POINTER.finditer(body):
+            filename, section = match.groups()
+            target = filename if filename.startswith("references/") or filename == "SKILL.md" else "references/" + filename
+            target = SKILL_PATH + target
+            if target not in cache:
+                try:
+                    cache[target] = heading_titles(read(target))
+                except (FileNotFoundError, KeyError, ValueError):
+                    cache[target] = set()
+            titles = cache[target]
+            title = norm_title(section.rstrip(" ."))
+            # A pointer can qualify a section with a topic in parentheses.
+            name = title.split(" (", 1)[0]
+            named = (matches_heading(titles, title) or matches_heading(titles, name)
+                     or all(matches_heading(titles, part) for part in name.split(" and ")))
+            if not named:
+                lineno = body.count("\n", 0, match.start()) + 1
+                report.error("pointers", f"{path}:{lineno}: {filename} has no heading {section.rstrip(' .')!r}")
+
+
 def pointer_target(root, rel, target):
     """Repo-relative path a pointer names: a full skills/ path as is, else `references/…` in the citing skill (or any skill)."""
     if target.startswith("skills/"):
@@ -667,7 +707,7 @@ def check_pointers(root, report, md_files, texts):
                 text = texts[dest] if dest in texts else read_text(root, dest)
                 cache[dest] = (heading_titles(text), heading_slugs(text))
             titles = cache[dest][0]
-            named = title is None or any(t == title or t.startswith((title + " (", title + ":")) for t in titles)
+            named = title is None or matches_heading(titles, title)
             if not named or (anchor is not None and anchor not in cache[dest][1]):
                 report.error("pointers", "%s:%d: pointer to %s %s has no such heading" % (rel, lineno, target, shown))
 
@@ -1006,6 +1046,7 @@ def run_checks(root, base=None, run=sh, terms_file=None):
     check_harnesses(root, report)
     check_links(root, report, md_files, texts)
     check_pointers(root, report, md_files, texts)
+    check_changelog_pointers(report, texts, texts.__getitem__)
     check_budgets(root, report, texts)
     check_leaks(report, md_files, texts)
     check_private_terms(root, report, run, terms_file)
@@ -1212,13 +1253,14 @@ def pr_body_errors(body):
 
 
 def cmd_check_pr(root, base, body_file, out=print, run=sh, orch_line_warning=ORCH_LINE_WARNING, full=False):
+    retry = "check-pr --base <ref> --body-file <file>"
     if not base or base.startswith("-"):
         rc, diff = 1, ""
     else:
         rc, diff = run(["git", "diff", "--no-renames", "--numstat", base + "...HEAD", "--", SKILL_PATH], root)
     if rc:
         out("error: check-pr: cannot compare the skill paths from %r to HEAD" % base)
-        out("error: 1 problem(s); action: fetch the PR base and rerun check-pr with --base <ref>")
+        out(f"error: 1 problem(s); action: fetch the PR base and rerun {retry}")
         return 1
     delta = 0
     for line in diff.splitlines():
@@ -1231,7 +1273,7 @@ def cmd_check_pr(root, base, body_file, out=print, run=sh, orch_line_warning=ORC
         load_deltas = pr_load_deltas(root, base, run)
     except ValueError as exc:
         out(f"error: check-pr: {exc}")
-        out(f"error: 1 problem(s); action: fix {LOAD_ROUTES} or its Markdown targets and rerun check-pr")
+        out(f"error: 1 problem(s); action: fix {LOAD_ROUTES} or its Markdown targets and rerun {retry}")
         return 1
     for line in capped(load_deltas, full):
         out(line)
@@ -1240,7 +1282,7 @@ def cmd_check_pr(root, base, body_file, out=print, run=sh, orch_line_warning=ORC
     if report.errors:
         for line in report.render_compact(full):
             out(line)
-        out(report.closing("check-pr"))
+        out(report.closing(retry))
         return 1
     if mechanical:
         out("ok: mechanical release matches the pending fragments")
@@ -1256,7 +1298,7 @@ def cmd_check_pr(root, base, body_file, out=print, run=sh, orch_line_warning=ORC
     for error in errors:
         out("error: check-pr: " + error)
     if errors:
-        out("error: %d problem(s); action: fill in the PR body using .github/pull_request_template.md and rerun check-pr" % len(errors))
+        out(f"error: {len(errors)} problem(s); action: fill in the PR body using .github/pull_request_template.md and rerun {retry}")
         return 1
     out("ok: PR body has all required sections")
     return 0
@@ -1664,14 +1706,11 @@ def peeled_sha(ls_remote_out):
     return sha
 
 
-def release_mode(root):
-    path = Path(root, ".agents/orchestration.md")
-    if not path.is_file():
-        return "pr"
-    values = [value.strip() for value in re.findall(r"(?m)^- release\.mode:([^\n]*)$", path.read_text(encoding="utf-8"))]
-    if len(values) > 1 or (values and values[0] not in ("pr", "commit")):
-        raise ValueError("set release.mode to pr or commit in .agents/orchestration.md")
-    return values[0] if values else "pr"
+def release_mode(cfg):
+    settings = cfg.get("release", {})
+    if not isinstance(settings, dict) or settings.get("mode", "pr") not in ("pr", "commit"):
+        raise ValueError(f"set release.mode to pr or commit in {VERSIONS_PATH}")
+    return settings.get("mode", "pr")
 
 
 def changed_paths(root, base, head, run):
@@ -1688,7 +1727,11 @@ def pending_release_commit(root, head, run):
     parent = parent.strip()
     if rc or not parent:
         return None
-    plan = mechanical_release(root, parent, changed_paths(root, parent, commit, run), run, commit)
+    changed = changed_paths(root, parent, commit, run)
+    former = git_files(root, run, parent, "changes")
+    remaining = git_files(root, run, commit, "changes")
+    consumed = set(former) - set(remaining)
+    plan = mechanical_release(root, parent, changed, run, commit, consumed=consumed)
     return (commit, plan[0]) if plan else None
 
 
@@ -1697,7 +1740,7 @@ def release_state(root, run=sh, check_fn=run_checks):
     problems, notes = [], []
     state = {"repo": None, "steps": [], "notes": notes, "problems": problems, "plan": None}
     report = Report()
-    _, version = check_versions(root, report)
+    cfg, version = check_versions(root, report)
     if version is None:
         problems.append("versions are not in sync: " + "; ".join(report.errors or ["unreadable"]))
     rc, out = run(["git", "status", "--porcelain"], root)
@@ -1720,7 +1763,8 @@ def release_state(root, run=sh, check_fn=run_checks):
             if rc == 0 and out.strip() != branch:
                 notes.append(f"releasing from {out.strip() if out.strip() not in ('', 'HEAD') else 'detached HEAD'} at origin/{branch}")
         state["head"] = head
-        state["mode"] = release_mode(root)
+        if cfg is not None:
+            state["mode"] = release_mode(cfg)
         url = git_output(root, run, "remote", "get-url", "origin")
         match = GITHUB_REMOTE_RE.search(url.strip())
         if match:
@@ -1751,6 +1795,10 @@ def release_state(root, run=sh, check_fn=run_checks):
             problems.append("no pending change fragments or unpublished mechanical release")
             state["action"] = "merge a valid changes/<branch-slug>.md fragment into the default branch"
             return state
+        if not remote_release_tag(root, run, "v" + version):
+            problems.append(f"current version v{version} has no tag on origin")
+            state["action"] = f"tag the release commit for v{version} first"
+            return state
         version = plan[0]
         state["plan"] = plan
         state["version"] = version
@@ -1764,12 +1812,16 @@ def release_state(root, run=sh, check_fn=run_checks):
     return state
 
 
+def remote_release_tag(root, run, tag):
+    listing = git_output(root, run, "ls-remote", "--tags", "origin", f"refs/tags/{tag}", f"refs/tags/{tag}^{{}}")
+    return peeled_sha(listing)
+
+
 def release_tag_steps(root, run, state, head, allow_published=False):
     tag, repo = state["tag"], state["repo"]
     rc, local = run(["git", "rev-parse", "--verify", "--quiet", f"refs/tags/{tag}^{{commit}}"], root)
     local = local.strip() if rc == 0 else None
-    listing = git_output(root, run, "ls-remote", "--tags", "origin", f"refs/tags/{tag}", f"refs/tags/{tag}^{{}}")
-    remote = peeled_sha(listing)
+    remote = remote_release_tag(root, run, tag)
     for where, sha in (("locally", local), ("on origin", remote)):
         if sha and sha != head:
             target = f"HEAD {head[:7]}" if head else "the planned release commit"
@@ -1780,7 +1832,7 @@ def release_tag_steps(root, run, state, head, allow_published=False):
             if allow_published:
                 return None
             raise ValueError(f"release {tag} already exists")
-        if "not found" not in text.lower():
+        if text.strip().lower() != "release not found":
             raise ValueError(f"cannot query GitHub releases: {text.strip() or 'no output'}")
     steps = []
     if not local:
