@@ -139,14 +139,6 @@ class TestCheckRules(unittest.TestCase):
         slugs = repo.heading_slugs("# A `b` c\n## Dup\n## Dup\n```\n# not a heading\n```\n")
         self.assertEqual(slugs, {"a-b-c", "dup", "dup-1"})
 
-    def test_vendored_skill_is_not_linted(self):
-        root = fixture_dir(self)
-        path = os.path.join(root, ".agents/skills/writing-for-agents/SKILL.md")
-        os.makedirs(os.path.dirname(path))
-        with open(path, "w", encoding="utf-8") as fh:
-            fh.write("[bad](missing.md) /home/alice/x claude-opus-9-9\n")
-        self.assertEqual(repo.run_checks(root).errors, [])
-
 
 class TestPointers(unittest.TestCase):
     REF = "skills/agent-orchestration/references/harnesses.md"

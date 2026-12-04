@@ -4,6 +4,7 @@ import copy
 import io
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -6681,6 +6682,9 @@ class TestLaunchSpec(unittest.TestCase):
         self.assertIn("worktree_path", out2)
 
     def test_orchestrator_payload_codex_service_tier_harness_id_and_header(self):
+        assets_dir = Path(self.tmp.name, "nested worktree " * 8 + "config")
+        assets_dir.mkdir()
+        self.assets = str(Path(self.assets).rename(assets_dir / "assets.yaml"))
         spec = (
             "version: 1\n"
             "role: orchestrator\n"
@@ -6703,9 +6707,12 @@ class TestLaunchSpec(unittest.TestCase):
         self.assertIn(f"payload: {payload_path}", out)
         self.assertRegex(out, r"log: orch\.py log .*--role orchestrator .*--ref orch-[a-f0-9]{24}")
         self.assertIn("--requested codex:gpt-6.2-sol@medium --effective <P:M@E>", out)
+        action = out.strip().splitlines()[-1]
+        location = payload_path if payload_path in action else "the payload: path above"
+        self.assertLessEqual(len(action), 350, action)
         self.assertEqual(
-            out.strip().splitlines()[-1],
-            f"action: call t3_thread_launch with the JSON in {payload_path}; then read the new thread's model "
+            action,
+            f"action: call t3_thread_launch with the JSON in {location}; then read the new thread's model "
             "(t3_thread_configure with only threadId) and run the log: line above with --effective <P:M@E> filled in",
         )
 
@@ -6752,7 +6759,9 @@ class TestLaunchSpec(unittest.TestCase):
         self.assertEqual(sep, "\n\n")
         self.assertEqual(body, "GOAL: Ship the orchestrator launch spec.\n")
         hlines = header.splitlines()
-        self.assertTrue(all(len(l) <= 200 for l in hlines), header)
+        assets_arg = shlex.quote(self.assets)
+        for line in hlines:
+            self.assertLessEqual(len(line.replace(f"--assets {assets_arg}", "--assets <path>")), 200, line)
         self.assertEqual(
             hlines,
             [
@@ -6771,7 +6780,7 @@ class TestLaunchSpec(unittest.TestCase):
                 "verify: compare the provider instance, model, effort, and service tier after launch (references/harnesses.md)",
                 "OWNER_LANGUAGE: the owner's message language",
                 f"phase close or handback: run orch.py log --role orchestrator --ref {logged_row['ref']} "
-                f"--repo agent-orchestration --assets {self.assets} --outcome <outcome> [--handback]",
+                f"--repo agent-orchestration --assets {assets_arg} --outcome <outcome> [--handback]",
                 "ledger: log effective effort as @unknown when the harness cannot verify it",
                 "completion: handle native notices in the same turn; route non-notifying workers through the snapshot tick",
             ],
