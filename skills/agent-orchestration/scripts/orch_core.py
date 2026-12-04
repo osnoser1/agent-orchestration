@@ -6956,6 +6956,8 @@ def land_check_cmd(a):
         except ValueError as exc:
             _action(f"hold landing; {exc}")
             return 3
+    check_followups = (a.risk == "high" and not required) or (prepared is not None and required)
+
     def approve(action="land now"):
         if prepared is None:
             _action(action)
@@ -6972,13 +6974,13 @@ def land_check_cmd(a):
             "harness": getattr(assets, "harness", None), "available": available, "catalog": catalog,
             "families": sorted(_review_families(_exposed_review_models(catalog, assets, available))) if catalog else [],
         }
-        if not required and a.risk == "high":
+        if check_followups:
             inputs.update(hold_hours=hold_hours, followups=[fu for fu, _, _ in fus], landing_action=action)
         evidence = {"selected": selected, "rounds": rows,
                     "attestations": [attested[id(row)] for row in ready if id(row) in attested]}
         return _finish_landing(a, prepared, repo, inputs, evidence, action)
 
-    if required or a.risk in ("low", "medium"):
+    if not check_followups:
         return approve()
     if catalog is None:
         catalog = load_catalog_with_local(cpath, ap) if os.path.exists(cpath) else {"models": []}

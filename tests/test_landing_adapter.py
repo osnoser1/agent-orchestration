@@ -159,9 +159,10 @@ else:
         self.prepare()
 
     def test_pending_legacy_review_is_held_until_associated(self):
-        self.policy.write_text("- Repo-name: example\n")
         offers = ("--available", "pool-b:engine-b")
         self.write_legacy_policy(followup=True)
+        self.assertIn("associate pending review", self.prepare(*offers, rc=3))
+        self.policy.write_text("- Repo-name: example\n")
         self.assertIn("associate pending review", self.prepare(*offers, rc=3))
 
         association = {self.ref: {"repo": "example", "ref": "PR-7"}}
