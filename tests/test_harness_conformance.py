@@ -174,21 +174,27 @@ class HarnessConformance(unittest.TestCase):
             ],
         }), encoding="utf-8")
 
+        reads = root / "thread-reads.json"
+        reads.write_text(json.dumps({"threads": [{
+            "threadId": "owner-example", "worktreePath": "/example/work",
+            "model": "engine-a", "createdAt": NOW, "updatedAt": NOW,
+        }]}), encoding="utf-8")
+
         for name, rows, roles in (
             ("pool-a", [("session-a", {}), ("session-b", {}), ("session-c", {}),
                         ("session-a", {"isSidechain": True, "agentId": "session-d"})],
              ["orchestrator", "orchestrator", "unknown", "unknown"]),
             ("pool-b", [("session-d", {}), ("session-e", {}), ("missing-session", {})],
-             ["reviewer", "unknown", "unknown"]),
+             ["reviewer", "unknown", "orchestrator"]),
         ):
             sessions = root / name
             sessions.mkdir()
             (sessions / "transcripts.jsonl").write_text("".join(json.dumps(dict(
-                type="assistant", sessionId=session, requestId=f"request-{name}-{i}", timestamp=NOW,
+                type="assistant", sessionId=session, requestId=f"request-{name}-{i}", timestamp=NOW, cwd="/example/work",
                 message={"model": "engine-a", "usage": {"output_tokens": 1}}, **extra,
             )) + "\n" for i, (session, extra) in enumerate(rows)), encoding="utf-8")
             ledger = root / f"{name}.jsonl"
-            capture = run_cli(ORCH, "usage", "--from", "claude", "--sessions", sessions, "--map-from", "t3", mapping,
+            capture = run_cli(ORCH, "usage", "--from", "claude", "--sessions", sessions, "--map-from", "t3", mapping, reads,
                               "--assets", assets, "--plans-dir", plans, "--ledger", ledger, "--now", NOW,
                               cwd=root, capture_output=True, text=True)
             self.assertEqual(capture.returncode, 0, capture.stdout + capture.stderr)
@@ -196,7 +202,70 @@ class HarnessConformance(unittest.TestCase):
             captured = list(map(json.loads, ledger.read_text(encoding="utf-8").splitlines()))
             self.assertEqual([row["role"] for row in captured], roles)
 
-    def test_t3_export_rejects_schema_drift_and_protects_existing_output(self):
+    def test_codex_subagents_and_occupied_windows_do_not_inherit_parent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sessions = root / "sessions"
+            sessions.mkdir()
+            worktree = "/example/work"
+            old = "2026-11-20T19:00:00Z"
+            start = "2026-11-20T20:00:00Z"
+            mapping = root / "export.json"
+            mapping.write_text(json.dumps({"threads": [
+                {"threadId": "thread-a", "providerThreadId": "parent-session"},
+            ]}), encoding="utf-8")
+            read = root / "thread.json"
+            read.write_text(json.dumps({
+                "thread": {"threadId": "thread-a", "worktreePath": worktree},
+                "recentRuns": [
+                    {"model": "engine-a", "startedAt": old, "completedAt": old},
+                    {"model": "engine-a", "startedAt": start, "completedAt": NOW},
+                ],
+            }), encoding="utf-8")
+            (root / "plan.threads.json").write_text(json.dumps({
+                "repo": "example", "threads": [
+                    {"id": "thread-a", "ref": "#17", "state": "closed", "role": "orchestrator", "harness": "t3"},
+                ],
+            }), encoding="utf-8")
+            assets = root / "assets.yaml"
+            assets.write_text("preferences:\n  ledger:\n    usage_enabled: true\n", encoding="utf-8")
+
+            def rollout(name, timestamp, source, *, model="engine-a"):
+                records = [
+                    ("session_meta", {"id": name, "cwd": worktree, "source": source}),
+                    ("event_msg", {"type": "task_started", "turn_id": name}),
+                ]
+                if model:
+                    records.append(("turn_context", {"turn_id": name, "model": model}))
+                records.append(("event_msg", {"type": "task_complete", "turn_id": name}))
+                (sessions / f"rollout-{name}.jsonl").write_text("".join(
+                    json.dumps({"type": kind, "timestamp": timestamp, "payload": payload}) + "\n"
+                    for kind, payload in records), encoding="utf-8")
+
+            def capture(name):
+                ledger = root / f"{name}.jsonl"
+                result = run_cli(ORCH, "usage", "--from", "codex", "--sessions", sessions, "--map-from", "t3", mapping,
+                                 read, "--assets", assets, "--plans-dir", root, "--ledger", ledger, "--now", NOW,
+                                 cwd=root, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                return [row["role"] for row in map(json.loads, ledger.read_text(encoding="utf-8").splitlines())]
+
+            subagent = {"subagent": {"thread_spawn": {"parent_thread_id": "parent-session"}}}
+            rollout("parent-session", start, "cli")
+            rollout("child-session", NOW, subagent)
+            self.assertEqual(capture("parent-and-child"), ["unknown", "orchestrator"])
+
+            rollout("overlapping-session", NOW, "cli")
+            rollout("parent-session", start, "cli", model=None)
+            self.assertEqual(capture("occupied-window"), ["unknown", "unknown", "orchestrator"])
+
+            rollout("child-session", old, subagent)
+            self.assertEqual(capture("unoccupied-subagent"), ["unknown", "unknown", "orchestrator"])
+
+            rollout("older-session", old, "cli")
+            self.assertEqual(capture("older-session"), ["unknown", "orchestrator", "unknown", "orchestrator"])
+
+    def test_t3_export_skips_invalid_rows_and_protects_existing_output(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             database = root / "state.sqlite"
@@ -221,10 +290,28 @@ class HarnessConformance(unittest.TestCase):
             t3_projection(database, [("thread-example", {"nativeThreadRef": {"nativeId": "session-example"}}),
                                      ("drift-example", {"nativeThreadRef": {"differentId": "renamed"}})])
             original = database.read_bytes()
-            reject(target, "invalid thread_id or nativeThreadRef.nativeId")
+            def export(*flags):
+                result = run_cli(ORCH, "export-sessions", "--from", "t3", "--state-db", database, "--out", target,
+                                 *flags, cwd=root, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(json.loads(target.read_text(encoding="utf-8")), {"threads": [
+                    {"threadId": "thread-example", "providerThreadId": "session-example"},
+                ]})
+                self.assertIn("1 invalid row(s) skipped", result.stdout)
+                return result.stdout.splitlines()[-1]
+
+            self.assertTrue(export().startswith("action:"))
+            assets = root / "assets.yaml"
+            assets.write_text("preferences:\n  ledger:\n    session_export_skip_ratio: 0.5\n", encoding="utf-8")
+            self.assertTrue(export("--assets", assets).startswith("ok:"))
+            target.write_text("previous export", encoding="utf-8")
             reject(database, "overlaps the T3 state database")
             reject(root / "state.sqlite-wal", "overlaps the T3 state database")
             self.assertEqual(database.read_bytes(), original)
+
+            database.unlink()
+            t3_projection(database, [("drift-example", {"nativeThreadRef": {"nativeId": "bad/session"}})])
+            reject(target, "no native sessions (1 invalid row(s) skipped)")
 
     def replay_usage_attribution(self, fixture, source, root):
         paths = []

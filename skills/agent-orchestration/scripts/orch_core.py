@@ -132,14 +132,14 @@ PREFERENCE_KEYS = (
     "ledger.daily_min_baseline_rows", "ledger.daily_min_ratio", "ledger.daily_timezone", "tick.jitter_seconds",
     "ledger.friction_default_category", "ledger.friction_default_severity", "ledger.rotate_bytes",
     "ledger.usage_enabled", "ledger.usage_source_bytes", "ledger.usage_max_rows",
-    "ledger.usage_live_seconds", "ledger.context_unknown_window_ratio",
-    "history.quality_window_minutes", "history.quality_min_turns", "history.quality_signals",
+    "ledger.usage_live_seconds", "ledger.context_unknown_window_ratio", "ledger.session_export_skip_ratio",
+    "history.quality_window_minutes", "history.quality_min_turns", "history.quality_signals", "history.quality_events",
     "rebalance", "refusal.retries", "review.attest", "review.signal", "review.stop_on_regression", "worker_self_review",
     "review.after_cap_blocking", "review.after_cap_nonblocking", "review.max_self_passes",
     "review.cross_family_high_risk", "review.allow_authorized_exception", "review.authorized_exceptions",
     "owner_language", "prod_changes", "prod_window_override", "report_acks",
     "retro.bypass_severity", "retro.max_groups_per_day", "retro.min_gap_hours",
-    "relative_reset_lag_minutes",
+    "relative_reset_lag_minutes", "quota_reset_timezone",
     "board.close_after_days", "supervision.report_progress", "release.notify", "followups.expire_after_days",
 )
 QUALITY_CLAIM_EVENTS = ("stalled-tick", "board-nudge")
@@ -4570,13 +4570,19 @@ def _valid_local_instants(wall, tz):
     return [instant for instant in instants if instant.astimezone(tz).replace(tzinfo=None) == wall]
 
 
-def _absolute_reset(msg, now):
+def _quota_reset_zone(name):
+    if isinstance(name, str):
+        try:
+            return ZoneInfo(name)
+        except (ValueError, ZoneInfoNotFoundError):
+            pass
+    return None
+
+
+def _absolute_reset(msg, now, *, time_zone=None):
     tzm = re.search(r"\((UTC|GMT|[A-Za-z_][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+)+)\)", msg)
-    try:
-        from zoneinfo import ZoneInfo
-        tz = ZoneInfo(tzm.group(1)) if tzm else now.tzinfo
-    except Exception:
-        tz = now.tzinfo
+    explicit_zone = _quota_reset_zone(tzm.group(1)) if tzm else None
+    tz = explicit_zone or now.tzinfo
 
     # 2. ISO date or datetime: "2026-12-01" or "2026-12-01 08:30" or "2026-12-01T08:30:00+00:00"
     m = re.search(r"(\d{4}-\d{2}-\d{2})(?:[T\s](\d{1,2}):(\d{2})(?::(\d{2}))?(Z|[+-]\d{2}:?\d{2})?)?", msg)
@@ -4632,42 +4638,46 @@ def _absolute_reset(msg, now):
             t = t.replace(year=year + 1)
         return t
 
-    # A time without a date is meaningful only with an explicit valid zone.
-    if tzm:
-        try:
-            from zoneinfo import ZoneInfo
-            tz = ZoneInfo(tzm.group(1))
-        except Exception:
-            return None
-        m = re.search(r"\bresets?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*([ap]m)?\s*\(", msg, re.IGNORECASE)
-        if m:
-            hour, minute, meridiem = m.groups()
-            if minute is None and meridiem is None:
-                return None
-            hour, minute = int(hour), int(minute or 0)
-            if minute > 59 or (meridiem and not 1 <= hour <= 12) or (not meridiem and hour > 23):
-                return None
-            if meridiem:
-                hour = hour % 12 + (12 if meridiem.lower() == "pm" else 0)
-            local = now.astimezone(tz)
-            # Round-trip each fold; nonexistent wall times advance to the first valid minute.
-            for day_offset in range(3):
-                day = local.date() + timedelta(days=day_offset)
-                wall = datetime(day.year, day.month, day.day, hour, minute)
-                for offset in range(1441):
-                    current = wall + timedelta(minutes=offset)
-                    valid = _valid_local_instants(current, tz)
-                    future = [instant for instant in valid if instant > now]
-                    if future:
-                        return min(future).astimezone(tz)
-                    # A valid time that has passed belongs to today, not a later minute.
-                    if valid:
-                        break
+    return _time_only_reset(msg, now, explicit_zone if tzm else _quota_reset_zone(time_zone),
+                            explicit=tzm is not None)
+
+
+def _time_only_reset(msg, now, tz, *, explicit=False):
+    if tz is None:
+        return None
+    if explicit:
+        prefix, suffix = r"\bresets?\s+(?:at\s+)?", r"\s*\("
+    else:
+        prefix = r"\b(?:resets?\s+(?:at\s+)?|try again at\s+)"
+        suffix = r"(?=[^\S\r\n]*(?:$|[\r\n·•]|[.!;,](?:\s|$)))"
+    m = re.search(prefix + r"(\d{1,2})(?::(\d{2}))?\s*([ap]m)?" + suffix, msg, re.IGNORECASE)
+    if not m:
+        return None
+    hour, minute, meridiem = m.groups()
+    if minute is None and meridiem is None:
+        return None
+    hour, minute = int(hour), int(minute or 0)
+    if minute > 59 or (meridiem and not 1 <= hour <= 12) or (not meridiem and hour > 23):
+        return None
+    if meridiem:
+        hour = hour % 12 + (12 if meridiem.lower() == "pm" else 0)
+    local = now.astimezone(tz)
+    # Round-trip each fold; nonexistent wall times advance to the first valid minute.
+    for day_offset in range(3):
+        day = local.date() + timedelta(days=day_offset)
+        wall = datetime(day.year, day.month, day.day, hour, minute)
+        for offset in range(1441):
+            valid = _valid_local_instants(wall + timedelta(minutes=offset), tz)
+            future = [instant for instant in valid if instant > now]
+            if future:
+                return min(future).astimezone(tz)
+            if valid:
+                break
     return None
 
 
-def parse_reset(msg, now):
-    return _relative_reset(msg, now) or _absolute_reset(msg, now)
+def parse_reset(msg, now, *, time_zone=None):
+    return _relative_reset(msg, now) or _absolute_reset(msg, now, time_zone=time_zone)
 
 
 @contextmanager
@@ -5219,19 +5229,19 @@ def exhaust(a):
             return 1
 
     now = get_now(_opt_str(a, "now"))
+    ap = _opt_str(a, "assets") or def_assets()
+    assets = _assets_at(ap)
     relative = _relative_reset(a.message, now)
-    t = relative or _absolute_reset(a.message, now)
-    raw_note = a.message.replace('"', "'")[:200]
+    t = relative or _absolute_reset(a.message, now, time_zone=_preference(assets, "quota_reset_timezone"))
+    raw_note = " ".join(a.message.splitlines()).replace('"', "'")[:200]
     quoted_note = '"' + raw_note + '"'
     until = (t or now + timedelta(hours=1)).isoformat(timespec="seconds")
-    ap = _opt_str(a, "assets") or def_assets()
     group_arg = _opt_str(a, "group")
     model_arg = _opt_str(a, "model")
     # A per-model quota inside a shared pool (Antigravity "Individual quota reached"): lock only that model.
     individual = bool(model_arg and not group_arg and re.search(r"individual quota", a.message, re.IGNORECASE))
     unparsed_txt = "" if t else " (unparsed, +1h default)"
 
-    assets = _assets_at(ap)
     lag = _preference(assets, "relative_reset_lag_minutes")
     relative_lag = (lag if _NONNEGATIVE_INT(lag) else DEFAULT_RELATIVE_RESET_LAG_MINUTES) if relative else None
     p = None
@@ -8342,14 +8352,27 @@ def t3_sessions_cmd(a):
     except (OSError, RuntimeError, ValueError):
         return fail("output path is invalid or overlaps the T3 state database", help_command + "  # choose another --out file")
     try:
-        threads = module.t3_session_export(database)
+        threads, skipped, total = module.t3_session_export(database)
     except module.UsageError as exc:
         return fail(str(exc), usage_help + "  # use saved T3 thread reads with --map-from t3")
+    try:
+        assets = _assets_at(a.assets or def_assets())
+    except _AssetsReadError:
+        return fail("could not read assets", help_command + "  # select readable --assets")
+    limit = _process_option({}, "session_export_skip_ratio", _preference(assets, "ledger.session_export_skip_ratio"),
+                            module.SESSION_EXPORT_SKIP_RATIO, _RATIO)
     try:
         _atomic_text(target, json.dumps({"threads": threads}) + "\n")
     except (OSError, ValueError):
         return fail("could not write the session export", help_command + "  # select a writable --out file")
-    print(f"ok: exported {len(threads)} session reference(s) across {len({row['threadId'] for row in threads})} T3 thread(s)")
+    summary = f"exported {len(threads)} session reference(s) across {len({row['threadId'] for row in threads})} T3 thread(s)"
+    if skipped:
+        summary += f"; {skipped} invalid row(s) skipped"
+    if skipped / total > limit:
+        print("export-sessions: " + summary)
+        _action("supplement the partial export with saved T3 thread reads using --map-from t3")
+    else:
+        print("ok: " + summary)
     return 0
 
 
@@ -8487,6 +8510,8 @@ def _usage_history(a, ledger, role, last, assets_path):
         _action("use a positive --last and use --by model only with history --usage")
         return 1
     ref = _clean_ref(a.ref) if a.ref is not None else None
+    event_override = getattr(a, "quality_events", None)
+    event_override = event_override if isinstance(event_override, bool) else None
     module = _usage_module()
     rows, ref_repos, aliases = [], {}, {}
 
@@ -8530,10 +8555,14 @@ def _usage_history(a, ledger, role, last, assets_path):
                                       module.QUALITY_MIN_TURNS, _POSITIVE_INT)
             owners = _quality_item_owners(_plans_dir(a, assets_path), _board_options(assets, {}),
                                            canonical_repo, ref_repos) if events else {}
+            event_view = _process_option({}, "quality_events", _preference(assets, "history.quality_events"), False, _BOOL)
+            if event_override is not None:
+                event_view = event_override
             lines, warn, model, missing, unlinked = module.context_report(
                 rows, a.hide_amounts, _capped, _usage_model_resolver(a, assets_path), ratio,
                 events=events, now=get_now(a.now), window_minutes=window, minimum=minimum,
-                canonical_repo=canonical_repo, ref_repos=ref_repos, owners=owners, enabled=set(mapping.values()))
+                canonical_repo=canonical_repo, ref_repos=ref_repos, owners=owners, enabled=set(mapping.values()),
+                event_view=event_view)
         except (OSError, ValueError, _AssetsReadError):
             _action("restore access to the catalog, plans and assets, then retry history --context")
             return 1
@@ -8551,8 +8580,10 @@ def _usage_history(a, ledger, role, last, assets_path):
             closing = (f"action: log configured events with review-round, escalate or log, or enable "
                        f"preferences.ledger.usage_enabled for claims; capture {minimum} new eligible turns per bucket")
         elif warn and model:
+            event_flags = () if event_override is None else ("--quality-events" if event_override else "--no-quality-events",)
             command = _orch_command(a, "history", "--role", role, "--context",
                                     *(("--hide-amounts",) if a.hide_amounts else ()),
+                                    *event_flags,
                                     *(("--last", last) if last else ()),
                                     preserve=("ledger", "assets", "catalog", "ref", "plans_dir"),
                                     executable=("python3", os.path.join(HERE, "orch.py")))
@@ -8575,6 +8606,9 @@ def history_cmd(a):
     want = _clean_ref(_opt_str(a, "ref")) if _opt_str(a, "ref") else None
     last = _opt_int(a, "last")
     want_role = _opt_str(a, "role")
+    if isinstance(getattr(a, "quality_events", None), bool) and not _opt_bool(a, "context"):
+        _action("use --quality-events or --no-quality-events with history --context")
+        return 1
     if _opt_bool(a, "usage") or _opt_bool(a, "context"):
         return _usage_history(a, ledger_path, want_role, last, ap)
     if _opt_bool(a, "hide_amounts"):
@@ -9038,17 +9072,22 @@ _REFUSAL_FIELD = re.compile(
 )
 
 
-def classify_failure(text, now, known=(), refusals=()):
+def classify_failure(message, now, known=(), refusals=(), *, time_zone=None):
     """Return `(cls, known_hit, reset)`: class in VALID_FAILURE_CLASSES, the matching `--known` entry or None, reset datetime or None."""
+    text = " ".join(message.split())
     for entry in known:
         if entry[0].search(text):
             return "infra", entry, None
     values = [match["value"] for match in _REFUSAL_FIELD.finditer(text)]
     if values and any(rx.fullmatch(value) for rx in refusals for value in values):
         return "refusal", None, None
-    reset = parse_reset(text, now) if re.search(r"\bresets?\b", text, _I) else None
-    if reset or QUOTA_RE.search(text):
-        return "quota", None, reset or parse_reset(text, now)
+    quota = QUOTA_RE.search(text)
+    if quota or re.search(r"\bresets?\b", text, _I):
+        reset = parse_reset(text, now, time_zone=time_zone)
+        if reset is None and time_zone and message != text:
+            reset = parse_reset(message, now, time_zone=time_zone)
+        if quota or reset:
+            return "quota", None, reset
     for cls, rx in (("context-cap", CONTEXT_RE), ("infra", INFRA_RE), ("tool", TOOL_RE)):
         if rx.search(text):
             return cls, None, None
@@ -9257,7 +9296,8 @@ def prod_check_cmd(a):
 def failure_cmd(a):
     _begin(a)
     now = get_now(_opt_str(a, "now"))
-    text = " ".join((_opt_str(a, "message") or "").split())
+    message = _opt_str(a, "message") or ""
+    text = " ".join(message.split())
     if not _opt_str(a, "ref"):
         print("error: --ref <item> is required (a short label, no paths)")
         _action("rerun failure with --ref <item>")
@@ -9281,7 +9321,8 @@ def failure_cmd(a):
     assets = _assets_at(ap)
     catalog = load_catalog_with_local(_opt_str(a, "catalog") or DEF_CATALOG, ap)
     refusals = _refusal_patterns(catalog, assets, _opt_str(a, "provider"), _opt_str(a, "model"), now)
-    cls, hit, reset = classify_failure(text, now, known, refusals)
+    cls, hit, reset = classify_failure(
+        message, now, known, refusals, time_zone=_preference(assets, "quota_reset_timezone"))
     if cls == "refusal":
         return _refusal_failure(a, ledger_path, repo_dir, assets, now, ref)
     try:
@@ -10161,7 +10202,9 @@ def _process_preference_errors(assets):
         ("ledger.usage_source_bytes", _preference(assets, "ledger.usage_source_bytes"), _POSITIVE_INT, "positive integer"),
         ("ledger.usage_max_rows", _preference(assets, "ledger.usage_max_rows"), _POSITIVE_INT, "positive integer"),
         ("ledger.usage_live_seconds", _preference(assets, "ledger.usage_live_seconds"), _NONNEGATIVE_INT, "non-negative integer"),
+        ("ledger.session_export_skip_ratio", _preference(assets, "ledger.session_export_skip_ratio"), _RATIO, "number in [0, 1]"),
         ("ledger.context_unknown_window_ratio", _preference(assets, "ledger.context_unknown_window_ratio"), _RATIO, "number in [0, 1]"),
+        ("history.quality_events", _preference(assets, "history.quality_events"), _BOOL, "boolean"),
         ("history.quality_window_minutes", _preference(assets, "history.quality_window_minutes"), _POSITIVE_INT, "positive integer"),
         ("history.quality_min_turns", _preference(assets, "history.quality_min_turns"), _POSITIVE_INT, "positive integer"),
         ("history.quality_signals", _preference(assets, "history.quality_signals"),
@@ -10190,6 +10233,7 @@ def _process_preference_errors(assets):
         ("review.signal", _preference(assets, "review.signal", "none"), _review_signal, "status:<context>, label:<name>, or none"),
         ("review.attest", _preference(assets, "review.attest"), _PROCESS_CHOICES["Review-attest"].__contains__, "reviewer or orchestrator-with-run-id"),
         ("relative_reset_lag_minutes", _preference(assets, "relative_reset_lag_minutes"), _NONNEGATIVE_INT, "non-negative integer"),
+        ("quota_reset_timezone", _preference(assets, "quota_reset_timezone"), _quota_reset_zone, "IANA time zone or null"),
         ("refusal.retries", _preference(assets, "refusal.retries"), _RETRY_COUNT, "non-negative integer"),
         ("rebalance", _preference(assets, "rebalance"), _PROCESS_CHOICES["Rebalance"].__contains__, "auto, suggest, or off"),
         ("worker_self_review", _preference(assets, "worker_self_review"), _PROCESS_CHOICES["Worker-self-review"].__contains__, "none, cheap, or full"),
@@ -14184,7 +14228,7 @@ def build_parser():
         if n not in ("policy", "classify", "plan-check", "export-sessions"):
             p.add_argument("--assets", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust", "item") else None)
             p.add_argument("--now", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust", "review-round", "select", "item", "scope", "usage") else None)
-        elif n in ("policy", "classify"):
+        elif n in ("policy", "classify", "export-sessions"):
             p.add_argument("--assets")
         if n not in ("log", "surface", "classify", "plan-check", "export-sessions", "ledger-check", "retro-check", "tick", "snapshot", "board", "item", "decide", "plan", "prod-check", "report"):
             p.add_argument("--catalog", help=argparse.SUPPRESS if n in ("defer", "exhaust", "review-round") else None)
@@ -14358,6 +14402,7 @@ def build_parser():
             usage_view = p.add_mutually_exclusive_group()
             usage_view.add_argument("--usage", action="store_true", help="summarize the recorded usage metrics and provenance")
             usage_view.add_argument("--context", action="store_true", help="compare refresh costs and quality for orchestrator turns")
+            p.add_argument("--quality-events", action=argparse.BooleanOptionalAction, help="include event-weighted quality with --context")
             p.add_argument("--hide-amounts", action="store_true", help="show coverage without usage amounts")
             p.add_argument("--plans-dir", metavar="DIR", help="plan ownership for --context")
             p.add_argument("--ref", help="one item label (no paths)")

@@ -337,23 +337,15 @@ ok: no plans folder at plans; pass --plans-dir
 === board --plans-dir <TMP>/decision-plans --mine example-owner --now 2026-11-20T21:00:00Z
 rc: 0
 board: 1 plan(s), 1 item(s), 1 need the owner
-note: skill updated v0.59.0→v0.60.0; re-read SKILL.md and the listed references
-note: Owner decisions and finished plans: see supervision.md under Owner decisions and Plan closure.
-note: Child progress relays and Release notices: see supervision.md under Completion notices and Skill updates.
-note: Operational facts and visible-change reports: see SKILL.md Step 7.
-note: Follow-up expiry: see fallbacks.md under Follow-up kinds and due rule.
-acknowledge: orch.py board --ack-version 0.60.0 --mine example-owner --plans-dir <TMP>/decision-plans
+note: skill updated v0.60.0→v0.61.0; re-read SKILL.md and the listed references
+acknowledge: orch.py board --ack-version 0.61.0 --mine example-owner --plans-dir <TMP>/decision-plans
 example: Review the proposed scope | pending | - | needs owner: yes, Which scope? | review: needs-owner, blocked | plan <TMP>/decision-plans/example.md | item review | owner: example-owner
 action: bring the 1 owner decision(s) to the owner, one line each (SKILL.md Step 7); read the skill update and follow the acknowledgement above
 === board --plans-dir <TMP>/decision-plans --mine example-owner --now 2026-11-20T21:00:00Z --full
 rc: 0
 board: 1 plan(s), 1 item(s), 1 need the owner
-note: skill updated v0.59.0→v0.60.0; re-read SKILL.md and the listed references
-note: Owner decisions and finished plans: see supervision.md under Owner decisions and Plan closure.
-note: Child progress relays and Release notices: see supervision.md under Completion notices and Skill updates.
-note: Operational facts and visible-change reports: see SKILL.md Step 7.
-note: Follow-up expiry: see fallbacks.md under Follow-up kinds and due rule.
-acknowledge: orch.py board --ack-version 0.60.0 --mine example-owner --plans-dir <TMP>/decision-plans
+note: skill updated v0.60.0→v0.61.0; re-read SKILL.md and the listed references
+acknowledge: orch.py board --ack-version 0.61.0 --mine example-owner --plans-dir <TMP>/decision-plans
 example: Review the proposed scope | pending | - | needs owner: yes, Which scope? | review: needs-owner, blocked | plan <TMP>/decision-plans/example.md | item review | owner: example-owner
 plan: example | updated 0h ago | 0 lagging | owner: example-owner
 action: bring the 1 owner decision(s) to the owner, one line each (SKILL.md Step 7); read the skill update and follow the acknowledgement above

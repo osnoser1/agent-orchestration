@@ -12,6 +12,7 @@ import threading
 import unittest
 import urllib.error
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from unittest import mock
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -3296,6 +3297,25 @@ class TestQuotaPace(unittest.TestCase):
                 self.assertEqual(orch.parse_reset(message, orch.get_now(now)).astimezone(orch.timezone.utc).isoformat(), expected)
         self.assertIsNone(orch.parse_reset("resets 3:40am (Invalid/Zone)", orch.get_now(cases[0][0])))
 
+    def test_configured_zone_for_time_only_reset(self):
+        cases = (
+            ("2026-12-03T08:29:00Z", "try again at 3:40 AM", "2026-12-03T08:40:00+00:00", "Etc/GMT+5"),
+            ("2026-12-03T08:29:00Z", "resets 3:40am\nUpgrade", "2026-12-03T08:40:00+00:00", "Etc/GMT+5"),
+            ("2026-12-03T08:29:00Z", "resets 3:40am · upgrade", "2026-12-03T08:40:00+00:00", "Etc/GMT+5"),
+            ("2026-12-03T08:41:00Z", "resets 3:40am", "2026-12-04T08:40:00+00:00", "Etc/GMT+5"),
+            ("2026-12-03T08:29:00Z", "resets Dec 3, 9 AM", "2026-12-03T09:00:00+00:00", "Etc/GMT+5"),
+            ("2026-12-03T08:29:00Z", "resets 9am (UTC)", "2026-12-03T09:00:00+00:00", "Etc/GMT+5"),
+            ("2026-03-08T06:00:00Z", "resets 2:30am", "2026-03-08T07:00:00+00:00", "America/New_York"),
+            ("2026-11-01T05:45:00Z", "resets 1:30am", "2026-11-01T06:30:00+00:00", "America/New_York"),
+            ("2026-12-03T08:29:00Z", "resets 3:40am", None, None),
+            ("2026-12-03T08:29:00Z", "resets 3:40am", None, "Invalid/Zone"),
+            ("2026-12-03T08:29:00Z", "resets 3:40am (Invalid/Zone)", None, "UTC"),
+        )
+        for now, message, expected, zone in cases:
+            with self.subTest(message=message, now=now, zone=zone):
+                reset = orch.parse_reset(message, orch.get_now(now), time_zone=zone)
+                self.assertEqual(reset.astimezone(orch.timezone.utc).isoformat() if reset else None, expected)
+
     def test_confirmed_limit_without_sample_queues_instead_of_reserve(self):
         reserve = {**self.RESERVE, "observed_at": "2026-11-20T08:00:00Z"}
         for policy in ("normal", "spend-first", "preserve"):
@@ -3824,6 +3844,27 @@ class TestFailureCommand(unittest.TestCase):
         self.assertEqual(len(lines), 2, out)
         self.assertEqual(lines[0], "log: --event complete --outcome quota --failure-class quota --ref item-1")
         self.assertTrue(lines[1].startswith("action: quota (resets 2026-11-23T03:00:00-05:00): "), out)
+
+    def test_quota_failure_and_exhaust_share_the_configured_zone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            assets = Path(tmp) / "assets.yaml"
+            message = "Quota limit reached. Try again at 4:10 PM\nUpgrade for more usage."
+            for zone, reset, until in (
+                ("Etc/GMT+5", "2026-11-20T16:10:00-05:00", "2026-11-20T16:10:00-05:00"),
+                ("Invalid/Zone", "unknown", "2026-11-20T22:00:00+00:00"),
+            ):
+                with self.subTest(zone=zone):
+                    assets.write_text(f"preferences:\n  quota_reset_timezone: {zone}\n"
+                                      "providers:\n  - id: pool-a\n  - id: pool-b\n", encoding="utf-8")
+                    _, failure, _ = self.run_failure(_fail(message, ledger=str(Path(tmp) / "ledger.jsonl"),
+                                                           assets=str(assets)))
+                    self.assertEqual(failure["resets"], reset)
+                    rc, out = _run(orch.exhaust, _Args(provider="pool-a", message=message, assets=str(assets),
+                                                       now="2026-11-20T21:00:00Z"))
+                    self.assertEqual(rc, 0, out)
+                    pools = orch.load_file(assets)["providers"]
+                    self.assertEqual(pools[0]["exhausted_until"], until)
+                    self.assertNotIn("exhausted_until", pools[1])
 
     def test_quota_without_a_reset_time(self):
         _, f, _ = self.run_failure(_fail("429 Too Many Requests: rate limit exceeded"))

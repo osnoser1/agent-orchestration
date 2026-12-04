@@ -80,6 +80,36 @@ class UsageTests(unittest.TestCase):
                 self.assertIn(f"error: {flag}", result.stdout)
                 self.assertIn("action:", result.stdout.splitlines()[-1])
 
+    def test_event_weighted_context_counts_each_event_once_per_bucket(self):
+        def turn(tokens, stamp=END, ref="#17"):
+            return {"event": "usage", "role": "orchestrator", "ref": ref,
+                    "observed_at": stamp, "repo": "sample/project", "thread_key": "owner",
+                    "usage": {"context_window": {"value": 1000}, "context_input_tokens": {"value": tokens}}}
+
+        def event(stamp, result, ref="#17"):
+            return {"event": "review-round", "ts": stamp, "result": result, "ref": ref,
+                    "repo": "sample/project"}
+
+        records = [
+            event(START, "clean"), *[turn(200) for _ in range(12)], turn(800), turn(400, ref="#18"),
+            turn(800, "2026-11-20T20:05:00Z"), event("2026-11-20T20:02:00Z", "findings"),
+            event("2026-11-20T20:02:00Z", "clean"), event("2026-11-20T20:32:00Z", "clean"),
+            event("2026-11-20T20:02:00Z", "findings", ref="#18"),
+        ]
+        self.ledger.write_text("".join(json.dumps(row) + "\n" for row in records), encoding="utf-8")
+        rc, out = self.run_cli("history", "--role", "orchestrator", "--context", "--quality-events")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("0–<25%: rework 1/2", out)
+        self.assertIn("75–<100%: rework 1/3", out)
+        self.assertIn("25–<50%: rework n/a", out)
+        self.assertIn("derived 12/12", out)
+        self.assertNotIn("quality events by", self.run_cli("history", "--role", "orchestrator", "--context")[1])
+        with self.assets.open("a", encoding="utf-8") as assets:
+            assets.write("  history:\n    quality_events: true\n")
+        self.assertIn("quality events by", self.run_cli("history", "--role", "orchestrator", "--context")[1])
+        self.assertNotIn("quality events by", self.run_cli(
+            "history", "--role", "orchestrator", "--context", "--no-quality-events")[1])
+
     def test_context_locates_model_less_recovery_action(self):
         self.assertEqual(self.capture("manual", "no-model", "--estimate", "context_input_tokens=250")[0], 0)
         rc, out = self.run_cli("history", "--role", "orchestrator", "--context")
@@ -688,7 +718,7 @@ class UsageTests(unittest.TestCase):
         self.assertIn("action: raise preferences.ledger.usage_source_bytes and any lower repo Ledger limit", out)
         self.assertIn('--ledger "$usage_ledger"', out)
 
-    def test_live_transcript_preserves_inference_and_corrupt_replay_excludes_the_file(self):
+    def test_live_transcript_preserves_inference_and_corrupt_replay_keeps_ambiguity_evidence(self):
         sessions = self.root / "sessions"
         sessions.mkdir()
         (self.root / "plan.threads.json").write_text(json.dumps({
@@ -721,7 +751,7 @@ class UsageTests(unittest.TestCase):
         self.assertEqual([row["role"] for row in self.rows()], ["unknown", "orchestrator"])
 
         broken = sessions / "broken.jsonl"
-        broken.write_text(request("session-c", "/example/work") + "\n{\n" +
+        broken.write_text(request("session-c", "/elsewhere") + "\n{\n" +
                           request("session-d", "/example/work") + "\n", encoding="utf-8")
         os.utime(broken, (clock - 60, clock - 60))
         with patch.object(self, "ledger", self.root / "corrupt.jsonl"):
@@ -737,10 +767,17 @@ class UsageTests(unittest.TestCase):
         with patch.object(self, "ledger", self.root / "replay.jsonl"):
             replay = run_cli(ORCH, *argv[:-1], str(self.ledger), cwd=self.root, stdout=PIPE, stderr=PIPE, text=True)
             self.assertEqual(replay.returncode, 0, replay.stdout + replay.stderr)
-            self.assertIn("1 matched to plan threads, 1 unknown", replay.stdout)
+            self.assertIn("0 matched to plan threads, 2 unknown", replay.stdout)
             self.assertIn("1 incomplete file(s) skipped", replay.stdout)
             self.assertIn("skipped files may hide ambiguous matches", replay.stdout)
-            self.assertEqual([row["role"] for row in self.rows()], ["unknown", "orchestrator"])
+            self.assertEqual([row["role"] for row in self.rows()], ["unknown", "unknown"])
+
+        broken.write_text("{\n" + request("session-d", "/elsewhere") + "\n", encoding="utf-8")
+        os.utime(broken, (clock - 60, clock - 60))
+        with patch.object(self, "ledger", self.root / "unambiguous.jsonl"):
+            rc, out = self.run_cli("usage", *args, "--skip-incomplete")
+            self.assertEqual(rc, 0, out)
+            self.assertIn("1 matched to plan threads, 1 unknown", out)
             owner = self.rows()[1]
             self.assertEqual(owner["thread_key"], sha256(b"thread-a").hexdigest())
             self.assertEqual(owner["repo"], "example")
@@ -751,6 +788,46 @@ class UsageTests(unittest.TestCase):
             self.assertEqual(rc, 0, out)
             self.assertIn("2 incomplete file(s) skipped", out)
             self.assertNotIn("live file(s)", out)
+
+    def test_damaged_codex_rollout_supplies_ambiguity_but_no_usage(self):
+        sessions = self.root / "sessions"
+        sessions.mkdir()
+        (self.root / "plan.threads.json").write_text(json.dumps({
+            "repo": "example", "threads": [
+                {"id": "thread-a", "ref": "PR-1", "state": "closed", "role": "orchestrator", "harness": "t3"},
+            ],
+        }), encoding="utf-8")
+        evidence = self.root / "thread.json"
+        evidence.write_text(json.dumps({"threads": [
+            {"threadId": "thread-a", "worktreePath": "/example/work", "model": "engine-a",
+             "createdAt": START, "updatedAt": END},
+        ]}), encoding="utf-8")
+
+        def rollout(session, cwd, damaged=False):
+            def row(kind, **payload):
+                return json.dumps({"type": kind, "timestamp": START, "payload": payload}) + "\n"
+
+            return (row("session_meta", id=session, cwd=cwd) + ("{\n" if damaged else "")
+                    + row("event_msg", type="task_started", turn_id=session)
+                    + row("turn_context", turn_id=session, model="engine-a")
+                    + row("event_msg", type="task_complete", turn_id=session))
+
+        (sessions / "rollout-usable.jsonl").write_text(rollout("session-a", "/example/work"), encoding="utf-8")
+        broken = sessions / "rollout-damaged.jsonl"
+        broken.write_text(rollout("session-b", "/example/work", damaged=True), encoding="utf-8")
+        args = ("usage", "--from", "codex", "--sessions", str(sessions), "--plans-dir", str(self.root),
+                "--map-from", "t3", str(evidence), "--skip-incomplete")
+        rc, out = self.run_cli(*args)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("1 recorded, 0 already recorded, 0 matched to plan threads, 1 unknown", out)
+        self.assertEqual([row["role"] for row in self.rows()], ["unknown"])
+
+        broken.write_text(rollout("session-b", "/elsewhere", damaged=True), encoding="utf-8")
+        with patch.object(self, "ledger", self.root / "unambiguous-codex.jsonl"):
+            rc, out = self.run_cli(*args)
+            self.assertEqual(rc, 0, out)
+            self.assertIn("1 recorded, 0 already recorded, 1 matched to plan threads, 0 unknown", out)
+            self.assertEqual([row["role"] for row in self.rows()], ["orchestrator"])
 
     def test_bulk_capacity_and_partial_rollout_retry(self):
         sessions = self.root / "sessions"
