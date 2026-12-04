@@ -21,6 +21,8 @@ preferences:
   design_checkpoints: ask                         # ask | delegate (pause for user approval on taste/design checkpoints)
   approved_emergency: []                           # model-id@effort, model-id, provider-id:*, or {target: ..., until: reset}
   approved_fast: []                                # provider IDs or {target: ..., until: "2030-01-01T22:00:00-05:00"}
+  usage:
+    flag_unapproved_fast: true                  # flag fast runs without an active approval
   usage_cache_ttl_seconds: 300                     # seconds `probe` reuses a cached Claude usage reading
   quota_reset_timezone: null                      # IANA zone to use for time-only quota messages that omit a zone
   relative_reset_lag_minutes: 60                   # earlier recorded resets `exhaust` considers for relative messages (0 uses ±2 minutes)

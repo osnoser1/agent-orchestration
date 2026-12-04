@@ -112,7 +112,7 @@ class CodexScheduling(unittest.TestCase):
         self.run_orch(*runtime, "--codex-profile", "example-profile", dispatched=True)
         self.assertEqual(self.log.read_text().splitlines()[:5],
                          [str(home), "exec", "--profile", "example-profile", "resume"])
-        self.assertFalse(any(arg.startswith("service_tier=") for arg in self.log.read_text().splitlines()))
+        self.assertIn('service_tier="default"', self.log.read_text().splitlines())
         self.log.unlink()
         lines = rollout.read_text().splitlines()
         terminal = json.loads(lines[-1])
@@ -121,11 +121,12 @@ class CodexScheduling(unittest.TestCase):
         rollout.write_text("\n".join([*lines[:-1], json.dumps(terminal)]))
         self.assertIn("check the session's current status", self.run_orch(*runtime)[-1])
 
-    def test_launch_with_default_tier_omits_override(self):
+    def test_launch_with_default_tier_pins_override(self):
         self.assets.write_text("providers:\n  - id: codex\n    status: ok\n", encoding="utf-8")
         self.run_orch(*self.launch_args())
         payload = json.loads(self.payload.read_text())
-        self.assertFalse(any(arg.startswith("service_tier=") for arg in payload["argv"]))
+        self.assertIn('service_tier="default"', payload["argv"])
+        self.assertIn("SERVICE_TIER: default", payload["message"])
 
     def test_routines_and_invalid_combinations(self):
         self.assets.write_text("preferences: {tick: {interval_minutes: 17}}\n", encoding="utf-8")

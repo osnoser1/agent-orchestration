@@ -20,6 +20,8 @@ DIRECTORY_SOURCES = ("claude", "codex")
 SOURCES = ("claude", *SINGLE_RUN_SOURCES)
 TERMINAL_T3 = ("completed", "failed", "interrupted", "cancelled", "rolled_back")
 RUN_ID = re.compile(r"[A-Za-z0-9._:-]{1,200}")
+PROVIDER_ID = re.compile(r"[A-Za-z0-9._/-]{1,200}")
+TIER_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/+-]{0,199}")
 
 
@@ -32,6 +34,9 @@ class Observation(NamedTuple):
     window: int
     requested_model: str = None
     sidechain: bool = False
+    service_tier: str = None
+    provider: str = None
+    started: str = None
 
 
 class SessionWindow(NamedTuple):
@@ -198,7 +203,9 @@ def _t3_observation(thread, run):
     if values["duration_ms"] is None:
         values["duration_ms"] = _duration(run.get("startedAt"), run.get("completedAt"))
     return Observation(run.get("runId"), run.get("threadId") or thread, run.get("completedAt"), values,
-                       run.get("executedModel"), _metric(usage.get("contextWindow"), positive=True), run.get("model"))
+                       run.get("executedModel"), _metric(usage.get("contextWindow"), positive=True), run.get("model"),
+                       service_tier=run.get("effectiveServiceTier") or usage.get("serviceTier") or run.get("serviceTier"),
+                       provider=run.get("providerInstanceId"), started=run.get("startedAt"))
 
 
 def _t3(data, run_id):
@@ -376,6 +383,7 @@ def _codex_turns(data, record=None, *, damaged=False):
     values, latest = {}, {}
     active, thread, started, model, window, cwd = None, None, None, None, None, None
     subagent = False
+    thread_tier = turn_tier = None
     for row in _jsonl_rows(data, skip_invalid=damaged):
         payload = _map(row.get("payload"))
         if row.get("type") == "session_meta":
@@ -389,7 +397,10 @@ def _codex_turns(data, record=None, *, damaged=False):
         if row.get("type") != "event_msg":
             continue
         kind = payload.get("type")
-        if kind in ("task_started", "turn_started"):
+        if kind == "thread_settings_applied":
+            thread_tier = _map(payload.get("thread_settings")).get("service_tier")
+        elif kind in ("task_started", "turn_started"):
+            turn_tier = thread_tier
             active = payload.get("turn_id")
             values, latest = {}, {}
             started, model = row.get("timestamp"), None
@@ -423,7 +434,8 @@ def _codex_turns(data, record=None, *, damaged=False):
             values.update(context_input_tokens=_metric(latest.get("input_tokens")),
                           context_cached_input_tokens=_metric(latest.get("cached_input_tokens")),
                           duration_ms=duration if duration is not None else _duration(started, row.get("timestamp")))
-            yield Observation(active, thread, row.get("timestamp"), values, model, window, sidechain=subagent)
+            yield Observation(active, thread, row.get("timestamp"), values, model, window,
+                              sidechain=subagent, service_tier=turn_tier, started=started)
             active = None
 
 
@@ -474,7 +486,8 @@ def _claude_requests(data, record=None, *, damaged=False):
         thread = row.get("agentId") if sidechain else session
         if not isinstance(model, str) or "/" in model:
             model = None
-        yield Observation(run, thread, row.get("timestamp"), metrics, model, None, sidechain=sidechain)
+        yield Observation(run, thread, row.get("timestamp"), metrics, model, None, sidechain=sidechain,
+                          service_tier=usage.get("speed"))
 
 
 def _codex(data, run_id):
@@ -534,6 +547,17 @@ def _entry(source, observation, role, ref, resolve_model, estimates=None, model=
     usage["usd"] = _field(_cost(usage, catalog_model.get("usage_usd_per_million")), "estimated")
     entry = {"event": "usage", "run_key": _run_key(source, observation.run_id), "source": source,
              "role": role, "usage": usage}
+    tier = observation.service_tier
+    if isinstance(tier, str) and (tier := tier.strip()):
+        entry["service_tier"] = tier if len(tier) <= 200 else tier[:199] + "…"
+        if started := _stamp(observation.started):
+            entry["tier_observed_at"] = started.isoformat()
+        # A local routing identifier lets supervision act on the affected thread.
+        identity = thread or observation.thread_id
+        if isinstance(identity, str) and RUN_ID.fullmatch(identity):
+            entry["tier_thread"] = identity
+        if isinstance(observation.provider, str) and PROVIDER_ID.fullmatch(observation.provider):
+            entry["provider"] = observation.provider
     if role == "orchestrator":
         if key := thread_key(thread or observation.thread_id):
             entry["thread_key"] = key

@@ -1,0 +1,203 @@
+import json
+from pathlib import Path
+from subprocess import PIPE
+import tempfile
+import unittest
+
+from tests._isolation import isolate_module as setUpModule, run_cli
+
+
+ORCH = Path(__file__).resolve().parents[1] / "skills/agent-orchestration/scripts/orch.py"
+NOW = "2026-11-20T21:00:00Z"
+START = "2026-11-20T20:00:00Z"
+
+
+class ServiceTierTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.assets = self.root / "assets.yaml"
+        self.ledger = self.root / "ledger.jsonl"
+        self.configure()
+
+    def configure(self, pools="", approval="", flag=""):
+        self.assets.write_text(
+            f"preferences:\n  ledger: {{usage_enabled: true}}\n{approval}{flag}{pools}", encoding="utf-8")
+
+    def cli(self, command, *args):
+        result = run_cli(ORCH, command, *args, "--assets", str(self.assets), "--now", NOW,
+                         cwd=self.root, stdout=PIPE, stderr=PIPE, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout
+
+    def rows(self, event):
+        return [row for line in self.ledger.read_text(encoding="utf-8").splitlines()
+                if (row := json.loads(line)).get("event") == event]
+
+    def snapshot(self, **states):
+        plans = self.root / "plans"
+        plans.mkdir(exist_ok=True)
+        path = plans / "work.threads.json"
+        path.write_text(json.dumps({"repo": "project", "threads": [
+            {"id": thread, "role": "implementer", "ref": "#42", "state": state}
+            for thread, state in states.items()
+        ]}), encoding="utf-8")
+        return path
+
+    def test_codex_settings_apply_to_next_turn_and_preserve_missing(self):
+        path = self.root / "rollout.jsonl"
+        snapshot = self.snapshot(**{"worker-a": "running"})
+
+        def event(kind, **fields):
+            return {"type": "event_msg", "timestamp": START, "payload": {"type": kind, **fields}}
+
+        def turn(turn_id, *events):
+            return [event("task_started", turn_id=turn_id), *events,
+                    event("task_complete", turn_id=turn_id)]
+
+        rows = [
+            {"type": "session_meta", "payload": {"id": "worker-a", "source": {"subagent": {}}}},
+            *turn("unknown"),
+            event("thread_settings_applied", thread_settings={"service_tier": "ultrafast"}),
+            *turn("fast", event("thread_settings_applied", thread_settings={"service_tier": "default"})),
+            *turn("standard"),
+        ]
+        path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+        for turn_id in ("unknown", "fast", "standard"):
+            self.cli("usage", "--from", "codex", "--run-id", turn_id, "--role", "implementer",
+                     "--input", str(path), "--ref", "#42")
+        self.assertEqual([row.get("service_tier") for row in self.rows("usage")], [None, "ultrafast", "default"])
+        out = self.cli("history", "--usage", "--last", "2")
+        self.assertIn("note: 1 past unapproved fast run(s) on 1 thread(s)", out)
+        self.assertTrue(out.splitlines()[-1].startswith("ok:"), out)
+        self.assertEqual(len(self.rows("friction")), 1)
+        out = self.cli("history", "--ref", "#42")
+        self.assertIn("note: 1 past unapproved fast run(s) on 1 thread(s)", out)
+        self.assertTrue(out.splitlines()[-1].startswith("ok:"), out)
+
+        out = self.cli("tick", str(snapshot))
+        self.assertNotIn("switch worker-a", out)
+
+    def test_provider_names_approval_and_tick_share_one_friction_row(self):
+        pools = "providers:\n  - {id: pool-a, probe: {kind: codex}}\n  - {id: pool-b, probe: {kind: codex}}\n"
+        self.configure(pools, "  approved_fast: [pool-a]\n")
+        (self.root / "catalog.local.yaml").write_text(
+            "quirks:\n  codex: {standard_service_tiers: [default, normal]}\n", encoding="utf-8")
+        source = self.root / "t3.json"
+        source.write_text(json.dumps({"threads": [
+            {"threadId": f"worker-{pool}", "recentRuns": [
+                {"runId": f"run-{pool}", "providerInstanceId": pool, "status": "completed",
+                 "completedAt": START, "effectiveServiceTier": "accelerated"}
+            ]} for pool in ("pool-a", "pool-b")
+        ]}), encoding="utf-8")
+        self.cli("usage", "--from", "t3", "--input", str(source))
+        snapshot = self.snapshot(**{"worker-pool-a": "running", "worker-pool-b": "running"})
+        out = self.cli("tick", str(snapshot))
+        self.assertTrue(out.splitlines()[-1].startswith("action: switch worker-pool-b to default"), out)
+        self.assertNotIn("switch worker-pool-a", out)
+        out = self.cli("history")
+        self.assertIn("note: 1 past unapproved fast run(s) on 1 thread(s)", out)
+        self.assertTrue(out.splitlines()[-1].startswith("ok:"), out)
+        self.assertEqual(len(self.rows("friction")), 1)
+        self.configure(pools, flag="  usage: {flag_unapproved_fast: false}\n")
+        self.assertNotIn("switch worker", self.cli("history", "--usage"))
+
+    def test_check_reads_codex_config_at_pool_home(self):
+        config = self.root / "config.toml"
+        config.write_text('service_tier = "priority"\n', encoding="utf-8")
+        pools = f"providers:\n  - id: pool-a\n    probe: {{kind: codex, codex_home: {self.root}}}\n"
+        self.configure(pools)
+        out = self.cli("check")
+        self.assertIn("unapproved fast tier", out)
+        self.configure(pools, "  approved_fast: [pool-a]\n")
+        self.assertNotIn("unapproved fast tier", self.cli("check"))
+
+    def test_expired_default_can_be_restored_before_any_more_dispatches(self):
+        config = self.root / "config.toml"
+        config.write_text('service_tier = "priority"\n', encoding="utf-8")
+        pools = f"providers:\n  - id: pool-a\n    probe: {{kind: codex, codex_home: {self.root}}}\n"
+        self.configure(pools, f"  approved_fast: [{{target: pool-a, until: {NOW}}}]\n")
+        snapshot = self.root / "empty.threads.json"
+        snapshot.write_text('{"repo": "project", "threads": []}', encoding="utf-8")
+        for args in (("probe", "--provider", "pool-a"), ("check",), ("tick", str(snapshot))):
+            out = self.cli(*args)
+            expected = f"action: restore {config} service_tier to default (approval for pool-a expired at "
+            self.assertTrue(out.splitlines()[-1].startswith(expected), out)
+            self.assertIn("2026-11-20T21:00:00+00:00", out.splitlines()[-1])
+        self.assertEqual(config.read_text(encoding="utf-8"), 'service_tier = "priority"\n')
+        config.write_text('service_tier = "default"\n', encoding="utf-8")
+        self.assertNotIn("action: restore", self.cli("probe", "--provider", "pool-a"))
+        self.assertIn("approved_fast: []", self.assets.read_text(encoding="utf-8"))
+
+    def test_claude_speed_and_project_policy(self):
+        projects = self.root / "projects"
+        projects.mkdir()
+        row = {"type": "assistant", "sessionId": "worker-a", "requestId": "request-a",
+               "timestamp": START, "message": {"model": "claude-opus-5-5",
+                                               "usage": {"input_tokens": 9, "speed": "fast"}}}
+        (projects / "session.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
+        self.cli("usage", "--from", "claude", "--sessions", str(projects))
+        self.assertEqual(self.rows("usage")[0]["service_tier"], "fast")
+        self.snapshot(**{"worker-a": "running"})
+        self.assertIn("action: switch worker-a to default", self.cli("history"))
+        out = self.cli("history")
+        self.assertTrue(out.splitlines()[-1].startswith("ok:"), out)
+        self.assertIn("note: 1 past unapproved fast run(s) on 1 thread(s)", out)
+        policy = self.root / ".agents"
+        policy.mkdir()
+        (policy / "orchestration.md").write_text('- Usage: {"flag_unapproved_fast": false}\n', encoding="utf-8")
+        self.assertNotIn("past unapproved fast run", self.cli("history", "--usage"))
+
+    def test_history_counts_time_after_approval(self):
+        end = "2026-11-20T21:15:00Z"
+        self.configure("providers:\n  - id: codex\n",
+                       f"  approved_fast: [{{target: codex, until: {NOW}}}]\n")
+        source = self.root / "t3.json"
+        source.write_text(json.dumps({"thread": {"threadId": "worker-a"}, "recentRuns": [
+            {"runId": "run-a", "providerInstanceId": "codex", "status": "completed",
+             "startedAt": START, "completedAt": end, "effectiveServiceTier": "priority"}
+        ]}), encoding="utf-8")
+        self.cli("usage", "--from", "t3", "--input", str(source))
+        out = self.cli("history", "--usage")
+        self.assertNotIn("switch worker-a", out)
+        self.assertIn("note: 1 past unapproved fast run(s) on 1 thread(s)", out)
+        self.assertEqual(len(self.rows("friction")), 1)
+
+    def test_history_only_switches_new_active_threads(self):
+        source = self.root / "t3.json"
+        source.write_text(json.dumps({"threads": [
+            {"threadId": f"worker-{tier}", "recentRuns": [{
+                "runId": f"run-{tier}", "providerInstanceId": "codex", "status": "completed",
+                "completedAt": START, "effectiveServiceTier": tier
+            }]} for tier in ("ultrafast", "Priority", "FAST", "STANDARD", "another.tier")
+        ]}), encoding="utf-8")
+        self.snapshot(**{"worker-ultrafast": "running", "worker-Priority": "running",
+                         "worker-FAST": "closed", "worker-STANDARD": "running"})
+        self.cli("usage", "--from", "t3", "--input", str(source))
+        out = self.cli("history", "--usage")
+        self.assertEqual(sum("action:" in line for line in out.splitlines()), 1, out)
+        for thread in ("worker-ultrafast", "worker-Priority"):
+            self.assertIn(f"note: switch {thread}", out)
+        self.assertNotIn("switch worker-STANDARD", out)
+        self.assertNotIn("switch worker-FAST", out)
+        self.assertIn("2 past unapproved fast run(s) on 2 thread(s)", out)
+        out = self.cli("history", "--usage")
+        self.assertNotIn("switch worker-", out)
+        self.assertIn("4 past unapproved fast run(s) on 4 thread(s)", out)
+        self.assertTrue(out.splitlines()[-1].startswith("ok:"), out)
+
+    def test_fast_profile_warns_before_expiry(self):
+        config = self.root / "config.toml"
+        pool = f"providers:\n  - id: pool-a\n    probe: {{kind: codex, codex_home: {self.root}}}\n"
+        profile = 'profile = "worker"\nservice_tier = "STANDARD"\n[profiles.worker]\nservice_tier = "UltraFast"\n'
+        config.write_text(profile, encoding="utf-8")
+        self.configure(pool, "  approved_fast: [{target: pool-a, until: 2026-11-20T22:00:00Z}]\n")
+        snapshot = self.snapshot()
+        for args in (("check",), ("probe", "--provider", "pool-a"), ("tick", str(snapshot))):
+            out = self.cli(*args)
+            self.assertIn(f"note: {config} sets UltraFast globally; approval pool-a expires ", out)
+            self.assertNotIn("action: restore", out)
+        self.configure(pool, f"  approved_fast: [{{target: pool-a, until: {NOW}}}]\n")
+        self.assertIn("profiles.worker.service_tier to default", self.cli("check").splitlines()[-1])
+        self.assertEqual(config.read_text(encoding="utf-8"), profile)

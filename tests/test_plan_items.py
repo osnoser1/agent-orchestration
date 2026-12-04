@@ -849,9 +849,9 @@ class PlanItems(unittest.TestCase):
             self.run_orch("item", self.plan, f"Work {row['id'][-1]}", "--state", "in progress", "--thread", row["id"])
         report = self.run_orch("tick", "--from", "codex", sessions, "--mine", "example-owner", "--full")
         self.assertIn("1 finished-unreported, 1 interrupted, 1 quota, 1 slow", report)
-        self.assertIn("codex exec resume " + rows[1]["id"], report)
+        self.assertIn("""codex exec resume -c 'service_tier="<tier>"' """ + rows[1]["id"], report)
         self.assertIn("confirm the worker is still stopped on quota", report)
-        self.assertIn("codex exec resume " + rows[1]["id"],
+        self.assertIn("""codex exec resume -c 'service_tier="<tier>"' """ + rows[1]["id"],
                       self.run_orch("board", "--mine", "example-owner", "--full"))
         self.assertIn("action: none", self.run_orch("tick", "--snapshot", snapshot, "--mine", "example-owner"))
 
