@@ -9836,6 +9836,18 @@ def prod_check_cmd(a):
     return 0
 
 
+def _refusal_run_recorded(path, ref, run):
+    """True when the ledger already holds a refusal row for this ref and run ID (unreadable ledger: False)."""
+    if not run:
+        return False
+    try:
+        return any(row.get("event") == "friction" and row.get("category") == "refusal"
+                   and row.get("ref") == ref and row.get("run_id") == run
+                   for _, row in _ledger_entries(path, strict=False))
+    except (OSError, UnicodeError, ValueError):
+        return False
+
+
 def failure_cmd(a):
     _begin(a)
     now = get_now(_opt_str(a, "now"))
@@ -9869,7 +9881,8 @@ def failure_cmd(a):
     cls, hit, reset = classify_failure(message, now, known, refusals, refusal_text=refusal_text,
                                        time_zone=_preference(assets, "quota_reset_timezone"))
     evidence = _failure_evidence(message, text)
-    if cls == "refusal":
+    if cls == "refusal" or _refusal_run_recorded(ledger_path, ref, _opt_str(a, "run_id")):
+        # A run ID that already has a refusal row stays on the refusal path, whatever this call's text classifies as.
         _, family, model_family = _refusal_selectors(catalog, assets, provider, model, now)
         return _refusal_failure(a, ledger_path, repo_dir, assets, now, ref, evidence, model_family or family)
     try:

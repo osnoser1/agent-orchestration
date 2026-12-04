@@ -159,6 +159,12 @@ class OrchestrationRegressionTests(RetroWorkspace):
         self.assertEqual(rc, 1, out)
         self.assertTrue(out.endswith("error: run r1 already recorded for pool-a\naction: rerun failure with a new --run-id\n"), out)
         self.assertEqual(len(self.rows()), before)
+        # Different provider and text that is not a refusal for it: still the recorded run ID, so error, no write.
+        rc, out = self.orch("failure", "stop_reason: refusal plus other words", "--ref", "repeat", "--known", ".*=>rerun",
+                            "--provider", "pool-b", "--model", "gpt-6-2-sol", "--run-id", "r1")
+        self.assertEqual(rc, 1, out)
+        self.assertTrue(out.endswith("error: run r1 already recorded for pool-a\naction: rerun failure with a new --run-id\n"), out)
+        self.assertEqual(len(self.rows()), before)
         self.assertEqual(self.orch("log", "--event", "complete", "--ref", "repeat", "--role", "reviewer", "--outcome", "ok")[0], 0)
         before = len(self.rows())
         rc, out = self.orch(*base, "--provider", "pool-a", "--model", "gpt-6-2-sol", "--run-id", "r1", "--full")
