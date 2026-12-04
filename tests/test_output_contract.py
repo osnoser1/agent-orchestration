@@ -668,17 +668,17 @@ class OrchContract(unittest.TestCase):
             Case(
                 ["launch", ok_spec, "--no-probe", "--available", launch_avail, *w.common(assets)],
                 9, ORCH_FINAL, last="ex39", env=w.env, cwd=w.dir,
-                shows=("role: orchestrator", "requested: claudeAgent:claude-opus-5-5@high", "payload:", "receipt:"),
+                shows=("role: orchestrator", "requested: claudeAgent:claude-opus-5-5@high", "payload:", "log: orch.py log"),
             ),
             Case(
                 ["launch", long_spec, "--no-probe", "--available", long_avail, *w.common(assets)],
                 9, ORCH_FINAL, last="ex39", env=w.env, cwd=w.dir,
-                shows=("requested: claudeAgent_secondary_01:claude-opus-5-5@high", "receipt:"),
+                shows=("requested: claudeAgent_secondary_01:claude-opus-5-5@high", "log: orch.py log"),
             ),
-            Case(  # Long instance and repository names still fit in the launch receipt instructions.
+            Case(  # medium effort + long instance id + long repo: the log: line still fits (optional flags dropped, noted)
                 ["launch", long_repo_spec, "--no-probe", "--available", "claudeAgent_secondary_01:claude-opus-5-5", *w.common(assets)],
                 9, ORCH_FINAL, env=w.env, cwd=w.dir,
-                shows=("requested: claudeAgent_secondary_01:claude-opus-5-5@medium", "receipt:"),
+                shows=("requested: claudeAgent_secondary_01:claude-opus-5-5@medium", "log: orch.py log"),
             ),
             Case(["launch", bad_spec, "--no-probe", *w.common(assets)], 13, CHECK_FINAL, rc=1, last="extra14", env=w.env, cwd=w.dir),
         ]

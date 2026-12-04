@@ -4,13 +4,25 @@ Render a user timer with `scripts/orch.py schedule-codex`. Read `runs:` for the 
 
 ## Resume after quota renewal
 
-Confirm the session is stopped, run `exhaust` or `select`, and follow its action. Use the wakeup time supplied by the quota decision and the original working directory. In the launch spec, list offers for the account that owns the session. Use the block-form providers list from `assets.example.yaml` so the quota probe can update it.
+Confirm the session is stopped, run `exhaust` or `select`, and follow its action. Use the wakeup time it supplies. In the launch spec, list offers for the account that owns the session. Use the block-form providers list from `assets.example.yaml` so the quota probe can update it.
 
 ```sh
-scripts/orch.py schedule-codex resume worker-quota --at '<reset-with-offset>' --spec task.launch.yaml --session '<uuid>'
+scripts/orch.py schedule-codex resume worker-quota --at '<reset-with-offset>' --spec task.launch.yaml --session '<uuid>' --repo '<original-working-directory>' --ref '<item>'
 ```
 
-Follow the scheduled launch output for the resolved model, effort and service tier. Read `runs:` when rendering the timer to verify its command. If the rollout is unreadable, verify the stopped session before continuing manually. Pass the original `--codex-profile` for a profiled session. Cancel the timer with `systemctl --user stop worker-quota.timer` after a manual resume.
+Render with the session's `CODEX_HOME` and pass its original `--codex-profile` when profiled. Check the bound continuation in `runs:` and follow `action:`. At wakeup the timer uses the [guarded launch path](orchestrator.md#codex-cli-dispatch-and-scheduling). Rerender older resume timers.
+
+*Done when* an authorized timer has the original session and working directory, or the owner has the wakeup time for a manual resume.
+
+## Reconcile a Codex dispatch
+
+For a pending rollout or mismatch, run the printed `log:` command and follow its `action:`. A completed turn without a native turn ID records its effective settings as unknown.
+
+For a mismatch, confirm the correction is still authorized. Apply it to the original session and rerun the printed `log:` command when fresh settings appear in the rollout. Use a fresh intent after verification. The original observation stays in history. If approval or evidence is missing, report the pending correction to the owner.
+
+For an unconfirmed start, inspect the original process result and the request's JSONL under `CODEX_HOME/.orch-dispatch-output/` before any resend. Restore missing or damaged ledger records and the matching `CODEX_HOME/.orch-dispatch.json` checkpoint before retrying. A confirmed no-start allows a fresh intent. Cancel a quota timer with `systemctl --user stop worker-quota.timer` after manual recovery.
+
+*Done when* the recorded action permits continuation or the owner has the unverified fields and pending action.
 
 ## Refresh board and supervise workers
 

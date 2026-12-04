@@ -4,14 +4,13 @@ Use the local decision ledger to turn orchestration friction observed during ret
 
 ## Decision ledger (`scripts/orch.py log`)
 
-Record the attempt and its outcome.
-
-- **At selection and read-back** (Steps 3 and 4). Pass `--ref ITEM` and any `--rubric` to `select`. Use the [receipt](harnesses.md#service-tier-at-dispatch) for read-back. For a launch, use the printed ref. The receipt takes its rubric from the spec.
+Log twice per delegation:
+- **At selection** (Step 3): `python3 scripts/orch.py log --event select` with the selection flags from `log --help`, `--surface subagent|conversation`, `--role`, and `--rubric`. Populate `--requested` and `--effective` from the post-dispatch check (`references/harnesses.md`). Pass `--provisional` when the work runs below its required tier (`below_tier: proceed` or `ui_fallback: proceed`).
 - **At completion or failure** (Step 5 / 6): run `orch.py log --event complete --outcome ok|failed|quota|stall|rework --findings <n>`. For failed children, use the flags from `orch.py failure`. For orchestrators, pass `--unflagged <n>` for their own brief or plan gaps. Log one final completion per attempt after review. Record interim [early implementer handbacks](escalation.md) by run ID.
 
 For opted-in terminal runs, [capture usage](usage.md#capture) alongside the completion. Use the same capture for each completed orchestrator turn.
 
-Reuse the selection's ref for completion and friction. `log --read-back` gets its ref from the receipt.
+Pass the same `--ref <item>` on every log of an item.
 
 ## Friction and the retro loop
 
@@ -20,7 +19,7 @@ Reach this section when a child reports obstacles, a delegation or child fails (
 1. **Log friction**: use `scripts/orch.py failure "<error>" --ref <item>` for tool and worker failures, including failed dispatches. Use `scripts/orch.py log --event friction --ref <item> --note "<one line>"` for each other obstacle or owner correction. Pass `--repo <name>` outside its checkout, `--category <slug>`, and `--severity P0|P1|P2|P3` when known. Defaults are `preferences.ledger.friction_default_category: unknown` and `friction_default_severity: P3`, with same-repo `Ledger` overrides.
 2. **Check at batch close**: run `scripts/orch.py retro-check --repo <name>` and follow its `action:` line. Use the reported `unknown` share when grouping evidence for filing. Pass `--repo-dir DIR` for policy in another checkout.
 3. **Run the retro**: use [the current retro prompt](../assets/retro-prompt.md) in a fresh session for each scheduled run where supported (T3 Code uses `freshSession: true` and `bindToCurrentThread: false`). The prompt applies the start and claim guard in every harness. File one issue per verified group with evidence, fix, and `retro` and `retro:<lane>` labels. An `upstream` tracking issue needs owner approval before upstream filing.
-4. **Dispatch the issues**: run `python3 scripts/orch.py retro-check --repo <name> --dispatch <issue>` right before each start, after any required lane approval. Follow its `action:` line, include the publish lane in the brief, and use the [worker receipt](harnesses.md#service-tier-at-dispatch) for the send. Filing and dispatch share a rolling cap of 3 groups (`preferences.retro.max_groups_per_day`). Use the same issue ref at filing and dispatch so the group counts once. Then use the lane's landing authority:
+4. **Dispatch the issues**: run `python3 scripts/orch.py retro-check --repo <name> --dispatch <issue>` right before each start, after any required lane approval. Follow its `action:` line and include the publish lane in the brief. Filing and dispatch share a rolling cap of 3 groups (`preferences.retro.max_groups_per_day`). Use the same issue ref at filing and dispatch so the group counts once. Then use the lane's landing authority:
 
    | Lane | Publish and land |
    |---|---|

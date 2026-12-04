@@ -58,9 +58,9 @@ import posixpath
 import shlex
 import stat
 import uuid
-from contextlib import contextmanager, nullcontext, redirect_stderr, suppress
+from contextlib import contextmanager, redirect_stderr, suppress
 from datetime import datetime, timedelta, timezone, date
-from functools import lru_cache, wraps
+from functools import lru_cache
 from importlib.util import module_from_spec, spec_from_file_location
 from typing import Literal, NamedTuple, Optional, TypedDict
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -152,7 +152,7 @@ PREFERENCE_KEYS = (
     "board.close_after_days", "supervision.report_progress", "release.notify", "followups.expire_after_days",
 )
 QUALITY_CLAIM_EVENTS = ("stalled-tick", "board-nudge")
-NON_ATTEMPT_EVENTS = (*QUALITY_CLAIM_EVENTS, "escalate", "friction", "retro", "dispatch", "filing", "review-round", "self-review", "report", "implementation", "usage")
+NON_ATTEMPT_EVENTS = (*QUALITY_CLAIM_EVENTS, "escalate", "friction", "retro", "dispatch", "filing", "review-round", "self-review", "report", "implementation", "usage", "codex-dispatch")
 REVIEW_RESULTS = ("clean", "findings", "regression", "design-gap")
 REVIEW_BLOCKING_CLASSES = ("regression-vs-base", "security", "data-loss")
 REVIEW_NONBLOCKING_CLASSES = ("follow-up", "accepted-risk")
@@ -2246,7 +2246,7 @@ def _implementer_provider(catalog, impl_id, available, model):
 
 
 def _review_discovery(a):
-    raw = _opt_str(a, "review_discovery", None if _opt_bool(a, "from_launch_spec") else _opt_str(a, "available"))
+    raw = _opt_str(a, "review_discovery", _opt_str(a, "available"))
     return [pair.strip() for pair in raw.split(",") if pair.strip()] if raw is not None else None
 
 
@@ -2318,8 +2318,7 @@ def _eval_select_reviewer(
     detail(f"tier {tier} (>= {floors[tier]}); reviewer tier {rt} (>= {floors[rt]})")
     detail(f"implementer (given): {m['family']} / {m['id']}" if exposed is None or m in exposed
            else "implementer: previous implementation")
-    review_policy = getattr(a, "review_policy", None)
-    avail = _review_availability(a, avail, review_policy if isinstance(review_policy, dict) else None)
+    avail = _review_availability(a, avail)
     pick, wait, meet, notes, reasons = choose_reviewer(
         catalog, assets, avail, floors, rt, now, m, fail_on_low, a.risk, below_tier_mode,
         impl_below_tier=impl_baseline is None, impl_effort=impl_effort,
@@ -2358,8 +2357,6 @@ def _eval_select_reviewer(
             "action": act,
             "followup_suffix": fu_suffix,
             "reviewer_suffix": reviewer_suffix,
-            "reviewer_degradation": (f"reviewer degraded: {why} (step {pick[0]}); state it in the report"
-                                     if (why := _reviewer_why(rt, pick, m, floors[rt], native_review=native_review)) else None),
             "candidate": pick[1],
             "provider": pick[1]["provider"],
             "reviewer_stage": pick[0],
@@ -2776,8 +2773,8 @@ def _eval_select_orchestrator(a, catalog, assets, avail, floors, now, ap=None, a
 
     _, same_rungs, switch_rung, extra_notes, info = _compute_orchestrator_ladder(
         catalog, assets, avail, floors, coord, now, fail_on_low=fail_on_low,
-        ladder_override=_opt_str(a, "launch_ladder") or _opt_list(a, "launch_ladder") or None,
-        max_escalations_override=_opt_int(a, "launch_max_escalations"),
+        ladder_override=_opt_str(a, "ladder_override") or _opt_list(a, "ladder_override") or None,
+        max_escalations_override=_opt_int(a, "max_escalations_override"),
     )
     tier, floor, stop_rc = info["tier"], info["floor"], info["rc"]
     if stop_rc != 0:
@@ -2817,18 +2814,10 @@ def _eval_select_orchestrator(a, catalog, assets, avail, floors, now, ap=None, a
     if not phase:
         lines.extend(_picked_pace_notes(same_rungs[0], len(same_rungs) + bool(switch_rung)))
     lines.extend(_note_lines(extra_notes))
-    selected, phase_act = same_rungs[0], None
+    phase_act = None
     if phase:
-        pair, _ = _match_catalog_offer(avail, _catalog_model_resolver(catalog), cur[0], cur[1])
-        p, _, model = pair.partition(":")
-        line, phase_act, effort = _phase_effort(catalog, assets, _orchestrator_prefs(assets)[0], phase, (p, model, cur[2]), now)
+        line, phase_act = _phase_effort(catalog, assets, _orchestrator_prefs(assets)[0], phase, cur, now)
         lines.append(line)
-        picked, notes, _ = candidates(catalog, assets, [pair], 0, floors, now,
-                                           fail_on_low=fail_on_low, pick_top=True, exclude_coordinator=True)
-        if not picked or effort in picked[0]["blocked_efforts"] or _rung_score(picked[0]["model"], effort) is None:
-            lines.extend(_note_lines(notes))
-            return _stop(3, "hold", "hold this phase change; rerun select with a usable current rung")
-        selected = {**picked[0], "effort": effort, "score": _rung_score(picked[0]["model"], effort)}
     act = phase_act or (
         f"launch the orchestrator on {_dispatch_ref(same_rungs[0])}; "
         "climb the ladder only on an escalation trigger (references/escalation.md)"
@@ -2836,15 +2825,15 @@ def _eval_select_orchestrator(a, catalog, assets, avail, floors, now, ap=None, a
     )
     return {
         "rc": 0,
-        "kind": "dispatch_phase" if phase else "dispatch_orchestrator",
+        "kind": "dispatch_orchestrator",
         "lines": lines,
         "action": act,
-        "candidate": selected,
-        "max_escalations": info["max_escalations"],
+        "candidate": same_rungs[0],
         "same_rungs": same_rungs,
         "switch_rung": switch_rung,
+        "max_escalations": info["max_escalations"],
         "tier": tier,
-        "provider": selected["provider"],
+        "provider": same_rungs[0]["provider"],
         "reviewer_stage": None,
         "provisional": False,
         "resume_iso": None,
@@ -2857,14 +2846,14 @@ def _rung_model(catalog, mid):
 
 
 def _phase_effort(catalog, assets, oprefs, phase, cur, now):
-    """`(line, action, effort)` for the orchestrator's effort at a phase boundary: plan keeps the base rung `cur`, review takes the
+    """`(line, action)` for the orchestrator's effort at a phase boundary: plan keeps the base rung `cur`, review takes the
     next higher rated effort (<= max_effort), supervise the next lower one (never below low); same model and provider.
     `action` is None while `preferences.orchestrator.phase_effort` is off (the line is then a note)."""
     prov, mid, eff = cur
     m = _rung_model(catalog, mid)
     here = _offer_ref(prov, mid, eff)
     if oprefs["phase_effort"] != "on":
-        return f"note: phase effort is off (preferences.orchestrator.phase_effort); stay on {here}", None, eff
+        return f"note: phase effort is off (preferences.orchestrator.phase_effort); stay on {here}", None
     allowed, emerg = _emergency_access(catalog, assets, m, prov, now)
     rated = _rated_efforts(m, emerg, max_effort=oprefs["max_effort"]) if allowed else []
     rank, cur_sc = EFFORT_ORDER.get(eff, 99), _rung_score(m, eff)
@@ -2874,7 +2863,7 @@ def _phase_effort(catalog, assets, oprefs, phase, cur, now):
     elif phase == "supervise":
         new = next((e for e, _ in reversed(rated) if EFFORT_ORDER["low"] <= EFFORT_ORDER.get(e, 99) < rank), eff)
     to = _offer_ref(prov, mid, new)
-    return f"phase effort: {phase} -> {to}", (f"at this phase boundary switch the orchestrator in place to {to}" if new != eff else f"stay on {here}"), new
+    return f"phase effort: {phase} -> {to}", (f"at this phase boundary switch the orchestrator in place to {to}" if new != eff else f"stay on {here}")
 
 
 def select_orchestrator(a, catalog, assets, avail, floors, now, ap=None, assets_exists=False):
@@ -2967,18 +2956,13 @@ def _manual_reset_selection(res, provider, scoped=False):
             "action": _manual_reset_action(provider, res["action"], scoped=scoped)}
 
 
-def _selection_inputs(a, assets_override=None):
-    now = get_now(_opt_str(a, "now"))
-    ap = _dispatch_path(_opt_str(a, "assets") or def_assets())
-    catalog = load_catalog_with_local(_opt_str(a, "catalog") or DEF_CATALOG, ap)
-    assets_exists = os.path.exists(ap)
-    assets = _asset_view(assets_override) if assets_override is not None else _assets_at(ap) if assets_exists else None
-    return catalog, assets, now, ap, assets_exists
-
-
 def _eval_select(a, record_followups=True, manual_reset=False, assets_override=None, note_pending=False):
     """Run select's exact filtering, ranking, fallback, and reviewer logic without printing."""
-    catalog, assets, now, ap, assets_exists = _selection_inputs(a, assets_override)
+    now = get_now(_opt_str(a, "now"))
+    ap = _opt_str(a, "assets") or def_assets()
+    catalog = load_catalog_with_local(DEF_CATALOG if not _opt_str(a, "catalog") else _opt_str(a, "catalog"), ap)
+    assets_exists = os.path.exists(ap)
+    assets = _asset_view(assets_override) if assets_override is not None else _assets_at(ap) if assets_exists else None
     if note_pending:
         assets = _observe_followups(ap, assets, now)
 
@@ -3036,9 +3020,9 @@ def _handback_rung(resolve, value):
     return None
 
 
-def _early_handbacks(path, resolve, now, hours, *, repo=None, ref=None):
+def _early_handbacks(path, resolve, now, hours, *, repo=None, ref=None, rows=None):
     counts = {}
-    for _, row in _ledger_entries(path):
+    for _, row in (_ledger_entries(path) if rows is None else rows):
         if row.get("event") != "complete" or row.get("outcome") != "incomplete" or _entry_role(row) != "implementer":
             continue
         if ref is not None and (row.get("repo"), _ledger_ref_key(row.get("ref"))) != (repo, ref):
@@ -3051,12 +3035,12 @@ def _early_handbacks(path, resolve, now, hours, *, repo=None, ref=None):
     return {rung: len(runs) for rung, runs in counts.items()}
 
 
-def _rank_handbacks(a, catalog, assets, ap, now):
+def _rank_handbacks(a, catalog, assets, ap, now, rows=None):
     limit = _process_option({}, "early_handback_limit", _preference(assets, "select.early_handback_limit"),
                             EARLY_HANDBACK_LIMIT, _NONNEGATIVE_INT)
     hours = _process_option({}, "early_handback_window_hours", _preference(assets, "select.early_handback_window_hours"),
                             EARLY_HANDBACK_WINDOW_HOURS)
-    counts = (_early_handbacks(_opt_str(a, "ledger") or def_ledger(ap), _catalog_model_resolver(catalog), now, hours)
+    counts = (_early_handbacks(_opt_str(a, "ledger") or def_ledger(ap), _catalog_model_resolver(catalog), now, hours, rows=rows)
               if limit else {})
 
     def rank(rows, key):
@@ -3072,7 +3056,7 @@ def _rank_handbacks(a, catalog, assets, ap, now):
     return rank
 
 
-def _eval_selection(a, catalog, assets, now, ap, assets_exists, record_followups, manual_reset):
+def _eval_selection(a, catalog, assets, now, ap, assets_exists, record_followups, manual_reset, *, ledger_rows=None):
     lines = []
     detail = lambda s: lines.append(s) if _FULL else None
     if assets is None:
@@ -3202,7 +3186,7 @@ def _eval_selection(a, catalog, assets, now, ap, assets_exists, record_followups
         prefer_family=rank_family,
         fail_on_low=bool(a.fail_on_low),
     )
-    rank = _rank_handbacks(a, catalog, assets, ap, now)
+    rank = _rank_handbacks(a, catalog, assets, ap, now, ledger_rows)
     lines.extend(rank(cands, lambda c: c["key"]))
     detail(f"tier {tier} (>= {floors[tier]})")
     native_review = len(_review_families(_exposed_review_models(catalog, assets, _review_discovery(a)))) == 1
@@ -3618,11 +3602,6 @@ def _selection_action(a, plan, decision):
 
 def select(a):
     _begin(a)
-    if _opt_str(a, "before_dispatch"):
-        return _select_dispatch_receipt(a)
-    if not _opt_str(a, "available"):
-        _action("provide --available with current discovery and rerun select")
-        return 1
     try:
         plan = _selection_plan(a)
     except (OSError, ValueError) as exc:
@@ -3630,8 +3609,6 @@ def select(a):
         return 1
     if _selection_owner_answer(a, plan[0] if plan else None):
         return 0
-    if any(_opt_str(a, key) for key in ("receipt", "operation", "destination", "request_id")):
-        return _select_dispatch_receipt(a)
     res = _eval_select(a, record_followups=True, manual_reset=True, note_pending=True)
     if rule := _opt_str(a, "surface_rule"):
         print(f"surface: {_rule_surface(rule)} ({rule})")
@@ -3642,407 +3619,6 @@ def select(a):
     else:
         _action(res["action"])
     return res["rc"]
-
-
-# ---------- dispatch attempts ----------
-_DISPATCH_DECISIONS = ("dispatch", "dispatch_reviewer", "dispatch_orchestrator", "dispatch_phase", "stage")
-
-
-@lru_cache(maxsize=1)
-def _dispatch_contract():
-    spec = spec_from_file_location("orch_dispatch", os.path.join(HERE, "orch_dispatch.py"))
-    module = module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-def _dispatch_path(path):
-    return os.path.realpath(os.path.expanduser(path))
-
-
-def _load_attempt(path):
-    return _dispatch_contract().validate_receipt(_read_json(path))
-
-
-def _save_attempt(path, receipt):
-    _atomic_text(path, json.dumps(receipt, indent=2) + "\n")
-
-
-def _requested_route(candidate, assets):
-    provider = candidate["provider"]
-    return _dispatch_contract().Route(provider, _harness_mid(candidate), candidate["effort"], candidate["service_tier"],
-                                      _pool_id(assets, provider), candidate["model"]["id"])._asdict()
-
-
-def _attempt_log_fields(a, request, assets, *, role=None, repo_dir=None, surface=None, rubric=None):
-    rule = _opt_str(a, "surface_rule")
-    return {
-        "role": role or (_opt_str(a, "role") or ("reviewer" if _opt_str(a, "implementer") else "implementer")),
-        "repo": _log_repo(None, _repo_aliases(assets), repo_dir) or "unknown",
-        "ref": _opt_str(a, "ref") or "dispatch-" + request.removeprefix("ao-"),
-        "complexity": _opt_str(a, "complexity"), "risk": _opt_str(a, "risk"),
-        "surface": surface or (_rule_surface(rule) if rule else "subagent"),
-        "surface_rule": rule, "rubric": rubric or _opt_str(a, "rubric"), "ui": _opt_bool(a, "ui"),
-    }
-
-
-def _prepare_attempt(path, a, command, request, operation, destination, res, snapshot, *, payload=None):
-    _, assets, _, ap, _ = snapshot
-    cat_path = _dispatch_path(_opt_str(a, "catalog") or DEF_CATALOG)
-    ledger = _dispatch_path(_opt_str(a, "ledger") or def_ledger(ap))
-    if path in (ledger, ap, cat_path, payload):
-        raise ValueError("use a separate path for the dispatch receipt")
-    inputs = {key: value if type(value := getattr(a, key, None)) is typ else None
-              for key, typ in _dispatch_contract().INPUTS[command].items()}
-    source = getattr(a, "discovery_source", None)
-    if isinstance(source, str):
-        inputs["available"] = source
-    if inputs["available"] and inputs["available"].startswith("@"):
-        inputs["available"] = "@" + _dispatch_path(inputs["available"][1:].lstrip())
-    required = [p for p in (ap, cat_path, os.path.join(os.path.dirname(ap), "catalog.local.yaml"),
-                            inputs.get("spec")) if p and os.path.isfile(p)]
-    candidate = res["candidate"]
-    receipt = _dispatch_contract().validate_receipt({
-        "version": 2, "id": request, "command": command, "cwd": os.getcwd(), "harness": _CURRENT_HARNESS,
-        "operation": operation, "destination": destination, "requested": _requested_route(candidate, assets),
-        "assets": ap, "catalog": cat_path, "ledger": ledger, "inputs": inputs, "required_files": required,
-        "configured_pool": bool(_provider_config(assets, candidate["provider"])), "target": res.get("target_digest"),
-        "authorization": None,
-    })
-    with _file_lock(path + ".lock"):
-        if os.path.exists(path):
-            raise ValueError("use a new receipt path for a new dispatch attempt")
-        _save_attempt(path, receipt)
-    return receipt
-
-
-def _restore_harness(handler):
-    @wraps(handler)
-    def run(a):
-        global _CURRENT_HARNESS
-        previous = _CURRENT_HARNESS
-        try:
-            return handler(a)
-        finally:
-            _CURRENT_HARNESS = previous
-    return run
-
-
-def _attempt_scope(receipt, a):
-    global _CURRENT_HARNESS
-    if receipt["cwd"] != os.getcwd() or (
-        _opt_str(a, "current_harness") not in (None, receipt["harness"])
-        or _opt_str(a, "harness") not in (None, receipt["harness"])
-    ):
-        raise ValueError("use the receipt's original checkout and harness")
-    for key in ("assets", "catalog", "ledger"):
-        if (path := _opt_str(a, key)) and _dispatch_path(path) != receipt[key]:
-            raise ValueError(f"use the receipt's original --{key}")
-    for key in ("operation", "destination", "request_id"):
-        expected = "id" if key == "request_id" else key
-        if _opt_str(a, key) not in (None, receipt[expected]):
-            raise ValueError(f"--{key.replace('_', '-')} must match the dispatch receipt")
-    _CURRENT_HARNESS = receipt["harness"]
-
-
-def _check_attempt_state(receipt):
-    if any(not os.path.isfile(path) for path in receipt["required_files"]):
-        raise ValueError("restore the configured state used by the receipt")
-    assets = _assets_at(receipt["assets"])
-    if receipt["configured_pool"] and not _provider_config(assets, receipt["requested"]["instance"]):
-        raise ValueError("restore the configured provider used by the receipt")
-    return assets
-
-
-def _attempt_input(receipt, a):
-    inputs = {**receipt["inputs"], **{key: receipt[key] for key in ("assets", "catalog", "ledger", "harness")},
-              "now": _opt_str(a, "now"), "request": receipt["id"], "full": _FULL}
-    for key, original in receipt["inputs"].items():
-        supplied = getattr(a, key, None)
-        if key != "available" and supplied not in (None, False, [], original):
-            raise ValueError(f"use the receipt's original --{key.replace('_', '-')}")
-    if (discovery := getattr(a, "discovery_source", _opt_str(a, "available"))) is not None:
-        inputs["available"] = discovery
-    sa = argparse.Namespace(**inputs)
-    _dispatch_discovery(sa)
-    return sa
-
-
-def _dispatch_discovery(a):
-    if bad := _expand_available(a):
-        raise ValueError(f"restore current offer discovery ({_show_entry(bad)}) and rerun")
-    if _opt_str(a, "available") is not None:
-        a.available = ",".join(_harness_offers(_assets_at(a.assets), _review_discovery(a)))
-
-
-def _dispatch_capture(receipt, raw, catalog, assets, *, outgoing=False):
-    def tier(value, observed_instance):
-        actual = observed_instance or route["instance"]
-        return "fast" if _is_fast_tier(catalog, assets, actual, value, family=family) else "default"
-
-    route = receipt["requested"]
-    provider = route["instance"]
-    family = (_rung_model(catalog, route["catalog_model"]) or {}).get("family")
-    tier_key = _provider_quirk(catalog, assets, provider, "t3_tier_option", family=family)
-    return _dispatch_contract().capture(raw, _effort_option_key(assets, provider), tier_key, tier,
-                                        operation=receipt["operation"], outgoing=outgoing)
-
-
-def _route_matches(route, catalog, field, actual):
-    if route[field] == actual:
-        return True
-    if field != "model" or any(sep in value for value in (actual, route["model"]) for sep in ("/", ":")):
-        return False
-    match, _ = _catalog_model_resolver(catalog)(actual, allow_prefixes=False)
-    return bool(match and match["id"] == route["catalog_model"])
-
-
-def _dispatch_required(receipt, capture, candidate, catalog, assets, now):
-    pool = _provider_config(assets, candidate["provider"])
-    family = candidate["model"].get("family")
-    backend = _map(_infer_probe(pool or {"id": candidate["provider"]})).get("kind")
-    tier = (capture.tier_control or receipt["harness"] == "codex" or backend in ("codex", "claude")
-            or candidate["service_tier"] == "fast"
-            or pool.get("service_tier", "default") != "default"
-            or _provider_quirk(catalog, assets, candidate["provider"], "t3_tier_option", family=family)
-            or _fast_multiplier(catalog, assets, candidate["provider"], now) is not None)
-    return ["tier"] if tier else []
-
-
-def _dispatch_observations(receipt):
-    return [row["dispatch"] for _, row in _raw_ledger_entries(receipt["ledger"], strict=True, validate=True)
-            if row.get("event") == "select" and _map(row.get("dispatch")).get("id") == receipt["id"]]
-
-
-def _dispatch_decision(res):
-    return res.get("candidate") and not res["rc"] and res["kind"] in _DISPATCH_DECISIONS
-
-
-def _assess_attempt(receipt, sa, snapshot, *, record):
-    catalog, assets, now, ap, exists = snapshot
-    if receipt["command"] == "launch":
-        return _resolve_launch(sa, snapshot, receipt["id"], record=record)
-    if receipt["command"] == "escalate":
-        return _eval_escalation(sa, snapshot, request=sa.request, record=record)
-    plan = _selection_plan(sa)
-    if _selection_owner_answer(sa, plan[0] if plan else None, emit=False):
-        return {"rc": 3, "lines": [], "action": "resolve the owner decision for this plan item, then rerun select"}
-    sa.ref = _opt_str(sa, "ref") or "dispatch-" + receipt["id"].removeprefix("ao-")
-    res = _eval_selection(sa, catalog, assets, now, ap, exists, record, True)
-    res["log"] = _attempt_log_fields(sa, receipt["id"], assets)
-    return res
-
-
-def _check_t3_launch_request(outgoing, planned):
-    if (not isinstance(outgoing, dict) or "settings" in outgoing
-            or not isinstance(outgoing.get("modelSelection"), dict) or not outgoing.get("projectId")):
-        raise ValueError("provide the T3 payload with projectId and its actual modelSelection")
-    if any(outgoing.get(key) != planned[key] for key in ("workspaceStrategy", "title", "clientRequestId")):
-        raise ValueError("outgoing T3 workspace, title and clientRequestId must match the receipt")
-    message = outgoing.get("message")
-    if not isinstance(message, str) or message.partition("\n\n")[2] != planned["message"].partition("\n\n")[2]:
-        raise ValueError("outgoing T3 brief must match the checked spec")
-
-
-def _authorize_attempt(path, receipt, a, outgoing=None, *, execute=False):
-    """Under the receipt lock, invalidate any unused grant and re-evaluate immediately before sending."""
-    if _map(receipt["authorization"]).get("in_flight") or _dispatch_observations(receipt):
-        _action("this request has an execution; recover its read-back with log --receipt before any retry")
-        return 3, None
-    checked_path = path + ".request.json" if receipt["command"] == "launch" and receipt["harness"] == "t3" else None
-    if receipt["authorization"] is not None:
-        receipt["authorization"] = None
-        _save_attempt(path, receipt)
-        if checked_path:
-            with suppress(FileNotFoundError):
-                os.unlink(checked_path)
-    _attempt_scope(receipt, a)
-    if isinstance(outgoing, str):
-        outgoing = _read_json(outgoing)
-    _check_attempt_state(receipt)
-    sa = _attempt_input(receipt, a)
-    snapshot = _selection_inputs(sa)
-    catalog, assets, now, *_ = snapshot
-    res = _assess_attempt(receipt, sa, snapshot, record=False)
-    if not _dispatch_decision(res):
-        for line in res["lines"]:
-            print(line)
-        _action(res["action"])
-        return res["rc"] or 3, None
-    candidate = res["candidate"]
-    route = receipt["requested"]
-    if route != _requested_route(candidate, assets) or receipt["target"] != res.get("target_digest"):
-        _action("selection or destination changed; prepare a new receipt and follow its action")
-        return 3, None
-
-    if execute:
-        outgoing = _codex_dispatch_capture(receipt, res["payload"])
-    elif receipt["command"] == "launch":
-        if receipt["harness"] == "codex":
-            raise ValueError("use launch --dispatch with this Codex receipt")
-        _check_t3_launch_request(outgoing, res["payload"])
-    capture = _dispatch_capture(receipt, outgoing, catalog, assets, outgoing=True)
-    binding = _dispatch_contract().authorize_binding(receipt, capture)
-    required = _dispatch_required(receipt, capture, candidate, catalog, assets, now)
-    emergency = (candidate["model"].get("cost") == "emergency"
-                 or candidate["effort"] in _emergency_efforts(catalog))
-    must_know = ("instance", "model", "effort", *required) if emergency or candidate["service_tier"] == "fast" else ("instance", *required)
-    mismatched = [key for key, value in capture.values.items() if value != route[key]]
-    unverified = [key for key in must_know if key not in capture.values]
-    if mismatched or unverified:
-        print("settings: " + ", ".join([*(f"{k} differs" for k in mismatched), *(f"{k} unverified" for k in unverified)]))
-        _action("establish the selected outgoing settings and repeat preflight")
-        return 3, None
-
-    # Use the same selector and snapshot to commit follow-ups for the action actually authorized.
-    res = _assess_attempt(receipt, sa, snapshot, record=True)
-    if not _dispatch_decision(res) or _requested_route(res["candidate"], assets) != route:
-        _action("selection changed while recording its obligations; repeat preflight")
-        return 3, None
-    now = get_now(_opt_str(a, "now"))
-    allowed, blocked = _emergency_access(catalog, assets, candidate["model"], route["instance"], now)
-    if (not allowed or route["effort"] in blocked
-            or _service_tier(catalog, assets, route["instance"], now)[0] != route["tier"]):
-        _action("spend authorization changed; prepare a new selection receipt")
-        return 3, None
-    if checked_path:
-        _save_attempt(checked_path, {**outgoing, "message": res["payload"]["message"]})
-    for line in res["lines"]:
-        print(line)
-    receipt["authorization"] = {"at": now.isoformat(), "binding": binding, "outgoing": capture.values,
-                                "required": required, "in_flight": execute,
-                                "decision": {"kind": res["kind"], "action": res["action"]},
-                                "log": {**res["log"], "provisional": res["provisional"]}}
-    _save_attempt(path, receipt)
-    return 0, res
-
-
-@_restore_harness
-def _select_dispatch_receipt(a):
-    try:
-        if not (path := _opt_str(a, "receipt")):
-            raise ValueError("pass --receipt FILE to select with dispatch settings")
-        path = _dispatch_path(path)
-        if evidence := _opt_str(a, "before_dispatch"):
-            with _file_lock(path + ".lock"):
-                receipt = _load_attempt(path)
-                # Load evidence after revoking the previous authorization, including an invalid JSON retry.
-                rc, res = _authorize_attempt(path, receipt, a, evidence)
-                if rc:
-                    return rc
-            action = res["action"]
-            operation = receipt["operation"]
-            if receipt["command"] == "launch":
-                print("selection: " + action)
-                print(f"checked payload: {path}.request.json")
-                action = "call t3_thread_launch now with the checked payload and apply the selection above"
-            elif res["kind"] == "dispatch_phase":
-                action = f"{operation} {_dispatch_ref(res['candidate'])} at this phase boundary with the checked settings"
-            elif operation != "dispatch" and receipt["command"] != "escalate":
-                action = re.sub(r"^(stage: )?dispatch\b", rf"\1{operation}", action)
-                action = action.replace("launch the orchestrator on ", f"{operation} the orchestrator on ", 1)
-            tail = "; then run log --receipt with same-run --read-back"
-            if len(action + tail) > PLAN_LINE_MAX - len("action: "):
-                print("selection: " + action)
-                action = f"{operation} with the checked settings and apply the selection above"
-            _action(action + tail)
-            return 0
-
-        operation = _opt_str(a, "operation") or ("switch" if _opt_str(a, "phase") else "dispatch")
-        destination = _opt_str(a, "destination")
-        if operation != "dispatch" and not destination:
-            raise ValueError("pass --destination with the thread ID for a resume or switch")
-        if _opt_str(a, "phase") and operation == "dispatch":
-            raise ValueError("use --operation switch or resume for a phase change")
-        if not _opt_str(a, "available"):
-            raise ValueError("pass current --available offers when selecting a receipt")
-        if (rubric := _opt_str(a, "rubric")) is not None and _parse_rubric(rubric) is None:
-            raise ValueError("pass the six classify scores to --rubric as K=N pairs")
-        snapshot = _selection_inputs(a)
-        catalog, assets, now, ap, exists = snapshot
-        res = _eval_selection(a, catalog, assets, now, ap, exists, False, True)
-        for line in res["lines"]:
-            print(line)
-        if not _dispatch_decision(res):
-            _action(res["action"])
-            return res["rc"]
-        request = _opt_str(a, "request_id") or "ao-" + uuid.uuid4().hex
-        _prepare_attempt(path, a, "select", request, operation, destination, res, snapshot)
-        print(f"requested: {_dispatch_ref(res['candidate'])}")
-        _print_preflight(path, request)
-        return 0
-    except (OSError, ValueError, KeyError, _AssetsReadError) as exc:
-        _action(f"repair the receipt or adapter evidence and rerun select ({exc})")
-        return 1
-
-
-def _print_preflight(path, request, payload=None):
-    print(f"receipt: {path}")
-    if payload is None:
-        print(f"request: {request}")
-    cmd = shlex.join(["orch.py", "select", "--receipt", path, "--before-dispatch", payload or "OUTGOING.json"])
-    if len(cmd) > PLAN_LINE_MAX - 50:
-        cmd = "orch.py select --receipt <receipt path> --before-dispatch " + ("<payload path>" if payload else "OUTGOING.json")
-    _action(f"run {cmd} immediately before sending")
-
-
-def _observe_attempt(receipt, raw, now, *, emit=True):
-    if receipt["authorization"] is None:
-        _action("repeat preflight for this receipt before logging its read-back")
-        return 3
-    assets = _check_attempt_state(receipt)
-    ap = receipt["assets"]
-    catalog = load_catalog_with_local(receipt["catalog"], ap)
-    capture = _dispatch_capture(receipt, raw, catalog, assets)
-    rows = _dispatch_observations(receipt)
-    prior = rows[-1] if rows else {}
-    route = receipt["requested"]
-    attested = _dispatch_contract().observation(
-        receipt, capture, prior, {r["capture"] for r in rows},
-        lambda key, val: _route_matches(route, catalog, key, val),
-    )
-    if attested != prior:
-        actual = _dispatch_effective(attested)
-        values = dict(receipt["authorization"]["log"], assets=ap, catalog=receipt["catalog"], ledger=receipt["ledger"],
-                      provider=route["instance"], model=route["model"], effort=route["effort"], service_tier=actual["tier"],
-                      requested=f"{route['instance']}:{route['model']}@{route['effort']}", now=now.isoformat(), full=_FULL)
-        if actual["instance"] and actual["model"]:
-            effort = actual["effort"] if actual["effort"] in EFFORT_ORDER else "unknown"
-            values["effective"] = f"{actual['instance']}:{actual['model']}@{effort}"
-        rc = log_cmd(argparse.Namespace(**values), dispatch=attested)
-        if rc:
-            return rc
-    if not emit:
-        return 0
-    if attested["status"] == "mismatch":
-        fields = ", ".join(attested["mismatches"])
-        _action(f"hold further work; reconfigure {fields} and log same-run read-back with afterObservation={attested['observation']}")
-        return 3
-    if attested["status"] == "pending":
-        _action("hold further work; log the pending read-back from the same execution")
-        return 3
-    _action("continue; report unsupported read-back fields" if attested["status"] == "unsupported" else "continue")
-    return 0
-
-
-@_restore_harness
-def _log_dispatch_receipt(a):
-    path, evidence = _opt_str(a, "receipt"), _opt_str(a, "read_back")
-    conflicting = ("outcome", "provider", "model", "effort", "requested", "effective", "service_tier",
-                   "ref", "role", "complexity", "risk", "repo", "surface", "surface_rule", "rubric")
-    if (not path or not evidence or _opt_str(a, "event") not in (None, "select")
-            or any(_opt_str(a, key) is not None for key in conflicting)):
-        _action("pass --receipt FILE and --read-back FILE to log; the receipt supplies the selection fields")
-        return 1
-    try:
-        path = _dispatch_path(path)
-        with _file_lock(path + ".lock"):
-            receipt = _load_attempt(path)
-            _attempt_scope(receipt, a)
-            return _observe_attempt(receipt, _read_json(evidence), get_now(_opt_str(a, "now")))
-    except (OSError, ValueError, KeyError, _AssetsReadError) as exc:
-        _action(f"hold further work; repair the receipt, ledger or same-run evidence ({exc})")
-        return 1
 
 
 def _parse_pool_busy(raw):
@@ -4662,7 +4238,8 @@ def _is_launch_payload(path):
             data = json.load(fh)
     except (OSError, ValueError):
         return False
-    return isinstance(data, dict) and "modelSelection" in data and "clientRequestId" in data
+    return isinstance(data, dict) and (("modelSelection" in data and "clientRequestId" in data)
+                                       or (data.get("harness") == "codex" and {"intent", "command"} <= data.keys()))
 
 
 def _cleanup_stale_payload(out_path):
@@ -4703,305 +4280,431 @@ def _build_launch_header(role, cand, same_rungs, switch_rung, max_esc, caps, ws,
         lines.append(f"workspace: {ws_txt}" + (f"; children {ws['children']}" if ws.get("children") else ""))
     lines.append(f"SERVICE_TIER: {cand['service_tier']}; native subagents inherit this tier")
     lines.append(f"rubric: {rubric_str} ({complexity}/{risk})")
-    lines.append("verify: follow the dispatch receipt and same-run read-back (references/harnesses.md)")
+    lines.append("verify: compare the provider instance, model, effort, and service tier after launch (references/harnesses.md)")
     return lines
 
 
-def _codex_launch(a, payload, cand, assets, now, repo_dir):
-    ws = payload["workspaceStrategy"]
-    provider, _, _ = provider_state(assets, cand["provider"], now)
-    probe_config = _map(_infer_probe(provider or {"id": cand["provider"]}))
-    profile = _opt_str(a, "codex_profile")
-    if cand["model"].get("family") != "openai" and probe_config.get("kind") != "codex":
-        raise ValueError("rerun launch with Codex discovery and dispatch through this harness")
-    configured_home = probe_config.get("codex_home") if probe_config.get("kind") == "codex" else None
-    if cand["provider"] != "codex" and not (profile or configured_home):
-        raise ValueError("pass --codex-profile for the selected Codex instance, or rerun with the active instance's offers")
-    if ws["type"] == "worktree":
+_CODEX_SEND_KINDS = ("dispatch", "dispatch_reviewer", "dispatch_orchestrator")
+
+
+def _codex_clock():
+    return get_now()
+
+
+def _codex_input_path(value):
+    return os.path.abspath(os.path.expanduser(value))
+
+
+def _codex_path(value):
+    return os.path.realpath(_codex_input_path(value))
+
+
+def _codex_home():
+    return _codex_path(os.environ.get("CODEX_HOME") or "~/.codex")
+
+
+def _codex_target(a, parsed, assets, cand, repo_dir):
+    provider = _provider_config(assets, cand["provider"])
+    probe = _map(_infer_probe(provider or {"id": cand["provider"]}))
+    configured_home = probe.get("codex_home") if probe.get("kind") == "codex" else None
+    if cand["model"].get("family") != "openai" and probe.get("kind") != "codex":
+        raise ValueError("rerun launch with offers from the Codex account that owns the destination")
+    if cand["provider"] != "codex" and not (a.codex_profile or configured_home):
+        raise ValueError("pass --codex-profile or configure probe.codex_home for the selected Codex instance")
+    workdir = _codex_workdir(parsed["workspace"], repo_dir)
+    return {
+        "provider": cand["provider"], "pool": _pool_id(assets, cand["provider"]), "configured_pool": bool(provider),
+        "catalog_model": cand["model"]["id"], "model": _harness_mid(cand),
+        "effort": cand["effort"], "service_tier": cand["service_tier"],
+        "home": _codex_path(configured_home) if configured_home else _codex_home(),
+        "cwd": workdir, "profile": a.codex_profile, "session": a.resume,
+    }
+
+
+def _codex_workdir(workspace, repo_dir):
+    if workspace["strategy"] == "worktree":
         raise ValueError("create the requested Git worktree and set workspace.strategy to existing_worktree before launching Codex")
     workdir = repo_dir or os.getcwd()
-    if ws["type"] == "existing_worktree":
-        workdir = os.path.join(workdir, os.path.expanduser(ws["worktreePath"]))
-    workdir = os.path.abspath(workdir)
-    if not os.path.isdir(workdir):
-        raise ValueError("pass an existing repository or worktree directory in the launch spec")
-    argv = ["codex", "exec"]
-    if profile:
-        argv.extend(("--profile", profile))
+    if workspace["strategy"] == "existing_worktree":
+        workdir = os.path.join(workdir, os.path.expanduser(workspace["worktree_path"]))
+    return _codex_path(workdir)
+
+
+def _codex_selection(a, parsed, avail, assets):
+    complexity, risk, _, _, _ = _classify_rubric(parsed["rubric"], assets)
+    return argparse.Namespace(
+        role=parsed["role"], coordination=parsed["rubric"]["coordination"] if parsed["role"] == "orchestrator" else None,
+        implementer=parsed["implementer"], complexity=complexity, risk=risk, ui=False, fail_on_low=False, ref=a.ref,
+        available=",".join(avail), ladder_override=parsed["ladder"],
+        max_escalations_override=parsed["caps"]["max_escalations"],
+    )
+
+
+def _codex_obligations(choice):
+    return {key: choice.get(key) for key in ("kind", "provisional", "pref_need", "resume_iso", "reviewer_stage")}
+
+
+def _codex_selection_stop(choice):
+    _print_notes(choice["lines"])
+    action = choice["action"]
+    if choice["kind"] == "stage":
+        print("selection: " + action)
+        action = "apply the staged selection through its phase procedure before preparing a guarded continuation"
+    _action(action)
+    return choice["rc"] or 3
+
+
+def _codex_source(a, ap, cat_path):
+    available = getattr(a, "available_source", a.available)
+    if available and available.startswith("@"):
+        available = "@" + _codex_input_path(available[1:].lstrip())
+    return {
+        "spec": _codex_input_path(a.spec), "assets": _codex_input_path(ap), "catalog": _codex_input_path(cat_path),
+        "base": _codex_path(os.getcwd()), "available": available, "ref": a.ref,
+        "exclude_provider": a.exclude_provider or [], "paths": a.paths or [], "no_probe": a.no_probe,
+        "plans_dir": _codex_input_path(a.plans_dir) if a.plans_dir else None,
+    }
+
+
+def _codex_scope(parsed, source, target):
+    files = [source["assets"], os.path.join(os.path.dirname(source["assets"]), "catalog.local.yaml")]
+    if parsed["plan"]:
+        files.append(os.path.join(os.path.dirname(source["spec"]), os.path.expanduser(parsed["plan"])))
+    config = os.path.join(target["home"], "config.toml")
+    return {
+        "spec": _codex_native().digest(parsed),
+        "files": [path for path in files if os.path.isfile(path)],
+        "config": hashlib.sha256(_codex_native().read_bytes(config)).hexdigest() if os.path.isfile(config) else None,
+    }
+
+
+def _codex_intent(a, parsed, source, target, choice, request, message):
+    return {
+        "version": 1, "id": request, "harness": "codex",
+        "operation": "scheduled-resume" if a.run_resume is not None else "resume" if a.resume else "launch",
+        "not_before": a.scheduled_token.rpartition("/")[0] if a.run_resume is not None else None,
+        "source": source, "target": target, "scope": _codex_scope(parsed, source, target),
+        "decision": _codex_obligations(choice), "message": message,
+    }
+
+
+def launch_cmd(a):
+    _begin(a)
+    if _opt_str(a, "dispatch"):
+        return _codex_send_receipt(a)
+    if not a.spec:
+        _action("pass a launch spec or use the command from a Codex launch payload")
+        return 1
+    run_resume = _opt_str(a, "run_resume")
+    scheduled = _opt_str(a, "scheduled_token")
+    if _opt_str(a, "request_digest") or (scheduled is not None and run_resume is None):
+        _action("use the rendered Codex launch or scheduled resume command")
+        return 1
+    now = _codex_clock() if run_resume is not None else get_now(_opt_str(a, "now"))
+    ap = _opt_str(a, "assets") or def_assets()
+    cat_path = _opt_str(a, "catalog") or DEF_CATALOG
     resume = _opt_str(a, "resume")
-    if resume:
-        argv.append("resume")
-    else:
-        argv.extend(("-C", workdir))
-    argv.extend(("--json", "--model", _harness_mid(cand),
-                 "-c", "model_reasoning_effort=" + json.dumps(cand["effort"])))
-    argv.extend(("-c", "service_tier=" + json.dumps(cand["service_tier"])))
-    argv.append("--")
-    if resume:
-        argv.append(resume)
-    argv.append(_opt_str(a, "run_resume", payload["message"]))
-    home = _dispatch_path(configured_home or os.environ.get("CODEX_HOME") or "~/.codex")
-    payload.update(harness="codex", cwd=workdir, argv=argv, codexHome=home)
-
-
-
-def _resolve_launch(a, snapshot, request, *, record):
-    catalog, assets, now, ap, exists = snapshot
+    out_path = None if run_resume is not None else _opt_str(a, "out") or _default_payload_path(a.spec)
+    conversation = _opt_str(a, "conversation_language")
+    is_codex = _opt_str(a, "harness") == "codex"
+    if run_resume is not None and (not is_codex or not resume or not scheduled):
+        _action("render the bound continuation again with schedule-codex resume")
+        return 1
+    if is_codex and a.codex_profile is not None and not _codex_native().token(a.codex_profile):
+        _action("pass the exact Codex profile name or omit --codex-profile")
+        return 1
+    if not is_codex and (resume is not None or _opt_str(a, "codex_profile") is not None or _opt_str(a, "ref")):
+        _cleanup_stale_payload(out_path)
+        _action("pass --harness codex with --resume, --codex-profile, or --ref")
+        return 1
+    if resume is not None and not _codex_session_id(resume):
+        _cleanup_stale_payload(out_path)
+        _action("pass the original Codex session UUID with --resume")
+        return 1
+    if conversation is not None and not _LANGUAGE(conversation):
+        _cleanup_stale_payload(out_path)
+        _action("pass a language tag with --conversation-language")
+        return 1
+    if run_resume is not None:
+        return _codex_send_scheduled(a, ap, cat_path, now)
+    catalog = load_catalog_with_local(cat_path, ap)
     errs, parsed = _validate_launch_spec(a.spec, _opt_str(a, "available"), catalog)
     if errs:
-        return {"lines": _capped(["error: " + e for e in errs]), "rc": 1, "problems": len(errs),
-                "action": f"fix {a.spec} and rerun launch"}
-    spec_dir = os.path.dirname(os.path.abspath(a.spec))
+        for line in _capped(["error: " + e for e in errs]):
+            print(line)
+        _cleanup_stale_payload(out_path)
+        print(f"error: {len(errs)} problem(s); action: fix {a.spec} and rerun launch")
+        return 1
+
+    role = parsed["role"]
     plan_path = None
     if parsed["plan"]:
-        plan_path = _dispatch_path(os.path.join(spec_dir, os.path.expanduser(parsed["plan"])))
-        lines, action, rc = _plan_check(plan_path, _plans_dir(a, ap), multi_item=parsed["multi_item"])
-        if rc:
-            return {"lines": lines, "rc": 1, "action": action}
-    repo_dir = os.path.normpath(os.path.join(spec_dir, os.path.expanduser(parsed["repo"]))) if parsed["repo"] else None
+        plan_path = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(a.spec)),
+                                                os.path.expanduser(parsed["plan"])))
+        if not _check_managed_plan(a, plan_path, ap, parsed["multi_item"], stale_payload=out_path):
+            return 1
+    if repo_dir := parsed["repo"]:
+        spec_dir = os.path.dirname(os.path.abspath(a.spec))
+        repo_dir = os.path.normpath(os.path.join(spec_dir, os.path.expanduser(repo_dir)))
     policy = _project_options(repo_dir)
-    role, rubric, ws = parsed["role"], parsed["rubric"], parsed["workspace"]
-    complexity, risk, orch_tier, _, rubric_str = _classify_rubric(rubric, assets)
+    excluded = set(_opt_list(a, "exclude_provider"))
+    assets = _assets_at(ap) if os.path.exists(ap) else None
     avail = _harness_offers(assets, parsed["available"])
-    excluded = _opt_list(a, "exclude_provider")
     if not avail:
-        return {"lines": [], "rc": 2, "action": "discover a model in a pool exposed by this harness and rerun launch"}
-
-    # Apply the worker selector and its obligations to both preview and actual execution.
-    phase_ref = ("orch-" + hashlib.sha256(request.encode()).hexdigest()[:24] if role == "orchestrator"
-                 else "dispatch-" + request.removeprefix("ao-"))
-    sa = argparse.Namespace(
-        available=",".join(avail), role=role, ref=phase_ref, complexity=complexity if role != "orchestrator" else None,
-        risk=risk if role != "orchestrator" else None, coordination=rubric["coordination"] if role == "orchestrator" else None,
-        fail_on_low=False, ui=False, implementer=parsed["implementer"], paths=_opt_list(a, "paths"),
-        exclude_provider=excluded, review_policy=policy, ledger=_opt_str(a, "ledger"),
-        from_launch_spec=True, review_discovery=_opt_str(a, "available"),
-        launch_ladder=parsed["ladder"], launch_max_escalations=parsed["caps"]["max_escalations"],
-    )
-    res = _eval_selection(sa, catalog, assets, now, ap, exists, record, True)
-    if not _dispatch_decision(res) or res["kind"] == "stage":
-        opts = ["select", "--role", role]
-        if role == "orchestrator":
-            opts += ["--coordination", str(rubric["coordination"])]
+        _cleanup_stale_payload(out_path)
+        _action("discover a model in a pool exposed by this harness and rerun launch")
+        return 2
+    avail = [pair for pair in avail if pair.partition(":")[0] not in excluded]
+    if role == "reviewer":
+        avail = _review_availability(a, avail, policy)
+    pre_notes = []
+    if is_codex and _opt_str(a, "now") is not None:
+        pre_notes.append("note: simulated preview uses the saved quota state")
+    elif not _opt_bool(a, "no_probe"):
+        if not os.path.exists(ap):
+            pre_notes.append("note: no assets file: probe skipped (run orch.py probe --init)")
         else:
-            opts += ["--complexity", complexity, "--risk", risk]
-            if role == "reviewer":
-                opts += ["--implementer", "<implementing-model>"]
-        opts += ["--available", sa.available if len(sa.available) <= 80 else "<available>"]
-        return {"lines": res["lines"], "rc": 3, "action": f"run {' '.join(opts)} and follow its action line; launch only resolves a dispatchable model"}
+            import contextlib, io
+            probe_ns = argparse.Namespace(
+                assets=ap, catalog=cat_path, now=_opt_str(a, "now"), provider=None,
+                low_threshold=None, exhausted_threshold=None, available=",".join(avail), fresh=False, full=False,
+            )
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    p_rc = _probe(probe_ns, ap)
+                if p_rc:
+                    pre_notes.append(f"note: probe failed (exit {p_rc}); resolving on the last known quota")
+            except Exception as exc:
+                reason = str(exc).splitlines()[0][:80] if str(exc) else exc.__class__.__name__
+                pre_notes.append(f"note: probe failed ({reason}); resolving on the last known quota")
 
-    cand = res["candidate"]
-    prov, h_mid = cand["provider"], _harness_mid(cand)
-    is_codex = a.harness == "codex"
+    assets = _assets_at(ap) if os.path.exists(ap) else None
+    floors = {**FLOORS, **(_preference(assets, "tier_floors") or {})}
+    rubric = parsed["rubric"]
+    if role != "orchestrator":
+        ign = [k for k, v in (("ladder", parsed["ladder"] not in (None, "auto")), ("caps.max_escalations", parsed["caps"]["max_escalations"] is not None)) if v]
+        if ign:
+            pre_notes.append(f"note: ignored for role {role}: {', '.join(ign)}")
+    complexity, risk, orch_tier, _, rubric_str = _classify_rubric(rubric, assets)
+    avail_csv = ",".join(avail)
+    avail_arg = avail_csv if len(avail_csv) <= 80 else "<available>"
+
+    def _fail_non_dispatch(notes_list, sel_cmd):
+        for pn in pre_notes:
+            print(pn)
+        _print_notes(notes_list)
+        _cleanup_stale_payload(out_path)
+        _action(f"run {sel_cmd} and follow its action line; launch only resolves a dispatchable model")
+        return 3
+
+    same_rungs, switch_rung, max_esc, notes, rev_pick, rev_rt, rev_impl = [], None, 2, [], None, None, None
+    native_review = False
+    codex_choice = None
+    if is_codex:
+        selection = _codex_selection(a, parsed, avail, assets)
+        codex_choice = _eval_selection(selection, catalog, assets, now, ap, os.path.isfile(ap), False, False)
+        if codex_choice["kind"] not in _CODEX_SEND_KINDS:
+            _cleanup_stale_payload(out_path)
+            return _codex_selection_stop(codex_choice)
+        cand = codex_choice["candidate"]
+        same_rungs = codex_choice.get("same_rungs", [])
+        switch_rung = codex_choice.get("switch_rung")
+        max_esc = codex_choice.get("max_escalations", max_esc)
+        role_head = f"role: {role} · {complexity}/{risk}"
+    elif role == "orchestrator":
+        cand, same_rungs, switch_rung, notes, info = _compute_orchestrator_ladder(
+            catalog, assets, avail, floors, rubric["coordination"], now,
+            ladder_override=parsed["ladder"], max_escalations_override=parsed["caps"]["max_escalations"],
+        )
+        if info["rc"] != 0 or not cand:
+            return _fail_non_dispatch(notes, f"select --role orchestrator --coordination {rubric['coordination']} --available {avail_arg}")
+        max_esc = info["max_escalations"]
+        role_head = f"role: orchestrator · {complexity}/{risk} · tier {orch_tier} (coordination {rubric['coordination']})"
+    elif role == "implementer":
+        tier = TIER[complexity][risk]
+        family = _catalog_family(catalog, _preference(assets, "implementer_family"))
+        cands, notes, _ = candidates(catalog, assets, avail, floors[tier], floors, now, prefer_family=family)
+        cands.sort(key=lambda c: c["key"])
+        if not cands or _short_reset_target(catalog, assets, avail, cands, cands[0], tier, floors[tier], now):
+            return _fail_non_dispatch(notes, f"select --complexity {complexity} --risk {risk} --available {avail_arg}")
+        cand, role_head = cands[0], f"role: implementer · {complexity}/{risk} · tier {tier}"
+    else:
+        tier, rev_rt = TIER[complexity][risk], reviewer_tier(TIER[complexity][risk], risk)
+        rev_impl = resolve_implementer(catalog, parsed["implementer"])
+        exposed = _exposed_review_models(catalog, assets, _review_discovery(a))
+        native_review = len(_review_families(exposed)) == 1
+        impl_provider = _implementer_provider(catalog, parsed["implementer"], avail, rev_impl)
+        _, emerg = _emergency_access(catalog, assets, rev_impl, impl_provider, now)
+        impl_baseline = best_effort(rev_impl, floors[tier], emerg)
+        impl_effort = _review_implementer_effort(parsed["implementer"], impl_baseline)
+        rev_pick, _, meet, notes, _ = choose_reviewer(
+            catalog, assets, avail, floors, rev_rt, now, rev_impl, False, risk,
+            _preference(assets, "below_tier") or "stage", impl_below_tier=impl_baseline is None, impl_effort=impl_effort,
+        )
+        known = exposed is None or rev_impl in exposed
+        impl_arg = parsed["implementer"] if exposed is None else rev_impl["id"] if known else "<implementing-model>"
+        if not rev_pick or (not rev_pick[2] and _short_reset_target(catalog, assets, avail, meet, rev_pick[1],
+                                                                   rev_rt, floors[rev_rt], now, implementer=rev_impl)):
+            return _fail_non_dispatch(notes, f"select --role reviewer --complexity {complexity} --risk {risk} --implementer {impl_arg} --available {avail_arg}")
+        impl_label = rev_impl["id"] if known else "previous implementation"
+        cand, role_head = rev_pick[1], f"role: reviewer · {complexity}/{risk} · tier {rev_rt} (implementer {impl_label})"
+
+    prov = cand["provider"]
     effort_key = "model_reasoning_effort" if is_codex else _effort_option_key(assets, prov)
     if not effort_key:
-        return {"lines": [f"error: no effort option key for {prov}: set effort_key on it in assets.yaml"],
-                "rc": 1, "action": f"set effort_key on {prov} in assets.yaml and rerun launch"}
+        print(f"error: no effort option key for {prov}: set effort_key on it in assets.yaml")
+        _cleanup_stale_payload(out_path)
+        print(f"error: 1 problem(s); action: set effort_key on {prov} in assets.yaml and rerun launch")
+        return 1
+
+    deg_why = _reviewer_why(rev_rt, rev_pick, rev_impl, floors[rev_rt], native_review=native_review) if rev_pick else None
+    deg_header = f"reviewer degraded: {deg_why} (step {rev_pick[0]}); state it in the report" if deg_why else None
+    h_mid = _harness_mid(cand)
     options = [{"id": effort_key, "value": cand["effort"]}]
-    tier_option = _provider_quirk(catalog, assets, prov, "t3_tier_option", family=cand["model"].get("family"))
-    if not tier_option and (is_codex or prov.startswith("codex") or cand["service_tier"] == "fast"):
+    tier_option = _provider_quirk(catalog, assets, prov, "t3_tier_option")
+    if not tier_option and (prov.startswith("codex") or cand["service_tier"] == "fast"):
         tier_option = "serviceTier"
     if tier_option:
         tier = cand["service_tier"]
-        options.append({"id": tier_option, "value": tier == "fast" if tier_option == "fastMode" else tier})
+        value = tier == "fast" if tier_option == "fastMode" else tier
+        options.append({"id": tier_option, "value": value})
+    ws = parsed["workspace"]
     if ws["strategy"] == "worktree":
-        strat = {"type": "worktree", "baseRef": ws["base"], "startFromOrigin": "/" in ws["base"],
-                 **({"branch": ws["branch"]} if ws.get("branch") else {})}
+        ws_strat = {"type": "worktree", "baseRef": ws["base"], "startFromOrigin": "/" in ws["base"], **({"branch": ws["branch"]} if ws.get("branch") else {})}
     elif ws["strategy"] == "existing_worktree":
-        strat = {"type": "existing_worktree", "worktreePath": ws["worktree_path"]}
+        ws_strat = {"type": "existing_worktree", "worktreePath": ws["worktree_path"]}
     else:
-        strat = {"type": "root"}
+        ws_strat = {"type": "root"}
 
-    same, switch = res.get("same_rungs", []), res.get("switch_rung")
-    deg = res.get("reviewer_degradation")
-    header = _build_launch_header(role, cand, same, switch, res.get("max_escalations", 2), parsed["caps"], ws,
-                                  rubric_str, complexity, risk, deg_line=deg,
-                                  thresholds=(_escalation_prefs(assets)["findings"], _orchestrator_prefs(assets)[0]["unflagged_findings"]))
+    header_lines = _build_launch_header(role, cand, same_rungs, switch_rung, max_esc, parsed["caps"], ws, rubric_str, complexity, risk, deg_line=deg_header,
+                                        thresholds=(_escalation_prefs(assets)["findings"], _orchestrator_prefs(assets)[0]["unflagged_findings"]))
     if role == "implementer":
-        header.append(f"worker self-review: {_worker_self_review(_map(assets), policy)} (references/brief-template.md)")
-    if res["provisional"]:
-        header.append("provisional: record the follow-up review for this selection")
+        mode = _worker_self_review(_map(assets), policy)
+        header_lines.append(f"worker self-review: {mode} (references/brief-template.md)")
     if plan_path:
         flags = ["--multi-item" if parsed["multi_item"] else "--check-plan"]
         if plans_dir := _opt_str(a, "plans_dir"):
-            flags.extend(("--plans-dir", _dispatch_path(plans_dir)))
+            flags.extend(("--plans-dir", os.path.abspath(os.path.expanduser(plans_dir))))
         resume = _item_action(a, "handoff", plan_path, None, *flags, portable=True)
-        header.append(f"resume: run {resume} and follow its action")
-    header.append("OWNER_LANGUAGE: " + _owner_language(_map(assets), policy, _opt_str(a, "conversation_language")))
-
-    meta = _attempt_log_fields(sa, request, assets, role=role, repo_dir=repo_dir, surface="conversation", rubric=rubric_str)
-    if repo_dir and not os.path.isdir(repo_dir):
-        meta["repo"] = _repo_key(repo_dir)
-    meta.update(complexity=complexity, risk=risk)
-    if role == "orchestrator":
-        close_args = ["--role", role, "--ref", phase_ref, "--repo", meta["repo"]]
-        if ap != _dispatch_path(def_assets()):
-            close_args.extend(("--assets", ap))
-        if (ledger := _opt_str(a, "ledger")) and _dispatch_path(ledger) != def_ledger(ap):
-            close_args.extend(("--ledger", _dispatch_path(ledger)))
-        header.append("phase close or handback: run orch.py log " + shlex.join(close_args) + " --outcome <outcome> [--handback]")
-        header.append("completion: handle native notices in the same turn; route non-notifying workers through the snapshot tick")
-    if plan_path and parsed["multi_item"]:
-        ready = _item_action(a, "ready", plan_path, None, portable=True)
-        header.append(f"stage or hold: give select/defer --plan {shlex.quote(plan_path)} and --ref <item-id>; apply the wakeup and advance independent items")
-        header.append(f"ready work: run {ready} and follow its action")
-        header.append("completion: commit the verified result with item --complete-event <run-id> --thread <child-id> --state <state>; follow its action")
-        header.append("fallback: use tick --managed with the plan's thread snapshot; see references/supervision.md")
-
-    payload = {"title": parsed["title"], "message": "\n".join(header) + "\n\n" + parsed["brief_text"],
-               "modelSelection": {"instanceId": prov, "model": h_mid, "options": options},
-               "workspaceStrategy": strat, "clientRequestId": request}
+        header_lines.append(f"resume: run {resume} and follow its action")
+    owner_language = _owner_language(_map(assets), policy, conversation)
+    header_lines.append(f"OWNER_LANGUAGE: {owner_language}")
+    slug = norm(parsed["title"])[:48].strip("-") or "task"
+    ts_tag = now.astimezone(timezone.utc).strftime("%Y%m%d%H%M")
+    request_id = str(uuid.uuid4()) if is_codex else f"launch-{slug}-{prov}-{h_mid}-{cand['effort']}-{ts_tag}"
+    repo_base = os.path.basename((repo_dir or os.getcwd()).rstrip("/\\")) or "unknown"
     if is_codex:
         try:
-            _codex_launch(a, payload, cand, assets, now, repo_dir)
+            target = _codex_target(a, parsed, assets, cand, repo_dir)
+            if not os.path.isdir(target["cwd"]):
+                raise ValueError("pass an existing repository or worktree directory in the launch spec")
+            if role == "orchestrator":
+                repo_base = _log_repo(None, _repo_aliases(assets), target["cwd"]) or repo_base
         except ValueError as exc:
-            return {"lines": res["lines"], "rc": 1, "action": str(exc)}
-    tier = (orch_tier if role == "orchestrator" else reviewer_tier(TIER[complexity][risk], risk) if role == "reviewer"
-            else TIER[complexity][risk])
-    role_head = f"role: {role} · {complexity}/{risk} · tier {tier}"
-    if role == "orchestrator":
-        role_head += f" (coordination {rubric['coordination']})"
-    if role != "orchestrator":
-        ignored = [k for k, v in (("ladder", parsed["ladder"] not in (None, "auto")),
-                                   ("caps.max_escalations", parsed["caps"]["max_escalations"] is not None)) if v]
-        if ignored:
-            res["lines"].append(f"note: ignored for role {role}: {', '.join(ignored)}")
-    target = {key: parsed[key] for key in ("role", "title", "brief_text", "rubric", "implementer", "caps", "multi_item")}
-    target.update(repo=repo_dir, workspace=strat, plan=plan_path, resume=_opt_str(a, "resume"),
-                  cwd=payload.get("cwd"), codex_home=payload.get("codexHome"), profile=_opt_str(a, "codex_profile"))
-    return {**res, "role_head": role_head, "log": meta, "payload": payload,
-            "target_digest": _dispatch_contract().fingerprint(target)}
-
-
-def _launch_probe(a, snapshot):
-    catalog, assets, _, ap, exists = snapshot
-    if _opt_bool(a, "no_probe"):
-        return
-    if not exists:
-        print("note: no assets file: probe skipped (run orch.py probe --init)")
-        return
-    errs, parsed = _validate_launch_spec(a.spec, _opt_str(a, "available"), catalog)
-    if errs:
-        return
-    probe_ns = argparse.Namespace(assets=ap, catalog=a.catalog, now=_opt_str(a, "now"), provider=None,
-                                  low_threshold=None, exhausted_threshold=None,
-                                  available=",".join(_harness_offers(assets, parsed["available"])), fresh=False, full=False)
-    from contextlib import redirect_stdout
-    try:
-        with redirect_stdout(io.StringIO()):
-            p_rc = _probe(probe_ns, ap)
-        if p_rc:
-            print(f"note: probe failed (exit {p_rc}); resolving on the last known quota")
-    except (ValueError, OSError, RuntimeError) as exc:
-        print(f"note: probe failed ({_shown(str(exc).splitlines()[0], 80)}); resolving on the last known quota")
-
-
-@_restore_harness
-def launch_cmd(a):
-    global _CURRENT_HARNESS
-    _begin(a)
-    if dispatch := _opt_str(a, "dispatch"):
-        return _run_codex_attempt(_dispatch_path(dispatch), a)
-    if not _opt_str(a, "spec"):
-        _action("pass a launch spec or launch --dispatch RECEIPT")
-        return 1
-    a.spec = _dispatch_path(a.spec)
-    requested_harness = _opt_str(a, "harness") or _opt_str(a, "current_harness") or "t3"
-    if requested_harness not in ("t3", "codex") or _opt_str(a, "current_harness") not in (None, requested_harness):
-        _action("pass the same launch harness on both sides of the command name")
-        return 1
-    _CURRENT_HARNESS = a.harness = requested_harness
-    run_resume, resume = _opt_str(a, "run_resume"), _opt_str(a, "resume")
-    out = None if run_resume is not None else _dispatch_path(_opt_str(a, "out") or _default_payload_path(a.spec))
-    conversation = _opt_str(a, "conversation_language")
-    try:
-        if run_resume is not None and (a.harness != "codex" or not resume):
-            raise ValueError("pass --harness codex and the original UUID to run a scheduled resume")
-        if a.harness != "codex" and (resume or _opt_str(a, "codex_profile")):
-            raise ValueError("pass --harness codex with --resume or --codex-profile")
-        if resume and not _codex_session_id(resume):
-            raise ValueError("pass the original Codex session UUID with --resume")
-        if conversation and not _LANGUAGE(conversation):
-            raise ValueError("pass a language tag with --conversation-language")
-        if run_resume is not None and _opt_str(a, "destination") not in (None, resume):
-            raise ValueError("use the session UUID as the resume destination")
-        a.catalog = _dispatch_path(_opt_str(a, "catalog") or DEF_CATALOG)
-        a.assets = _dispatch_path(_opt_str(a, "assets") or def_assets())
-        _dispatch_discovery(a)
-        snapshot = _selection_inputs(a)
-        if run_resume is not None and not _opt_bool(a, "no_probe"):
-            _validate_scheduled_codex_assets(a.assets)
-        _launch_probe(a, snapshot)
-        snapshot = _selection_inputs(a)
-        request = _opt_str(a, "request_id") or "ao-" + uuid.uuid4().hex
-        if not re.fullmatch(r"ao-[0-9a-f]{32}", request):
-            raise ValueError("launch needs an orchestration-generated request ID")
-        if run_resume is not None:
-            path = _dispatch_path(_opt_str(a, "receipt") or os.path.join(os.path.dirname(a.assets), "dispatch", f"{request}.json"))
-            if os.path.isfile(path):
-                print(f"receipt: {path}")
-                return _run_codex_attempt(path, argparse.Namespace(now=_opt_str(a, "now")), scheduled=True)
-        res = _resolve_launch(a, snapshot, request, record=False)
-        if not _dispatch_decision(res):
-            for line in res["lines"]:
-                print(line)
-            _cleanup_stale_payload(out)
-            if res.get("problems"):
-                print(f"error: {res['problems']} problem(s); action: {res['action']}")
-            else:
-                _action(res["action"])
-            return res["rc"]
-        default_path = (f"{out}.{request}.receipt.json" if out else
-                        os.path.join(os.path.dirname(a.assets), "dispatch", f"{request}.json"))
-        path = _dispatch_path(_opt_str(a, "receipt") or default_path)
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        destination = resume or _opt_str(a, "destination")
-        receipt = _prepare_attempt(path, a, "launch", request, "resume" if resume else "dispatch", destination,
-                                   res, snapshot, payload=out)
-        if run_resume is not None:
-            print(f"receipt: {path}")
-            # Discovery, the session status and the spend decision are checked again before submission.
-            return _run_codex_attempt(path, argparse.Namespace(now=_opt_str(a, "now")), scheduled=True)
-
-        payload = res["payload"].copy()
-        if a.harness == "codex":
-            # Publish the guarded entry point. The native command is assembled only by its adapter.
-            payload.pop("argv")
-            payload["command"] = shlex.join([sys.executable, os.path.join(HERE, "orch.py"), "launch", "--dispatch", path])
-        elif destination:
-            payload["projectId"] = destination
-        os.makedirs(os.path.dirname(out), exist_ok=True)
-        try:
-            _save_attempt(out, payload)
-        except OSError as exc:
-            _cleanup_stale_payload(out)
-            print(f"error: cannot write payload to {out}: {exc.strerror or str(exc)}")
-            print("error: 1 problem(s); action: pass a writable file path to --out and rerun launch")
+            _cleanup_stale_payload(out_path)
+            _action(str(exc))
             return 1
-        print(res["role_head"])
-        route = receipt["requested"]
-        print(f"requested: {route['instance']}:{route['model']}@{route['effort']} (service_tier={route['tier']})")
-        if res.get("same_rungs"):
-            ladder = " -> ".join(_cand_ref(cand) for cand in res["same_rungs"])
-            switch = res.get("switch_rung")
-            print("ladder: " + ladder + (f" ; provider switch: {_cand_ref(switch)}" if switch else ""))
-        for line in res["lines"]:
-            if not line.startswith(("orchestrator tier ", "ladder: ", "provider switch (phase boundary")):
-                print(line)
-        if run_resume is None and res.get("reviewer_suffix"):
-            print("selection: " + res["action"])
-        print(f"payload: {out}")
-        print(f"ref: {res['log']['ref']}")
-        if a.harness == "codex":
-            print(f"receipt: {path}")
-            _action("run the guarded command from payload immediately before dispatch")
+    phase_ref = _clean_ref(a.ref) if is_codex and a.ref else None
+    if role == "orchestrator":
+        phase_ref = phase_ref or "orch-" + hashlib.sha256(request_id.encode()).hexdigest()[:24]
+        log_args = ["--role", role, "--ref", phase_ref, "--repo", repo_base]
+        if os.path.realpath(ap) != os.path.realpath(def_assets()):
+            log_args.extend(("--assets", os.path.abspath(os.path.expanduser(ap))))
+        header_lines.append("phase close or handback: run orch.py log " + shlex.join(log_args) + " --outcome <outcome> [--handback]")
+        header_lines.append("ledger: log effective effort as @unknown when the harness cannot verify it")
+        header_lines.append("completion: handle native notices in the same turn; route non-notifying workers through the snapshot tick")
+    if plan_path and parsed["multi_item"]:
+        ready = _item_action(a, "ready", plan_path, None, portable=True)
+        header_lines.append(f"stage or hold: give select/defer --plan {shlex.quote(plan_path)} and --ref <item-id>; apply the wakeup and advance independent items")
+        header_lines.append(f"ready work: run {ready} and follow its action")
+        header_lines.append("completion: commit the verified result with item --complete-event <run-id> --thread <child-id> --state <state>; follow its action")
+        header_lines.append("fallback: use tick --managed with the plan's thread snapshot; see references/supervision.md")
+    payload = {
+        "title": parsed["title"],
+        "message": "\n".join(header_lines) + "\n\n" + parsed["brief_text"],
+        "modelSelection": {"instanceId": prov, "model": h_mid, "options": options},
+        "workspaceStrategy": ws_strat,
+        "clientRequestId": request_id,
+    }
+    if is_codex:
+        a.ref = phase_ref or f"codex-{request_id}"
+        try:
+            source = _codex_source(a, ap, cat_path)
+            intent = _codex_intent(a, parsed, source, target, codex_choice, request_id, payload["message"])
+            native = _codex_native()
+            native.validate_intent(intent)
+        except (OSError, ValueError) as exc:
+            _cleanup_stale_payload(out_path)
+            _action(str(exc))
+            return 1
+        command = [sys.executable, os.path.join(HERE, "orch.py"), "launch",
+                   "--dispatch", _codex_input_path(out_path), "--request-digest", native.digest(intent)]
+        payload = {"harness": "codex", "intent": intent, "command": shlex.join(command)}
+    try:
+        if os.path.dirname(os.path.abspath(out_path)):
+            os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+        if is_codex:
+            _atomic_text(out_path, json.dumps(payload, indent=2) + "\n", mode=0o600)
         else:
-            _print_preflight(path, request, out)
-        return 0
-    except (OSError, ValueError, KeyError, _AssetsReadError) as exc:
-        _cleanup_stale_payload(out)
-        _action(str(exc))
+            with open(out_path, "w", encoding="utf-8") as fh:
+                json.dump(payload, fh, indent=2)
+                fh.write("\n")
+    except OSError as exc:
+        reason = exc.strerror or str(exc)
+        print(f"error: cannot write payload to {out_path}: {reason}")
+        _cleanup_stale_payload(out_path)
+        print("error: 1 problem(s); action: pass a writable file path to --out and rerun launch")
         return 1
+
+    req_str = f"{prov}:{h_mid}@{cand['effort']}"
+    print(role_head)
+    print(f"requested: {req_str} (service_tier={cand['service_tier']})")
+    if role == "orchestrator":
+        print("ladder: " + " -> ".join(_cand_ref(r) for r in same_rungs) + (f" ; provider switch: {_cand_ref(switch_rung)}" if switch_rung else ""))
+        for r in (same_rungs if _FULL else ()):
+            _detail(f"  rung: {_fmt_cand(r)}")
+        if _FULL and switch_rung:
+            _detail(f"  switch: {_fmt_cand(switch_rung)}")
+    elif codex_choice is not None:
+        _print_notes(codex_choice["lines"])
+    elif role == "reviewer":
+        print_reviewer(rev_rt, rev_pick, rev_impl, floors[rev_rt], always=True, native_review=native_review)
+    else:
+        _detail(f"  candidate: {_fmt_cand(cand)}")
+    for pn in pre_notes:
+        print(pn)
+    _print_notes(notes)
+    print(f"payload: {out_path}")
+    if is_codex:
+        _action("run the command field from that payload to recheck and send through Codex")
+        return 0
+    # Runnable as written once --effective is filled in. Optional flags (log defaults: --event select, --repo = cwd
+    # basename, --surface subagent) are dropped in this order only to keep the line within the output contract.
+    optional = [("--event", "select"), ("--surface", "conversation"), ("--repo", shlex.quote(repo_base))]
+    if phase_ref and os.path.realpath(ap) != os.path.realpath(def_assets()):
+        optional.insert(0, ("--assets", shlex.quote(os.path.abspath(os.path.expanduser(ap)))))
+    tier_flag = " --service-tier fast" if cand["service_tier"] == "fast" else ""
+    required = (
+        f"--role {role} --complexity {complexity} --risk {risk} --provider {prov} --model {h_mid} "
+        f"--effort {cand['effort']}{tier_flag} --rubric {rubric_str} --requested {req_str} --effective <P:M@E>"
+        + (f" --ref {phase_ref}" if phase_ref else "")
+    )
+    dropped = []
+    while True:
+        log_line = "log: orch.py log " + "".join(f"{k} {v} " for k, v in optional) + required
+        if len(log_line) <= 350 or not optional:
+            break
+        dropped.append(optional.pop(0))
+    lost = [f"{k} {v}" for k, v in dropped if k != "--event"]
+    if lost:
+        print("note: the log: line omits " + ", ".join(lost) + " to fit; add them when you run it")
+    print(log_line)
+    review_tail = _reviewer_action_suffix(rev_pick, rev_impl, native_review) if rev_pick else ""
+    act_full = f"call t3_thread_launch with the JSON in {out_path}; then read the new thread's model (t3_thread_configure with only threadId) and run the log: line above with --effective <P:M@E> filled in{review_tail}"
+    if len("action: " + act_full) > 350:
+        act_full = f"call t3_thread_launch with the JSON in the payload: path above; then read the new thread's model (t3_thread_configure with only threadId) and run the log: line above with --effective <P:M@E> filled in{review_tail}"
+    _action(act_full)
+    return 0
 
 
 def _validate_scheduled_codex_assets(path):
@@ -5012,77 +4715,522 @@ def _validate_scheduled_codex_assets(path):
             raise ValueError("use the block-form providers list from assets.example.yaml for a writable quota probe")
 
 
-def _codex_dispatch_capture(receipt, payload):
-    model = payload["modelSelection"]
-    argv = payload["argv"]
-    option_values = dict(item.partition("=")[::2] for flag, item in zip(argv, argv[1:]) if flag == "-c")
-    result = {"requestId": receipt["id"],
-              "settings": {"instance": model["instanceId"], "model": argv[argv.index("--model") + 1],
-                           "effort": json.loads(option_values["model_reasoning_effort"]),
-                           "tier": json.loads(option_values["service_tier"])}}
-    if receipt["operation"] == "resume":
-        thread = argv[argv.index("--") + 1]
-        result.update(destination=thread, threadId=thread)
-    elif receipt["destination"]:
-        result["destination"] = receipt["destination"]
-    return result
+@lru_cache(maxsize=1)
+def _codex_native():
+    spec = spec_from_file_location("orch_codex_dispatch", os.path.join(HERE, "orch_codex_dispatch.py"))
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
-def _run_codex_attempt(path, a, *, scheduled=False):
+def _codex_rollout_path(home, session):
+    sessions = os.path.join(home, "sessions")
+    if not os.path.exists(sessions):
+        raise FileNotFoundError("Codex sessions directory not found")
+    files, _, unreadable = _codex_listing_files([sessions], {session})
+    if unreadable or len(files) > 1:
+        raise ValueError("locate the single readable rollout for the original Codex session")
+    if not files:
+        raise FileNotFoundError("Codex rollout not found")
+    return next(iter(files))
+
+
+def _codex_resume_cursor(target, operation):
+    if (session := target["session"]) is None:
+        return None
     try:
-        with _file_lock(path + ".lock"):
-            receipt = _load_attempt(path)
-            _attempt_scope(receipt, a)
-            if receipt["command"] != "launch" or receipt["harness"] != "codex":
-                raise ValueError("launch --dispatch requires a Codex launch receipt")
-            if _map(receipt["authorization"]).get("in_flight") or _dispatch_observations(receipt):
-                _action("this request has an execution; recover its read-back with log --receipt before any retry")
-                return 3
-            _check_attempt_state(receipt)
-            sa = _attempt_input(receipt, a)
-            preview = _resolve_launch(sa, _selection_inputs(sa), receipt["id"], record=False)
-            if not _dispatch_decision(preview) or receipt["target"] != preview["target_digest"]:
-                _action(preview["action"] if not _dispatch_decision(preview) else
-                        "launch destination changed; prepare a new receipt")
-                return preview["rc"] or 3
-            payload = preview["payload"]
-            home = payload["codexHome"]
-            sessions = os.path.join(home, "sessions")
-            thread = receipt["destination"] if receipt["operation"] == "resume" else None
-            session_lock = _file_lock(os.path.join(home, f".orch-resume-{thread}.lock")) if thread else nullcontext()
-            with session_lock:
-                return _submit_codex_attempt(path, receipt, a, home, sessions, thread, scheduled=scheduled)
-    except (OSError, ValueError, KeyError, _AssetsReadError) as exc:
-        _action(f"hold further work; check the Codex receipt, execution and local rollout ({exc})")
+        path = _codex_rollout_path(target["home"], session)
+        row = _codex_rollout(path)
+        meta, cursor = _codex_native().cursor(path)
+    except (OSError, ValueError) as exc:
+        raise ValueError("restore a readable rollout for the original Codex session before continuing") from exc
+    if (row["id"] != session or row["status"] != "idle"
+            or (operation == "scheduled-resume" and row["last_run_outcome"] != "quota")):
+        raise ValueError("check the session's current status before continuing it")
+    for key in ("cwd", "profile"):
+        if meta.get(key) is not None and meta[key] != target[key]:
+            raise ValueError("use the original working directory and profile for the Codex session")
+    return cursor
+
+
+def _codex_prepare(source, *, probe=False):
+    a = argparse.Namespace(**source)
+    bad = _expand_available(a)
+    if bad:
+        raise ValueError("restore the readable discovery file and regenerate the Codex launch payload")
+    ap, cat_path = a.assets, a.catalog
+    assets = _assets_at(ap) if os.path.isfile(ap) else None
+    catalog = load_catalog_with_local(cat_path, ap)
+    errs, parsed = _validate_launch_spec(a.spec, a.available, catalog)
+    if errs:
+        raise ValueError("fix the launch spec or discovery and rerun launch (" + errs[0] + ")")
+    repo = parsed["repo"]
+    repo_dir = os.path.normpath(os.path.join(os.path.dirname(a.spec), os.path.expanduser(repo))) if repo else source["base"]
+    offers = _harness_offers(assets, parsed["available"])
+    offers = [pair for pair in offers if pair.partition(":")[0] not in a.exclude_provider]
+    if parsed["role"] == "reviewer":
+        offers = _review_availability(a, offers, _project_options(repo_dir))
+    if probe and not a.no_probe and assets is not None and offers:
+        probe_args = argparse.Namespace(
+            assets=ap, catalog=cat_path, now=None, provider=None, low_threshold=None, exhausted_threshold=None,
+            available=",".join(offers), fresh=True, full=False,
+        )
+        from contextlib import redirect_stdout
+        with redirect_stdout(io.StringIO()):
+            _probe(probe_args, ap)
+        return _codex_prepare(source)
+    return catalog, assets, parsed, repo_dir, _codex_selection(a, parsed, offers, assets)
+
+
+def _codex_send_receipt(a):
+    if any((a.spec, a.run_resume is not None, a.scheduled_token is not None, a.resume, a.codex_profile is not None,
+            a.out, a.assets, a.catalog, a.ref, a.available, a.paths, a.exclude_provider, a.plans_dir,
+            a.no_probe, a.conversation_language, a.harness not in (None, "codex"))):
+        _action("run the generated Codex command without launch or resume overrides")
         return 1
+    native = _codex_native()
+    try:
+        payload = json.loads(native.read_bytes(a.dispatch))
+        if (not isinstance(payload, dict) or payload.keys() != {"harness", "intent", "command"}
+                or payload["harness"] != "codex" or not isinstance(payload["command"], str)):
+            raise ValueError("regenerate the Codex launch payload from a valid launch spec")
+        intent = native.validate_intent(payload["intent"])
+        if intent["operation"] == "scheduled-resume" or native.digest(intent) != a.request_digest:
+            raise ValueError("run the command from the current Codex launch payload")
+        return _codex_send(intent)
+    except (OSError, ValueError) as exc:
+        _action(str(exc) if type(exc) is ValueError else "restore the Codex payload, assets, and ledger before retrying")
+        return 3
 
 
-def _submit_codex_attempt(path, receipt, a, home, sessions, thread, *, scheduled):
-    prior = None
-    if thread:
-        rows, _, _ = _adapt_listings("codex", [sessions], len(thread), {thread})
-        row = rows.get(thread, {})
-        if row.get("status") != "idle" or (scheduled and row.get("last_run_outcome") != "quota"):
-            _action("check the session's current status before manually continuing it")
+def _codex_send_scheduled(a, ap, cat_path, now):
+    native = _codex_native()
+    try:
+        if any((a.available, a.paths, a.exclude_provider, a.no_probe, a.plans_dir, a.out,
+                a.conversation_language)):
+            raise ValueError("run the scheduled resume command as rendered by schedule-codex")
+        _validate_scheduled_codex_assets(ap)
+        at, _, token = a.scheduled_token.rpartition("/")
+        source = _codex_source(a, ap, cat_path)
+        home, workdir = _codex_home(), _codex_path(os.getcwd())
+        wakeup = _ts({"ts": at}, require_offset=True)
+        if (wakeup is None or token != native.digest([
+                "scheduled-resume", at, source["spec"], source["assets"], source["catalog"],
+                workdir, home, a.codex_profile, a.resume, a.run_resume, a.ref,
+        ])):
+            raise ValueError("run the timer in its original directory with its original Codex home, profile, and session")
+        if now < wakeup:
+            _action("wait until the scheduled Codex wakeup")
+            return 3
+        # Confirm the bound session before probing or resolving a target at wakeup.
+        bound = {"home": home, "cwd": workdir, "profile": a.codex_profile, "session": a.resume}
+        _codex_resume_cursor(bound, "scheduled-resume")
+        request = str(uuid.uuid5(uuid.NAMESPACE_URL, token))
+        source["ref"] = _clean_ref(a.ref) if a.ref else f"codex-{request}"
+        catalog, assets, parsed, repo_dir, selection = _codex_prepare(source, probe=True)
+        choice = _eval_selection(selection, catalog, assets, now, ap, os.path.isfile(ap), False, False)
+        if choice["kind"] not in _CODEX_SEND_KINDS:
+            return _codex_selection_stop(
+                _eval_selection(selection, catalog, assets, now, ap, os.path.isfile(ap), True, False))
+        target = _codex_target(a, parsed, assets, choice["candidate"], repo_dir)
+        if any(target[key] != value for key, value in bound.items()):
+            raise ValueError("rerender the timer with the selected account's Codex home and original working directory")
+        intent = _codex_intent(a, parsed, source, target, choice, request, a.run_resume)
+        return _codex_send(native.validate_intent(intent), probe=False)
+    except (OSError, ValueError) as exc:
+        _action(str(exc) if type(exc) is ValueError else "restore the scheduled session and local decision ledger")
+        return 3
+
+
+def _codex_check_inputs(intent, catalog, assets, parsed, repo_dir):
+    target, source = intent["target"], intent["source"]
+    scope = _codex_scope(parsed, source, target)
+    if (scope["spec"] != intent["scope"]["spec"] or scope["config"] != intent["scope"]["config"]
+            or not set(intent["scope"]["files"]).issubset(scope["files"])):
+        raise ValueError("restore the original configuration or regenerate the Codex launch intent")
+    provider = _provider_config(assets, target["provider"])
+    model = _rung_model(catalog, target["catalog_model"])
+    if model is None:
+        raise ValueError("restore the selected model in the catalog or regenerate the launch intent")
+    candidate = {"provider": target["provider"], "model": model, "pair": f"{target['provider']}:{target['model']}",
+                 "effort": target["effort"], "service_tier": target["service_tier"]}
+    dest = argparse.Namespace(codex_profile=target["profile"], resume=target["session"])
+    if (target != _codex_target(dest, parsed, assets, candidate, repo_dir) or not os.path.isdir(target["cwd"])):
+        raise ValueError("regenerate the Codex launch intent for the current account and working directory")
+    return model
+
+
+def _codex_choice_matches(intent, assets, choice):
+    cand, target = choice["candidate"], intent["target"]
+    current = (cand["provider"], _pool_id(assets, cand["provider"]), _harness_mid(cand),
+               cand["model"]["id"], cand["effort"], cand["service_tier"])
+    return (current == tuple(target[key] for key in ("provider", "pool", "model", "catalog_model", "effort", "service_tier"))
+            and _codex_obligations(choice) == intent["decision"])
+
+
+def _codex_expected_settings(catalog, assets, target, model):
+    resolve = _catalog_model_resolver(catalog)
+    tiers = _provider_quirk(catalog, assets, target["provider"], "standard_service_tiers", backend="codex")
+    return {
+        "aliases": sorted(key for key in _model_keys(model["id"], model) if resolve(key, allow_prefixes=False)[0] == model),
+        "standard_tiers": tiers if isinstance(tiers, list) else ["default", "standard", "auto"],
+    }
+
+
+def _codex_input_versions(intent):
+    source, target = intent["source"], intent["target"]
+    paths = [source["assets"], source["catalog"], source["spec"],
+             os.path.join(os.path.dirname(source["assets"]), "catalog.local.yaml"),
+             os.path.join(target["home"], "config.toml")]
+    if (offers := source["available"]) and offers.startswith("@"):
+        paths.append(offers[1:])
+    versions = []
+    for path in paths:
+        try:
+            info = os.stat(path)
+            versions.append((info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns))
+        except FileNotFoundError:
+            versions.append(None)
+    return versions
+
+
+def _codex_send(intent, *, probe=True):
+    native = _codex_native()
+    target, source = intent["target"], intent["source"]
+    home, request, operation = target["home"], intent["id"], intent["operation"]
+    ap, ledger = source["assets"], def_ledger(source["assets"])
+    with _codex_journal(home, ledger) as (attempts, add, _):
+        if request in attempts:
+            _codex_recovery_line(request, ap, "inspect the existing attempt")
+            return 3
+        for previous in attempts.values():
+            if target["session"] and _codex_pending_target(previous) == target["session"]:
+                _codex_recovery_line(previous["prepare"]["codex_request"], ap, "reconcile the earlier Codex attempt")
+                return 3
+        _codex_resume_cursor(target, operation)
+        catalog, assets, parsed, repo_dir, selection = _codex_prepare(source, probe=probe)
+        model = _codex_check_inputs(intent, catalog, assets, parsed, repo_dir)
+        if parsed["plan"]:
+            plan = os.path.realpath(os.path.join(os.path.dirname(source["spec"]), os.path.expanduser(parsed["plan"])))
+            managed = argparse.Namespace(plans_dir=source["plans_dir"], assets=ap, repo=None, now=None)
+            if not _check_managed_plan(managed, plan, ap, parsed["multi_item"]):
+                return 1
+        prep_time = _codex_clock()
+        assets_exists = os.path.isfile(ap)
+        choice = _eval_selection(selection, catalog, assets, prep_time, ap, assets_exists, False, False)
+        if choice["kind"] not in _CODEX_SEND_KINDS:
+            return _codex_selection_stop(
+                _eval_selection(selection, catalog, assets, prep_time, ap, assets_exists, True, False))
+        if not _codex_choice_matches(intent, assets, choice):
+            print("selection: " + choice["action"])
+            _action("regenerate the Codex launch intent from the current selection")
+            return 3
+        _eval_selection(selection, catalog, assets, prep_time, ap, assets_exists, True, False)
+        resume_cursor = _codex_resume_cursor(target, operation)
+        repo = _log_repo(None, _repo_aliases(assets), target["cwd"])
+        if repo is None:
+            raise ValueError("set the canonical Repo-name in project policy before dispatching")
+        expected = _codex_expected_settings(catalog, assets, target, model)
+        wakeup = _ts({"ts": intent["not_before"]}, require_offset=True) if intent["not_before"] else None
+        if operation == "scheduled-resume" and wakeup is None:
+            raise ValueError("render the bound continuation again with schedule-codex resume")
+        output = native.output_path(home, request)
+        os.makedirs(native.output_directory(home), mode=0o700, exist_ok=True)
+        with os.fdopen(os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as stream:
+            add(request, "prepare", ts=prep_time.isoformat(timespec="seconds"), intent=native.digest(intent),
+                output=native.file_id(stream),
+                target=target, operation=operation, before=resume_cursor, expected=expected,
+                selection={"repo": repo, "ref": _clean_ref(source["ref"]), "role": parsed["role"],
+                           "rubric": parsed["rubric"], "complexity": selection.complexity, "risk": selection.risk,
+                           "surface": "conversation", "provisional": choice["provisional"]})
+            env = {**os.environ, "CODEX_HOME": home}
+            argv = ["codex", "exec"]
+            if target["profile"]:
+                argv.extend(("--profile", target["profile"]))
+            argv.extend(("resume",) if target["session"] else ("-C", target["cwd"]))
+            argv.extend(("--json", "--model", target["model"],
+                         "-c", "model_reasoning_effort=" + json.dumps(target["effort"]),
+                         "-c", "service_tier=" + json.dumps(target["service_tier"]), "--"))
+            if target["session"]:
+                argv.append(target["session"])
+            argv.append(intent["message"])
+            try:
+                versions = _codex_input_versions(intent)
+                rows = list(_ledger_entries(ledger, strict=True, validate=True))
+                catalog, assets, parsed, repo_dir, selection = _codex_prepare(source)
+                model = _codex_check_inputs(intent, catalog, assets, parsed, repo_dir)
+                if expected != _codex_expected_settings(catalog, assets, target, model):
+                    raise ValueError("regenerate the Codex launch intent with the current model and tier aliases")
+                if resume_cursor != _codex_resume_cursor(target, operation):
+                    raise ValueError("recheck the changed Codex session and regenerate the launch intent")
+                if versions != _codex_input_versions(intent):
+                    raise ValueError("regenerate the Codex launch intent after its input files changed")
+                assets_exists = versions[0] is not None
+            except (OSError, ValueError, _AssetsReadError):
+                add(request, "no-start")
+                raise
+            # All preparation, persistence and session reads precede this decision.
+            now = _codex_clock()
+            if wakeup is not None and now < wakeup:
+                add(request, "no-start")
+                _action("wait until the scheduled Codex wakeup and render a fresh timer")
+                return 3
+            decision = _eval_selection(selection, catalog, assets, now, ap, assets_exists, False, False, ledger_rows=rows)
+            if decision["kind"] not in _CODEX_SEND_KINDS:
+                add(request, "no-start")
+                return _codex_selection_stop(decision)
+            if not _codex_choice_matches(intent, assets, decision):
+                add(request, "no-start")
+                print("selection: " + decision["action"])
+                _action("regenerate the Codex launch intent from the current selection")
+                return 3
+            try:
+                process = _codex_spawn(argv, target["cwd"], env, stream)
+            except OSError:
+                add(request, "no-start")
+                _action("restore the Codex executable or working directory, then generate a new intent")
+                return 1
+    print(f"dispatch: {request}", flush=True)
+    result = process.wait()
+    if result:
+        print(f"codex exit: {result}")
+    with _codex_journal(home, ledger) as (attempts, add, _):
+        rc = _codex_reconcile(request, attempts[request], add, ap)
+    return result or rc
+
+
+def _codex_spawn(argv, cwd, env, stream):
+    return subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=stream)
+
+
+def _codex_recovery_line(request, ap, reason):
+    command = shlex.join([sys.executable, os.path.join(HERE, "orch.py"), "log", "--assets", ap,
+                          "--codex-request", request])
+    for line in _conversation_command("log: ", command):
+        print(line)
+    _action(reason + " with the log command")
+
+
+def _codex_pending_target(attempt):
+    if "no-start" in attempt or "corrected" in attempt:
+        return None
+    if "select" in attempt and not attempt["select"]["codex_observation"]["mismatch"]:
+        return None
+    prepared = attempt["prepare"]
+    target = prepared["target"]
+    if session := _map(attempt.get("started")).get("session") or target["session"]:
+        return session
+    native = _codex_native()
+    evidence = native.started(target, prepared["codex_request"], prepared["output"])
+    return _map(evidence).get("session")
+
+
+def _codex_differences(prepared, settings):
+    target, expected = prepared["target"], prepared["expected"]
+    mismatches = []
+    for key, value in settings.items():
+        equal = target[key] == value
+        if key == "model" and not equal and not any(char in value + target[key] for char in "/:"):
+            equal = norm(value) in expected["aliases"]
+        if key == "service_tier":
+            observed = value.casefold()
+            if target[key] == "default":
+                equal = observed in {name.casefold() for name in expected["standard_tiers"]}
+            else:
+                equal = observed in ("fast", "priority")
+        if not equal:
+            mismatches.append(key)
+    return sorted(mismatches)
+
+
+def _codex_reconcile(request, attempt, add, ap):
+    native = _codex_native()
+    prepared, started = attempt["prepare"], attempt.get("started")
+    target = prepared["target"]
+    if "no-start" in attempt:
+        _action("generate a new launch intent (Codex did not start)")
+        return 0
+    if started is None:
+        started = native.started(target, request, prepared["output"])
+        if started is None:
+            _codex_recovery_line(request, ap, "inspect the original Codex output before retrying (start unconfirmed)")
+            return 3
+        add(request, "started", **started)
+    print(f"session: {started['session']}")
+    print(f"ref: {prepared['selection']['ref']}")
+    selected = attempt.get("select")
+    if selected:
+        observation = selected["codex_observation"]
+        if not observation["mismatch"] or "corrected" in attempt:
+            _action("continue from the recorded Codex attempt")
             return 0
-        prior = _codex_dispatch_sources(sessions, thread)
-        if len(prior) != 1:
-            raise ValueError("verify the resume session's unique local rollout before continuing")
-    env = {**os.environ, "CODEX_HOME": home}
-    rc, authorized = _authorize_attempt(path, receipt, a, execute=True)
-    if rc:
-        return rc
-    payload = authorized["payload"]
-    result = subprocess.run(payload["argv"], cwd=payload["cwd"], env=env, stdin=subprocess.DEVNULL,
-                            stdout=subprocess.PIPE, text=True)
-    if result.stdout:
-        print(result.stdout, end="" if result.stdout.endswith("\n") else "\n")
-    raw = _codex_read_back(receipt, sessions, prior, result.stdout or "")
-    observed_rc = _observe_attempt(receipt, raw, get_now(_opt_str(a, "now")), emit=not result.returncode)
-    if result.returncode:
-        _action("read the Codex result and run exhaust or failure for the reported error")
-        return result.returncode
-    return observed_rc
+        path = _codex_rollout_path(target["home"], started["session"])
+        fresh, cursor = native.configuration(path, started["session"], observation["cursor"])
+        if all(key in fresh for key in observation["mismatch"]) and not _codex_differences(prepared, fresh):
+            add(request, "corrected", cursor=cursor, settings=fresh)
+            _action("generate a fresh intent for the verified Codex session")
+            return 0
+        _codex_recovery_line(request, ap, "reconfigure the original Codex session and verify fresh native settings")
+        return 3
+    if started["turn"]:
+        try:
+            path = _codex_rollout_path(target["home"], started["session"])
+            evidence = native.observe(path, started["session"], started["turn"], prepared["before"])
+        except FileNotFoundError:
+            evidence = None
+        if evidence is None:
+            _codex_recovery_line(request, ap, "wait for the exact Codex turn rollout and reconcile it")
+            return 3
+        settings, cursor = evidence
+    else:
+        settings, cursor = {}, None
+    mismatches = _codex_differences(prepared, settings)
+    missing = [key for key in ("provider", "model", "effort", "service_tier") if key not in settings]
+    if missing:
+        print("unknown: " + ", ".join(missing))
+    effective = f"{settings.get('provider', 'unknown')}:{settings.get('model', 'unknown')}@{settings.get('effort', 'unknown')}"
+    add(request, "select", **prepared["selection"], ts=prepared["ts"], provider=target["provider"], model=target["model"],
+        effort=target["effort"], service_tier=settings.get("service_tier", "unknown"),
+        requested=f"{target['provider']}:{target['model']}@{target['effort']}", effective=effective,
+        codex_observation={"session": started["session"], "turn": started["turn"], "settings": settings,
+                           "cursor": cursor, "mismatch": mismatches}, mismatch=bool(mismatches))
+    if mismatches:
+        print("mismatch: " + ", ".join(mismatches))
+        _codex_recovery_line(request, ap, "reconfigure the original Codex session and verify fresh native settings")
+        return 3
+    _action("use the recorded session ID and keep the launch ref for completion")
+    return 0
+
+
+def _codex_transition(attempt, phase, row):
+    native = _codex_native()
+    prior = set(attempt)
+    target = _map(row.get("target"))
+    if phase == "prepare" and not prior:
+        sel = _map(row.get("selection"))
+        intent = row.get("intent")
+        return (native.validate_target(target) and native.valid_file_id(row.get("output"))
+                and isinstance(intent, str) and bool(re.fullmatch(r"[0-9a-f]{64}", intent))
+                and set(sel) == {"repo", "ref", "role", "rubric", "complexity", "risk", "surface", "provisional"}
+                and all(isinstance(sel[key], str) and sel[key] for key in ("repo", "ref"))
+                and sel["role"] in VALID_ROLES and isinstance(sel["rubric"], dict)
+                and isinstance(sel["complexity"], str) and sel["complexity"] in TIER
+                and sel["risk"] in ("low", "medium", "high") and sel["surface"] == "conversation"
+                and type(sel["provisional"]) is bool
+                and row.get("operation") in ("launch", "resume", "scheduled-resume")
+                and (row["operation"] == "launch") == (target["session"] is None)
+                and (native.validate_cursor(row.get("before")) if target["session"] else row.get("before") is None)
+                and _ts({"ts": row.get("ts")}, require_offset=True) is not None
+                and all(isinstance(_map(row.get("expected")).get(key), list)
+                        and all(isinstance(item, str) for item in row["expected"][key])
+                        for key in ("aliases", "standard_tiers")))
+    if phase == "no-start":
+        return prior == {"prepare"}
+    if phase == "started" and prior == {"prepare"}:
+        requested = attempt["prepare"]["target"]["session"]
+        return (native.uuid_string(row.get("session")) and (requested is None or requested == row["session"])
+                and type(row.get("terminal")) is bool
+                and (row["terminal"] if row.get("turn") is None else native.token(row["turn"])))
+    if phase == "select" and prior == {"prepare", "started"}:
+        observation = _map(row.get("codex_observation"))
+        started = attempt["started"]
+        return (observation.get("session") == started["session"] and observation.get("turn") == started["turn"]
+                and native.validate_settings(observation.get("settings"))
+                and (native.validate_cursor(observation.get("cursor")) if started["turn"]
+                     else observation.get("cursor") is None and started["terminal"] and not observation["settings"])
+                and observation.get("mismatch") == _codex_differences(attempt["prepare"], observation["settings"]))
+    if phase == "corrected" and prior == {"prepare", "started", "select"}:
+        settings = row.get("settings")
+        old = attempt["select"]["codex_observation"]
+        return (bool(old["mismatch"]) and native.validate_cursor(row.get("cursor")) and native.validate_settings(settings)
+                and row["cursor"][:2] == old["cursor"][:2] and row["cursor"][2] > old["cursor"][2]
+                and all(key in settings for key in old["mismatch"])
+                and not _codex_differences(attempt["prepare"], settings))
+    return False
+
+
+@contextmanager
+def _codex_journal(home, ledger):
+    """The home checkpoint binds the ledger and detects missing or rewritten dispatch records."""
+    native = _codex_native()
+    ledger = os.path.realpath(ledger)
+    os.makedirs(home, mode=0o700, exist_ok=True)
+    marker = os.path.join(home, ".orch-dispatch.json")
+    with _file_lock(marker + ".lock"):
+        seed = native.digest(ledger)
+        chain = seed
+        attempts = {}
+        try:
+            checkpoint = json.loads(native.read_bytes(marker))
+        except FileNotFoundError:
+            checkpoint = {"ledger": ledger, "prefix": seed}
+            missing = True
+        else:
+            missing = False
+        if (not isinstance(checkpoint, dict) or checkpoint.keys() != {"ledger", "prefix"}
+                or checkpoint["ledger"] != ledger or not isinstance(checkpoint["prefix"], str)
+                or not re.fullmatch(r"[0-9a-f]{64}", checkpoint["prefix"])):
+            raise ValueError("restore the Codex home's original decision ledger and checkpoint before sending")
+        saved = checkpoint["prefix"]
+        found = saved == seed
+        for _, row in _ledger_entries(ledger, strict=True, validate=True):
+            if row.get("event") != "codex-dispatch" and not (row.get("event") == "select" and "codex_request" in row):
+                continue
+            row_home = row.get("codex_home")
+            if not isinstance(row_home, str) or not os.path.isabs(row_home):
+                raise ValueError("restore the malformed Codex dispatch ledger")
+            if row_home != home:
+                continue
+            request = row.get("codex_request")
+            phase = "select" if row["event"] == "select" else row.get("phase")
+            if not native.uuid_string(request) or not _codex_transition(attempts.setdefault(request, {}), phase, row):
+                raise ValueError("restore the malformed Codex dispatch ledger")
+            attempts[request][phase] = row
+            chain = native.digest([chain, row])
+            found |= chain == saved
+        if not found or (missing and (attempts or os.path.exists(native.output_directory(home)))):
+            raise ValueError("restore the Codex dispatch ledger and its checkpoint before sending")
+
+        def save():
+            _atomic_text(marker, json.dumps({"ledger": ledger, "prefix": chain}) + "\n", mode=0o600)
+
+        def add(request, phase, **fields):
+            nonlocal chain
+            row = {"event": "select" if phase == "select" else "codex-dispatch",
+                   "codex_home": home, "codex_request": request, **fields}
+            if phase != "select":
+                row["phase"] = phase
+            attempt = attempts.setdefault(request, {})
+            if not _codex_transition(attempt, phase, row):
+                raise ValueError("restore the original Codex dispatch attempt before recording evidence")
+            _append_ledger(ledger, row, durable=True)
+            attempt[phase] = row
+            chain = native.digest([chain, row])
+            save()
+
+        if missing:
+            save()
+        yield attempts, add, ledger
+
+
+def _codex_log_request(request, ledger, ap):
+    native = _codex_native()
+    if not native.uuid_string(request):
+        _action("pass the Codex request UUID from the dispatch output")
+        return 1
+    try:
+        homes = {row.get("codex_home") for _, row in _ledger_entries(ledger, strict=True, validate=True)
+                 if row.get("codex_request") == request and isinstance(row.get("codex_home"), str)}
+        if len(homes) != 1 or not os.path.isabs(home := next(iter(homes), "")):
+            raise ValueError("restore the original Codex decision ledger for this request")
+        with _codex_journal(home, ledger) as (attempts, add, _):
+            attempt = attempts.get(request)
+            if attempt is None:
+                raise ValueError("restore the original Codex dispatch records")
+            return _codex_reconcile(request, attempt, add, ap)
+    except (OSError, ValueError) as exc:
+        _action(str(exc) if type(exc) is ValueError else "restore the original Codex rollout and decision ledger")
+        return 3
 
 
 def _codex_timer_argv(command, *, unit, workdir, at=None, calendar=None, interval_minutes=None,
@@ -5161,20 +5309,26 @@ def _codex_schedule(a):
         prompt = a.prompt if a.prompt is not None else shlex.split(_CONTINUE_WORK)[0]
         if not prompt.strip() or any(ord(char) < 32 for char in prompt):
             raise ValueError("pass a non-empty single-line --prompt for the scheduled continuation")
-        request = "ao-" + _dispatch_contract().fingerprint(
-            [a.unit, workdir, a.session, at.isoformat(), spec, ap, a.catalog, a.codex_profile, prompt]
-        )[:32]
+        codex_home = _codex_home()
+        catalog = _codex_input_path(a.catalog or DEF_CATALOG)
+        binding = _codex_native().digest([
+            "scheduled-resume", at.isoformat(), spec, ap, catalog,
+            _codex_path(workdir), codex_home, a.codex_profile, a.session, prompt, a.ref,
+        ])
         command = [sys.executable, os.path.join(HERE, "orch.py"), "launch", spec, "--harness", "codex",
-                   "--resume", a.session, "--assets", ap, "--run-resume=" + prompt, "--request-id", request]
+                   "--resume", a.session, "--assets", ap, "--run-resume=" + prompt,
+                   "--scheduled-token", f"{at.isoformat()}/{binding}"]
         if a.codex_profile is not None:
             command.extend(("--codex-profile", a.codex_profile))
+        if a.ref:
+            command.extend(("--ref", a.ref))
         if a.catalog:
-            command.extend(("--catalog", os.path.abspath(os.path.expanduser(a.catalog))))
+            command.extend(("--catalog", catalog))
         return command, workdir, {"at": at}, codex_home
 
     if a.catalog:
         raise ValueError("use --catalog with resume only")
-    if (a.at or a.spec or a.session or a.codex_profile or a.prompt is not None
+    if (a.at or a.spec or a.session or a.codex_profile or a.prompt is not None or a.ref
             or (a.job == "board" and a.sessions) or (a.job == "tick" and a.publish)):
         raise ValueError("use --at, --spec, and --session for resume, --sessions for tick, or --publish for board")
     if a.job == "board" and not a.calendar:
@@ -7695,14 +7849,17 @@ def _ledger_ref_key(ref):
     return _clean_ref(ref) if isinstance(ref, str) and ref.strip() else None
 
 
-def _append_ledger(ledger_path, entry, dedup_keys=()):
+def _append_ledger(ledger_path, entry, dedup_keys=(), *, durable=False):
     os.makedirs(os.path.dirname(os.path.abspath(ledger_path)), exist_ok=True)
     with _file_lock(os.path.realpath(ledger_path) + ".lock"):
         if dedup_keys and any(all(row.get(k) == entry[k] for k in dedup_keys)
-                              for _, row in _raw_ledger_entries(ledger_path, strict=True)):
+                              for _, row in _ledger_entries(ledger_path, strict=True)):
             return False
         with open(ledger_path, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(entry, separators=(",", ":")) + "\n")
+            if durable:
+                fh.flush()
+                os.fsync(fh.fileno())
     return True
 
 
@@ -7825,7 +7982,7 @@ def _ledger_lines(path):
                 active.close()
 
 
-def _raw_ledger_entries(ledger_path, strict=False, validate=False):
+def _ledger_entries(ledger_path, strict=False, validate=False):
     """Yield object rows and their physical positions across archived and active segments."""
     try:
         for pos, (segment, number, line) in enumerate(_ledger_lines(ledger_path)):
@@ -7843,39 +8000,20 @@ def _raw_ledger_entries(ledger_path, strict=False, validate=False):
             raise
 
 
-def _dispatch_effective(dispatch):
-    # A configuration correction leaves the settings of an already executed run intact.
-    return {**_map(dispatch.get("observed")), **_map(dispatch.get("execution"))}
-
-
-def _ledger_entries(ledger_path, strict=False, validate=False):
-    """Project read-back revisions onto the original position of each selection."""
-    positions, tail = {}, []
-    for pos, row in _raw_ledger_entries(ledger_path, strict=strict, validate=validate):
-        attempt = _map(row.get("dispatch")).get("id") if row.get("event") == "select" else None
-        if isinstance(attempt, str):
-            if attempt in positions:
-                index = positions[attempt]
-                tail[index] = (tail[index][0], row)
-                continue
-            positions[attempt] = len(tail)
-        if positions:
-            tail.append((pos, row))
-        else:
-            yield pos, row
-    yield from tail
-
-
 _entry_role = lambda e: e.get("role") if e.get("role") in (*VALID_ROLES, "unknown") else "implementer"  # noqa: E731
 
 
-def log_cmd(a, dispatch=None):
+def log_cmd(a):
     _begin(a)
-    if dispatch is None and (_opt_str(a, "receipt") or _opt_str(a, "read_back")):
-        return _log_dispatch_receipt(a)
     now = get_now(_opt_str(a, "now"))
     ap = _opt_str(a, "assets") or def_assets()
     ledger_path = _opt_str(a, "ledger") or def_ledger(ap)
+    request = _opt_str(a, "codex_request")
+    if request is not None:
+        if any(_opt_str(a, key) for key in ("event", "outcome", "requested", "effective", "ref")):
+            _action("use the printed Codex reconciliation command")
+            return 1
+        return _codex_log_request(request, ledger_path, ap)
 
     outcome = _opt_str(a, "outcome")
     event = _opt_str(a, "event") or ("complete" if outcome else "select")
@@ -7974,7 +8112,7 @@ def log_cmd(a, dispatch=None):
     inherited = []
     if event == "select":
         missing = [f"--{k}" for k in core_fields if _opt_str(a, k) is None]
-        if missing and dispatch is None:
+        if missing:
             print(f"error: select requires {', '.join(missing)}")
             _action(f"rerun log with {', '.join(missing)}")
             return 1
@@ -8014,13 +8152,6 @@ def log_cmd(a, dispatch=None):
         "outcome": outcome,
         "findings": _opt_int(a, "findings"),
     }
-    if dispatch is not None:
-        entry["ts"] = dispatch["authorization"]
-        entry["dispatch"] = dispatch
-        if dispatch["status"] == "mismatch" or any(
-            value != dispatch["requested"].get(key) for key, value in _map(dispatch.get("execution")).items()
-        ):
-            entry["mismatch"] = True
     if handback:
         entry["handback"] = True
     if surface_rule:
@@ -8055,7 +8186,7 @@ def log_cmd(a, dispatch=None):
             return 1
         entry["requested"] = canon_req
     if effective is not None:
-        canon_eff = _canon_pme(effective, cat, allow_unknown=role == "orchestrator" or dispatch is not None)
+        canon_eff = _canon_pme(effective, cat, allow_unknown=role == "orchestrator")
         if not canon_eff:
             print(f"error: invalid --effective: {effective} (expected provider:model@effort or provider/model @ effort)")
             _action("rerun log with --effective provider:model@effort")
@@ -8082,8 +8213,6 @@ def log_cmd(a, dispatch=None):
         multiplier = _fast_multiplier(cat, assets, actual_provider, now)
     else:
         multiplier = 1
-    if dispatch is not None and raw_tier is None:
-        service_tier = multiplier = None
     entry.update(service_tier=service_tier, quota_multiplier=multiplier)
     warnings, notes = [], []
     if outcome in ("quota", "failed", "stall") and not fclass:
@@ -8094,14 +8223,12 @@ def log_cmd(a, dispatch=None):
             warnings.append(f'warning: --outcome {outcome} logged without --failure-class; rerun orch.py failure "<error>" --ref {clean_ref or "<ref>"} for the flags')
     if entry.get("select_missing") and clean_ref:
         warnings.append(f"warning: complete for {clean_ref} ({role}) has no earlier select; run ledger-check")
-    if dispatch is None and event == "select" and surface in ("subagent", "conversation") and (
-        "requested" not in entry or "effective" not in entry
-    ):
+    if event == "select" and surface in ("subagent", "conversation") and ("requested" not in entry or "effective" not in entry):
         warnings.append("warning: post-dispatch check missing: after dispatch, log the select with --requested/--effective (references/harnesses.md, **Requested vs effective model (after every dispatch)**)")
     if event == "complete" and clean_ref and prior_complete and prior_complete.get("outcome") != "incomplete":
         warnings.append(f"warning: {clean_ref} ({role}) already has a complete for this attempt (outcome {prior_complete.get('outcome')}); "
                         "history keeps the latest — log one complete per attempt, after the review gate")
-    if (dispatch is None and "requested" in entry and "effective" in entry and entry["effective"] != entry["requested"]
+    if ("requested" in entry and "effective" in entry and entry["effective"] != entry["requested"]
             and (not entry["effective"].endswith("@unknown")
                  or entry["effective"].rpartition("@")[0] != entry["requested"].rpartition("@")[0])):
         entry["mismatch"] = True
@@ -8112,8 +8239,6 @@ def log_cmd(a, dispatch=None):
     # Generated phase refs identify one selection and closure, including replay after a handback.
     keys = ("event", "repo", "ref", "role")
     dedup_keys = (*keys, "outcome", "run_id") if outcome == "incomplete" else keys if managed_phase else ()
-    if dispatch is not None:
-        dedup_keys = ("dispatch",)
     if not _append_ledger(ledger_path, entry, dedup_keys):
         if outcome == "incomplete":
             _action("this handback is already logged; use a new --run-id for a different turn before rerunning escalate")
@@ -8754,12 +8879,8 @@ def _review_effective(attempt, catalog):
     select, complete = attempt.get("select"), attempt.get("complete") or {}
     if not select:
         return None
-    if _map(select.get("dispatch")).get("status") in ("pending", "mismatch"):
-        return None
-    guarded = "dispatch" in select
-    effective = select.get("effective") if guarded else complete.get("effective") or select.get("effective")
-    value = _parse_pme(effective, allow_slash=True, allow_unknown=guarded)
-    if value and (model := resolve_implementer(catalog, value[1])):
+    value = _parse_pme(complete.get("effective") or select.get("effective"), allow_slash=True)
+    if value and (not select.get("codex_request") or value[0] != "unknown") and (model := resolve_implementer(catalog, value[1])):
         return value[0], model
     return None
 
@@ -9397,10 +9518,10 @@ def history_line(ref, run, followups, role="implementer", has_reviewer=False):
     """One line per ref and role: model, reviewer, outcome, findings, provisional flag, pending follow-up kinds."""
     sel, done = run.get("select") or {}, run.get("complete") or {}
     who = sel or done
-    capture = _dispatch_effective(_map(who.get("dispatch")))
     observed = _parse_pme(who.get("effective"), allow_unknown=True) if role == "orchestrator" else None
-    if capture:
-        observed = tuple(capture.get(key) or "unknown" for key in ("instance", "model", "effort"))
+    if who.get("codex_request"):
+        fields = _map(_map(who.get("codex_observation")).get("settings"))
+        observed = tuple(fields.get(key, "unknown") for key in ("provider", "model", "effort"))
     model_label = (f"{observed[0]}:{observed[1]} @ {observed[2]}" if observed else
                    f"{who.get('provider', '?')}:{who.get('model', '?')} @ {who.get('effort', '?')}" if who.get("model") else
                    "no select logged")
@@ -10093,9 +10214,8 @@ def history_by(a, ledger_path, ap, role):
     names = _catalog_name_map(catalog)
 
     def combo(e, raw=None):
-        if raw is None and (capture := _dispatch_effective(_map(e.get("dispatch")))):
-            raw = f"{capture.get('instance') or 'unknown'}:{capture.get('model') or 'unknown'}@{capture.get('effort') or 'unknown'}"
-        if raw is None and role == "orchestrator" and _parse_pme(e.get("effective"), allow_unknown=True):
+        if raw is None and (e.get("codex_request") or
+                            (role == "orchestrator" and _parse_pme(e.get("effective"), allow_unknown=True))):
             raw = e["effective"]
         raw = raw or f"{e.get('provider') or '?'}:{e.get('model') or '?'}@{e.get('effort') or '?'}"
         k, disp = _canon_pme(raw, catalog, key=True), _canon_pme(raw, catalog)
@@ -10286,23 +10406,22 @@ def _orchestrator_escalation(catalog, assets, avail, floors, coord, now, current
     return other, True, notes
 
 
-def _evaluate_escalation(a, snapshot, result, *, request, record):
+def escalate_cmd(a):
     """Quality escalation for any role: on rework, too many findings, or a child's `STATUS: ESCALATE`, the next rung strictly
     above --current (effort, then model; never down), capped per item and role, logged with its cause. An ask (unknown
     score, emergency-only, orchestrator provider switch) logs only on the rerun with --approved --to."""
-    catalog, assets, now, ap, _ = snapshot
-    lines = result["lines"]
-
-    def action(value):
-        result["action"] = value
-
+    _begin(a)
+    now = get_now(_opt_str(a, "now"))
+    ap = _opt_str(a, "assets") or def_assets()
+    catalog = load_catalog_with_local(_opt_str(a, "catalog") or DEF_CATALOG, ap)
+    assets = _assets_at(ap) if os.path.exists(ap) else None
     floors = {**FLOORS, **(_preference(assets, "tier_floors") or {})}
     role, cause, findings = _opt_str(a, "role") or "implementer", _opt_str(a, "cause"), _opt_int(a, "findings")
     approved, to_raw = _opt_bool(a, "approved"), _opt_str(a, "to")
 
     def fix(problem, what):
-        lines.append("error: " + problem)
-        action(f"fix {what} and rerun escalate")
+        print("error: " + problem)
+        _action(f"fix {what} and rerun escalate")
         return 1
 
     avail = [x.strip() for x in (_opt_str(a, "available") or "").split(",") if x.strip()]
@@ -10370,12 +10489,12 @@ def _evaluate_escalation(a, snapshot, result, *, request, record):
     cross_role = {"implementer": ("coordination", "implementer"), "reviewer": ("coordination",), "orchestrator": ("complexity", "risk", "implementer")}
     ignored = [f"--{k}" for k in cross_role[role] if (_opt_int(a, k) is not None if k == "coordination" else _opt_str(a, k))]
     if ignored:
-        lines.append(f"note: ignored for --role {role}: {', '.join(ignored)}")
+        print(f"note: ignored for --role {role}: {', '.join(ignored)}")
 
     oprefs, eprefs = _orchestrator_prefs(assets)[0], _escalation_prefs(assets)
     threshold = oprefs["unflagged_findings"] if role == "orchestrator" else eprefs["findings"]
     if cause == "findings" and findings < threshold:
-        action(f"no escalation (findings below threshold: {findings} < {threshold}); continue on {here}")
+        _action(f"no escalation (findings below threshold: {findings} < {threshold}); continue on {here}")
         return 0
     cap = oprefs["max_escalations"] if role == "orchestrator" else eprefs["max"]
     ref = _clean_ref(ref)
@@ -10387,16 +10506,15 @@ def _evaluate_escalation(a, snapshot, result, *, request, record):
         counts = _early_handbacks(ledger_path, resolve, now, hours, repo=repo, ref=ref)
         handbacks = counts.get(_handback_rung(resolve, here), 0)
         if handbacks == 1:
-            action(f"continue once on {here}; if it hands back early again, log the continued turn with a new --run-id and rerun escalate")
+            _action(f"continue once on {here}; if it hands back early again, log the continued turn with a new --run-id and rerun escalate")
             return 0
         if handbacks > 1 and any(pair != cur_offer for pair in avail):
-            action(f"remove {cur_offer} from --available and rerun select --role implementer for the next candidate")
+            _action(f"remove {cur_offer} from --available and rerun select --role implementer for the next candidate")
             return 0
     done = sum(1 for _, e in _ledger_entries(ledger_path)
-               if e.get("event") == "escalate" and isinstance(e.get("ref"), str) and _clean_ref(e["ref"]) == ref
-               and _entry_role(e) == role and (request is None or e.get("dispatch_id") != request))
+               if e.get("event") == "escalate" and isinstance(e.get("ref"), str) and _clean_ref(e["ref"]) == ref and _entry_role(e) == role)
     if done >= cap:
-        action(f"escalation cap reached ({cap} of {cap}) for {ref}: report it to the user with the evidence")
+        _action(f"escalation cap reached ({cap} of {cap}) for {ref}: report it to the user with the evidence")
         return 3
 
     rerun = "; once approved, rerun this escalate with --approved --to "
@@ -10404,19 +10522,11 @@ def _evaluate_escalation(a, snapshot, result, *, request, record):
         target_ref = _offer_ref(target_provider, target_mid.strip(), to[2])
         target_canon = _canon_pme(f"{to_offer}@{to[2]}", catalog)
         cross = role == "orchestrator" and target_provider.casefold() != cur[0].casefold()
-        target = None
-        if request:
-            eligible, notes, _ = candidates(catalog, assets, [to_offer], 0, floors, now, pick_top=True)
-            if not eligible or to[2] in eligible[0]["blocked_efforts"]:
-                lines.extend(_note_lines(notes))
-                action("hold the approved switch until quota and spend eligibility allow the target")
-                return 3
-            target = {**eligible[0], "effort": to[2]}
     else:
         if role == "orchestrator":
             target, cross, notes = _orchestrator_escalation(catalog, assets, avail, floors, coord, now, cur, m_cur, cur_sc)
             if cause == "findings" and cur_sc is not None and (target is None or cross):
-                action(f"no same-provider rung above {here}: continue on it "
+                _action(f"no same-provider rung above {here}: continue on it "
                         "(the findings trigger asks for a provider switch only when the user requests one)")
                 return 0
             ask = None
@@ -10431,77 +10541,38 @@ def _evaluate_escalation(a, snapshot, result, *, request, record):
             assert to_sc is not None and (to_sc > cur_sc if cur_sc is not None else target["model"]["id"] == m_cur["id"]
                                           and EFFORT_ORDER.get(target["effort"], 99) > EFFORT_ORDER.get(cur[2], 99)), "escalate never steps down"
             if cross:
-                action(f"ask the user once before switching the orchestrator's provider to {target_ref} (phase boundary only){rerun}{target_canon}")
+                _action(f"ask the user once before switching the orchestrator's provider to {target_ref} (phase boundary only){rerun}{target_canon}")
                 return 3
         else:
-            lines.extend(_note_lines(notes))
+            _print_notes(notes)
             if cur_sc is None:
-                action(f"ask the user once (current rung {here} has no rated score, so no higher rung can be proven){rerun}<P:M@E>")
+                _action(f"ask the user once (current rung {here} has no rated score, so no higher rung can be proven){rerun}<P:M@E>")
             elif ask:
-                action(f"ask the user once (only emergency models or efforts are higher: {ask}){rerun}{ask}")
+                _action(f"ask the user once (only emergency models or efforts are higher: {ask}){rerun}{ask}")
             else:
-                action("no higher rung: report it to the user with the evidence")
+                _action("no higher rung: report it to the user with the evidence")
                 return 2
             return 3
     dry_run = _opt_bool(a, "dry_run")
-    root = _default_repo_dir(_opt_str(a, "repo"))
-    repo = None if dry_run else _log_repo(None, _repo_aliases(assets), root)
+    repo = None if dry_run else _log_repo(None, _repo_aliases(assets), _default_repo_dir(_opt_str(a, "repo")))
     if not dry_run and not repo:
-        action("set Repo-name in repo policy or rerun escalate from the target checkout")
+        _action("set Repo-name in repo policy or rerun escalate from the target checkout")
         return 1
-    lines.append(f"escalate: {role} {here} -> {target_ref} (cause {cause}; escalation {done + 1} of {cap}{'; approved' if approved else ''})")
+    print(f"escalate: {role} {here} -> {target_ref} (cause {cause}; escalation {done + 1} of {cap}{'; approved' if approved else ''})")
     if dry_run:
-        lines.append("note: dry run: nothing logged")
-    elif record:
+        print("note: dry run: nothing logged")
+    else:
         entry = {"ts": now.isoformat(timespec="seconds"), "event": "escalate", "repo": repo, "role": role, "ref": ref,
                  "from": _canon_pme(f"{cur_offer}@{cur[2]}", catalog), "to": target_canon, "cause": cause}
         if findings is not None:
             entry["findings"] = findings
         if approved:
             entry["approved"] = True
-        if request:
-            entry["dispatch_id"] = request
-        _append_ledger(ledger_path, entry, ("dispatch_id",) if request else ())
-        if _FULL:
-            lines.append(f"logged escalate ({repo}) -> {ledger_path}")
-    action(("at this phase boundary " if cross else "") + f"switch the {role} in place to {target_ref} "
-           "(references/harnesses.md, Switch model in place) and continue; re-review after the change")
-    result.update(kind="dispatch", candidate=target, provisional=False)
-    if request:
-        result["log"] = _attempt_log_fields(a, request, assets, role=role, repo_dir=root)
+        _append_ledger(ledger_path, entry)
+        _detail(f"logged escalate ({repo}) -> {ledger_path}")
+    _action(("at this phase boundary " if cross else "") + f"switch the {role} in place to {target_ref} "
+            "(references/harnesses.md, Switch model in place) and continue; re-review after the change")
     return 0
-
-
-def _eval_escalation(a, snapshot, *, request=None, record=True):
-    result = {"lines": []}
-    result["rc"] = _evaluate_escalation(a, snapshot, result, request=request, record=record)
-    return result
-
-
-def escalate_cmd(a):
-    """Select the next higher quality rung, optionally binding the model switch to a dispatch attempt."""
-    _begin(a)
-    try:
-        path, destination = _opt_str(a, "receipt"), _opt_str(a, "destination")
-        request = None
-        if path or destination:
-            if not path or not destination or _opt_bool(a, "dry_run"):
-                raise ValueError("pass --receipt and --destination together for a live model switch")
-            request = "ao-" + uuid.uuid4().hex
-        snapshot = _selection_inputs(a)
-        res = _eval_escalation(a, snapshot, request=request, record=not request)
-        for line in res["lines"]:
-            print(line)
-        if request and _dispatch_decision(res):
-            path = _dispatch_path(path)
-            _prepare_attempt(path, a, "escalate", request, "switch", destination, res, snapshot)
-            _print_preflight(path, request)
-        else:
-            _action(res["action"])
-        return res["rc"]
-    except (OSError, ValueError, KeyError) as exc:
-        _action(f"repair the escalation inputs and rerun ({exc})")
-        return 1
 
 
 _I = re.IGNORECASE
@@ -10655,23 +10726,9 @@ def _refusal_select(a, role):
         tokens = tokens[tokens.index("select") + 1:]
     with redirect_stderr(io.StringIO()):
         try:
-            parsed = build_parser().parse_args(["select", *tokens, "--role", role])
+            build_parser().parse_args(["select", *tokens, "--role", role])
         except SystemExit:
-            parsed = None
-    if parsed is None or not parsed.available or parsed.before_dispatch:
-        raise ValueError("--select must hold the original select arguments, including --available")
-    if parsed.receipt:
-        # A retry selects a new attempt, even when the discovery context comes from the original selection.
-        parser_flags = {"--receipt", "--request-id"}
-        kept, values = [], iter(tokens)
-        for token in values:
-            flag, assigned, _ = token.partition("=")
-            if flag in parser_flags:
-                if not assigned:
-                    next(values, None)
-            else:
-                kept.append(token)
-        tokens = [*kept, "--receipt", "<new-receipt>"]
+            raise ValueError("--select must hold the original select arguments, including --available")
     return tokens
 
 
@@ -13133,125 +13190,47 @@ def _codex_session_id(value):
         return False
 
 
-def _codex_records(path, offset=0):
+def _codex_rollout(path):
+    thread_id, turn_id, activity, reset = None, None, None, None
+    status, outcome, turn_outcome = "unknown", "unknown", None
     with open(path, "rb") as rollout:
-        if offset:
-            rollout.seek(offset - 1)
-            if rollout.read(1) != b"\n":
-                raise ValueError("wait for the previous Codex rollout record to finish")
         for line in rollout:
             try:
-                yield _map(json.loads(line))
+                record = _map(json.loads(line))
             except (UnicodeDecodeError, json.JSONDecodeError):
                 if not line.endswith(b"\n"):
                     break  # Open writers may leave a partial final record.
                 raise
-
-
-def _codex_dispatch_sources(sessions, thread):
-    sources = {}
-    for path in _codex_listing_files([sessions], {thread})[0]:
-        stat = os.stat(path)
-        sources[path] = (stat.st_dev, stat.st_ino, stat.st_size)
-    return sources
-
-
-def _codex_read_back(receipt, sessions, prior, stdout):
-    events = []
-    for line in stdout.splitlines():
-        with suppress(ValueError):
-            events.append(_map(json.loads(line)))
-    threads = {e["thread_id"] for e in events if e.get("type") == "thread.started" and _codex_session_id(e.get("thread_id"))}
-    started = {e["turn_id"] for e in events if e.get("type") == "turn.started" and isinstance(e.get("turn_id"), str)}
-    destination = receipt["destination"]
-    raw = {"requestId": receipt["id"], "settings": {}}
-    if destination:
-        raw["destination"] = destination
-    if receipt["operation"] == "resume":
-        thread = destination
-        if threads and threads != {thread}:
-            raise ValueError("Codex returned a different session from the authorized resume")
-    else:
-        thread = next(iter(threads)) if len(threads) == 1 else None
-    if thread is None:
-        return raw
-    raw["threadId"] = thread
-    try:
-        sources = _codex_dispatch_sources(sessions, thread)
-    except ValueError:
-        return raw  # The output may identify a session whose rollout is not visible yet.
-    if len(sources) != 1:
-        return raw
-    path, (device, inode, size) = next(iter(sources.items()))
-    offset = 0
-    if prior is not None:
-        if path not in prior:
-            return raw
-        old_device, old_inode, offset = prior[path]
-        if (device, inode) != (old_device, old_inode) or size < offset:
-            return raw
-    first = next(_codex_records(path), {})
-    if first.get("type") != "session_meta" or _map(first.get("payload")).get("id") != thread:
-        return raw
-    records = [(e.get("type"), _map(e.get("payload"))) for e in _codex_records(path, offset)]
-    turns = {p["turn_id"] for _, p in records if p.get("type") in ("task_started", "turn_started")
-             and isinstance(p.get("turn_id"), str)}
-    if started:
-        turns &= started
-    if len(turns) != 1:
-        return raw
-    turn = turns.pop()
-    raw["runId"] = turn
-    settings = {"instance": receipt["requested"]["instance"]}
-    separate_tier = None
-    for kind, row in records:
-        if kind == "turn_context" and row.get("turn_id") == turn:
-            for key in ("model", "effort", "service_tier", "executedModel", "effectiveServiceTier"):
-                if row.get(key) is not None:
-                    settings[key] = row[key]
-        if kind == "event_msg" and row.get("type") == "thread_settings_applied" and row.get("turn_id") in (None, turn):
-            if (value := _map(row.get("thread_settings")).get("service_tier")) is not None:
-                separate_tier = value
-    if separate_tier is not None and "service_tier" not in settings:
-        settings["service_tier"] = separate_tier
-    raw["settings"] = settings
-    return raw
-
-
-def _codex_rollout(path):
-    thread_id, turn_id, activity, reset = None, None, None, None
-    status, outcome, turn_outcome = "unknown", "unknown", None
-    for record in _codex_records(path):
-        payload = _map(record.get("payload"))
-        stamp = _ts({"ts": record.get("timestamp")}, require_offset=True)
-        if stamp is not None and (activity is None or stamp > activity):
-            activity = stamp
-        if record.get("type") == "session_meta" and thread_id is None:
-            thread_id = payload.get("id")
-        if record.get("type") != "event_msg":
-            continue
-        kind, event_turn = payload.get("type"), payload.get("turn_id")
-        if kind in ("task_started", "turn_started"):
-            turn_id, status, turn_outcome = event_turn, "running", None
-            continue
-        if turn_id and event_turn and event_turn != turn_id:
-            continue
-        if kind == "error":
-            if status != "running":
+            payload = _map(record.get("payload"))
+            stamp = _ts({"ts": record.get("timestamp")}, require_offset=True)
+            if stamp is not None and (activity is None or stamp > activity):
+                activity = stamp
+            if record.get("type") == "session_meta" and thread_id is None:
+                thread_id = payload.get("id")
+            if record.get("type") != "event_msg":
                 continue
-            result, new_reset = _codex_run_error(payload, stamp)
-        elif kind in ("task_complete", "turn_complete", "turn_aborted"):
-            if error := _map(payload.get("error")):
-                result, new_reset = _codex_run_error(error, stamp)
-            elif turn_outcome is not None:
-                continue  # A trailing completion must preserve the prior error or abort.
+            kind, event_turn = payload.get("type"), payload.get("turn_id")
+            if kind in ("task_started", "turn_started"):
+                turn_id, status, turn_outcome = event_turn, "running", None
+                continue
+            if turn_id and event_turn and event_turn != turn_id:
+                continue
+            if kind == "error":
+                if status != "running":
+                    continue
+                result, new_reset = _codex_run_error(payload, stamp)
+            elif kind in ("task_complete", "turn_complete", "turn_aborted"):
+                if error := _map(payload.get("error")):
+                    result, new_reset = _codex_run_error(error, stamp)
+                elif turn_outcome is not None:
+                    continue  # A trailing completion must preserve the prior error or abort.
+                else:
+                    interrupted = kind == "turn_aborted" and payload.get("reason") not in ("replaced", "review_ended")
+                    result, new_reset = ("interrupted" if interrupted else "completed"), None
             else:
-                interrupted = kind == "turn_aborted" and payload.get("reason") not in ("replaced", "review_ended")
-                result, new_reset = ("interrupted" if interrupted else "completed"), None
-        else:
-            continue
-        if result is not None:
-            status, outcome, turn_outcome, reset = "idle", result, result, new_reset
+                continue
+            if result is not None:
+                status, outcome, turn_outcome, reset = "idle", result, result, new_reset
     if not _codex_session_id(thread_id):
         raise ValueError("missing canonical Codex session ID")
     row = {"id": thread_id, "harness": "codex", "status": status, "last_run_outcome": outcome,
@@ -13261,7 +13240,7 @@ def _codex_rollout(path):
     return row
 
 
-def _codex_listing_files(paths, wanted_ids):
+def _codex_listing_files(paths, wanted_ids=None):
     files = {}
     directory = False
     unreadable = []
@@ -14881,7 +14860,7 @@ def _earlier_decision_note(day):
     return f"note: earlier decision {day.isoformat()} may apply"
 
 
-def _selection_owner_answer(a, plan, *, emit=True):
+def _selection_owner_answer(a, plan):
     ref = _opt_str(a, "ref")
     if not ref:
         return False
@@ -14906,11 +14885,9 @@ def _selection_owner_answer(a, plan, *, emit=True):
         plan, row = next(iter(candidates.values()))
     answer, earlier = _known_answer(plan, row, _decision_matches(index, plan, row, options))
     if not answer:
-        if earlier and emit:
+        if earlier:
             print(_earlier_decision_note(earlier.date()))
         return False
-    if not emit:
-        return True
     text, source, candidate, key = answer
     print(f"owner answer: {_shown(text, 135)} ({_shown(os.path.basename(source['path']), 60)}/{_shown(candidate['id'], 40)})")
     print(_decision_command_line("apply: ", _decide_action(a, plan, row, text, reuse=key)))
@@ -16060,14 +16037,12 @@ def build_parser():
     sub = ap.add_subparsers(dest="cmd", required=True, metavar="<command>")  # the docstring lists the commands
     for n in EXAMPLES:
         usage = (
-            "orch.py log [options] [--receipt FILE --read-back FILE] [--event select|complete|friction|retro] [--handback] [--category SLUG --severity P0-P3 --note TEXT] [--phase start [--if-due [--closed-issue REF]] | --claim ID [--defer-rows N,...]] [--ui] [--surface subagent|conversation] [--surface-rule RULE] [--service-tier default|fast] [--repo NAME] [--repo-dir DIR] [--assets F] [--catalog F] [--ledger F] [--now ISO] [--full]"
+            "orch.py log [options] [--event select|complete|friction|retro] [--handback] [--category SLUG --severity P0-P3 --note TEXT] [--phase start [--if-due [--closed-issue REF]] | --claim ID [--defer-rows N,...]] [--ui] [--surface subagent|conversation] [--surface-rule RULE] [--service-tier default|fast] [--repo NAME] [--repo-dir DIR] [--assets F] [--catalog F] [--ledger F] [--now ISO] [--full] | orch.py log --codex-request UUID [--assets F]"
             if n == "log"
-            else "orch.py select [options] [--receipt FILE [--operation dispatch|resume|switch --destination ID] [--before-dispatch FILE]]"
-            if n == "select"
-            else "orch.py launch <spec> [options] [--receipt FILE --destination ID] | launch --dispatch RECEIPT [--available OFFERS]"
+            else "orch.py launch <spec> [options] | orch.py launch --dispatch PAYLOAD --request-digest SHA"
             if n == "launch"
-            else "orch.py escalate [options] [--receipt FILE --destination ID]"
-            if n == "escalate"
+            else "orch.py schedule-codex <resume|board|tick> <unit> [options] [--ref ITEM]"
+            if n == "schedule-codex"
             else "orch.py defer [options] [--assets F] [--catalog F] [--now ISO]"
             if n == "defer"
             else "orch.py exhaust [options] [--assets F] [--catalog F] [--now ISO]"
@@ -16122,12 +16097,6 @@ def build_parser():
             p.add_argument("--surface-rule", choices=SURFACE_RULES, metavar="RULE",
                            help=argparse.SUPPRESS if n == "log" else "rule returned by surface")
         if n == "select":
-            p.add_argument("--receipt", metavar="FILE", help=argparse.SUPPRESS)
-            p.add_argument("--operation", choices=("dispatch", "resume", "switch"), help=argparse.SUPPRESS)
-            p.add_argument("--before-dispatch", metavar="FILE", help=argparse.SUPPRESS)
-            p.add_argument("--destination", metavar="ID", help=argparse.SUPPRESS)
-            p.add_argument("--request-id", metavar="ID", help=argparse.SUPPRESS)
-            p.add_argument("--rubric", metavar="K=N,...", help=argparse.SUPPRESS)
             p.add_argument("--plan", metavar="FILE", help=argparse.SUPPRESS)
             p.add_argument("--plans-dir", metavar="DIR", help=argparse.SUPPRESS)
             p.add_argument("--ledger", help=argparse.SUPPRESS)
@@ -16135,7 +16104,7 @@ def build_parser():
             p.add_argument("--complexity", choices=list(TIER))
             p.add_argument("--risk", choices=["low", "medium", "high"])
             p.add_argument("--coordination", type=int, choices=[0, 1, 2])
-            p.add_argument("--available")
+            p.add_argument("--available", required=True)
             p.add_argument("--ui", action="store_true")
             p.add_argument("--prefer-family")
             p.add_argument("--fallback", choices=list(VALID_UI_FALLBACK))
@@ -16148,11 +16117,10 @@ def build_parser():
         if n == "launch":
             p.add_argument("--plans-dir", metavar="DIR", help="board root for a managed plan")
             p.add_argument("spec", nargs="?", help="path to <name>.launch.yaml")
-            p.add_argument("--dispatch", metavar="FILE", help=argparse.SUPPRESS)
-            p.add_argument("--receipt", metavar="FILE", help=argparse.SUPPRESS)
-            p.add_argument("--destination", metavar="ID", help=argparse.SUPPRESS)
-            p.add_argument("--request-id", metavar="ID", help=argparse.SUPPRESS)
-            p.add_argument("--ledger", help=argparse.SUPPRESS)
+            p.add_argument("--dispatch", metavar="PAYLOAD", help="send the Codex intent from a generated command")
+            p.add_argument("--request-digest", help=argparse.SUPPRESS)
+            p.add_argument("--scheduled-token", help=argparse.SUPPRESS)
+            p.add_argument("--ref", help="Codex decision ledger item label")
             p.add_argument("--available", help="comma-separated provider:model pairs (overrides spec available)")
             p.add_argument("--no-probe", action="store_true", help="skip quota refresh before resolving the model")
             p.add_argument("--out", metavar="FILE", help="output JSON path (default: <spec without .launch.yaml>.payload.json)")
@@ -16166,6 +16134,7 @@ def build_parser():
             p.add_argument("unit", help="systemd unit name without a suffix")
             p.add_argument("--at", metavar="ISO", help="one-shot resume time with a UTC offset")
             p.add_argument("--spec", metavar="FILE", help="launch spec to resolve again when resuming")
+            p.add_argument("--ref", help=argparse.SUPPRESS)
             p.add_argument("--session", metavar="UUID", help="original Codex session UUID for resume")
             p.add_argument("--codex-profile", metavar="PROFILE", help="Codex profile for resume")
             p.add_argument("--prompt", help="override the default one-line continuation")
@@ -16215,10 +16184,9 @@ def build_parser():
             )
             p.add_argument("--available")
         if n == "log":
-            p.add_argument("--receipt", metavar="FILE", help=argparse.SUPPRESS)
-            p.add_argument("--read-back", metavar="FILE", help=argparse.SUPPRESS)
             p.add_argument("--ledger", help=argparse.SUPPRESS)
             p.add_argument("--catalog", help=argparse.SUPPRESS)
+            p.add_argument("--codex-request", metavar="UUID", help=argparse.SUPPRESS)
             p.add_argument("--event", choices=["select", "complete", "friction", "retro"], help=argparse.SUPPRESS)
             p.add_argument("--phase", choices=["start"], help=argparse.SUPPRESS)
             p.add_argument("--if-due", action="store_true", help=argparse.SUPPRESS)
@@ -16289,8 +16257,6 @@ def build_parser():
             p.add_argument("--role", choices=(*VALID_ROLES, "unknown"), help="filter to this role")
             p.add_argument("--by", metavar="GROUP", help="model with --usage, model,effort for role history")
         if n == "escalate":
-            p.add_argument("--receipt", metavar="FILE", help=argparse.SUPPRESS)
-            p.add_argument("--destination", metavar="ID", help=argparse.SUPPRESS)
             p.add_argument("--role", required=True, choices=list(VALID_ROLES))
             p.add_argument("--ref", required=True, help="short item label (no paths)")
             p.add_argument("--current", required=True, metavar="P:M@E", help="the rung that fell short")
@@ -16593,11 +16559,7 @@ def main():
         help_command = shlex.join(["python3", os.path.join(HERE, "orch.py"), command, "--help"])
         print(f"error: 1 problem(s); action: supply a non-empty path to {flag}; see {help_command}")
         return 1
-    a.discovery_source = _opt_str(a, "available")
-    if a.cmd == "select" and a.before_dispatch:
-        return select(a)
-    if a.cmd == "launch":
-        return launch_cmd(a)
+    a.available_source = _opt_str(a, "available")
     bad = _expand_available(a)
     if bad:
         print(f"error: --available file {_show_entry(bad)}" + ("" if bad.endswith(")") else " is not readable"))
@@ -16605,9 +16567,11 @@ def main():
         return 1
     _CURRENT_HARNESS = _harness_config().detect_harness(a.current_harness, os.environ,
                                                         getattr(a, "capabilities_discovery", False))
+    if (a.cmd == "launch" and (a.harness == "codex" or a.dispatch)) or (a.cmd == "log" and a.codex_request):
+        _CURRENT_HARNESS = "codex"
     available = _opt_str(a, "available")
     a.discovery_supplied = available is not None
-    if available is not None:
+    if available is not None and not (a.cmd == "launch" and a.harness == "codex"):
         ap = _opt_str(a, "assets") or def_assets()
         try:
             offers = _harness_offers(_assets_at(ap), [part.strip() for part in available.split(",") if part.strip()])

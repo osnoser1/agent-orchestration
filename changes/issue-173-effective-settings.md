@@ -1,4 +1,4 @@
 ---
 bump: minor
 ---
-- Use one selection receipt for launches, resumes, and model switches. Recheck outgoing settings and spend before sending, then record same-run evidence and any reconfiguration in the decision ledger.
+- Recheck selection and spend when the generated Codex CLI launch or resume command sends. Reconcile native evidence for the exact turn in the existing decision ledger and hold sessions awaiting verified correction.

@@ -5,13 +5,12 @@ requested: codex:gpt-6.2-sol@medium (service_tier=default)
 ladder: codex/gpt-6.2-sol @ medium -> codex/gpt-6.2-sol @ high ; provider switch: claudeAgent/claude-opus-5-5 @ high
 note: provider switch is not an escalation (score 51.84 <= ladder top 54.89)
 payload: <TMP>/payload.json
-ref: <PHASE-REF>
-receipt: <TMP>/payload.json.<REQUEST>.receipt.json
-action: run orch.py select --receipt <TMP>/payload.json.<REQUEST>.receipt.json --before-dispatch <TMP>/payload.json immediately before sending
+log: orch.py log --event select --surface conversation --repo golden --role orchestrator --complexity hard --risk medium --provider codex --model gpt-6.2-sol --effort medium --rubric size=2,uncertainty=1,deps=2,consequences=1,verification=1,coordination=2 --requested codex:gpt-6.2-sol@medium --effective <P:M@E> --ref orch-b1bab28fedc74f4870c75514
+action: call t3_thread_launch with the JSON in <TMP>/payload.json; then read the new thread's model (t3_thread_configure with only threadId) and run the log: line above with --effective <P:M@E> filled in
 --- payload.json
 {
   "title": "golden: orchestrator launch",
-  "message": "ORCHESTRATOR \u2014 repeat this block, updated, at every phase boundary\nsupervision: run orch.py board --mine <your-thread-id> at each phase boundary and follow its action\nmodel: codex/gpt-6.2-sol @ medium (rung 1 of 2)\nladder: codex/gpt-6.2-sol @ medium -> codex/gpt-6.2-sol @ high\nprovider switch (phase boundary, ask the user first): claudeAgent/claude-opus-5-5 @ high\nescalate on (orch.py escalate): outcome rework | 3+ findings exposing a gap in your brief or plan (references/escalation.md) (workers: 3+) | a child's STATUS: ESCALATE\nescalation cap: at most 2 escalations; never step down mid-phase\ncaps: children per pool 2; budget antigravity 10, claudeAgent 4\nworkspace: worktree from origin/main; children shared\nSERVICE_TIER: default; native subagents inherit this tier\nrubric: size=2,uncertainty=1,deps=2,consequences=1,verification=1,coordination=2 (hard/medium)\nverify: follow the dispatch receipt and same-run read-back (references/harnesses.md)\nOWNER_LANGUAGE: the owner's message language\nphase close or handback: run orch.py log --role orchestrator --ref <PHASE-REF> --repo golden --outcome <outcome> [--handback]\ncompletion: handle native notices in the same turn; route non-notifying workers through the snapshot tick\n\nGOAL: Golden-test brief.\n",
+  "message": "ORCHESTRATOR \u2014 repeat this block, updated, at every phase boundary\nsupervision: run orch.py board --mine <your-thread-id> at each phase boundary and follow its action\nmodel: codex/gpt-6.2-sol @ medium (rung 1 of 2)\nladder: codex/gpt-6.2-sol @ medium -> codex/gpt-6.2-sol @ high\nprovider switch (phase boundary, ask the user first): claudeAgent/claude-opus-5-5 @ high\nescalate on (orch.py escalate): outcome rework | 3+ findings exposing a gap in your brief or plan (references/escalation.md) (workers: 3+) | a child's STATUS: ESCALATE\nescalation cap: at most 2 escalations; never step down mid-phase\ncaps: children per pool 2; budget antigravity 10, claudeAgent 4\nworkspace: worktree from origin/main; children shared\nSERVICE_TIER: default; native subagents inherit this tier\nrubric: size=2,uncertainty=1,deps=2,consequences=1,verification=1,coordination=2 (hard/medium)\nverify: compare the provider instance, model, effort, and service tier after launch (references/harnesses.md)\nOWNER_LANGUAGE: the owner's message language\nphase close or handback: run orch.py log --role orchestrator --ref orch-b1bab28fedc74f4870c75514 --repo golden --outcome <outcome> [--handback]\nledger: log effective effort as @unknown when the harness cannot verify it\ncompletion: handle native notices in the same turn; route non-notifying workers through the snapshot tick\n\nGOAL: Golden-test brief.\n",
   "modelSelection": {
     "instanceId": "codex",
     "model": "gpt-6.2-sol",
@@ -31,7 +30,7 @@ action: run orch.py select --receipt <TMP>/payload.json.<REQUEST>.receipt.json -
     "baseRef": "origin/main",
     "startFromOrigin": true
   },
-  "clientRequestId": "<REQUEST>"
+  "clientRequestId": "launch-golden-orchestrator-launch-codex-gpt-6.2-sol-medium-202611202100"
 }
 === launch <TMP>/orchestrator.launch.yaml --no-probe --out <TMP>/payload.json --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
@@ -45,13 +44,12 @@ ladder: codex/gpt-6.2-sol @ medium -> codex/gpt-6.2-sol @ high ; provider switch
   note: claudeAgent:claude-opus-5-5: pace unavailable
   note: provider switch is not an escalation (score 51.84 <= ladder top 54.89)
 payload: <TMP>/payload.json
-ref: <PHASE-REF>
-receipt: <TMP>/payload.json.<REQUEST>.receipt.json
-action: run orch.py select --receipt <TMP>/payload.json.<REQUEST>.receipt.json --before-dispatch <TMP>/payload.json immediately before sending
+log: orch.py log --event select --surface conversation --repo golden --role orchestrator --complexity hard --risk medium --provider codex --model gpt-6.2-sol --effort medium --rubric size=2,uncertainty=1,deps=2,consequences=1,verification=1,coordination=2 --requested codex:gpt-6.2-sol@medium --effective <P:M@E> --ref orch-b1bab28fedc74f4870c75514
+action: call t3_thread_launch with the JSON in <TMP>/payload.json; then read the new thread's model (t3_thread_configure with only threadId) and run the log: line above with --effective <P:M@E> filled in
 --- payload.json
 {
   "title": "golden: orchestrator launch",
-  "message": "ORCHESTRATOR \u2014 repeat this block, updated, at every phase boundary\nsupervision: run orch.py board --mine <your-thread-id> at each phase boundary and follow its action\nmodel: codex/gpt-6.2-sol @ medium (rung 1 of 2)\nladder: codex/gpt-6.2-sol @ medium -> codex/gpt-6.2-sol @ high\nprovider switch (phase boundary, ask the user first): claudeAgent/claude-opus-5-5 @ high\nescalate on (orch.py escalate): outcome rework | 3+ findings exposing a gap in your brief or plan (references/escalation.md) (workers: 3+) | a child's STATUS: ESCALATE\nescalation cap: at most 2 escalations; never step down mid-phase\ncaps: children per pool 2; budget antigravity 10, claudeAgent 4\nworkspace: worktree from origin/main; children shared\nSERVICE_TIER: default; native subagents inherit this tier\nrubric: size=2,uncertainty=1,deps=2,consequences=1,verification=1,coordination=2 (hard/medium)\nverify: follow the dispatch receipt and same-run read-back (references/harnesses.md)\nOWNER_LANGUAGE: the owner's message language\nphase close or handback: run orch.py log --role orchestrator --ref <PHASE-REF> --repo golden --outcome <outcome> [--handback]\ncompletion: handle native notices in the same turn; route non-notifying workers through the snapshot tick\n\nGOAL: Golden-test brief.\n",
+  "message": "ORCHESTRATOR \u2014 repeat this block, updated, at every phase boundary\nsupervision: run orch.py board --mine <your-thread-id> at each phase boundary and follow its action\nmodel: codex/gpt-6.2-sol @ medium (rung 1 of 2)\nladder: codex/gpt-6.2-sol @ medium -> codex/gpt-6.2-sol @ high\nprovider switch (phase boundary, ask the user first): claudeAgent/claude-opus-5-5 @ high\nescalate on (orch.py escalate): outcome rework | 3+ findings exposing a gap in your brief or plan (references/escalation.md) (workers: 3+) | a child's STATUS: ESCALATE\nescalation cap: at most 2 escalations; never step down mid-phase\ncaps: children per pool 2; budget antigravity 10, claudeAgent 4\nworkspace: worktree from origin/main; children shared\nSERVICE_TIER: default; native subagents inherit this tier\nrubric: size=2,uncertainty=1,deps=2,consequences=1,verification=1,coordination=2 (hard/medium)\nverify: compare the provider instance, model, effort, and service tier after launch (references/harnesses.md)\nOWNER_LANGUAGE: the owner's message language\nphase close or handback: run orch.py log --role orchestrator --ref orch-b1bab28fedc74f4870c75514 --repo golden --outcome <outcome> [--handback]\nledger: log effective effort as @unknown when the harness cannot verify it\ncompletion: handle native notices in the same turn; route non-notifying workers through the snapshot tick\n\nGOAL: Golden-test brief.\n",
   "modelSelection": {
     "instanceId": "codex",
     "model": "gpt-6.2-sol",
@@ -71,7 +69,7 @@ action: run orch.py select --receipt <TMP>/payload.json.<REQUEST>.receipt.json -
     "baseRef": "origin/main",
     "startFromOrigin": true
   },
-  "clientRequestId": "<REQUEST>"
+  "clientRequestId": "launch-golden-orchestrator-launch-codex-gpt-6.2-sol-medium-202611202100"
 }
 === launch <TMP>/orchestrator.launch.yaml --no-probe --available claudeAgent_secondary_01:claude-opus-5-5,claudeAgent_secondary_01:claude-haiku-5-5,spent:gpt-6-2-sol,antigravity:gemini-4-hydrogen,antigravity:claude-sonnet-5-5,openai-api:gpt-6-2-sol --out <TMP>/payload.json --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
@@ -83,13 +81,13 @@ note: provider exhausted: spent
 note: group Claude and GPT models exhausted: antigravity:claude-sonnet-5-5
 note: pay-per-use/avoid, skipped: openai-api
 payload: <TMP>/payload.json
-ref: <PHASE-REF>
-receipt: <TMP>/payload.json.<REQUEST>.receipt.json
-action: run orch.py select --receipt <TMP>/payload.json.<REQUEST>.receipt.json --before-dispatch <TMP>/payload.json immediately before sending
+note: the log: line omits --surface conversation to fit; add them when you run it
+log: orch.py log --repo golden --role orchestrator --complexity hard --risk medium --provider antigravity --model gemini-4-hydrogen --effort high --rubric size=2,uncertainty=1,deps=2,consequences=1,verification=1,coordination=2 --requested antigravity:gemini-4-hydrogen@high --effective <P:M@E> --ref orch-7f034208fb3dd1ac8bd39515
+action: call t3_thread_launch with the JSON in <TMP>/payload.json; then read the new thread's model (t3_thread_configure with only threadId) and run the log: line above with --effective <P:M@E> filled in
 --- payload.json
 {
   "title": "golden: orchestrator launch",
-  "message": "ORCHESTRATOR \u2014 repeat this block, updated, at every phase boundary\nsupervision: run orch.py board --mine <your-thread-id> at each phase boundary and follow its action\nmodel: antigravity/gemini-4-hydrogen @ high (rung 1 of 1)\nladder: antigravity/gemini-4-hydrogen @ high\nprovider switch (phase boundary, ask the user first): claudeAgent_secondary_01/claude-opus-5-5 @ high\nescalate on (orch.py escalate): outcome rework | 3+ findings exposing a gap in your brief or plan (references/escalation.md) (workers: 3+) | a child's STATUS: ESCALATE\nescalation cap: at most 2 escalations; never step down mid-phase\ncaps: children per pool 2; budget antigravity 10, claudeAgent 4\nworkspace: worktree from origin/main; children shared\nSERVICE_TIER: default; native subagents inherit this tier\nrubric: size=2,uncertainty=1,deps=2,consequences=1,verification=1,coordination=2 (hard/medium)\nverify: follow the dispatch receipt and same-run read-back (references/harnesses.md)\nOWNER_LANGUAGE: the owner's message language\nphase close or handback: run orch.py log --role orchestrator --ref <PHASE-REF> --repo golden --outcome <outcome> [--handback]\ncompletion: handle native notices in the same turn; route non-notifying workers through the snapshot tick\n\nGOAL: Golden-test brief.\n",
+  "message": "ORCHESTRATOR \u2014 repeat this block, updated, at every phase boundary\nsupervision: run orch.py board --mine <your-thread-id> at each phase boundary and follow its action\nmodel: antigravity/gemini-4-hydrogen @ high (rung 1 of 1)\nladder: antigravity/gemini-4-hydrogen @ high\nprovider switch (phase boundary, ask the user first): claudeAgent_secondary_01/claude-opus-5-5 @ high\nescalate on (orch.py escalate): outcome rework | 3+ findings exposing a gap in your brief or plan (references/escalation.md) (workers: 3+) | a child's STATUS: ESCALATE\nescalation cap: at most 2 escalations; never step down mid-phase\ncaps: children per pool 2; budget antigravity 10, claudeAgent 4\nworkspace: worktree from origin/main; children shared\nSERVICE_TIER: default; native subagents inherit this tier\nrubric: size=2,uncertainty=1,deps=2,consequences=1,verification=1,coordination=2 (hard/medium)\nverify: compare the provider instance, model, effort, and service tier after launch (references/harnesses.md)\nOWNER_LANGUAGE: the owner's message language\nphase close or handback: run orch.py log --role orchestrator --ref orch-7f034208fb3dd1ac8bd39515 --repo golden --outcome <outcome> [--handback]\nledger: log effective effort as @unknown when the harness cannot verify it\ncompletion: handle native notices in the same turn; route non-notifying workers through the snapshot tick\n\nGOAL: Golden-test brief.\n",
   "modelSelection": {
     "instanceId": "antigravity",
     "model": "gemini-4-hydrogen",
@@ -105,7 +103,7 @@ action: run orch.py select --receipt <TMP>/payload.json.<REQUEST>.receipt.json -
     "baseRef": "origin/main",
     "startFromOrigin": true
   },
-  "clientRequestId": "<REQUEST>"
+  "clientRequestId": "launch-golden-orchestrator-launch-antigravity-gemini-4-hydrogen-high-202611202100"
 }
 === launch <TMP>/orchestrator.launch.yaml --no-probe --available claudeAgent_secondary_01:claude-opus-5-5,claudeAgent_secondary_01:claude-haiku-5-5,spent:gpt-6-2-sol,antigravity:gemini-4-hydrogen,antigravity:claude-sonnet-5-5,openai-api:gpt-6-2-sol --out <TMP>/payload.json --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
@@ -121,13 +119,13 @@ ladder: antigravity/gemini-4-hydrogen @ high ; provider switch: claudeAgent_seco
   note: antigravity:claude-sonnet-5-5: group Claude and GPT models exhausted
   note: openai-api:gpt-6-2-sol: pay-per-use/avoid, skipped
 payload: <TMP>/payload.json
-ref: <PHASE-REF>
-receipt: <TMP>/payload.json.<REQUEST>.receipt.json
-action: run orch.py select --receipt <TMP>/payload.json.<REQUEST>.receipt.json --before-dispatch <TMP>/payload.json immediately before sending
+note: the log: line omits --surface conversation to fit; add them when you run it
+log: orch.py log --repo golden --role orchestrator --complexity hard --risk medium --provider antigravity --model gemini-4-hydrogen --effort high --rubric size=2,uncertainty=1,deps=2,consequences=1,verification=1,coordination=2 --requested antigravity:gemini-4-hydrogen@high --effective <P:M@E> --ref orch-7f034208fb3dd1ac8bd39515
+action: call t3_thread_launch with the JSON in <TMP>/payload.json; then read the new thread's model (t3_thread_configure with only threadId) and run the log: line above with --effective <P:M@E> filled in
 --- payload.json
 {
   "title": "golden: orchestrator launch",
-  "message": "ORCHESTRATOR \u2014 repeat this block, updated, at every phase boundary\nsupervision: run orch.py board --mine <your-thread-id> at each phase boundary and follow its action\nmodel: antigravity/gemini-4-hydrogen @ high (rung 1 of 1)\nladder: antigravity/gemini-4-hydrogen @ high\nprovider switch (phase boundary, ask the user first): claudeAgent_secondary_01/claude-opus-5-5 @ high\nescalate on (orch.py escalate): outcome rework | 3+ findings exposing a gap in your brief or plan (references/escalation.md) (workers: 3+) | a child's STATUS: ESCALATE\nescalation cap: at most 2 escalations; never step down mid-phase\ncaps: children per pool 2; budget antigravity 10, claudeAgent 4\nworkspace: worktree from origin/main; children shared\nSERVICE_TIER: default; native subagents inherit this tier\nrubric: size=2,uncertainty=1,deps=2,consequences=1,verification=1,coordination=2 (hard/medium)\nverify: follow the dispatch receipt and same-run read-back (references/harnesses.md)\nOWNER_LANGUAGE: the owner's message language\nphase close or handback: run orch.py log --role orchestrator --ref <PHASE-REF> --repo golden --outcome <outcome> [--handback]\ncompletion: handle native notices in the same turn; route non-notifying workers through the snapshot tick\n\nGOAL: Golden-test brief.\n",
+  "message": "ORCHESTRATOR \u2014 repeat this block, updated, at every phase boundary\nsupervision: run orch.py board --mine <your-thread-id> at each phase boundary and follow its action\nmodel: antigravity/gemini-4-hydrogen @ high (rung 1 of 1)\nladder: antigravity/gemini-4-hydrogen @ high\nprovider switch (phase boundary, ask the user first): claudeAgent_secondary_01/claude-opus-5-5 @ high\nescalate on (orch.py escalate): outcome rework | 3+ findings exposing a gap in your brief or plan (references/escalation.md) (workers: 3+) | a child's STATUS: ESCALATE\nescalation cap: at most 2 escalations; never step down mid-phase\ncaps: children per pool 2; budget antigravity 10, claudeAgent 4\nworkspace: worktree from origin/main; children shared\nSERVICE_TIER: default; native subagents inherit this tier\nrubric: size=2,uncertainty=1,deps=2,consequences=1,verification=1,coordination=2 (hard/medium)\nverify: compare the provider instance, model, effort, and service tier after launch (references/harnesses.md)\nOWNER_LANGUAGE: the owner's message language\nphase close or handback: run orch.py log --role orchestrator --ref orch-7f034208fb3dd1ac8bd39515 --repo golden --outcome <outcome> [--handback]\nledger: log effective effort as @unknown when the harness cannot verify it\ncompletion: handle native notices in the same turn; route non-notifying workers through the snapshot tick\n\nGOAL: Golden-test brief.\n",
   "modelSelection": {
     "instanceId": "antigravity",
     "model": "gemini-4-hydrogen",
@@ -143,20 +141,19 @@ action: run orch.py select --receipt <TMP>/payload.json.<REQUEST>.receipt.json -
     "baseRef": "origin/main",
     "startFromOrigin": true
   },
-  "clientRequestId": "<REQUEST>"
+  "clientRequestId": "launch-golden-orchestrator-launch-antigravity-gemini-4-hydrogen-high-202611202100"
 }
 === launch <TMP>/reviewer.launch.yaml --no-probe --out <TMP>/payload.json --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-role: reviewer · hard/high · tier T4
+role: reviewer · hard/high · tier T4 (implementer gpt-6-2-sol)
 requested: antigravity:gemini-4-neon@high (service_tier=default)
 payload: <TMP>/payload.json
-ref: <ITEM-REF>
-receipt: <TMP>/payload.json.<REQUEST>.receipt.json
-action: run orch.py select --receipt <TMP>/payload.json.<REQUEST>.receipt.json --before-dispatch <TMP>/payload.json immediately before sending
+log: orch.py log --event select --surface conversation --repo golden --role reviewer --complexity hard --risk high --provider antigravity --model gemini-4-neon --effort high --rubric size=1,uncertainty=1,deps=1,consequences=2,verification=1,coordination=0 --requested antigravity:gemini-4-neon@high --effective <P:M@E>
+action: call t3_thread_launch with the JSON in <TMP>/payload.json; then read the new thread's model (t3_thread_configure with only threadId) and run the log: line above with --effective <P:M@E> filled in
 --- payload.json
 {
   "title": "golden: reviewer launch",
-  "message": "REVIEWER \u2014 repeat this block, updated, at every phase boundary\nmodel: antigravity/gemini-4-neon @ high\nworkspace: root\nSERVICE_TIER: default; native subagents inherit this tier\nrubric: size=1,uncertainty=1,deps=1,consequences=2,verification=1,coordination=0 (hard/high)\nverify: follow the dispatch receipt and same-run read-back (references/harnesses.md)\nOWNER_LANGUAGE: the owner's message language\n\nGOAL: Golden-test brief.\n",
+  "message": "REVIEWER \u2014 repeat this block, updated, at every phase boundary\nmodel: antigravity/gemini-4-neon @ high\nworkspace: root\nSERVICE_TIER: default; native subagents inherit this tier\nrubric: size=1,uncertainty=1,deps=1,consequences=2,verification=1,coordination=0 (hard/high)\nverify: compare the provider instance, model, effort, and service tier after launch (references/harnesses.md)\nOWNER_LANGUAGE: the owner's message language\n\nGOAL: Golden-test brief.\n",
   "modelSelection": {
     "instanceId": "antigravity",
     "model": "gemini-4-neon",
@@ -170,25 +167,23 @@ action: run orch.py select --receipt <TMP>/payload.json.<REQUEST>.receipt.json -
   "workspaceStrategy": {
     "type": "root"
   },
-  "clientRequestId": "<REQUEST>"
+  "clientRequestId": "launch-golden-reviewer-launch-antigravity-gemini-4-neon-high-202611202100"
 }
 === launch <TMP>/reviewer.launch.yaml --no-probe --out <TMP>/payload.json --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
-role: reviewer · hard/high · tier T4
+role: reviewer · hard/high · tier T4 (implementer gpt-6-2-sol)
 requested: antigravity:gemini-4-neon@high (service_tier=default)
-tier T4 (>= 57); reviewer tier T4 (>= 57)
-implementer (given): openai / gpt-6-2-sol
+reviewer (T4, different family): antigravity / gemini-4-neon @ high (score 60, policy spend-first)
+  note: codex:gpt-6.2-sol: pace unavailable
   note: claudeAgent:claude-opus-5-5: pace unavailable
   note: antigravity:gemini-4-neon: pace unavailable
-reviewer (T4, different family): antigravity / gemini-4-neon @ high (score 60, policy spend-first)
 payload: <TMP>/payload.json
-ref: <ITEM-REF>
-receipt: <TMP>/payload.json.<REQUEST>.receipt.json
-action: run orch.py select --receipt <TMP>/payload.json.<REQUEST>.receipt.json --before-dispatch <TMP>/payload.json immediately before sending
+log: orch.py log --event select --surface conversation --repo golden --role reviewer --complexity hard --risk high --provider antigravity --model gemini-4-neon --effort high --rubric size=1,uncertainty=1,deps=1,consequences=2,verification=1,coordination=0 --requested antigravity:gemini-4-neon@high --effective <P:M@E>
+action: call t3_thread_launch with the JSON in <TMP>/payload.json; then read the new thread's model (t3_thread_configure with only threadId) and run the log: line above with --effective <P:M@E> filled in
 --- payload.json
 {
   "title": "golden: reviewer launch",
-  "message": "REVIEWER \u2014 repeat this block, updated, at every phase boundary\nmodel: antigravity/gemini-4-neon @ high\nworkspace: root\nSERVICE_TIER: default; native subagents inherit this tier\nrubric: size=1,uncertainty=1,deps=1,consequences=2,verification=1,coordination=0 (hard/high)\nverify: follow the dispatch receipt and same-run read-back (references/harnesses.md)\nOWNER_LANGUAGE: the owner's message language\n\nGOAL: Golden-test brief.\n",
+  "message": "REVIEWER \u2014 repeat this block, updated, at every phase boundary\nmodel: antigravity/gemini-4-neon @ high\nworkspace: root\nSERVICE_TIER: default; native subagents inherit this tier\nrubric: size=1,uncertainty=1,deps=1,consequences=2,verification=1,coordination=0 (hard/high)\nverify: compare the provider instance, model, effort, and service tier after launch (references/harnesses.md)\nOWNER_LANGUAGE: the owner's message language\n\nGOAL: Golden-test brief.\n",
   "modelSelection": {
     "instanceId": "antigravity",
     "model": "gemini-4-neon",
@@ -202,20 +197,22 @@ action: run orch.py select --receipt <TMP>/payload.json.<REQUEST>.receipt.json -
   "workspaceStrategy": {
     "type": "root"
   },
-  "clientRequestId": "<REQUEST>"
+  "clientRequestId": "launch-golden-reviewer-launch-antigravity-gemini-4-neon-high-202611202100"
 }
 === launch <TMP>/reviewer.launch.yaml --no-probe --available claudeAgent_secondary_01:claude-opus-5-5,claudeAgent_secondary_01:claude-haiku-5-5,spent:gpt-6-2-sol,antigravity:gemini-4-hydrogen,antigravity:claude-sonnet-5-5,openai-api:gpt-6-2-sol --out <TMP>/payload.json --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-role: reviewer · hard/high · tier T4
+role: reviewer · hard/high · tier T4 (implementer gpt-6-2-sol)
 requested: claudeAgent_secondary_01:claude-opus-5-5@xhigh (service_tier=default)
+note: provider exhausted: spent
+note: group Claude and GPT models exhausted: antigravity:claude-sonnet-5-5
+note: pay-per-use/avoid, skipped: openai-api
 payload: <TMP>/payload.json
-ref: <ITEM-REF>
-receipt: <TMP>/payload.json.<REQUEST>.receipt.json
-action: run orch.py select --receipt <TMP>/payload.json.<REQUEST>.receipt.json --before-dispatch <TMP>/payload.json immediately before sending
+log: orch.py log --event select --surface conversation --repo golden --role reviewer --complexity hard --risk high --provider claudeAgent_secondary_01 --model claude-opus-5-5 --effort xhigh --rubric size=1,uncertainty=1,deps=1,consequences=2,verification=1,coordination=0 --requested claudeAgent_secondary_01:claude-opus-5-5@xhigh --effective <P:M@E>
+action: call t3_thread_launch with the JSON in <TMP>/payload.json; then read the new thread's model (t3_thread_configure with only threadId) and run the log: line above with --effective <P:M@E> filled in
 --- payload.json
 {
   "title": "golden: reviewer launch",
-  "message": "REVIEWER \u2014 repeat this block, updated, at every phase boundary\nmodel: claudeAgent_secondary_01/claude-opus-5-5 @ xhigh\nworkspace: root\nSERVICE_TIER: default; native subagents inherit this tier\nrubric: size=1,uncertainty=1,deps=1,consequences=2,verification=1,coordination=0 (hard/high)\nverify: follow the dispatch receipt and same-run read-back (references/harnesses.md)\nOWNER_LANGUAGE: the owner's message language\n\nGOAL: Golden-test brief.\n",
+  "message": "REVIEWER \u2014 repeat this block, updated, at every phase boundary\nmodel: claudeAgent_secondary_01/claude-opus-5-5 @ xhigh\nworkspace: root\nSERVICE_TIER: default; native subagents inherit this tier\nrubric: size=1,uncertainty=1,deps=1,consequences=2,verification=1,coordination=0 (hard/high)\nverify: compare the provider instance, model, effort, and service tier after launch (references/harnesses.md)\nOWNER_LANGUAGE: the owner's message language\n\nGOAL: Golden-test brief.\n",
   "modelSelection": {
     "instanceId": "claudeAgent_secondary_01",
     "model": "claude-opus-5-5",
@@ -233,24 +230,26 @@ action: run orch.py select --receipt <TMP>/payload.json.<REQUEST>.receipt.json -
   "workspaceStrategy": {
     "type": "root"
   },
-  "clientRequestId": "<REQUEST>"
+  "clientRequestId": "launch-golden-reviewer-launch-claudeAgent_secondary_01-claude-opus-5-5-xhigh-202611202100"
 }
 === launch <TMP>/reviewer.launch.yaml --no-probe --available claudeAgent_secondary_01:claude-opus-5-5,claudeAgent_secondary_01:claude-haiku-5-5,spent:gpt-6-2-sol,antigravity:gemini-4-hydrogen,antigravity:claude-sonnet-5-5,openai-api:gpt-6-2-sol --out <TMP>/payload.json --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
-role: reviewer · hard/high · tier T4
+role: reviewer · hard/high · tier T4 (implementer gpt-6-2-sol)
 requested: claudeAgent_secondary_01:claude-opus-5-5@xhigh (service_tier=default)
-tier T4 (>= 57); reviewer tier T4 (>= 57)
-implementer (given): openai / gpt-6-2-sol
-  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
 reviewer (T4, different family): claudeAgent_secondary_01 / claude-opus-5-5 @ xhigh (score 57.44, policy normal, status low)
+  note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
+  note: claudeAgent_secondary_01:claude-haiku-5-5: pace unavailable
+  note: spent:gpt-6-2-sol: provider exhausted
+  note: antigravity:gemini-4-hydrogen: pace unavailable
+  note: antigravity:claude-sonnet-5-5: group Claude and GPT models exhausted
+  note: openai-api:gpt-6-2-sol: pay-per-use/avoid, skipped
 payload: <TMP>/payload.json
-ref: <ITEM-REF>
-receipt: <TMP>/payload.json.<REQUEST>.receipt.json
-action: run orch.py select --receipt <TMP>/payload.json.<REQUEST>.receipt.json --before-dispatch <TMP>/payload.json immediately before sending
+log: orch.py log --event select --surface conversation --repo golden --role reviewer --complexity hard --risk high --provider claudeAgent_secondary_01 --model claude-opus-5-5 --effort xhigh --rubric size=1,uncertainty=1,deps=1,consequences=2,verification=1,coordination=0 --requested claudeAgent_secondary_01:claude-opus-5-5@xhigh --effective <P:M@E>
+action: call t3_thread_launch with the JSON in <TMP>/payload.json; then read the new thread's model (t3_thread_configure with only threadId) and run the log: line above with --effective <P:M@E> filled in
 --- payload.json
 {
   "title": "golden: reviewer launch",
-  "message": "REVIEWER \u2014 repeat this block, updated, at every phase boundary\nmodel: claudeAgent_secondary_01/claude-opus-5-5 @ xhigh\nworkspace: root\nSERVICE_TIER: default; native subagents inherit this tier\nrubric: size=1,uncertainty=1,deps=1,consequences=2,verification=1,coordination=0 (hard/high)\nverify: follow the dispatch receipt and same-run read-back (references/harnesses.md)\nOWNER_LANGUAGE: the owner's message language\n\nGOAL: Golden-test brief.\n",
+  "message": "REVIEWER \u2014 repeat this block, updated, at every phase boundary\nmodel: claudeAgent_secondary_01/claude-opus-5-5 @ xhigh\nworkspace: root\nSERVICE_TIER: default; native subagents inherit this tier\nrubric: size=1,uncertainty=1,deps=1,consequences=2,verification=1,coordination=0 (hard/high)\nverify: compare the provider instance, model, effort, and service tier after launch (references/harnesses.md)\nOWNER_LANGUAGE: the owner's message language\n\nGOAL: Golden-test brief.\n",
   "modelSelection": {
     "instanceId": "claudeAgent_secondary_01",
     "model": "claude-opus-5-5",
@@ -268,7 +267,7 @@ action: run orch.py select --receipt <TMP>/payload.json.<REQUEST>.receipt.json -
   "workspaceStrategy": {
     "type": "root"
   },
-  "clientRequestId": "<REQUEST>"
+  "clientRequestId": "launch-golden-reviewer-launch-claudeAgent_secondary_01-claude-opus-5-5-xhigh-202611202100"
 }
 === launch <TMP>/orchestrator.launch.yaml --no-probe --available codex:gpt-6-2-sol --out <TMP>/payload.json --assets <TMP>/quota-approvals.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
@@ -276,13 +275,13 @@ role: orchestrator · hard/medium · tier T3 (coordination 2)
 requested: codex:gpt-6-2-sol@medium (service_tier=fast)
 ladder: codex/gpt-6-2-sol @ medium -> codex/gpt-6-2-sol @ high
 payload: <TMP>/payload.json
-ref: <PHASE-REF>
-receipt: <TMP>/payload.json.<REQUEST>.receipt.json
-action: run orch.py select --receipt <TMP>/payload.json.<REQUEST>.receipt.json --before-dispatch <TMP>/payload.json immediately before sending
+note: the log: line omits --assets <TMP>/quota-approvals.yaml, --surface conversation to fit; add them when you run it
+log: orch.py log --repo golden --role orchestrator --complexity hard --risk medium --provider codex --model gpt-6-2-sol --effort medium --service-tier fast --rubric size=2,uncertainty=1,deps=2,consequences=1,verification=1,coordination=2 --requested codex:gpt-6-2-sol@medium --effective <P:M@E> --ref orch-b20c370cedc2a88c808cfdcc
+action: call t3_thread_launch with the JSON in <TMP>/payload.json; then read the new thread's model (t3_thread_configure with only threadId) and run the log: line above with --effective <P:M@E> filled in
 --- payload.json
 {
   "title": "golden: orchestrator launch",
-  "message": "ORCHESTRATOR \u2014 repeat this block, updated, at every phase boundary\nsupervision: run orch.py board --mine <your-thread-id> at each phase boundary and follow its action\nmodel: codex/gpt-6-2-sol @ medium (rung 1 of 2)\nladder: codex/gpt-6-2-sol @ medium -> codex/gpt-6-2-sol @ high\nescalate on (orch.py escalate): outcome rework | 3+ findings exposing a gap in your brief or plan (references/escalation.md) (workers: 3+) | a child's STATUS: ESCALATE\nescalation cap: at most 2 escalations; never step down mid-phase\ncaps: children per pool 2; budget antigravity 10, claudeAgent 4\nworkspace: worktree from origin/main; children shared\nSERVICE_TIER: fast; native subagents inherit this tier\nrubric: size=2,uncertainty=1,deps=2,consequences=1,verification=1,coordination=2 (hard/medium)\nverify: follow the dispatch receipt and same-run read-back (references/harnesses.md)\nOWNER_LANGUAGE: the owner's message language\nphase close or handback: run orch.py log --role orchestrator --ref <PHASE-REF> --repo golden --assets <TMP>/quota-approvals.yaml --outcome <outcome> [--handback]\ncompletion: handle native notices in the same turn; route non-notifying workers through the snapshot tick\n\nGOAL: Golden-test brief.\n",
+  "message": "ORCHESTRATOR \u2014 repeat this block, updated, at every phase boundary\nsupervision: run orch.py board --mine <your-thread-id> at each phase boundary and follow its action\nmodel: codex/gpt-6-2-sol @ medium (rung 1 of 2)\nladder: codex/gpt-6-2-sol @ medium -> codex/gpt-6-2-sol @ high\nescalate on (orch.py escalate): outcome rework | 3+ findings exposing a gap in your brief or plan (references/escalation.md) (workers: 3+) | a child's STATUS: ESCALATE\nescalation cap: at most 2 escalations; never step down mid-phase\ncaps: children per pool 2; budget antigravity 10, claudeAgent 4\nworkspace: worktree from origin/main; children shared\nSERVICE_TIER: fast; native subagents inherit this tier\nrubric: size=2,uncertainty=1,deps=2,consequences=1,verification=1,coordination=2 (hard/medium)\nverify: compare the provider instance, model, effort, and service tier after launch (references/harnesses.md)\nOWNER_LANGUAGE: the owner's message language\nphase close or handback: run orch.py log --role orchestrator --ref orch-b20c370cedc2a88c808cfdcc --repo golden --assets <TMP>/quota-approvals.yaml --outcome <outcome> [--handback]\nledger: log effective effort as @unknown when the harness cannot verify it\ncompletion: handle native notices in the same turn; route non-notifying workers through the snapshot tick\n\nGOAL: Golden-test brief.\n",
   "modelSelection": {
     "instanceId": "codex",
     "model": "gpt-6-2-sol",
@@ -302,7 +301,7 @@ action: run orch.py select --receipt <TMP>/payload.json.<REQUEST>.receipt.json -
     "baseRef": "origin/main",
     "startFromOrigin": true
   },
-  "clientRequestId": "<REQUEST>"
+  "clientRequestId": "launch-golden-orchestrator-launch-codex-gpt-6-2-sol-medium-202611202100"
 }
 === launch <TMP>/orchestrator.launch.yaml --no-probe --available codex:gpt-6-2-sol --out <TMP>/payload.json --assets <TMP>/quota-approvals.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
@@ -313,13 +312,13 @@ ladder: codex/gpt-6-2-sol @ medium -> codex/gpt-6-2-sol @ high
   rung: codex / gpt-6-2-sol @ high (score 54.89, policy normal)
   note: codex:gpt-6-2-sol: pace unavailable
 payload: <TMP>/payload.json
-ref: <PHASE-REF>
-receipt: <TMP>/payload.json.<REQUEST>.receipt.json
-action: run orch.py select --receipt <TMP>/payload.json.<REQUEST>.receipt.json --before-dispatch <TMP>/payload.json immediately before sending
+note: the log: line omits --assets <TMP>/quota-approvals.yaml, --surface conversation to fit; add them when you run it
+log: orch.py log --repo golden --role orchestrator --complexity hard --risk medium --provider codex --model gpt-6-2-sol --effort medium --service-tier fast --rubric size=2,uncertainty=1,deps=2,consequences=1,verification=1,coordination=2 --requested codex:gpt-6-2-sol@medium --effective <P:M@E> --ref orch-b20c370cedc2a88c808cfdcc
+action: call t3_thread_launch with the JSON in <TMP>/payload.json; then read the new thread's model (t3_thread_configure with only threadId) and run the log: line above with --effective <P:M@E> filled in
 --- payload.json
 {
   "title": "golden: orchestrator launch",
-  "message": "ORCHESTRATOR \u2014 repeat this block, updated, at every phase boundary\nsupervision: run orch.py board --mine <your-thread-id> at each phase boundary and follow its action\nmodel: codex/gpt-6-2-sol @ medium (rung 1 of 2)\nladder: codex/gpt-6-2-sol @ medium -> codex/gpt-6-2-sol @ high\nescalate on (orch.py escalate): outcome rework | 3+ findings exposing a gap in your brief or plan (references/escalation.md) (workers: 3+) | a child's STATUS: ESCALATE\nescalation cap: at most 2 escalations; never step down mid-phase\ncaps: children per pool 2; budget antigravity 10, claudeAgent 4\nworkspace: worktree from origin/main; children shared\nSERVICE_TIER: fast; native subagents inherit this tier\nrubric: size=2,uncertainty=1,deps=2,consequences=1,verification=1,coordination=2 (hard/medium)\nverify: follow the dispatch receipt and same-run read-back (references/harnesses.md)\nOWNER_LANGUAGE: the owner's message language\nphase close or handback: run orch.py log --role orchestrator --ref <PHASE-REF> --repo golden --assets <TMP>/quota-approvals.yaml --outcome <outcome> [--handback]\ncompletion: handle native notices in the same turn; route non-notifying workers through the snapshot tick\n\nGOAL: Golden-test brief.\n",
+  "message": "ORCHESTRATOR \u2014 repeat this block, updated, at every phase boundary\nsupervision: run orch.py board --mine <your-thread-id> at each phase boundary and follow its action\nmodel: codex/gpt-6-2-sol @ medium (rung 1 of 2)\nladder: codex/gpt-6-2-sol @ medium -> codex/gpt-6-2-sol @ high\nescalate on (orch.py escalate): outcome rework | 3+ findings exposing a gap in your brief or plan (references/escalation.md) (workers: 3+) | a child's STATUS: ESCALATE\nescalation cap: at most 2 escalations; never step down mid-phase\ncaps: children per pool 2; budget antigravity 10, claudeAgent 4\nworkspace: worktree from origin/main; children shared\nSERVICE_TIER: fast; native subagents inherit this tier\nrubric: size=2,uncertainty=1,deps=2,consequences=1,verification=1,coordination=2 (hard/medium)\nverify: compare the provider instance, model, effort, and service tier after launch (references/harnesses.md)\nOWNER_LANGUAGE: the owner's message language\nphase close or handback: run orch.py log --role orchestrator --ref orch-b20c370cedc2a88c808cfdcc --repo golden --assets <TMP>/quota-approvals.yaml --outcome <outcome> [--handback]\nledger: log effective effort as @unknown when the harness cannot verify it\ncompletion: handle native notices in the same turn; route non-notifying workers through the snapshot tick\n\nGOAL: Golden-test brief.\n",
   "modelSelection": {
     "instanceId": "codex",
     "model": "gpt-6-2-sol",
@@ -339,5 +338,5 @@ action: run orch.py select --receipt <TMP>/payload.json.<REQUEST>.receipt.json -
     "baseRef": "origin/main",
     "startFromOrigin": true
   },
-  "clientRequestId": "<REQUEST>"
+  "clientRequestId": "launch-golden-orchestrator-launch-codex-gpt-6-2-sol-medium-202611202100"
 }
