@@ -125,6 +125,9 @@ class PlanItems(unittest.TestCase):
 
     def test_child_progress_reports_only_meaningful_changes_by_default(self):
         item = json.loads(self.run_orch("item", "sample", "Work", "--new", "--json"))["id"]
+        output = self.run_orch("item", "sample", item, "--from", "child-a", "--note", "Started")
+        self.assertRegex(output.splitlines()[-1], r"^action: add Owner thread: .+; then silent$")
+        self.plan.write_text(self.plan.read_text().replace("## Current state\n", "## Current state\n- Owner thread: owner-a\n", 1))
         for flags, want in (([], "silent"), (["--note", "Progress"], "silent"),
                             (["--state", "in progress"], "report"), (["--state", "IN  PROGRESS: 3/5"], "silent"),
                             (["--failure-class", "tool"], "report"), (["--failure-class", "tool"], "silent"),
@@ -172,9 +175,9 @@ class PlanItems(unittest.TestCase):
         state.write_text(json.dumps({"owner-a": "0.59.0"}), encoding="utf-8")
         for _ in range(2):
             output = self.run_orch("board", "--mine", "owner-a")
-            self.assertIn("skill updated v0.59.0→v", output)
-            self.assertIn("Release notices", output)
-        version = re.search(r"v0\.59\.0→v([\d.]+)", output)[1]
+            self.assertRegex(output, r"skill updated v[\d.]+→v[\d.]+; re-read SKILL.md")
+            self.assertIn("acknowledge: orch.py board --ack-version", output)
+        version = re.search(r"skill updated v[\d.]+→v([\d.]+)", output)[1]
         self.run_orch("board", "--mine", "owner-a", "--ack-version", version)
         self.assertNotIn("skill updated", self.run_orch("board", "--mine", "owner-a"))
         self.assertEqual(json.loads(state.read_text())["owner-a"], version)
