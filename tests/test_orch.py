@@ -6708,19 +6708,19 @@ class TestLaunchSpec(unittest.TestCase):
         self.assertIn("ladder: codex/gpt-6.2-sol @ medium -> codex/gpt-6.2-sol @ high ; provider switch: claudeAgent/claude-opus-5-5 @ high", out)
         self.assertIn(f"payload: {payload_path}", out)
         self.assertRegex(out, r"log: orch\.py log .*--role orchestrator .*--ref orch-[a-f0-9]{24}")
-        self.assertIn("--requested codex:gpt-6.2-sol@medium --effective <P:M@E>", out)
+        self.assertIn("--requested codex:gpt-6.2-sol@medium", out)
         action = out.strip().splitlines()[-1]
         location = payload_path if payload_path in action else "the payload: path above"
         self.assertLessEqual(len(action), 350, action)
         self.assertEqual(
             action,
-            f"action: call t3_thread_launch with the JSON in {location}; then read the new thread's model "
-            "(t3_thread_configure with only threadId) and run the log: line above with --effective <P:M@E> filled in",
+            f"action: call t3_thread_launch with the JSON in {location}; "
+            "then run dispatch-check with the launch observation and requested selection",
         )
 
-        # Parse the emitted log: line, fill in <what the thread reports>, and run orch.py log with it
+        # Parse and run the emitted selection log command.
         log_line = next(l for l in out.splitlines() if l.startswith("log: orch.py log "))
-        filled = log_line[len("log: orch.py "):].replace("<P:M@E>", "codex:gpt-6.2-sol@medium")
+        filled = log_line[len("log: orch.py "):]
         ledger_path = os.path.join(self.tmp.name, "parsed-ledger.jsonl")
         parsed_log_args = orch.build_parser().parse_args(filled.split() + ["--ledger", ledger_path, "--assets", self.assets, "--now", "2026-11-20T21:00:00Z"])
         rc_l, out_l = _run(orch.log_cmd, parsed_log_args)
@@ -6731,7 +6731,7 @@ class TestLaunchSpec(unittest.TestCase):
         self.assertEqual(logged_row["role"], "orchestrator")
         self.assertEqual(logged_row["surface"], "conversation")
         self.assertEqual(logged_row["requested"], "codex:gpt-6-2-sol@medium")
-        self.assertEqual(logged_row["effective"], "codex:gpt-6-2-sol@medium")
+        self.assertNotIn("effective", logged_row)
 
         with open(payload_path, encoding="utf-8") as fh:
             payload = json.load(fh)
@@ -6779,11 +6779,10 @@ class TestLaunchSpec(unittest.TestCase):
                 "workspace: worktree from origin/main; children shared",
                 "SERVICE_TIER: default; native subagents inherit this tier",
                 "rubric: size=2,uncertainty=1,deps=2,consequences=1,verification=1,coordination=2 (hard/medium)",
-                "verify: compare the provider instance, model, effort, and service tier after launch (references/harnesses.md)",
+                "verify: use dispatch-check after dispatch (references/harnesses.md#verify-dispatch)",
                 "OWNER_LANGUAGE: the owner's message language",
                 f"phase close or handback: run orch.py log --role orchestrator --ref {logged_row['ref']} "
                 f"--repo agent-orchestration --assets {assets_arg} --outcome <outcome> [--handback]",
-                "ledger: log effective effort as @unknown when the harness cannot verify it",
                 "completion: handle native notices in the same turn; route non-notifying workers through the snapshot tick",
             ],
         )
@@ -8310,11 +8309,11 @@ class TestLogInheritWarningsAndCapabilities(unittest.TestCase):
         self.assertFalse(os.path.exists(self.ledger))
 
     def test_incomplete_row_warnings_and_quota_inference(self):
-        # select without --requested/--effective warns
+        # A selection receipt can be recorded before the dispatch is observed.
         rc, out = self.cli("log", "--ledger", self.ledger, "--event", "select", "--ref", "W-1",
                            "--complexity", "standard", "--risk", "low", "--provider", "codex", "--model", "gpt-6-2-sol", "--effort", "medium")
         self.assertEqual(rc, 0, out)
-        self.assertIn("warning: post-dispatch check missing: after dispatch, log the select with --requested/--effective (references/harnesses.md, **Requested vs effective model (after every dispatch)**)", out)
+        self.assertNotIn("warning: post-dispatch", out)
         # outcome quota without --failure-class infers quota + notes
         rc, out = self.cli("log", "--ledger", self.ledger, "--event", "complete", "--ref", "W-1", "--outcome", "quota")
         self.assertEqual(rc, 0, out)

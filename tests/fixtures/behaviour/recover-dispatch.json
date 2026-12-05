@@ -9,7 +9,7 @@
     [
       "references/supervision.md",
       "### Dispatch receipt",
-      "c22b3c496db44a2b2bcd9c477bd39fbe9feb66707bc9375afd13910b67b83b17"
+      "184e514c8bd8f3955cd136e1f1c3b4cc81dc62b64ddd59845157cec5fca7de64"
     ]
   ],
   "replay": [
@@ -24,7 +24,7 @@
         "--dispatch",
         "implementation"
       ],
-      "response": "action: dispatch with the printed request ID; fill returned IDs (omit --worker-run if unavailable), then run orch.py item <cwd>/dispatch-plan.md api --dispatch implementation '--thread=<child-id>' '--thread-harness=<harness>' '--worker-run=<run-id>'",
+      "response": "action: dispatch with the printed request ID; fill the selection and returned values (omit unavailable run or observation), then run orch.py item <cwd>/dispatch-plan.md api --dispatch implementation '--thread=<child-id>' '--thread-harness=<harness>' '--worker-run=<run-id>' '--expected=<P:M@E,tier>' '--observed=<file>'",
       "rc": 0
     },
     {

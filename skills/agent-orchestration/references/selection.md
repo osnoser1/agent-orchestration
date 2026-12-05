@@ -35,7 +35,7 @@ Run `scripts/orch.py select` and follow its `action:` line. [Research unrated of
 
 Limit quota spend with delta re-reviews (`references/review.md`) and a per-pool cap on parallel children (`references/supervision.md`).
 
-**Service tier.** Use the [harness dispatch and verification procedure](harnesses.md#requested-vs-effective-model-after-every-dispatch). Rerun `select` before resuming queued or staged work.
+**Service tier.** [Verify dispatch](harnesses.md#verify-dispatch) with the chosen tier. Rerun `select` before resuming queued or staged work.
 
 ## Tool needs
 Check `references/harnesses.md` before choosing a provider when the task requires browser, device, or network tools.

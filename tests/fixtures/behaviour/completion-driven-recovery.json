@@ -67,7 +67,7 @@
         "--now",
         "2026-11-20T21:00:00Z"
       ],
-      "response": "action: dispatch with the printed request ID; fill returned IDs (omit --worker-run if unavailable), then run orch.py item <cwd>/event-plan.md api --dispatch implementation '--thread=<child-id>' '--thread-harness=<harness>' '--worker-run=<run-id>'",
+      "response": "action: dispatch with the printed request ID; fill the selection and returned values (omit unavailable run or observation), then run orch.py item <cwd>/event-plan.md api --dispatch implementation '--thread=<child-id>' '--thread-harness=<harness>' '--worker-run=<run-id>' '--expected=<P:M@E,tier>' '--observed=<file>'",
       "rc": 0
     },
     {
@@ -133,7 +133,7 @@
         "--dispatch",
         "successor-99ea4bac1bf7e65f7d0201d74233cf81"
       ],
-      "response": "action: dispatch with the printed request ID; fill returned IDs (omit --worker-run if unavailable), then run orch.py item <cwd>/event-plan.md formatter --dispatch successor-99ea4bac1bf7e65f7d0201d74233cf81 '--thread=<child-id>' '--thread-harness=<harness>' '--worker-run=<run-id>'",
+      "response": "action: dispatch with the printed request ID; fill the selection and returned values (omit unavailable run or observation), then run orch.py item <cwd>/event-plan.md formatter --dispatch successor-99ea4bac1bf7e65f7d0201d74233cf81 '--thread=<child-id>' '--thread-harness=<harness>' '--worker-run=<run-id>' '--expected=<P:M@E,tier>' '--observed=<file>'",
       "rc": 0
     },
     {
@@ -193,7 +193,7 @@
         "--dispatch",
         "next-step"
       ],
-      "response": "action: dispatch with the printed request ID; fill returned IDs (omit --worker-run if unavailable), then run orch.py item <cwd>/event-plan.md formatter --dispatch next-step '--thread=<child-id>' '--thread-harness=<harness>' '--worker-run=<run-id>'",
+      "response": "action: dispatch with the printed request ID; fill the selection and returned values (omit unavailable run or observation), then run orch.py item <cwd>/event-plan.md formatter --dispatch next-step '--thread=<child-id>' '--thread-harness=<harness>' '--worker-run=<run-id>' '--expected=<P:M@E,tier>' '--observed=<file>'",
       "rc": 0
     },
     {

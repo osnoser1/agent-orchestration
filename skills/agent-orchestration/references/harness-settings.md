@@ -6,6 +6,7 @@ Use current discovery and `orch.py --harness <id> <command>` when selecting an o
 
 - **Aliases**. Keep one canonical `providers[].id` per account. A list in `providers[].aliases` applies globally. A map from harness ID to one alias or a list applies in the named harness. An ID can identify only one pool within a harness. Use the discovery spelling for dispatch. Quotas and approvals use the canonical pool. Without a harness signal, the helper resolves base IDs and global aliases first, then a scoped alias if it identifies one pool across all scopes. Pass `--harness` when the alias identifies different pools in different scopes. Use block-list pool entries beginning with an unquoted `id` so quota updates can preserve the rest of the file.
 - **Preferences**. Put scoped settings under `harnesses.<id>.preferences` and keep shared approvals in base preferences. See [the supervision loop](supervision.md#supervision-loop) for tick cadence.
+- **Dispatch adapter**. Set `harnesses.<id>.adapters.dispatch` to `t3`, `claude`, `codex`, or `normalized`. The three named harnesses default to their own adapter. Other harnesses default to `normalized`, which accepts the reported `provider`, `model`, `effort`, `service_tier`, and optional `executed_model` keys.
 
 ## Review requirement
 

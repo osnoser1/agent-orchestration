@@ -1,0 +1,154 @@
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from tests._isolation import isolate_module as setUpModule, run_cli
+
+
+ROOT = Path(__file__).resolve().parents[1]
+ORCH = ROOT / "skills/agent-orchestration/scripts/orch.py"
+NOW = "2026-11-20T21:00:00Z"
+BEFORE = "2026-11-20T20:59:59Z"
+MODEL = "gpt-6.2-sol"
+EXPECTED = f"pool-a:{MODEL}@high"
+
+
+class DispatchCheckTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.assets = self.root / "assets.yaml"
+        self.ledger = self.root / "ledger.jsonl"
+
+    def cli(self, *argv, data=None, want=0, now=NOW):
+        result = run_cli(ORCH, *map(str, argv), "--assets", str(self.assets), "--now", now,
+                         cwd=self.root, capture_output=True, text=True,
+                         input=None if data is None else json.dumps(data))
+        self.assertEqual(result.returncode, want, result.stdout + result.stderr)
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(result.stdout.count("action: "), 1, result.stdout)
+        return result.stdout
+
+    def check(self, expected=EXPECTED, *argv, **kwargs):
+        return self.cli("dispatch-check", "--ref", "item-a", "--expected", expected, *argv, **kwargs)
+
+    def rows(self):
+        return [json.loads(line) for line in self.ledger.read_text().splitlines()]
+
+    def test_matches_flags_and_select_ledger_receipt(self):
+        flags = ("--provider", "pool-a", "--model", "gpt-6-2-sol", "--effort", "HIGH",
+                 "--service-tier", "standard")
+        self.assertIn("dispatch-check: ok", self.check(EXPECTED, *flags))
+        self.assertEqual(self.rows()[-1]["result"], "ok")
+        log = run_cli(ORCH, "log", "--assets", self.assets, "--now", NOW, "--event", "select",
+                     "--ref", "item-a", "--complexity", "standard", "--risk", "low",
+                     "--provider", "pool-a", "--model", MODEL, "--effort", "high", cwd=self.root,
+                     capture_output=True, text=True)
+        self.assertEqual(log.returncode, 0, log.stdout + log.stderr)
+        receipt_file = self.root / "receipt.json"
+        receipt_file.write_text(json.dumps(self.rows()[-1]))
+        self.assertIn("dispatch-check: ok", self.check(f"@{receipt_file}", *flags))
+
+    def test_t3_fixture_uses_executed_model_and_redacts_readback(self):
+        fixture = json.loads((ROOT / "tests/fixtures/conformance/t3.json").read_text())
+        catalog = self.root / "catalog.yaml"
+        catalog.write_text("models: [{id: engine-a, family: example}, {id: engine-b, family: example}]\n")
+        raw = {**fixture["dispatch"], "options": [*fixture["dispatch"]["options"], {"id": "fastMode", "value": False}]}
+        args = ("--harness", "t3", "dispatch-check", "--ref", "item-a", "--expected", "pool-a:engine-a@high",
+                "--observed", "-", "--catalog", catalog)
+        self.assertIn("dispatch-check: ok", self.cli(*args, data={"structuredContent": raw}))
+        raw.update(executedModel=fixture["effective"]["executedModel"], effectiveServiceTier="priority",
+                   options={"effort": "low"}, prompt="PRIVATE payload", providerInstanceId="pool-b")
+        out = self.cli(*args, data=raw, want=3)
+        self.assertIn('action: call task_cancel {"taskId":"task-a"}', out)
+        row = self.rows()[-1]
+        self.assertEqual(row["event"], "dispatch-check")
+        self.assertEqual(row["result"], "mismatch")
+        self.assertEqual(row["mismatches"], ["provider", "model", "effort", "service_tier", "approved_fast"])
+        for value in ("engine-b", "PRIVATE payload", "pool-b", "task-a", "worker-a"):
+            self.assertNotIn(value, json.dumps(row))
+
+    def test_live_grants_expire_at_their_deadline(self):
+        self.assets.write_text(
+            f"preferences:\n  approved_fast: [{{target: pool-a, until: {NOW}}}]\n"
+            f"  approved_emergency: [{{target: gpt-6-2-sol@max, until: {NOW}}}]\n"
+            "providers:\n  - id: pool-a\n    probe: {kind: codex}\n    service_tier: fast-when-approved\n")
+        expected = f"pool-a:{MODEL}@max,fast"
+        flags = ("--provider", "pool-a", "--model", MODEL, "--effort", "max", "--service-tier", "priority")
+        self.assertIn("dispatch-check: ok", self.check(expected, *flags, now=BEFORE))
+        self.check(expected, *flags, want=3)
+        self.assertEqual(self.rows()[-1]["mismatches"], ["approved_emergency", "approved_fast"])
+        self.check(expected, want=3)
+        self.assertEqual(self.rows()[-1]["result"], "mismatch")
+
+    def test_t3_launch_reports_options_and_names_the_run_to_interrupt(self):
+        raw = {"threadId": "thread-a", "projectId": "project-a", "runId": "run-a",
+               "modelSelection": {"instanceId": "pool-a", "model": MODEL,
+                                  "options": {"reasoningEffort": "extra-high", "serviceTier": "standard"}}}
+        args = ("--harness", "t3", "dispatch-check", "--ref", "item-a", "--observed", "-")
+        self.assertIn("dispatch-check: ok", self.cli(*args, "--expected", f"pool-a:{MODEL}@xhigh", data=raw))
+        out = self.cli(*args, "--expected", EXPECTED, data=raw, want=3)
+        self.assertIn('call t3_thread_interrupt {"threadId":"thread-a","stop":true,"runId":"run-a"}', out)
+
+    def test_metered_policy_requires_an_exact_approved_selection(self):
+        pool = "providers:\n  - id: pool-a\n    pay_per_use: true\n"
+        flags = ("--provider", "pool-a", "--model", MODEL, "--effort", "high", "--service-tier", "default")
+        self.assets.write_text(pool)
+        self.check(EXPECTED, *flags, "--pay-per-use-approved", want=3)
+        self.assertEqual(self.rows()[-1]["mismatches"], ["pay_per_use"])
+        self.assets.write_text("preferences: {pay_per_use: ask}\n" + pool)
+        self.check(EXPECTED, *flags, want=3)
+        self.assertIn("dispatch-check: ok", self.check(EXPECTED, *flags, "--pay-per-use-approved"))
+        self.check(f"pool-b:{MODEL}@high", *flags, "--pay-per-use-approved", want=3)
+        self.assertIn("pay_per_use", self.rows()[-1]["mismatches"])
+
+    def test_native_and_unsupported_harnesses_report_missing_fields(self):
+        claude = {"type": "assistant", "message": {"model": "claude-opus-5-5"}}
+        codex = json.loads((ROOT / "tests/fixtures/conformance/codex.json").read_text())["effective"]
+        cases = (
+            ("unmapped", EXPECTED, {"nothing": "reported"}, ["provider", "model", "effort", "service_tier"]),
+            ("claude", "pool-a:claude-opus-5-5@high", claude, ["provider", "effort", "service_tier"]),
+            ("codex", "pool-a:engine-a@high", codex, ["provider", "service_tier"]),
+        )
+        for harness, expected, data, missing in cases:
+            with self.subTest(harness=harness):
+                output = self.cli("--harness", harness, "dispatch-check", "--ref", "item-a",
+                                  "--expected", expected, "--observed", "-", data=data)
+                self.assertIn("dispatch-check: unverified", output)
+                self.assertEqual(self.rows()[-1]["missing"], missing)
+
+    def test_adapter_override_and_opt_out(self):
+        self.assets.write_text("harnesses: {custom: {adapters: {dispatch: t3}}}\n")
+        argv = ("--harness", "custom", "dispatch-check", "--ref", "item-a",
+                "--expected", EXPECTED, "--observed", "-")
+        raw = {"providerInstanceId": "pool-a", "model": MODEL,
+               "options": {"reasoningEffort": "high", "serviceTier": "default"}}
+        self.assertIn("dispatch-check: ok", self.cli(*argv, data=raw))
+        self.assets.write_text("preferences: {dispatch: {verify: off}}\n")
+        self.assertIn("dispatch-check: off", self.check(EXPECTED, "--observed", self.root / "missing.json"))
+        self.assertEqual(len(self.rows()), 1)
+
+    def test_item_records_worker_and_checks_in_one_command(self):
+        plan = self.root / "work.md"
+        plan.write_text("## Current state\n- Owner thread: owner-a\n\n"
+                        "| ID | Item | State | Needs owner |\n|---|---|---|---|\n"
+                        "| task | Work | pending | no |\n")
+        dispatch = ("item", plan, "task", "--dispatch", "implementation")
+        self.cli(*dispatch)
+        record = (*dispatch, "--thread", "worker-a", "--worker-run", "run-a",
+                  "--thread-harness", "t3", "--expected", EXPECTED, "--observed", "-")
+        raw = {"childThreadId": "worker-a", "providerInstanceId": "pool-a", "model": MODEL, "runId": "run-a",
+               "options": {"reasoningEffort": "low", "serviceTier": "default"}}
+        self.cli(*record, data={**raw, "childThreadId": "worker-b"}, want=1)
+        self.assertNotIn("worker-a", plan.read_text())
+        for _ in range(2):
+            self.cli(*record, data=raw, want=3)
+        self.assertIn("worker-a", plan.read_text())
+        receipt = json.loads(plan.with_suffix(".md.dispatch.json").read_text())
+        self.assertEqual(next(iter(receipt.values()))["run"], "run-a")
+        self.assertEqual(len(self.rows()), 1)
+        raw["options"]["reasoningEffort"] = "high"
+        self.assertIn("dispatch-check: ok", self.cli(*record, data=raw))
+        self.assertEqual([row["result"] for row in self.rows()], ["mismatch", "ok"])

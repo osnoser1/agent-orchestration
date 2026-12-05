@@ -5,6 +5,7 @@
   orch.py surface   [--phases N] [--children N] [--repo NAME] [--expected-hours N] [--stacked] [--owner-steers]
   orch.py [--harness NAME] select --available provider:model[,...] [--role R] [--complexity C --risk R | --coordination 0|1|2]
                     [--ref TEXT] [--implementer M] [--phase plan|review|supervise --current P:M@E] (see select --help)
+  orch.py dispatch-check --ref ITEM --expected P:M@E[,TIER]|@RECEIPT [--observed FILE|- | setting flags]
   orch.py launch    <spec> [--harness t3|codex] [--resume UUID] [--available provider:model[,...]] [--no-probe] [--out FILE] [--assets F] [--catalog F] [--now ISO]
   orch.py schedule-codex <resume|board|tick> <unit> [--at ISO | --calendar EXPR] [--spec FILE --session UUID]
   orch.py defer     --ref ITEM [--role implementer|reviewer|orchestrator] [--complexity C --risk R | --coordination 0|1|2]
@@ -45,8 +46,7 @@
 Exit codes (only the final `action:` line carries the decision):
   0  ok;  1  validation or invocation error
   2  no candidate meets the required tier (select / exhaust with selection args), no reviewer is usable, or no higher rung (escalate)
-  3  blocked by pre-flight quota threshold (probe >= low_threshold, or select / exhaust blocked on low/gated/fallback policy),
-     escalation, conversation authorization, or a landing or production hold
+  3  quota, escalation, conversation authorization, landing or production hold, or a dispatch mismatch
   4  quota hit (probe >= exhausted_threshold, or select / exhaust found only exhausted providers)
   5  defer refused: a usable model exists (dispatch or stage now)
 Output caps lists at 10 by default. Use `--full` for every detail. `<command> --help` shows one example (tests/test_output_contract.py).
@@ -134,7 +134,7 @@ SURFACE_RULES = (*CONVERSATION_RULES, "bounded-work", "harness")
 PREFERENCE_KEYS = (
     "surface.orchestrator_min_phases", "surface.orchestrator_min_children", "surface.orchestrator_min_hours",
     "surface.delegate_high_risk", "surface.orchestrator_on_stacked", "surface.orchestrator_on_other_repo", "surface.orchestrator_on_owner_steers",
-    "approved_emergency", "approved_fast", "below_tier", "design_checkpoints", "escalation.findings", "escalation.max",
+    "approved_emergency", "approved_fast", "below_tier", "design_checkpoints", "dispatch.verify", "escalation.findings", "escalation.max",
     "context.refresh_tokens", "context.refresh_percent", "evidence", "exhausted_threshold", "implementer_family", "land_hold_hours", "low_threshold", "new_conversations",
     "orchestrator.defaults", "orchestrator.ladder", "orchestrator.max_effort", "orchestrator.max_escalations",
     "orchestrator.phase_effort", "orchestrator.tiers", "orchestrator.unflagged_findings", "pay_per_use", "tier_floors",
@@ -158,7 +158,7 @@ PREFERENCE_KEYS = (
     "board.close_after_days", "supervision.report_progress", "release.notify", "followups.expire_after_days",
 )
 QUALITY_CLAIM_EVENTS = ("stalled-tick", "board-nudge")
-NON_ATTEMPT_EVENTS = (*QUALITY_CLAIM_EVENTS, "escalate", "friction", "retro", "dispatch", "filing", "review-round", "self-review", "report", "implementation", "usage")
+NON_ATTEMPT_EVENTS = (*QUALITY_CLAIM_EVENTS, "escalate", "friction", "retro", "dispatch", "dispatch-check", "filing", "review-round", "self-review", "report", "implementation", "usage")
 REVIEW_RESULTS = ("clean", "findings", "regression", "design-gap")
 REVIEW_BLOCKING_CLASSES = ("regression-vs-base", "security", "data-loss")
 REVIEW_NONBLOCKING_CLASSES = ("follow-up", "accepted-risk")
@@ -3666,6 +3666,177 @@ def select(a):
     return res["rc"]
 
 
+_DISPATCH_FIELDS = ("provider", "model", "effort", "service_tier")
+_DISPATCH_VERIFY = ("check", "off")
+
+
+def _dispatch_expected(value):
+    if value.startswith("@"):
+        try:
+            receipt = _map(_read_json(os.path.expanduser(value[1:])))
+        except (OSError, ValueError, RecursionError):
+            raise ValueError("pass a readable JSON select receipt with --expected @FILE") from None
+        if receipt.get("event") != "select":
+            raise ValueError("pass a select ledger row with --expected @FILE")
+        selection = receipt.get("requested")
+        if selection is None:
+            provider, model, effort = (_dispatch_value(receipt.get(key)) for key in _DISPATCH_FIELDS[:3])
+            selection = f"{provider}:{model}@{effort}" if all((provider, model, effort)) else None
+        tier = receipt.get("service_tier", "default")
+    else:
+        selection, _, tier = value.partition(",")
+        tier = tier or "default"
+    parsed = _parse_pme(selection, allow_slash=True)
+    if not parsed or tier not in SERVICE_TIERS:
+        raise ValueError("pass --expected P:M@E[,default|fast] or --expected @RECEIPT")
+    return dict(zip(_DISPATCH_FIELDS, (*parsed, tier)))
+
+
+def _dispatch_flags(a):
+    return {key: getattr(a, key) for key in (*_DISPATCH_FIELDS, "executed_model") if getattr(a, key) is not None}
+
+
+def _dispatch_observed(a, catalog, assets, harness):
+    flags = _dispatch_flags(a)
+    if a.observed is None:
+        return flags
+    if flags:
+        raise ValueError("pass --observed FILE|- or the observed setting flags")
+    try:
+        data = json.load(sys.stdin) if a.observed == "-" else _read_json(os.path.expanduser(a.observed))
+    except (OSError, ValueError, RecursionError):
+        raise ValueError("pass a readable JSON object with --observed FILE or --observed -") from None
+    if not isinstance(data, dict):
+        raise ValueError("pass one JSON object with the worker's observed settings")
+    adapter = getattr(assets, "adapters", {}).get("dispatch", harness)
+    return _harness_config().dispatch_observation(
+        adapter, data, lambda provider: _effort_option_key(assets, provider) if isinstance(provider, str) else None,
+        lambda provider: _provider_quirk(catalog, assets, provider, "t3_tier_option") if isinstance(provider, str) else None,
+    )
+
+
+def _dispatch_value(raw):
+    if isinstance(raw, str) and raw.strip() and raw.isprintable() and raw.strip().casefold() not in ("unknown", "unverified"):
+        return raw.strip()
+    return None
+
+
+def _dispatch_spend(a, catalog, assets, now, selection, expected, resolve):
+    provider, mid, effort, tier = (selection[key] for key in _DISPATCH_FIELDS)
+    pool = _provider_config(assets, provider)
+    if pool.get("policy") == "avoid":
+        yield "provider_policy"
+    if pool.get("pay_per_use") and not (selection == expected and a.pay_per_use_approved
+                                       and _preference(assets, "pay_per_use", "never") == "ask"):
+        yield "pay_per_use"
+    model, _, _ = _resolve_offer_model(resolve, mid, pool)
+    eligible, gated = _emergency_access(catalog, assets, model, provider, now)
+    if (model is not None and not eligible) or effort in gated:
+        yield "approved_emergency"
+    if _is_fast_tier(catalog, assets, provider, tier) and not _fast_approved(catalog, assets, provider, now):
+        yield "approved_fast"
+
+
+def _check_dispatch(a, ap, assets, now, harness, *, worker=None, run=None):
+    if harness and harness != _CURRENT_HARNESS:
+        assets = _harness_config().effective_assets(_read_assets(ap), harness)
+    mode = _preference(assets, "dispatch.verify", "check")
+    if mode == "off":
+        return mode, [], [], None
+    if mode != "check":
+        raise ValueError("set preferences.dispatch.verify to check or off")
+    expected = _dispatch_expected(a.expected)
+    try:
+        catalog = load_catalog_with_local(a.catalog or DEF_CATALOG, ap)
+    except (OSError, ValueError):
+        raise ValueError("restore the selection catalog before checking dispatch") from None
+    raw = _dispatch_observed(a, catalog, assets, harness)
+    if any(bound and reported and bound != reported for bound, reported in
+           ((worker, raw.get("worker")), (run, raw.get("run")))):
+        raise ValueError("use an observation for the recorded worker and run")
+    reported = {key: _dispatch_value(raw.get(key)) for key in _DISPATCH_FIELDS}
+    executed = _dispatch_value(raw.get("executed_model"))
+    reported["model"] = executed or reported["model"]
+    if effort := reported["effort"]:
+        reported["effort"] = "xhigh" if norm(effort) in ("extra-high", "x-high") else effort.casefold()
+    if tier := reported["service_tier"]:
+        provider = reported["provider"] or expected["provider"]
+        reported["service_tier"] = ("default" if not _is_fast_tier(catalog, assets, provider, tier)
+                                    else "fast" if tier.casefold() in ("priority", "fast") else tier.casefold())
+    resolve = _catalog_model_resolver(catalog)
+    if reported["model"]:
+        for selection in (expected, reported):
+            model, _ = resolve(selection["model"], allow_prefixes=executed is not None)
+            if model:
+                selection["model"] = model["id"]
+    missing = [key for key in _DISPATCH_FIELDS if reported[key] is None]
+    effective = {**expected, **{key: value for key, value in reported.items() if value is not None}}
+    mismatches = [key for key in _DISPATCH_FIELDS if effective[key] != expected[key]]
+    for selection in (expected, effective) if mismatches else (expected,):
+        mismatches.extend(reason for reason in _dispatch_spend(a, catalog, assets, now, selection, expected, resolve)
+                          if reason not in mismatches)
+    if expected["service_tier"] == "fast" and "approved_fast" not in mismatches:
+        if _service_tier(catalog, assets, expected["provider"], now)[0] != "fast":
+            mismatches.append("service_tier_policy")
+    task = raw.get("task")
+    cancel = None
+    if harness == "t3" and isinstance(task, str) and len(task) <= 120 and RUN_ID.fullmatch(task):
+        cancel = "call task_cancel " + json.dumps({"taskId": task}, separators=(",", ":"))
+    elif (harness == "t3" and isinstance(thread := raw.get("launch_thread"), str)
+          and len(thread) <= 120 and RUN_ID.fullmatch(thread)):
+        params = {"threadId": thread, "stop": True}
+        if isinstance(raw.get("run"), str) and len(raw["run"]) <= 120 and RUN_ID.fullmatch(raw["run"]):
+            params["runId"] = raw["run"]
+        cancel = "call t3_thread_interrupt " + json.dumps(params, separators=(",", ":"))
+    return ("mismatch" if mismatches else "unverified" if missing else "ok"), mismatches, missing, cancel
+
+
+def _dispatch_result(a, ap, assets, now, check, ref, *, request=None, repo=None, success="none; dispatch verified"):
+    result, mismatches, missing, cancel = check
+    fields = mismatches or missing
+    print(f"dispatch-check: {result}" + (f" ({', '.join(fields)})" if fields else ""))
+    if result == "off":
+        return 0, "none; dispatch verification is off"
+    aliases = _repo_aliases(assets)
+    row = {"event": "dispatch-check", "ts": now.isoformat(timespec="seconds"),
+           "repo": _alias_repo(_repo_key(repo), aliases) if repo else _log_repo(a, aliases),
+           "ref": _clean_ref(ref), "result": result, "mismatches": mismatches, "missing": missing}
+    if request:
+        row["request"] = request
+    retry = "restore ledger access and rerun the same check"
+    recorded = True
+    try:
+        _append_ledger(a.ledger or def_ledger(ap), row, tuple(key for key in row if key != "ts") if request else ())
+    except (OSError, UnicodeError):
+        recorded = False
+    if result == "mismatch":
+        stop = cancel or "stop the worker using the harness cancellation control"
+        next_step = "reserve a new dispatch step" if request else "redispatch"
+        decision = f"{stop}; confirm it stopped, then rerun select and {next_step}"
+        return 3, decision if recorded else f"{decision}; {retry}"
+    if not recorded:
+        return 1, retry
+    return 0, "record the unverified settings in the report" if result == "unverified" else success
+
+
+def dispatch_check_cmd(a):
+    _begin(a)
+    ap = a.assets or def_assets()
+    assets, now = _assets_at(ap), get_now(a.now)
+    try:
+        if not a.ref.strip() or not a.ref.isprintable():
+            raise ValueError("pass a single-line item label with --ref")
+        check = _check_dispatch(a, ap, assets, now, _CURRENT_HARNESS)
+    except _harness_config().ProviderConfigurationError:
+        raise
+    except ValueError as exc:
+        _action(str(exc))
+        return 1
+    rc, decision = _dispatch_result(a, ap, assets, now, check, a.ref)
+    _action(decision)
+    return rc
+
+
 def _parse_pool_busy(raw):
     """Parse `pool=N[,pool/group=N]` entries -> list of `(prov_raw, grp_raw_or_none, count)` or raise ValueError."""
     entries = []
@@ -4324,7 +4495,7 @@ def _build_launch_header(role, cand, same_rungs, switch_rung, max_esc, caps, ws,
         lines.append(f"workspace: {ws_txt}" + (f"; children {ws['children']}" if ws.get("children") else ""))
     lines.append(f"SERVICE_TIER: {cand['service_tier']}; native subagents inherit this tier")
     lines.append(f"rubric: {rubric_str} ({complexity}/{risk})")
-    lines.append("verify: compare the provider instance, model, effort, and service tier after launch (references/harnesses.md)")
+    lines.append("verify: use dispatch-check after dispatch (references/harnesses.md#verify-dispatch)")
     return lines
 
 
@@ -4559,7 +4730,6 @@ def launch_cmd(a):
         if os.path.realpath(ap) != os.path.realpath(def_assets()):
             log_args.extend(("--assets", os.path.abspath(os.path.expanduser(ap))))
         header_lines.append("phase close or handback: run orch.py log " + shlex.join(log_args) + " --outcome <outcome> [--handback]")
-        header_lines.append("ledger: log effective effort as @unknown when the harness cannot verify it")
         header_lines.append("completion: handle native notices in the same turn; route non-notifying workers through the snapshot tick")
     if plan_path and parsed["multi_item"]:
         ready = _item_action(a, "ready", plan_path, None, portable=True)
@@ -4613,7 +4783,7 @@ def launch_cmd(a):
         print(pn)
     _print_notes(notes)
     print(f"payload: {out_path}")
-    # Runnable as written once --effective is filled in. Optional flags (log defaults: --event select, --repo = cwd
+    # Optional flags (log defaults: --event select, --repo = cwd
     # basename, --surface subagent) are dropped in this order only to keep the line within the output contract.
     optional = [("--event", "select"), ("--surface", "conversation"), ("--repo", shlex.quote(repo_base))]
     if phase_ref and os.path.realpath(ap) != os.path.realpath(def_assets()):
@@ -4621,8 +4791,7 @@ def launch_cmd(a):
     tier_flag = " --service-tier fast" if cand["service_tier"] == "fast" else ""
     required = (
         f"--role {role} --complexity {complexity} --risk {risk} --provider {prov} --model {h_mid} "
-        f"--effort {cand['effort']}{tier_flag} --rubric {rubric_str} --requested {req_str} --effective <P:M@E>"
-        + (f" --ref {phase_ref}" if phase_ref else "")
+        f"--effort {cand['effort']}{tier_flag} --rubric {rubric_str} --requested {req_str} --ref {phase_ref or slug}"
     )
     dropped = []
     while True:
@@ -4635,12 +4804,12 @@ def launch_cmd(a):
         print("note: the log: line omits " + ", ".join(lost) + " to fit; add them when you run it")
     print(log_line)
     review_tail = _reviewer_action_suffix(rev_pick, rev_impl, native_review) if rev_pick else ""
-    act_full = f"call t3_thread_launch with the JSON in {out_path}; then read the new thread's model (t3_thread_configure with only threadId) and run the log: line above with --effective <P:M@E> filled in{review_tail}"
+    verify = f"run dispatch-check with the launch observation and requested selection{review_tail}"
+    act_full = f"call t3_thread_launch with the JSON in {out_path}; then {verify}"
     if len("action: " + act_full) > 350:
-        act_full = f"call t3_thread_launch with the JSON in the payload: path above; then read the new thread's model (t3_thread_configure with only threadId) and run the log: line above with --effective <P:M@E> filled in{review_tail}"
+        act_full = f"call t3_thread_launch with the JSON in the payload: path above; then {verify}"
     if is_codex:
-        act_full = ("run command from the payload, record thread.started.thread_id, "
-                    "and verify model, effort and service tier in the rollout before running the log line" + review_tail)
+        act_full = f"run command from the payload, record thread.started.thread_id, then {verify}"
     _action(act_full)
     return 0
 
@@ -7649,8 +7818,6 @@ def log_cmd(a):
             warnings.append(f'warning: --outcome {outcome} logged without --failure-class; rerun orch.py failure "<error>" --ref {clean_ref or "<ref>"} for the flags')
     if entry.get("select_missing") and clean_ref:
         warnings.append(f"warning: complete for {clean_ref} ({role}) has no earlier select; run ledger-check")
-    if event == "select" and surface in ("subagent", "conversation") and ("requested" not in entry or "effective" not in entry):
-        warnings.append("warning: post-dispatch check missing: after dispatch, log the select with --requested/--effective (references/harnesses.md, **Requested vs effective model (after every dispatch)**)")
     if event == "complete" and clean_ref and prior_complete and prior_complete.get("outcome") != "incomplete":
         warnings.append(f"warning: {clean_ref} ({role}) already has a complete for this attempt (outcome {prior_complete.get('outcome')}); "
                         "history keeps the latest — log one complete per attempt, after the review gate")
@@ -11318,6 +11485,7 @@ def _board_options(assets, policy):
 def _process_preference_errors(assets):
     retro = _PROCESS_MAPS["Retro"]
     fields = (
+        ("dispatch.verify", _preference(assets, "dispatch.verify"), _DISPATCH_VERIFY.__contains__, "check or off"),
         ("context.refresh_tokens", _preference(assets, "context.refresh_tokens"),
          lambda v: v == "auto" or _POSITIVE_INT(v), "positive integer, auto, or null"),
         ("context.refresh_percent", _preference(assets, "context.refresh_percent"), _CONTEXT_PERCENT, "integer from 1 to 100 or null"),
@@ -14136,8 +14304,9 @@ def _item_dispatch(a, plan, row, changes, options, now):
         print(f"request: {key}")
         command = _orch_command(a, "item", path, item, "--dispatch", a.dispatch,
                                 "--thread=<child-id>", "--thread-harness=<harness>", "--worker-run=<run-id>",
+                                "--expected=<P:M@E,tier>", "--observed=<file>",
                                 preserve=("assets", "repo"))
-        return ("dispatch with the printed request ID; fill returned IDs (omit --worker-run if unavailable), "
+        return ("dispatch with the printed request ID; fill the selection and returned values (omit unavailable run or observation), "
                 "then run " + command)
     if record is None:
         raise ValueError("prepare the dispatch with item --dispatch before recording a child")
@@ -14752,6 +14921,10 @@ def item_cmd(a):
     path = _item_path(a, a.item if mode else a.plan, ap)
     try:
         changes = _item_changes(a, options["thread_id_max_chars"])
+        if (a.expected is not None or a.observed is not None or a.pay_per_use_approved or _dispatch_flags(a)) and (
+            not a.dispatch or not a.thread or a.expected is None
+        ):
+            raise ValueError("use --expected and any observation with item --dispatch STEP --thread ID")
         retired = 0
         report = None
         if a.relayed_from is not None:
@@ -14824,6 +14997,8 @@ def item_cmd(a):
                     or (a.thread is not None and (len(a.thread) != 1 or not changes["threads"]))
                     or (a.state is not None and _state_kind(a.state, options) != "in-progress")):
                 raise ValueError("use --dispatch STEP with an optional single --thread and in-progress --state")
+            check = (_check_dispatch(a, ap, assets, now, a.thread_harness or _CURRENT_HARNESS,
+                                     worker=a.thread[0], run=a.worker_run) if a.expected is not None else None)
             os.stat(path)
             with _file_lock(path + ".items.lock"):
                 plan = _read_plan(path, strict=True)
@@ -14834,6 +15009,14 @@ def item_cmd(a):
                         or not row["wide"] or "id" not in plan["layout"]["columns"]):
                     raise ValueError("dispatch using an existing explicit item ID")
                 decision = _item_dispatch(a, plan, row, changes, options, now)
+            if check is not None:
+                rc, decision = _dispatch_result(a, ap, assets, now, check, row["id"],
+                                                request=_dispatch_key(plan, row, a.dispatch),
+                                                repo=_plan_repo(plan, options), success=decision + " and verified")
+                _action(decision if rc else _item_owner_action(a, plan, options, decision))
+                return rc
+            if a.thread and _preference(assets, "dispatch.verify", "check") != "off":
+                print("dispatch-check: unverified (selection missing)")
             _action(_item_owner_action(a, plan, options, decision))
             return 0
         if a.json and not (changes or a.new):
@@ -15688,6 +15871,7 @@ EXAMPLES = {  # one example per subcommand, shown at the end of `<command> --hel
     "surface": "surface --phases 3 --children 4",
     "classify": "classify --size 2 --uncertainty 1 --deps 2 --consequences 1 --verification 1 --coordination 2",
     "select": "select --complexity standard --risk low --available claude:claude-opus-5-5,codex:gpt-6-2-sol",
+    "dispatch-check": "dispatch-check --harness t3 --ref PR-42 --expected codex:gpt-6.2-sol@high --observed result.json",
     "launch": "launch task.launch.yaml --available codex:gpt-6.2-sol,claudeAgent:claude-opus-5-5",
     "schedule-codex": "schedule-codex board orchestration-board --calendar hourly",
     "defer": "defer --ref PR-42 --role implementer --complexity standard --risk low --available claude:claude-opus-5-5,codex:gpt-6-2-sol",
@@ -15903,6 +16087,19 @@ def _parse_example(args):
     return None if extras else parsed
 
 
+def _dispatch_arguments(parser, *, standalone):
+    def show(help_text):
+        return help_text if standalone else argparse.SUPPRESS
+
+    parser.add_argument("--expected", required=standalone, metavar="P:M@E[,TIER]|@RECEIPT",
+                        help=show("selection from select or a JSON select ledger row"))
+    parser.add_argument("--observed", metavar="FILE|-", help=show("harness JSON file or stdin"))
+    parser.add_argument("--ledger", metavar="FILE", help=show("ledger path (defaults to ledger.jsonl next to assets)"))
+    parser.add_argument("--pay-per-use-approved", action="store_true", help=show("owner approved metered spend for this selection"))
+    for key in (*_DISPATCH_FIELDS, "executed_model"):
+        parser.add_argument("--" + key.replace("_", "-"), metavar=key.upper(), help=show("observed " + key.replace("_", " ")))
+
+
 def build_parser():
     ap = _ArgumentParser(
         description=__doc__,
@@ -15972,6 +16169,10 @@ def build_parser():
         if n in ("select", "log"):
             p.add_argument("--surface-rule", choices=SURFACE_RULES, metavar="RULE",
                            help=argparse.SUPPRESS if n == "log" else "from surface")
+        if n == "dispatch-check":
+            p.add_argument("--ref", required=True, help="item label")
+            p.add_argument("--harness", dest="current_harness", default=argparse.SUPPRESS, help="harness that reported the observation")
+            _dispatch_arguments(p, standalone=True)
         if n == "select":
             p.add_argument("--plan", metavar="FILE", help=argparse.SUPPRESS)
             p.add_argument("--plans-dir", metavar="DIR", help=argparse.SUPPRESS)
@@ -16220,7 +16421,9 @@ def build_parser():
             lifecycle.add_argument("--snapshot", metavar="JSON", help=argparse.SUPPRESS)
             p.add_argument("--worker-run", metavar="RUN", help=argparse.SUPPRESS)
             p.add_argument("--only", metavar="ID", help=argparse.SUPPRESS)
-            p.add_argument("--dispatch", metavar="STEP", help="reserve a dispatch, record with --thread and optional --worker-run, or --abandon-dispatch")
+            p.add_argument("--dispatch", metavar="STEP", help="reserve a dispatch; record with --thread, --expected and --observed")
+            p.add_argument("--catalog", help=argparse.SUPPRESS)
+            _dispatch_arguments(p, standalone=False)
             p.add_argument("--abandon-dispatch", action="store_true", help=argparse.SUPPRESS)
             p.add_argument("--multi-item", action="store_true", help=argparse.SUPPRESS)
             p.add_argument("--check-plan", action="store_true", help=argparse.SUPPRESS)
@@ -16467,6 +16670,7 @@ def main():
         "probe": probe,
         "classify": classify_cmd,
         "select": select,
+        "dispatch-check": dispatch_check_cmd,
         "launch": launch_cmd,
         "schedule-codex": schedule_codex_cmd,
         "defer": defer_cmd,

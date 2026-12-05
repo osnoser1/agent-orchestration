@@ -9,7 +9,8 @@
     "skills/agent-orchestration/scripts/orch_core.py"
   ],
   "notes": {
-    "dispatch": "Counts selection, dispatch preparation, and recording the child. Excludes the native launch.",
+    "dispatch": "Counts selection, dispatch preparation, and recording and verifying the child together. Excludes the native launch.",
+    "dispatch-check": "Uses the default one-call budget to verify a dispatch outside a managed plan.",
     "review-recording": "Counts recording a clean review with a committed range and evidence. Excludes running the review.",
     "land-check": "Counts preparing and consuming the landing receipt with an offline adapter. Excludes review recording and retries. Issue #195 targets a lower budget.",
     "item-update": "Counts one state and reference update on an existing item. Excludes dispatch and plan setup.",

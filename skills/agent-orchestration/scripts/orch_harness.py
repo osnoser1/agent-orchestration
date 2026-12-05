@@ -11,6 +11,7 @@ _OVERLAY_KEYS = ("providers", "preferences", "routines", "adapters")
 _SHARED_APPROVALS = ("approved_emergency", "approved_fast")
 _SERVICE_TIERS = ("default", "fast", "fast-when-approved")
 _SNAPSHOT_ADAPTERS = ("codex", "t3")
+DISPATCH_ADAPTERS = ("t3", "claude", "codex", "normalized")
 
 
 def detect_harness(explicit, environ, capabilities=False):
@@ -160,14 +161,61 @@ def _routines(scope, path, issues):
 
 def _adapters(scope, path, issues):
     adapters = _section(scope, "adapters", path, issues)
-    _unknown_fields(adapters, ("snapshot",), f"{path}.adapters", issues)
-    if "snapshot" not in adapters:
-        return {}
-    adapter = adapters["snapshot"]
-    if adapter in _SNAPSHOT_ADAPTERS:
-        return {"snapshot": adapter}
-    issues.append(f"{path}.adapters.snapshot: expected {'|'.join(_SNAPSHOT_ADAPTERS)}")
-    return {}
+    choices = {"snapshot": _SNAPSHOT_ADAPTERS, "dispatch": DISPATCH_ADAPTERS}
+    _unknown_fields(adapters, choices, f"{path}.adapters", issues)
+    result = {}
+    for key, names in choices.items():
+        if key in adapters:
+            if adapters[key] in names:
+                result[key] = adapters[key]
+            else:
+                issues.append(f"{path}.adapters.{key}: expected {'|'.join(names)}")
+    return result
+
+
+def _t3_dispatch(raw, effort_key, tier_key):
+    selection = _map(raw.get("modelSelection")) or raw
+    provider = selection.get("providerInstanceId") or selection.get("instanceId")
+    options = selection.get("options")
+    if isinstance(options, list):
+        options = {entry["id"]: entry.get("value") for entry in options if isinstance(entry, dict)
+                   and isinstance(entry.get("id"), str)}
+    options = _map(options)
+    effort = effort_key(provider)
+    if not effort:
+        reported = options.keys() & {"effort", "reasoningEffort", "thought_level"}
+        effort = next(iter(reported)) if len(reported) == 1 else None
+    speed = tier_key(provider)
+    if not speed:
+        reported = options.keys() & {"serviceTier", "fastMode"}
+        speed = next(iter(reported)) if len(reported) == 1 else None
+    tier = options.get(speed)
+    if speed == "fastMode":
+        tier = ("fast" if tier else "default") if isinstance(tier, bool) else None
+    thread = raw.get("threadId")
+    launched = thread if raw.get("projectId") and isinstance(thread, str) and not raw.get("childThreadId") else None
+    return {"provider": provider, "model": selection.get("model"), "effort": options.get(effort),
+            "executed_model": raw.get("executedModel"),
+            "service_tier": raw.get("effectiveServiceTier") or _map(raw.get("usage")).get("serviceTier")
+            or raw.get("serviceTier") or tier,
+            "worker": raw.get("childThreadId") or thread, "task": raw.get("taskId"), "launch_thread": launched,
+            "run": raw.get("runId")}
+
+
+def dispatch_observation(adapter, data, effort_key, tier_key):
+    """Translate one run observation; leave fields absent when the harness did not report them."""
+    raw = _map(data.get("structuredContent", data))
+    if adapter == "t3":
+        return _t3_dispatch(raw, effort_key, tier_key)
+    if adapter == "claude":
+        message = _map(raw.get("message"))
+        if raw.get("type") == "assistant" and message:
+            return {"model": message.get("model"), "service_tier": _map(message.get("usage")).get("speed"),
+                    "worker": raw.get("sessionId")}
+    if adapter == "codex" and raw.get("type") == "turn_context":
+        payload = _map(raw.get("payload"))
+        return {key: payload.get(key) for key in ("model", "effort", "service_tier")}
+    return raw
 
 
 class ProviderConfigurationError(ValueError):

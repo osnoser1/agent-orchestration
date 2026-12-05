@@ -8,7 +8,7 @@
     "references/harnesses.md#delegation-surface",
     "references/brief-template.md",
     "references/verification.md#evidence-proportional-to-user-priorities",
-    "references/harnesses.md#requested-vs-effective-model-after-every-dispatch",
+    "references/harnesses.md#verify-dispatch",
     "references/improvement.md#decision-ledger-scriptsorchpy-log"
   ],
   "quota recovery": [
@@ -29,7 +29,7 @@
     "references/orchestrator.md#launch-and-header-contract",
     "references/harnesses.md#delegation-surface",
     "references/harnesses.md#harness-matrix",
-    "references/harnesses.md#requested-vs-effective-model-after-every-dispatch"
+    "references/harnesses.md#verify-dispatch"
   ],
   "stalled-conversation check": [
     "references/supervision.md#supervision-loop",

@@ -21,6 +21,8 @@ preferences:
   design_checkpoints: ask
   approved_emergency: []
   approved_fast: []
+  dispatch:
+    verify: check  # check | off
   usage:
     flag_unapproved_fast: true  # flag fast usage without active approval
   usage_cache_ttl_seconds: 300  # seconds `probe` reuses a cached Claude usage reading
@@ -197,7 +199,7 @@ harnesses: {}
 #     preferences:
 #       review: {cross_family_high_risk: false}
 #     routines: {tick: {interval_minutes: 30}}
-#     adapters: {snapshot: t3}
+#     adapters: {snapshot: t3, dispatch: t3}
 
 # Top-level followups use kind: ui-review | preferred-review | resume and a work ref.
 # needs: ui-ux-review, a family, !<family>/<tier>, a tier, a model ID, or any.
