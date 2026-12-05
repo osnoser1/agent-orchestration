@@ -52,7 +52,7 @@ Exit codes (only the final `action:` line carries the decision):
 Output caps lists at 10 by default. Use `--full` for every detail. `<command> --help` shows one example (tests/test_output_contract.py).
 """
 import argparse, fnmatch, glob, hashlib, json, os, re, shutil, subprocess, sys, tempfile
-from difflib import get_close_matches
+from difflib import SequenceMatcher, get_close_matches
 import io
 import posixpath
 import shlex
@@ -85,11 +85,17 @@ VALID_BELOW_TIER = ("stage", "wait", "proceed")
 VALID_PAY_PER_USE = ("never", "ask")
 VALID_NEW_CONVERSATIONS = ("ask", "allow")
 VALID_DESIGN_CHECKPOINTS = ("ask", "delegate")
+LOG_EVENTS = ("select", "complete", "friction", "retro")
 SERVICE_TIERS = ("default", "fast")
 SERVICE_TIER_POLICIES = (*SERVICE_TIERS, "fast-when-approved")
 VALID_OUTCOMES = ("ok", "failed", "quota", "stall", "rework", "incomplete")
 VALID_SURFACES = ("subagent", "conversation")
 VALID_ROLES = ("implementer", "reviewer", "orchestrator")
+DEFAULT_SELECT_ROLE = "implementer"
+DEFAULT_REFUSAL_ROLE = "reviewer"
+DEFAULT_GITHUB_MERGE_METHOD = "squash"
+DEFAULT_PLAN_CLOSE_OUTCOME = "done"
+DEFAULT_REVIEW_RESULT = "findings"
 VALID_CAUSES = ("rework", "findings", "status")  # quality-escalation triggers (references/escalation.md)
 VALID_PHASES = ("plan", "review", "supervise")  # orchestrator per-phase effort (references/orchestrator.md)
 ORCH_TIERS_DEFAULT = {0: "T1", 1: "T2", 2: "T3"}
@@ -432,13 +438,55 @@ class _AssetsProviderLayoutError(ValueError):
     pass
 
 
-def _read_assets(path):
+class _AssetsChoiceError(Exception):
+    pass
+
+
+def _print_assets_choice_errors(path, errors):
+    for error in errors:
+        print(f"error: {error}")
+    print(f"error: {len(errors)} problem(s); action: fix {path} and rerun")
+
+
+def _provider_choice_errors(path, assets):
+    providers = _map(assets).get("providers")
+    if not isinstance(providers, list):
+        return
+    fields = {
+        "policy": ("normal", (*POLICY, "avoid")),
+        "status": ("ok", ("ok", "low", "exhausted")),
+        "service_tier": ("default", SERVICE_TIER_POLICIES),
+    }
+    for index, provider in enumerate(providers):
+        if not isinstance(provider, dict):
+            continue
+        key = provider.get("id", index)
+        for field, (default, choices) in fields.items():
+            value = provider.get(field, default)
+            if value not in choices:
+                yield f"{path}: providers[{key}].{field}: {value!r} not in {'|'.join(choices)}"
+        groups = provider.get("groups")
+        if isinstance(groups, list):
+            for group in groups:
+                if isinstance(group, dict) and group.get("name"):
+                    status = group.get("status", "ok")
+                    choices = fields["status"][1]
+                    if status not in choices:
+                        yield f"{path}: providers[{key}].groups[{group['name']}].status: {status!r} not in {'|'.join(choices)}"
+
+
+def _read_assets(path, *, validate=False):
     try:
-        return load_file(path)
+        assets = load_file(path)
     except FileNotFoundError:
         return {}
     except (OSError, UnicodeError) as exc:
         raise _AssetsReadError(path) from exc
+    if validate:
+        errors = list(_provider_choice_errors(path, assets))
+        if errors:
+            raise _AssetsChoiceError(path, errors)
+    return assets
 
 
 _CURRENT_HARNESS = None
@@ -468,8 +516,8 @@ def _asset_view(raw):
     return raw
 
 
-def _assets_at(path):
-    return _asset_view(_read_assets(path))
+def _assets_at(path, *, validate=False):
+    return _asset_view(_read_assets(path, validate=validate))
 
 
 def _pool_id(assets, pid):
@@ -2959,7 +3007,7 @@ def _eval_select(a, record_followups=True, manual_reset=False, assets_override=N
     ap = _opt_str(a, "assets") or def_assets()
     catalog = load_catalog_with_local(DEF_CATALOG if not _opt_str(a, "catalog") else _opt_str(a, "catalog"), ap)
     assets_exists = os.path.exists(ap)
-    assets = _asset_view(assets_override) if assets_override is not None else _assets_at(ap) if assets_exists else None
+    assets = _asset_view(assets_override) if assets_override is not None else _assets_at(ap, validate=True) if assets_exists else None
     if note_pending:
         assets = _observe_followups(ap, assets, now)
 
@@ -3122,7 +3170,7 @@ def _eval_selection(a, catalog, assets, now, ap, assets_exists, record_followups
             "provisional": False,
             "resume_iso": None,
         }
-    eff_role = raw_role or ("reviewer" if impl_id else "implementer")
+    eff_role = raw_role or ("reviewer" if impl_id else DEFAULT_SELECT_ROLE)
     complexity = _opt_str(a, "complexity")
     risk = _opt_str(a, "risk")
     if not complexity or not risk:
@@ -3994,7 +4042,7 @@ def defer_cmd(a):
     )
 
     catalog = load_catalog_with_local(DEF_CATALOG if not _opt_str(a, "catalog") else _opt_str(a, "catalog"), ap)
-    assets = _assets_at(ap) if os.path.exists(ap) else None
+    assets = _assets_at(ap, validate=True) if os.path.exists(ap) else None
     avail_pairs = [x.strip() for x in avail.split(",") if x.strip()]
     bad_avail = bad_available_entries(avail_pairs, catalog)
     if bad_avail:
@@ -4373,7 +4421,7 @@ def launch_cmd(a):
         repo_dir = os.path.normpath(os.path.join(spec_dir, os.path.expanduser(repo_dir)))
     policy = _project_options(repo_dir)
     excluded = set(_opt_list(a, "exclude_provider"))
-    assets = _assets_at(ap) if os.path.exists(ap) else None
+    assets = _assets_at(ap, validate=True) if os.path.exists(ap) else None
     avail = _harness_offers(assets, parsed["available"])
     if not avail:
         _cleanup_stale_payload(out_path)
@@ -4401,7 +4449,7 @@ def launch_cmd(a):
                 reason = str(exc).splitlines()[0][:80] if str(exc) else exc.__class__.__name__
                 pre_notes.append(f"note: probe failed ({reason}); resolving on the last known quota")
 
-    assets = _assets_at(ap) if os.path.exists(ap) else None
+    assets = _assets_at(ap, validate=True) if os.path.exists(ap) else None
     floors = {**FLOORS, **(_preference(assets, "tier_floors") or {})}
     rubric = parsed["rubric"]
     if role != "orchestrator":
@@ -5213,7 +5261,7 @@ def _print_followup_entries(label, entries):
 def find_existing_followup(path, kind, ref, needs=None):
     if not os.path.exists(path):
         return None
-    assets = load_file(path) or {}
+    assets = _read_assets(path) or {}
     for fu in (assets.get("followups") or []):
         if not isinstance(fu, dict):
             continue
@@ -6850,7 +6898,7 @@ def _landing_forge_call(a, operation, current=None, *, attestation=None):
         spec = spec_from_file_location("orch_landing", os.path.join(HERE, "orch_landing.py"))
         module = module_from_spec(spec)
         spec.loader.exec_module(module)
-        current = module.github_landing(request, a.merge_method or "squash")
+        current = module.github_landing(request, a.merge_method or DEFAULT_GITHUB_MERGE_METHOD)
     else:
         try:
             result = subprocess.run(
@@ -7127,7 +7175,7 @@ def land_check_cmd(a):
             "high_risk": policy.get("High risk", []), "land": policy.get("Land"),
             "adapter": (os.path.realpath(os.path.expanduser(a.adapter))
                         if a.adapter and a.adapter != "github" else a.adapter),
-            "merge_method": (a.merge_method or "squash") if a.adapter == "github" else None,
+            "merge_method": (a.merge_method or DEFAULT_GITHUB_MERGE_METHOD) if a.adapter == "github" else None,
             "harness": getattr(assets, "harness", None), "available": available, "catalog": catalog,
             "families": sorted(_review_families(_exposed_review_models(catalog, assets, available))) if catalog else [],
         }
@@ -8077,7 +8125,7 @@ def _record_review(path, record, now, self_limit, aliases, repo_dir):
                 for row in rows[:n - 1]
             ):
                 raise ValueError("record a full review; --delta-from needs earlier clean-tree evidence on this base")
-            result = effective.get("result") or "findings"
+            result = effective.get("result") or DEFAULT_REVIEW_RESULT
             if result == "clean" and "finding_classes" in record:
                 raise ValueError("pass --finding-class for a review with findings")
             effective["result"] = result
@@ -9509,6 +9557,16 @@ def _usage_history(a, ledger, role, last, assets_path):
 def history_cmd(a):
     _begin(a)
     ap = _opt_str(a, "assets") or def_assets()
+    with suppress(_AssetsReadError, ValueError):
+        errors = list(_provider_choice_errors(ap, _read_assets(ap)))
+        for error in errors:
+            print(f"warning: {error}")
+        if errors:
+            print(f"note: fix {ap} and rerun")
+    return _history_report(a, ap)
+
+
+def _history_report(a, ap):
     ledger_path = _opt_str(a, "ledger") or def_ledger(ap)
     want = _clean_ref(_opt_str(a, "ref")) if _opt_str(a, "ref") else None
     last = _opt_int(a, "last")
@@ -9525,8 +9583,8 @@ def history_cmd(a):
         return history_by(a, ledger_path, ap, want_role)
     runs, unreferenced = read_ledger_refs(ledger_path, want=want)
     try:
-        assets = load_file(ap) if os.path.exists(ap) else {}
-    except (OSError, ValueError):
+        assets = _read_assets(ap)
+    except (_AssetsReadError, OSError, ValueError):
         assets = {}
     pending = {}  # cleaned ref -> that ref's follow-ups still in assets
     for fu in (assets or {}).get("followups") or []:
@@ -9788,7 +9846,7 @@ def escalate_cmd(a):
     now = get_now(_opt_str(a, "now"))
     ap = _opt_str(a, "assets") or def_assets()
     catalog = load_catalog_with_local(_opt_str(a, "catalog") or DEF_CATALOG, ap)
-    assets = _assets_at(ap) if os.path.exists(ap) else None
+    assets = _assets_at(ap, validate=True) if os.path.exists(ap) else None
     floors = {**FLOORS, **(_preference(assets, "tier_floors") or {})}
     role, cause, findings = _opt_str(a, "role") or "implementer", _opt_str(a, "cause"), _opt_int(a, "findings")
     approved, to_raw = _opt_bool(a, "approved"), _opt_str(a, "to")
@@ -10120,7 +10178,7 @@ def _refusal_row_provider(row):
 
 def _refusal_failure(a, path, repo_dir, assets, now, ref, evidence, family=None):
     repo = _log_repo(None, _repo_aliases(assets), root=repo_dir)
-    role = _opt_str(a, "role") or "reviewer"
+    role = _opt_str(a, "role") or DEFAULT_REFUSAL_ROLE
     provider, run = _opt_str(a, "provider"), _opt_str(a, "run_id")
     if not repo or (provider is not None and not RUN_ID.fullmatch(provider)) or (run and not RUN_ID.fullmatch(run)):
         _action("rerun failure with the target --repo, provider instance, and valid --run-id")
@@ -10379,7 +10437,7 @@ def failure_cmd(a):
     if _opt_str(a, "run_id"):
         try:
             recorded = _refusal_run_recorded(ledger_path, _log_repo(None, _repo_aliases(assets), root=repo_dir), ref,
-                                             _opt_str(a, "role") or "reviewer", _opt_str(a, "run_id"))
+                                             _opt_str(a, "role") or DEFAULT_REFUSAL_ROLE, _opt_str(a, "run_id"))
         except (_AssetsReadError, OSError, UnicodeError, ValueError):
             recorded = False  # the refusal path reports repo or ledger problems itself
     if cls == "refusal" or recorded:
@@ -10811,6 +10869,7 @@ def check(a):
         _detail(f"[note] no assets file at {ap}: defaults apply (all discovered providers ok, policy normal)")
     else:
         loaded_assets = _read_assets(ap) or {}
+        errs.extend(_provider_choice_errors(ap, loaded_assets))
         if isinstance(loaded_assets, dict):
             harness_errors, harness_notes = _harness_config().configuration_issues(loaded_assets)
             errs.extend(harness_errors)
@@ -10945,14 +11004,8 @@ def check(a):
         for p in loaded_assets.get("providers", []) or []:
             if "id" not in p:
                 errs.append("assets: provider without id")
-            if p.get("policy", "normal") not in list(POLICY) + ["avoid"]:
-                errs.append(f"assets {p.get('id')}: bad policy")
-            if p.get("status", "ok") not in ("ok", "low", "exhausted"):
-                errs.append(f"assets {p.get('id')}: bad status")
             if "manual_reset" in p and not isinstance(p["manual_reset"], bool):
                 errs.append(f"assets {p.get('id')}: manual_reset must be true or false")
-            if p.get("service_tier", "default") not in SERVICE_TIER_POLICIES:
-                errs.append(f"assets {p.get('id')}: service_tier must be {'|'.join(SERVICE_TIER_POLICIES)}")
             if p.get("effort_key") is not None and (not isinstance(p.get("effort_key"), str) or not p.get("effort_key").strip()):
                 errs.append(f"assets {p.get('id')}: effort_key must be a non-empty string")
             groups = p.get("groups")
@@ -10964,8 +11017,6 @@ def check(a):
                         if not isinstance(g, dict) or not g.get("name"):
                             errs.append(f"assets {p.get('id')}: group missing name")
                             continue
-                        if g.get("status", "ok") not in ("ok", "low", "exhausted"):
-                            errs.append(f"assets {p.get('id')} group {g.get('name')}: bad status")
                         if g.get("models") is not None and not isinstance(g.get("models"), list):
                             errs.append(f"assets {p.get('id')} group {g.get('name')}: models must be a list")
                         em = g.get("exhausted_models")
@@ -13160,7 +13211,7 @@ def tick_cmd(a):
 def rebalance_cmd(a):
     _begin(a)
     ap = _opt_str(a, "assets") or def_assets()
-    assets = _assets_at(ap)
+    assets = _assets_at(ap, validate=True)
     policy = _project_options(_opt_str(a, "repo"))
     mode = _process_choice(policy, "Rebalance", _preference(assets, "rebalance"), "suggest")
     if mode == "off":
@@ -14902,7 +14953,7 @@ def plan_cmd(a):
                     if _state_kind(row["state"], options) != "done" or row["owner"] != "no":
                         row["changes"] = {"owner": "no", "note": " | ".join(filter(None, [row["note"], note]))}
                         if _state_kind(row["state"], options) != "done":
-                            row["changes"]["state"] = ("dropped" if a.outcome == "dropped" else
+                            row["changes"]["state"] = ("dropped" if (a.outcome or DEFAULT_PLAN_CLOSE_OUTCOME) == "dropped" else
                                                        options["state_prefixes"]["done"][0])
                 _write_items(plan, rows, get_now(a.now), close_note=note)
             _retire_item_dispatches(path, {row["id"] for row in rows})
@@ -15681,16 +15732,188 @@ def _path_option_type(command, flag):
     return parse
 
 
+def _command_example(args):
+    return shlex.join(["python3", sys.argv[0], *args])
+
+
+class _ArgumentHelp(argparse.RawDescriptionHelpFormatter):
+    def __init__(self, prog):
+        super().__init__(prog, max_help_position=50, width=154)
+
+    def _split_lines(self, text, width):
+        if "choices: " in text:
+            import textwrap
+            return textwrap.wrap(text, width, break_long_words=False, break_on_hyphens=False)
+        return super()._split_lines(text, width)
+
+
+class _ArgumentParser(argparse.ArgumentParser):
+    _validating_example = False
+
+    def parse_known_args(self, args=None, namespace=None):
+        self._input_args = list(sys.argv[1:] if args is None else args)
+        return super().parse_known_args(self._input_args, namespace)
+
+    def _check_value(self, action, value):
+        if action.choices is None or value in action.choices:
+            return
+        choices = list(map(str, action.choices))
+        message = f"invalid choice: {value!r}; valid values: {'|'.join(choices)}"
+        if not self._validating_example and action.type is not int:
+            replacement = _unique_close_choice(str(value), choices)
+        else:
+            replacement = None
+        if replacement is not None:
+            message += f"; did you mean {replacement!r}?"
+            corrected = self._correct_choice(action, value, replacement)
+            if corrected is not None and _valid_example(corrected):
+                message += "\ncorrected example: " + _command_example(corrected)
+        raise argparse.ArgumentError(action, message)
+
+    def _correct_choice(self, action, value, replacement):
+        args = self._input_args.copy()
+        skip_value = False
+        for index, token in enumerate(args):
+            if skip_value:
+                skip_value = False
+                continue
+            flag, equals, inline = token.partition("=")
+            if action.option_strings:
+                option = self._option_string_actions.get(flag)
+                if option is None and flag.startswith("--"):
+                    candidates = self._get_option_tuples(flag)
+                    if len(candidates) == 1:
+                        option = candidates[0][0]
+                if option is not action or (not equals and index + 1 == len(args)):
+                    continue
+                raw = inline if equals else args[index + 1]
+            else:
+                option = self._option_string_actions.get(flag)
+                if option is not None:
+                    skip_value = not equals and option.nargs != 0
+                    continue
+                raw = token
+            if raw == str(value):
+                if action.option_strings and equals:
+                    args[index] = f"{flag}={replacement}"
+                else:
+                    args[index + bool(action.option_strings)] = replacement
+                if hasattr(self, "_parent_parser"):
+                    parent_args = self._parent_parser._input_args
+                    return [*parent_args[:len(parent_args) - len(args)], *args]
+                return args
+        return None
+
+    def parse_args(self, args=None, namespace=None):
+        parsed, extras = self.parse_known_args(args, namespace)
+        if not extras:
+            return parsed
+        command = getattr(parsed, "cmd", None)
+        message = "unrecognized arguments: " + " ".join(extras)
+        if command == "item" and parsed.item == "add" and len(extras) == 1 and not extras[0].startswith("-"):
+            corrected = self._item_add_example(parsed, extras[0])
+            if corrected is not None:
+                message += "\ncorrected example: " + _command_example(corrected)
+        elif command:
+            message += self._command_parsers[command]._flag_hints(extras)
+        else:
+            message += self._flag_hints(extras)
+        self.error(message)
+
+    def _item_add_example(self, parsed, title):
+        expected = vars(parsed) | {"item": title, "new": parsed.new or len(title.split()) == 1}
+        args = self._input_args
+        for index, token in enumerate(args):
+            if token != "add":
+                continue
+            corrected = [*args[:index], *args[index + 1:]]
+            if expected["new"] and not parsed.new:
+                stop = corrected.index("--") if "--" in corrected else len(corrected)
+                corrected.insert(stop, "--new")
+            candidate = _parse_example(corrected)
+            if candidate is not None and vars(candidate) == expected:
+                return corrected
+        return None
+
+    def print_help(self, file=None):
+        if not self._validating_example:
+            super().print_help(file)
+
+    def exit(self, status=0, message=None):
+        if self._validating_example:
+            raise argparse.ArgumentError(None, message or "example exits during parsing")
+        super().exit(status, message)
+
+    def error(self, message):
+        if self._validating_example:
+            raise argparse.ArgumentError(None, message)
+        if "the following arguments are required:" in message:
+            unknown = []
+            for token in self._input_args:
+                if token == "--":
+                    break
+                flag = token.partition("=")[0]
+                if flag.startswith("--") and flag not in self._option_string_actions and not self._get_option_tuples(flag):
+                    unknown.append(token)
+            if unknown:
+                message += "\nunrecognized arguments: " + " ".join(unknown) + self._flag_hints(unknown)
+        super().error(message)
+
+    def _flag_hints(self, tokens):
+        hints = []
+        for token in tokens:
+            flag = token.partition("=")[0]
+            if not flag.startswith("--") or flag == "--":
+                continue
+            if getattr(self, "_command", None) == "select" and flag == "--tier":
+                hints.append("use --complexity/--risk to specify the selection tier")
+                continue
+            visible = [option for option, action in self._option_string_actions.items()
+                       if action.help != argparse.SUPPRESS]
+            matches = get_close_matches(flag, visible, n=1, cutoff=0.8)
+            if matches:
+                hints.append(f"unknown flag {flag!r}; did you mean {matches[0]!r}?")
+            else:
+                command = [self._command] if hasattr(self, "_command") else []
+                hints.append(f"see {_command_example([*command, '--help'])} for supported flags")
+        return "".join("\n" + hint for hint in dict.fromkeys(hints))
+
+
+def _unique_close_choice(value, choices):
+    matches = get_close_matches(value, choices, n=2)
+    if len(matches) == 2:
+        first, second = (SequenceMatcher(None, option, value).ratio() for option in matches)
+        if first == second:
+            return None
+    return matches[0] if matches else None
+
+
+def _valid_example(args):
+    return _parse_example(args) is not None
+
+
+def _parse_example(args):
+    parser = build_parser()
+    for candidate in (parser, *parser._command_parsers.values()):
+        candidate._validating_example = True
+    try:
+        parsed, extras = parser.parse_known_args(args)
+    except (argparse.ArgumentError, _EmptyPathOption):
+        return None
+    return None if extras else parsed
+
+
 def build_parser():
-    ap = argparse.ArgumentParser(
+    ap = _ArgumentParser(
         description=__doc__,
-        formatter_class=lambda prog: argparse.RawDescriptionHelpFormatter(prog, max_help_position=50, width=154),
+        formatter_class=_ArgumentHelp,
     )
     ap.add_argument("--harness", dest="current_harness", help=argparse.SUPPRESS)
     sub = ap.add_subparsers(dest="cmd", required=True, metavar="<command>")  # the docstring lists the commands
+    ap._command_parsers = sub.choices
     for n in EXAMPLES:
         usage = (
-            "orch.py log [options] [--event select|complete|friction|retro] [--handback] [--category SLUG --severity P0-P3 --note TEXT] [--phase start [--if-due [--closed-issue REF]] | --claim ID [--defer-rows N,...]] [--ui] [--surface subagent|conversation] [--surface-rule RULE] [--service-tier default|fast] [--repo NAME] [--repo-dir DIR] [--assets F] [--catalog F] [--ledger F] [--now ISO] [--full]"
+            f"orch.py log [options] [--event {'|'.join(LOG_EVENTS)}] [--handback] [--category SLUG --severity P0-P3 --note TEXT] [--phase start [--if-due [--closed-issue REF]] | --claim ID [--defer-rows N,...]] [--ui] [--surface {'|'.join(VALID_SURFACES)}] [--surface-rule RULE] [--service-tier {'|'.join(SERVICE_TIERS)}] [--repo NAME] [--repo-dir DIR] [--assets F] [--catalog F] [--ledger F] [--now ISO] [--full]"
             if n == "log"
             else "orch.py launch <spec> [options]"
             if n == "launch"
@@ -15707,9 +15930,11 @@ def build_parser():
         p = sub.add_parser(
             n,
             usage=usage,  # the options below list everything; a wrapped usage block would repeat them
-            formatter_class=lambda prog: argparse.RawDescriptionHelpFormatter(prog, max_help_position=50, width=154),
+            formatter_class=_ArgumentHelp,
             epilog="example: python3 scripts/orch.py " + EXAMPLES[n],
         )
+        p._parent_parser = ap
+        p._command = n
         p.add_argument(
             "--full",
             action="store_true",
@@ -15746,12 +15971,12 @@ def build_parser():
             p.add_argument("--approved", action="store_true", help="owner already authorized this conversation")
         if n in ("select", "log"):
             p.add_argument("--surface-rule", choices=SURFACE_RULES, metavar="RULE",
-                           help=argparse.SUPPRESS if n == "log" else "rule returned by surface")
+                           help=argparse.SUPPRESS if n == "log" else "from surface")
         if n == "select":
             p.add_argument("--plan", metavar="FILE", help=argparse.SUPPRESS)
             p.add_argument("--plans-dir", metavar="DIR", help=argparse.SUPPRESS)
             p.add_argument("--ledger", help=argparse.SUPPRESS)
-            p.add_argument("--role", choices=list(VALID_ROLES), default=None, help="implementer (default), reviewer, or orchestrator")
+            p.add_argument("--role", choices=list(VALID_ROLES), default=None, help=f"default: {DEFAULT_SELECT_ROLE}; reviewer with --implementer")
             p.add_argument("--complexity", choices=list(TIER))
             p.add_argument("--risk", choices=["low", "medium", "high"])
             p.add_argument("--coordination", type=int, choices=[0, 1, 2])
@@ -15832,7 +16057,7 @@ def build_parser():
         if n == "log":
             p.add_argument("--ledger", help=argparse.SUPPRESS)
             p.add_argument("--catalog", help=argparse.SUPPRESS)
-            p.add_argument("--event", choices=["select", "complete", "friction", "retro"], help=argparse.SUPPRESS)
+            p.add_argument("--event", choices=LOG_EVENTS, help=argparse.SUPPRESS)
             p.add_argument("--phase", choices=["start"], help=argparse.SUPPRESS)
             p.add_argument("--if-due", action="store_true", help=argparse.SUPPRESS)
             p.add_argument("--claim", help=argparse.SUPPRESS)
@@ -15905,7 +16130,7 @@ def build_parser():
             p.add_argument("--role", required=True, choices=list(VALID_ROLES))
             p.add_argument("--ref", required=True, help="short item label (no paths)")
             p.add_argument("--current", required=True, metavar="P:M@E", help="the rung that fell short")
-            p.add_argument("--cause", required=True, choices=list(VALID_CAUSES), help="rework, findings (with --findings), or status (STATUS: ESCALATE)")
+            p.add_argument("--cause", required=True, choices=list(VALID_CAUSES), help="use --findings with findings; status means STATUS: ESCALATE")
             p.add_argument("--available", required=True)
             p.add_argument("--findings", type=int, metavar="N", help="important review findings (orchestrator: unflagged ones)")
             p.add_argument("--complexity", choices=list(TIER))
@@ -15949,7 +16174,7 @@ def build_parser():
             receipt.add_argument("--receipt", metavar="FILE", help="validate a previous decision before --operation")
             p.add_argument("--operation", choices=("queue", "merge"), help="forge operation requiring a current receipt")
             p.add_argument("--merge-method", choices=("squash", "merge", "rebase"),
-                           help="GitHub direct merge method (default: squash)")
+                           help=f"GitHub direct merge method (default: {DEFAULT_GITHUB_MERGE_METHOD})")
             p.add_argument("--ledger", help=argparse.SUPPRESS)
         if n == "failure":
             p.add_argument("message", help="the child's error text")
@@ -15959,7 +16184,7 @@ def build_parser():
             p.add_argument("--ledger")
             p.add_argument("--provider", help="effective provider instance")
             p.add_argument("--model", help="effective model ID")
-            p.add_argument("--role", choices=VALID_ROLES, help="refusal role (default: reviewer)")
+            p.add_argument("--role", choices=VALID_ROLES, help=f"refusal role (default: {DEFAULT_REFUSAL_ROLE})")
             p.add_argument("--run-id", help="refused run ID for idempotent logging")
             p.add_argument("--long-running", action="store_true", help="refused child was a long-running thread (e.g. deploy)")
             p.add_argument("--select", metavar="ARGS", help="refusal: the original select arguments, to rerun with exclusions")
@@ -16008,7 +16233,7 @@ def build_parser():
             p.add_argument("operation", choices=("close", "reopen"))
             p.add_argument("plan", help="plan file or slug")
             p.add_argument("--note", help="reason for closing the plan")
-            p.add_argument("--outcome", choices=("done", "dropped"), help="closure state for open rows (default done)")
+            p.add_argument("--outcome", choices=("done", "dropped"), help=f"closure state for open rows (default: {DEFAULT_PLAN_CLOSE_OUTCOME})")
             p.add_argument("--repo", metavar="DIR", help="repository policy for the plan")
             p.add_argument("--plans-dir", metavar="DIR", help="plan files (default: plans/ next to assets.yaml)")
         if n == "decide":
@@ -16056,7 +16281,7 @@ def build_parser():
             p.add_argument("--repo-dir", metavar="DIR", help="target checkout for review policy")
             p.add_argument("--ref", required=True, help="stable item or PR label across rounds")
             p.add_argument("--run-id", help="reviewer run ID or unique self-review pass ID")
-            p.add_argument("--result", choices=REVIEW_RESULTS, metavar="RESULT", help="clean, findings (default), regression, or design-gap")
+            p.add_argument("--result", choices=REVIEW_RESULTS, metavar="RESULT", help=f"default: {DEFAULT_REVIEW_RESULT}")
             p.add_argument("--finding-class", action="append", default=[], metavar="CLASS[=COUNT]", help="blocker, follow-up, or accepted-risk (repeatable)")
             p.add_argument("--self", dest="self_review", action="store_true", help="record an implementer's self-review pass")
             p.add_argument("--text-only", action="store_true", help="use a diff check for a text-only change")
@@ -16138,6 +16363,9 @@ def build_parser():
             if act.option_strings and (act.metavar in ("DIR", "FILE", "PATH", "PATH_OR_HOST", "GLOB", ("HARNESS", "FILE"))
                                        or act.dest in ("assets", "catalog", "ledger", "lockfile")):
                 act.type = _path_option_type(n, act.option_strings[0])
+            if act.choices is not None and act.metavar is not None and act.help != argparse.SUPPRESS:
+                choices = "choices: " + "|".join(map(str, act.choices))
+                act.help = f"{act.help} ({choices})" if act.help else choices
             if act.option_strings and act.required:
                 act.help = "(required) " + (act.help or "")
     return ap
@@ -16273,6 +16501,9 @@ def main():
         return handler(a)
     except _AssetsReadError as exc:
         print(f"error: 1 problem(s); action: restore read access to {_shown(_safe_path(str(exc)), 100)}")
+        return 1
+    except _AssetsChoiceError as exc:
+        _print_assets_choice_errors(*exc.args)
         return 1
     except _AssetsProviderLayoutError:
         _action("write providers as a block list with each entry starting with an unquoted id in assets.yaml, then rerun")
