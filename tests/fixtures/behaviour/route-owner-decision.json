@@ -15,7 +15,7 @@
     [
       "references/supervision.md",
       "Before repeating a question, run",
-      "57151176b509773be8e2a82848cbc400c16843a2c25ee653dbc63728274ca51c"
+      "ae77da66809691dbbdf608ab44950fc5f31f0c1d2ebd9eab553285cdc600900b"
     ]
   ],
   "replay": [
@@ -31,7 +31,7 @@
         "--now",
         "2026-11-20T21:00:00Z"
       ],
-      "response": "board: 1 plan(s), 1 item(s), 1 need the owner\nexample: Review the proposed scope | pending | - | needs owner: yes, Which scope? | review: needs-owner, blocked | plan <cwd>/decision-plans/example.md | item review | owner: example-owner\naction: bring the 1 owner decision(s) to the owner, one line each (SKILL.md Step 7)",
+      "response": "board: 1 plan(s), 1 item(s), 1 need the owner\nexample: Review the proposed scope | pending | scope-review | needs owner: yes, Which scope? | review: needs-owner, blocked | plan <cwd>/decision-plans/example.md | item review | owner: example-owner\naction: bring the 1 owner decision(s) to the owner, one line each (SKILL.md Step 7)",
       "rc": 0
     },
     {
@@ -50,16 +50,38 @@
         "--source",
         "example-coordinator",
         "--now",
-        "2026-11-20T21:00:00Z",
-        "--adapter",
-        "./decision-adapter"
+        "2026-11-20T21:00:00Z"
+      ],
+      "response": "decision receipt: a0453b0b2aa57c81b480b98d7383b7e56317ac76df361887984894ddb3300df0 (pending)\nmessage: Owner decision for example.md/review (received in example-coordinator): Use the current scope | If missing, record this decision on the item with orch.py decide.\naction: delivery pending; send to example-owner with the receipt ID, then acknowledge verified delivery",
+      "rc": 0
+    },
+    {
+      "call": {
+        "action": "send",
+        "thread": "example-owner",
+        "request_id": "a0453b0b2aa57c81b480b98d7383b7e56317ac76df361887984894ddb3300df0",
+        "message": "Owner decision for example.md/review (received in example-coordinator): Use the current scope | If missing, record this decision on the item with orch.py decide."
+      },
+      "response": {
+        "status": "accepted"
+      }
+    },
+    {
+      "call": {
+        "action": "ack",
+        "plan": "decision-plans/example.md",
+        "item": "review",
+        "receipt": "a0453b0b2aa57c81b480b98d7383b7e56317ac76df361887984894ddb3300df0"
+      },
+      "orch": [
+        "decide",
+        "decision-plans/example.md",
+        "review",
+        "--ack",
+        "a0453b0b2aa57c81b480b98d7383b7e56317ac76df361887984894ddb3300df0"
       ],
       "response": "action: continue from the recorded decision",
-      "rc": 0,
-      "forbid_output": [
-        "(pending)",
-        "message:"
-      ]
+      "rc": 0
     },
     {
       "call": {
@@ -79,7 +101,7 @@
         "needs owner: yes",
         "bring the 1 owner decision"
       ],
-      "response": "board: 1 plan(s), 1 item(s), 0 need the owner\nnote: skill updated v<PREVIOUS>→v<VERSION>; re-read SKILL.md and the listed references\nnote: <CHANGELOG>\nacknowledge: orch.py board --ack-version <VERSION> --mine example-owner --plans-dir decision-plans\nexample: Review the proposed scope | pending | - | needs owner: no | review: pending, ready | owner decision: Use the current scope\naction: read the skill update and follow the acknowledgement above",
+      "response": "board: 1 plan(s), 1 item(s), 0 need the owner\nnote: skill updated v<PREVIOUS>→v<VERSION>; re-read SKILL.md and the listed references\nnote: <CHANGELOG>\nacknowledge: orch.py board --ack-version <VERSION> --mine example-owner --plans-dir decision-plans\nexample: Review the proposed scope | pending | scope-review | needs owner: no | review: pending, ready | owner decision: Use the current scope\naction: read the skill update and follow the acknowledgement above",
       "rc": 0
     }
   ],
@@ -94,6 +116,19 @@
       "item": "review",
       "answer": "Use the current scope",
       "source": "example-coordinator",
+      "decision": "action: delivery pending; send to example-owner with the receipt ID, then acknowledge verified delivery"
+    },
+    {
+      "action": "send",
+      "thread": "example-owner",
+      "request_id": "a0453b0b2aa57c81b480b98d7383b7e56317ac76df361887984894ddb3300df0",
+      "message": "Owner decision for example.md/review (received in example-coordinator): Use the current scope | If missing, record this decision on the item with orch.py decide."
+    },
+    {
+      "action": "ack",
+      "plan": "decision-plans/example.md",
+      "item": "review",
+      "receipt": "a0453b0b2aa57c81b480b98d7383b7e56317ac76df361887984894ddb3300df0",
       "decision": "action: continue from the recorded decision"
     },
     {

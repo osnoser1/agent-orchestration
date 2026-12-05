@@ -15220,16 +15220,17 @@ def _selection_owner_answer(a, plan):
     matches = _decision_matches(index, plan, row, options)
     try:
         receipts = _read_decision_receipts(_decision_receipts_path(ap))
-    except (OSError, ValueError):
-        _action(_DECISION_STORE_ACTION)
+    except (OSError, _DecisionStoreCorrupt) as exc:
+        _action(_decision_store_repair(_decision_receipts_path(ap), exc))
         return True
     with suppress(ValueError):
         pending = next(_pending_decisions(plan, row, options, receipts, matches), None)
         if pending:
             key, origin, candidate = pending
-            retry = _decision_receipt_command(a, origin, candidate, "--receipt", key, needs_text=True)
+            retry = _decision_receipt_command(a, origin, candidate, "--receipt", key)
             print(_decision_command_line("retry: ", retry))
-            _action("owner answer pending; reconcile the decision receipt before asking again")
+            _print_decision_reject(a, plan, row)
+            _action("owner answer pending; reconcile the receipt or run decide --reject if the original answer is unavailable")
             return True
     answer, earlier = _known_answer(plan, row, matches)
     if not answer:
@@ -15279,8 +15280,22 @@ def _plan_owner(plan, limit):
 
 _DECISION_RECEIPTS = "decision-receipts.json"
 _DECISION_HASH = re.compile(r"[0-9a-f]{64}")
-_DECISION_STORE_ACTION = "restore access to the local decision receipt file and retry"
+_DECISION_ADAPTER_ENV = "AGENT_ORCHESTRATION_DECISION_ADAPTER"
+_DECISION_TIMEOUT_ENV = "AGENT_ORCHESTRATION_DECISION_ADAPTER_TIMEOUT"
+_DECISION_ADAPTER_TIMEOUT = 10
+_DECISION_ESCALATION_ATTEMPTS = 3
 _DECISION_FLAGS = ("assets", "plans_dir", "repo")
+
+
+class _DecisionStoreCorrupt(ValueError):
+    pass
+
+
+def _decision_store_repair(path, error):
+    name = shlex.quote(os.path.basename(path))
+    if isinstance(error, _DecisionStoreCorrupt):
+        return f"move corrupt {name} to an unused .bak path beside it, preserve the backup, and retry"
+    return f"restore read and write access to {name} or point AGENT_ORCHESTRATION_DECISION_RECEIPTS to a writable copy, then retry"
 
 
 def _decision_digest(*fields):
@@ -15299,7 +15314,7 @@ def _read_decision_receipts(path):
     except FileNotFoundError:
         return {}
     except (ValueError, RecursionError):
-        raise ValueError(_DECISION_STORE_ACTION) from None
+        raise _DecisionStoreCorrupt from None
 
     def digest(value):
         return isinstance(value, str) and _DECISION_HASH.fullmatch(value)
@@ -15311,8 +15326,13 @@ def _read_decision_receipts(path):
 
     def receipt(value):
         hashes = {"answer", "source", "owner", "identity"}
-        return (isinstance(value, dict) and value.keys() == hashes | {"at", "delivery", "targets"}
+        required = hashes | {"at", "delivery", "targets"}
+        return (isinstance(value, dict) and required <= value.keys() <= required | {"label", "attempts"}
                 and all(digest(value.get(key)) for key in hashes)
+                and ("label" not in value or (isinstance(value["label"], str)
+                     and 0 < len(value["label"]) <= 240 and value["label"].isprintable()
+                     and _decision_label_part(value["label"], 240) == value["label"]))
+                and ("attempts" not in value or (type(value["attempts"]) is int and value["attempts"] >= 0))
                 and isinstance(value.get("at"), str) and len(value["at"]) <= 32
                 and _ts({"ts": value["at"]}, require_offset=True) is not None
                 and value.get("delivery") in ("pending", "delivered")
@@ -15400,29 +15420,42 @@ def _pending_decisions(plan, row, options, receipts, matches):
                     yield key, other, candidate
 
 
-def _decision_receipt_command(a, plan, row, mode, request_id, *, needs_text=False):
-    args = [os.path.abspath(plan["path"]), row["id"]]
-    if needs_text:
-        args.append("<original answer>")
-    args += [mode, request_id]
+def _decision_receipt_command(a, plan, row, mode, request_id):
+    args = [os.path.abspath(plan["path"]), row["id"], mode, request_id]
     if mode == "--receipt" and (source := _opt_str(a, "source")):
         args += ["--source", source]
-    if adapter := _opt_str(a, "adapter"):
+    if mode == "--receipt" and (adapter := _opt_str(a, "adapter")):
         args += ["--adapter", adapter]
     return _orch_command(a, "decide", *args, preserve=_DECISION_FLAGS)
 
 
-def _decision_message(item, text):
-    safe_text = _handoff_text(_PROMPTISH.sub("<prompt redacted>", text), limit=None)
-    return f"Owner decision for {_handoff_text(item, limit=80)}: {safe_text}"
+def _print_decision_reject(a, plan, row):
+    command = _orch_command(a, "decide", os.path.abspath(plan["path"]), row["id"], "--reject", preserve=_DECISION_FLAGS)
+    print(_decision_command_line("dismiss: ", command))
 
 
-def _decision_send(adapter, owner, request_id, message):
+def _decision_label_part(value, limit):
+    return _handoff_text(_PROMPTISH.sub("<prompt redacted>", value), limit=None)[:limit]
+
+
+def _decision_label(plan, row, source):
+    basename = _decision_label_part(os.path.basename(plan["path"]), 80)
+    item = _decision_label_part(row["id"], 60)
+    origin = f" (received in {_decision_label_part(source, 80)})" if source else ""
+    return _decision_label_part(f"{basename}/{item}{origin}", 240)
+
+
+def _decision_message(label, text):
+    # Keep the same payload when an attempted send is retried after a mirrored write or reconciliation.
+    return f"Owner decision for {label}: {text} | If missing, record this decision on the item with orch.py decide."
+
+
+def _decision_send(adapter, timeout, owner, request_id, message):
     # The transport owns native idempotency and verification. Its output and errors may be sensitive.
     request = {"request_id": request_id, "owner": owner, "message": message}
     try:
-        result = subprocess.run([os.path.expanduser(adapter)], input=json.dumps(request), text=True,
-                                capture_output=True, timeout=10)
+        result = subprocess.run([adapter], input=json.dumps(request), text=True,
+                                capture_output=True, timeout=timeout)
         if result.returncode == 0 and len(result.stdout) <= 4096:
             return json.loads(result.stdout) == {"request_id": request_id, "owner": owner, "status": "delivered"}
     except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
@@ -15430,27 +15463,42 @@ def _decision_send(adapter, owner, request_id, message):
     return False
 
 
-def _decision_route(a, plan, row, owner, text, request_id, receipt, recorded):
+def _decision_route(a, plan, row, owner, message, request_id, receipt, recorded, store_problem):
     if not recorded:
         print("note: plan write pending; retain the original answer for reconciliation")
+    if store_problem:
+        print("note: receipt store unavailable")
+        print(_decision_command_line("repair: ", store_problem))
+        if owner and receipt["delivery"] == "pending":
+            print(f"decision request ID: {request_id}")
+            if _FULL or len(message) + len("message: ") <= PLAN_LINE_MAX:
+                print("message: " + message)
+                _action(f"verify any earlier send or send to {shlex.quote(owner)} with this ID, then repair the receipt store")
+            else:
+                _action("rerun decide with --full for the original message, then repair the receipt store")
+        else:
+            _action(store_problem)
+        return 1
     if not owner:
         follow = "route the recorded decision" if recorded else "record and route the answer"
         _action(f"add Owner thread: <id> to the plan and rerun decide to {follow}")
         return int(not recorded)
     print(f"decision receipt: {request_id} ({receipt['delivery']})")
-    retry = _decision_receipt_command(a, plan, row, "--receipt", request_id, needs_text=not recorded)
+    retry = _decision_receipt_command(a, plan, row, "--receipt", request_id)
     if receipt["delivery"] == "pending":
-        if not a.adapter:
-            message = "message: " + _decision_message(row["id"], text)
-            if not _FULL and len(message) > PLAN_LINE_MAX:
+        escalate = receipt.get("attempts", 0) >= _DECISION_ESCALATION_ATTEMPTS
+        if not a.adapter or escalate:
+            if not _FULL and len(message) + len("message: ") > PLAN_LINE_MAX:
                 _action("delivery pending; rerun decide with --full to get the message")
                 return int(not recorded)
-            print(message)
+            print("message: " + message)
             ack = _decision_receipt_command(a, plan, row, "--ack", request_id)
             print(_decision_command_line("acknowledge: ", ack))
         print(_decision_command_line("retry: ", retry))
         if not a.adapter:
             _action(f"delivery pending; send to {shlex.quote(owner)} with the receipt ID, then acknowledge verified delivery")
+        elif escalate:
+            _action(f"delivery pending; verify acceptance with {shlex.quote(owner)} and acknowledge it, or escalate the adapter failure")
         else:
             _action("delivery pending; retry with the command above")
     elif not recorded:
@@ -15477,7 +15525,15 @@ def _prepare_decision(a, plan, row, options, ap, receipts, owner, now):
             raise ValueError("review the current owner question and recipient; this receipt no longer applies")
         text = a.decision or latest.get("text")
         if not text or previous["answer"] != _decision_digest(text):
-            raise ValueError("retry this receipt with the original answer")
+            if a.decision is None:
+                index = _decision_rows(_plans_dir(a, ap), options, plan)
+                matches = _decision_matches(index, plan, row, options)
+                answer, _ = _known_answer(plan, row, matches)
+                if answer and previous["answer"] == _decision_digest(answer[0]):
+                    text = answer[0]
+            if not text or previous["answer"] != _decision_digest(text):
+                raise ValueError("supply the original answer from the source or recipient conversation as the third argument; "
+                                 "if unavailable, use decide --reject after restoring plan write access")
         if (not _needs_decision(row, options) and latest.get("text") != text
                 and (latest_at := _ts({"ts": latest.get("at")})) and latest_at >= _ts({"ts": previous["at"]})):
             raise ValueError("review the newer recorded answer before retrying this receipt")
@@ -15525,7 +15581,7 @@ def _decision_gate_outcome(gate, owner, recorded):
         gate.passed()
 
 
-def _apply_decision(a, plan, row, options, ap, store, receipts, now, writable, owner, gate):
+def _apply_decision(a, plan, row, options, ap, store, receipts, now, writable, store_problem, owner, gate):
     location = _decision_location(plan, row)
     owner_key = _decision_digest(owner)
     if a.ack:
@@ -15538,7 +15594,7 @@ def _apply_decision(a, plan, row, options, ap, store, receipts, now, writable, o
         if receipt["targets"][location]["recorded"]:
             _action("continue from the recorded decision")
         else:
-            retry = _decision_receipt_command(a, plan, row, "--receipt", a.ack, needs_text=True)
+            retry = _decision_receipt_command(a, plan, row, "--receipt", a.ack)
             print(_decision_command_line("retry: ", retry))
             _action("delivery verified; reconcile the plan with the command above")
         return 0
@@ -15555,18 +15611,24 @@ def _apply_decision(a, plan, row, options, ap, store, receipts, now, writable, o
             receipt = receipts[request_id] = {
                 "identity": identity, "answer": _decision_digest(text), "source": _decision_digest(a.source),
                 "owner": owner_key, "at": stamp, "delivery": "pending", "targets": {},
+                "label": _decision_label(plan, row, a.source),
             }
         stamp = receipt["at"]
         reuse = reuse or receipt["targets"].get(location, {}).get("reuse")
         target = {"revision": revision, "recorded": recorded, **({"reuse": reuse} if reuse else {})}
-        changed = receipt["targets"].get(location) != target
+        changed = receipt["targets"].get(location) != target or "label" not in receipt
+        receipt.setdefault("label", _decision_label(plan, row, a.source))
         already_received = a.source == owner and not a.receipt
         if changed or (already_received and receipt["delivery"] == "pending"):
             receipt["targets"][location] = target
             if already_received:
                 receipt["delivery"] = "delivered"
             # Commit before attempting the plan write or exposing a send request.
-            _write_decision_receipts(store, receipts)
+            if not store_problem:
+                try:
+                    _write_decision_receipts(store, receipts)
+                except OSError as exc:
+                    store_problem = _decision_store_repair(store, exc)
         target = receipt["targets"][location]
 
     if not recorded and writable:
@@ -15582,15 +15644,23 @@ def _apply_decision(a, plan, row, options, ap, store, receipts, now, writable, o
         except OSError:
             pass
 
-    if receipt:
-        delivery = receipt["delivery"]
-        if delivery == "pending" and a.adapter and _decision_send(a.adapter, owner, request_id, _decision_message(row["id"], text)):
-            receipt["delivery"] = "delivered"
-        if target["recorded"] != recorded or delivery != receipt["delivery"]:
+    message = _decision_message(receipt["label"] if receipt else _decision_label(plan, row, a.source), text)
+    if receipt and not store_problem:
+        try:
+            updated = target["recorded"] != recorded
             target["recorded"] = recorded
-            _write_decision_receipts(store, receipts)
+            if receipt["delivery"] == "pending" and a.adapter:
+                receipt["attempts"] = receipt.get("attempts", 0) + 1
+                _write_decision_receipts(store, receipts)
+                if _decision_send(a.adapter, a.adapter_timeout, owner, request_id, message):
+                    receipt["delivery"] = "delivered"
+                    _write_decision_receipts(store, receipts)
+            elif updated:
+                _write_decision_receipts(store, receipts)
+        except OSError as exc:
+            store_problem = _decision_store_repair(store, exc)
     _decision_gate_outcome(gate, owner, recorded)
-    return _decision_route(a, plan, row, owner, text, request_id, receipt, recorded)
+    return _decision_route(a, plan, row, owner, message, request_id, receipt, recorded, store_problem)
 
 
 def decide_cmd(a):
@@ -15606,20 +15676,36 @@ def decide_cmd(a):
     if (a.reject or a.ack) and (a.decision is not None or a.source is not None or a.adapter):
         _action("pass a plan and item with --reject or --ack RECEIPT")
         return 1
-    if a.decision is not None:
-        a.decision = a.decision.strip()
-    if ((a.decision is not None and (not a.decision or not a.decision.isprintable()))
+    if ((a.decision is not None and (not a.decision.strip() or not a.decision.isprintable()))
             or (a.decision is None and not (a.reject or a.ack or a.receipt))
             or (a.source is not None and not _thread_id(a.source, options["thread_id_max_chars"]))):
         _action("pass a nonempty single-line decision and a valid source thread ID")
         return 1
 
+    if not (a.reject or a.ack) and (adapter := a.adapter or os.environ.get(_DECISION_ADAPTER_ENV)):
+        adapter = os.path.expanduser(adapter)
+        a.adapter = os.path.abspath(shutil.which(adapter) or adapter)
+        try:
+            a.adapter_timeout = float(os.environ.get(_DECISION_TIMEOUT_ENV, _DECISION_ADAPTER_TIMEOUT))
+        except ValueError:
+            a.adapter_timeout = 0
+        if not 0 < a.adapter_timeout < float("inf"):
+            _action(f"set {_DECISION_TIMEOUT_ENV} to a positive number of seconds")
+            return 1
     owner = None
     gate = _plan_gate(a, "decide", path, a.item, assets=assets)
     try:
-        os.makedirs(os.path.dirname(store), exist_ok=True)
-        with _file_lock(store + ".lock"), ExitStack() as stack:
-            receipts = _read_decision_receipts(store)
+        with ExitStack() as stack:
+            store_problem, receipts = None, {}
+            try:
+                os.makedirs(os.path.dirname(store), exist_ok=True)
+                stack.enter_context(_file_lock(store + ".lock"))
+                receipts = _read_decision_receipts(store)
+            except (OSError, _DecisionStoreCorrupt) as exc:
+                store_problem = _decision_store_repair(store, exc)
+            if store_problem and (a.ack or a.reject or a.receipt):
+                _action(store_problem)
+                return 1
             writable = True
             if not a.ack:
                 try:
@@ -15644,11 +15730,11 @@ def decide_cmd(a):
                     return _decision_reject(a, plan, row, options, ap, receipts, now)
                 except OSError:
                     raise ValueError("restore write access to the plan to reject advice") from None
-            return _apply_decision(a, plan, row, options, ap, store, receipts, now, writable, owner, gate)
-    except OSError:
+            return _apply_decision(a, plan, row, options, ap, store, receipts, now, writable, store_problem, owner, gate)
+    except OSError as exc:
         if not (a.reject or a.ack):
             _decision_gate_outcome(gate, owner, False)
-        _action(_DECISION_STORE_ACTION)
+        _action(_decision_store_repair(store, exc))
     except ValueError as exc:
         if not (a.reject or a.ack):
             _decision_gate_outcome(gate, owner, False)
@@ -16433,11 +16519,14 @@ def board_cmd(a):
     rows = [(n, row) for n, plan in plans.items() for row in plan["rows"]]
     pending = [(name, row) for name, row in rows if row["group"] == "needs-owner"]
     answers, earlier_answers, pending_decisions = {}, {}, {}
+    decision_store = _decision_receipts_path(ap)
+    store_problem = None
     try:
-        decision_receipts = _read_decision_receipts(_decision_receipts_path(ap)) if rows else {}
-    except (OSError, ValueError):
-        _action(_DECISION_STORE_ACTION)
-        return 1
+        decision_receipts = _read_decision_receipts(decision_store) if rows else {}
+    except (OSError, _DecisionStoreCorrupt) as exc:
+        store_problem = _decision_store_repair(decision_store, exc)
+        decision_receipts = {}
+    dismiss_commands = {}
     if pending:
         index = _decision_rows(pdir, options, *(p for p, _ in records.values() if p.get("path")))
         for name, row in pending:
@@ -16452,7 +16541,8 @@ def board_cmd(a):
                     key, origin, candidate = matched
                     row["pending_decision"] = key
                     pending_decisions[name, row["id"]] = _decision_receipt_command(
-                        a, origin, candidate, "--receipt", key, needs_text=True)
+                        a, origin, candidate, "--receipt", key)
+                    dismiss_commands[name, row["id"]] = plan, row
                     continue
             answer, earlier = _known_answer(plan, row, matches)
             if answer:
@@ -16477,9 +16567,12 @@ def board_cmd(a):
             if key:
                 row["pending_decision"] = key
                 pending_decisions[name, row["id"]] = _decision_receipt_command(a, plan, row, "--receipt", key)
-    parts = (["reconcile the listed decision receipts"] if pending_decisions else []) + (
+    parts = (["reconcile the listed decision receipts" + (" or dismiss advice with decide --reject" if dismiss_commands else "")]
+             if pending_decisions else []) + (
         ["reuse decision(s) via the listed decide commands before asking the owner"] if answers else []) + (
-        [f"bring the {n_owner} owner decision(s) to the owner, one line each (SKILL.md Step 7)"] if n_owner else []) + (
+        [f"bring the {n_owner} owner decision(s) to the owner, one line each (SKILL.md Step 7)"]
+        if n_owner and not store_problem else []) + (
+        [store_problem] if store_problem else []) + (
         [f"restore read access to {len(unreadable)} plan file(s) (the board is partial), then rerun board"] if unreadable else []) + (
         [f"{' and '.join(fixes)} ({_ITEMS_TABLE_REF})"] if fixes else [])
     if close_due:
@@ -16507,6 +16600,8 @@ def board_cmd(a):
                               preserve=board_filters)
         parts.append("send the listed daily nudges" if a.nudge else "claim nudges with " + claim)
     notes = [_FORGE_NOTE.removeprefix("note: ")] if any(p["forge_incomplete"] for p in plans.values()) else []
+    if store_problem:
+        notes.append("decision receipt store unavailable")
     if nudge_note:
         notes.append(nudge_note)
     alerts = _board_conversations(pdir, plans, notes, options) if names is not None else []
@@ -16555,7 +16650,6 @@ def board_cmd(a):
                 target = os.path.abspath(os.path.expanduser(publish))
                 local = os.path.join(os.path.realpath(os.path.dirname(target)), os.path.basename(target))
                 protected = (".md", _THREAD_SNAPSHOT, ".tick.json", ".tick.json.lock", ".items.lock", ".dispatch.json", _NUDGE_STATE, _NUDGE_STATE + ".lock", ".skill-versions.json", ".skill-versions.json.lock")
-                decision_store = _decision_receipts_path(ap)
                 if any(os.path.dirname(path) == os.path.realpath(pdir) and path.endswith(protected)
                        or os.path.basename(path) in (_FORGE_CACHE, _FORGE_CACHE + ".lock")
                        or path in (decision_store, decision_store + ".lock")
@@ -16573,7 +16667,7 @@ def board_cmd(a):
     print(f"board: {len(plans)} plan(s), {len(rows)} item(s), {n_owner} need the owner"
           + (f"; {n_threads} open thread(s)" if n_threads else "")
           + (f"; {len(unreadable)} unreadable" if unreadable else ""))
-    for note in _capped(version_notes):
+    for note in _capped(version_notes + (["decision receipt store unavailable"] if store_problem else [])):
         print("note: " + note)
     if version_ack:
         if not _FULL and len(version_ack) + len("acknowledge: ") > PLAN_LINE_MAX:
@@ -16583,6 +16677,8 @@ def board_cmd(a):
         print(f"close due: {cell(name)}")
     for cmd in _capped(dict.fromkeys(pending_decisions.values())):
         print(_decision_command_line("retry: ", cmd))
+    for plan, row in list(dismiss_commands.values())[:None if _FULL else CAP]:
+        _print_decision_reject(a, plan, row)
     for cmd in _capped(answers.values()):
         print(_decision_command_line("apply: ", cmd))
     earlier_lines = []

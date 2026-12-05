@@ -35,7 +35,7 @@
           {"orch": ["dispatch-check", "--harness", "t3", "--resumed", "--ref", "api", "--expected", "pool-b:engine-b@high,default", "--observed", "resumed-observation.json", "--catalog", "catalog.yaml"], "response": "action: none; dispatch verified"}
         ],
         "decide": [
-          {"orch": ["decide", "decision-plans/example.md", "review", "Use the current scope", "--source", "example-coordinator", "--now", "2026-11-20T21:00:00Z", "--adapter", "./decision-adapter"], "response": "action: continue from the recorded decision"}
+          {"orch": ["decide", "decision-plans/example.md", "review", "Use the current scope", "--source", "example-coordinator", "--now", "2026-11-20T21:00:00Z"], "env": {"AGENT_ORCHESTRATION_DECISION_ADAPTER": "./decision-adapter"}, "response": "action: continue from the recorded decision"}
         ]
       }
     },

@@ -266,7 +266,8 @@ class PlanItems(unittest.TestCase):
         self.plan.with_suffix(".md.items.lock").mkdir()
         before = self.plan.read_bytes()
         result = self.run_orch("decide", "sample", row["id"], "Tomorrow", "--source", "other-thread", want=1)
-        self.assertIn(": Tomorrow", result)
+        self.assertIn(f"Owner decision for sample.md/{row['id']} (received in other-thread): Tomorrow", result)
+        self.assertIn("record this decision on the item with orch.py decide", result)
         self.assertIn("plan write pending", result)
         self.assertEqual(self.plan.read_bytes(), before)
         key = self.decision_receipt(result)
@@ -274,6 +275,9 @@ class PlanItems(unittest.TestCase):
         selected = self.run_orch("select", "--plan", "sample", "--ref", row["id"],
                                  "--complexity", "standard", "--risk", "low", "--available", "codex:gpt-6-2-sol")
         self.assertIn("action: owner answer pending", selected)
+        self.assertIn("--reject", selected)
+        missing = self.run_orch("decide", "sample", row["id"], "--receipt", key, want=1)
+        self.assertIn("from the source or recipient conversation", missing)
         self.run_orch("decide", "sample", row["id"], "--ack", key)
         self.assertIn("answer pending", self.run_orch("board"))
         self.plan.with_suffix(".md.items.lock").rmdir()
@@ -315,7 +319,7 @@ class PlanItems(unittest.TestCase):
         self.assertIsNotNone(match, output)
         return match[1]
 
-    def test_decide_adapter_retries_once_per_mirrored_owner_and_redacts(self):
+    def test_decide_adapter_retries_once_per_mirrored_owner_and_preserves_answer(self):
         header = ("## Current state\n- Owner thread: {owner}\n"
                   "| ID | Item | State | Needs owner | PR / issue | Asked at |\n"
                   "|---|---|---|---|---|---|\n")
@@ -330,15 +334,17 @@ from pathlib import Path
 import sys
 request = json.load(sys.stdin)
 path = Path(request["request_id"])
-assert "super-secret" not in request["message"]
+answer = "Use 0123456789abcdef0123456789abcdef01234567 only if user: Ana approves it"
+assert (": " + answer + " | ") in request["message"]
+payload = json.dumps(request, sort_keys=True)
 if not path.exists():
-    path.write_text(request["owner"])
+    path.write_text(payload)
     sys.exit(1)
-assert path.read_text() == request["owner"]
+assert path.read_text() == payload
 print(json.dumps({"owner": request["owner"], "request_id": request["request_id"], "status": "delivered"}))
 """)
         adapter.chmod(0o700)
-        answer = "Tomorrow, token=super-secret"
+        answer = "Use 0123456789abcdef0123456789abcdef01234567 only if user: Ana approves it"
         first = self.run_orch("decide", "sample", "task", answer, "--source", "receiver", "--adapter", adapter)
         self.assertIn("delivery pending", first)
         key = self.decision_receipt(first)
@@ -357,8 +363,84 @@ print(json.dumps({"owner": request["owner"], "request_id": request["request_id"]
         self.assertEqual({path.name for path in self.root.iterdir() if re.fullmatch(r"[a-f0-9]{64}", path.name)},
                          {key, other_key})
         stored = (self.root / "decision-receipts.json").read_text()
-        for value in ("super-secret", "Tomorrow", "When?", "receiver", "owner-a", "acme/app"):
+        for value in (answer, "0123456789abcdef", "user: Ana", "When?", "owner-a", "acme/app"):
             self.assertNotIn(value, stored)
+
+    def test_corrupt_decision_store_keeps_the_board_and_native_send_available(self):
+        self.plan.write_text(HEADER + "- Owner thread: owner-a\n")
+        row = json.loads(self.run_orch("item", "sample", "Prepare rollout", "--needs-owner", "When?", "--json"))
+        store = self.root / "decision-receipts.json"
+        store.write_text("{broken")
+        overview = self.run_orch("board")
+        self.assertIn("Prepare rollout", overview)
+        self.assertIn("note: decision receipt store unavailable", overview)
+        self.assertIn("move corrupt decision-receipts.json to an unused .bak path", overview)
+        self.assertNotIn("bring the 1 owner decision", overview)
+        result = self.run_orch("decide", "sample", row["id"], "Tomorrow", "--source", "receiver", want=1)
+        self.assertIn("note: receipt store unavailable", result)
+        self.assertIn("message: Owner decision for sample.md/", result)
+        key = re.search(r"decision request ID: ([0-9a-f]{64})", result)[1]
+        self.assertEqual(store.read_text(), "{broken")
+        self.assertEqual(self.board()["items"][0]["decisions"][0]["text"], "Tomorrow")
+        store.rename(store.with_suffix(".bak"))
+        retry = self.run_orch("decide", "sample", row["id"], "Tomorrow", "--source", "receiver")
+        self.assertEqual(self.decision_receipt(retry), key)
+
+    def test_unwritable_decision_store_preserves_native_delivery(self):
+        self.plan.write_text(HEADER + "- Owner thread: owner-a\n")
+        row = json.loads(self.run_orch("item", "sample", "Prepare rollout", "--needs-owner", "When?", "--json"))
+        # A directory at the lock path makes writes impossible even under a privileged test user.
+        (self.root / "decision-receipts.json.lock").mkdir()
+        result = self.run_orch("decide", "sample", row["id"], "Tomorrow", "--source", "receiver", want=1)
+        self.assertIn("message: Owner decision for sample.md/", result)
+        self.assertIn("writable copy", result)
+        self.assertFalse((self.root / "decision-receipts.json").exists())
+        self.assertEqual(self.board()["items"][0]["decisions"][0]["text"], "Tomorrow")
+
+    def test_decide_recovers_pending_answer_from_a_matching_mirror(self):
+        header = ("## Current state\n- Owner thread: {owner}\n"
+                  "| ID | Item | State | Needs owner | PR / issue |\n"
+                  "|---|---|---|---|---|\n")
+        self.plan.write_text(header.format(owner="owner-a") + "| task | Task | pending | yes: When? | rollout |\n")
+        (self.plans / "other.md").write_text(header.format(owner="owner-b") +
+            "| task | Task | pending | yes: When? | rollout |\n")
+        lock = self.plan.with_suffix(".md.items.lock")
+        lock.mkdir()
+        pending = self.run_orch("decide", "sample", "task", "Tomorrow", "--source", "owner-a", want=1)
+        key = self.decision_receipt(pending)
+        self.run_orch("decide", "other", "task", "Tomorrow", "--source", "owner-b")
+        lock.rmdir()
+        applied = self.run_orch("decide", "sample", "task", "--receipt", key)
+        self.assertIn("(delivered)", applied)
+        self.assertNotIn("message:", applied)
+
+    def test_decide_adapter_environment_timeout_and_escalation(self):
+        self.plan.write_text(HEADER + "- Owner thread: owner-a\n")
+        row = json.loads(self.run_orch("item", "sample", "Prepare rollout", "--needs-owner", "When?", "--json"))
+        adapter = self.root / "adapter"
+        adapter.write_text("""#!/usr/bin/env python3
+import json
+import sys
+import time
+request = json.load(sys.stdin)
+time.sleep(0.1)
+print(json.dumps({"request_id": request["request_id"], "owner": request["owner"], "status": "delivered"}))
+""")
+        adapter.chmod(0o700)
+        env = {"AGENT_ORCHESTRATION_DECISION_ADAPTER": "./adapter",
+               "AGENT_ORCHESTRATION_DECISION_ADAPTER_TIMEOUT": "0.01"}
+        result = self.run_orch("decide", "sample", row["id"], "Tomorrow", env=env)
+        self.assertIn("(pending)", result)
+        self.assertIn(f"--adapter {adapter}", result)
+        key = self.decision_receipt(result)
+        for _ in range(2):
+            result = self.run_orch("decide", "sample", row["id"], "--receipt", key, env=env)
+        self.assertIn("or escalate the adapter failure", result)
+        self.assertIn(f"--ack {key}", result)
+        self.assertNotIn(f"--ack {key} --adapter", result)
+        env["AGENT_ORCHESTRATION_DECISION_ADAPTER_TIMEOUT"] = "3"
+        final = self.run_orch("decide", "sample", row["id"], "--receipt", key, env=env)
+        self.assertIn("(delivered)", final)
 
     def test_decide_invalidates_a_pending_receipt_after_question_revision_or_rejection(self):
         self.plan.write_text(HEADER + "- Owner thread: owner-a\n")

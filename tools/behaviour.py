@@ -138,7 +138,7 @@ def replay_rows(case, skill, inputs, cli=call_orch):
             if "orch" not in row:
                 yield row, row
                 continue
-            result = cli(skill / "scripts/orch.py", *row["orch"], cwd=cwd, env=env,
+            result = cli(skill / "scripts/orch.py", *row["orch"], cwd=cwd, env={**env, **row.get("env", {})},
                          capture_output=True, text=True, encoding="utf-8", timeout=ORCH_COMMAND_TIMEOUT)
             response = normalize_skill_update(result.stdout.rstrip().replace(str(cwd), "<cwd>"))
             yield row, {**row, "response": response, "rc": result.returncode}

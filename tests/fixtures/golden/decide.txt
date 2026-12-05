@@ -1,14 +1,14 @@
 === decide <TMP>/decision-plans/example.md review Use the current scope --source other-thread --now 2026-11-20T21:00:00Z
 rc: 0
 decision receipt: <ID> (pending)
-message: Owner decision for review: Use the current scope
+message: Owner decision for example.md/review (received in other-thread): Use the current scope | If missing, record this decision on the item with orch.py decide.
 acknowledge: orch.py decide <TMP>/decision-plans/example.md review --ack <ID>
 retry: orch.py decide <TMP>/decision-plans/example.md review --receipt <ID> --source other-thread
 action: delivery pending; send to example-owner with the receipt ID, then acknowledge verified delivery
 === decide <TMP>/decision-plans/example.md review Use the current scope --source other-thread --now 2026-11-20T21:00:00Z --full
 rc: 0
 decision receipt: <ID> (pending)
-message: Owner decision for review: Use the current scope
+message: Owner decision for example.md/review (received in other-thread): Use the current scope | If missing, record this decision on the item with orch.py decide.
 acknowledge: orch.py decide <TMP>/decision-plans/example.md review --ack <ID>
 retry: orch.py decide <TMP>/decision-plans/example.md review --receipt <ID> --source other-thread
 action: delivery pending; send to example-owner with the receipt ID, then acknowledge verified delivery
