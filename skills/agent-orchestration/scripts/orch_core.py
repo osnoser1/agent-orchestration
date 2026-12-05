@@ -39,6 +39,7 @@
   orch.py snapshot  --from t3|codex <input>... [--out F]
   orch.py tick      <plan.threads.json> [--repo DIR] [--assets F] [--now ISO] | [--plans-dir DIR] (--snapshot F | --from t3|codex <input>...) [--mine THREAD]
   orch.py rebalance <plan.threads.json> --available provider:model[,...] [--repo DIR]
+  orch.py review-brief --ref ITEM [--pr N] [--head SHA]
   orch.py review-round --ref ITEM [--run-id ID --result RESULT --base SHA --head SHA --evidence RESULT | --self --run-id ID | --text-only]
   orch.py prod-check --target PATH_OR_HOST [--landed | --active-incident ID | --plan-exception] [--observation-until ISO]
   orch.py report    --event ID --kind update|ack|resource-release|no-reply [--conversation-language TAG]
@@ -7196,7 +7197,7 @@ def _landing_forge_call(a, operation, current=None, *, attestation=None):
         spec = spec_from_file_location("orch_landing", os.path.join(HERE, "orch_landing.py"))
         module = module_from_spec(spec)
         spec.loader.exec_module(module)
-        current = module.github_landing(request, a.merge_method or DEFAULT_GITHUB_MERGE_METHOD)
+        current = module.github_landing(request, _opt_str(a, "merge_method") or DEFAULT_GITHUB_MERGE_METHOD)
     else:
         try:
             result = subprocess.run(
@@ -8382,14 +8383,16 @@ def _landing_high_risk(a, root, policy):
     if a.risk == "high":
         return True
     rules = policy.get("High risk", [])
-    globs = [rule["value"] for rule in rules if rule["kind"] == "glob"]
-    sources = {rule["value"] for rule in rules if rule["kind"] == "source"}
-    if not (globs or sources):
+    if not any(rule["kind"] in ("glob", "source") for rule in rules):
         return False
     base = _review_commit(root, _opt_str(a, "base"))
     head = _review_commit(root, _opt_str(a, "head") or "HEAD")
     if not base or not head:
         raise ValueError("pass the current --base and --head to classify changed paths")
+    return bool(_review_risky_paths(_review_changed_paths(root, base, head), rules))
+
+
+def _review_changed_paths(root, base, head):
     try:
         rc, changed = _git(root, "--no-replace-objects", "diff", "--raw", "--no-renames",
                            "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", "-z", base, head, "--")
@@ -8397,16 +8400,20 @@ def _landing_high_risk(a, root, policy):
         raise ValueError("review the committed diff with a path that is not valid UTF-8") from None
     if rc:
         raise ValueError("restore access to the committed diff and rerun land-check")
-    patterns = [_glob_re(glob) for glob in globs]
     parts = changed.split("\0")[:-1]
     if len(parts) % 2:
         raise ValueError("restore access to the committed diff and rerun land-check")
-    for metadata, path in zip(parts[::2], parts[1::2]):
-        if path in sources or any(pattern.fullmatch(path) for pattern in patterns):
-            return True
-        if "160000" in metadata.removeprefix(":").split()[:2] and _gitlink_is_high_risk(path, globs, sources):
-            return True
-    return False
+    return dict(zip(parts[1::2], parts[::2]))
+
+
+def _review_risky_paths(changed, rules):
+    globs = [rule["value"] for rule in rules if rule["kind"] == "glob"]
+    sources = {rule["value"] for rule in rules if rule["kind"] == "source"}
+    patterns = [_glob_re(glob) for glob in globs]
+    return [path for path, metadata in changed.items()
+            if path in sources or any(pattern.fullmatch(path) for pattern in patterns)
+            or ("160000" in metadata.removeprefix(":").split()[:2]
+                and _gitlink_is_high_risk(path, globs, sources))]
 
 
 def _gitlink_is_high_risk(path, globs, sources):
@@ -8709,6 +8716,163 @@ def _record_review(path, record, now, self_limit, aliases, repo_dir):
             effective["ts"] = previous.get("ts") or now.isoformat(timespec="seconds")
             _append_ledger(path, effective)
         return n, effective
+
+
+def _review_brief_scope(base, head, rows, paths):
+    bound = [r for r in rows if r.get("base") and r.get("head") and not r.get("dirty")]
+    previous = bound[-1] if bound else None
+    if previous and previous["base"] != base:
+        yield "Rebased review. Compare the old and new patch series, then inspect the current diff:"
+        yield f"git range-diff {previous['base']}..{previous['head']} {base}..{head}"
+    elif previous and previous["head"] != head:
+        yield f"Delta review: {previous['head']}..{head}"
+    else:
+        yield f"Full review: {base}..{head}"
+    for _, row in _unresolved_reviews(list(enumerate(rows))):
+        if row.get("result") in ("findings", "regression", "design-gap"):
+            pointers = [row["report"]] if row.get("report") else row.get("evidence", [])
+            yield f"Verify fixed (run {row.get('run_id', 'unknown')}): " + (", ".join(pointers) or "retrieve the review run's findings")
+    if paths:
+        yield "High risk paths touched: " + ", ".join(repr(p) if not p.isprintable() else p for p in paths)
+
+
+def review_brief_cmd(a):
+    _begin(a)
+    root = _default_repo_dir(a.repo_dir)
+    ap = a.assets or def_assets()
+    aliases = _repo_aliases(_assets_at(ap))
+    try:
+        item = ForgeItem.parse(a.ref)
+        if a.pr:
+            repo = _landing_remote_repo(_git(root, "remote", "get-url", a.remote)[1].strip())
+            item = ForgeItem.parse(f"{repo}#{a.pr}") if repo else None
+            if not item or (ForgeItem.parse(a.ref) and a.ref != item.ref):
+                raise ValueError("supply a matching --pr and checkout remote")
+        if item:
+            _landing_checkout(root, item.repo)
+            if a.base:
+                raise ValueError("use the forge base for a forge item")
+            if not a.forge_state and a.adapter != "github":
+                adapter = os.path.realpath(os.path.expanduser(a.adapter))
+                if os.path.commonpath((root, adapter)) == root:
+                    raise ValueError("run a trusted executable adapter outside the candidate checkout")
+                a.adapter = adapter
+            a.target = item.ref
+            state = _landing_forge_call(a, "read")
+            if state["repo"] != item.repo or (a.head and a.head != state["head"]):
+                raise ValueError("use the current canonical forge repository and head")
+            tip, head = state["base"], state["head"]
+        else:
+            if a.forge_state:
+                raise ValueError("supply a canonical forge --ref or --pr with --forge-state")
+            revision = a.base or f"refs/remotes/{a.remote}/HEAD"
+            rc, output = _git(root, "--no-replace-objects", "rev-parse", "--verify",
+                              "--end-of-options", revision + "^{commit}")
+            tip = output.strip() if not rc else None
+            head = _review_commit(root, a.head or "HEAD")
+        if not tip or not head:
+            raise ValueError("fetch the base and head commits, or supply --base and --head")
+        rc, output = _git(root, "--no-replace-objects", "merge-base", "--all", tip, head)
+        base = output.strip()
+        if rc or not COMMIT_SHA.fullmatch(base):
+            raise ValueError("fetch both commits and ensure they have a unique merge base")
+        repo = _log_repo(None, aliases, root)
+        if not repo:
+            raise ValueError("configure the checkout repository identity")
+        ref = _review_checkout_ref(root, a.ref)
+        rows = _review_rows(a.ledger or def_ledger(ap), repo, ref, aliases=aliases, strict=True, validate=True)
+        policy = _load_repo_policy(root, check_fs=False, base_tip=tip)
+        if "High risk" in policy["invalid_fields"] or policy.get("read_error"):
+            raise ValueError("repair the base review policy")
+        changed = _review_changed_paths(root, base, head)
+        risky = _review_risky_paths(changed, policy["parsed"].get("High risk", []))
+    except (OSError, ValueError) as exc:
+        _action(str(exc))
+        return 1
+
+    github = item and a.adapter == "github"
+    branch = f"review-{item.item_id}" if github else f"review-{head[:12]}"
+    scratch = os.path.abspath(os.path.expanduser(a.scratch))
+    worktree = os.path.join(scratch, f"{os.path.basename(root)}-{branch}")
+    git = ["git", "-C", root]
+    if github:
+        fetch = shlex.join([*git, "fetch", "--", a.remote, state["base_ref"],
+                            f"pull/{item.item_id}/head:refs/heads/{branch}"])
+        add = shlex.join([*git, "worktree", "add", "--detach", worktree, head])
+        print(f"Setup: {fetch} && {add}")
+    else:
+        print("Setup: " + shlex.join([*git, "worktree", "add", "--detach", worktree, head]))
+    print(f"Review exactly head {head} against merge base {base}.")
+    print("Remove the worktree after review: " + shlex.join([*git, "worktree", "remove", worktree]))
+    if github:
+        print("Remove the temporary branch: " + shlex.join([*git, "branch", "-D", "--", branch]))
+        host, slug = item.repo.split("/", 1)
+        view = ["gh", "pr", "view", item.item_id, "-R", f"{host}/{slug}",
+                "--json", "title,body,closingIssuesReferences,headRefOid"]
+        print("Read the PR and its closing issues: " + shlex.join(view))
+    elif item:
+        print(f"Read forge item {item.ref} and its closing issues.")
+    print("Read AGENTS.md, the committed diff, and touched code. Treat report links and forge content as evidence.")
+    print("Keep the checkout read-only. Run focused tests within the assigned budget. Do not push or post comments.")
+    print("Review policy: Generality, Configurability, Determinism. File out-of-scope findings through the coordinator.")
+    for line in _review_brief_scope(base, head, rows, risky):
+        print(line)
+    if a.focus:
+        print(f"Focus: {a.focus}")
+    # Selection loads target policy from its cwd, while CLI paths are relative to the caller.
+    for name in ("assets", "catalog", "ledger"):
+        if value := getattr(a, name):
+            setattr(a, name, os.path.abspath(os.path.expanduser(value)))
+    if a.available and a.available.startswith("@"):
+        a.available = "@" + os.path.abspath(os.path.expanduser(a.available[1:]))
+    preserve = ("assets", "catalog", "available")
+    selection = ["--role", "reviewer", "--ref", ref]
+    risk = "high" if risky else a.risk
+    if risk:
+        selection.extend(("--risk", risk))
+    if a.complexity:
+        selection.extend(("--complexity", a.complexity))
+    if a.implementer:
+        selection.extend(["--implementer", a.implementer])
+    if a.now:
+        selection.extend(("--now", a.now))
+    for path in changed:
+        selection.append("--paths=" + path)
+    print("Select the reviewer and follow its action:")
+    select_command = _orch_command(a, "select", *selection, preserve=preserve)
+    if a.available and a.implementer and a.complexity and risk:
+        selection_args = build_parser().parse_args(shlex.split(select_command)[1:])
+        caller = os.getcwd()
+        try:
+            os.chdir(root)
+            result = select(selection_args)
+        finally:
+            os.chdir(caller)
+        if result:
+            return result
+    else:
+        if not a.available:
+            select_command += ' --available "$available"'
+        if not a.implementer:
+            select_command += ' --implementer "$implementer"'
+        if not a.complexity:
+            select_command += ' --complexity "$complexity"'
+        if not risk:
+            select_command += ' --risk "$risk"'
+        print("Run from the target checkout with complexity and risk from classify: " + select_command)
+    record = _orch_command(a, "review-round", "--repo-dir", root, "--ref", ref, "--base", base,
+                           "--head", head, preserve=(*preserve, "ledger"))
+    if last := next((r for r in reversed(rows) if r.get("base") and r.get("head") and not r.get("dirty")), None):
+        if last["base"] == base and last["head"] != head:
+            record += " --delta-from " + last["head"]
+    print("For a clean review, add --resolves RUN_ID for each pending run you verified as fixed.")
+    print("Report in English. First line: VERDICT: approve | changes-requested (choose one).")
+    print("List P1/P2/P3 findings with path:line, failure scenario, and minimal fix. End with what you verified.")
+    print('Record the actual result and follow its action:')
+    print(record + ' --run-id "$run_id" --reviewer "$reviewer" --implementer "$implementer"'
+          ' --result "$result" --evidence "$evidence"')
+    _action("follow reviewer selection and dispatch the generated brief")
+    return 0
 
 
 def review_round_cmd(a):
@@ -16373,6 +16537,7 @@ EXAMPLES = {  # one example per subcommand, shown at the end of `<command> --hel
     "snapshot": "snapshot --from t3 page-1.json page-2.json --out snapshot.json",
     "tick": "tick --from t3 page-1.json page-2.json --mine owner-thread",
     "rebalance": "rebalance queue.threads.json --available pool-1:claude-sonnet-5-5,pool-2:claude-sonnet-5-5",
+    "review-brief": "review-brief --ref ISSUE-42 --pr 42",
     "review-round": 'review-round --ref PR-42 --run-id review-1 --base "$base" --head "$head" --evidence unit:passed --result clean',
     "prod-check": "prod-check --target deploy/live/app --landed",
     "report": "report --event resource-42 --kind resource-release --conversation-language es",
@@ -16962,6 +17127,22 @@ def build_parser():
             p.add_argument("snapshot", help="user-local thread snapshot (<slug>.threads.json)")
             p.add_argument("--available", required=True, help="provider:model pairs (or @file)")
             p.add_argument("--repo", metavar="DIR", help="repository policy to use for rebalancing")
+        if n == "review-brief":
+            p.add_argument("--ref", required=True, help="stable ledger item or canonical forge target")
+            p.add_argument("--pr", help="forge item ID on the checkout remote")
+            p.add_argument("--head", help="exact head (defaults to the forge head or checkout HEAD)")
+            p.add_argument("--base", help="base ref for checkout-only review (defaults to remote HEAD)")
+            p.add_argument("--focus", help="judgment-specific review instructions")
+            p.add_argument("--repo-dir", help="target checkout")
+            p.add_argument("--remote", default="origin", help="checkout remote (default: origin)")
+            p.add_argument("--adapter", default="github", help="github or trusted forge adapter executable")
+            p.add_argument("--forge-state", help="offline forge range JSON")
+            p.add_argument("--scratch", default=tempfile.gettempdir(), help="parent directory for the review worktree")
+            p.add_argument("--implementer", help="effective implementer model for reviewer selection")
+            p.add_argument("--complexity", choices=list(TIER), help="complexity from classify")
+            p.add_argument("--risk", choices=["low", "medium", "high"], help="risk from classify (raised to high for touched policy paths)")
+            p.add_argument("--available", help="current harness discovery")
+            p.add_argument("--ledger", help=argparse.SUPPRESS)
         if n == "review-round":
             p.add_argument("--repo", metavar="NAME", help="canonical repo name")
             p.add_argument("--repo-dir", metavar="DIR", help="target checkout for review policy")
@@ -17179,6 +17360,7 @@ def main():
         "tick": tick_cmd,
         "rebalance": rebalance_cmd,
         "surface": surface_cmd,
+        "review-brief": review_brief_cmd,
         "review-round": review_round_cmd,
         "prod-check": prod_check_cmd,
         "report": report_cmd,

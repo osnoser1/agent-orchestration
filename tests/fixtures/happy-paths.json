@@ -17,6 +17,9 @@
       "checkout_remote": "https://forge.example/test/checkout.git",
       "context": {"base": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "head": "8b2baffcf985433d537d542586eebc51d4c7d637"},
       "steps": {
+        "review-brief": [
+          {"orch": ["review-brief", "--ledger", "ledger.jsonl", "--complexity", "hard", "--risk", "high", "--repo-dir", "checkout", "--ref", "forge.example/test/checkout#41", "--adapter", "./landing-adapter", "--implementer", "engine-a", "--available", "pool-a:engine-a,pool-b:engine-b", "--assets", "pools.yaml", "--catalog", "catalog.yaml", "--now", "2026-11-20T21:00:00Z"], "response": "action: follow reviewer selection and dispatch the generated brief"}
+        ],
         "review-recording": [
           {"orch": ["review-round", "--repo-dir", "checkout", "--ref", "forge.example/test/checkout#41", "--run-id", "review-41", "--result", "clean", "--evidence", "checks:green", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "8b2baffcf985433d537d542586eebc51d4c7d637", "--ledger", "ledger.jsonl", "--assets", "pools.yaml", "--now", "2026-11-20T21:00:00Z", "--catalog", "catalog.yaml"], "response": "action: review complete"}
         ],

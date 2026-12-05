@@ -1,16 +1,20 @@
 # Reviewer and review gate
 
-Use this file at review start and for every re-review.
+## Generate the brief
+
+Run `orch.py review-brief --ref ITEM --pr N --implementer MODEL --available DISCOVERY --complexity TIER --risk LEVEL` from the target checkout with both forge commits fetched. Use the complexity and risk from `classify` and the same ledger item across rounds. Add `--focus TEXT` for judgment calls. Omit `--pr` and pass `--base REF` for a checkout-only review. Use `--adapter PATH` for a trusted executable implementing the [forge read protocol](repo-policy.md#landing-adapter).
+
+*Done when*: the selected reviewer receives the generated brief with the exact range, prior findings, and recording command.
 
 ## Reviewer selection
 
-- Run `scripts/orch.py probe` at review start, then `orch.py select --role reviewer --implementer <model-id>` and follow its `action:` line. Start the first review in a fresh context using the [delegation surface](harnesses.md#delegation-surface). Capability comes before independence.
+- Run `scripts/orch.py probe` before generating the brief and follow the reviewer selection `action:` line. Start the first review in a fresh context using the [delegation surface](harnesses.md#delegation-surface). Capability comes before independence.
 - Record `same-family` or `cross-family` in the receipt. A same-family selection may still fail the [scoped harness requirement](harness-settings.md#review-requirement) at landing.
 - **High-risk reviewer (`stage` and `proceed`)**: on `high` risk, the review takes a reviewer meeting the reviewer tier when available. Follow the selection action when it calls for a quota hold or a degraded review.
 - **From `select` only**: when Python is available, every reviewer, including a mid-review quota replacement, comes from a `select` `action:` line. For a quota stop, use [quota recovery](harnesses.md#quota-recovery-switch-in-place-new-child-or-scheduled-resume) with reviewer selection arguments. Pass `--paths` from the brief for `Review-skip` policy. For a refusal, follow the [failure action](supervision.md#failure-mode-retries).
 
 ## Re-reviews and evidence packs
-- **Re-reviews**: run `land-check` and follow its `action:` line. Continue with the same reviewer when possible, or give a fresh reviewer the diff and prior findings.
+- **Re-reviews**: run `land-check` and follow its `action:` line. Regenerate the brief for the current head.
 - **Shared evidence pack**: capture the merge base and head as full commit IDs before dispatch. For a large diff, have a cheap model assemble one `path:line` pack with the range, diff, and verification results. Give each reviewer only the same pack and raw diff for its independent first pass.
 - **Round decision**: run `scripts/orch.py review-round --ref <item> --run-id <turn> --result <result> --base <SHA> --head <SHA> --evidence <result-label-or-URL>` and follow its `action:` line. Use a distinct `--run-id` per turn and full commit SHAs. Add `--delta-from <prior head>` for a delta on the same base. Repeat `--evidence` for multiple results, using labels or stable HTTP(S) URLs free of credentials, queries, and fragments. A linked attestation report can also supply evidence. Use `--repo-dir DIR` for the reviewed checkout. The tool detects tracked changes when that checkout is at `--head`. Use `--dirty` when evidence includes untracked files or tracked changes from another checkout.
 - **At the cap**: include a concrete reproduction for every `regression-vs-base`, `security`, or `data-loss` classification. On `stop-and-redesign`, report the evidence and cut scope, open a redesign issue, or ask the owner.
