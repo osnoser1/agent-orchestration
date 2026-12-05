@@ -885,6 +885,9 @@ class RepoContract(unittest.TestCase):
     def cases(self):
         broken = self.fixture(self.broken)
         clean = self.fixture()
+        lint_root = self.fixture(lambda root: self.repo._write(root, "oversized.py", "\n" * 801))
+        behaviour = self.repo.load_behaviour()
+        happy_count = len(behaviour.happy_counts(behaviour.load_happy_paths(Path(REPO_ROOT))))
         no_base = self.fixture()
         missing_terms = {"AO_PRIVATE_TERMS": os.path.join(clean, "absent.txt")}
         private = self.fixture(self.repo._git_repo)
@@ -917,6 +920,10 @@ class RepoContract(unittest.TestCase):
                      cwd=skill_pr, shows=("fill in ## Generality", "fill in ## Configurability", "expected one ## Determinism",
                                           "expected one ## Verification", "expected one ## Not verified")),
             ],
+            "lint": [
+                Case(["lint", "--root", clean], 3, CHECK_FINAL, shows=("duplicate top-level name build_parser",)),
+                Case(["lint", "--root", lint_root], 4, ORCH_FINAL, rc=1, shows=("split oversized.py (801 > 800)",)),
+            ],
             "load": [
                 Case(["load", "--root", load_root], 13, CHECK_FINAL, last="workflow 11:",
                      shows=("… 2 more (rerun with --full)",), hides=("  references/harnesses.md#harnesses",)),
@@ -924,7 +931,7 @@ class RepoContract(unittest.TestCase):
             ],
             "behaviour": [
                 Case(["behaviour"], 1, CHECK_FINAL, runner=self.behaviour_runner,
-                     shows=("8 happy-path budgets matched",), hides=("happy path: dispatch: 3/3",)),
+                     shows=(f"{happy_count} happy-path budgets matched",), hides=("happy path: dispatch: 3/3",)),
                 Case(["behaviour", "--live"], 1, CHECK_FINAL, rc=1, shows=("supply all live pins and limits",)),
             ],
             "conformance": [
