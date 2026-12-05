@@ -429,6 +429,7 @@ class OrchContract(unittest.TestCase):
                                    "--assets", long_assets, "--repo", long_repo, "--now", NOW],
                                   21, ORCH_FINAL, env=env, cwd=w.dir,
                                   shows=(f"Worker ID: {worker}", "'--replace-thread=<worker-id>'", long_repo)))
+        findings = w.write("P2 src/app.py:1 — preserve input validation.\n", "findings.md")
         review_paths = iter((w.write("", "round-compact.jsonl"), w.write("", "round-full.jsonl")))
         cap_assets = w.write("preferences: {review: {max_rounds: 1, max_self_passes: 1}}\n", "review-caps.yaml")
         cap_ledger = w.write("", "review-caps.jsonl")
@@ -440,12 +441,12 @@ class OrchContract(unittest.TestCase):
         ]
         cases["review-round"] = [
             Case(lambda: ["review-round", "--repo", "app", "--ref", "PR-7", "--run-id", "review-1", "--result", "regression",
-                          "--ledger", next(review_paths), *w.common()], 2, ORCH_FINAL, env=env, cwd=w.dir,
+                          "--ledger", next(review_paths), "--findings-file", findings, *w.common()], 2, ORCH_FINAL, env=env, cwd=w.dir,
                  shows=("action: stop-and-redesign",)),
             Case(["review-round", "--ref", "PR-7", "--text-only", *w.common()], 1, ORCH_FINAL, env=env, cwd=w.dir),
             Case(["review-round", "--ref", "PR-7", "--text-only", "--result", "findings", *w.common()],
                  1, ORCH_FINAL, rc=1, env=env, cwd=w.dir),
-            Case([*cap_round, "--finding-class", "follow-up=2", "--finding-class", "accepted-risk"], 2, ORCH_FINAL,
+            Case([*cap_round, "--findings-file", findings, "--finding-class", "follow-up=2", "--finding-class", "accepted-risk"], 2, ORCH_FINAL,
                  env=env, cwd=w.dir, shows=("action: file 2 follow-up issue(s) and add 1 line(s) to Accepted risk",)),
             Case([*cap_round, "--self"], 2, ORCH_FINAL, env=env, cwd=w.dir,
                  shows=("action: stop self-review; request the cross-family review",)),

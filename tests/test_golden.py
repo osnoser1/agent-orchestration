@@ -161,6 +161,9 @@ def matrix():
     ledger_check += [["ledger-check", "--ledger", "<TMP>/ledger-daily.jsonl", "--assets", "<TMP>/ledger-daily.yaml", "--now", NOW]]
     review_round = [["review-round", "--repo", "workers", "--ref", "PR-2", "--run-id", "review-1", "--result", result, *led]
                     for result in ("clean", "findings", "regression", "design-gap")]
+    findings = ["--findings-file", "<TMP>/findings.txt"]
+    for args in review_round[1:]:
+        args.extend(findings)
     review_round.append(["review-round", "--ref", "PR-2", "--text-only", *led])
     review_round.append(["review-round", "--ref", "PR-2", "--text-only", "--result", "findings", *led])
     cap_round = ["review-round", "--repo", "workers", "--ref", "PR-2", "--run-id", "review-2",
@@ -170,7 +173,10 @@ def matrix():
     review_round.append([*cap_round, "--finding-class", "accepted-risk=2"])
     review_round.append([*cap_round, "--result", "design-gap"])
     review_round.append([*cap_round, "--result", "regression", "--finding-class", "accepted-risk"])
+    for args in review_round[-6:]:
+        args.extend(findings)
     review_round.append([*cap_round, "--self"])
+    review_round.append(["review-round", "--ref", "PR-2", "--run-id", "missing-findings", *led])
     ranged_review = ["review-round", "--repo-dir", "<TMP>/review-tree", "--ref", "PR-2",
                      "--run-id", "review-next", "--base", "<REVIEW_BASE>", "--head", "<REVIEW_HEAD>",
                      "--evidence", "unit:passed", "--result", "clean", *review_ledger]

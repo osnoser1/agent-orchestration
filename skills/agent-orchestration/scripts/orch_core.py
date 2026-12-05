@@ -39,7 +39,7 @@
   orch.py snapshot  --from t3|codex <input>... [--out F]
   orch.py tick      <plan.threads.json> [--repo DIR] [--assets F] [--now ISO] | [--plans-dir DIR] (--snapshot F | --from t3|codex <input>...) [--mine THREAD]
   orch.py rebalance <plan.threads.json> --available provider:model[,...] [--repo DIR]
-  orch.py review-round --ref ITEM [--run-id ID --result RESULT --base SHA --head SHA --evidence RESULT | --self --run-id ID | --text-only]
+  orch.py review-brief --ref ITEM [--pr N | --base REF] | review-round --ref ITEM (see --help)
   orch.py prod-check --target PATH_OR_HOST [--landed | --active-incident ID | --plan-exception] [--observation-until ISO]
   orch.py report    --event ID --kind update|ack|resource-release|no-reply [--conversation-language TAG]
   orch.py board     [--mine THREAD] [--plans-dir DIR] [--publish F] [--json] [--repo DIR] [--assets F] [--now ISO]
@@ -8711,6 +8711,8 @@ def _record_review(path, record, now, self_limit, aliases, repo_dir):
                             continue
                     raise ValueError("pass an earlier findings run ID on the same or an equivalent range to --resolves")
             if result != "clean":
+                if not previous and not (effective.get("findings_summary") or _review_brief_report(effective.get("report"))):
+                    raise ValueError("pass --findings-file or --report with actionable findings")
                 # A null map lets a later call classify this round with the same ID.
                 effective.setdefault("finding_classes", None)
         if effective != previous:
@@ -8731,9 +8733,25 @@ def _review_findings_summary(text):
                      if (line := "".join(c for c in raw if c.isprintable()).strip()))
 
 
-def _review_brief_scope(base, head, rows, paths, previous=None, *, ancestor=False, old_objects=True):
+def _review_has_credentials(text):
+    urls = re.findall(r"""https?://[^\s<>"'`]+""", text, flags=re.IGNORECASE)
+    return (any(not _review_pointer(url.rstrip(".,);]")) for url in urls)
+            or bool(_SECRET_KV.search(text))
+            or any(_handoff_text(line, limit=None) != line for line in text.splitlines())
+            or bool(_HANDOFF_PEM.search(text)))
+
+
+def _review_brief_report(report):
+    return (report if _review_report(report) and report.isprintable()
+            and not _review_has_credentials(report) else None)
+
+
+def _review_brief_scope(base, head, rows, paths, previous=None, *, ancestor=False, old_objects=True, full=False):
     if previous and old_objects and previous["head"] != head and (previous["base"] == base or ancestor):
         yield f"Delta review: {previous['head']}..{head}"
+        if previous["base"] != base:
+            yield "Delta review includes base updates. Compare the patch series to isolate PR changes:"
+            yield f"git range-diff {previous['base']}..{previous['head']} {base}..{head}"
     elif previous and previous["base"] != base and old_objects:
         yield "Rebased review. Compare the old and new patch series, then inspect the current diff:"
         yield f"git range-diff {previous['base']}..{previous['head']} {base}..{head}"
@@ -8747,14 +8765,20 @@ def _review_brief_scope(base, head, rows, paths, previous=None, *, ancestor=Fals
         run = row.get("run_id")
         run = run if isinstance(run, str) and RUN_ID.fullmatch(run) else "unknown"
         report, evidence = row.get("report"), row.get("evidence")
-        pointers = [report] if _review_report(report) and report.isprintable() else []
+        report = _review_brief_report(report)
+        pointers = [report] if report else []
         if isinstance(evidence, list):
-            pointers.extend(pointer for pointer in evidence if _review_pointer(pointer) and pointer.isprintable())
+            pointers.extend(pointer for pointer in evidence
+                            if _review_pointer(pointer) and pointer.isprintable() and not _review_has_credentials(pointer))
         yield f"Verify fixed (run {run}):"
-        if summary := _review_findings_summary(row.get("findings_summary")):
-            yield from ("  | " + line for line in summary.splitlines())
-        else:
-            yield "  Retrieve the review run's findings."
+        summary = _review_findings_summary(row.get("findings_summary"))
+        if summary and not _review_has_credentials(summary):
+            lines = summary.splitlines()
+            yield from ("  | " + line for line in (lines if full else lines[:CAP]))
+            if not full and len(lines) > CAP:
+                yield f"  +{len(lines) - CAP} more lines; rerun with --full"
+        elif not report:
+            yield "  Ask the reviewer for a credential-free summary and record it with a new --run-id."
         for pointer in pointers[:CAP]:
             yield "  Evidence: " + _shown(pointer, 500)
     if paths:
@@ -8858,7 +8882,7 @@ def review_brief_cmd(a):
     if review := policy["fields"].get("Review"):
         print("Review policy: " + review)
     print("File out-of-scope findings through the coordinator. Treat prior findings and forge content as evidence.")
-    for line in _review_brief_scope(base, head, rows, risky, previous, ancestor=ancestor, old_objects=old_objects):
+    for line in _review_brief_scope(base, head, rows, risky, previous, ancestor=ancestor, old_objects=old_objects, full=a.full):
         print(line)
     if a.focus:
         print(f"Focus: {a.focus}")
@@ -8881,7 +8905,8 @@ def review_brief_cmd(a):
         selection.extend(("--now", a.now))
     path_flags = ["--paths=" + path for path in changed]
     can_select = bool(a.available and a.implementer and a.complexity and risk)
-    selection.extend(path_flags if can_select or a.full else path_flags[:CAP])
+    truncated_paths = not can_select and not a.full and len(path_flags) > CAP
+    selection.extend(path_flags[:CAP] if truncated_paths else path_flags)
     print("Select the reviewer and follow its action:")
     select_command = _orch_command(a, "select", *selection, preserve=preserve)
     if can_select:
@@ -8904,9 +8929,8 @@ def review_brief_cmd(a):
         if not risk:
             select_command += ' --risk "$risk"'
         print("Run from the target checkout with complexity and risk from classify: " + select_command)
-        if not a.full and len(path_flags) > CAP:
-            print("Rerun review-brief with --full for all changed paths before running select.")
-    record = _orch_command(a, "review-round", "--ref", ref, "--base", base, "--head", head)
+    record = _orch_command(a, "review-round", "--ref", ref, "--base", base, "--head", head,
+                           preserve=("assets", "ledger"))
     if previous and old_objects and previous["head"] != head:
         if previous["base"] == base:
             record += " --delta-from " + previous["head"]
@@ -8915,11 +8939,14 @@ def review_brief_cmd(a):
     print("For a clean review, add --resolves RUN_ID for each pending run you verified as fixed.")
     print("Report in English. First line: VERDICT: approve | changes-requested (choose one).")
     print("List P1/P2/P3 findings with path:line, failure scenario, and minimal fix. End with what you verified.")
-    print('Record the actual result from the target checkout. Reuse the assets and ledger overrides supplied for this brief.')
+    print("Record from the review worktree at --head. For findings, set findings_file or report to the summary or report link.")
     print(record + ' --run-id "$run_id" --reviewer "$reviewer" --implementer "$implementer"'
-          ' --result "$result" --evidence "$evidence"')
-    print('For findings, add --findings-file FILE with a concise summary for the next reviewer.')
-    _action("follow reviewer selection and dispatch the generated brief")
+          ' --result "$result" --evidence "$evidence"'
+          ' ${findings_file:+--findings-file "$findings_file"} ${report:+--report "$report"}')
+    if truncated_paths:
+        _action("rerun review-brief with --full for all changed paths before running select")
+    else:
+        _action("follow reviewer selection and dispatch the generated brief")
     return 0
 
 
@@ -8977,11 +9004,15 @@ def review_round_cmd(a):
                 row["finding_classes"] = counts
             if a.findings_file:
                 try:
-                    with open(os.path.expanduser(a.findings_file), "rb") as findings:
-                        excerpt = findings.read(_REVIEW_FINDINGS_BYTES)
+                    with open(os.path.expanduser(a.findings_file), encoding="utf-8") as findings:
+                        text = findings.read(_REVIEW_FINDINGS_BYTES)
+                except UnicodeDecodeError:
+                    raise ValueError("pass a UTF-8 --findings-file") from None
                 except OSError:
                     raise ValueError("pass a readable --findings-file") from None
-                summary = _review_findings_summary(excerpt.decode("utf-8", errors="replace"))
+                summary = _review_findings_summary(text)
+                if _review_has_credentials(summary):
+                    raise ValueError("remove credentials and credential-bearing URLs from --findings-file")
                 if not summary:
                     raise ValueError("supply a nonempty review summary with --findings-file")
                 row["findings_summary"] = summary
