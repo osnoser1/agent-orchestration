@@ -7684,7 +7684,7 @@ def land_check_cmd(a):
 
     def rebase_author(old, current, earlier):
         models = model_catalog()
-        author, family = _range_diff_prerequisites(old, current, earlier, repo_dir, models, author_for)
+        author, family = _range_diff_prerequisites(old, current, earlier, repo_dir, models, author_for, options)
         exposed = _exposed_review_models(models, assets, available)
         if exposed is not None and not (_review_families(exposed) - {family}):
             raise ValueError("range-diff review needs an available reviewer outside the rebase author's family")
@@ -7695,10 +7695,12 @@ def land_check_cmd(a):
         rows = _review_rows(path, repo, ref, aliases=aliases, strict=strict,
                             validate=required, legacy=item is None, defer_range_diff_validation=True) if repo else []
         if any(_has_range_diff(row) for row in rows):
-            _, rebase_errors = _checked_range_diffs(rows, repo_dir, model_catalog, author_for)
-        reviews, head, inherited_findings = _landing_review(a, repo_dir, rows, options, allow_empty=(required or local_tip is not None) and signal == "none",
-                                        local_tip=local_tip, local_remote=local_remote,
-                                        rebase_errors=rebase_errors, repo=repo, ref=ref, rebase_author=rebase_author)
+            _, rebase_errors = _checked_range_diffs(rows, repo_dir, model_catalog, author_for, options)
+        reviews, head, inherited_findings = _landing_review(
+            a, repo_dir, rows, options, allow_empty=(required or local_tip is not None) and signal == "none",
+            local_tip=local_tip, local_remote=local_remote, rebase_errors=rebase_errors,
+            repo=repo, ref=ref, rebase_author=rebase_author,
+        )
     except (OSError, UnicodeError):
         return gate.hold("review-ledger", "hold landing; restore access to the review ledger")
     except ValueError as exc:
@@ -8944,7 +8946,7 @@ def _range_diff_pair(repo_dir, old, current):
         raise ValueError("git range-diff pairs no commits between the two ranges")
 
 
-def _range_diff_prerequisites(old, current, earlier, repo_dir, catalog, author_for):
+def _range_diff_prerequisites(old, current, earlier, repo_dir, catalog, author_for, options):
     if old[0] in (old[1], current[0]) or current[0] == current[1] or old[1] == current[1]:
         raise ValueError("use two distinct, nonempty committed ranges for range-diff review")
     if not all(_review_commit(repo_dir, sha) for sha in (*old, *current)):
@@ -8967,7 +8969,10 @@ def _range_diff_prerequisites(old, current, earlier, repo_dir, catalog, author_f
     if any(not _review_row_shape(prior) or not isinstance(prior.get("run_id"), str)
            for _, prior in old_reviews):
         raise ValueError("repair the malformed review evidence on the previously reviewed range")
-    unresolved = _unresolved_reviews(old_reviews)
+    try:
+        unresolved = _landing_delta_reviews(earlier, old_reviews, options, {})
+    except ValueError as exc:
+        raise ValueError(f"resolve all findings on {old[0]}..{old[1]} before using --rebase-from; {exc}") from exc
     if any(prior.get("result") != "clean" for _, prior in unresolved):
         raise ValueError(f"resolve all findings on {old[0]}..{old[1]} before using --rebase-from")
     clean = [prior for _, prior in unresolved if (prior["base"], prior["head"]) == old]
@@ -8978,7 +8983,7 @@ def _range_diff_prerequisites(old, current, earlier, repo_dir, catalog, author_f
     return author
 
 
-def _check_range_diff(row, earlier, repo_dir, catalog, author_for):
+def _check_range_diff(row, earlier, repo_dir, catalog, author_for, options):
     if row.get("resolves"):
         raise ValueError("use --resolves with a full review or same-base delta that verifies the fixes")
     if not _review_row_shape(row) or row.get("dirty") is not False:
@@ -8988,21 +8993,21 @@ def _check_range_diff(row, earlier, repo_dir, catalog, author_for):
     old = row["old_base"], row["old_head"]
     current = row["base"], row["head"]
     models = catalog()
-    author, family = _range_diff_prerequisites(old, current, earlier, repo_dir, models, author_for)
+    author, family = _range_diff_prerequisites(old, current, earlier, repo_dir, models, author_for, options)
     if row.get("implementer") != author["model"] or row.get("author_family") != family:
         raise ValueError(f"pass --implementer {author['model']} from the rebased range's scope receipt")
     if not _qualifying_review([row], [row], models, author, family):
         raise ValueError("pass --reviewer P:M@E from outside the rebase author's family and valid range-diff evidence")
 
 
-def _checked_range_diffs(rows, repo_dir, catalog, author_for):
+def _checked_range_diffs(rows, repo_dir, catalog, author_for, options):
     verified, errors = [], {}
     rejected_ranges, verified_ranges = set(), set()
     for n, row in enumerate(rows, 1):
         examined = row.get("base"), row.get("head")
         try:
             if _has_range_diff(row):
-                _check_range_diff(row, verified, repo_dir, catalog, author_for)
+                _check_range_diff(row, verified, repo_dir, catalog, author_for, options)
             elif (delta := row.get("delta_from")):
                 predecessor = examined[0], delta
                 if predecessor in rejected_ranges and predecessor not in verified_ranges:
@@ -9032,7 +9037,7 @@ def _invalid_range_diff_findings(n, row, errors):
         raise ValueError(f"repair the malformed review round {run} with findings; {errors[n]}")
 
 
-def _inherited_range_diff_findings(bound, matching, rebase_errors, matches_range):
+def _inherited_range_diff_findings(bound, matching, rebase_errors, matches_range, options):
     if not any(_has_range_diff(row) for _, row in bound):
         return []
     pending = list(matching)
@@ -9051,8 +9056,8 @@ def _inherited_range_diff_findings(bound, matching, rebase_errors, matches_range
                     _invalid_range_diff_findings(m, prior, rebase_errors)
                     if m not in rebase_errors and prior.get("dirty") is False:
                         source_reviews.append((m, prior))
-            findings.update((m, prior) for m, prior in _unresolved_reviews(source_reviews)
-                            if prior.get("result") != "clean")
+            unresolved = _landing_delta_reviews(bound, source_reviews, options, rebase_errors)
+            findings.update((m, prior) for m, prior in unresolved if prior.get("result") != "clean")
             pending.extend((m, prior) for m, prior in source_reviews if m < n)
         elif delta := row.get("delta_from"):
             # Same-base deltas can also rely on coverage inherited through a rebase.
@@ -9082,14 +9087,14 @@ def _landing_delta_reviews(rows, matching, options, rebase_errors):
             eligible.append((n, row))
             continue
         base = row["base"]
-        earlier = [prior for i, prior in enumerate(rows[:n - 1], 1) if i not in rebase_errors]
+        earlier = [prior for i, prior in rows if i < n and i not in rebase_errors]
         heads, history = _review_delta_history(earlier, base, delta)
-        for i, prior in enumerate(rows, 1):
+        for i, prior in rows:
             if prior.get("base") == base and prior.get("head") in heads:
                 _invalid_range_diff_findings(i, prior, rebase_errors)
         resolved = {run for prior in history if prior.get("result") == "clean" for run in prior.get("resolves", ())}
         # Include findings from concurrent reviews recorded after this delta.
-        required = {prior["run_id"] for i, prior in enumerate(rows, 1)
+        required = {prior["run_id"] for i, prior in rows
                     if prior.get("base") == base and prior.get("head") in heads
                     and prior.get("dirty") is False and prior.get("run_id")
                     and _review_outcome(prior, i, options) not in ("clean", "nonblocking")
@@ -9167,8 +9172,8 @@ def _landing_review(a, repo_dir, rows, options, *, allow_empty=False, local_tip=
         for line in _capped([f"review evidence: equivalent patch {old_base}..{old_head}"
                              for old_base, old_head in sorted(equivalent_ranges)]):
             print(line)
-        inherited = _inherited_range_diff_findings(bound, matching, rebase_errors, matches_range)
-        return _landing_delta_reviews(rows, matching, options, rebase_errors), head, inherited
+        inherited = _inherited_range_diff_findings(bound, matching, rebase_errors, matches_range, options)
+        return _landing_delta_reviews(bound, matching, options, rebase_errors), head, inherited
     if invalid_match:
         raise ValueError(f"re-review the full range {base}..{head}; {invalid_match}")
     if not bound:
@@ -9248,7 +9253,7 @@ def _rebase_review_range(value, row, earlier):
     return {"scope": "range-diff", "old_base": old_base, "old_head": old_head}
 
 
-def _record_review(path, record, now, self_limit, aliases, repo_dir, *, rebase_from, catalog):
+def _record_review(path, record, now, self_limit, aliases, repo_dir, *, rebase_from, catalog, options):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with _file_lock(os.path.realpath(path) + ".reviews.lock"):
         event, run_id = record["event"], record["run_id"]
@@ -9280,8 +9285,8 @@ def _record_review(path, record, now, self_limit, aliases, repo_dir, *, rebase_f
                 def author_for(base, head):
                     return _implementation_receipt(path, record["repo"], record["ref"], aliases, base, head)
 
-                verified, _ = _checked_range_diffs(rows[:n - 1], repo_dir, catalog, author_for)
-                _check_range_diff(effective, verified, repo_dir, catalog, author_for)
+                verified, _ = _checked_range_diffs(rows[:n - 1], repo_dir, catalog, author_for, options)
+                _check_range_diff(effective, verified, repo_dir, catalog, author_for, options)
             if resolves := effective.get("resolves"):
                 ancestors, _ = _review_delta_history(rows[:n - 1], effective.get("base"), delta) if delta else (set(), [])
                 examined = effective.get("base"), effective.get("head")
@@ -9373,7 +9378,8 @@ def review_round_cmd(a):
                 row["resolves"] = list(dict.fromkeys(a.resolves))
         n, recorded = _record_review(
             path, row, now, self_limit, aliases, repo_dir,
-            rebase_from=a.rebase_from, catalog=lambda: _range_diff_catalog(_opt_str(a, "catalog") or DEF_CATALOG, ap),
+            rebase_from=a.rebase_from, options=options,
+            catalog=lambda: _range_diff_catalog(_opt_str(a, "catalog") or DEF_CATALOG, ap),
         )
     except (OSError, UnicodeError):
         _action("restore ledger access before recording the review round")
