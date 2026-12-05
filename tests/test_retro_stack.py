@@ -546,6 +546,15 @@ class ReviewConvergenceTests(RetroWorkspace):
     def rows(self):
         return [row for row in super().rows() if row["event"] != "gate"]
 
+    def orch(self, *args, **kwargs):
+        if (args[0] == "review-round" and "--self" not in args and "--text-only" not in args
+                and "--report" not in args
+                and ("--result" not in args or args[args.index("--result") + 1] != "clean")):
+            findings = self.root / "findings.md"
+            findings.write_text("P2 src/app.py:1 — preserve input validation.\n", encoding="utf-8")
+            args = (*args, "--findings-file", findings)
+        return super().orch(*args, **kwargs)
+
     def review_checkout(self):
         checkout = self.root / "example"
         checkout.mkdir()

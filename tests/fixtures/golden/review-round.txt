@@ -6,27 +6,27 @@ action: review complete
 rc: 0
 round: 1/3 for PR-2
 action: review complete
-=== review-round --repo workers --ref PR-2 --run-id review-1 --result findings --ledger <TMP>/ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
+=== review-round --repo workers --ref PR-2 --run-id review-1 --result findings --ledger <TMP>/ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --findings-file <TMP>/findings.txt
 rc: 0
 round: 1/3 for PR-2
 action: fix the findings and re-review the delta
-=== review-round --repo workers --ref PR-2 --run-id review-1 --result findings --ledger <TMP>/ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
+=== review-round --repo workers --ref PR-2 --run-id review-1 --result findings --ledger <TMP>/ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --findings-file <TMP>/findings.txt --full
 rc: 0
 round: 1/3 for PR-2
 action: fix the findings and re-review the delta
-=== review-round --repo workers --ref PR-2 --run-id review-1 --result regression --ledger <TMP>/ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
+=== review-round --repo workers --ref PR-2 --run-id review-1 --result regression --ledger <TMP>/ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --findings-file <TMP>/findings.txt
 rc: 0
 round: 1/3 for PR-2
 action: stop-and-redesign; report the finding and round evidence to the orchestrator
-=== review-round --repo workers --ref PR-2 --run-id review-1 --result regression --ledger <TMP>/ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
+=== review-round --repo workers --ref PR-2 --run-id review-1 --result regression --ledger <TMP>/ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --findings-file <TMP>/findings.txt --full
 rc: 0
 round: 1/3 for PR-2
 action: stop-and-redesign; report the finding and round evidence to the orchestrator
-=== review-round --repo workers --ref PR-2 --run-id review-1 --result design-gap --ledger <TMP>/ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
+=== review-round --repo workers --ref PR-2 --run-id review-1 --result design-gap --ledger <TMP>/ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --findings-file <TMP>/findings.txt
 rc: 0
 round: 1/3 for PR-2
 action: stop-and-redesign; report the finding and round evidence to the orchestrator
-=== review-round --repo workers --ref PR-2 --run-id review-1 --result design-gap --ledger <TMP>/ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
+=== review-round --repo workers --ref PR-2 --run-id review-1 --result design-gap --ledger <TMP>/ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --findings-file <TMP>/findings.txt --full
 rc: 0
 round: 1/3 for PR-2
 action: stop-and-redesign; report the finding and round evidence to the orchestrator
@@ -42,51 +42,51 @@ action: use --text-only by itself or record a review run with its result and evi
 === review-round --ref PR-2 --text-only --result findings --ledger <TMP>/ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 1
 action: use --text-only by itself or record a review run with its result and evidence
-=== review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --finding-class other=2
+=== review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --finding-class other=2 --findings-file <TMP>/findings.txt
 rc: 0
 round: 1/1 for PR-2
 action: file 2 follow-up issue(s) and add 0 line(s) to Accepted risk in the PR body, then land
-=== review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --finding-class other=2 --full
+=== review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --finding-class other=2 --findings-file <TMP>/findings.txt --full
 rc: 0
 round: 1/1 for PR-2
 action: file 2 follow-up issue(s) and add 0 line(s) to Accepted risk in the PR body, then land
-=== review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --finding-class regression-vs-base
+=== review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --finding-class regression-vs-base --findings-file <TMP>/findings.txt
 rc: 0
 round: 1/1 for PR-2
 action: stop-and-redesign; report the finding and round evidence to the orchestrator
-=== review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --finding-class regression-vs-base --full
+=== review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --finding-class regression-vs-base --findings-file <TMP>/findings.txt --full
 rc: 0
 round: 1/1 for PR-2
 action: stop-and-redesign; report the finding and round evidence to the orchestrator
-=== review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --finding-class follow-up=2 --finding-class accepted-risk
+=== review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --finding-class follow-up=2 --finding-class accepted-risk --findings-file <TMP>/findings.txt
 rc: 0
 round: 1/1 for PR-2
 action: file 2 follow-up issue(s) and add 1 line(s) to Accepted risk in the PR body, then land
-=== review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --finding-class follow-up=2 --finding-class accepted-risk --full
+=== review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --finding-class follow-up=2 --finding-class accepted-risk --findings-file <TMP>/findings.txt --full
 rc: 0
 round: 1/1 for PR-2
 action: file 2 follow-up issue(s) and add 1 line(s) to Accepted risk in the PR body, then land
-=== review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --finding-class accepted-risk=2
+=== review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --finding-class accepted-risk=2 --findings-file <TMP>/findings.txt
 rc: 0
 round: 1/1 for PR-2
 action: file 0 follow-up issue(s) and add 2 line(s) to Accepted risk in the PR body, then land
-=== review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --finding-class accepted-risk=2 --full
+=== review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --finding-class accepted-risk=2 --findings-file <TMP>/findings.txt --full
 rc: 0
 round: 1/1 for PR-2
 action: file 0 follow-up issue(s) and add 2 line(s) to Accepted risk in the PR body, then land
-=== review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --result design-gap
+=== review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --result design-gap --findings-file <TMP>/findings.txt
 rc: 0
 round: 1/1 for PR-2
 action: stop-and-redesign; report the finding and round evidence to the orchestrator
-=== review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --result design-gap --full
+=== review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --result design-gap --findings-file <TMP>/findings.txt --full
 rc: 0
 round: 1/1 for PR-2
 action: stop-and-redesign; report the finding and round evidence to the orchestrator
-=== review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --result regression --finding-class accepted-risk
+=== review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --result regression --finding-class accepted-risk --findings-file <TMP>/findings.txt
 rc: 0
 round: 1/1 for PR-2
 action: stop-and-redesign; report the finding and round evidence to the orchestrator
-=== review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --result regression --finding-class accepted-risk --full
+=== review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --result regression --finding-class accepted-risk --findings-file <TMP>/findings.txt --full
 rc: 0
 round: 1/1 for PR-2
 action: stop-and-redesign; report the finding and round evidence to the orchestrator
@@ -98,6 +98,12 @@ action: stop self-review; request the cross-family review
 rc: 0
 self-review: 1/1 for PR-2
 action: stop self-review; request the cross-family review
+=== review-round --ref PR-2 --run-id missing-findings --ledger <TMP>/ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
+rc: 1
+action: pass --findings-file or --report with actionable findings
+=== review-round --ref PR-2 --run-id missing-findings --ledger <TMP>/ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
+rc: 1
+action: pass --findings-file or --report with actionable findings
 === review-round --repo-dir <TMP>/review-tree --ref PR-2 --run-id review-next --base <REVIEW_BASE> --head <REVIEW_HEAD> --evidence unit:passed --result clean --ledger <TMP>/evidence.jsonl --now 2026-11-20T21:00:00Z
 rc: 0
 round: 2/3 for PR-2
