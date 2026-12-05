@@ -462,7 +462,7 @@ else:
         (self.checkout / "index.txt").write_text("different patch\n")
         self.git("commit", "--quiet", "-am", "change the reviewed patch")
         self.set_forge(base=self.base, head=self.git("rev-parse", "HEAD"))
-        self.assertIn("re-review the changed patch", self.prepare(rc=3))
+        self.assertIn("re-review the full range", self.prepare(rc=3))
         self.assertIn("receipt does not match", self.execute("merge", rc=3))
         self.assertNotIn("merge", self.operations())
 

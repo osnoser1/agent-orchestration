@@ -110,13 +110,17 @@ def fixture_checkout(cwd, env):
     return base, fixture_git(cwd, env, "rev-parse", "HEAD")
 
 
-def fixture_rebase(cwd, env, base):
+def fixture_rebase(cwd, env, base, head, *, suffix=""):
     fixture_git(cwd, env, "reset", "--hard", base)
-    (cwd / "index.txt").write_text("updated base\n", encoding="utf-8")
-    fixture_git(cwd, env, "commit", "--quiet", "-am", "new base")
+    update = f"base-update{suffix}.txt"
+    (cwd / update).write_text("updated base\n", encoding="utf-8")
+    fixture_git(cwd, env, "add", update)
+    fixture_git(cwd, env, "commit", "--quiet", "-m", "new base")
     new_base = fixture_git(cwd, env, "rev-parse", "HEAD")
-    (cwd / "index.txt").write_text("after conflict resolution\n", encoding="utf-8")
-    fixture_git(cwd, env, "commit", "--quiet", "-am", "rebased head")
+    fixture_git(cwd, env, "cherry-pick", f"{base}..{head}")
+    with (cwd / "index.txt").open("a", encoding="utf-8") as content:
+        content.write("adapted to updated base\n")
+    fixture_git(cwd, env, "commit", "--quiet", "-am", "adapt to updated base")
     return new_base, fixture_git(cwd, env, "rev-parse", "HEAD")
 
 
@@ -146,7 +150,7 @@ def replay_rows(case, skill, inputs, cli=call_orch):
                 subprocess.run(["git", "-C", str(cwd / "checkout"), "remote", "add", "origin", remote],
                                env=env, check=True, timeout=GIT_COMMAND_TIMEOUT)
             if case.get("rebase"):
-                new_range = fixture_rebase(cwd / "checkout", env, base)
+                new_range = fixture_rebase(cwd / "checkout", env, base, head)
                 if new_range != (case["context"]["new_base"], case["context"]["new_head"]):
                     raise ValueError("rebased fixture commit IDs do not match")
         for row in case["replay"]:
