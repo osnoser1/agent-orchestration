@@ -52,7 +52,7 @@ Exit codes (only the final `action:` line carries the decision):
 Output caps lists at 10 by default. Use `--full` for every detail. `<command> --help` shows one example (tests/test_output_contract.py).
 """
 import argparse, fnmatch, glob, hashlib, json, os, re, shutil, subprocess, sys, tempfile
-from collections import defaultdict
+from collections import Counter
 from statistics import median
 from difflib import SequenceMatcher, get_close_matches
 import io
@@ -155,7 +155,7 @@ PREFERENCE_KEYS = (
     "review.after_cap_blocking", "review.after_cap_nonblocking", "review.max_self_passes",
     "review.cross_family_high_risk", "review.allow_authorized_exception", "review.authorized_exceptions", "review.legacy_item_refs",
     "owner_language", "prod_changes", "prod_window_override", "report_acks",
-    "retro.gate_manual_clear_ratio", "retro.bypass_severity", "retro.max_groups_per_day", "retro.min_gap_hours",
+    "retro.gate_manual_clear_ratio", "retro.gate_min_resolved", "retro.bypass_severity", "retro.max_groups_per_day", "retro.min_gap_hours",
     "relative_reset_lag_minutes", "quota_reset_timezone",
     "board.close_after_days", "supervision.report_progress", "release.notify", "followups.expire_after_days",
 )
@@ -1954,7 +1954,8 @@ def _action(text):
 
 def _orch_command(a, command, *args, preserve=(), executable=("orch.py",)):
     values = [str(value) for value in args]
-    if command == "followups" and "--done" in values and "ledger" not in preserve:
+    if (command == "followups" and "ledger" not in preserve
+            and any(value == "--done" or value.startswith("--done=") for value in values)):
         preserve = (*preserve, "ledger")
     for name in preserve:
         if (value := _opt_str(a, name)) is not None:
@@ -6816,7 +6817,7 @@ def followups_cmd(a):
             _action(f"archived {len(affected)} follow-up(s); use orch.py followups --restore <ref> to recover an entry"
                     if affected else "no stale follow-ups to archive")
         else:
-            _gate_followups_done(a, affected, now)
+            _gate_followups_cleared(a, affected, now)
             _action(f"cleared {len(affected)} followup(s) for {done_ref}")
         return 0
 
@@ -7615,12 +7616,20 @@ _GATE_RESOLUTIONS = {
 
 
 def _gate_label(value):
-    """Retain compact, redacted labels and canonical forge refs; hash arbitrary input."""
+    """Retain structured issue/PR refs and hash other labels."""
     value = (value or "").strip()
-    safe = len(value) <= 160 and (re.fullmatch(r"[A-Za-z0-9#][A-Za-z0-9._#:-]{0,63}", value)
-                                  or ForgeItem.parse(value))
-    return (value if safe and not _SECRETISH.search(value) and not _SECRET_KV.search(value)
-            else "item-" + _landing_fingerprint(value)[:24] if value else "unreferenced")
+    qualified = _LANDING_ITEM.fullmatch(value) or _LEGACY_QUALIFIED_REF.fullmatch(value)
+    safe = (re.fullmatch(r"[1-9][0-9]*", qualified["item"]) if qualified
+            else re.fullmatch(r"(?:PR-|#)[1-9][0-9]*", value, re.I))
+    if len(value) <= 160 and safe and not _SECRETISH.search(value):
+        return value
+    return "item-" + _landing_fingerprint(value)[:24] if value else "unreferenced"
+
+
+def _gate_repo_label(value):
+    if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", value) and not _SECRETISH.search(value):
+        return value
+    return _gate_label(value)
 
 
 def _gate_digest(value):
@@ -7632,25 +7641,51 @@ def _gate_followup(entry):
     return _gate_digest({k: entry.get(k) for k in ("ref", "kind", "needs", "after", "on_recovery", "fail_on_low")})
 
 
+_GATE_RECORD_WARNING = "note: gate telemetry could not be recorded; restore the local ledger and gate index"
+
+
+def _valid_gate_entry(key, entry):
+    if not isinstance(entry, dict):
+        return False
+    gate, ref, reason, inputs, grants, followups = (entry.get(k) for k in
+        ("gate", "ref", "reason", "inputs", "grants", "followups"))
+    if not all(isinstance(value, str) for value in (gate, ref, reason)):
+        return False
+    repo, _, item = ref.partition("/")
+    return (key == f"{gate}:{ref}" and bool(re.fullmatch(r"[a-z][a-z0-9_-]*", gate))
+            and _gate_repo_label(repo) == repo
+            and (item == "unreferenced" or bool(re.fullmatch(r"item-[0-9a-f]{24}", item)) or _gate_label(item) == item)
+            and bool(re.fullmatch(r"[a-z][a-z0-9_-]*", reason))
+            and (inputs is None or isinstance(inputs, str)) and isinstance(grants, dict)
+            and isinstance(followups, list)
+            and all(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) for value in followups))
+
+
 @contextmanager
 def _gate_state(path, *, create=False):
     index = os.path.realpath(path) + ".gates.json"
     if create:
         os.makedirs(os.path.dirname(index), exist_ok=True)
-    elif not os.path.isfile(index):
+    elif not os.path.exists(index):
         yield None
         return
     with _file_lock(index + ".lock"):
         try:
             with open(index, encoding="utf-8") as fh:
-                state = json.load(fh)
+                loaded = json.load(fh)
         except FileNotFoundError:
-            state = {}
-        if not isinstance(state, dict):
-            raise ValueError("invalid gate state")
-        before = state.copy()
+            loaded = {}
+        except (ValueError, RecursionError):
+            loaded = None
+        state = ({key: entry for key, entry in loaded.items() if _valid_gate_entry(key, entry)}
+                 if isinstance(loaded, dict) else {})
+        if state != loaded:
+            print("note: invalid gate index entries ignored")
         yield state
-        if state != before:
+        if not state:
+            with suppress(FileNotFoundError):
+                os.unlink(index)
+        elif state != loaded:
             _atomic_text(index, json.dumps(state, separators=(",", ":")) + "\n", mode=0o600)
 
 
@@ -7679,12 +7714,15 @@ class _Gate:
                 assets = _assets_at(self.ap)
         aliases = _repo_aliases(assets)
         repo = _alias_repo(_repo_key(self.repo), aliases) if self.repo else _log_repo(None, aliases, self.root)
-        return self.gate, f"{_gate_label(repo)}/{_gate_label(self.label)}"
+        if not repo:
+            checkout = _repo_key(os.path.abspath(self.root or os.getcwd()))
+            repo = _alias_repo(checkout, aliases)
+        return self.gate, f"{_gate_repo_label(repo)}/{_gate_label(self.label)}"
 
     def _record(self, reason, followups=(), manual=None):
         try:
             with _gate_state(self.path, create=reason is not None) as state:
-                if state is None:
+                if reason is None and not state:
                     return
                 gate, ref = self._key()
                 key = f"{gate}:{ref}"
@@ -7698,14 +7736,15 @@ class _Gate:
                     state[key] = {
                         "gate": gate, "ref": ref, "reason": reason, "inputs": fingerprint, "grants": self.grants,
                         "retry_after": self.retry_after,
-                        "followups": sorted({_gate_followup(entry) for entry in followups}),
+                        "followups": sorted(_gate_followup(entry) for entry in followups),
                     }
-                    _append_gate(self.path, gate, ref, reason, now)
+                    if previous is None or (previous["reason"], previous["inputs"]) != (reason, fingerprint):
+                        _append_gate(self.path, gate, ref, reason, now)
                     return
                 _append_gate(self.path, gate, ref, self._resolution(previous, fingerprint, now, manual), now)
                 del state[key]
-        except (OSError, ValueError, TypeError, KeyError, _AssetsReadError):
-            print("note: gate telemetry could not be recorded; restore the local ledger and gate index")
+        except Exception:
+            print(_GATE_RECORD_WARNING)
 
     def _resolution(self, previous, fingerprint, now, manual):
         if manual:
@@ -7732,30 +7771,33 @@ class _Gate:
         self._record(None, manual=manual)
 
 
-def _gate_followups_done(a, affected, now):
-    if not affected:
+def _gate_followups_cleared(a, entries, now, *, reason="resolved-followups-done"):
+    """Record removals after commit. Use resolved-association when rekeying a blocker."""
+    if not entries:
         return
-    path = os.path.expanduser(_opt_str(a, "ledger") or def_ledger(_opt_str(a, "assets")))
-    cleared = {_gate_followup(entry) for entry in affected}
     try:
+        if reason not in ("resolved-followups-done", "resolved-association"):
+            raise ValueError("invalid follow-up resolution reason")
+        path = os.path.expanduser(_opt_str(a, "ledger") or def_ledger(_opt_str(a, "assets")))
+        cleared = Counter(_gate_followup(entry) for entry in entries)
         with _gate_state(path) as state:
             for key, previous in list((state or {}).items()):
-                held = set(previous["followups"])
+                held = Counter(previous["followups"])
                 remaining = held - cleared
                 if remaining == held:
                     continue
                 if remaining:
-                    state[key] = {**previous, "followups": sorted(remaining)}
+                    state[key] = {**previous, "followups": sorted(remaining.elements())}
                 else:
-                    _append_gate(path, previous["gate"], previous["ref"], "resolved-followups-done", now)
+                    _append_gate(path, previous["gate"], previous["ref"], reason, now)
                     del state[key]
-    except (OSError, ValueError, TypeError, KeyError):
-        print("note: gate telemetry could not be recorded; restore the local ledger and gate index")
+    except Exception:
+        print(_GATE_RECORD_WARNING)
 
 
 def _gate_stats(path, *, since=None, repo=None, ref=None):
-    stats, pending = {}, defaultdict(list)
-    prefix = _gate_label(repo) + "/" if repo else None
+    stats, pending = {}, {}
+    prefix = _gate_repo_label(repo) + "/" if repo else None
     item_filter = _gate_label(ref) if ref else None
     for _, row in _ledger_entries(path, strict=True):
         if row.get("event") != "gate":
@@ -7768,18 +7810,19 @@ def _gate_stats(path, *, since=None, repo=None, ref=None):
             continue
         key = gate, item
         if outcome := _GATE_RESOLUTIONS.get(reason):
-            holds = pending.pop(key, [])
-            if holds:
+            held = pending.pop(key, None)
+            if held is not None and (since is None or held >= since):
                 metrics = stats[gate]
-                metrics[outcome] += len(holds)
+                metrics[outcome] += 1
                 if reason == "resolved-unchanged":
-                    metrics["unchanged"] += len(holds)
-                metrics["waits"].extend(max(0, (stamp - held).total_seconds()) for held in holds)
-        elif since is None or stamp >= since:
-            pending[key].append(stamp)
-            metrics = stats.setdefault(gate, {"holds": 0, "auto": 0, "manual": 0, "unchanged": 0,
-                                              "unclassified": 0, "waits": []})
-            metrics["holds"] += 1
+                    metrics["unchanged"] += 1
+                metrics["waits"].append(max(0, (stamp - held).total_seconds()))
+        elif key not in pending:
+            pending[key] = stamp
+            if since is None or stamp >= since:
+                metrics = stats.setdefault(gate, {"holds": 0, "auto": 0, "manual": 0, "unchanged": 0,
+                                                  "unclassified": 0, "waits": []})
+                metrics["holds"] += 1
     return stats
 
 
@@ -9142,6 +9185,7 @@ def _retro_options(assets, policy):
     project = _map(policy.get("Retro"))
     valid = _PROCESS_MAPS["Retro"]
     return {
+        "gate_min_resolved": _process_option(project, "gate_min_resolved", _preference(assets, "retro.gate_min_resolved"), 3),
         "gate_manual_clear_ratio": _process_option(project, "gate_manual_clear_ratio",
                                                     _preference(assets, "retro.gate_manual_clear_ratio"), 0.3, _RATIO),
         "cap": _process_option(project, "max_groups_per_day", _preference(assets, "retro.max_groups_per_day"), RETRO_DAILY_CAP),
@@ -9350,12 +9394,14 @@ def _retro_file(a, repo, path, now, cfg, events, recent):
     return 0
 
 
-def _report_gate_friction(path, repo, since, threshold):
+def _report_gate_friction(path, repo, since, cfg):
     flagged = False
+    threshold = cfg["gate_manual_clear_ratio"]
     for gate, metrics in sorted(_gate_stats(path, repo=repo, since=since).items()):
-        manual, holds = metrics["manual"], metrics["holds"]
-        if manual / holds > threshold:
-            print(f"gate friction: {gate} manual clears {manual}/{holds} ({100 * manual / holds:g}% > {100 * threshold:g}%)")
+        manual = metrics["manual"]
+        resolved = manual + metrics["auto"]
+        if resolved >= cfg["gate_min_resolved"] and manual / resolved > threshold:
+            print(f"gate friction: {gate} manual clears {manual}/{resolved} ({100 * manual / resolved:g}% > {100 * threshold:g}%)")
             flagged = True
     return flagged
 
@@ -9396,7 +9442,7 @@ def retro_check_cmd(a):
     name = _shown(repo)
     marker, since, rows, cutoff = _retro_state(ledger_path, repo)
     try:
-        gate_friction = _report_gate_friction(ledger_path, repo, _ts({"ts": since}), cfg["gate_manual_clear_ratio"])
+        gate_friction = _report_gate_friction(ledger_path, repo, _ts({"ts": since}), cfg)
     except (OSError, UnicodeError):
         _action("restore access to the gate ledger and rerun retro-check")
         return 1
@@ -11841,7 +11887,7 @@ _PROCESS_MAPS = {
                        "after_cap_nonblocking": _review_nonblocking_classes, "max_self_passes": _RETRY_COUNT,
                        "cross_family_high_risk": _BOOL, "allow_authorized_exception": _BOOL, "by_harness": _review_harness_scopes},
     "Refusal": {"retries": _RETRY_COUNT, "reword_first": _BOOL, "max_families": _POSITIVE_INT},
-    "Retro": {"gate_manual_clear_ratio": _RATIO, "max_groups_per_day": _POSITIVE_INT, "min_gap_hours": lambda v: _RETRY_COUNT(v) and v <= 2**31 - 1,
+    "Retro": {"gate_manual_clear_ratio": _RATIO, "gate_min_resolved": _POSITIVE_INT, "max_groups_per_day": _POSITIVE_INT, "min_gap_hours": lambda v: _RETRY_COUNT(v) and v <= 2**31 - 1,
               "bypass_severity": lambda v: isinstance(v, str) and v in RETRO_BYPASS},
 }
 
@@ -11942,6 +11988,7 @@ def _process_preference_errors(assets):
         ("prod_window_override", _preference(assets, "prod_window_override"), _PROCESS_CHOICES["Prod-window-override"].__contains__, "ask or allow"),
         ("retro.max_groups_per_day", _preference(assets, "retro.max_groups_per_day"), retro["max_groups_per_day"], "positive integer"),
         ("retro.gate_manual_clear_ratio", _preference(assets, "retro.gate_manual_clear_ratio"), _RATIO, "number in [0, 1]"),
+        ("retro.gate_min_resolved", _preference(assets, "retro.gate_min_resolved"), _POSITIVE_INT, "positive integer"),
         ("retro.min_gap_hours", _preference(assets, "retro.min_gap_hours"), retro["min_gap_hours"], "non-negative integer"),
         ("retro.bypass_severity", _preference(assets, "retro.bypass_severity"), retro["bypass_severity"], ", ".join(RETRO_BYPASS)),
     )

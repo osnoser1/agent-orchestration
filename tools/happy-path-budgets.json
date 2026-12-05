@@ -15,6 +15,7 @@
     "review-recording": "Counts recording a clean review with a committed range and evidence. Excludes running the review.",
     "land-check": "Counts preparing and consuming the landing receipt with an offline adapter. Excludes review recording and retries. Issue #195 targets a lower budget.",
     "item-update": "Counts one state and reference update on an existing item. Excludes dispatch and plan setup.",
+    "prod-check-empty-gate-index": "Counts approving a landed production target with an empty telemetry index.",
     "decide": "Counts recording and routing the answer on a plan with an owner thread. Excludes discovery and sending the message."
   }
 }

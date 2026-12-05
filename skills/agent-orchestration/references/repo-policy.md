@@ -34,7 +34,7 @@ Use one `- Key: value` bullet per field. Follow the [example](#example), then ru
 | `Prod-window-override` | `ask` or `allow` | Set policy for shortening a production observation window. |
 | `Owner-language` | language tag, e.g. `es` | Set the repo’s reporting language. |
 | `Report-acks` | `true` or `false` | See the skill’s reporting procedure. |
-| `Retro` | JSON object with `max_groups_per_day` (positive integer), `min_gap_hours` (nonnegative integer), `bypass_severity` (`critical`, `high`, `medium`, `low`, `off`), and `gate_manual_clear_ratio` (0–1), all optional | Configure the [retro loop](improvement.md#friction-and-the-retro-loop). |
+| `Retro` | JSON object with `max_groups_per_day` (positive integer), `min_gap_hours` (nonnegative integer), `bypass_severity` (`critical`, `high`, `medium`, `low`, `off`), `gate_manual_clear_ratio` (0–1), and `gate_min_resolved` (positive integer), all optional | Configure the [retro loop](improvement.md#friction-and-the-retro-loop) and [gate friction](improvement.md#gate-friction). |
 
 ### Descriptive fields
 
