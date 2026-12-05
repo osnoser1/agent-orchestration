@@ -16836,7 +16836,7 @@ def build_parser():
         p.add_argument(
             "--full",
             action="store_true",
-            help=argparse.SUPPRESS if n in ("log", "item") else "print every detail line and remove the list caps",
+            help=argparse.SUPPRESS if n in ("log", "item", "review-round") else "print every detail line and remove the list caps",
         )
         if n not in ("policy", "classify", "plan-check", "export-sessions"):
             p.add_argument("--assets", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust", "item") else None)
