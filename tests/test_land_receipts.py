@@ -72,8 +72,10 @@ class LandReceipts(ReceiptFixture, unittest.TestCase):
         self.review("same", "pool-c", "engine-a")
         self.assertIn("select --role reviewer", self.land(risk="low", rc=3))
         self.review("cross", "pool-b", "engine-b")
-        self.assertIn("review receipt: cross-family", self.land())
+        self.assertIn("review receipt: cross-family", self.land(risk="low"))
         self.assertTrue(self.land().endswith("action: land now\n"))
+        self.assertIn("land-check: holds 1, auto-resolved 1, manually cleared 0, open 0",
+                      self.cli("history", "--gates"))
 
     def test_malformed_or_changed_evidence_cannot_qualify(self):
         self.scope()
@@ -120,6 +122,7 @@ class LandReceipts(ReceiptFixture, unittest.TestCase):
         self.policy.write_text('- Repo-name: example\n'
                                '- Review-options: {"cross_family_high_risk": true, "allow_authorized_exception": true}\n')
         self.assertIn("review receipt: authorized exception https://example.invalid/approval/7", self.land())
+        self.assertIn('"reason":"resolved-exception"', self.ledger.read_text())
         write_approval({**approval, "head": self.base})
         self.assertIn(owner_action, self.land(*discovery, rc=3))
         write_approval(approval)

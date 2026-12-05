@@ -543,6 +543,9 @@ class LedgerAndSupervisionTests(RetroWorkspace):
 
 
 class ReviewConvergenceTests(RetroWorkspace):
+    def rows(self):
+        return [row for row in super().rows() if row["event"] != "gate"]
+
     def review_checkout(self):
         checkout = self.root / "example"
         checkout.mkdir()

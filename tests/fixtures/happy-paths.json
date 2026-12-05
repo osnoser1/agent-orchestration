@@ -38,6 +38,13 @@
           {"orch": ["decide", "decision-plans/example.md", "review", "Use the current scope", "--source", "example-coordinator", "--now", "2026-11-20T21:00:00Z"], "response": "action: send the message above to example-owner"}
         ]
       }
+    },
+    {
+      "steps": {
+        "prod-check-empty-gate-index": [
+          {"orch": ["prod-check", "--target", "prod.example", "--landed", "--repo", "gate-telemetry", "--assets", "gate-telemetry/pools.yaml"], "response": "action: delegate with production scope, rollback, and required evidence"}
+        ]
+      }
     }
   ]
 }

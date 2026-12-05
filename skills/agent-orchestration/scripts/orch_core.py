@@ -18,7 +18,7 @@
                     --event friction --ref ITEM --note TEXT [--repo NAME] [--category SLUG] [--severity P0-P3] | --event retro --repo NAME [--repo-dir DIR] [--phase start [--if-due [--closed-issue REF]] | --claim ID [--defer-rows N,...]]
   orch.py usage     --from SOURCE (--run-id ID --role R [--input FILE] | --sessions DIR [--since ISO] | --input FILE)
   orch.py export-sessions --from t3 --out FILE [--state-db FILE]
-  orch.py history   [--usage | --context] [--ref ITEM] [--last N] [--role implementer|reviewer|orchestrator [--by model,effort]] [--ledger F] [--assets F] [--catalog F]
+  orch.py history   [--usage | --context | --gates [--since ISO]] [--ref ITEM] [--last N] [--role implementer|reviewer|orchestrator [--by model,effort]] [--ledger F] [--assets F] [--catalog F]
   orch.py escalate  --role R --ref ITEM --current P:M@E --cause rework|findings|status --available ... [--findings N]
                     [--complexity C --risk R | --coordination 0|1|2] [--implementer P:M] [--approved --to P:M@E] [--dry-run]
                     [--ledger F] [--assets F] [--catalog F] [--now ISO]
@@ -52,6 +52,8 @@ Exit codes (only the final `action:` line carries the decision):
 Output caps lists at 10 by default. Use `--full` for every detail. `<command> --help` shows one example (tests/test_output_contract.py).
 """
 import argparse, fnmatch, glob, hashlib, json, os, re, shutil, subprocess, sys, tempfile
+from collections import Counter
+from statistics import median
 from difflib import SequenceMatcher, get_close_matches
 import io
 import posixpath
@@ -153,12 +155,12 @@ PREFERENCE_KEYS = (
     "review.after_cap_blocking", "review.after_cap_nonblocking", "review.max_self_passes",
     "review.cross_family_high_risk", "review.allow_authorized_exception", "review.authorized_exceptions", "review.legacy_item_refs",
     "owner_language", "prod_changes", "prod_window_override", "report_acks",
-    "retro.bypass_severity", "retro.max_groups_per_day", "retro.min_gap_hours",
+    "retro.gate_manual_clear_ratio", "retro.gate_min_resolved", "retro.bypass_severity", "retro.max_groups_per_day", "retro.min_gap_hours",
     "relative_reset_lag_minutes", "quota_reset_timezone",
     "board.close_after_days", "supervision.report_progress", "release.notify", "followups.expire_after_days",
 )
 QUALITY_CLAIM_EVENTS = ("stalled-tick", "board-nudge")
-NON_ATTEMPT_EVENTS = (*QUALITY_CLAIM_EVENTS, "escalate", "friction", "retro", "dispatch", "dispatch-check", "filing", "review-round", "self-review", "report", "implementation", "usage")
+NON_ATTEMPT_EVENTS = (*QUALITY_CLAIM_EVENTS, "escalate", "friction", "retro", "dispatch", "dispatch-check", "filing", "review-round", "self-review", "report", "implementation", "usage", "gate")
 REVIEW_RESULTS = ("clean", "findings", "regression", "design-gap")
 REVIEW_BLOCKING_CLASSES = ("regression-vs-base", "security", "data-loss")
 REVIEW_NONBLOCKING_CLASSES = ("follow-up", "accepted-risk")
@@ -1952,6 +1954,9 @@ def _action(text):
 
 def _orch_command(a, command, *args, preserve=(), executable=("orch.py",)):
     values = [str(value) for value in args]
+    if (command == "followups" and "ledger" not in preserve
+            and any(value == "--done" or value.startswith("--done=") for value in values)):
+        preserve = (*preserve, "ledger")
     for name in preserve:
         if (value := _opt_str(a, name)) is not None:
             values.extend(("--" + name.replace("_", "-"), value))
@@ -3001,7 +3006,7 @@ def _manual_reset_selection(res, provider, scoped=False):
             "action": _manual_reset_action(provider, res["action"], scoped=scoped)}
 
 
-def _eval_select(a, record_followups=True, manual_reset=False, assets_override=None, note_pending=False):
+def _eval_select(a, record_followups=True, manual_reset=False, assets_override=None, note_pending=False, gate=None):
     """Run select's exact filtering, ranking, fallback, and reviewer logic without printing."""
     now = get_now(_opt_str(a, "now"))
     ap = _opt_str(a, "assets") or def_assets()
@@ -3014,6 +3019,9 @@ def _eval_select(a, record_followups=True, manual_reset=False, assets_override=N
     def evaluate(snapshot, record):
         return _eval_selection(a, catalog, snapshot, now, ap, assets_exists, record, manual_reset)
 
+    if gate is not None:
+        gate.inputs = lambda: _selection_gate_inputs(a, assets, catalog)
+        gate.assets, gate.now = assets, now
     result = evaluate(assets, record_followups)
     if note_pending and result["kind"] != "error":
         stale = sum(_expired_followup(fu, assets, now)
@@ -3023,6 +3031,27 @@ def _eval_select(a, record_followups=True, manual_reset=False, assets_override=N
     if note_pending and result["kind"] != "error":
         result["lines"].extend(_pending_approval_notes(catalog, assets, evaluate, _review_discovery(a)))
     return result
+
+
+def _selection_gate_inputs(a, assets, catalog):
+    return {
+        "request": {name: getattr(a, name, None) for name in (
+            "role", "complexity", "risk", "coordination", "available", "review_discovery",
+            "implementer", "ui", "prefer_family", "fallback", "below_tier", "current",
+            "phase", "ladder", "max_escalations", "fail_on_low", "exclude_provider",
+            "exclude_model", "no_queue", "pool_busy", "pool_cap")},
+        "assets": {key: value for key, value in (assets or {}).items() if key in ("providers", "preferences")},
+        "models": catalog.get("models"),
+    }
+
+
+def _gate_resume_entries(path, ref, retry_after, *, needs=None):
+    if not retry_after and not needs:
+        return []
+    return [entry for entry in (_assets_at(path) or {}).get("followups") or []
+            if isinstance(entry, dict) and entry.get("kind") == "resume"
+            and entry.get("ref") == (ref or "current-task") and entry.get("after") == retry_after
+            and (needs is None or entry.get("needs") == needs)]
 
 
 def _pending_approval_notes(catalog, assets, evaluate, available=None):
@@ -3603,14 +3632,18 @@ def surface_cmd(a):
     print(f"surface: {surface}")
     print("role: orchestrator" if surface == "conversation" else "role: worker")
     print(f"rule: {rule}")
+    gate = _Gate(a, "surface", a.repo, assets=assets, root=root)
+    gate.inputs = {"rules": triggers, "policy": policy.get("Conversations"),
+                   "preference": _preference(assets, "new_conversations")}
     if surface == "subagent":
+        gate.passed()
         _action("delegate as subagent")
         return 0
     if not a.approved and (_preference(assets, "new_conversations") != "allow"
                            or policy.get("Conversations", "allow") != "allow"
                            or "Conversations" in loaded["invalid_fields"]):
-        _action("ask the owner to authorize a new orchestrator conversation; then rerun surface with --approved")
-        return 3
+        return gate.hold("conversation-approval", "ask the owner to authorize a new orchestrator conversation; then rerun surface with --approved")
+    gate.passed(manual="override" if a.approved else None)
     _action("launch orchestrator conversation via orch.py launch <spec>")
     return 0
 
@@ -3654,14 +3687,21 @@ def select(a):
         return 1
     if _selection_owner_answer(a, plan[0] if plan else None):
         return 0
-    res = _eval_select(a, record_followups=True, manual_reset=True, note_pending=True)
+    gate = _Gate(a, "select")
+    res = _eval_select(a, record_followups=True, manual_reset=True, note_pending=True, gate=gate)
     if rule := _opt_str(a, "surface_rule"):
         print(f"surface: {_rule_surface(rule)} ({rule})")
     for line in res["lines"]:
         print(line)
     if res["kind"] in ("stage", "queue_step", "hold", "ask", "gate", "stop"):
+        gate.retry_after = res.get("resume_iso")
+        followups = _gate_resume_entries(gate.ap, a.ref, gate.retry_after)
+        reason = res["kind"] if res["kind"] != "stop" else "stop-" + str(res["rc"])
+        gate.hold(reason, followups=followups)
         _selection_action(a, plan, res["action"])
     else:
+        if res["rc"] == 0:
+            gate.passed()
         _action(res["action"])
     return res["rc"]
 
@@ -3772,7 +3812,7 @@ def _check_dispatch(a, ap, assets, now, harness, *, worker=None, run=None):
         assets = _harness_config().effective_assets(_read_assets(ap), harness)
     mode = _preference(assets, "dispatch.verify", "check")
     if mode == "off":
-        return mode, [], [], None
+        return mode, [], [], None, None
     if mode != "check":
         raise ValueError("set preferences.dispatch.verify to check or off")
     expected = _dispatch_expected(a.expected)
@@ -3817,8 +3857,13 @@ def _check_dispatch(a, ap, assets, now, harness, *, worker=None, run=None):
         mismatches.extend(reason for reason in _dispatch_spend(a, catalog, assets, now, effective, expected, resolve)
                           if reason not in denied)
     mismatches.extend(denied)
+    gate_inputs = {"expected": expected, "reported": reported, "harness": harness,
+                   "spend": [_preference(assets, "approved_fast"), _preference(assets, "approved_emergency"),
+                             _preference(assets, "pay_per_use")],
+                   "metered_approved": _opt_bool(a, "pay_per_use_approved")}
     if _opt_bool(a, "resumed") and mismatches:
-        return "mismatch", mismatches, missing, _dispatch_reconfigure(harness, catalog, assets, raw, target, denied)
+        recovery = _dispatch_reconfigure(harness, catalog, assets, raw, target, denied)
+        return "mismatch", mismatches, missing, recovery, gate_inputs
     task = raw.get("task")
     cancel = None
     if harness == "t3" and isinstance(task, str) and len(task) <= 120 and RUN_ID.fullmatch(task):
@@ -3829,18 +3874,26 @@ def _check_dispatch(a, ap, assets, now, harness, *, worker=None, run=None):
         if isinstance(raw.get("run"), str) and len(raw["run"]) <= 120 and RUN_ID.fullmatch(raw["run"]):
             params["runId"] = raw["run"]
         cancel = "call t3_thread_interrupt " + json.dumps(params, separators=(",", ":"))
-    return ("mismatch" if mismatches else "unverified" if missing else "ok"), mismatches, missing, cancel
+    return ("mismatch" if mismatches else "unverified" if missing else "ok"), mismatches, missing, cancel, gate_inputs
 
 
 def _dispatch_result(a, ap, assets, now, check, ref, *, request=None, repo=None, success=None):
-    result, mismatches, missing, recovery = check
+    result, mismatches, missing, recovery, gate_inputs = check
+    aliases = _repo_aliases(assets)
+    repo = _alias_repo(_repo_key(repo), aliases) if repo else _log_repo(a, aliases)
+    gate = _Gate(a, "dispatch-check", ref, assets=assets, repo=repo, now=now)
+    gate.inputs = gate_inputs
     fields = mismatches or missing
     print(f"dispatch-check: {result}" + (f" ({', '.join(fields)})" if fields else ""))
     if result == "off":
+        gate.passed(manual="override")
         return 0, success or "none; dispatch verification is off"
-    aliases = _repo_aliases(assets)
+    if result == "mismatch":
+        gate.hold("spend-approval" if set(mismatches) & {"approved_fast", "approved_emergency", "pay_per_use"} else "settings-mismatch")
+    elif result == "ok":
+        gate.passed()
     row = {"event": "dispatch-check", "ts": now.isoformat(timespec="seconds"),
-           "repo": _alias_repo(_repo_key(repo), aliases) if repo else _log_repo(a, aliases),
+           "repo": repo,
            "ref": _clean_ref(ref), "result": result, "mismatches": mismatches, "missing": missing}
     if request:
         row["request"] = request
@@ -4102,8 +4155,9 @@ def _defer_refuse(res, ref, emit=_action):
     return 5
 
 
-def _defer_hold_or_stop(res, ap, ref, now, extra_lines=(), emit=_action):
+def _defer_hold_or_stop(res, ap, ref, now, gate, extra_lines=(), emit=_action):
     """Print hold/ask/stop output for `defer`, recording a `resume` follow-up for `ui_fallback: defer`; return 0."""
+    gate.retry_after = res.get("resume_iso")
     if res["kind"] == "hold" and res.get("pref_need"):
         pref_need = res["pref_need"]
         when = res["resume_iso"]
@@ -4114,12 +4168,14 @@ def _defer_hold_or_stop(res, ap, ref, now, extra_lines=(), emit=_action):
             print(line)
         print(rline)
         fu_msg = "follow-up in place: schedule its wakeup" if status == "in_place" else "follow-up recorded: schedule its wakeup"
+        gate.hold("preferred-model", followups=_gate_resume_entries(ap, ref, when, needs=pref_need))
         emit(f"hold until {when or 'the preferred model renews (time unknown)'} (preferred {pref_need} exhausted); {fu_msg}")
         return 0
     for line in res["lines"]:
         print(line)
     for line in extra_lines:
         print(line)
+    gate.hold(res["kind"], followups=_gate_resume_entries(ap, ref, gate.retry_after))
     emit(res["action"])
     return 0
 
@@ -4185,6 +4241,9 @@ def defer_cmd(a):
         status, line = _record_resume_lines(ap, ref, canon_needs, after, now, on_recovery=on_rec)
         print(line)
         fu_msg = "follow-up in place: schedule its wakeup" if status == "in_place" else "follow-up recorded: schedule its wakeup"
+        _Gate(a, "defer", ref, assets=assets, now=now).passed(manual="override")
+        work_gate = _Gate(a, "defer-work", ref, assets=assets, now=now)
+        work_gate.hold("owner-hold", followups=_gate_resume_entries(ap, ref, after, needs=canon_needs))
         emit(f"hold {ref} as the user asked; {fu_msg}")
         return 0
 
@@ -4276,6 +4335,15 @@ def defer_cmd(a):
         _action("rerun defer with valid --pool-busy <provider>=<N>[,<provider>/<group>=<N>] matching --available and assets.yaml")
         return 1
 
+    gate = _Gate(a, "defer", ref, assets=assets, now=now)
+    work_gate = _Gate(a, "defer-work", ref, assets=assets, now=now)
+    gate.inputs = work_gate.inputs = lambda: _selection_gate_inputs(a, assets, catalog)
+
+    def refuse(result):
+        work_gate.passed()
+        gate.hold("usable-selection")
+        return _defer_refuse(result, ref, emit)
+
     dispatch_kinds = ("dispatch", "dispatch_reviewer", "dispatch_orchestrator", "stage")
     if not capped_lookup:
         res = _eval_select(sel_a, record_followups=True)
@@ -4285,8 +4353,9 @@ def defer_cmd(a):
             _action(res["action"])
             return 1
         if res["kind"] in dispatch_kinds:
-            return _defer_refuse(res, ref, emit)
-        return _defer_hold_or_stop(res, ap, ref, now, emit=emit)
+            return refuse(res)
+        gate.passed()
+        return _defer_hold_or_stop(res, ap, ref, now, work_gate, emit=emit)
 
     # One or more pools are at cap: evaluate the full set first (dry, no follow-up write yet).
     res_all = _eval_select(sel_a, record_followups=False)
@@ -4302,13 +4371,14 @@ def defer_cmd(a):
         if res_real["kind"] == "ask" and capped_labels:
             cap_txt = ", ".join(f"{lbl} ({cnt}/{pool_cap})" for lbl, cnt in capped_labels)
             cap_notes = (f"note: pool(s) at cap: {cap_txt}",)
-        return _defer_hold_or_stop(res_real, ap, ref, now, extra_lines=cap_notes, emit=emit)
+        gate.passed()
+        return _defer_hold_or_stop(res_real, ap, ref, now, work_gate, extra_lines=cap_notes, emit=emit)
 
     # If the pool select picked (Phase 1 pool for stage) is NOT capped, refuse with that exact result.
     cap_hit = _cand_cap_match(res_all["candidate"], capped_lookup)
     if cap_hit is None:
         res_real = _eval_select(sel_a, record_followups=True)
-        return _defer_refuse(res_real, ref, emit)
+        return refuse(res_real)
 
     # The picked pool IS capped: accept a free-pool candidate only when it is no worse.
     if uncapped_pairs:
@@ -4316,12 +4386,14 @@ def defer_cmd(a):
         res_free_dry = _eval_select(free_a, record_followups=False)
         if _free_result_is_no_worse(res_all, res_free_dry):
             res_free = _eval_select(free_a, record_followups=True)
-            return _defer_refuse(res_free, ref, emit)
+            return refuse(res_free)
 
     # No equivalent uncapped pool would dispatch -> queue for the next batch on the capped pool.
     pool_label, busy_n = cap_hit
     for line in res_all["lines"]:
         print(line)
+    gate.passed()
+    work_gate.hold("pool-cap")
     emit(f"queue {ref} for the next batch (pool {pool_label} at cap {busy_n}/{pool_cap}); treat as a batch cap, not a quota wait")
     return 0
 
@@ -4647,12 +4719,14 @@ def launch_cmd(a):
         spec_dir = os.path.dirname(os.path.abspath(a.spec))
         repo_dir = os.path.normpath(os.path.join(spec_dir, os.path.expanduser(repo_dir)))
     policy = _project_options(repo_dir)
+    gate = _Gate(a, "launch", "spec-" + _gate_digest(os.path.realpath(a.spec))[:20], root=repo_dir, now=now)
     excluded = set(_opt_list(a, "exclude_provider"))
     assets = _assets_at(ap, validate=True) if os.path.exists(ap) else None
     avail = _harness_offers(assets, parsed["available"])
     if not avail:
         _cleanup_stale_payload(out_path)
-        _action("discover a model in a pool exposed by this harness and rerun launch")
+        gate.inputs = {"offers": []}
+        gate.hold("no-offers", "discover a model in a pool exposed by this harness and rerun launch")
         return 2
     avail = [pair for pair in avail if pair.partition(":")[0] not in excluded]
     if role == "reviewer":
@@ -4686,14 +4760,17 @@ def launch_cmd(a):
     complexity, risk, orch_tier, _, rubric_str = _classify_rubric(rubric, assets)
     avail_csv = ",".join(avail)
     avail_arg = avail_csv if len(avail_csv) <= 80 else "<available>"
+    gate.assets = assets
+    gate.inputs = lambda: {"offers": avail, "role": role, "rubric": rubric, "models": catalog.get("models"),
+                           "providers": _map(assets).get("providers"), "policy": policy}
 
     def _fail_non_dispatch(notes_list, sel_cmd):
         for pn in pre_notes:
             print(pn)
         _print_notes(notes_list)
         _cleanup_stale_payload(out_path)
-        _action(f"run {sel_cmd} and follow its action line; launch only resolves a dispatchable model")
-        return 3
+        return gate.hold("no-dispatchable-model",
+                         f"run {sel_cmd} and follow its action line; launch only resolves a dispatchable model")
 
     same_rungs, switch_rung, max_esc, notes, rev_pick, rev_rt, rev_impl = [], None, 2, [], None, None, None
     native_review = False
@@ -4801,6 +4878,7 @@ def launch_cmd(a):
             _action(str(exc))
             return 1
         if run_resume is not None:
+            gate.passed()
             return _run_scheduled_codex_resume(resume, payload)
     try:
         if os.path.dirname(os.path.abspath(out_path)):
@@ -4859,6 +4937,7 @@ def launch_cmd(a):
         act_full = f"call t3_thread_launch with the JSON in the payload: path above; then {verify}"
     if is_codex:
         act_full = f"run command from the payload, record thread.started.thread_id, then {verify}"
+    gate.passed()
     _action(act_full)
     return 0
 
@@ -6738,6 +6817,7 @@ def followups_cmd(a):
             _action(f"archived {len(affected)} follow-up(s); use orch.py followups --restore <ref> to recover an entry"
                     if affected else "no stale follow-ups to archive")
         else:
+            _gate_followups_cleared(a, affected, now)
             _action(f"cleared {len(affected)} followup(s) for {done_ref}")
         return 0
 
@@ -7190,7 +7270,7 @@ def _prepare_landing(a, repo_dir):
     return LandingPreflight(item, current, coordinates, saved)
 
 
-def _finish_landing(a, prepared: LandingPreflight, repo, inputs, evidence, action, adapter_attestation):
+def _finish_landing(a, prepared: LandingPreflight, repo, inputs, evidence, action, adapter_attestation, gate):
     _, current, coordinates, saved = prepared
     decision: LandingDecision = dict(version=1, decision="land", **coordinates, base=a.base, ledger_repo=repo,
                                      policy=_landing_fingerprint(inputs), evidence=_landing_fingerprint(evidence))
@@ -7203,20 +7283,22 @@ def _finish_landing(a, prepared: LandingPreflight, repo, inputs, evidence, actio
             else:
                 operation = "merge" if a.adapter == "github" else "queue or merge"
                 next_step = f"pass the receipt to land-check --receipt FILE --operation {operation}"
-            _action(next_step + suffix)
+            final_action = next_step + suffix
         else:
             if saved != decision:
                 raise ValueError("receipt does not match current policy or evidence; rerun land-check --write-receipt")
             if _landing_forge_call(a, "read", attestation=adapter_attestation) != current:
                 raise ValueError("forge range changed before execution; rerun land-check --write-receipt")
             _landing_forge_call(a, a.operation, current, attestation=adapter_attestation)
-            _action(("queued" if a.operation == "queue" else "merged") + suffix)
+            final_action = ("queued" if a.operation == "queue" else "merged") + suffix
     except OSError:
-        _action("hold landing; make the landing receipt path writable")
-        return 3
+        gate.inputs = None
+        return gate.hold("receipt-unwritable", "hold landing; make the landing receipt path writable")
     except ValueError as exc:
-        _action(f"hold landing; {exc}")
-        return 3
+        gate.inputs = None
+        return gate.hold("receipt-or-forge", f"hold landing; {exc}")
+    gate.passed()
+    _action(final_action)
     return 0
 
 
@@ -7225,9 +7307,11 @@ def land_check_cmd(a):
     ap = _opt_str(a, "assets") or def_assets()
     cpath = _opt_str(a, "catalog") or DEF_CATALOG
     repo_dir = os.path.expanduser(_opt_str(a, "repo") or _default_repo_dir())
+    gate_id = f"land-check-{a.operation}" if _opt_str(a, "operation") else "land-check"
+    gate = _Gate(a, gate_id, _opt_str(a, "target") or a.ref, root=repo_dir)
+    blocking_followups = []
     if not os.path.isdir(repo_dir):
-        _action("hold landing; pass a readable checkout with --repo")
-        return 3
+        return gate.hold("checkout-unreadable", "hold landing; pass a readable checkout with --repo")
     repo_dir = _default_repo_dir(repo_dir)
     prepared = None
     receipt_mode = any(_opt_str(a, option) for option in (
@@ -7238,91 +7322,91 @@ def land_check_cmd(a):
         loaded = _load_repo_policy(repo_dir, check_fs=False, decode_errors="strict",
                                    base_tip=prepared.state["base"] if prepared is not None else None)
     except ValueError as exc:
-        _action(f"hold landing; {exc}")
-        return 3
+        return gate.hold("preflight", f"hold landing; {exc}")
     item = prepared.item if prepared is not None else None
     if prepared is not None and loaded["errors"]:
+        gate.hold("base-policy")
         _action("hold landing; repair live base policy: " + _shown(loaded["errors"][0], 180))
         return 3
     if loaded.get("read_error"):
-        _action("hold landing; make repo policy readable")
-        return 3
+        return gate.hold("policy-unreadable", "hold landing; make repo policy readable")
     invalid = [key for key in REVIEW_GATE_FIELDS if key in loaded["invalid_fields"]]
     if invalid:
-        _action(f"hold landing; repair {', '.join(invalid)} in repo policy")
-        return 3
+        return gate.hold("review-policy", f"hold landing; repair {', '.join(invalid)} in repo policy")
     policy = loaded["parsed"]
     raw_assets = _read_assets(ap)
     assets = _asset_view(raw_assets)
+    gate.assets, gate.root = assets, repo_dir
     if receipt_mode and _has_scoped_legacy_item_refs(raw_assets):
-        _action(f"hold landing; {_LEGACY_REFS_BASE_ONLY}")
-        return 3
+        return gate.hold("association-scope", f"hold landing; {_LEGACY_REFS_BASE_ONLY}")
     preference_signal = _review_signal(_preference(assets, "review.signal", "none"))
     if preference_signal is None:
-        _action("hold landing; repair preferences.review.signal in assets.yaml")
-        return 3
+        return gate.hold("signal-policy", "hold landing; repair preferences.review.signal in assets.yaml")
     signal = policy.get("Review-signal", preference_signal)
     adapter = _opt_str(a, "adapter")
     if adapter == "github" and signal != "none":
-        _action("hold landing; use a trusted executable adapter or --forge-state process to verify the live review signal")
-        return 3
+        return gate.hold("adapter-signal", "hold landing; use a trusted executable adapter or --forge-state process to verify the live review signal")
     attestation = _read_review_attestation(a) if signal != "none" else {}
     adapter_attestation = attestation if adapter and signal != "none" else None
     if adapter_attestation is not None:
         if adapter_attestation.get("signal") != signal:
-            _action("hold landing; supply a current review attestation for the configured signal to the trusted executable adapter")
-            return 3
+            return gate.hold("adapter-attestation", "hold landing; supply a current review attestation for the configured signal to the trusted executable adapter")
         try:
             if _landing_forge_call(a, "read", attestation=adapter_attestation) != prepared.state:
                 raise ValueError("forge range changed while verifying the live review attestation; rerun land-check")
         except ValueError as exc:
-            _action(f"hold landing; {exc}")
-            return 3
+            return gate.hold("forge-attestation", f"hold landing; {exc}")
     ref = item.ref if item is not None else _clean_ref(a.ref)
     now = get_now(_opt_str(a, "now"))
     aliases = _repo_aliases(assets)
     explicit = _opt_str(a, "repo_name")
     if explicit is not None and not _typed_process_field("Repo-name", explicit.strip()):
-        _action("hold landing; pass a canonical repository name or alias with --repo-name")
-        return 3
+        return gate.hold("repo-name", "hold landing; pass a canonical repository name or alias with --repo-name")
     requested_repo = _alias_repo(_repo_key(explicit), aliases) if explicit else None
     if item is not None:
         repo = _alias_repo(policy.get("Repo-name") or item.repo.rsplit("/", 1)[-1], aliases)
         if requested_repo and requested_repo != repo:
-            _action("hold landing; use the trusted base repository identity for the review ledger")
-            return 3
+            return gate.hold("repo-identity", "hold landing; use the trusted base repository identity for the review ledger")
     else:
         repo = requested_repo or _log_repo(None, aliases, repo_dir)
     legacy_item = None
     approval_assets = assets
+    gate.repo, gate.now = repo, now
     if item is not None:
         approval_assets = raw_assets
         associations = _preference(raw_assets, "review.legacy_item_refs", {})
         by_label = _legacy_item_refs(associations)
         if by_label is None:
-            _action("hold landing; repair preferences.review.legacy_item_refs in assets.yaml")
-            return 3
+            return gate.hold("association-policy", "hold landing; repair preferences.review.legacy_item_refs in assets.yaml")
         legacy_item = next((associations[owner_item.ref] for owner_item in by_label.values()
                             if owner_item.policy_key == item.policy_key), None)
         if legacy_item and legacy_item["repo"] != repo:
-            _action("hold landing; use the ledger repository in the owner's legacy item association")
-            return 3
+            return gate.hold("association-repo", "hold landing; use the ledger repository in the owner's legacy item association")
+        if legacy_item:
+            gate.grants["association"] = _landing_fingerprint(legacy_item)
     path = _opt_str(a, "ledger") or def_ledger(ap)
     options = _review_options(assets, policy)
     cross_family_pref = _preference(assets, "review.cross_family_high_risk", False)
     if (not isinstance(cross_family_pref, bool) and options["scoped_cross_family_requirement"] is None
             and "cross_family_high_risk" not in _map(policy.get("Review-options"))):
-        _action("hold landing; repair preferences.review.cross_family_high_risk in assets.yaml")
-        return 3
+        return gate.hold("family-policy", "hold landing; repair preferences.review.cross_family_high_risk in assets.yaml")
     if options["cross_family_high_risk"] and "High risk" in loaded["invalid_fields"]:
-        _action("hold landing; repair High risk in repo policy")
-        return 3
+        return gate.hold("risk-policy", "hold landing; repair High risk in repo policy")
     try:
         required = options["cross_family_high_risk"] and _landing_high_risk(a, repo_dir, policy)
     except ValueError as exc:
-        _action(f"hold landing; {exc}")
-        return 3
+        return gate.hold("risk-evidence", f"hold landing; {exc}")
+    available = _review_discovery(a)
+    gate.inputs = {
+        "operation": _opt_str(a, "operation"), "risk": a.risk, "required": required,
+        "base": _opt_str(a, "base"), "head": _opt_str(a, "head"),
+        "forge": prepared.state if prepared is not None else None,
+        "receipt": prepared.saved if prepared is not None else None,
+        "signal": signal, "options": options, "attestation": attestation,
+        "available": available, "association": legacy_item,
+    }
     if required and (not repo or not _opt_str(a, "base")):
+        gate.hold("missing-range")
         _action("hold landing; pass the current --base and a checkout with a canonical repo name")
         return 3
     strict = signal != "none" or _opt_str(a, "base") is not None
@@ -7331,11 +7415,10 @@ def land_check_cmd(a):
                             validate=required, legacy=item is None) if repo else []
         reviews, head = _landing_review(a, repo_dir, rows, allow_empty=required and signal == "none")
     except (OSError, UnicodeError):
-        _action("hold landing; restore access to the review ledger")
-        return 3
+        return gate.hold("review-ledger", "hold landing; restore access to the review ledger")
     except ValueError as exc:
-        _action(f"hold landing; {exc}")
-        return 3
+        return gate.hold("review-evidence", f"hold landing; {exc}")
+    gate.inputs.update(rows=rows, reviewed_head=head)
     ready, blocked = [], []
     for n, row in reviews:
         if _review_outcome(row, n, options) in ("clean", "nonblocking"):
@@ -7345,9 +7428,7 @@ def land_check_cmd(a):
     if blocked:
         for line in _capped([f"review findings: {_shown(row.get('run_id') or 'unrecorded', 100)}" for row in blocked]):
             print(line)
-        _action("hold landing; follow review-round for the findings on this range")
-        return 3
-    available = _review_discovery(a)
+        return gate.hold("review-findings", "hold landing; follow review-round for the findings on this range")
     catalog, attested, qualifying = None, {}, None
     if signal != "none":
         catalog = load_catalog_with_local(cpath, ap) if os.path.exists(cpath) else {"models": []}
@@ -7359,12 +7440,11 @@ def land_check_cmd(a):
                                                       item=item, same_family=same_family))}
         if not attested:
             if single_family and same_family is None and any(row.get("author_family") == single_family for row in ready):
-                _action("hold landing; defer until discovery exposes another family and verify the review attestation")
+                return gate.hold("attestation-family", "hold landing; defer until discovery exposes another family and verify the review attestation")
             else:
                 description = "cross-family review" if available is None else "independent review"
                 scope = "this forge item and exact head" if item is not None else "this exact head"
-                _action(f"hold landing; verify the {description} attestation for {scope}")
-            return 3
+                return gate.hold("review-attestation", f"hold landing; verify the {description} attestation for {scope}")
         ready = [row for row in ready if id(row) in attested]
     if required or any(row.get("family") for row in ready):
         try:
@@ -7374,15 +7454,19 @@ def land_check_cmd(a):
                                           required, signal, available, approvals=approvals, legacy_item=legacy_item,
                                           legacy=item is None)
         except (OSError, UnicodeError):
-            _action("hold landing; restore access to the implementation ledger and catalog")
-            return 3
+            return gate.hold("implementation-ledger", "hold landing; restore access to the implementation ledger and catalog")
         except ValueError as exc:
+            gate.hold("review-required")
             _action(f"hold landing; {exc}")
             return 3
     check_followups = (a.risk == "high" and not required) or (prepared is not None and required)
 
+    if qualifying and "exception" in qualifying:
+        gate.grants["exception"] = _landing_fingerprint(qualifying["exception"])
+
     def approve(action="land now"):
         if prepared is None:
+            gate.passed()
             _action(action)
             return 0
         selected = qualifying or {"reviews": ready}
@@ -7401,7 +7485,7 @@ def land_check_cmd(a):
             inputs.update(hold_hours=hold_hours, followups=[fu for fu, _, _ in fus], landing_action=action)
         evidence = {"selected": selected, "rounds": rows,
                     "attestations": [attested[id(row)] for row in ready if id(row) in attested]}
-        return _finish_landing(a, prepared, repo, inputs, evidence, action, adapter_attestation)
+        return _finish_landing(a, prepared, repo, inputs, evidence, action, adapter_attestation, gate)
 
     if not check_followups:
         return approve()
@@ -7415,6 +7499,7 @@ def land_check_cmd(a):
         try:
             fus = _forge_landing_followups(all_fus, item, by_label)
         except ValueError as exc:
+            gate.hold("followup-association")
             _action(f"hold landing; {exc}")
             return 3
     else:
@@ -7444,10 +7529,12 @@ def land_check_cmd(a):
             status = "usable now"
             usable_pick = usable_pick or need
             usable_refs.append(stored_ref)
+            blocking_followups.append((fu, None))
         elif dt is not None:
             status = f"renews {dt.isoformat(timespec='seconds')}"
             if dt <= cutoff:
                 soon_dts.append(dt)
+                blocking_followups.append((fu, dt.isoformat()))
             else:
                 later_picks.append((dt, need, stored_ref))
         else:
@@ -7468,6 +7555,10 @@ def land_check_cmd(a):
     if usable_pick is not None and not _FULL and len(details) > 1:
         first = next(line for line in details if " — usable now" in line)
         details = [f"{first}; {_more(len(details) - 1)}"]
+    if blocking_followups:
+        gate.inputs["blocking_followups"] = [(_gate_followup(fu), reset) for fu, reset in blocking_followups]
+        reason = "review-followup-ready" if usable_refs else "review-followup-reset"
+        gate.hold(reason, followups=[fu for fu, _ in blocking_followups])
     for line in _capped(details):
         print(line)
     if usable_pick is not None:
@@ -7511,6 +7602,255 @@ def _append_ledger(ledger_path, entry, dedup_keys=()):
         with open(ledger_path, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(entry, separators=(",", ":")) + "\n")
     return True
+
+
+_GATE_RESOLUTIONS = {
+    "resolved-changed": "auto",
+    "resolved-followups-done": "manual",
+    "resolved-exception": "manual",
+    "resolved-association": "manual",
+    "resolved-override": "manual",
+    "resolved-unchanged": "manual",
+    "resolved-unclassified": "unclassified",
+}
+
+
+def _gate_label(value):
+    """Retain structured issue/PR refs and hash other labels."""
+    value = (value or "").strip()
+    qualified = _LANDING_ITEM.fullmatch(value) or _LEGACY_QUALIFIED_REF.fullmatch(value)
+    safe = (re.fullmatch(r"[1-9][0-9]*", qualified["item"]) if qualified
+            else re.fullmatch(r"(?:PR-|#)[1-9][0-9]*", value, re.I))
+    if len(value) <= 160 and safe and not _SECRETISH.search(value):
+        return value
+    return "item-" + _landing_fingerprint(value)[:24] if value else "unreferenced"
+
+
+def _gate_repo_label(value):
+    if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", value) and not _SECRETISH.search(value):
+        return value
+    return _gate_label(value)
+
+
+def _gate_digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()
+
+
+def _gate_followup(entry):
+    # Observation/archive timestamps are bookkeeping and may be added by --done.
+    return _gate_digest({k: entry.get(k) for k in ("ref", "kind", "needs", "after", "on_recovery", "fail_on_low")})
+
+
+_GATE_RECORD_WARNING = "note: gate telemetry could not be recorded; restore the local ledger and gate index"
+
+
+def _valid_gate_entry(key, entry):
+    if not isinstance(entry, dict):
+        return False
+    gate, ref, reason, inputs, grants, followups = (entry.get(k) for k in
+        ("gate", "ref", "reason", "inputs", "grants", "followups"))
+    if not all(isinstance(value, str) for value in (gate, ref, reason)):
+        return False
+    repo, _, item = ref.partition("/")
+    return (key == f"{gate}:{ref}" and bool(re.fullmatch(r"[a-z][a-z0-9_-]*", gate))
+            and _gate_repo_label(repo) == repo
+            and (item == "unreferenced" or bool(re.fullmatch(r"item-[0-9a-f]{24}", item)) or _gate_label(item) == item)
+            and bool(re.fullmatch(r"[a-z][a-z0-9_-]*", reason))
+            and (inputs is None or isinstance(inputs, str)) and isinstance(grants, dict)
+            and isinstance(followups, list)
+            and all(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) for value in followups))
+
+
+@contextmanager
+def _gate_state(path, *, create=False):
+    index = os.path.realpath(path) + ".gates.json"
+    if create:
+        os.makedirs(os.path.dirname(index), exist_ok=True)
+    elif not os.path.exists(index):
+        yield None
+        return
+    with _file_lock(index + ".lock"):
+        try:
+            with open(index, encoding="utf-8") as fh:
+                loaded = json.load(fh)
+        except FileNotFoundError:
+            loaded = {}
+        except (ValueError, RecursionError):
+            loaded = None
+        state = ({key: entry for key, entry in loaded.items() if _valid_gate_entry(key, entry)}
+                 if isinstance(loaded, dict) else {})
+        if state != loaded:
+            print("note: invalid gate index entries ignored")
+        yield state
+        if not state:
+            with suppress(FileNotFoundError):
+                os.unlink(index)
+        elif state != loaded:
+            _atomic_text(index, json.dumps(state, separators=(",", ":")) + "\n", mode=0o600)
+
+
+def _append_gate(path, gate, ref, reason, now):
+    _append_ledger(path, {"event": "gate", "gate": gate, "ref": ref, "reason": reason,
+                          "ts": now.isoformat(timespec="seconds")})
+
+
+class _Gate:
+    """Record decisions outside the gate itself. Only the pending index holds input digests."""
+
+    def __init__(self, a, gate, ref=None, *, assets=None, repo=None, root=None, now=None):
+        ap = _opt_str(a, "assets") or def_assets()
+        self.path = os.path.expanduser(_opt_str(a, "ledger") or def_ledger(ap))
+        self.ap, self.a, self.gate = ap, a, gate
+        self.label = _opt_str(a, "ref") if ref is None else ref
+        self.assets, self.repo, self.root, self.now = assets, repo, root, now
+        self.inputs = None
+        self.retry_after = None
+        self.grants = {}
+
+    def _key(self):
+        assets = self.assets
+        if self.repo is None and assets is None:
+            with suppress(_AssetsReadError, OSError, ValueError):
+                assets = _assets_at(self.ap)
+        aliases = _repo_aliases(assets)
+        repo = _alias_repo(_repo_key(self.repo), aliases) if self.repo else _log_repo(None, aliases, self.root)
+        if not repo:
+            checkout = _repo_key(os.path.abspath(self.root or os.getcwd()))
+            repo = _alias_repo(checkout, aliases)
+        return self.gate, f"{_gate_repo_label(repo)}/{_gate_label(self.label)}"
+
+    def _record(self, reason, followups=(), manual=None):
+        try:
+            with _gate_state(self.path, create=reason is not None) as state:
+                if reason is None and not state:
+                    return
+                gate, ref = self._key()
+                key = f"{gate}:{ref}"
+                previous = state.get(key)
+                if reason is None and previous is None:
+                    return
+                now = self.now or get_now(_opt_str(self.a, "now"))
+                inputs = self.inputs() if callable(self.inputs) else self.inputs
+                fingerprint = _gate_digest(inputs) if inputs is not None else None
+                if reason is not None:
+                    state[key] = {
+                        "gate": gate, "ref": ref, "reason": reason, "inputs": fingerprint, "grants": self.grants,
+                        "retry_after": self.retry_after,
+                        "followups": sorted(_gate_followup(entry) for entry in followups),
+                    }
+                    if previous is None or (previous["reason"], previous["inputs"]) != (reason, fingerprint):
+                        _append_gate(self.path, gate, ref, reason, now)
+                    return
+                _append_gate(self.path, gate, ref, self._resolution(previous, fingerprint, now, manual), now)
+                del state[key]
+        except Exception:
+            print(_GATE_RECORD_WARNING)
+
+    def _resolution(self, previous, fingerprint, now, manual):
+        if manual:
+            return f"resolved-{manual}"
+        for kind in ("exception", "association", "override"):
+            value = self.grants.get(kind)
+            if value == "metered-approval" and previous.get("reason") != "spend-approval":
+                continue
+            if value is not None and previous["grants"].get(kind) != value:
+                return f"resolved-{kind}"
+        if (deadline := _ts({"ts": previous.get("retry_after")})) and now >= deadline:
+            return "resolved-changed"
+        if fingerprint is None or previous["inputs"] is None:
+            return "resolved-unclassified"
+        return "resolved-unchanged" if fingerprint == previous["inputs"] else "resolved-changed"
+
+    def hold(self, reason, action=None, *, followups=()):
+        self._record(reason, followups)
+        if action is not None:
+            _action(action)
+        return 3
+
+    def passed(self, *, manual=None):
+        self._record(None, manual=manual)
+
+
+def _gate_followups_cleared(a, entries, now, *, reason="resolved-followups-done"):
+    """Record removals after commit. Use resolved-association when rekeying a blocker."""
+    if not entries:
+        return
+    try:
+        if reason not in ("resolved-followups-done", "resolved-association"):
+            raise ValueError("invalid follow-up resolution reason")
+        path = os.path.expanduser(_opt_str(a, "ledger") or def_ledger(_opt_str(a, "assets")))
+        cleared = Counter(_gate_followup(entry) for entry in entries)
+        with _gate_state(path) as state:
+            for key, previous in list((state or {}).items()):
+                held = Counter(previous["followups"])
+                remaining = held - cleared
+                if remaining == held:
+                    continue
+                if remaining:
+                    state[key] = {**previous, "followups": sorted(remaining.elements())}
+                else:
+                    _append_gate(path, previous["gate"], previous["ref"], reason, now)
+                    del state[key]
+    except Exception:
+        print(_GATE_RECORD_WARNING)
+
+
+def _gate_stats(path, *, since=None, repo=None, ref=None):
+    stats, pending = {}, {}
+    prefix = _gate_repo_label(repo) + "/" if repo else None
+    item_filter = _gate_label(ref) if ref else None
+    for _, row in _ledger_entries(path, strict=True):
+        if row.get("event") != "gate":
+            continue
+        gate, item, reason = (row.get(key) for key in ("gate", "ref", "reason"))
+        stamp = _ts(row, require_offset=True)
+        if not stamp or not all(isinstance(value, str) for value in (gate, item, reason)):
+            continue
+        if (prefix and not item.startswith(prefix)) or (item_filter and item.partition("/")[2] != item_filter):
+            continue
+        key = gate, item
+        if outcome := _GATE_RESOLUTIONS.get(reason):
+            held = pending.pop(key, None)
+            if held is not None and (since is None or held >= since):
+                metrics = stats[gate]
+                metrics[outcome] += 1
+                if reason == "resolved-unchanged":
+                    metrics["unchanged"] += 1
+                metrics["waits"].append(max(0, (stamp - held).total_seconds()))
+        elif key not in pending:
+            pending[key] = stamp
+            if since is None or stamp >= since:
+                metrics = stats.setdefault(gate, {"holds": 0, "auto": 0, "manual": 0, "unchanged": 0,
+                                                  "unclassified": 0, "waits": []})
+                metrics["holds"] += 1
+    return stats
+
+
+def _gate_history(a, ledger_path, assets_path):
+    since = _ts({"ts": _opt_str(a, "since")}, require_offset=True)
+    if _opt_str(a, "since") is not None and since is None:
+        _action("pass an ISO timestamp with a UTC offset to --since")
+        return 1
+    repo = _opt_str(a, "repo")
+    if repo is not None:
+        if not _typed_process_field("Repo-name", repo):
+            _action("pass a canonical repository name or alias to --repo")
+            return 1
+        repo = _alias_repo(_repo_key(repo), _repo_aliases(_assets_at(assets_path)))
+    try:
+        stats = _gate_stats(ledger_path, since=since, repo=repo, ref=_opt_str(a, "ref"))
+    except (OSError, UnicodeError):
+        _action("restore access to the ledger and rerun history --gates")
+        return 1
+    for gate, metrics in sorted(stats.items()):
+        holds, auto, manual, unclassified, waits = (metrics[k] for k in ("holds", "auto", "manual", "unclassified", "waits"))
+        wait = f"{median(waits):g}s" if waits else "n/a"
+        unchanged = f" ({metrics['unchanged']} unchanged-input)" if metrics["unchanged"] else ""
+        unknown = f", unclassified {unclassified}" if unclassified else ""
+        print(f"{gate}: holds {holds}, auto-resolved {auto}, manually cleared {manual}{unchanged}{unknown}, "
+              f"open {holds - auto - manual - unclassified}, median wait {wait}")
+    print("ok: gate history" if stats else "ok: no gate holds in this window")
+    return 0
 
 
 _QUALITY_CLAIM_WARNING = "quality claim telemetry could not be written; restore usage ledger access for future claims"
@@ -8408,6 +8748,8 @@ def review_round_cmd(a):
     policy = _project_options(repo_dir) if use_local_policy else {}
     options = _review_options(assets, policy)
     self_limit = options["max_self_passes"]
+    now = get_now(_opt_str(a, "now"))
+    gate = _Gate(a, "review-round", a.ref, assets=assets, repo=repo, now=now)
     try:
         ref = _review_checkout_ref(repo_dir, a.ref)
         row = {"repo": repo, "ref": ref, "run_id": a.run_id}
@@ -8423,7 +8765,7 @@ def review_round_cmd(a):
                 row["finding_classes"] = counts
             if a.resolves:
                 row["resolves"] = list(dict.fromkeys(a.resolves))
-        n, recorded = _record_review(path, row, get_now(_opt_str(a, "now")), self_limit, aliases, repo_dir)
+        n, recorded = _record_review(path, row, now, self_limit, aliases, repo_dir)
     except (OSError, UnicodeError):
         _action("restore ledger access before recording the review round")
         return 1
@@ -8449,10 +8791,13 @@ def review_round_cmd(a):
         dirty = ", dirty tree" if recorded.get("dirty") else ""
         print(f"evidence: {delta or recorded['base']}..{recorded['head']} ({scope}{dirty})")
     outcome = _review_outcome(recorded, n, options)
+    gate.inputs = {"review": row, "options": options, "round": n}
     if recorded.get("dirty") and outcome in ("clean", "nonblocking"):
-        _action("review the committed range from a clean tree before landing")
+        gate.hold("dirty-range", "review the committed range from a clean tree before landing")
         return 0
     if outcome == "nonblocking":
+        gate.passed(manual="override" if recorded["finding_classes"].get("accepted-risk")
+                    and "accepted-risk" in options["after_cap_nonblocking"] else None)
         counts = recorded["finding_classes"]
         accepted = counts.get("accepted-risk", 0) if "accepted-risk" in options["after_cap_nonblocking"] else 0
         issues = sum(counts.values()) - accepted
@@ -8465,6 +8810,10 @@ def review_round_cmd(a):
         "redesign": "stop-and-redesign; report the finding and round evidence to the orchestrator",
         "continue": "fix the findings and re-review the delta",
     }
+    if outcome == "clean":
+        gate.passed()
+    else:
+        gate.hold(outcome)
     _action(actions[outcome])
     return 0
 
@@ -8679,7 +9028,7 @@ def _ledger_gaps(path, pdir, repo, aliases, cutoff=(-1, None)):
         findings.setdefault(reason, []).append(detail)
 
     for pos, row in _ledger_entries(path, strict=True):
-        if row.get("event") in ("usage", *QUALITY_CLAIM_EVENTS):
+        if row.get("event") in ("gate", "usage", *QUALITY_CLAIM_EVENTS):
             continue
         name = row.get("repo")
         mapped = _alias_repo(name, aliases)
@@ -8753,7 +9102,7 @@ def _ledger_daily(path, repo, aliases, now, assets, project):
     previous = today.date() - timedelta(days=1)
     counts = {}
     for _, row in _ledger_entries(path, strict=True):
-        if row.get("event") in ("usage", *QUALITY_CLAIM_EVENTS):
+        if row.get("event") in ("gate", "usage", *QUALITY_CLAIM_EVENTS):
             continue
         stamp = _ts(row)
         name = _alias_repo(row.get("repo"), aliases)
@@ -8836,6 +9185,9 @@ def _retro_options(assets, policy):
     project = _map(policy.get("Retro"))
     valid = _PROCESS_MAPS["Retro"]
     return {
+        "gate_min_resolved": _process_option(project, "gate_min_resolved", _preference(assets, "retro.gate_min_resolved"), 3),
+        "gate_manual_clear_ratio": _process_option(project, "gate_manual_clear_ratio",
+                                                    _preference(assets, "retro.gate_manual_clear_ratio"), 0.3, _RATIO),
         "cap": _process_option(project, "max_groups_per_day", _preference(assets, "retro.max_groups_per_day"), RETRO_DAILY_CAP),
         "gap": _process_option(project, "min_gap_hours", _preference(assets, "retro.min_gap_hours"), 6, valid["min_gap_hours"]),
         "urgent": _process_option(project, "bypass_severity", _preference(assets, "retro.bypass_severity"), "high", valid["bypass_severity"]),
@@ -9042,6 +9394,18 @@ def _retro_file(a, repo, path, now, cfg, events, recent):
     return 0
 
 
+def _report_gate_friction(path, repo, since, cfg):
+    flagged = False
+    threshold = cfg["gate_manual_clear_ratio"]
+    for gate, metrics in sorted(_gate_stats(path, repo=repo, since=since).items()):
+        manual = metrics["manual"]
+        resolved = manual + metrics["auto"]
+        if resolved >= cfg["gate_min_resolved"] and manual / resolved > threshold:
+            print(f"gate friction: {gate} manual clears {manual}/{resolved} ({100 * manual / resolved:g}% > {100 * threshold:g}%)")
+            flagged = True
+    return flagged
+
+
 def retro_check_cmd(a):
     """Check eligibility, or atomically count and link a filing or dispatch for the repo."""
     _begin(a)
@@ -9077,6 +9441,11 @@ def retro_check_cmd(a):
         return 1
     name = _shown(repo)
     marker, since, rows, cutoff = _retro_state(ledger_path, repo)
+    try:
+        gate_friction = _report_gate_friction(ledger_path, repo, _ts({"ts": since}), cfg)
+    except (OSError, UnicodeError):
+        _action("restore access to the gate ledger and rerun retro-check")
+        return 1
     started = _live_retro_start(marker, now)
     if claim and (not started or marker.get("claim") != claim):
         _action("pass the active retro's --claim or start a fresh retro")
@@ -9105,6 +9474,8 @@ def retro_check_cmd(a):
         for r in rows:
             excerpt = f" — {r['error_excerpt']}" if r.get("error_excerpt") else ""
             print(f"  row {r['line']}: {r.get('ts')} {r.get('severity')} {r.get('category')} {r.get('ref')}: {r.get('note')}{excerpt}")
+    if gate_friction:
+        tail += "; review gate clears in the next retro (history --gates)"
     if claim:
         _action("inspect this claim's unlinked friction and reserve each verified group before filing" + tail)
         return 0
@@ -9119,8 +9490,9 @@ def retro_check_cmd(a):
         return 0
     levels = f", no {bands}; a retro starts at {RETRO_MIN_ROWS} or any {bands}" if bands else f"; a retro starts at {RETRO_MIN_ROWS} rows"
     status = f"no retro for {name} yet ({len(rows)} new friction row(s){levels})"
-    if audit:
-        _action(f"{audit}; {status}")
+    if audit or gate_friction:
+        _action((f"{audit}; " if audit else "") + status + (
+            "; review gate clears in the next retro (history --gates)" if gate_friction else ""))
     else:
         print(f"ok: {status}")
     return 0
@@ -9789,6 +10161,14 @@ def _history_report(a, ap):
     want_role = _opt_str(a, "role")
     if isinstance(getattr(a, "quality_events", None), bool) and not _opt_bool(a, "context"):
         _action("use --quality-events or --no-quality-events with history --context")
+        return 1
+    if _opt_bool(a, "gates"):
+        if last is not None or want_role or _opt_bool(a, "hide_amounts") or _opt_str(a, "by") is not None:
+            _action("use history --gates with optional --since, --repo, or --ref")
+            return 1
+        return _gate_history(a, ledger_path, ap)
+    if _opt_str(a, "since") is not None or _opt_str(a, "repo") is not None:
+        _action("use --since and --repo with history --gates")
         return 1
     if _opt_bool(a, "usage") or _opt_bool(a, "context"):
         return _usage_history(a, ledger_path, want_role, last, ap)
@@ -10565,9 +10945,9 @@ def _is_production_target(target, patterns):
 def prod_check_cmd(a):
     _begin(a)
     repo_dir = os.path.expanduser(a.repo) if a.repo is not None else _default_repo_dir()
+    gate = _Gate(a, "prod-check", a.target, root=repo_dir)
     if not os.path.isdir(repo_dir):
-        _action("hold production changes; pass an existing checkout with --repo")
-        return 3
+        return gate.hold("checkout-unreadable", "hold production changes; pass an existing checkout with --repo")
     incident = (a.active_incident or "").strip()
     if a.active_incident is not None and not incident:
         _action("provide the active incident ID with --active-incident or omit the flag")
@@ -10579,24 +10959,29 @@ def prod_check_cmd(a):
     loaded = _load_repo_policy(repo_dir, check_fs=False)
     policy = {k: v for k, v in loaded["parsed"].items() if v is not None}
     if loaded["errors"]:
-        _action("repair repo policy with orch.py policy --check before classifying this target")
-        return 3
+        return gate.hold("prod-policy", "repair repo policy with orch.py policy --check before classifying this target")
+    gate.inputs = {"policy": policy.get("Prod", [])}
     if not _is_production_target(a.target, policy.get("Prod", [])):
+        gate.passed()
         _action("apply the repository workflow for this target")
         return 0
     assets = _assets_at(_opt_str(a, "assets") or def_assets())
     mode = _process_choice(policy, "Prod-changes", _preference(assets, "prod_changes"), "delegate")
     window_override = _process_choice(policy, "Prod-window-override", _preference(assets, "prod_window_override"), "ask")
     now = get_now(_opt_str(a, "now"))
+    gate.now, gate.assets = now, assets
+    gate.inputs.update(mode=mode, window_override=window_override, landed=a.landed,
+                       inside_window=bool(until and now < until), incident=incident, until=a.observation_until)
+    gate.grants = {reason: True for reason, enabled in (
+        ("exception", a.plan_exception), ("override", a.window_approved or a.change_approved)) if enabled}
     if not (a.landed or a.plan_exception or incident):
-        _action("wait for the carrying PR to land or record an explicit plan exception")
-        return 3
+        return gate.hold("pending-land", "wait for the carrying PR to land or record an explicit plan exception")
     if until and now < until and window_override == "ask" and not a.window_approved:
-        _action(f"observe until {until.isoformat(timespec='seconds')} or ask the owner to shorten the window")
-        return 3
+        return gate.hold("observation-window",
+                         f"observe until {until.isoformat(timespec='seconds')} or ask the owner to shorten the window")
     if mode == "ask" and not a.change_approved:
-        _action("ask the owner to authorize the production change")
-        return 3
+        return gate.hold("prod-approval", "ask the owner to authorize the production change")
+    gate.passed()
     if mode == "direct-on-incident" and incident:
         _action(f"act directly within incident {_clean_ref(incident)} and log the change")
     else:
@@ -11502,7 +11887,7 @@ _PROCESS_MAPS = {
                        "after_cap_nonblocking": _review_nonblocking_classes, "max_self_passes": _RETRY_COUNT,
                        "cross_family_high_risk": _BOOL, "allow_authorized_exception": _BOOL, "by_harness": _review_harness_scopes},
     "Refusal": {"retries": _RETRY_COUNT, "reword_first": _BOOL, "max_families": _POSITIVE_INT},
-    "Retro": {"max_groups_per_day": _POSITIVE_INT, "min_gap_hours": lambda v: _RETRY_COUNT(v) and v <= 2**31 - 1,
+    "Retro": {"gate_manual_clear_ratio": _RATIO, "gate_min_resolved": _POSITIVE_INT, "max_groups_per_day": _POSITIVE_INT, "min_gap_hours": lambda v: _RETRY_COUNT(v) and v <= 2**31 - 1,
               "bypass_severity": lambda v: isinstance(v, str) and v in RETRO_BYPASS},
 }
 
@@ -11602,6 +11987,8 @@ def _process_preference_errors(assets):
         ("prod_changes", _preference(assets, "prod_changes"), _PROCESS_CHOICES["Prod-changes"].__contains__, "delegate, direct-on-incident, or ask"),
         ("prod_window_override", _preference(assets, "prod_window_override"), _PROCESS_CHOICES["Prod-window-override"].__contains__, "ask or allow"),
         ("retro.max_groups_per_day", _preference(assets, "retro.max_groups_per_day"), retro["max_groups_per_day"], "positive integer"),
+        ("retro.gate_manual_clear_ratio", _preference(assets, "retro.gate_manual_clear_ratio"), _RATIO, "number in [0, 1]"),
+        ("retro.gate_min_resolved", _preference(assets, "retro.gate_min_resolved"), _POSITIVE_INT, "positive integer"),
         ("retro.min_gap_hours", _preference(assets, "retro.min_gap_hours"), retro["min_gap_hours"], "non-negative integer"),
         ("retro.bypass_severity", _preference(assets, "retro.bypass_severity"), retro["bypass_severity"], ", ".join(RETRO_BYPASS)),
     )
@@ -14310,17 +14697,29 @@ def _reconcile_dispatch(key):
     return "reconcile the printed dispatch request with the harness before sending again"
 
 
-def _item_dispatch(a, plan, row, changes, options, now):
+def _item_dispatch(a, plan, row, changes, options, now, gate):
+    try:
+        return _item_dispatch_decision(a, plan, row, changes, options, now, gate)
+    except ValueError:
+        gate.hold("dispatch-guard")
+        raise
+
+
+def _item_dispatch_decision(a, plan, row, changes, options, now, gate):
     path, item = plan["path"], row["id"]
     key = _dispatch_key(plan, row, a.dispatch)
     receipts = _dispatch_receipts(path)
     record = receipts.get(key)
+    gate.inputs = {"step": a.dispatch, "worker": a.thread, "run": a.worker_run,
+                   "harness": a.thread_harness, "state": row["state"], "owners": row["threads"],
+                   "receipts": [entry for entry in receipts.values() if entry["item"] == item]}
     if a.abandon_dispatch:
         if not record or "thread" in record:
             raise ValueError("abandon a prepared dispatch without a recorded child")
         if "retired" not in record:
             record["retired"] = "no child found"
             _write_dispatch_receipts(path, receipts)
+        gate.passed(manual="override")
         return "none; dispatch retired (" + record["retired"] + ")"
     if record and record.get("retired") == "no child found" and a.thread is not None:
         raise ValueError("use a non-abandoned dispatch when recording a child")
@@ -14334,6 +14733,7 @@ def _item_dispatch(a, plan, row, changes, options, now):
         register_run = bool(a.worker_run and "run" not in record)
         if (not register_run and
                 (not a.thread or not a.thread_harness or row["thread_harnesses"].get(a.thread[0]) == a.thread_harness)):
+            gate.passed()
             return "none; dispatch already recorded"
         if a.thread[0] not in row["threads"]:
             raise ValueError("the recorded dispatch is no longer assigned")
@@ -14342,14 +14742,17 @@ def _item_dispatch(a, plan, row, changes, options, now):
         if record is not None:
             if reason := record.get("retired") or ("item closed" if closed else None):
                 return f"none; dispatch retired ({reason})"
+            gate.hold("dispatch-reconcile")
             return _reconcile_dispatch(key)
         if pending := _pending_dispatch(receipts, plan, options, item):
+            gate.hold("dispatch-reconcile")
             return _reconcile_dispatch(pending[0][0])
         _project_items(_item_rows(plan), options)
         if row["readiness"] not in ("ready", "active"):
             raise ValueError("resolve the item's recorded blockers before dispatch")
         receipts[key] = {"item": item, "step": a.dispatch, "state": row["state"]}
         _write_dispatch_receipts(path, receipts)
+        gate.passed()
         print(f"request: {key}")
         command = _orch_command(a, "item", path, item, "--dispatch", a.dispatch,
                                 "--thread=<child-id>", "--thread-harness=<harness>", "--worker-run=<run-id>",
@@ -14368,6 +14771,7 @@ def _item_dispatch(a, plan, row, changes, options, now):
                 or a.worker_run not in (None, event["run_id"])):
             raise ValueError("match the worker, harness and run in the interrupted milestone")
         _finish_milestone(plan, row, milestone, key, receipts, options, now)
+        gate.passed()
         return "none; dispatch recorded"
     update = _dispatch_assignment(row, record, thread, a.thread_harness, changes, options)
     if thread not in row["threads"] or "thread_harnesses" in update:
@@ -14375,7 +14779,14 @@ def _item_dispatch(a, plan, row, changes, options, now):
         _write_items(plan, _item_rows(plan), now)
     _record_dispatch_worker(receipts, key, thread, a.thread_harness, a.worker_run)
     _write_dispatch_receipts(path, receipts)
+    gate.passed()
     return "none; dispatch recorded"
+
+
+def _plan_gate(a, gate, path, item, *, transition=None, assets=None, repo=None, now=None):
+    # Item IDs are local to their plan. Qualify them without storing a path or title.
+    scope = _gate_digest([os.path.realpath(path), transition])[:12]
+    return _Gate(a, gate, f"{scope}:{_gate_label(item)}", assets=assets, repo=repo, now=now)
 
 
 def _dispatch_key(plan, row, step):
@@ -14629,6 +15040,9 @@ def _apply_lifecycle(a, path, options, assets, policy, now):
             if not row or row["id"] != event["item"] or not row["wide"]:
                 raise ValueError("apply lifecycle events using an existing item ID")
             request = _lifecycle_worker(event, row, receipts)
+            gate = _plan_gate(a, "item-lifecycle", path, row["id"], transition=key,
+                              assets=assets, repo=_plan_repo(plan, options), now=now)
+            gate.inputs = {"event": event, "fields": _lifecycle_row_fields(row), "receipt": receipts.get(key)}
             if event["kind"] == "terminal":
                 transition = argparse.Namespace(thread=[event["worker"]], complete_event=event["run_id"])
                 plan, receipts = _item_completion(transition, plan, row, event["state"], options, now, emit=False)
@@ -14638,8 +15052,10 @@ def _apply_lifecycle(a, path, options, assets, policy, now):
                 try:
                     report = _lifecycle_milestone(plan, row, event, key, request, receipts, options, progress, now)
                 except _MilestoneConflict as exc:
+                    gate.hold("milestone-conflict")
                     conflicts.append(str(exc))
                     continue
+            gate.passed()
             if plan.get("items_written"):
                 written = True
                 plan = _read_plan(path, strict=True)
@@ -14847,7 +15263,8 @@ def _plan_owner(plan, limit):
 def decide_cmd(a):
     _begin(a)
     ap = _opt_str(a, "assets") or def_assets()
-    options = _board_options(_assets_at(ap), _project_options(a.repo))
+    assets = _assets_at(ap)
+    options = _board_options(assets, _project_options(a.repo))
     limit = options["thread_id_max_chars"]
     path = _item_path(a, a.plan, ap)
     text, source = (a.decision or "").strip(), a.source
@@ -14868,11 +15285,13 @@ def decide_cmd(a):
         return row
 
     owner, problem, owner_action = None, None, "none"
+    gate = _plan_gate(a, "decide", path, a.item, assets=assets)
     try:
         os.stat(path)
         with _file_lock(path + ".items.lock"):
             plan = _read_plan(path, strict=True)
             owner = _plan_owner(plan, limit)
+            gate.repo = _plan_repo(plan, options)
             if plan["closed"]:
                 raise ValueError("use an open plan to record the decision")
             row = target(plan)
@@ -14919,6 +15338,11 @@ def decide_cmd(a):
     if a.reject:
         _action(problem or "check the plan and its item")
         return 1
+    gate.inputs = {"owner": owner, "saved": problem is None}
+    if problem is not None or owner is None:
+        gate.hold("decision-save" if problem is not None else "decision-owner")
+    else:
+        gate.passed()
     return _route_decision(path, a.item, text, source, owner, problem, owner_action)
 
 
@@ -15012,6 +15436,8 @@ def item_cmd(a):
                 if pending:
                     key, record = pending[0]
                     print(f"dispatch: {_shown(record['item'], 60)} --dispatch {_shown(record['step'], 80)}")
+                    _plan_gate(a, "item-dispatch", path, record["item"], assets=assets,
+                               repo=_plan_repo(plan, options), now=now).hold("dispatch-reconcile")
                     _action(_reconcile_dispatch(key))
                 else:
                     _handoff(plan, options, a.only)
@@ -15057,7 +15483,9 @@ def item_cmd(a):
                 if (row is None or row["id"] != a.item or not _ITEM_ID.fullmatch(row["id"])
                         or not row["wide"] or "id" not in plan["layout"]["columns"]):
                     raise ValueError("dispatch using an existing explicit item ID")
-                decision = _item_dispatch(a, plan, row, changes, options, now)
+                gate = _plan_gate(a, "item-dispatch", path, row["id"], assets=assets,
+                                  repo=_plan_repo(plan, options), now=now)
+                decision = _item_dispatch(a, plan, row, changes, options, now, gate)
             if check is not None:
                 success = decision + " and verified" if check[0] == "ok" else decision
                 rc, decision = _dispatch_result(a, ap, assets, now, check, row["id"],
@@ -16289,6 +16717,7 @@ def build_parser():
             p.add_argument("--pool-busy", metavar="POOL=N[,...]", help="running children per pool (e.g. codex=2,antigravity/Gemini=1)")
             p.add_argument("--pool-cap", type=int, default=2, metavar="N", help="max parallel children per pool (default: 2)")
         if n == "followups":
+            p.add_argument("--ledger", help="gate ledger used by the held check")
             p.add_argument("--due", action="store_true")
             operation = p.add_mutually_exclusive_group()
             operation.add_argument("--add", action="store_true")
@@ -16369,6 +16798,9 @@ def build_parser():
         if n == "history":
             p.add_argument("--ledger")
             usage_view = p.add_mutually_exclusive_group()
+            usage_view.add_argument("--gates", action="store_true", help="show gate holds, resolutions, and median waits")
+            p.add_argument("--since", metavar="ISO", help="with --gates: earliest hold timestamp, with UTC offset")
+            p.add_argument("--repo", metavar="NAME", help="with --gates: repository name or alias")
             usage_view.add_argument("--usage", action="store_true", help="summarize the recorded usage metrics and provenance")
             usage_view.add_argument("--context", action="store_true", help="compare refresh costs and quality for orchestrator turns")
             p.add_argument("--quality-events", action=argparse.BooleanOptionalAction, help="include event-weighted quality with --context")

@@ -35,7 +35,8 @@ class DispatchCheckTests(unittest.TestCase):
         return self.cli("dispatch-check", "--ref", "item-a", "--expected", expected, *argv, **kwargs)
 
     def rows(self):
-        return [json.loads(line) for line in self.ledger.read_text().splitlines()]
+        rows = (json.loads(line) for line in self.ledger.read_text().splitlines())
+        return [row for row in rows if row["event"] != "gate"]
 
     def test_matches_flags_and_select_ledger_receipt(self):
         flags = ("--provider", "pool-a", "--model", "gpt-6-2-sol", "--effort", "HIGH",
