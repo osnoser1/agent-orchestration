@@ -21,6 +21,7 @@ jobs:
         with: { fetch-depth: 0, persist-credentials: false }
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: "3.12" }
+      - run: pip install ruff==0.15.6
       - run: python3 -I tools/repo.py perf --suite --full --suite-seconds 90 --shard "$AO_SUITE_SHARD"
         env:
           AO_SUITE_SHARD: ${{ matrix.shard }}
@@ -43,7 +44,7 @@ jobs:
         with: { python-version: "3.12" }
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with: { node-version: "22" } # skills needs Node.js 22.20+
-      - run: pip install skills-ref==0.1.1 && agentskills validate skills/agent-orchestration
+      - run: pip install skills-ref==0.1.1 ruff==0.15.6 && agentskills validate skills/agent-orchestration
       - run: python3 -I skills/agent-orchestration/scripts/orch.py check --assets skills/agent-orchestration/assets/assets.example.yaml
       - run: python3 -I tools/repo.py check --self-test
       - name: Check required sections in skill PR bodies
