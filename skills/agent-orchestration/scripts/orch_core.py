@@ -12387,8 +12387,15 @@ def _managed_tick(snapshot, plan, options):
     if not rows:
         raise ValueError("give the managed plan its Items table before supervising")
     assigned = {row["id"]: row for row in rows}
-    completion = []
+    ready = _ready_items(plan, options, receipts)
+    resumable = any(_successor_request(plan, row) not in receipts for row in ready)
+    completion, verified = [], []
     for t in snapshot["threads"]:
+        if "verified" in t:
+            event, key = _lifecycle_event(_snapshot_lifecycle_event(t), options)
+            if not receipts.get(key, {}).get("applied") or (resumable and event["kind"] == "terminal"):
+                verified.append(f"verified lifecycle: {_shown(event['item'], 60)} run {_shown(event['run_id'], 100)}")
+            continue
         row = assigned.get(t["ref"])
         run = t.get("run_id")
         if (t["state"] not in _CLOSED_STATES or t["role"] == "orchestrator" or not row
@@ -12403,10 +12410,10 @@ def _managed_tick(snapshot, plan, options):
         if (record and not record.get("applied")) or (not record and not done):
             completion.append(f"completion: {_shown(row['id'], 60)} child {_shown(t['id'], 100)} run {_shown(run, 100)}")
     pending = bool(_pending_dispatch(receipts, plan, options))
-    if not completion and not pending and all(_state_kind(r["state"], options) == "done" for r in rows):
+    if not completion and not verified and not pending and all(_state_kind(r["state"], options) == "done" for r in rows):
         return None
-    ready = sorted(row["id"] for row in _ready_items(plan, options, receipts))
-    return {"completion": completion, "pending": pending, "ready": ready}
+    return {"completion": completion, "verified": verified, "pending": pending,
+            "ready": sorted(row["id"] for row in ready)}
 
 
 def _run_tick(a, ap, now, options, snapshot_path, state_path):
@@ -12432,7 +12439,7 @@ def _run_tick(a, ap, now, options, snapshot_path, state_path):
                 os.unlink(lock_path)
         else:
             crossings, decision = _observe_tick(a, ap, now, options, snapshot, threads,
-                                                plan_path, state_path, managed=managed)
+                                                plan_path, state_path, managed=managed, snapshot_path=snapshot_path)
             return crossings, decision, {thread["id"] for thread in threads}, snapshot["repo"]
     if os.name == "nt":
         with suppress(FileNotFoundError, PermissionError):
@@ -12440,7 +12447,7 @@ def _run_tick(a, ap, now, options, snapshot_path, state_path):
     return [], "stop supervision; all items closed", set(), snapshot["repo"]
 
 
-def _observe_tick(a, ap, now, options, snapshot, threads, plan_path, state_path, *, managed=None):
+def _observe_tick(a, ap, now, options, snapshot, threads, plan_path, state_path, *, managed=None, snapshot_path=None):
     members = sorted([t["id"], t["ref"]] for t in threads)
     state = _map(_read_json(state_path)) if os.path.isfile(state_path) else {}
     unchanged = state.get("members") == members
@@ -12466,16 +12473,17 @@ def _observe_tick(a, ap, now, options, snapshot, threads, plan_path, state_path,
         active[plan_key] = "plan Items need a refresh"
     ready_key = None
     completions = managed["completion"] if managed else []
+    verified = managed["verified"] if managed else []
     reconcile = managed["pending"] if managed else False
     recovering = any(key.startswith("orchestrator-quota:") for key in active)
-    if managed and managed["ready"] and not recovering and not completions:
+    if managed and managed["ready"] and not recovering and not (completions or verified):
         workers = sorted((t["id"], t["state"]) for t in threads if t["role"] != "orchestrator")
         ready_key = _transition_key("ready", managed["ready"], workers)
         active[ready_key] = "ready items changed"
     crossings = {k: v for k, v in active.items() if k not in state.get("active", [])}
     interval = options["interval"] * 60
     quiet_spacing = timedelta(seconds=interval - min(options["jitter"], interval // 2))
-    if crossings or completions or reconcile:
+    if crossings or completions or verified or reconcile:
         quiet, last_at = 0, now
     elif not last_at or now - last_at >= quiet_spacing:
         quiet, last_at = min(quiet + 1, options["quiet"]), now
@@ -12510,13 +12518,15 @@ def _observe_tick(a, ap, now, options, snapshot, threads, plan_path, state_path,
     elif crossings:
         tail = "; check activity and confirm stop before any replacement" if crossings.keys() & stalls.keys() else ""
         actions.append(f"wake orchestrator for {len(crossings)} threshold crossing(s){tail}{plan_hint}")
+    if verified and not recovering:
+        actions.append("run " + _item_action(a, "lifecycle", plan_path, None, "--snapshot", _item_action_path(snapshot_path)))
     if completions and not recovering:
         actions.append("route the listed completions to the same-turn item handler with their run IDs")
-    if (ready or reconcile) and not recovering and not completions:
+    if (ready or reconcile) and not recovering and not (completions or verified):
         actions.append("run " + _orch_command(a, "item", "ready", plan_path, preserve=("assets", "repo")))
     if actions:
         decision = "; then ".join(actions)
-        details = [*crossings.values(), *completions]
+        details = [*crossings.values(), *verified, *completions]
         if len(actions) > 1 and len("action: " + decision) > PLAN_LINE_MAX:
             return [*actions, *details], "follow the listed actions in order"
         return details, decision
@@ -13472,7 +13482,7 @@ def _item_action(a, mode, plan, selector=None, *flags, portable=False):
         if value := _opt_str(a, name):
             options.extend(("--" + name.replace("_", "-"), path_arg(os.path.expanduser(value))))
     slug = os.path.basename(plan).removesuffix(".md")
-    if portable or slug in ("sync", "handoff", "ready") or slug.startswith("-") or _item_path(a, slug, ap) != os.path.realpath(plan):
+    if portable or slug in ("sync", "handoff", "ready", "lifecycle") or slug.startswith("-") or _item_path(a, slug, ap) != os.path.realpath(plan):
         target = path_arg(plan)
         if os.path.basename(target) == target or target.startswith("-"):
             target = os.path.join(".", target)
@@ -13839,28 +13849,50 @@ def _item_owner_action(a, plan, options, decision="none", *, owner=None):
     return action if decision == "none" or decision.startswith("none;") else f"{action}; then {decision}"
 
 
+def _print_plan_receipt(plan, wanted, states, incomplete, reconcile):
+    observations = [(repo, number, states.get((repo, number)))
+                    for repo, numbers in sorted(wanted.items()) for number in sorted(numbers)]
+    rows = [{key: row[key] for key in ("id", "state", "ref", "owner", "threads", "thread_harnesses")}
+            for row in _item_rows(plan)]
+    receipt = {"plan": os.path.basename(plan["path"]), "items": rows, "observations": observations,
+               "forge_enabled": reconcile, "incomplete": incomplete}
+    receipt["id"] = _transition_key("plan", receipt)
+    print("plan receipt: " + json.dumps(receipt, ensure_ascii=False, separators=(",", ":")))
+
+
 def _sync_items(a, plan, options, ap, now):
-    states = _forge_states(_collect_plan_refs([plan], options), options, ap, now)
+    wanted = _collect_plan_refs([plan], options) if not a.receipt or options["reconcile"] else {}
+    states = _forge_states(wanted, options, ap, now)
     lagging, incomplete = _lagging_rows(plan, states)
     state = options["state_prefixes"]["done"][0]
     changed = False
-    if a.apply and lagging:
+    if (a.apply and lagging) or a.receipt:
         observed = {(r["id"], r["state"], r["ref"], frozenset(r["forge_refs"])) for r in lagging}
         # Reconcile again under the Items lock and apply only the observations still current.
         with _file_lock(plan["path"] + ".items.lock"):
-            plan = _read_plan(plan["path"], strict=True)
-            if plan["closed"]:
+            current = _read_plan(plan["path"], strict=True)
+            if current["closed"]:
                 _action("none; plan closed")
                 return
-            _collect_plan_refs([plan], options)
+            if a.receipt and current["lines"] != plan["lines"]:
+                _action("rerun item sync for plan changes during reconciliation")
+                return
+            plan = current
+            if not a.receipt or options["reconcile"]:
+                _collect_plan_refs([plan], options)
             lagging, incomplete = _lagging_rows(plan, states)
             lagging = [r for r in lagging if (r["id"], r["state"], r["ref"], frozenset(r["forge_refs"])) in observed]
             changed = len(lagging) < len(observed)
-            for row in lagging:
-                row["changes"] = {"state": state}
-            if lagging:
+            if a.apply and lagging:
+                for row in lagging:
+                    row["changes"] = {"state": state}
                 _write_items(plan, _item_rows(plan), now)
                 _retire_item_dispatches(plan["path"], {row["id"] for row in lagging})
+                if a.receipt:
+                    plan = _read_plan(plan["path"], strict=True)
+                    plan["items_written"] = True
+            if a.receipt:
+                _print_plan_receipt(plan, wanted, states, incomplete, options["reconcile"])
     for line in _capped(
         f"applied: {row['id']} -> {state}" if a.apply else _item_action(a, None, plan["path"], row["id"], "--state", state)
         for row in lagging
@@ -13960,13 +13992,16 @@ def _dispatch_receipts(path):
     except FileNotFoundError:
         return {}
     if not isinstance(receipts, dict) or any(
-        not re.fullmatch(r"(launch|complete)-[0-9a-f]{32}", key) or not isinstance(record, dict)
+        not re.fullmatch(r"(launch|complete|milestone)-[0-9a-f]{32}", key) or not isinstance(record, dict)
         or any(not isinstance(record.get(field), str) for field in ("item", "step", "state"))
-        or ("thread" in record and not isinstance(record["thread"], str))
+        or any(not isinstance(record[field], str) for field in ("thread", "harness", "run") if field in record)
+        or (key.startswith("milestone-") and
+            (not _BOOL(record.get("report")) or not isinstance(record.get("event"), dict)
+             or not isinstance(record.get("before"), dict) or not isinstance(record.get("changes"), dict)))
+        or ("applied" in record and not _BOOL(record["applied"]))
         or ("retired" in record and record["retired"] not in ("item closed", "no child found"))
         or (key.startswith("complete-") and
-            (not isinstance(record.get("target"), str) or not isinstance(record.get("thread"), str)
-             or ("applied" in record and not _BOOL(record["applied"]))))
+            (not isinstance(record.get("target"), str) or not isinstance(record.get("thread"), str)))
         for key, record in receipts.items()
     ):
         raise ValueError("restore the plan's dispatch receipts before retrying")
@@ -14010,7 +14045,7 @@ def _reconcile_dispatch(key):
 
 def _item_dispatch(a, plan, row, changes, options, now):
     path, item = plan["path"], row["id"]
-    key = _transition_key("launch", path, item, a.dispatch)
+    key = _dispatch_key(plan, row, a.dispatch)
     receipts = _dispatch_receipts(path)
     record = receipts.get(key)
     if a.abandon_dispatch:
@@ -14025,7 +14060,13 @@ def _item_dispatch(a, plan, row, changes, options, now):
     if record is not None and "thread" in record:
         if a.thread is not None and a.thread != [record["thread"]]:
             raise ValueError("use the child ID already recorded for this dispatch")
-        if not a.thread or not a.thread_harness or row["thread_harnesses"].get(a.thread[0]) == a.thread_harness:
+        if a.worker_run and record.get("run") not in (None, a.worker_run):
+            raise ValueError("use the run ID already recorded for this dispatch")
+        if a.worker_run and record.get("harness") not in (None, a.thread_harness):
+            raise ValueError("use the harness already recorded for this dispatch")
+        register_run = bool(a.worker_run and "run" not in record)
+        if (not register_run and
+                (not a.thread or not a.thread_harness or row["thread_harnesses"].get(a.thread[0]) == a.thread_harness)):
             return "none; dispatch already recorded"
         if a.thread[0] not in row["threads"]:
             raise ValueError("the recorded dispatch is no longer assigned")
@@ -14049,27 +14090,56 @@ def _item_dispatch(a, plan, row, changes, options, now):
     if record is None:
         raise ValueError("prepare the dispatch with item --dispatch before recording a child")
     thread = a.thread[0]
-    update = {"threads": ", ".join(dict.fromkeys([*row["threads"], thread]))}
-    _update_thread_harnesses(row, update, [thread], a.thread_harness)
+    for milestone in receipts.values():
+        event = milestone.get("event")
+        if not event or milestone.get("applied") or event.get("request_id") != key:
+            continue
+        if (thread != event["worker"] or a.thread_harness not in (None, event["harness"])
+                or a.worker_run not in (None, event["run_id"])):
+            raise ValueError("match the worker, harness and run in the interrupted milestone")
+        _finish_milestone(plan, row, milestone, key, receipts, options, now)
+        return "none; dispatch recorded"
+    update = _dispatch_assignment(row, record, thread, a.thread_harness, changes, options)
     if thread not in row["threads"] or "thread_harnesses" in update:
-        if (row["state"] == record["state"] and row["needs"] is False and "retired" not in record
-                and _state_kind(row["state"], options) != "done" and thread not in row["threads"]):
-            update["state"] = changes.get("state", options["state_prefixes"]["in-progress"][0])
         _apply_item(plan, item, update, options, new=False)
         _write_items(plan, _item_rows(plan), now)
-    receipts[key] = {**record, "thread": thread}
+    _record_dispatch_worker(receipts, key, thread, a.thread_harness, a.worker_run)
     _write_dispatch_receipts(path, receipts)
     return "none; dispatch recorded"
+
+
+def _dispatch_key(plan, row, step):
+    return _transition_key("launch", plan["path"], row["id"], step)
+
+
+def _dispatch_assignment(row, record, thread, harness, changes, options):
+    update = {"threads": ", ".join(dict.fromkeys([*row["threads"], thread]))}
+    _update_thread_harnesses(row, update, [thread], harness)
+    if (row["state"] == record["state"] and row["needs"] is False and "retired" not in record
+            and _state_kind(row["state"], options) != "done" and thread not in row["threads"]):
+        update["state"] = changes.get("state", options["state_prefixes"]["in-progress"][0])
+    return update
+
+
+def _record_dispatch_worker(receipts, key, worker, harness, run):
+    record = receipts.pop(key)
+    record["thread"] = worker
+    if run:
+        record.update(harness=harness, run=run)
+    receipts[key] = record
 
 
 def _completion_key(item, thread, run):
     return _transition_key("complete", item, thread, run)
 
 
-def _item_completion(a, plan, row, state, options, now):
+def _item_completion(a, plan, row, state, options, now, *, emit=True):
     path, item = plan["path"], row["id"]
     key = _completion_key(item, a.thread[0], a.complete_event)
     receipts = _dispatch_receipts(path)
+    binding = _current_dispatch_worker(row, a.thread[0], receipts)
+    if binding and binding["run"] != a.complete_event:
+        raise ValueError("use the run ID recorded by item --dispatch")
     record = receipts.get(key)
     if record and record["target"] != state:
         raise ValueError("reuse the state already recorded for this completion")
@@ -14090,7 +14160,8 @@ def _item_completion(a, plan, row, state, options, now):
     if _state_kind(_item_target(plan, item)["state"], options) == "done":
         if _retire_item_dispatches(path, {item}):
             receipts = _dispatch_receipts(path)
-    print(f"event: {key}")
+    if emit:
+        print(f"event: {key}")
     return plan, receipts
 
 
@@ -14101,20 +14172,197 @@ def _ready_items(plan, options, receipts, skip=()):
     return [row for row in rows if row["readiness"] == "ready" and row["id"] not in reserved and row["id"] not in skip]
 
 
-def _advance_items(plan, options, receipts, skip=(), *, a=None):
+def _successor_step(row):
+    return _transition_key("successor", row["id"], sorted(row["after"]))
+
+
+def _successor_request(plan, row):
+    return _dispatch_key(plan, row, _successor_step(row))
+
+
+def _advance_items(plan, options, receipts, skip=(), *, a=None, lifecycle=False, report=False):
     pending = [(key, record) for key, record in _pending_dispatch(receipts, plan, options) if record["item"] not in skip]
     ready = _ready_items(plan, options, receipts, skip)
     lines = [f"reconcile: {_shown(record['item'], 60)} --dispatch {_shown(record['step'], 80)} request {key}"
              for key, record in pending]
-    lines.extend(f"ready: {_shown(row['id'], 60)} {_handoff_text(row['title'])}" for row in ready)
+    if lifecycle:
+        ready = [row for row in ready if _successor_request(plan, row) not in receipts]
+        lines.extend("reserve: " + _item_action(a, None, plan["path"], row["id"], "--dispatch", _successor_step(row))
+                     for row in ready)
+    else:
+        lines.extend(f"ready: {_shown(row['id'], 60)} {_handoff_text(row['title'])}" for row in ready)
     for line in _capped(lines):
         print(line)
     decisions = (["reconcile the listed dispatch requests"] if pending else []) + (
         ["select and prepare the next step for each listed ready item"] if ready else [])
+    if lifecycle and ready:
+        decisions[-1] = "select the next step and run its listed reservation"
+    if report:
+        decisions.append("run the listed report commands")
     if len(lines) > CAP and not _FULL:
         decisions.append("rerun with --full for remaining items")
     decision = "; then ".join(decisions) or "none"
     _action(_item_owner_action(a, plan, options, decision))
+
+
+_LIFECYCLE_FIELDS = ("state", "owner", "ref", "note")
+
+
+def _lifecycle_inputs(a):
+    if a.event_file:
+        return [_read_json(os.path.expanduser(a.event_file))]
+    snapshot = _read_snapshot(os.path.expanduser(a.snapshot))
+    return [_snapshot_lifecycle_event(thread) for thread in snapshot["threads"] if "verified" in thread]
+
+
+def _snapshot_lifecycle_event(thread):
+    verified = thread["verified"]
+    if not isinstance(verified, dict) or verified.keys() - {*_LIFECYCLE_FIELDS, "event_id", "request_id"}:
+        raise ValueError("give each verified snapshot row its observed lifecycle fields")
+    return {**verified, "item": thread["ref"], "worker": thread["id"], "harness": thread.get("harness"),
+            "run_id": thread.get("run_id"), "kind": "terminal" if thread["state"] in _CLOSED_STATES else "milestone"}
+
+
+def _lifecycle_event(raw, options):
+    identity = {"item", "worker", "harness", "run_id", "kind"}
+    if (not isinstance(raw, dict) or not identity <= raw.keys()
+            or raw.keys() - identity - {*_LIFECYCLE_FIELDS, "event_id", "request_id"}
+            or any(not isinstance(v, str) or (v and not v.isprintable()) for v in raw.values())):
+        raise ValueError("give the verified lifecycle event its item, worker, harness, run_id and kind")
+    item, worker, harness, run = (raw[k] for k in ("item", "worker", "harness", "run_id"))
+    if (not _ITEM_ID.fullmatch(item) or not _thread_id(worker, options["thread_id_max_chars"])
+            or not _THREAD_HARNESS.fullmatch(harness) or not RUN_ID.fullmatch(run)
+            or (harness == "codex" and not _codex_session_id(worker))):
+        raise ValueError("use verified item, worker, harness and run IDs")
+    changes = {key: raw[key].strip() for key in _LIFECYCLE_FIELDS if key in raw}
+    state = _state_kind(changes.get("state", ""), options)
+    if ("state" in changes and not state) or ("owner" in changes and not _OWNER_RE.fullmatch(changes["owner"])):
+        raise ValueError("use a configured state and a valid Needs owner cell")
+    event = {**raw, **changes}
+    event_id, request = raw.get("event_id", ""), raw.get("request_id", "")
+    if raw["kind"] == "terminal" and state and changes.keys() == {"state"} and "request_id" not in raw:
+        if "event_id" not in raw or RUN_ID.fullmatch(event_id):
+            return event, _completion_key(item, worker, run)
+    elif (raw["kind"] == "milestone" and state != "done" and RUN_ID.fullmatch(event_id)
+            and ("request_id" not in raw or re.fullmatch(r"launch-[0-9a-f]{32}", request))
+            and (changes or request)):
+        return event, _transition_key("milestone", item, worker, harness, run, event_id)
+    raise ValueError("give a terminal event its verified state or a milestone its event_id and fields or request_id")
+
+
+def _lifecycle_worker(event, row, receipts):
+    worker, harness, run = (event[k] for k in ("worker", "harness", "run_id"))
+    request = event.get("request_id")
+    record = receipts.get(request, {})
+    current = _current_dispatch_worker(row, worker, receipts)
+    if request and record.get("item") == row["id"] and _unsettled_dispatch(record):
+        return request
+    if (current and (not request or record is current) and worker in row["threads"]
+            and row["thread_harnesses"].get(worker) == harness and (current["harness"], current["run"]) == (harness, run)):
+        return None
+    raise ValueError("match the worker, harness and run recorded by item --dispatch or verify the pending request ID")
+
+
+def _current_dispatch_worker(row, worker, receipts):
+    return next((receipts[key] for key in reversed(receipts) if key.startswith("launch-")
+                 and receipts[key]["item"] == row["id"] and receipts[key].get("thread") == worker
+                 and "run" in receipts[key]), None)
+
+
+def _lifecycle_row_fields(row):
+    return {**{key: row[key] for key in _LIFECYCLE_FIELDS}, "threads": ", ".join(row["threads"]),
+            "thread_harnesses": json.dumps(row["thread_harnesses"], ensure_ascii=False) if row["thread_harnesses"] else ""}
+
+
+def _lifecycle_milestone(plan, row, event, key, request, receipts, options, progress, now):
+    path, item, worker = plan["path"], row["id"], event["worker"]
+    current = _lifecycle_row_fields(row)
+    if record := receipts.get(key):
+        if record["event"] != event:
+            raise ValueError("reuse the fields already recorded for this milestone")
+        if record.get("applied"):
+            return record["report"]
+    else:
+        changes = {field: event[field] for field in _LIFECYCLE_FIELDS if field in event}
+        if _state_kind(row["state"], options) == "done" and changes.get("state", row["state"]) != row["state"]:
+            raise ValueError("reopen the item before applying a new milestone state")
+        if request:
+            changes = {**_dispatch_assignment(row, receipts[request], worker, event["harness"], changes, options),
+                       **changes}
+        report = progress == "always" or _relay_state(changes.get("state", row["state"])) != _relay_state(row["state"])
+        report |= _state_kind(changes.get("state", row["state"]), options) != _state_kind(row["state"], options)
+        report |= changes.get("owner", row["owner"]) != row["owner"]
+        record = receipts[key] = {"item": item, "thread": worker, "step": event["event_id"], "state": row["state"],
+                                  "event": event, "before": current, "changes": changes, "report": report}
+        _write_dispatch_receipts(path, receipts)
+    return _finish_milestone(plan, row, record, request, receipts, options, now)
+
+
+def _finish_milestone(plan, row, record, request, receipts, options, now):
+    event = record["event"]
+    current = _lifecycle_row_fields(row)
+    changes = record["changes"]
+    target = {**record["before"], **changes}
+    if current == record["before"] and current != target:
+        written = _apply_item(plan, row["id"], changes, options, new=False)
+        if changes.get("owner", "").startswith("yes:") and (row["owner"] != changes["owner"] or not row.get("asked_at")):
+            written["changes"].update(asked_at=now.isoformat(timespec="microseconds"), rejected_decisions="")
+        _write_items(plan, _item_rows(plan), now)
+    elif current != target:
+        raise ValueError("reconcile the interrupted milestone with the current item fields")
+    if request:
+        _record_dispatch_worker(receipts, request, event["worker"], event["harness"], event["run_id"])
+    record["applied"] = True
+    _write_dispatch_receipts(plan["path"], receipts)
+    return record["report"]
+
+
+def _progress_mode(assets, policy):
+    return _process_option(_map(policy.get("Supervision")), "report_progress",
+                           _preference(assets, "supervision.report_progress"), "on-state-change",
+                           _PROCESS_MAPS["Supervision"]["report_progress"])
+
+
+def _apply_lifecycle(a, path, options, assets, policy, now):
+    events = [_lifecycle_event(raw, options) for raw in _lifecycle_inputs(a)]
+    progress = _progress_mode(assets, policy)
+    os.stat(path)
+    reports, terminal = [], False
+    with _file_lock(path + ".items.lock"):
+        plan = _read_plan(path, strict=True)
+        if not plan["span"]:
+            raise ValueError("use a plan with a Current state section")
+        if plan["closed"]:
+            _action("none; plan closed")
+            return 0
+        receipts = _dispatch_receipts(path)
+        written = False
+        for event, key in events:
+            row = _item_target(plan, event["item"])
+            if not row or row["id"] != event["item"] or not row["wide"]:
+                raise ValueError("apply lifecycle events using an existing item ID")
+            request = _lifecycle_worker(event, row, receipts)
+            if event["kind"] == "terminal":
+                completed = argparse.Namespace(thread=[event["worker"]], complete_event=event["run_id"])
+                plan, receipts = _item_completion(completed, plan, row, event["state"], options, now, emit=False)
+                terminal = report = True
+            else:
+                report = _lifecycle_milestone(plan, row, event, key, request, receipts, options, progress, now)
+            written |= bool(plan.get("items_written"))
+            plan = _read_plan(path, strict=True)
+            reports.append((key, report))
+        plan["items_written"] = written
+    for key, report in dict(reports).items():
+        print(f"event: {key}")
+        if report:
+            print("report: " + _orch_command(a, "report", "--event", key, "--kind", "update", preserve=("assets", "repo")))
+    report = any(relay for _, relay in reports)
+    if terminal:
+        _advance_items(plan, options, receipts, a=a, lifecycle=True, report=report)
+    else:
+        decision = "run the listed report commands" if report else "silent" if reports else "none"
+        _action(_item_owner_action(a, plan, options, decision))
+    return 0
 
 
 def _item_decisions(row):
@@ -14411,8 +14659,9 @@ def _relay_state(state):
 
 def item_cmd(a):
     _begin(a)
-    mode = a.plan if a.plan in ("sync", "handoff", "ready") else None
-    if (not a.item or (a.apply and mode != "sync") or (a.only is not None and mode != "handoff")
+    mode = a.plan if a.plan in ("sync", "handoff", "ready", "lifecycle") else None
+    if (not a.item or ((a.apply or a.receipt) and mode != "sync") or (a.only is not None and mode != "handoff")
+            or (bool(a.event_file or a.snapshot) != (mode == "lifecycle"))
             or ((a.multi_item or a.check_plan) and mode != "handoff") or (a.skip and mode != "ready")):
         _action("pass a plan and item, or use item sync <plan> [--apply] or item handoff <plan>")
         return 1
@@ -14437,11 +14686,15 @@ def item_cmd(a):
             changes["failure_class"] = "" if a.failure_class == "none" else a.failure_class
         if a.owner_thread is not None and not _thread_id(a.owner_thread, options["thread_id_max_chars"]):
             raise ValueError("pass a valid owning conversation ID with --owner-thread")
+        if a.worker_run is not None and (not a.dispatch or not a.thread_harness
+                                         or not RUN_ID.fullmatch(a.worker_run)):
+            raise ValueError("pass --worker-run with --dispatch, --thread and --thread-harness")
         if a.abandon_dispatch and (a.dispatch is None or changes):
             raise ValueError("pass --dispatch STEP --abandon-dispatch after confirming no child was created")
         if mode and (changes or a.new or a.json or a.dispatch is not None or a.complete_event is not None):
             raise ValueError("pass item fields and --json to item <plan> <id-or-title>")
-        # Read-only modes never take the Items lock. Sync re-reads under lock before an apply.
+        if mode == "lifecycle":
+            return _apply_lifecycle(a, path, options, assets, policy, now)
         if mode:
             if mode == "handoff" and (a.multi_item or a.check_plan) and not _check_managed_plan(a, path, ap, a.multi_item):
                 return 1
@@ -14517,9 +14770,7 @@ def item_cmd(a):
                 if a.needs_owner is not None and (row["owner"] != changes["owner"] or not row.get("asked_at")):
                     row["changes"].update(asked_at=now.isoformat(timespec="microseconds"), rejected_decisions="")
                 if a.relayed_from is not None:
-                    mode = _process_option(_map(policy.get("Supervision")), "report_progress",
-                                           _preference(assets, "supervision.report_progress"), "on-state-change",
-                                           _PROCESS_MAPS["Supervision"]["report_progress"])
+                    mode = _progress_mode(assets, policy)
                     state_changed = "state" in changes and (
                         _relay_state(changes["state"]) != _relay_state(row["state"]) or
                         _state_kind(changes["state"], options) != _state_kind(row["state"], options))
@@ -15414,7 +15665,7 @@ def build_parser():
             if n == "defer"
             else "orch.py exhaust [options] [--assets F] [--catalog F] [--now ISO]"
             if n == "exhaust"
-            else "orch.py item <plan> <id-or-title> [options] | item sync <plan> [--apply] | item handoff <plan> [--only ID] [--multi-item | --check-plan] | item ready <plan> [--skip ID] [--complete-event RUN on item update]"
+            else "orch.py item <plan> <id-or-title> [options] | item lifecycle <plan> (--event-file JSON | --snapshot JSON) | item sync <plan> [--receipt] [--apply] | item ready <plan> | item handoff <plan>"
             if n == "item"
             else "orch.py plan-check <plan.md> [options]"
             if n == "plan-check"
@@ -15687,8 +15938,8 @@ def build_parser():
             p.add_argument("--max-lines", type=int, default=PLAN_MAX_LINES, help=f"Current state section bound (default {PLAN_MAX_LINES})")
             p.add_argument("--max-kb", type=int, default=PLAN_MAX_KB, help=f"whole-file bound in KB (default {PLAN_MAX_KB})")
         if n == "item":
-            p.add_argument("plan", help="plan file/slug, sync, or handoff")
-            p.add_argument("item", metavar="id-or-title", nargs="?", help="item ID/title, or plan for sync and handoff")
+            p.add_argument("plan", help="plan file/slug, lifecycle, sync, ready, or handoff")
+            p.add_argument("item", metavar="id-or-title", nargs="?", help="item ID/title, or plan for item modes")
             p.add_argument("--repo", metavar="DIR", help=argparse.SUPPRESS)
             p.add_argument("--plans-dir", metavar="DIR", help="plan files (default: plans/ next to assets.yaml)")
             p.add_argument("--new", action="store_true", help="allow a new single-token title")
@@ -15705,8 +15956,13 @@ def build_parser():
             p.add_argument("--replace-thread", metavar="OLD-ID", help="replace only OLD-ID with the single --thread value")
             p.add_argument("--json", action="store_true", help="output the item as JSON")
             p.add_argument("--apply", action="store_true", help="apply verified corrections from item sync")
+            p.add_argument("--receipt", action="store_true", help=argparse.SUPPRESS)
+            lifecycle = p.add_mutually_exclusive_group()
+            lifecycle.add_argument("--event-file", metavar="JSON", help=argparse.SUPPRESS)
+            lifecycle.add_argument("--snapshot", metavar="JSON", help=argparse.SUPPRESS)
+            p.add_argument("--worker-run", metavar="RUN", help=argparse.SUPPRESS)
             p.add_argument("--only", metavar="ID", help=argparse.SUPPRESS)
-            p.add_argument("--dispatch", metavar="STEP", help="prepare a dispatch, or use --thread / --abandon-dispatch")
+            p.add_argument("--dispatch", metavar="STEP", help="reserve a dispatch, record with --thread and optional --worker-run, or --abandon-dispatch")
             p.add_argument("--abandon-dispatch", action="store_true", help=argparse.SUPPRESS)
             p.add_argument("--multi-item", action="store_true", help=argparse.SUPPRESS)
             p.add_argument("--check-plan", action="store_true", help=argparse.SUPPRESS)

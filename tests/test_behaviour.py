@@ -43,7 +43,10 @@ class ReplayTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             skill = Path(folder)
             case = case_named("record-state-change")
-            (skill / "SKILL.md").write_text("# Agent orchestration\n", encoding="utf-8")
+            filename, _, _ = case["passages"][0]
+            reference = skill / filename
+            reference.parent.mkdir(parents=True, exist_ok=True)
+            reference.write_text("# Removed instruction\n", encoding="utf-8")
             self.assertIn("instruction missing", behaviour.replay_case(case, skill, INPUTS, run_cli))
 
     def test_adjacent_contradiction_fails_replay(self):

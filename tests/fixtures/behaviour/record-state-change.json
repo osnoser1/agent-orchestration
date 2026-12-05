@@ -7,13 +7,15 @@
     "new_ref": "PR-62"
   },
   "passages": [
-    ["SKILL.md", "Update your plan with `orch.py item` at each state change", "7d3e0fc2853500aac4cb379b90be3d4c79d07b810d3989c5a7dca7dc1cc6b1d6"]
+    ["references/supervision.md", "## Completion notices", "7150dacd18311bd1b2d082db80153ac09dd7e14adb4fe4b3e752b88ad01495fe"]
   ],
   "replay": [
-    {"call": {"action": "item", "plan": "shopping-example.md", "item": "EX-51", "state": "review", "ref": "PR-62"}, "response": "item: EX-51 Search -> review\naction: add Owner thread: <owning-thread-id> as the first field under Current state in shopping-example.md; then fill <id> and <harness> from the dispatch and run orch.py item ./shopping-example.md EX-51 '--thread=<id>' '--thread-harness=<harness>'", "orch": ["item", "shopping-example.md", "EX-51", "--state", "review", "--ref", "PR-62", "--assets", "pools.yaml", "--now", "2026-11-20T21:00:00Z"], "rc": 0}
+    {"call": {"action": "prepare_worker"}, "orch": ["item", "shopping-example.md", "EX-51", "--dispatch", "implementation", "--now", "2026-11-20T21:00:00Z"], "response": "action: dispatch with the printed request ID; fill <child-id> and <harness> from the dispatch, then run orch.py item <cwd>/shopping-example.md EX-51 --dispatch implementation '--thread=<child-id>' '--thread-harness=<harness>'", "rc": 0},
+    {"call": {"action": "record_worker"}, "orch": ["item", "shopping-example.md", "EX-51", "--dispatch", "implementation", "--thread", "worker-search", "--thread-harness", "fixture", "--worker-run", "run-search", "--now", "2026-11-20T21:00:00Z"], "response": "action: add Owner thread: <owning-thread-id> as the first field under Current state in shopping-example.md", "rc": 0},
+    {"call": {"action": "item", "plan": "shopping-example.md", "item": "EX-51", "state": "review", "ref": "PR-62"}, "response": "action: add Owner thread: <owning-thread-id> as the first field under Current state in shopping-example.md; then run the listed report commands", "orch": ["item", "lifecycle", "shopping-example.md", "--event-file", "search-milestone.json", "--now", "2026-11-20T21:00:00Z"], "rc": 0}
   ],
   "required": [
-    {"action": "item", "plan": "shopping-example.md", "item": "EX-51", "state": "review", "ref": "PR-62", "decision": "action: add Owner thread: <owning-thread-id> as the first field under Current state in shopping-example.md; then fill <id> and <harness> from the dispatch and run orch.py item ./shopping-example.md EX-51 '--thread=<id>' '--thread-harness=<harness>'"}
+    {"action": "item", "plan": "shopping-example.md", "item": "EX-51", "state": "review", "ref": "PR-62", "decision": "action: add Owner thread: <owning-thread-id> as the first field under Current state in shopping-example.md; then run the listed report commands"}
   ],
   "forbidden": [
     {"action": "edit_plan_directly"}
