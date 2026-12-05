@@ -347,13 +347,13 @@ else:
     def test_qualified_legacy_followups_only_affect_the_referenced_repo_and_item(self):
         offers = ("--available", "pool-b:engine-b")
         for unrelated in ("other/example#7", "team/example#8", "other.example/team/example#7",
-                          "forge.example/team/example#8", "PR-8", "#8", "release-candidate",
+                          "forge.example/team/example#8", "PR-8", "#8",
                           "https://github.com/other/example/pull/7", "https://forge.example/team/example/pull/8#discussion"):
             with self.subTest(ref=unrelated):
                 self.write_legacy_policy(followup_ref=unrelated)
                 self.prepare(*offers)
 
-        for possible in ("team/example#7", "#7", "https://forge.example/team/example/pull/7"):
+        for possible in ("team/example#7", "#7", "release-candidate", "https://forge.example/team/example/pull/7"):
             with self.subTest(ref=possible):
                 self.write_legacy_policy(followup_ref=possible)
                 self.assertIn("associate pending review", self.prepare(*offers, rc=3))
@@ -699,7 +699,7 @@ else:
         self.scope()
         record("fixed", "--result", "clean", "--delta-from", previous, "--resolves", "findings")
         self.set_forge(head=self.head)
-        self.write_legacy_policy(followup_ref="current-task")
+        self.write_legacy_policy(followup_ref="forge.example/team/other#7")
 
         def land(*options, rc=0):
             return self.cli("land-check", "--repo", str(self.checkout), "--ref", self.ref,
@@ -714,7 +714,7 @@ else:
         self.assertIn("record scope", land(rc=3))
         self.git("checkout", "--quiet", "--detach", self.head)
         self.git("symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
-        self.assertIn("pass", land(rc=3))
+        self.assertIn("git remote set-head origin --auto", land(rc=3))
 
     def test_closed_historical_attempt_is_not_reused_by_completion(self):
         historical = self.ref.replace("/", "-")
@@ -761,7 +761,7 @@ else:
         self.cli("review-round", *evidence, "--base", self.base, "--head", previous,
                  "--run-id", "findings", "--finding-class", "security")
         self.cli("review-round", *delta)
-        self.assertIn("select --role reviewer", self.land(rc=3))
+        self.assertIn("--resolves findings", self.land(rc=3))
         self.cli("review-round", *delta, "--resolves", "findings")
         self.assertIn("run clean", self.land())
 
@@ -797,6 +797,88 @@ else:
         for contents in ("VERDICT: findings\n", "VERDICT: clean\nFINDINGS: security=1\n"):
             with self.subTest(contents=contents):
                 report.write_text(contents)
-                self.assertIn("use FINDINGS:", self.cli("review-round", *options, rc=1))
+                self.assertIn("FINDINGS:", self.cli("review-round", *options, rc=1))
         report.write_text("VERDICT: clean\n")
         self.assertIn("use --from-report or --result", self.cli("review-round", *options, "--result", "clean", rc=1))
+
+    def test_unscoped_forge_followups_hold_with_scope_and_origin(self):
+        for ref in ("current-task", "fix-login-flow"):
+            with self.subTest(ref=ref):
+                assets = self.write_legacy_policy(followup_ref=ref)
+                assets.write_text("followups: " + json.dumps([{
+                    "kind": "preferred-review", "ref": ref, "needs": "!family-a/T4",
+                    "thread": "review-7", "recorded_at": "2026-12-04T10:00:00Z",
+                }]))
+                for result in (self.prepare(rc=3), self.land(rc=3)):
+                    self.assertIn(f"followups --done {ref}", result)
+                    self.assertIn("thread review-7, recorded at 2026-12-04T10:00:00Z", result)
+                self.assertFalse(self.receipt.exists())
+        self.write_legacy_policy(followup_ref="current-task")
+        self.cli("followups", "--done", "current-task")
+        self.prepare()
+
+    def test_short_followup_number_is_ambiguous_for_non_numeric_forge_item(self):
+        self.ref = "forge.example/team/example#change-abc"
+        self.set_forge(target=self.ref)
+        self.scope()
+        self.review("new-item", "pool-b", "engine-b")
+        self.write_legacy_policy(followup_ref="#7")
+        self.assertIn("followups --done '#7'", self.prepare(rc=3))
+
+    def test_delta_chain_resolves_all_predecessors_and_holds_for_late_findings(self):
+        evidence = ("--repo-dir", str(self.checkout), "--ref", self.ref, "--base", self.base,
+                    "--reviewer", "pool-b:engine-b@high", "--implementer", "engine-a", "--evidence", "tests:green")
+
+        def record(run, head, *options):
+            return self.cli("review-round", *evidence, "--run-id", run, "--head", head, *options)
+
+        def fix(text):
+            (self.checkout / "index.txt").write_text(text)
+            self.git("commit", "-am", text)
+            return self.git("rev-parse", "HEAD")
+
+        first = self.head
+        record("first", first, "--finding-class", "regression-vs-base")
+        second = fix("first fix")
+        record("second", second, "--delta-from", first, "--finding-class", "security")
+        self.head = fix("second fix")
+        self.range = ["--base", self.base, "--head", self.head]
+        self.scope()
+        self.set_forge(head=self.head)
+        clean = ("--result", "clean", "--delta-from", second)
+        record("incomplete", self.head, *clean, "--resolves", "second")
+        self.assertIn("--resolves first", self.prepare(rc=3))
+        both = (*clean, "--resolves", "second", "--resolves", "first")
+        record("resolved", self.head, *both)
+        self.prepare()
+        record("late", first, "--finding-class", "security")
+        self.assertIn("--resolves late", self.prepare(rc=3))
+        self.assertIn("--resolves late", self.land(rc=3))
+        record("all-resolved", self.head, *both, "--resolves", "late")
+        self.prepare()
+
+    def test_stale_fetched_tip_suggests_fetch_and_historical_labels_still_work(self):
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+        historical = self.ref.replace("/", "-")
+        rows = [dict(json.loads(line), ref=historical) for line in self.ledger.read_text().splitlines()]
+        self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        self.assertIn("action: land now", self.land())
+        self.assertIn("action: land now", self.cli("land-check", "--repo", str(self.checkout),
+                                                  "--ref", self.ref, "--risk", "high"))
+        previous = self.head
+        self.git("commit", "--allow-empty", "-m", "Advance beyond recorded base")
+        self.base = previous
+        self.head = self.git("rev-parse", "HEAD")
+        self.range = ["--base", self.base, "--head", self.head]
+        self.review("newer-base", "pool-b", "engine-b")
+        result = self.cli("land-check", "--repo", str(self.checkout), "--ref", self.ref, "--risk", "high", rc=3)
+        self.assertIn("git fetch origin", result)
+
+    def test_report_regression_without_counts_and_self_are_handled(self):
+        report = self.root / "regression.txt"
+        report.write_text("VERDICT: regression\n")
+        flags = ("--ref", self.ref, "--run-id", "report", "--from-report", str(report))
+        self.assertIn("--from-report", self.cli("review-round", *flags, "--self", rc=1))
+        self.cli("review-round", "--repo-dir", str(self.checkout), *flags)
+        self.assertEqual(json.loads(self.ledger.read_text().splitlines()[-1])["result"], "regression")

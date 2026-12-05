@@ -5474,6 +5474,9 @@ def _edit_followups(path, now):
         if followups != previous:
             _update_top_updated(lines, now.isoformat(timespec="seconds"))
             fstart, fend = _top_section_span(lines, "followups")
+            if fstart is None:
+                fstart = next((i for i, line in enumerate(lines) if line.startswith("followups:")), None)
+                fend = fstart + 1 if fstart is not None else None
             rendered = _format_yaml_field(0, "followups", followups) if followups else []
             if fstart is not None:
                 lines[fstart:fend] = rendered
@@ -7035,7 +7038,7 @@ class ForgeItem(NamedTuple):
             return possible(canonical.policy_key)
         short = re.fullmatch(r"(?:#|pr[-_ #]+)([1-9][0-9]*)", ref, re.I)
         if short:
-            return "possible" if short[1] == self.item_id else "unrelated"
+            return "unrelated" if self.item_id.isdecimal() and short[1] != self.item_id else "possible"
         if ref and _ledger_ref_key(ref) == _ledger_ref_key(self.ref):
             return "possible"
         return "unscoped"
@@ -7173,7 +7176,14 @@ def _followup_origin(followup):
     return f"thread {thread}, recorded at {recorded}"
 
 
-def _forge_landing_followups(a, followups, item: ForgeItem, by_label):
+def _unscoped_followup_hint(a, followups, followup, *, association=None):
+    ref = str(followup.get("ref") or "")
+    done = _done_hint(a, followups, ref, lead="if complete, clear it with")
+    scope = association or "re-record the follow-up under its verified item"
+    return f"associate pending review {_shown(ref)!r} ({_followup_origin(followup)}): {scope}; {done}"
+
+
+def _forge_landing_followups(a, followups, item: ForgeItem, by_label, repo):
     matching = []
     for followup in followups:
         if not _is_land_followup(followup):
@@ -7184,11 +7194,12 @@ def _forge_landing_followups(a, followups, item: ForgeItem, by_label):
         associated_here = associated is not None and associated.policy_key == item.policy_key
         if scope == "canonical" or (scope != "unrelated" and associated_here):
             matching.append((followup, ref))
-        elif scope == "possible" and associated is None:
-            origin = _followup_origin(followup)
-            done = _done_hint(a, followups, ref, lead="if complete, clear it with")
-            raise ValueError(f"associate pending review {_shown(ref)!r} ({origin}) via "
-                             f"preferences.review.legacy_item_refs; {done}")
+        elif scope in ("possible", "unscoped") and associated is None:
+            association = None
+            if repo and _valid_policy_ref(ref) and _legacy_policy_key(ref) != "current-task":
+                entry = json.dumps({item.ref: {"repo": repo, "ref": ref}})
+                association = f"if this is its item, add {entry} to preferences.review.legacy_item_refs"
+            raise ValueError(_unscoped_followup_hint(a, followups, followup, association=association))
     return matching
 
 
@@ -7198,11 +7209,18 @@ def _landing_merge_base(root, tip, head):
     return base if rc == 0 and COMMIT_SHA.fullmatch(base) else None
 
 
+def _local_default_branch_hint(root, remote="origin"):
+    if _git(root, "remote", "get-url", "--", remote)[0] == 0:
+        remote = shlex.quote(remote)
+        return f"run git fetch {remote} and git remote set-head {remote} --auto, or pass --base"
+    return None
+
+
 def _local_landing_range(a, root):
     """Infer only from a fetched remote default; the adapter owns live and non-default targets."""
     item = ForgeItem.parse(a.ref)
-    remotes = _checkout_forge_remotes(root, item.repo) if item else ("origin",)
-    tips = set()
+    remotes = tuple(_checkout_forge_remotes(root, item.repo)) if item else ("origin",)
+    tips = {}
     for remote in remotes:
         prefix = f"refs/remotes/{remote}/"
         rc, ref = _git(root, "symbolic-ref", "--quiet", prefix + "HEAD")
@@ -7210,18 +7228,22 @@ def _local_landing_range(a, root):
             continue
         rc, tip = _git(root, "--no-replace-objects", "rev-parse", "--verify", ref.strip() + "^{commit}")
         if rc == 0 and COMMIT_SHA.fullmatch(tip.strip()):
-            tips.add(tip.strip())
+            tips.setdefault(tip.strip(), remote)
     if len(tips) != 1:
+        if not tips and remotes and item:
+            hint = _local_default_branch_hint(root, remotes[0])
+            if hint:
+                raise ValueError(hint)
         if item or tips:
-            raise ValueError("fetch the target remote's default branch or pass --base")
-        return None
-    tip = tips.pop()
+            raise ValueError("use a matching remote with a unique fetched default branch or pass --base")
+        return None, None
+    tip, remote = next(iter(tips.items()))
     head = _review_commit(root, _opt_str(a, "head") or "HEAD")
     base = _landing_merge_base(root, tip, head) if head else None
     if not base:
         raise ValueError("pass --base and a checkout containing the head and a unique merge base")
     a.base, a.head = base, head
-    return tip
+    return tip, remote
 
 
 def _landing_forge_call(a, operation, current=None, *, attestation=None):
@@ -7359,12 +7381,12 @@ def land_check_cmd(a):
     prepared = None
     receipt_mode = any(_opt_str(a, option) for option in (
         "adapter", "forge_state", "target", "operation", "receipt", "write_receipt", "merge_method"))
-    local_tip = None
+    local_tip = local_remote = None
     try:
         if receipt_mode:
             prepared = _prepare_landing(a, repo_dir)
         elif _opt_str(a, "base") is None:
-            local_tip = _local_landing_range(a, repo_dir)
+            local_tip, local_remote = _local_landing_range(a, repo_dir)
         base_tip = prepared.state["base"] if prepared is not None else local_tip
         loaded = _load_repo_policy(repo_dir, check_fs=False, decode_errors="strict", base_tip=base_tip)
     except ValueError as exc:
@@ -7402,20 +7424,19 @@ def land_check_cmd(a):
                 raise ValueError("forge range changed while verifying the live review attestation; rerun land-check")
         except ValueError as exc:
             return gate.hold("forge-attestation", f"hold landing; {exc}")
-    review_item = item or (ForgeItem.parse(a.ref) if local_tip is not None else None)
-    ref = review_item.ref if review_item is not None else _clean_ref(a.ref)
+    ref = item.ref if item is not None else _clean_ref(a.ref)
     now = get_now(_opt_str(a, "now"))
     aliases = _repo_aliases(assets)
     explicit = _opt_str(a, "repo_name")
     if explicit is not None and not _typed_process_field("Repo-name", explicit.strip()):
         return gate.hold("repo-name", "hold landing; pass a canonical repository name or alias with --repo-name")
     requested_repo = _alias_repo(_repo_key(explicit), aliases) if explicit else None
-    if review_item is not None:
-        repo = _alias_repo(policy.get("Repo-name") or review_item.repo.rsplit("/", 1)[-1], aliases)
+    if item is not None:
+        repo = _alias_repo(policy.get("Repo-name") or item.repo.rsplit("/", 1)[-1], aliases)
         if requested_repo and requested_repo != repo:
             return gate.hold("repo-identity", "hold landing; use the trusted base repository identity for the review ledger")
     else:
-        repo = requested_repo or _log_repo(None, aliases, repo_dir)
+        repo = requested_repo or _alias_repo(policy.get("Repo-name"), aliases) or _log_repo(None, aliases, repo_dir)
     legacy_item = None
     approval_assets = assets
     gate.repo, gate.now = repo, now
@@ -7453,8 +7474,9 @@ def land_check_cmd(a):
         "available": available, "association": legacy_item,
     }
     if required and (not repo or not _opt_str(a, "base")):
+        hint = _local_default_branch_hint(repo_dir) if not _opt_str(a, "base") else None
         gate.hold("missing-range")
-        _action("hold landing; fetch the target remote's default branch or pass --base and a canonical repo name")
+        _action("hold landing; " + (hint or "pass --base and a canonical repo name"))
         return 3
     strict = signal != "none" or _opt_str(a, "base") is not None
     catalog = None
@@ -7479,10 +7501,11 @@ def land_check_cmd(a):
     rebase_errors = {}
     try:
         rows = _review_rows(path, repo, ref, aliases=aliases, strict=strict,
-                            validate=required, legacy=review_item is None, defer_range_diff_validation=True) if repo else []
+                            validate=required, legacy=item is None, defer_range_diff_validation=True) if repo else []
         if any(_has_range_diff(row) for row in rows):
             _, rebase_errors = _checked_range_diffs(rows, repo_dir, model_catalog, author_for)
-        reviews, head, inherited_findings = _landing_review(a, repo_dir, rows, allow_empty=(required or local_tip is not None) and signal == "none",
+        reviews, head, inherited_findings = _landing_review(a, repo_dir, rows, options, allow_empty=(required or local_tip is not None) and signal == "none",
+                                        local_tip=local_tip, local_remote=local_remote,
                                         rebase_errors=rebase_errors, repo=repo, ref=ref, rebase_author=rebase_author)
     except (OSError, UnicodeError):
         return gate.hold("review-ledger", "hold landing; restore access to the review ledger")
@@ -7530,7 +7553,7 @@ def land_check_cmd(a):
             verified_rows = [row for n, row in enumerate(rows, 1) if n not in rebase_errors]
             qualifying = _landing_receipt(a, repo, ref, path, aliases, catalog, assets, options, verified_rows, ready, head,
                                           required, signal, available, approvals=approvals, legacy_item=legacy_item,
-                                          legacy=review_item is None)
+                                          legacy=item is None)
         except (OSError, UnicodeError):
             return gate.hold("implementation-ledger", "hold landing; restore access to the implementation ledger and catalog")
         except ValueError as exc:
@@ -7577,15 +7600,23 @@ def land_check_cmd(a):
     if followup_item is not None:
         associations = by_label if item else _legacy_item_refs(_preference(raw_assets, "review.legacy_item_refs", {}))
         try:
-            fus = _forge_landing_followups(a, all_fus, followup_item, associations or {})
+            fus = _forge_landing_followups(a, all_fus, followup_item, associations or {}, repo)
         except ValueError as exc:
             gate.hold("followup-association")
             _action(f"hold landing; {exc}")
             return 3
     else:
         target_key = _land_ref_key(a.ref)
-        fus = [(fu, str(fu.get("ref") or "")) for fu in all_fus
-               if _is_land_followup(fu) and _land_ref_key(fu.get("ref")) == target_key]
+        fus = []
+        for fu in all_fus:
+            if not _is_land_followup(fu):
+                continue
+            key = _land_ref_key(fu.get("ref"))
+            if key == target_key:
+                fus.append((fu, str(fu.get("ref") or "")))
+            elif key == "current-task":
+                _action("hold landing; " + _unscoped_followup_hint(a, all_fus, fu))
+                return 3
     if not fus:
         return approve()
     lines, usable_pick, soon_dts, later_picks, all_needs, usable_refs = [], None, [], [], [], []
@@ -8533,14 +8564,12 @@ def _receipt_family(catalog, row):
 
 
 def _qualifying_review(rows, ready, catalog, author, author_family, *, same_family_range=None):
-    # A delta extends qualifying coverage only after resolving its predecessor's findings.
-    reviewed, pending, selected = set(), {}, None
+    # Findings can establish coverage. _landing_review checks their resolution before a delta is ready.
+    reviewed, selected = set(), None
     ready_ids = {id(row) for row in ready}
     for row in rows:
         delta, pointers = row.get("delta_from"), row.get("evidence")
         examined = row.get("base"), row.get("head")
-        if row.get("result") != "clean" and row.get("dirty") is False:
-            pending.setdefault(examined, set()).add(row.get("run_id"))
         family = _receipt_family(catalog, row)
         same_family = family == author_family
         if (not family or (same_family and (same_family_range is None or row.get("role") != "reviewer"))
@@ -8551,11 +8580,8 @@ def _qualifying_review(rows, ready, catalog, author, author_family, *, same_fami
                 or not isinstance(pointers, list) or not all(_review_pointer(p) for p in pointers)
                 or (row.get("report") is not None and not _review_report(row["report"]))
                 or not (pointers or row.get("report")) or not _review_row_shape(row) or not row.get("base")
-                or (delta is not None and (delta == row["head"] or (row["base"], delta) not in reviewed
-                                           or pending.get((row["base"], delta), set()).difference(row.get("resolves", ()))))):
+                or (delta is not None and (delta == row["head"] or (row["base"], delta) not in reviewed))):
             continue
-        if row.get("result") == "clean":
-            pending.get(examined, set()).difference_update(row.get("resolves", ()))
         if row.get("result") in REVIEW_RESULTS:
             reviewed.add(examined)
         if id(row) in ready_ids and (not same_family or (row["base"], row["head"]) == same_family_range):
@@ -8840,7 +8866,49 @@ def _inherited_range_diff_findings(bound, matching, rebase_errors, matches_range
     return [findings[n] for n in sorted(findings)]
 
 
-def _landing_review(a, repo_dir, rows, *, allow_empty=False, rebase_errors, repo, ref, rebase_author):
+def _review_delta_history(earlier_rows, base, predecessor):
+    """Walk recorded edges backwards in order so a late row cannot supply earlier coverage."""
+    heads = {predecessor}
+    history = []
+    for row in reversed(earlier_rows):
+        if row.get("base") == base and row.get("head") in heads and row.get("dirty") is False:
+            history.append(row)
+            if delta := row.get("delta_from"):
+                heads.add(delta)
+    return heads, history
+
+
+def _landing_delta_reviews(rows, matching, options, rebase_errors):
+    eligible, pending = [], set()
+    for n, row in matching:
+        delta = row.get("delta_from")
+        if not delta or _review_outcome(row, n, options) not in ("clean", "nonblocking"):
+            eligible.append((n, row))
+            continue
+        base = row["base"]
+        earlier = [prior for i, prior in enumerate(rows[:n - 1], 1) if i not in rebase_errors]
+        heads, history = _review_delta_history(earlier, base, delta)
+        for i, prior in enumerate(rows, 1):
+            if prior.get("base") == base and prior.get("head") in heads:
+                _invalid_range_diff_findings(i, prior, rebase_errors)
+        resolved = {run for prior in history if prior.get("result") == "clean" for run in prior.get("resolves", ())}
+        resolved.update(row.get("resolves", ()))
+        # Include findings from concurrent reviews recorded after this delta.
+        missing = {prior["run_id"] for prior in rows if prior.get("base") == base and prior.get("head") in heads
+                   and prior.get("dirty") is False and prior.get("result") != "clean" and prior.get("run_id")
+                   and prior["run_id"] not in resolved}
+        if missing:
+            pending.update(missing)
+        else:
+            eligible.append((n, row))
+    if not eligible and pending:
+        flags = " ".join(f"--resolves {shlex.quote(run)}" for run in sorted(pending))
+        raise ValueError(f"re-review the delta and record a clean round with {flags}")
+    return _unresolved_reviews(eligible)
+
+
+def _landing_review(a, repo_dir, rows, options, *, allow_empty=False, local_tip=None, local_remote=None,
+                    rebase_errors, repo, ref, rebase_author):
     bound = [(i, row) for i, row in enumerate(rows, 1) if row.get("base")]
     base_arg = _opt_str(a, "base")
     head_arg = _opt_str(a, "head")
@@ -8851,7 +8919,8 @@ def _landing_review(a, repo_dir, rows, *, allow_empty=False, rebase_errors, repo
     base = _review_commit(repo_dir, base_arg) if base_arg != "HEAD" else None
     head = _review_commit(repo_dir, head_arg or "HEAD")
     if not base or not head:
-        raise ValueError("pass the current merge-base SHA with --base and a checkout containing the head")
+        hint = _local_default_branch_hint(repo_dir) if base_arg is None and head else None
+        raise ValueError(hint or "pass the current merge-base SHA with --base and a checkout containing the head")
     if allow_empty and not rows:
         return [], head, []
     patch_ids = {}
@@ -8885,6 +8954,12 @@ def _landing_review(a, repo_dir, rows, *, allow_empty=False, rebase_errors, repo
                 continue
             equivalent_ranges.add(examined)
         matching.append((n, row))
+    if local_tip and not exact:
+        newer_base = last_range[0] if last_range else None
+        if newer_base and newer_base != local_tip and _review_commit(repo_dir, newer_base):
+            rc, _ = _git(repo_dir, "--no-replace-objects", "merge-base", "--is-ancestor", local_tip, newer_base)
+            if rc == 0:
+                raise ValueError(f"run git fetch {shlex.quote(local_remote)}; the recorded review base is newer than the fetched tip")
     if exact and exact[-1].get("dirty") is not False:
         raise ValueError(f"review the committed range {base}..{head}; current evidence is from a dirty tree")
     if matching:
@@ -8895,7 +8970,7 @@ def _landing_review(a, repo_dir, rows, *, allow_empty=False, rebase_errors, repo
                              for old_base, old_head in sorted(equivalent_ranges)]):
             print(line)
         inherited = _inherited_range_diff_findings(bound, matching, rebase_errors, matches_range)
-        return _unresolved_reviews(matching), head, inherited
+        return _landing_delta_reviews(rows, matching, options, rebase_errors), head, inherited
     if invalid_match:
         raise ValueError(f"re-review the full range {base}..{head}; {invalid_match}")
     if not bound:
@@ -8953,8 +9028,10 @@ def _review_report_result(path):
     if result not in REVIEW_RESULTS:
         raise ValueError("use VERDICT: " + "|".join(REVIEW_RESULTS) + " in --from-report")
     counts = _review_finding_counts(headers.get("FINDINGS", "").split())
-    if (result == "clean") == bool(counts):
-        raise ValueError("use FINDINGS: CLASS=COUNT ... for a verdict with findings and omit counts for clean")
+    if result == "clean" and counts:
+        raise ValueError("omit FINDINGS: for VERDICT: clean")
+    if result == "findings" and not counts:
+        raise ValueError("include FINDINGS: CLASS=COUNT ... for VERDICT: findings")
     return result, counts
 
 
@@ -9008,6 +9085,7 @@ def _record_review(path, record, now, self_limit, aliases, repo_dir, *, rebase_f
                 verified, _ = _checked_range_diffs(rows[:n - 1], repo_dir, catalog, author_for)
                 _check_range_diff(effective, verified, repo_dir, catalog, author_for)
             if resolves := effective.get("resolves"):
+                ancestors, _ = _review_delta_history(rows[:n - 1], effective.get("base"), delta) if delta else (set(), [])
                 examined = effective.get("base"), effective.get("head")
                 if result != "clean" or not examined[0] or effective.get("dirty"):
                     raise ValueError("record --resolves with a clean result on a committed range")
@@ -9017,14 +9095,14 @@ def _record_review(path, record, now, self_limit, aliases, repo_dir, *, rebase_f
                 for run in resolves:
                     prior = candidates.get(run, {})
                     previous_range = prior.get("base"), prior.get("head")
-                    if previous_range == examined or (delta and previous_range == (examined[0], delta)):
+                    if previous_range == examined or (previous_range[0] == examined[0] and previous_range[1] in ancestors):
                         continue
                     if prior:
                         current_patch = current_patch or _review_patch_id(repo_dir, *examined)
                         if current_patch and _review_patch_id(repo_dir, *previous_range) == current_patch:
                             continue
                     raise ValueError("pass an earlier findings run ID on the same or an equivalent range "
-                                     "or on this base at --delta-from")
+                                     "or in the --delta-from chain on this base")
             if result != "clean":
                 # A null map lets a later call classify this round with the same ID.
                 effective.setdefault("finding_classes", None)
@@ -9044,6 +9122,9 @@ def review_round_cmd(a):
             return 1
         _action("diff-check the text and record the result in the PR")
         return 0
+    if a.self_review and a.from_report:
+        _action("use --from-report for an independent review round; record --self with a pass ID")
+        return 1
     if a.self_review and any(review_fields):
         _action("record --self with a pass ID or record the independent review with its result and evidence")
         return 1

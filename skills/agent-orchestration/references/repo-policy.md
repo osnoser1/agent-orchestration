@@ -111,11 +111,10 @@ preferences:
       "forge.example/team/example#7": {repo: example, ref: PR-7}
 ```
 
-Associate each legacy ref with one item using its stored spelling. A plausible match, such as a
-hostless item number or alternate spelling of a hosted ref, holds until scoped. Follow the
-hold's clear command if the review is complete. Associate an unscoped legacy label or re-record
-it under the verified item. For `current-task`, re-record under the item. Record receipt evidence
-under the canonical forge item from a checkout with a matching remote.
+Use the stored spelling. An unscoped follow-up holds until you associate it, re-record it
+under the verified item, or clear it with the command in the hold. Pass the canonical item
+as `select --ref ITEM` to scope new follow-ups. Record receipt evidence under the canonical
+forge item from a matching checkout. Decision-only checks also accept historical ledger labels.
 
 *Done when*: `orch.py check` accepts the associations and `land-check` reports the current decision.
 

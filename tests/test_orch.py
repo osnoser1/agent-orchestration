@@ -8212,8 +8212,10 @@ class TestLandCheck(unittest.TestCase):
         rc, out = self.run_lc(ref="PR-37")
         self.assertEqual(rc, 3, out)
         self.assertLessEqual(len(out.splitlines()), 3, out)
-        self.assertNotIn("current-task", out)
-        self.assertIn("orch.py followups --done PR-37 --assets", out)
+        self.assertIn("orch.py followups --done current-task --assets", out)
+        self.assertNotIn("orch.py followups --done PR-37 --assets", out)
+        self.write_assets("  - id: antigravity\n    status: ok\n",
+                          "  - kind: preferred-review\n    ref: bob's fix\n    needs: '!anthropic/T4'\n")
         rc, out = self.run_lc(ref="bob's fix")
         self.assertIn("""followups --done 'bob'"'"'s fix'""", out)
 
@@ -8221,8 +8223,9 @@ class TestLandCheck(unittest.TestCase):
         ex30 = "  - id: antigravity\n    status: exhausted\n    exhausted_until: 2026-11-20T21:30:00+00:00\n"
         self.write_assets(ex30, "  - kind: preferred-review\n    ref: current-task\n    needs: '!anthropic/T4'\n")
         rc, out = self.run_lc(ref="PR-37")
-        self.assertEqual(rc, 0, out)
-        self.assertEqual(out.strip(), "action: land now")
+        self.assertEqual(rc, 3, out)
+        self.assertIn("re-record the follow-up under its verified item", out)
+        self.assertIn("followups --done current-task", out)
         rc, out = self.run_lc(ref="current-task")
         self.assertEqual(rc, 3, out)
         self.assertIn("hold landing until 2026-11-20T21:32:00+00:00", out)
