@@ -33,9 +33,9 @@ class PlanItems(unittest.TestCase):
         self.plan = self.plans / "sample.md"
         self.plan.write_text(HEADER, encoding="utf-8")
 
-    def run_orch(self, command, *args, now=NOW, want=0, env=None):
+    def run_orch(self, command, *args, now=NOW, want=0, env=None, input=None):
         p = run_cli(ORCH, command, *map(str, args), "--assets", str(self.assets), "--now", now,
-                    cwd=self.root, env=env, capture_output=True, text=True)
+                    cwd=self.root, env=env, capture_output=True, text=True, input=input)
         self.assertEqual(p.returncode, want, p.stdout + p.stderr)
         self.assertEqual(p.stderr, "")
         return p.stdout
@@ -535,9 +535,11 @@ class PlanItems(unittest.TestCase):
     def test_lifecycle_terminal_notice_and_snapshot_share_event_and_successor_reservation(self):
         item = json.loads(self.run_orch("item", "sample", "API", "--new", "--json"))["id"]
         successor = json.loads(self.run_orch("item", "sample", "UI", "--new", "--after", item, "--json"))["id"]
+        unrelated = json.loads(self.run_orch("item", "sample", "Other", "--new", "--json"))["id"]
         self.lifecycle_dispatch(item)
-        notice = self.lifecycle_input("native", {"item": item, "worker": "worker", "harness": "fixture",
-                                               "run_id": "run-1", "kind": "terminal", "state": "done"})
+        native_event = {"item": item, "worker": "worker", "harness": "fixture",
+                        "run_id": "run-1", "kind": "terminal", "state": "done"}
+        notice = self.lifecycle_input("native", native_event)
         snapshot = self.lifecycle_input("sample.threads", {"repo": "sample", "threads": [
             {"id": "worker", "ref": item, "harness": "fixture", "run_id": "run-1",
              "state": "done", "role": "implementer", "verified": {"state": "done"}}
@@ -555,6 +557,13 @@ class PlanItems(unittest.TestCase):
         self.assertIn(event, outputs[1])
         self.assertIn(reserve, outputs[1])
         self.assertIn(successor, reserve)
+        self.assertNotIn(unrelated, outputs[0])
+        self.assertIn("item lifecycle", self.run_orch("tick", "--managed", managed_snapshot))
+        self.assertIn(event, self.run_orch(*args, "--event-file", "-", input=json.dumps(native_event)))
+        shortcut = self.run_orch("item", "sample", item, "--complete-event", "run-1", "--thread", "worker", "--state", "done")
+        self.assertIn(event, shortcut)
+        self.assertIn(reserve, shortcut)
+        self.assertIn(next(line for line in outputs[0].splitlines() if line.startswith("report: ")), shortcut)
         receipt = self.plan.with_name(self.plan.name + ".dispatch.json")
         records = json.loads(receipt.read_text())
         records[event.removeprefix("event: ")].pop("applied")
@@ -572,6 +581,22 @@ class PlanItems(unittest.TestCase):
         duplicate = self.run_orch(*args, "--event-file", notice)
         self.assertIn(event, duplicate)
         self.assertNotIn("reserve: ", duplicate)
+        self.assertIn("orch.py item ready", self.run_orch("tick", "--managed", managed_snapshot))
+        self.assertEqual(self.run_orch("tick", "--managed", managed_snapshot), "action: none\n")
+
+    def test_lifecycle_dispatch_action_binds_the_verified_run(self):
+        item = json.loads(self.run_orch("item", "sample", "API", "--new", "--json"))["id"]
+        result = self.run_orch("item", "sample", item, "--dispatch", "implementation")
+        command = shlex.split(result.splitlines()[-1].partition(", then run ")[2])
+        self.assertIn("--worker-run=<run-id>", command)
+        bindings = {"<child-id>": "worker", "<harness>": "fixture", "<run-id>": "run-1"}
+        arguments = [flag.partition("=")[0] + "=" + bindings[flag.partition("=")[2]]
+                     if flag.partition("=")[2] in bindings else flag for flag in command[1:]]
+        self.run_orch(*arguments)
+        event = {"item": item, "worker": "worker", "harness": "fixture",
+                 "run_id": "run-1", "kind": "terminal", "state": "done"}
+        notice = self.lifecycle_input("native", event)
+        self.assertIn("event: complete-", self.run_orch("item", "lifecycle", "sample", "--event-file", notice))
 
     def test_lifecycle_rejects_foreign_worker_harness_and_run(self):
         item = json.loads(self.run_orch("item", "sample", "API", "--new", "--json"))["id"]
@@ -585,6 +610,7 @@ class PlanItems(unittest.TestCase):
                 notice = self.lifecycle_input("native", {**event, field: foreign})
                 result = self.run_orch("item", "lifecycle", "sample", "--event-file", notice, want=1)
                 self.assertIn("dispatch", result)
+                self.assertIn("--worker-run", result)
                 self.assertEqual(self.plan.read_bytes(), before)
 
     def test_lifecycle_milestone_during_dispatch_and_interrupted_delivery(self):
@@ -632,16 +658,56 @@ class PlanItems(unittest.TestCase):
         notice = self.lifecycle_input("native", {**quiet, "event_id": "progress-3"})
         self.assertIn("action: silent", self.run_orch(*args, notice, "--repo", self.root))
 
+    def test_lifecycle_interrupted_milestone_preserves_unrelated_edits_and_snapshot_progress(self):
+        first = json.loads(self.run_orch("item", "sample", "API", "--new", "--json"))["id"]
+        second = json.loads(self.run_orch("item", "sample", "UI", "--new", "--json"))["id"]
+        self.lifecycle_dispatch(first)
+        self.lifecycle_dispatch(second, worker="worker-ui")
+        event = {"item": first, "worker": "worker", "harness": "fixture", "run_id": "run-1",
+                 "event_id": "published", "kind": "milestone", "ref": "demo/app#42"}
+        notice = self.lifecycle_input("native", event)
+        args = ("item", "lifecycle", "sample", "--event-file", notice)
+        previous = self.plan.read_bytes()
+        result = self.run_orch(*args, "--owner-thread", "owner")
+        self.assertIn("add Owner thread: owner", result)
+        journal = self.plan.with_name(self.plan.name + ".dispatch.json")
+        records = json.loads(journal.read_text())
+        key = next(line.removeprefix("event: ") for line in result.splitlines() if line.startswith("event: "))
+        del records[key]["applied"]
+        journal.write_text(json.dumps(records))
+        self.plan.write_bytes(previous)
+        self.run_orch("item", "sample", first, "--note", "New local note")
+        self.run_orch(*args)
+        self.assertIn("demo/app#42", self.plan.read_text())
+        self.assertIn("New local note", self.plan.read_text())
+
+        journal.write_text(json.dumps(records))
+        self.run_orch("item", "sample", first, "--ref", "demo/app#99")
+        snapshot = self.lifecycle_input("recovery", {"repo": "sample", "threads": [
+            {"id": "worker", "ref": first, "harness": "fixture", "run_id": "run-1", "state": "running",
+             "role": "implementer", "verified": {"event_id": "published", "ref": "demo/app#42"}},
+            {"id": "worker-ui", "ref": second, "harness": "fixture", "run_id": "run-1", "state": "done",
+             "role": "implementer", "verified": {"state": "done"}}
+        ]})
+        out = self.run_orch("item", "lifecycle", "sample", "--snapshot", snapshot, want=1)
+        self.assertIn("reconcile", out)
+        self.assertIn("event: complete-", out)
+        self.assertIn("demo/app#99", self.plan.read_text())
+        self.assertEqual(json.loads(self.run_orch("item", "sample", second, "--json"))["state"], "done")
+
     def test_lifecycle_batch_receipt_uses_current_row_after_forge_lookup(self):
         self.plan.write_text("Repo: demo/app\n- Owner thread: owner\n" + HEADER)
         item = json.loads(self.run_orch("item", "sample", "API", "--new", "--ref", "#4", "--json"))["id"]
         env, calls = self.fake_forge({"demo/app": {4: {"pullState": "MERGED"}, 5: {"pullState": "MERGED"}}})
-        args = ("item", "sync", "sample", "--receipt", "--apply")
+        args = ("item", "sync", "sample", "--receipt")
         out = self.run_orch(*args, env=env)
-        self.assertFalse(calls.exists())
+        self.assertTrue(calls.exists(), "explicit sync must read the forge under default preferences")
+        self.assertEqual([json.loads(line) for line in calls.read_text().splitlines()], [["demo/app", [4]]])
         self.assertIn('"state":"pending"', out)
-        self.assertIn('"observations":[]', out)
-        self.assets.write_text("preferences: {board: {reconcile: true, forge_cache_ttl_seconds: 0}}\n")
+        self.assertIn('"observations":[["demo/app",4,"merged"]]', out)
+        self.assertIn("1 lagging", out)
+        args = (*args, "--apply")
+        self.assets.write_text("preferences: {board: {forge_cache_ttl_seconds: 0}}\n")
         fake_gh = self.root / "bin" / "gh"
         script = fake_gh.read_text()
         fake_gh.write_text(script.replace("print(json.dumps", """plan = Path(os.environ['AO_TEST_PLAN'])

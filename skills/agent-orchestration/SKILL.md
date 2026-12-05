@@ -34,7 +34,7 @@ Run `scripts/orch.py select` (`--role implementer|reviewer|orchestrator`) and fo
 ## 4. Brief
 Orchestrators: [route implementation before editing](references/orchestrator.md#route-implementation).
 
-Send one outcome per worker with the selected provider instance, model, effort, and service tier (`references/harnesses.md`). Fill `references/brief-template.md`, then verify the effective selection. Retro briefs follow the [dispatch and landing lanes](references/improvement.md#friction-and-the-retro-loop). Persist staged or multi-item state and supervise non-notifying children (`references/supervision.md`). [Lifecycle](references/supervision.md#completion-notices): verified notices, milestones, and batch receipts.
+Send one outcome per worker with the selected provider instance, model, effort, and service tier (`references/harnesses.md`). Fill `references/brief-template.md`, then verify the effective selection. Retro briefs follow the [dispatch and landing lanes](references/improvement.md#friction-and-the-retro-loop). Persist staged or multi-item state and supervise non-notifying children (`references/supervision.md`). [Completion notices](references/supervision.md#completion-notices): act in the same turn.
 
 *Done when*: all applicable brief fields are filled, effective settings are verified, staged and multi-item state persists locally, and every non-notifying child has active supervision.
 
@@ -67,7 +67,7 @@ Execute routine choices yourself: in-place model switches, staged Phase 1 launch
 
 **Owner decisions**. [Record and route answers](references/supervision.md#owner-decisions) from any thread in the same turn. Check before re-asking.
 
-Apply [lifecycle events](references/supervision.md#completion-notices) and collect the batch receipt. Run or schedule [tick](references/supervision.md#supervision-loop).
+Update your plan with `orch.py item` at each state change. Apply [lifecycle events](references/supervision.md#completion-notices) and collect the batch receipt. Run or schedule [tick](references/supervision.md#supervision-loop).
 
 Operational facts: document project, infrastructure, and procedure facts another agent needs in the repo in the same turn. Link them from `AGENTS.md` or the runbook index. Use private memory for owner preferences and pointers. If a memory names a host, service, window, or procedure, check the repo docs and open a docs PR for any missing facts.
 

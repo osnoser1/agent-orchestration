@@ -110,13 +110,14 @@ When local usage capture is enabled, [link the turns around the refresh](usage.m
 
 ## Completion notices
 
-Verify the result and any scope or review gates in [verification](verification.md). Apply verified notices and milestones in the same turn with `orch.py item lifecycle <plan> --event-file <json>`. Bind the observed run with `--worker-run <run-id>` when recording its [dispatch](#dispatch-receipt). For a milestone racing an unrecorded dispatch, verify its request ID against the harness response.
+Verify the result and any scope or review gates in [verification](verification.md). Apply verified notices and milestones in the same turn.
 
-- **Notice JSON** uses `item`, `worker`, `harness`, `run_id`, and `kind`. For `terminal`, pass the verified plan `state` and reuse the observed run ID across delivery routes. For `milestone`, pass a stable `event_id` and observed `state`, `owner` (the Needs owner cell), `ref`, or `note`. A verified `request_id` records assignment against that dispatch.
-- **Delivery**. Follow `action:` to reconcile or reserve successor dispatches and run any printed report commands. Replay the same input after interruption.
-- **Batch boundary**. Run `orch.py item sync <plan> --receipt` and follow `action:`. Use `--apply` to update the plan from observed forge states. Enable forge observation with `preferences.board.reconcile` or repo policy `Board.reconcile`.
+- **Terminal shortcut**. Run `orch.py item <plan> <id> --complete-event <run-id> --thread <worker> --state <state>`. Use the verified plan state and the run ID observed by both delivery routes. Record the run with `--worker-run` in the existing [dispatch acknowledgement](#dispatch-receipt) when the harness exposes it.
+- **Structured notices**. Run `orch.py item lifecycle <plan> --event-file <json>` or pipe the notice to `--event-file -`. Include `item`, `worker`, `harness`, `run_id`, and `kind` (`terminal` or `milestone`). A terminal notice supplies `state`. A milestone supplies a stable `event_id` and observed `state`, `owner` (the Needs owner cell), `ref`, or `note`. To record a milestone during dispatch, confirm the `request_id` with the harness and include it.
+- **Delivery**. Follow `action:` for reservations and reports. Replay after interruption. If a milestone conflicts with a newer edit, reconcile the listed fields and replay that event. A snapshot can still apply its other events.
+- **Batch boundary**. Run `orch.py item sync <plan> --receipt` and follow `action:`. Use `--apply` to apply the observed forge states to the local plan.
 
-*Done when*: the verified event is recorded, the listed actions have been handled, and the batch boundary has a current `plan receipt:`.
+*Done when*: verified events are recorded, listed actions are handled, and the batch boundary has a current `plan receipt:`.
 
 Before relaying a child's environment or "cannot" blocker to the user (a device reserved, a tool missing, no capacity, access denied), check it against the tool or evidence: run the tool's own status or list command, or read the error. When capacity exists or the tool is at fault, steer the child onto the working path instead of relaying the claim.
 
@@ -128,7 +129,7 @@ Use supervision for orchestrator quota recovery and children without automatic w
 
 **Single plan**. Schedule `scripts/orch.py tick <slug>.threads.json` for quota replay, signals, review crossings, or rebalancing. Follow its `action:` line and use `preferences.tick.interval_minutes` or the repo’s `Tick.interval_minutes` for cadence.
 
-**Managed fallback**. Run `orch.py tick --managed` with the single plan snapshot. Use the Items ID as `ref` and include the observed `harness` and `run_id`. After verifying the result through the available harness route, add the observed fields under `verified` (`state` for a closed worker, the milestone fields otherwise) and follow the printed `orch.py item lifecycle <plan> --snapshot <file>` action. For a legacy worker without a recorded dispatch, use the verified `orch.py item <plan> <id> --complete-event <run-id> --thread <id> --state <state>` transition. During quota stops use the bound or unbound route allowed by the [harness matrix](harnesses.md) and reuse the existing quota recovery receipt. Keep the assignment when live resources prevent a switch and resume from that receipt via the allowed route.
+**Managed fallback**. Run `orch.py tick --managed` with the single plan snapshot. Use the Items ID as `ref` and include the observed `harness` and `run_id`. After verifying the result through the available harness route, add the observed fields under `verified` (`state` for a closed worker, the milestone fields otherwise) and follow the printed `orch.py item lifecycle <plan> --snapshot <file>` action. Use the [terminal shortcut](#completion-notices) when the harness cannot bind the legacy worker's run at dispatch. During quota stops use the bound or unbound route allowed by the [harness matrix](harnesses.md) and reuse the existing quota recovery receipt. Keep the assignment when live resources prevent a switch and resume from that receipt via the allowed route.
 
 **Progress**: set ISO `progress_at` on milestones and when a known wait clears. While awaiting a command, owner approval, or provider reset, set `wait_kind` to `command`, `approval`, or `provider-reset`. Omit it when the wait clears. Set `notifies: true` for harness-native completion delivery and `pending_work: false` for idle threads without work. Use `work_type` (lowercase slug, defaults to `role`) to select an inactivity bound.
 

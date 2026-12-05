@@ -12388,12 +12388,12 @@ def _managed_tick(snapshot, plan, options):
         raise ValueError("give the managed plan its Items table before supervising")
     assigned = {row["id"]: row for row in rows}
     ready = _ready_items(plan, options, receipts)
-    resumable = any(_successor_request(plan, row) not in receipts for row in ready)
+    resumable = {dependency for row in _unreserved_successors(plan, ready, receipts) for dependency in row["after"]}
     completion, verified = [], []
     for t in snapshot["threads"]:
         if "verified" in t:
             event, key = _lifecycle_event(_snapshot_lifecycle_event(t), options)
-            if not receipts.get(key, {}).get("applied") or (resumable and event["kind"] == "terminal"):
+            if not receipts.get(key, {}).get("applied") or (event["kind"] == "terminal" and event["item"] in resumable):
                 verified.append(f"verified lifecycle: {_shown(event['item'], 60)} run {_shown(event['run_id'], 100)}")
             continue
         row = assigned.get(t["ref"])
@@ -13849,19 +13849,19 @@ def _item_owner_action(a, plan, options, decision="none", *, owner=None):
     return action if decision == "none" or decision.startswith("none;") else f"{action}; then {decision}"
 
 
-def _print_plan_receipt(plan, wanted, states, incomplete, reconcile):
+def _print_plan_receipt(plan, wanted, states, incomplete):
     observations = [(repo, number, states.get((repo, number)))
                     for repo, numbers in sorted(wanted.items()) for number in sorted(numbers)]
     rows = [{key: row[key] for key in ("id", "state", "ref", "owner", "threads", "thread_harnesses")}
             for row in _item_rows(plan)]
     receipt = {"plan": os.path.basename(plan["path"]), "items": rows, "observations": observations,
-               "forge_enabled": reconcile, "incomplete": incomplete}
+               "incomplete": incomplete}
     receipt["id"] = _transition_key("plan", receipt)
     print("plan receipt: " + json.dumps(receipt, ensure_ascii=False, separators=(",", ":")))
 
 
 def _sync_items(a, plan, options, ap, now):
-    wanted = _collect_plan_refs([plan], options) if not a.receipt or options["reconcile"] else {}
+    wanted = _collect_plan_refs([plan], options)
     states = _forge_states(wanted, options, ap, now)
     lagging, incomplete = _lagging_rows(plan, states)
     state = options["state_prefixes"]["done"][0]
@@ -13878,8 +13878,7 @@ def _sync_items(a, plan, options, ap, now):
                 _action("rerun item sync for plan changes during reconciliation")
                 return
             plan = current
-            if not a.receipt or options["reconcile"]:
-                _collect_plan_refs([plan], options)
+            _collect_plan_refs([plan], options)
             lagging, incomplete = _lagging_rows(plan, states)
             lagging = [r for r in lagging if (r["id"], r["state"], r["ref"], frozenset(r["forge_refs"])) in observed]
             changed = len(lagging) < len(observed)
@@ -13892,7 +13891,7 @@ def _sync_items(a, plan, options, ap, now):
                     plan = _read_plan(plan["path"], strict=True)
                     plan["items_written"] = True
             if a.receipt:
-                _print_plan_receipt(plan, wanted, states, incomplete, options["reconcile"])
+                _print_plan_receipt(plan, wanted, states, incomplete)
     for line in _capped(
         f"applied: {row['id']} -> {state}" if a.apply else _item_action(a, None, plan["path"], row["id"], "--state", state)
         for row in lagging
@@ -14085,8 +14084,10 @@ def _item_dispatch(a, plan, row, changes, options, now):
         _write_dispatch_receipts(path, receipts)
         print(f"request: {key}")
         command = _orch_command(a, "item", path, item, "--dispatch", a.dispatch,
-                                "--thread=<child-id>", "--thread-harness=<harness>", preserve=("assets", "repo"))
-        return "dispatch with the printed request ID; fill <child-id> and <harness> from the dispatch, then run " + command
+                                "--thread=<child-id>", "--thread-harness=<harness>", "--worker-run=<run-id>",
+                                preserve=("assets", "repo"))
+        return ("dispatch with the printed request ID; fill returned IDs (omit --worker-run if unavailable), "
+                "then run " + command)
     if record is None:
         raise ValueError("prepare the dispatch with item --dispatch before recording a child")
     thread = a.thread[0]
@@ -14180,13 +14181,17 @@ def _successor_request(plan, row):
     return _dispatch_key(plan, row, _successor_step(row))
 
 
-def _advance_items(plan, options, receipts, skip=(), *, a=None, lifecycle=False, report=False):
+def _unreserved_successors(plan, ready, receipts):
+    return (row for row in ready if row["after"] and _successor_request(plan, row) not in receipts)
+
+
+def _advance_items(plan, options, receipts, skip=(), *, a=None, completed=None, report=False, conflicts=False):
     pending = [(key, record) for key, record in _pending_dispatch(receipts, plan, options) if record["item"] not in skip]
     ready = _ready_items(plan, options, receipts, skip)
     lines = [f"reconcile: {_shown(record['item'], 60)} --dispatch {_shown(record['step'], 80)} request {key}"
              for key, record in pending]
-    if lifecycle:
-        ready = [row for row in ready if _successor_request(plan, row) not in receipts]
+    if completed is not None:
+        ready = [row for row in _unreserved_successors(plan, ready, receipts) if completed.intersection(row["after"])]
         lines.extend("reserve: " + _item_action(a, None, plan["path"], row["id"], "--dispatch", _successor_step(row))
                      for row in ready)
     else:
@@ -14195,12 +14200,14 @@ def _advance_items(plan, options, receipts, skip=(), *, a=None, lifecycle=False,
         print(line)
     decisions = (["reconcile the listed dispatch requests"] if pending else []) + (
         ["select and prepare the next step for each listed ready item"] if ready else [])
-    if lifecycle and ready:
+    if completed is not None and ready:
         decisions[-1] = "select the next step and run its listed reservation"
     if report:
         decisions.append("run the listed report commands")
     if len(lines) > CAP and not _FULL:
         decisions.append("rerun with --full for remaining items")
+    if conflicts:
+        decisions.append("reconcile the listed milestone conflicts and replay those events")
     decision = "; then ".join(decisions) or "none"
     _action(_item_owner_action(a, plan, options, decision))
 
@@ -14210,7 +14217,7 @@ _LIFECYCLE_FIELDS = ("state", "owner", "ref", "note")
 
 def _lifecycle_inputs(a):
     if a.event_file:
-        return [_read_json(os.path.expanduser(a.event_file))]
+        return [json.load(sys.stdin) if a.event_file == "-" else _read_json(os.path.expanduser(a.event_file))]
     snapshot = _read_snapshot(os.path.expanduser(a.snapshot))
     return [_snapshot_lifecycle_event(thread) for thread in snapshot["threads"] if "verified" in thread]
 
@@ -14260,7 +14267,8 @@ def _lifecycle_worker(event, row, receipts):
     if (current and (not request or record is current) and worker in row["threads"]
             and row["thread_harnesses"].get(worker) == harness and (current["harness"], current["run"]) == (harness, run)):
         return None
-    raise ValueError("match the worker, harness and run recorded by item --dispatch or verify the pending request ID")
+    raise ValueError("match the recorded worker, harness and run; to bind a verified run use "
+                     "item PLAN ID --dispatch STEP --thread ID --thread-harness HARNESS --worker-run RUN")
 
 
 def _current_dispatch_worker(row, worker, receipts):
@@ -14298,18 +14306,24 @@ def _lifecycle_milestone(plan, row, event, key, request, receipts, options, prog
     return _finish_milestone(plan, row, record, request, receipts, options, now)
 
 
+class _MilestoneConflict(ValueError):
+    pass
+
+
 def _finish_milestone(plan, row, record, request, receipts, options, now):
     event = record["event"]
     current = _lifecycle_row_fields(row)
-    changes = record["changes"]
-    target = {**record["before"], **changes}
-    if current == record["before"] and current != target:
+    changes = {field: target for field, target in record["changes"].items() if current[field] != target}
+    conflicts = [field for field in changes if current[field] != record["before"][field]]
+    if conflicts:
+        fields = ", ".join(conflicts)
+        raise _MilestoneConflict(f"reconcile milestone on {row['id']} (changed fields: {fields}); "
+                                 "keep the current fields until the conflict is resolved")
+    if changes:
         written = _apply_item(plan, row["id"], changes, options, new=False)
         if changes.get("owner", "").startswith("yes:") and (row["owner"] != changes["owner"] or not row.get("asked_at")):
             written["changes"].update(asked_at=now.isoformat(timespec="microseconds"), rejected_decisions="")
         _write_items(plan, _item_rows(plan), now)
-    elif current != target:
-        raise ValueError("reconcile the interrupted milestone with the current item fields")
     if request:
         _record_dispatch_worker(receipts, request, event["worker"], event["harness"], event["run_id"])
     record["applied"] = True
@@ -14323,11 +14337,15 @@ def _progress_mode(assets, policy):
                            _PROCESS_MAPS["Supervision"]["report_progress"])
 
 
+def _print_lifecycle_report(a, key):
+    print("report: " + _orch_command(a, "report", "--event", key, "--kind", "update", preserve=("assets", "repo")))
+
+
 def _apply_lifecycle(a, path, options, assets, policy, now):
     events = [_lifecycle_event(raw, options) for raw in _lifecycle_inputs(a)]
     progress = _progress_mode(assets, policy)
     os.stat(path)
-    reports, terminal = [], False
+    reports, completed, conflicts = {}, set(), []
     with _file_lock(path + ".items.lock"):
         plan = _read_plan(path, strict=True)
         if not plan["span"]:
@@ -14343,26 +14361,37 @@ def _apply_lifecycle(a, path, options, assets, policy, now):
                 raise ValueError("apply lifecycle events using an existing item ID")
             request = _lifecycle_worker(event, row, receipts)
             if event["kind"] == "terminal":
-                completed = argparse.Namespace(thread=[event["worker"]], complete_event=event["run_id"])
-                plan, receipts = _item_completion(completed, plan, row, event["state"], options, now, emit=False)
-                terminal = report = True
+                transition = argparse.Namespace(thread=[event["worker"]], complete_event=event["run_id"])
+                plan, receipts = _item_completion(transition, plan, row, event["state"], options, now, emit=False)
+                completed.add(event["item"])
+                report = True
             else:
-                report = _lifecycle_milestone(plan, row, event, key, request, receipts, options, progress, now)
-            written |= bool(plan.get("items_written"))
-            plan = _read_plan(path, strict=True)
-            reports.append((key, report))
+                try:
+                    report = _lifecycle_milestone(plan, row, event, key, request, receipts, options, progress, now)
+                except _MilestoneConflict as exc:
+                    conflicts.append(str(exc))
+                    continue
+            if plan.get("items_written"):
+                written = True
+                plan = _read_plan(path, strict=True)
+            reports[key] = report
         plan["items_written"] = written
-    for key, report in dict(reports).items():
+    for conflict in _capped(conflicts):
+        print("conflict: " + conflict)
+    for key, report in reports.items():
         print(f"event: {key}")
         if report:
-            print("report: " + _orch_command(a, "report", "--event", key, "--kind", "update", preserve=("assets", "repo")))
-    report = any(relay for _, relay in reports)
-    if terminal:
-        _advance_items(plan, options, receipts, a=a, lifecycle=True, report=report)
+            _print_lifecycle_report(a, key)
+    report = any(reports.values())
+    if completed:
+        _advance_items(plan, options, receipts, a=a, completed=completed, report=report, conflicts=bool(conflicts))
     else:
-        decision = "run the listed report commands" if report else "silent" if reports else "none"
+        decisions = ["run the listed report commands"] if report else []
+        if conflicts:
+            decisions.append("reconcile the listed milestone conflicts and replay those events")
+        decision = "; then ".join(decisions) or ("silent" if reports else "none")
         _action(_item_owner_action(a, plan, options, decision))
-    return 0
+    return int(bool(conflicts))
 
 
 def _item_decisions(row):
@@ -14663,7 +14692,7 @@ def item_cmd(a):
     if (not a.item or ((a.apply or a.receipt) and mode != "sync") or (a.only is not None and mode != "handoff")
             or (bool(a.event_file or a.snapshot) != (mode == "lifecycle"))
             or ((a.multi_item or a.check_plan) and mode != "handoff") or (a.skip and mode != "ready")):
-        _action("pass a plan and item, or use item sync <plan> [--apply] or item handoff <plan>")
+        _action("pass a plan and item, or use item lifecycle <plan> with --event-file or --snapshot; see item --help")
         return 1
     ap = _opt_str(a, "assets") or def_assets()
     assets, policy = _assets_at(ap), _project_options(a.repo)
@@ -14731,7 +14760,11 @@ def item_cmd(a):
                 if row is None or row["id"] != a.item or not row["wide"]:
                     raise ValueError("complete using an existing item ID")
                 plan, receipts = _item_completion(a, plan, row, changes["state"], options, now)
-            _advance_items(plan, options, receipts, a=a)
+            if _current_dispatch_worker(row, a.thread[0], receipts):
+                _print_lifecycle_report(a, _completion_key(row["id"], a.thread[0], a.complete_event))
+                _advance_items(plan, options, receipts, a=a, completed={row["id"]}, report=True)
+            else:
+                _advance_items(plan, options, receipts, a=a)
             return 0
         if a.dispatch is not None:
             if (not RUN_ID.fullmatch(a.dispatch) or a.new or a.json or a.replace_thread
