@@ -1,6 +1,7 @@
 import argparse
 import json
 from pathlib import Path
+import shlex
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -98,6 +99,23 @@ class GateTelemetryTests(unittest.TestCase):
             self.assertIn("manually cleared 0, open 1", self.cli("history", "--gates", "--ledger", alternate))
         self.cli("followups", "--done", "current-task", "--ledger", alternate, now=END)
         self.assertIn("manually cleared 1, open 0", self.cli("history", "--gates", "--ledger", alternate))
+        self.assertFalse(self.ledger.exists())
+
+    def test_clear_followup_entry_is_a_manual_landing_resolution(self):
+        alternate = self.root / "project-ledger.jsonl"
+        self.assets.write_text("followups:\n"
+                               "  - {ref: current-task, kind: preferred-review, needs: T1}\n")
+        land = ("land-check", "--ref", "PR-42", "--risk", "high", "--ledger", alternate)
+        held = self.cli(*land, rc=3)
+        recovery = next(line.split(": ", 1)[1] for line in held.splitlines()
+                        if line.startswith("if stale, clear and retry: "))
+        args = shlex.split(recovery)
+        self.assertIn(str(alternate), args)
+        entry = args[args.index("--entry") + 1]
+        self.cli(*land, "--clear-followup", "current-task", "--entry", entry, now=END)
+        report = self.cli("history", "--gates", "--ledger", alternate)
+        self.assertIn("land-check: holds 1, auto-resolved 0, manually cleared 1, open 0, median wait 600s", report)
+        self.assertIn('"reason":"resolved-followups-done"', alternate.read_text())
         self.assertFalse(self.ledger.exists())
 
     def test_explicit_override_resolves_the_matching_production_hold(self):

@@ -18,28 +18,28 @@ rc: 0
 action: land now
 === land-check --ref PR-37 --risk high --available claude:claude-opus-5-5,antigravity:gemini-4-neon --assets <TMP>/quota-land.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 3
-followup: preferred-review PR-37 needs !anthropic/T4 — renews 2026-11-20T21:30:00+00:00
+followup: preferred-review PR-37 needs !anthropic/T4 — renews 2026-11-20T21:30:00+00:00 (thread unknown, recorded at unknown); if complete, clear it with orch.py followups --done PR-37 --assets <TMP>/quota-land.yaml
 action: hold landing until 2026-11-20T21:32:00+00:00; schedule a wakeup, run the cross-family review, then land; at the wakeup, rerun land-check
 === land-check --ref PR-37 --risk high --available claude:claude-opus-5-5,antigravity:gemini-4-neon --assets <TMP>/quota-land.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 3
-followup: preferred-review PR-37 needs !anthropic/T4 — renews 2026-11-20T21:30:00+00:00
+followup: preferred-review PR-37 needs !anthropic/T4 — renews 2026-11-20T21:30:00+00:00 (thread unknown, recorded at unknown); if complete, clear it with orch.py followups --done PR-37 --assets <TMP>/quota-land.yaml
 action: hold landing until 2026-11-20T21:32:00+00:00; schedule a wakeup, run the cross-family review, then land; at the wakeup, rerun land-check
 === land-check --ref PR-37 --risk high --available claude:claude-opus-5-5,antigravity:gemini-4-neon --assets <TMP>/quota-land.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T11:00:00Z
 rc: 0
-followup: preferred-review PR-37 needs !anthropic/T4 — renews 2026-11-20T21:30:00+00:00
+followup: preferred-review PR-37 needs !anthropic/T4 — renews 2026-11-20T21:30:00+00:00 (thread unknown, recorded at unknown); if complete, clear it with orch.py followups --done PR-37 --assets <TMP>/quota-land.yaml
 action: land now; schedule a wakeup at 2026-11-20T21:32:00+00:00 to run the cross-family review (needs !anthropic/T4), fix forward on its findings, then orch.py followups --done PR-37 --assets <TMP>/quota-land.yaml
 === land-check --ref PR-37 --risk high --available claude:claude-opus-5-5,antigravity:gemini-4-neon --assets <TMP>/quota-land.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T11:00:00Z --full
 rc: 0
-followup: preferred-review PR-37 needs !anthropic/T4 — renews 2026-11-20T21:30:00+00:00
+followup: preferred-review PR-37 needs !anthropic/T4 — renews 2026-11-20T21:30:00+00:00 (thread unknown, recorded at unknown); if complete, clear it with orch.py followups --done PR-37 --assets <TMP>/quota-land.yaml
 action: land now; schedule a wakeup at 2026-11-20T21:32:00+00:00 to run the cross-family review (needs !anthropic/T4), fix forward on its findings, then orch.py followups --done PR-37 --assets <TMP>/quota-land.yaml
 === land-check --ref PR-37 --risk high --available claude:claude-opus-5-5,antigravity:gemini-4-neon --assets <TMP>/quota-land.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T22:00:00Z
 rc: 3
-followup: preferred-review PR-37 needs !anthropic/T4 — usable now
+followup: preferred-review PR-37 needs !anthropic/T4 — usable now (thread unknown, recorded at unknown); if complete, clear it with orch.py followups --done PR-37 --assets <TMP>/quota-land.yaml
 run: orch.py select --role reviewer --ref PR-37 --complexity '<complexity>' --risk high --implementer '<implementer-model>' --available claude:claude-opus-5-5,antigravity:gemini-4-neon --assets <TMP>/quota-land.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml
 action: hold landing; run the cross-family review, then clear it with orch.py followups --done PR-37 --assets <TMP>/quota-land.yaml
 === land-check --ref PR-37 --risk high --available claude:claude-opus-5-5,antigravity:gemini-4-neon --assets <TMP>/quota-land.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T22:00:00Z --full
 rc: 3
-followup: preferred-review PR-37 needs !anthropic/T4 — usable now
+followup: preferred-review PR-37 needs !anthropic/T4 — usable now (thread unknown, recorded at unknown); if complete, clear it with orch.py followups --done PR-37 --assets <TMP>/quota-land.yaml
 run: orch.py select --role reviewer --ref PR-37 --complexity '<complexity>' --risk high --implementer '<implementer-model>' --available claude:claude-opus-5-5,antigravity:gemini-4-neon --assets <TMP>/quota-land.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml
 action: hold landing; run the cross-family review, then clear it with orch.py followups --done PR-37 --assets <TMP>/quota-land.yaml
 === land-check --ref PR-37 --risk high --available claude:claude-opus-5-5 --assets <TMP>/quota-land.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
@@ -50,20 +50,20 @@ rc: 0
 action: land now
 === land-check --ref PR-37 --risk high --assets <TMP>/quota-land.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 3
-followup: preferred-review PR-37 needs !anthropic/T4 — renews 2026-11-20T21:30:00+00:00
+followup: preferred-review PR-37 needs !anthropic/T4 — renews 2026-11-20T21:30:00+00:00 (thread unknown, recorded at unknown); if complete, clear it with orch.py followups --done PR-37 --assets <TMP>/quota-land.yaml
 action: hold landing until 2026-11-20T21:32:00+00:00; schedule a wakeup, run the cross-family review, then land; at the wakeup, rerun land-check
 === land-check --ref PR-37 --risk high --assets <TMP>/quota-land.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 3
-followup: preferred-review PR-37 needs !anthropic/T4 — renews 2026-11-20T21:30:00+00:00
+followup: preferred-review PR-37 needs !anthropic/T4 — renews 2026-11-20T21:30:00+00:00 (thread unknown, recorded at unknown); if complete, clear it with orch.py followups --done PR-37 --assets <TMP>/quota-land.yaml
 action: hold landing until 2026-11-20T21:32:00+00:00; schedule a wakeup, run the cross-family review, then land; at the wakeup, rerun land-check
 === land-check --ref PR-38 --risk high --available claude:claude-opus-5-5 --assets <TMP>/quota-land.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 3
-followup: resume PR-38 needs another family at T4 — usable now
+followup: resume PR-38 needs another family at T4 — usable now (thread unknown, recorded at unknown); if complete, clear it with orch.py followups --done PR-38 --assets <TMP>/quota-land.yaml
 run: orch.py select --role reviewer --ref PR-38 --complexity '<complexity>' --risk high --implementer '<implementer-model>' --available claude:claude-opus-5-5 --assets <TMP>/quota-land.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml
 action: hold landing; run the cross-family review, then clear it with orch.py followups --done PR-38 --assets <TMP>/quota-land.yaml
 === land-check --ref PR-38 --risk high --available claude:claude-opus-5-5 --assets <TMP>/quota-land.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 3
-followup: resume PR-38 needs another family at T4 — usable now
+followup: resume PR-38 needs another family at T4 — usable now (thread unknown, recorded at unknown); if complete, clear it with orch.py followups --done PR-38 --assets <TMP>/quota-land.yaml
 run: orch.py select --role reviewer --ref PR-38 --complexity '<complexity>' --risk high --implementer '<implementer-model>' --available claude:claude-opus-5-5 --assets <TMP>/quota-land.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml
 action: hold landing; run the cross-family review, then clear it with orch.py followups --done PR-38 --assets <TMP>/quota-land.yaml
 === land-check --repo <TMP>/review-tree --ref PR-2 --risk low --ledger <TMP>/evidence.jsonl --now 2026-11-20T21:00:00Z --base <REVIEW_BASE>

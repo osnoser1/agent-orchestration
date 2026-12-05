@@ -400,8 +400,11 @@ class OrchContract(unittest.TestCase):
         ]}
         board_only = os.path.join(w.dir, "board-conversations")
         os.mkdir(board_only)
+        skill = Path(ORCH).parent.parent / "SKILL.md"
+        version = re.search(r'^  version: "(\d+\.\d+\.\d+)"$', skill.read_text(encoding="utf-8"), re.M)[1]
         for name, data in (("plan.md", Path(batch_dirs[0], "plan.md").read_text()),
-                           (".conversations.tick.json", json.dumps(state))):
+                           (".conversations.tick.json", json.dumps(state)),
+                           (".skill-versions.json", json.dumps({"owner-a": version}))):
             w.write(data, os.path.join("board-conversations", name))
         cases["board"].append(Case(["board", "--plans-dir", board_only, "--mine", "owner-a", *w.common()],
                                    31, ORCH_FINAL, last="plan/item-29", env=env, cwd=w.dir,
@@ -924,7 +927,7 @@ class RepoContract(unittest.TestCase):
             ],
             "behaviour": [
                 Case(["behaviour"], 1, CHECK_FINAL, runner=self.behaviour_runner,
-                     shows=("8 happy-path budgets matched",), hides=("happy path: dispatch: 3/3",)),
+                     shows=("9 happy-path budgets matched",), hides=("happy path: dispatch: 3/3",)),
                 Case(["behaviour", "--live"], 1, CHECK_FINAL, rc=1, shows=("supply all live pins and limits",)),
             ],
             "conformance": [

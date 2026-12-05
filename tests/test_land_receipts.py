@@ -423,3 +423,26 @@ class RebaseReview(ReceiptFixture, unittest.TestCase):
         self.cli("review-round", *review, *previous, "--run-id", "verified-resolution",
                  "--result", "clean", "--resolves", "late-findings")
         self.assertIn("action: land now", self.land())
+
+    def test_rebase_keeps_same_base_delta_findings_in_scope(self):
+        predecessor = self.head
+        review = ("--repo-dir", str(self.checkout), "--ref", self.ref, "--base", self.base,
+                  "--evidence", "checks:green", "--implementer", "engine-a", "--reviewer", "pool-b:engine-b@high")
+        self.cli("review-round", *review, "--head", predecessor, "--run-id", "earlier-findings",
+                 "--result", "findings", "--finding-class", "security")
+        (self.checkout / "index.txt").write_text("fix from review\n")
+        self.git("commit", "--quiet", "-am", "fix findings")
+        self.head = self.git("rev-parse", "HEAD")
+        self.range = ["--base", self.base, "--head", self.head]
+        self.scope()
+        delta = (*review, "--head", self.head, "--result", "clean", "--delta-from", predecessor)
+        self.cli("review-round", *delta, "--run-id", "incomplete-delta")
+        self.rebase()
+        self.assertIn("--resolves earlier-findings", self.record(rc=1))
+        self.cli("review-round", *delta, "--run-id", "complete-delta", "--resolves", "earlier-findings")
+        self.record()
+        self.assertIn("action: land now", self.land())
+
+        self.cli("review-round", *review, "--head", predecessor, "--run-id", "late-findings",
+                 "--result", "findings", "--finding-class", "security")
+        self.assertIn("--resolves late-findings", self.land(rc=3))

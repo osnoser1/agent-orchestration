@@ -8204,7 +8204,7 @@ class TestLandCheck(unittest.TestCase):
             if want == 1:
                 self.assertIn("preferences.land_hold_hours", out)
 
-    def test_usable_review_clears_every_matching_ref_and_names_stale_current_task(self):
+    def test_usable_review_names_only_matching_refs_to_clear(self):
         fus = ("  - kind: preferred-review\n    ref: current-task\n    needs: '!anthropic/T4'\n"
                "  - kind: preferred-review\n    ref: PR-37\n    needs: '!anthropic/T4'\n"
                "  - kind: preferred-review\n    ref: bob's fix\n    needs: '!anthropic/T4'\n")
@@ -8213,22 +8213,22 @@ class TestLandCheck(unittest.TestCase):
         self.assertEqual(rc, 3, out)
         self.assertLessEqual(len(out.splitlines()), 3, out)
         self.assertIn("orch.py followups --done current-task --assets", out)
-        self.assertIn("orch.py followups --done PR-37 --assets", out)
-        self.assertIn("if current-task is from other work", out)
+        self.assertNotIn("orch.py followups --done PR-37 --assets", out)
+        self.write_assets("  - id: antigravity\n    status: ok\n",
+                          "  - kind: preferred-review\n    ref: bob's fix\n    needs: '!anthropic/T4'\n")
         rc, out = self.run_lc(ref="bob's fix")
         self.assertIn("""followups --done 'bob'"'"'s fix'""", out)
 
     def test_ref_normalization_current_task_mixed_kinds_and_dedup(self):
         ex30 = "  - id: antigravity\n    status: exhausted\n    exhausted_until: 2026-11-20T21:30:00+00:00\n"
-        # Blocker: current-task entry matches any --ref and names stored ref in --done when usable
         self.write_assets(ex30, "  - kind: preferred-review\n    ref: current-task\n    needs: '!anthropic/T4'\n")
         rc, out = self.run_lc(ref="PR-37")
         self.assertEqual(rc, 3, out)
-        self.assertIn("current-task (applies to any --ref)", out)
-        self.assertIn("hold landing until 2026-11-20T21:32:00+00:00", out)
-        self.write_assets("  - id: antigravity\n    status: ok\n", "  - kind: preferred-review\n    ref: current-task\n    needs: '!anthropic/T4'\n")
-        rc, out = self.run_lc(ref="PR-37")
+        self.assertIn("re-record the follow-up under its verified item", out)
+        self.assertIn("followups --done current-task", out)
+        rc, out = self.run_lc(ref="current-task")
         self.assertEqual(rc, 3, out)
+        self.assertIn("hold landing until 2026-11-20T21:32:00+00:00", out)
         self.assertIn("followups --done current-task", out)
         # Normalized ref matching ("PR #37" and " PR-37" match --ref PR-37) and stored ref quoted in --done
         for stored in ("PR #37", " PR-37"):

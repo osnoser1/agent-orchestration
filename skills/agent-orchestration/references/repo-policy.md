@@ -111,14 +111,11 @@ preferences:
       "forge.example/team/example#7": {repo: example, ref: PR-7}
 ```
 
-Associate each legacy ref with one item. Use the stored spelling for a hostless ref such as `team/example#7`
-or a pull request URL. Recognized pull request tabs and explicit default ports share the PR's
-scope. When the review follow-up gate applies, an unqualified pending label can hold a receipt
-in any repository until its scope is resolved. Record the association, update the ref to
-the verified canonical item, or close the follow-up if it is complete. Keep existing exception
-approvals and ranges in base `assets.yaml`. For a forge receipt, record author, review, and
-attestation evidence under the canonical forge item from a checkout with a matching remote. Re-review
-if the ledger has only historical labels, which still work for decision-only checks.
+Use the stored spelling. For an unscoped follow-up, use the printed `followups --rekey`
+command once its item is verified. For stale work, run the printed clear-and-retry command.
+If several entries share a ref, choose one by the printed origin and `--entry` command.
+Record receipt evidence under the canonical forge item from a matching checkout. Decision-only
+checks also accept historical ledger labels.
 
 *Done when*: `orch.py check` accepts the associations and `land-check` reports the current decision.
 

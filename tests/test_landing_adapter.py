@@ -2,11 +2,13 @@
 
 import json
 import os
+import shlex
 from pathlib import Path
 import sys
 import unittest
 
-from tests.test_land_receipts import ReceiptFixture, setUpModule
+from tests._isolation import run_cli
+from tests.test_land_receipts import ReceiptFixture, SKILL, setUpModule
 
 
 class LandingAdapter(ReceiptFixture, unittest.TestCase):
@@ -357,7 +359,7 @@ else:
                 self.write_legacy_policy(followup_ref=possible)
                 self.assertIn("associate pending review", self.prepare(*offers, rc=3))
 
-        for ref in ("team/example#7", "https://forge.example/team/example/pull/7"):
+        for ref in ("team/example#7", "release-candidate", "https://forge.example/team/example/pull/7"):
             with self.subTest(associated=ref):
                 association = {self.ref: {"repo": "example", "ref": ref}}
                 self.write_legacy_policy(association, followup_ref=ref)
@@ -674,3 +676,365 @@ else:
         self.assertIn("trusted executable adapter", self.github_gate("--receipt", str(self.receipt),
                                                                     "--operation", "merge", *options, rc=3))
         self.assertNotIn('"PUT"', self.github_calls.read_text())
+
+    def test_findings_delta_and_inferred_land_replay(self):
+        self.ledger.unlink()  # The replay starts before the first independent review.
+        tip = self.target["base"]
+        self.git("update-ref", "refs/remotes/origin/main", tip)
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+
+        def record(run, *options, rc=0):
+            return self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
+                            "--run-id", run, "--reviewer", "pool-b:engine-b@high",
+                            "--implementer", "engine-a", "--evidence", "checks:green",
+                            *self.range, *options, rc=rc)
+
+        previous = self.head
+        report = self.root / "review.txt"
+        report.write_text("VERDICT: findings\nFINDINGS: regression-vs-base=1\n\nReproduction included below.\n")
+        record("findings", "--from-report", str(report))
+        (self.checkout / "index.txt").write_text("fixed\n")
+        self.git("commit", "-am", "Fix review finding")
+        self.head = self.git("rev-parse", "HEAD")
+        self.range = ["--base", self.base, "--head", self.head]
+        self.scope()
+        record("fixed", "--result", "clean", "--delta-from", previous, "--resolves", "findings")
+        self.set_forge(head=self.head)
+        self.write_legacy_policy(followup_ref="forge.example/team/other#7")
+
+        def land(*options, rc=0):
+            return self.cli("land-check", "--repo", str(self.checkout), "--ref", self.ref,
+                            "--risk", "high", "--available", "pool-b:engine-b", *options, rc=rc)
+
+        self.assertTrue(land().endswith("action: land now\n"))
+        self.prepare("--available", "pool-b:engine-b")
+        self.write_legacy_policy(followup_ref="#7")
+        self.assertIn("followups --done '#7'", land(rc=3))
+        self.write_legacy_policy()
+        self.git("commit", "--allow-empty", "-m", "Unreviewed head")
+        self.assertIn("record scope", land(rc=3))
+        self.git("checkout", "--quiet", "--detach", self.head)
+        self.git("symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
+        self.assertIn("git remote set-head origin --auto", land(rc=3))
+
+    def test_closed_historical_attempt_is_not_reused_by_completion(self):
+        historical = self.ref.replace("/", "-")
+        flags = ("--repo-dir", str(self.checkout), "--role", "reviewer")
+        self.cli("log", *flags, "--event", "select", "--ref", historical,
+                 "--complexity", "standard", "--risk", "high",
+                 "--provider", "pool-b", "--model", "engine-b", "--effort", "high")
+        self.cli("log", *flags, "--outcome", "ok", "--ref", historical)
+        self.cli("log", *flags, "--outcome", "ok", "--ref", self.ref)
+        row = json.loads(self.ledger.read_text().splitlines()[-1])
+        self.assertEqual(row["ref"], self.ref)
+        self.assertTrue(row["select_missing"])
+
+    def test_legacy_host_spellings_hold_with_the_origin_and_clear_command(self):
+        for host in ("github.com", "gitlab.example.com"):
+            self.ref = f"{host}/team/example#7"
+            self.git("remote", "set-url", "origin", f"https://{host}/team/example.git")
+            self.set_forge(repo=f"{host}/team/example", target=self.ref)
+            self.scope()
+            self.review(f"review-{host}", "pool-b", "engine-b")
+            for ref in (f"{host}:443/team/example#7", f"{host}/team/example.git#7"):
+                with self.subTest(ref=ref):
+                    assets = self.write_legacy_policy(followup_ref=ref)
+                    data = json.loads(assets.read_text().split("followups: ", 1)[1])
+                    data[0].update(thread="review-7", recorded_at="2026-12-04T10:00:00Z")
+                    assets.write_text("followups: " + json.dumps(data) + "\n")
+                    result = self.prepare(rc=3)
+                    self.assertIn(f"followups --done '{ref}'", result)
+                    self.assertIn("thread review-7", result)
+                    self.assertIn("recorded at 2026-12-04T10:00:00Z", result)
+
+    def test_delta_requires_prior_evidence_and_explicit_resolution(self):
+        previous = self.head
+        self.ledger.unlink()
+        (self.checkout / "index.txt").write_text("fixed\n")
+        self.git("commit", "-am", "Fix findings")
+        self.head = self.git("rev-parse", "HEAD")
+        self.range = ["--base", self.base, "--head", self.head]
+        self.scope()
+        evidence = ("--repo-dir", str(self.checkout), "--ref", self.ref,
+                    "--reviewer", "pool-b:engine-b@high", "--implementer", "engine-a", "--evidence", "tests:green")
+        delta = (*evidence, *self.range, "--run-id", "clean", "--result", "clean", "--delta-from", previous)
+        self.assertIn(f"record the review of {previous} first", self.cli("review-round", *delta, rc=1))
+        self.cli("review-round", *evidence, "--base", self.base, "--head", previous,
+                 "--run-id", "findings", "--finding-class", "security")
+        self.cli("review-round", *delta)
+        self.assertIn("--resolves findings", self.land(rc=3))
+        self.cli("review-round", *delta, "--resolves", "findings")
+        self.assertIn("run clean", self.land())
+
+    def test_board_joins_forge_ref_selections_with_normalized_threads(self):
+        self.cli("log", "--repo-dir", str(self.checkout), "--event", "select", "--ref", self.ref,
+                 "--role", "orchestrator", "--complexity", "standard",
+                 "--risk", "high", "--provider", "pool-b", "--model", "engine-b", "--effort", "high",
+                 "--surface-rule", "phases")
+        plans = self.root / "plans"
+        plans.mkdir()
+        (plans / "example.threads.json").write_text(json.dumps({
+            "repo": "example", "threads": [{"ref": self.ref, "role": "orchestrator",
+                                            "state": "running", "id": "thread-7"}],
+        }))
+        result = run_cli(SKILL / "scripts/orch.py", "board", "--json", "--plans-dir", str(plans),
+                         cwd=self.root, env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        board = json.loads(result.stdout)
+        self.assertEqual(board["plans"][0]["threads"][0]["surface_rule"], "phases")
+
+    def test_review_help_and_errors_share_finding_classes(self):
+        classes = "regression-vs-base, security, data-loss, follow-up, accepted-risk, other"
+        help_text = self.cli("review-round", "--help")
+        rejected = self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
+                            "--run-id", "invalid", "--finding-class", "blocker=3", rc=1)
+        for output in (help_text, rejected):
+            self.assertIn(classes, " ".join(output.split()))
+
+    def test_report_import_rejects_inconsistent_verdicts(self):
+        report = self.root / "review.txt"
+        options = ("--repo-dir", str(self.checkout), "--ref", self.ref,
+                   "--run-id", "invalid", "--from-report", str(report))
+        for contents in ("VERDICT: findings\n", "VERDICT: clean\nFINDINGS: security=1\n"):
+            with self.subTest(contents=contents):
+                report.write_text(contents)
+                self.assertIn("FINDINGS:", self.cli("review-round", *options, rc=1))
+        report.write_text("VERDICT: clean\n")
+        self.assertIn("use --from-report or --result", self.cli("review-round", *options, "--result", "clean", rc=1))
+
+    def test_unscoped_forge_followups_hold_with_scope_and_origin(self):
+        for ref in ("current-task", "fix-login-flow"):
+            with self.subTest(ref=ref):
+                assets = self.write_legacy_policy(followup_ref=ref)
+                assets.write_text("followups: " + json.dumps([{
+                    "kind": "preferred-review", "ref": ref, "needs": "!family-a/T4",
+                    "thread": "review-7", "recorded_at": "2026-12-04T10:00:00Z",
+                }]))
+                for result in (self.prepare(rc=3), self.land(rc=3)):
+                    self.assertIn(f"followups --done {ref}", result)
+                    self.assertIn("thread review-7, recorded at 2026-12-04T10:00:00Z", result)
+                self.assertFalse(self.receipt.exists())
+        self.write_legacy_policy(followup_ref="current-task")
+        self.cli("followups", "--done", "current-task")
+        self.prepare()
+
+    def test_short_followup_number_is_ambiguous_for_non_numeric_forge_item(self):
+        self.ref = "forge.example/team/example#change-abc"
+        self.set_forge(target=self.ref)
+        self.scope()
+        self.review("new-item", "pool-b", "engine-b")
+        self.write_legacy_policy(followup_ref="#7")
+        self.assertIn("followups --done '#7'", self.prepare(rc=3))
+
+    def test_delta_chain_resolves_all_predecessors_and_holds_for_late_findings(self):
+        evidence = ("--repo-dir", str(self.checkout), "--ref", self.ref, "--base", self.base,
+                    "--reviewer", "pool-b:engine-b@high", "--implementer", "engine-a", "--evidence", "tests:green")
+
+        def record(run, head, *options):
+            return self.cli("review-round", *evidence, "--run-id", run, "--head", head, *options)
+
+        def fix(text):
+            (self.checkout / "index.txt").write_text(text)
+            self.git("commit", "-am", text)
+            return self.git("rev-parse", "HEAD")
+
+        first = self.head
+        record("first", first, "--finding-class", "regression-vs-base")
+        second = fix("first fix")
+        record("second", second, "--delta-from", first, "--finding-class", "security")
+        self.head = fix("second fix")
+        self.range = ["--base", self.base, "--head", self.head]
+        self.scope()
+        self.set_forge(head=self.head)
+        clean = ("--result", "clean", "--delta-from", second)
+        record("incomplete", self.head, *clean, "--resolves", "second")
+        self.assertIn("--resolves first", self.prepare(rc=3))
+        both = (*clean, "--resolves", "second", "--resolves", "first")
+        record("resolved", self.head, *both)
+        self.prepare()
+        record("late", first, "--finding-class", "security")
+        held = self.prepare(rc=3)
+        self.assertIn("--resolves late", self.land(rc=3))
+        flags = shlex.split(held.split("record a clean round with ")[-1])
+        self.assertEqual(set(flags[1::2]), {"first", "second", "late"})
+        record("all-resolved", self.head, *clean, *flags)
+        self.prepare()
+
+    def test_stale_fetched_tip_suggests_fetch_and_historical_labels_still_work(self):
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+        historical = self.ref.replace("/", "-")
+        rows = [dict(json.loads(line), ref=historical) for line in self.ledger.read_text().splitlines()]
+        self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        self.assertIn("action: land now", self.land())
+        self.assertIn("action: land now", self.cli("land-check", "--repo", str(self.checkout),
+                                                  "--ref", self.ref, "--risk", "high"))
+        previous = self.head
+        self.git("commit", "--allow-empty", "-m", "Advance beyond recorded base")
+        self.base = previous
+        self.head = self.git("rev-parse", "HEAD")
+        self.range = ["--base", self.base, "--head", self.head]
+        self.review("newer-base", "pool-b", "engine-b")
+        result = self.cli("land-check", "--repo", str(self.checkout), "--ref", self.ref, "--risk", "high", rc=3)
+        self.assertIn("git fetch origin", result)
+
+    def test_report_regression_without_counts_and_self_are_handled(self):
+        report = self.root / "regression.txt"
+        report.write_text("VERDICT: regression\n")
+        flags = ("--ref", self.ref, "--run-id", "report", "--from-report", str(report))
+        self.assertIn("--from-report", self.cli("review-round", *flags, "--self", rc=1))
+        self.cli("review-round", "--repo-dir", str(self.checkout), *flags)
+        rows = map(json.loads, reversed(self.ledger.read_text().splitlines()))
+        latest_round = next(row for row in rows if row.get("event") == "review-round")
+        self.assertEqual(latest_round["result"], "regression")
+
+    def test_second_unscoped_followup_offers_rekey_instead_of_another_association(self):
+        self.write_legacy_policy({self.ref: {"repo": "example", "ref": "PR-7"}}, followup_ref="release-candidate")
+        hold = self.prepare(rc=3)
+        self.assertNotIn("preferences.review.legacy_item_refs", hold)
+        self.assertIn(f"followups --rekey release-candidate --ref '{self.ref}'", hold)
+
+    def test_landing_hold_prints_one_command_to_clear_and_complete_preflight(self):
+        assets = self.write_legacy_policy(followup_ref="current-task")
+        flags = ("--repo", str(self.checkout), "--ref", self.ref, "--risk", "high", "--adapter",
+                 str(self.adapter), "--target", self.ref, "--write-receipt", str(self.receipt))
+        hold = self.cli("land-check", *flags, rc=3)
+        command = next(line.removeprefix("if stale, clear and retry: ") for line in hold.splitlines()
+                       if line.startswith("if stale, clear and retry: "))
+        self.assertIn("current-task", assets.read_text())
+        self.cli("land-check", *flags, "--clear-followup", "other", rc=3)
+        self.assertIn("current-task", assets.read_text())
+        self.assertFalse(self.receipt.exists())
+        retried = self.cli(*shlex.split(command)[1:])
+        self.assertEqual(retried.count("review receipt:"), 1)
+        self.assertNotIn("current-task", assets.read_text())
+        self.assertTrue(self.receipt.exists())
+        self.execute("merge", "--clear-followup", "current-task", rc=3)
+        self.assertNotIn("merge", self.operations())
+        self.write_legacy_policy(followup_ref="current-task")
+        held = self.land(rc=3)
+        retry = next(line.split(": ", 1)[1] for line in held.splitlines() if line.startswith("if stale, clear and retry: "))
+        self.assertIn("action: land now", self.cli(*shlex.split(retry)[1:]))
+
+    def test_rekey_and_done_keep_followup_fields_and_comments(self):
+        assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
+        assets.write_text(
+            "followups: # block note\n  # entry note\n  - kind: preferred-review # kind note\n"
+            "    ref: current-task\n    needs: '!family-a/T4'\n    after: 2026-12-04T10:00:00Z # after note\n"
+            "# preferences note\npreferences: {}\n"
+        )
+        self.cli("followups", "--rekey", "current-task", "--ref", self.ref)
+        changed = assets.read_text()
+        self.assertIn("preferred-review # kind note", changed)
+        self.assertIn("2026-12-04T10:00:00Z # after note", changed)
+        for text in (self.ref, "preferred-review", "!family-a/T4", "2026-12-04T10:00:00Z"):
+            self.assertIn(text, changed)
+        self.assertNotIn("current-task", changed)
+        self.cli("followups", "--done", self.ref)
+        cleared = assets.read_text()
+        for note in ("block", "entry", "preferences"):
+            self.assertIn(f"# {note} note", cleared)
+        for note in ("kind", "after"):
+            self.assertNotIn(f"# {note} note", cleared)
+        self.assertIn("# preferences note\npreferences:", cleared)
+        assets.write_text("followups: [{kind: preferred-review, ref: current-task}] # inline note\n")
+        self.cli("followups", "--done", "current-task")
+        self.assertIn("# inline note", assets.read_text())
+        assets.write_text("followups: [\n  {kind: preferred-review, ref: current-task}\n]\n")
+        result = self.cli("followups", "--done", "current-task", rc=1)
+        self.assertIn("multi-line flow list", result)
+
+    def test_delta_does_not_require_resolving_capped_nonblocking_findings(self):
+        self.policy.write_text('- Repo-name: example\n'
+                               '- Review-options: {"cross_family_high_risk": true, "max_rounds": 1}\n')
+        self.set_base_policy(self.policy.read_text())
+        self.ledger.unlink()
+        evidence = ("--repo-dir", str(self.checkout), "--ref", self.ref, "--base", self.base,
+                    "--reviewer", "pool-b:engine-b@high", "--implementer", "engine-a", "--evidence", "tests:green")
+        prior = self.head
+        self.cli("review-round", *evidence, "--head", prior, "--run-id", "defer", "--finding-class", "follow-up")
+        (self.checkout / "index.txt").write_text("updated\n")
+        self.git("commit", "-am", "Update reviewed change")
+        self.head = self.git("rev-parse", "HEAD")
+        self.range = ["--base", self.base, "--head", self.head]
+        self.set_forge(head=self.head)
+        self.scope()
+        self.cli("review-round", *evidence, "--head", self.head, "--run-id", "clean",
+                 "--result", "clean", "--delta-from", prior)
+        self.prepare()
+
+    def test_select_prompts_to_scope_new_generic_followup_once(self):
+        assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
+        pools = self.catalog.with_name("pools.yaml").read_text()
+        assets.write_text(pools.rsplit("status: ok", 1)[0] +
+                          "status: exhausted\n    exhausted_until: 2026-11-22T10:00:00Z\n")
+        args = ("select", "--ui", "--prefer-family", "family-b", "--complexity", "hard", "--risk", "medium",
+                "--available", "pool-a:engine-a,pool-b:engine-b", "--now", "2026-11-20T21:00:00Z",
+                "--catalog", str(self.catalog))
+        for ref in ((), ("--ref", self.ref)):
+            with self.subTest(ref=ref):
+                result = run_cli(SKILL / "scripts/orch.py", *args, *ref, cwd=self.checkout, env=self.env,
+                                 capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(f"] {self.ref if ref else 'current-task'} (needs ", result.stdout)
+                self.assertEqual(result.stdout.count("pass --ref ITEM once the item exists"), 0 if ref else 1)
+
+    def test_unscoped_commands_select_one_followup_and_leave_other_item_held(self):
+        assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
+        assets.write_text("followups: " + json.dumps([
+            {"kind": "preferred-review", "ref": "current-task", "needs": "!family-a/T4",
+             "thread": f"thread-{tag}", "recorded_at": f"2026-12-04T1{index}:00:00Z"}
+            for index, tag in enumerate(("A", "B"))
+        ]) + "\n")
+        original = assets.read_text()
+        hold = self.prepare(rc=3)
+        for output in (hold,
+                       self.cli("followups", "--done", "current-task", rc=1),
+                       self.cli("followups", "--rekey", "current-task", "--ref", self.ref, rc=1),
+                       self.prepare("--clear-followup", "current-task", rc=3)):
+            self.assertIn("thread thread-A, recorded at 2026-12-04T10:00:00Z", output)
+            self.assertIn("thread thread-B, recorded at 2026-12-04T11:00:00Z", output)
+        self.assertNotIn("clear and retry:", hold)
+        self.assertEqual(assets.read_text(), original)
+        self.assertFalse(self.receipt.exists())
+
+        first = next(line for line in hold.splitlines() if line.startswith("followup:") and "thread-A" in line)
+        command = shlex.split(first.split("if complete, clear it with ", 1)[1])
+        selector = command[command.index("--entry") + 1]
+        self.prepare("--clear-followup", "current-task", "--entry", selector, rc=3)
+        self.assertNotIn("thread-A", assets.read_text())
+        self.assertIn("thread-B", assets.read_text())
+        self.assertFalse(self.receipt.exists())
+        self.cli(*command[1:], rc=1)
+
+        self.ref = "forge.example/team/example#8"
+        self.set_forge(target=self.ref)
+        self.scope()
+        self.review("other-item", "pool-b", "engine-b")
+        later = self.prepare(rc=3)
+        self.assertIn("thread-B", later)
+        self.assertNotIn("thread-A", later)
+
+        assets.write_text(original)
+        rekey = self.cli("followups", "--rekey", "current-task", "--ref", self.ref, rc=1)
+        second = next(line for line in rekey.splitlines() if line.startswith("followup:") and "thread-B" in line)
+        self.cli(*shlex.split(second.split("; ", 1)[1])[1:])
+        remaining = self.prepare(rc=3)
+        self.assertIn("thread-A", remaining)
+        self.assertNotIn("thread-B", remaining)
+        self.assertIn(self.ref, assets.read_text())
+
+    def test_identical_followups_require_distinct_current_selectors(self):
+        assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
+        row = {"kind": "preferred-review", "ref": "current-task", "needs": "!family-a/T4"}
+        assets.write_text("followups: " + json.dumps([row, row]) + "\n")
+        choices = self.cli("followups", "--done", "current-task", rc=1)
+        commands = [shlex.split(line.split("; ", 1)[1])[1:] for line in choices.splitlines()
+                    if line.startswith("followup:")]
+        self.assertEqual(len(commands), 2)
+        self.assertNotEqual(*commands)
+        self.cli(*commands[0])
+        self.cli(*commands[0], rc=1)
+        self.assertEqual(assets.read_text().count("current-task"), 1)
+        self.cli("followups", "--rekey", "current-task", "--ref", "bad ref", rc=1)
+        self.assertIn("current-task", assets.read_text())
