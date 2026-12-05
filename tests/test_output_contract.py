@@ -27,7 +27,7 @@ if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 from tests._isolation import isolate_module as setUpModule, run_cli, run_orch  # noqa: E402
 from tests.harness_fixture_evidence import t3_projection  # noqa: E402
-from tests.hold_actions import assert_gate_action  # noqa: E402
+from tests.hold_actions import LEGACY_HOLDS, assert_gate_action  # noqa: E402
 
 ORCH = os.path.join(REPO_ROOT, "skills", "agent-orchestration", "scripts", "orch.py")
 REPO = os.path.join(REPO_ROOT, "tools", "repo.py")
@@ -790,15 +790,28 @@ class OrchContract(unittest.TestCase):
         self.assertEqual(sorted(self.cases()), sorted(sub.choices), "add a contract case for every orch.py subcommand")
 
     def test_compact_output_is_bounded_and_ends_with_one_decision(self):
+        from tests.test_behaviour import INPUTS, SKILL, behaviour, case_named
+
         orch = load_module("orch_contract_output", ORCH)
         parser = orch.build_parser()
+        legacy = set()
+
+        def check_gate(command, rc, output):
+            if observed := assert_gate_action(command, rc, output, parser):
+                legacy.add(observed)
         for name, cases in self.cases().items():
             for i, case in enumerate(cases):
                 with self.subTest(command=name, case=i):
                     (rc, lines), (rc_full, full) = run(ORCH, case, module=orch)
                     assert_contract(self, case, rc, lines, rc_full, full)
                     for output in (lines, full):
-                        assert_gate_action(name, rc, "\n".join(output), parser)
+                        check_gate(name, rc, "\n".join(output))
+        for name in ("recover-dispatch", "completion-driven-recovery", "queue-one-step", "sensitive-land-receipts"):
+            with self.subTest(scenario=name):
+                for recorded, actual in behaviour.replay_rows(case_named(name), SKILL, INPUTS, run_cli):
+                    if args := recorded.get("orch"):
+                        check_gate(args[0], actual["rc"], actual["response"])
+        self.assertEqual(LEGACY_HOLDS - legacy, set(), "Remove unused legacy hold exceptions")
 
     def test_help_is_short_and_has_an_example(self):
         orch = load_module("orch_contract_help", ORCH)
@@ -904,7 +917,8 @@ class RepoContract(unittest.TestCase):
                 Case(["load", "--root", clean], 2, CHECK_FINAL, rc=1),
             ],
             "behaviour": [
-                Case(["behaviour"], 6, CHECK_FINAL, runner=self.behaviour_runner, shows=("replayed without model calls",)),
+                Case(["behaviour"], 1, CHECK_FINAL, runner=self.behaviour_runner,
+                     shows=("5 happy-path budgets matched",), hides=("happy path: dispatch: 3/3",)),
                 Case(["behaviour", "--live"], 1, CHECK_FINAL, rc=1, shows=("supply all live pins and limits",)),
             ],
             "conformance": [

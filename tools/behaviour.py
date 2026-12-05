@@ -232,6 +232,8 @@ def replay_happy_paths(root, cli=None):
             failure = failures.get(name)
             if count > budget:
                 failure = f"{count} orch.py invocations exceed budget {budget}"
+            elif count < budget:
+                failure = f"{count} orch.py invocations below budget {budget}; lower the budget to {count}"
             results.append((name, count, budget, failure))
     return results
 

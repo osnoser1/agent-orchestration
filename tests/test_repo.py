@@ -592,6 +592,8 @@ class TestBaseGuard(unittest.TestCase):
                 self.assertEqual(rc, int(expected is not None), lines)
                 if expected:
                     self.assertIn(expected, "\n".join(lines))
+                    self.assertIn("under ## Friction:", "\n".join(lines))
+                    self.assertIn("- dispatch: 3 -> 3", lines)
 
     def test_budget_only_increase_needs_a_reason(self):
         root = git_fixture(self)
@@ -606,6 +608,27 @@ class TestBaseGuard(unittest.TestCase):
         self.assertIn("state a reason in ## Friction for raising the decide budget from 1 to 2", "\n".join(lines))
         body = os.path.join(root, "body.md")
         Path(body).write_text("## Friction\n- decide: 1 -> 1 | Reserve a call for a receipt migration.\n")
+        self.assertEqual(repo.cmd_check_pr(root, "HEAD~1", body, out=lines.append), 0, lines)
+
+    def test_custom_gate_path_and_new_scenario_above_default(self):
+        root = git_fixture(self)
+        fixtures = "tests/fixtures/happy-paths.json"
+        budgets = "tools/happy-path-budgets.json"
+        write(root, fixtures, '{"workflows": [{"steps": {"decide": [{}]}}]}')
+        write(root, budgets, '{"default": 1, "overrides": {}, "gate_paths": ["gate.py"]}')
+        git(root, "add", "-A")
+        git(root, "commit", "-qm", "baseline with custom gate path")
+        write(root, "gate.py", "# updated gate")
+        _, rc, lines = self.guards(root, "")
+        self.assertEqual(rc, 1, lines)
+        self.assertIn("- decide: 1 -> 1", lines)
+        write(root, fixtures, '{"workflows": [{"steps": {"decide": [{}], "new-step": [{}, {}]}}]}')
+        write(root, budgets, '{"default": 1, "overrides": {"new-step": 2}, "gate_paths": []}')
+        _, rc, lines = self.guards(root, "## Friction\n- new-step: 0 -> 2\n")
+        self.assertEqual(rc, 1, lines)
+        self.assertIn("- new-step: 0 -> 2 | <reason>", lines)
+        body = os.path.join(root, "body.md")
+        Path(body).write_text("## Friction\n- new-step: 0 -> 2 | The second call records the receipt.\n")
         self.assertEqual(repo.cmd_check_pr(root, "HEAD~1", body, out=lines.append), 0, lines)
 
     def test_checks_require_exactly_one_new_valid_fragment(self):

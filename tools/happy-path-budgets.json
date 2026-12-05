@@ -4,8 +4,15 @@
     "dispatch": 3,
     "land-check": 2
   },
+  "gate_paths": [
+    "skills/agent-orchestration/scripts/orch.py",
+    "skills/agent-orchestration/scripts/orch_core.py"
+  ],
   "notes": {
-    "dispatch": "Select a worker, prepare its dispatch, and record the returned child.",
-    "land-check": "Prepare and consume the landing receipt. Issue #195 targets a lower budget."
+    "dispatch": "Counts selection, dispatch preparation, and recording the child. Excludes the native launch.",
+    "review-recording": "Counts recording a clean review with a committed range and evidence. Excludes running the review.",
+    "land-check": "Counts preparing and consuming the landing receipt with an offline adapter. Excludes review recording and retries. Issue #195 targets a lower budget.",
+    "item-update": "Counts one state and reference update on an existing item. Excludes dispatch and plan setup.",
+    "decide": "Counts recording and routing the answer on a plan with an owner thread. Excludes discovery and sending the message."
   }
 }

@@ -5,4 +5,4 @@
 - Run `python3 tools/repo.py check` and `python3 tools/repo.py check --self-test`.
 - Run `python3 tools/repo.py behaviour` and `python3 -m unittest discover -s tests`.
 - For change fragments, run `python3 tools/repo.py check --base origin/main` and follow its final line.
-- Gate changes: keep the happy path within its command budget with a `python3 tools/repo.py behaviour` scenario.
+- Gate changes: prove the happy path with a `python3 tools/repo.py behaviour` scenario and report growth, including newly required flags, under [Friction](.github/pull_request_template.md#friction).

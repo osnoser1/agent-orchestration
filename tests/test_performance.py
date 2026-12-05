@@ -204,8 +204,8 @@ class PerformanceGuard(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             body = Path(tmp) / "body.md"
             body.write_text("## Generality\nAll users\n## Configurability\nDefaults\n## Determinism\nGit diff\n## Verification\nOffline checks passed.\n## Not verified\nNo gaps.\n")
-            diff = ("30\t100\tskills/agent-orchestration/scripts/orch.py\n"
-                    "78\t0\tskills/agent-orchestration/scripts/orch_core.py\n"
+            diff = ("30\t100\tskills/agent-orchestration/scripts/orch.py\0"
+                    "78\t0\tskills/agent-orchestration/scripts/orch_core.py\0"
                     "20\t0\tskills/agent-orchestration/SKILL.md")
             lines = []
             with (

@@ -1258,12 +1258,19 @@ def pr_body_errors(body):
 FRICTION_ROW = re.compile(r"^- ([a-z][a-z0-9-]*): (\d+) -> (\d+)(?: \| (.+))?$")
 
 
-def pr_friction_errors(body, before, after, raised, *, gate_changed):
-    entries = pr_sections(body, ("Friction",))["Friction"]
+def pr_friction_errors(body, before, after, raised, *, gate_changed, suggestions):
     required = {name for name in after if before.get(name) != after[name]} | raised.keys()
     if not (gate_changed or required):
         return
+
+    def suggest(names):
+        for name in sorted(names):
+            suffix = " | <reason>" if name in raised else ""
+            suggestions[name] = f"- {name}: {before.get(name, 0)} -> {after[name]}{suffix}"
+
+    entries = pr_sections(body, ("Friction",))["Friction"]
     if len(entries) != 1:
+        suggest(required or after)
         yield "expected one ## Friction section"
         return
     rows = {}
@@ -1279,40 +1286,70 @@ def pr_friction_errors(body, before, after, raised, *, gate_changed):
             yield f"unknown or duplicate Friction scenario: {name}"
             continue
         rows[name] = reason
-        expected_old = before.get(name, int(old))
+        expected_old = before.get(name, 0)
         if (int(old), int(new)) != (expected_old, after[name]):
+            suggest({name})
             yield f"Friction for {name}: expected {expected_old} -> {after[name]} orch.py invocations"
     if not rows:
+        suggest(required or after)
         yield "report at least one scenario in ## Friction"
     for name in sorted(required - rows.keys()):
+        suggest({name})
         yield f"report the change to {name} in ## Friction"
     for name, (old, new) in sorted(raised.items()):
         reason = (rows.get(name) or "").strip()
-        if not reason or reason.casefold().strip(".") in {"tbd", "todo", "n/a", "none", "placeholder"}:
+        if not reason or reason.casefold().strip(".") in {"tbd", "todo", "n/a", "none", "placeholder", "<reason>"}:
+            suggest({name})
             yield f"state a reason in ## Friction for raising the {name} budget from {old} to {new}"
 
 
-def pr_happy_path_errors(root, base, body, run, *, gate_changed):
+def friction_gate_paths(config):
+    paths = config.get("gate_paths", sorted(ORCH_SOURCES))
+    if not isinstance(paths, list) or any(
+        not isinstance(path, str) or not path or any(part in {"", ".", ".."} for part in path.split("/"))
+        for path in paths
+    ):
+        raise ValueError("gate_paths must list repository-relative file paths")
+    return set(paths)
+
+
+def pr_happy_path_errors(root, base, body, run, changes, suggestions):
     behaviour = load_behaviour()
     merge_base = git_output(root, run, "merge-base", base, "HEAD").strip()
-    counts, budgets = [], []
+    paths = (behaviour.HAPPY_PATHS, behaviour.BUDGETS)
+    configs = []
     for rev in (merge_base, "HEAD"):
-        files = git_files(root, run, rev, behaviour.HAPPY_PATHS, behaviour.BUDGETS)
-        if not files and rev == merge_base:
-            counts.append({})
-            budgets.append({})
-            continue
+        files = git_files(root, run, rev, *paths)
+        configs.append(json.loads(git_output(root, run, "show", f"{rev}:{behaviour.BUDGETS}"))
+                       if behaviour.BUDGETS in files else None)
+    base_config, head_config = configs
+    gate_paths = friction_gate_paths(base_config or {}) | friction_gate_paths(head_config or {})
+    gate_changed = bool(changes & gate_paths)
+    if not gate_changed and not changes & set(paths):
+        return
+
+    def read_scenarios(rev, config):
         fixtures = json.loads(git_output(root, run, "show", f"{rev}:{behaviour.HAPPY_PATHS}"))
-        config = json.loads(git_output(root, run, "show", f"{rev}:{behaviour.BUDGETS}"))
-        measured = behaviour.happy_counts(fixtures["workflows"])
-        counts.append(measured)
-        budgets.append(behaviour.effective_budgets(config, measured.keys()))
-    before, after = counts
-    old, new = budgets
+        counts = behaviour.happy_counts(fixtures["workflows"])
+        return counts, behaviour.effective_budgets(config, counts.keys())
+
+    if head_config is None:
+        yield f"restore {behaviour.BUDGETS} to check happy-path friction"
+        return
+    after, new = read_scenarios("HEAD", head_config)
+    if base_config is None:
+        # The first PR records today's baseline and declares the counts it introduces.
+        yield from pr_friction_errors(body, after, after, {}, gate_changed=True, suggestions=suggestions)
+        return
+    before, old = read_scenarios(merge_base, base_config)
     for name in sorted(before.keys() - after.keys()):
         yield f"keep a happy-path scenario for {name}"
-    raised = {name: (old[name], new[name]) for name in old.keys() & new.keys() if new[name] > old[name]}
-    yield from pr_friction_errors(body, before, after, raised, gate_changed=gate_changed)
+    raised = {}
+    for name, budget in new.items():
+        previous = old.get(name, head_config["default"])
+        if budget > previous:
+            raised[name] = (previous, budget)
+    yield from pr_friction_errors(body, before, after, raised, gate_changed=gate_changed, suggestions=suggestions)
 
 
 def cmd_check_pr(root, base, body_file, out=print, run=sh, orch_line_warning=ORCH_LINE_WARNING, full=False):
@@ -1320,14 +1357,13 @@ def cmd_check_pr(root, base, body_file, out=print, run=sh, orch_line_warning=ORC
     if not base or base.startswith("-"):
         rc, diff = 1, ""
     else:
-        rc, diff = run(["git", "diff", "--no-renames", "--numstat", base + "...HEAD", "--", SKILL_PATH,
-                        "tools/happy-path-budgets.json", "tests/fixtures/happy-paths.json"], root)
+        rc, diff = run(["git", "diff", "--no-renames", "--numstat", "-z", base + "...HEAD"], root)
     if rc:
-        out("error: check-pr: cannot compare the skill paths from %r to HEAD" % base)
+        out("error: check-pr: cannot compare PR paths from %r to HEAD" % base)
         out(f"error: 1 problem(s); action: fetch the PR base and rerun {retry}")
         return 1
     changes = {path: (added, removed) for added, removed, path in
-               (line.split("\t", 2) for line in diff.splitlines())}
+               (line.split("\t", 2) for line in diff.rstrip("\0").split("\0") if line)}
     delta = sum(int(added) - int(removed) for path, (added, removed) in changes.items()
                 if path in ORCH_SOURCES and added.isdecimal() and removed.isdecimal())
     warning = f" (warning: exceeds +{orch_line_warning}; explain the growth in the PR)" if delta > orch_line_warning else ""
@@ -1353,11 +1389,17 @@ def cmd_check_pr(root, base, body_file, out=print, run=sh, orch_line_warning=ORC
     if not diff:
         out("ok: PR does not change the published skill")
         return 0
+    suggestions = {}
     try:
-        body = Path(body_file).read_text(encoding="utf-8")
-        errors = list(pr_body_errors(body)) if any(path.startswith(SKILL_PATH) for path in changes) else []
-        if ORCH_CORE in changes or changes.keys() & {"tools/happy-path-budgets.json", "tests/fixtures/happy-paths.json"}:
-            errors += list(pr_happy_path_errors(root, base, body, run, gate_changed=ORCH_CORE in changes))
+        skill_changed = any(path.startswith(SKILL_PATH) for path in changes)
+        try:
+            body = Path(body_file).read_text(encoding="utf-8")
+        except FileNotFoundError:
+            if skill_changed:
+                raise
+            body = ""
+        errors = list(pr_body_errors(body)) if skill_changed else []
+        errors += list(pr_happy_path_errors(root, base, body, run, changes.keys(), suggestions))
     except (OSError, UnicodeError):
         errors = ["cannot read --body-file"]
     except (KeyError, TypeError, ValueError) as exc:
@@ -1365,7 +1407,13 @@ def cmd_check_pr(root, base, body_file, out=print, run=sh, orch_line_warning=ORC
     for error in errors:
         out("error: check-pr: " + error)
     if errors:
-        out(f"error: {len(errors)} problem(s); action: fill in the PR body using .github/pull_request_template.md and rerun {retry}")
+        action = "fill in the PR body using .github/pull_request_template.md"
+        if suggestions:
+            out("Keep affected scenarios and replace any <reason>. Paste under ## Friction:")
+            for row in suggestions.values():
+                out(row)
+            action = "fix the PR body with the ## Friction rows above and the PR template"
+        out(f"error: {len(errors)} problem(s); action: {action} and rerun {retry}")
         return 1
     out("ok: PR body has all required sections")
     return 0
@@ -2062,19 +2110,26 @@ def cmd_behaviour(args, out=print, *, cli=None):
             results = behaviour.replay(root, cli)
             failures = [f"{case}: {status}" for case, status in results if status != "pass"]
             happy_paths = []
-            for name, count, budget, failure in behaviour.replay_happy_paths(root, cli):
+            outcomes = behaviour.replay_happy_paths(root, cli)
+            for name, count, budget, failure in outcomes:
                 if failure:
                     failures.append(f"{name}: {failure}")
-                else:
+                elif args.full:
                     happy_paths.append(f"happy path: {name}: {count}/{budget} orch.py invocations")
-            for line in capped(happy_paths, args.full):
+            for line in happy_paths:
                 out(line)
             for line in capped(failures, args.full):
                 out(line)
             if failures:
-                out(f"error: {len(failures)} problem(s); action: restore the replay contract or update the fixtures")
+                if any(count > budget for _, count, budget, _ in outcomes):
+                    action = "shorten the path, or raise tools/happy-path-budgets.json and justify it under ## Friction"
+                elif any(count < budget for _, count, budget, _ in outcomes):
+                    action = "lower each unused budget to its observed count in tools/happy-path-budgets.json"
+                else:
+                    action = "restore the replay contract or update the fixtures"
+                out(f"error: {len(failures)} problem(s); action: {action}")
                 return 1
-            out(f"ok: {len(results)} behaviour case(s) replayed without model calls")
+            out(f"ok: {len(results)} behaviour case(s) replayed without model calls; {len(outcomes)} happy-path budgets matched")
             return 0
 
         pin = {"harness": args.harness, "harness_version": args.harness_version, "model": args.model}

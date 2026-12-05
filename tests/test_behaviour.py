@@ -45,11 +45,16 @@ class ReplayTests(unittest.TestCase):
         def cli(*args, **kwargs):
             return subprocess.CompletedProcess(args, 0, stdout="ok: checked\n")
 
-        with patch.object(behaviour, "load_happy_paths", return_value=workflows), patch.object(
-            behaviour, "load_budgets", return_value={"example": 1}
+        for budget, expected in (
+            (1, "2 orch.py invocations exceed budget 1"),
+            (2, None),
+            (3, "2 orch.py invocations below budget 3; lower the budget to 2"),
         ):
-            self.assertEqual(behaviour.replay_happy_paths(ROOT, cli),
-                             [("example", 2, 1, "2 orch.py invocations exceed budget 1")])
+            with self.subTest(budget=budget), patch.object(
+                behaviour, "load_happy_paths", return_value=workflows
+            ), patch.object(behaviour, "load_budgets", return_value={"example": budget}):
+                self.assertEqual(behaviour.replay_happy_paths(ROOT, cli),
+                                 [("example", 2, budget, expected)])
 
     def test_happy_paths_stay_within_budget(self):
         results = behaviour.replay_happy_paths(ROOT, run_cli)
@@ -66,16 +71,13 @@ class ReplayTests(unittest.TestCase):
                 assert_hold_action(action, parser)
         assert_hold_action("action: orch.py decide plan.md item 'Use the current scope'", parser)
         assert_hold_action("action: ask the owner to authorize the production change", parser)
-
-    def test_replayed_holds_have_a_resolution_contract(self):
-        from tests.test_output_contract import ORCH, load_module
-
-        parser = load_module("orch_replayed_holds", ORCH).build_parser()
-        for name in ("recover-dispatch", "completion-driven-recovery", "queue-one-step", "sensitive-land-receipts"):
-            with self.subTest(scenario=name):
-                for recorded, actual in behaviour.replay_rows(case_named(name), SKILL, INPUTS, run_cli):
-                    if args := recorded.get("orch"):
-                        assert_gate_action(args[0], actual["rc"], actual["response"], parser)
+        for command, rc, action in (
+            ("select", 0, "action: wait until tomorrow"),
+            ("land-check", 1, "action: wait for quota"),
+            ("land-check", 3, "action: land now"),
+        ):
+            with self.subTest(command=command, action=action), self.assertRaises(AssertionError):
+                assert_gate_action(command, rc, action, parser)
 
     def test_bump_excludes_only_the_version_from_the_instruction_hash(self):
         text = "---\ndescription: fixture trigger\nmetadata:\n  version: 1.0.0\n---\n# Instructions\nBody.\n"
