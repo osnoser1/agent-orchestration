@@ -66,10 +66,20 @@ Use the [example spec](../assets/orchestrator.launch.example.yaml) as a starting
 
 ## Codex CLI dispatch and scheduling
 
-1. **Select** with `scripts/orch.py launch <spec> --harness codex --ref <item>`. Use the active Codex account's discovery. For a named instance, use its configured `probe.codex_home` or pass `--codex-profile` from the original account. Add `--resume <uuid>` to select for an idle session in its original working directory. Follow holds and staged actions before sending.
+1. **Select** with `scripts/orch.py launch <spec> --harness codex --ref <item>`. Use the active account's discovery and verify its [Codex account binding](#codex-account-binding). Add `--resume <uuid>` to select for an idle session in its original working directory. Follow holds and staged actions before sending.
 2. **Send** by running the payload's `command` field. It identifies the exact saved intent and rechecks selection and spend at the Codex process boundary using the local clock. Use `--now` to reproduce selection previews offline.
 3. **Record** the printed `session:` with `item --thread=<id>` for managed work. Use the printed `ref:` for completion. Follow the [reconciliation action](codex-scheduling.md#reconcile-a-codex-dispatch) before retrying or continuing.
 
 *Done when* the Codex attempt has a recorded selection or the printed action identifies what to resolve.
 
 Use [Codex CLI scheduling](codex-scheduling.md) for a quota wakeup or periodic supervision. Use [manual preflight and read-back](harnesses.md#requested-vs-effective-model-after-every-dispatch) for interactive switches, T3 calls, and native subagent tools. Apply the action from `select` or `escalate` to those operations.
+
+### Codex account binding
+
+For each canonical pool, use `probe.kind: codex`, `probe.codex_home` (default `CODEX_HOME` or `~/.codex`) and `probe.codex_profile` (default `null` for the unprofiled account). The `codex` pool can infer its probe kind. Define named profiles in native Codex config and associate each home/profile with one pool. Use aliases for multiple offer IDs from the same account. `--codex-profile` confirms the configured profile for launch and identifies the original account for a timer.
+
+Verify that the native home and profile belong to the selected pool. Accounts sharing a home, including the implicit default account, use saved quota because rollouts may lack account identity. Register each account with a separate home for automatic usage sampling.
+
+Guarded sends bind the native config layers, including the named profile and its declared environment references. Clear ambient `OPENAI_*`, `AZURE_OPENAI_*` and Codex routing or credential overrides before preparing a guarded send. For configurations with environment references, use Python 3.11 or later.
+
+*Done when* the native account is mapped to one canonical pool and the launch or timer command renders for that pool.

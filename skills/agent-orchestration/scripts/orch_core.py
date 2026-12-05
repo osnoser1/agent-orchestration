@@ -4303,21 +4303,34 @@ def _codex_home():
     return _codex_path(os.environ.get("CODEX_HOME") or "~/.codex")
 
 
+def _codex_account_owner(assets, account):
+    pools = [_map(pool) for pool in (assets or {}).get("providers") or []]
+    owners = [pool["id"] for pool in pools if isinstance(pool.get("id"), str)
+              and _harness_config().codex_account(pool) == account]
+    if len(owners) > 1:
+        raise ValueError("bind one provider pool to each Codex home and profile and use aliases for shared access")
+    if owners:
+        return owners[0]
+    if account == (_codex_home(), None) and not any(pool.get("id") == "codex" for pool in pools):
+        return "codex"
+    raise ValueError("configure probe.codex_home and probe.codex_profile for the original Codex account")
+
+
 def _codex_target(a, parsed, assets, cand, repo_dir):
     provider = _provider_config(assets, cand["provider"])
-    probe = _map(_infer_probe(provider or {"id": cand["provider"]}))
-    configured_home = probe.get("codex_home") if probe.get("kind") == "codex" else None
-    if cand["model"].get("family") != "openai" and probe.get("kind") != "codex":
-        raise ValueError("rerun launch with offers from the Codex account that owns the destination")
-    if cand["provider"] != "codex" and not (a.codex_profile or configured_home):
-        raise ValueError("pass --codex-profile or configure probe.codex_home for the selected Codex instance")
+    pool = _pool_id(assets, cand["provider"])
+    account = _harness_config().codex_account(provider or {"id": pool})
+    if account is None:
+        raise ValueError("bind the selected provider with a Codex probe and its probe.codex_home and probe.codex_profile")
+    home, profile = account
+    if _codex_account_owner(assets, account) != pool or (a.codex_profile is not None and a.codex_profile != profile):
+        raise ValueError("use the Codex profile configured for the selected provider's current account")
     workdir = _codex_workdir(parsed["workspace"], repo_dir)
     return {
-        "provider": cand["provider"], "pool": _pool_id(assets, cand["provider"]), "configured_pool": bool(provider),
+        "provider": cand["provider"], "pool": pool, "configured_pool": bool(provider),
         "catalog_model": cand["model"]["id"], "model": _harness_mid(cand),
         "effort": cand["effort"], "service_tier": cand["service_tier"],
-        "home": _codex_path(configured_home) if configured_home else _codex_home(),
-        "cwd": workdir, "profile": a.codex_profile, "session": a.resume,
+        "home": home, "cwd": workdir, "profile": profile, "session": a.resume,
     }
 
 
@@ -4366,15 +4379,20 @@ def _codex_source(a, ap, cat_path):
     }
 
 
-def _codex_scope(parsed, source, target):
+def _codex_config_scope(target, env=None):
+    native = _codex_native()
+    home, cwd, profile = (target[key] for key in ("home", "cwd", "profile"))
+    return native.routing_digest(home, cwd, profile, env if env is not None else native.dispatch_environment(home))
+
+
+def _codex_scope(parsed, source, target, env=None):
     files = [source["assets"], os.path.join(os.path.dirname(source["assets"]), "catalog.local.yaml")]
     if parsed["plan"]:
         files.append(os.path.join(os.path.dirname(source["spec"]), os.path.expanduser(parsed["plan"])))
-    config = os.path.join(target["home"], "config.toml")
     return {
         "spec": _codex_native().digest(parsed),
         "files": [path for path in files if os.path.isfile(path)],
-        "config": hashlib.sha256(_codex_native().read_bytes(config)).hexdigest() if os.path.isfile(config) else None,
+        "config": _codex_config_scope(target, env),
     }
 
 
@@ -4410,7 +4428,7 @@ def launch_cmd(a):
     if run_resume is not None and (not is_codex or not resume or not scheduled):
         _action("render the bound continuation again with schedule-codex resume")
         return 1
-    if is_codex and a.codex_profile is not None and not _codex_native().token(a.codex_profile):
+    if is_codex and a.codex_profile is not None and not _harness_config().valid_codex_profile(a.codex_profile):
         _action("pass the exact Codex profile name or omit --codex-profile")
         return 1
     if not is_codex and (resume is not None or _opt_str(a, "codex_profile") is not None or _opt_str(a, "ref")):
@@ -4753,7 +4771,7 @@ def _codex_resume_cursor(target, operation):
     return cursor
 
 
-def _codex_prepare(source, *, probe=False):
+def _codex_prepare(source, *, probe=False, pool=None):
     a = argparse.Namespace(**source)
     bad = _expand_available(a)
     if bad:
@@ -4768,6 +4786,10 @@ def _codex_prepare(source, *, probe=False):
     repo_dir = os.path.normpath(os.path.join(os.path.dirname(a.spec), os.path.expanduser(repo))) if repo else source["base"]
     offers = _harness_offers(assets, parsed["available"])
     offers = [pair for pair in offers if pair.partition(":")[0] not in a.exclude_provider]
+    if pool is not None:
+        offers = [pair for pair in offers if _pool_id(assets, pair.partition(":")[0]) == pool]
+        if not offers:
+            raise ValueError("discover a model for the timer's bound Codex account and update the launch spec")
     if parsed["role"] == "reviewer":
         offers = _review_availability(a, offers, _project_options(repo_dir))
     if probe and not a.no_probe and assets is not None and offers:
@@ -4778,7 +4800,7 @@ def _codex_prepare(source, *, probe=False):
         from contextlib import redirect_stdout
         with redirect_stdout(io.StringIO()):
             _probe(probe_args, ap)
-        return _codex_prepare(source)
+        return _codex_prepare(source, pool=pool)
     return catalog, assets, parsed, repo_dir, _codex_selection(a, parsed, offers, assets)
 
 
@@ -4803,6 +4825,18 @@ def _codex_send_receipt(a):
         return 3
 
 
+def _codex_schedule_binding(at, source, bound, prompt, ref):
+    return _codex_native().digest([
+        "scheduled-resume", at, source["spec"], source["assets"], source["catalog"], bound, prompt, ref,
+        _codex_config_scope(bound),
+    ])
+
+
+def _codex_schedule_destination(assets, home, cwd, profile, session):
+    return {"home": home, "cwd": cwd, "profile": profile, "session": session,
+            "pool": _codex_account_owner(assets, (home, profile))}
+
+
 def _codex_send_scheduled(a, ap, cat_path, now):
     native = _codex_native()
     try:
@@ -4812,22 +4846,22 @@ def _codex_send_scheduled(a, ap, cat_path, now):
         _validate_scheduled_codex_assets(ap)
         at, _, token = a.scheduled_token.rpartition("/")
         source = _codex_source(a, ap, cat_path)
-        home, workdir = _codex_home(), _codex_path(os.getcwd())
+        try:
+            bound = _codex_schedule_destination(_assets_at(ap), _codex_home(), _codex_path(os.getcwd()),
+                                                a.codex_profile, a.resume)
+        except ValueError as exc:
+            raise ValueError("rerender the timer for its original directory and configured Codex account") from exc
         wakeup = _ts({"ts": at}, require_offset=True)
-        if (wakeup is None or token != native.digest([
-                "scheduled-resume", at, source["spec"], source["assets"], source["catalog"],
-                workdir, home, a.codex_profile, a.resume, a.run_resume, a.ref,
-        ])):
-            raise ValueError("run the timer in its original directory with its original Codex home, profile, and session")
+        if wakeup is None or token != _codex_schedule_binding(at, source, bound, a.run_resume, a.ref):
+            raise ValueError("rerender the timer for the original directory, Codex account, and session")
         if now < wakeup:
             _action("wait until the scheduled Codex wakeup")
             return 3
         # Confirm the bound session before probing or resolving a target at wakeup.
-        bound = {"home": home, "cwd": workdir, "profile": a.codex_profile, "session": a.resume}
         _codex_resume_cursor(bound, "scheduled-resume")
         request = str(uuid.uuid5(uuid.NAMESPACE_URL, token))
         source["ref"] = _clean_ref(a.ref) if a.ref else f"codex-{request}"
-        catalog, assets, parsed, repo_dir, selection = _codex_prepare(source, probe=True)
+        catalog, assets, parsed, repo_dir, selection = _codex_prepare(source, probe=True, pool=bound["pool"])
         choice = _eval_selection(selection, catalog, assets, now, ap, os.path.isfile(ap), False, False)
         if choice["kind"] not in _CODEX_SEND_KINDS:
             return _codex_selection_stop(
@@ -4842,13 +4876,12 @@ def _codex_send_scheduled(a, ap, cat_path, now):
         return 3
 
 
-def _codex_check_inputs(intent, catalog, assets, parsed, repo_dir):
+def _codex_check_inputs(intent, catalog, assets, parsed, repo_dir, env):
     target, source = intent["target"], intent["source"]
-    scope = _codex_scope(parsed, source, target)
+    scope = _codex_scope(parsed, source, target, env)
     if (scope["spec"] != intent["scope"]["spec"] or scope["config"] != intent["scope"]["config"]
             or not set(intent["scope"]["files"]).issubset(scope["files"])):
         raise ValueError("restore the original configuration or regenerate the Codex launch intent")
-    provider = _provider_config(assets, target["provider"])
     model = _rung_model(catalog, target["catalog_model"])
     if model is None:
         raise ValueError("restore the selected model in the catalog or regenerate the launch intent")
@@ -4881,7 +4914,7 @@ def _codex_input_versions(intent):
     source, target = intent["source"], intent["target"]
     paths = [source["assets"], source["catalog"], source["spec"],
              os.path.join(os.path.dirname(source["assets"]), "catalog.local.yaml"),
-             os.path.join(target["home"], "config.toml")]
+             *_codex_native().routing_files(target["home"], target["cwd"], target["profile"])]
     if (offers := source["available"]) and offers.startswith("@"):
         paths.append(offers[1:])
     versions = []
@@ -4898,7 +4931,9 @@ def _codex_send(intent, *, probe=True):
     native = _codex_native()
     target, source = intent["target"], intent["source"]
     home, request, operation = target["home"], intent["id"], intent["operation"]
+    env = native.dispatch_environment(home)
     ap, ledger = source["assets"], def_ledger(source["assets"])
+    pool = target["pool"] if operation == "scheduled-resume" else None
     with _codex_journal(home, ledger) as (attempts, add, _):
         if request in attempts:
             _codex_recovery_line(request, ap, "inspect the existing attempt")
@@ -4908,8 +4943,8 @@ def _codex_send(intent, *, probe=True):
                 _codex_recovery_line(previous["prepare"]["codex_request"], ap, "reconcile the earlier Codex attempt")
                 return 3
         _codex_resume_cursor(target, operation)
-        catalog, assets, parsed, repo_dir, selection = _codex_prepare(source, probe=probe)
-        model = _codex_check_inputs(intent, catalog, assets, parsed, repo_dir)
+        catalog, assets, parsed, repo_dir, selection = _codex_prepare(source, probe=probe, pool=pool)
+        model = _codex_check_inputs(intent, catalog, assets, parsed, repo_dir, env)
         if parsed["plan"]:
             plan = os.path.realpath(os.path.join(os.path.dirname(source["spec"]), os.path.expanduser(parsed["plan"])))
             managed = argparse.Namespace(plans_dir=source["plans_dir"], assets=ap, repo=None, now=None)
@@ -4925,7 +4960,6 @@ def _codex_send(intent, *, probe=True):
             print("selection: " + choice["action"])
             _action("regenerate the Codex launch intent from the current selection")
             return 3
-        _eval_selection(selection, catalog, assets, prep_time, ap, assets_exists, True, False)
         resume_cursor = _codex_resume_cursor(target, operation)
         repo = _log_repo(None, _repo_aliases(assets), target["cwd"])
         if repo is None:
@@ -4936,29 +4970,32 @@ def _codex_send(intent, *, probe=True):
             raise ValueError("render the bound continuation again with schedule-codex resume")
         output = native.output_path(home, request)
         os.makedirs(native.output_directory(home), mode=0o700, exist_ok=True)
-        with os.fdopen(os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as stream:
-            add(request, "prepare", ts=prep_time.isoformat(timespec="seconds"), intent=native.digest(intent),
-                output=native.file_id(stream),
-                target=target, operation=operation, before=resume_cursor, expected=expected,
-                selection={"repo": repo, "ref": _clean_ref(source["ref"]), "role": parsed["role"],
-                           "rubric": parsed["rubric"], "complexity": selection.complexity, "risk": selection.risk,
-                           "surface": "conversation", "provisional": choice["provisional"]})
-            env = {**os.environ, "CODEX_HOME": home}
-            argv = ["codex", "exec"]
-            if target["profile"]:
-                argv.extend(("--profile", target["profile"]))
-            argv.extend(("resume",) if target["session"] else ("-C", target["cwd"]))
-            argv.extend(("--json", "--model", target["model"],
-                         "-c", "model_reasoning_effort=" + json.dumps(target["effort"]),
-                         "-c", "service_tier=" + json.dumps(target["service_tier"]), "--"))
-            if target["session"]:
-                argv.append(target["session"])
-            argv.append(intent["message"])
+        try:
+            fd = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError as exc:
+            raise ValueError(f"inspect the orphaned Codex output for request {request} and prepare a fresh launch or wakeup") from exc
+        with os.fdopen(fd, "wb") as stream:
             try:
+                add(request, "prepare", ts=prep_time.isoformat(timespec="seconds"), intent=native.digest(intent),
+                    output=native.file_id(stream),
+                    target=target, operation=operation, before=resume_cursor, expected=expected,
+                    selection={"repo": repo, "ref": _clean_ref(source["ref"]), "role": parsed["role"],
+                               "rubric": parsed["rubric"], "complexity": selection.complexity, "risk": selection.risk,
+                               "surface": "conversation", "provisional": choice["provisional"]})
+                argv = ["codex", "exec"]
+                if target["profile"]:
+                    argv.extend(("--profile", target["profile"]))
+                argv.extend(("resume",) if target["session"] else ("-C", target["cwd"]))
+                argv.extend(("--json", "--model", target["model"],
+                             "-c", "model_reasoning_effort=" + json.dumps(target["effort"]),
+                             "-c", "service_tier=" + json.dumps(target["service_tier"]), "--"))
+                if target["session"]:
+                    argv.append(target["session"])
+                argv.append(intent["message"])
                 versions = _codex_input_versions(intent)
                 rows = list(_ledger_entries(ledger, strict=True, validate=True))
-                catalog, assets, parsed, repo_dir, selection = _codex_prepare(source)
-                model = _codex_check_inputs(intent, catalog, assets, parsed, repo_dir)
+                catalog, assets, parsed, repo_dir, selection = _codex_prepare(source, pool=pool)
+                model = _codex_check_inputs(intent, catalog, assets, parsed, repo_dir, env)
                 if expected != _codex_expected_settings(catalog, assets, target, model):
                     raise ValueError("regenerate the Codex launch intent with the current model and tier aliases")
                 if resume_cursor != _codex_resume_cursor(target, operation):
@@ -4966,20 +5003,25 @@ def _codex_send(intent, *, probe=True):
                 if versions != _codex_input_versions(intent):
                     raise ValueError("regenerate the Codex launch intent after its input files changed")
                 assets_exists = versions[0] is not None
-            except (OSError, ValueError, _AssetsReadError):
-                add(request, "no-start")
+                # All preparation, persistence and session reads precede this decision.
+                now = _codex_clock()
+                due = wakeup is None or now >= wakeup
+                if due:
+                    decision = _eval_selection(selection, catalog, assets, now, ap, assets_exists, False, False,
+                                               ledger_rows=rows)
+                    same = decision["kind"] in _CODEX_SEND_KINDS and _codex_choice_matches(intent, assets, decision)
+            except BaseException:
+                if "prepare" in attempts.get(request, {}):
+                    add(request, "no-start")
                 raise
-            # All preparation, persistence and session reads precede this decision.
-            now = _codex_clock()
-            if wakeup is not None and now < wakeup:
+            if not due:
                 add(request, "no-start")
                 _action("wait until the scheduled Codex wakeup and render a fresh timer")
                 return 3
-            decision = _eval_selection(selection, catalog, assets, now, ap, assets_exists, False, False, ledger_rows=rows)
             if decision["kind"] not in _CODEX_SEND_KINDS:
                 add(request, "no-start")
                 return _codex_selection_stop(decision)
-            if not _codex_choice_matches(intent, assets, decision):
+            if not same:
                 add(request, "no-start")
                 print("selection: " + decision["action"])
                 _action("regenerate the Codex launch intent from the current selection")
@@ -4991,11 +5033,15 @@ def _codex_send(intent, *, probe=True):
                 _action("restore the Codex executable or working directory, then generate a new intent")
                 return 1
     print(f"dispatch: {request}", flush=True)
+    try:
+        _eval_selection(selection, catalog, assets, now, ap, assets_exists, True, False, ledger_rows=rows)
+    except (OSError, ValueError, _AssetsReadError):
+        print("note: restore asset writes and record any follow-up from the selection action")
     result = process.wait()
     if result:
         print(f"codex exit: {result}")
     with _codex_journal(home, ledger) as (attempts, add, _):
-        rc = _codex_reconcile(request, attempts[request], add, ap)
+        rc = _codex_reconcile(request, attempts[request], add, ap, process_exit=result)
     return result or rc
 
 
@@ -5012,7 +5058,7 @@ def _codex_recovery_line(request, ap, reason):
 
 
 def _codex_pending_target(attempt):
-    if "no-start" in attempt or "corrected" in attempt:
+    if any(phase in attempt for phase in ("no-start", "no-turn", "corrected")):
         return None
     if "select" in attempt and not attempt["select"]["codex_observation"]["mismatch"]:
         return None
@@ -5021,8 +5067,8 @@ def _codex_pending_target(attempt):
     if session := _map(attempt.get("started")).get("session") or target["session"]:
         return session
     native = _codex_native()
-    evidence = native.started(target, prepared["codex_request"], prepared["output"])
-    return _map(evidence).get("session")
+    _, session, _ = native.process_output(target, prepared["codex_request"], prepared["output"])
+    return session
 
 
 def _codex_differences(prepared, settings):
@@ -5043,16 +5089,35 @@ def _codex_differences(prepared, settings):
     return sorted(mismatches)
 
 
-def _codex_reconcile(request, attempt, add, ap):
+def _codex_rollout_has_new_turn(prepared, session):
+    target = prepared["target"]
+    session = target["session"] or session
+    if session is None:
+        return False
+    try:
+        path = _codex_rollout_path(target["home"], session)
+    except FileNotFoundError:
+        return target["session"] is not None
+    return _codex_native().has_new_turn(path, session, prepared["before"])
+
+
+def _codex_reconcile(request, attempt, add, ap, *, process_exit=None):
     native = _codex_native()
     prepared, started = attempt["prepare"], attempt.get("started")
     target = prepared["target"]
     if "no-start" in attempt:
         _action("generate a new launch intent (Codex did not start)")
         return 0
+    if "no-turn" in attempt:
+        _action("generate a new launch intent (Codex exited before starting a turn)")
+        return 0
     if started is None:
-        started = native.started(target, request, prepared["output"])
+        started, session, no_turn = native.process_output(target, request, prepared["output"])
         if started is None:
+            if process_exit is not None and no_turn and not _codex_rollout_has_new_turn(prepared, session):
+                add(request, "no-turn", exit_status=process_exit)
+                _action("generate a new launch intent (Codex exited before starting a turn)")
+                return 3
             _codex_recovery_line(request, ap, "inspect the original Codex output before retrying (start unconfirmed)")
             return 3
         add(request, "started", **started)
@@ -5126,6 +5191,8 @@ def _codex_transition(attempt, phase, row):
                         for key in ("aliases", "standard_tiers")))
     if phase == "no-start":
         return prior == {"prepare"}
+    if phase == "no-turn":
+        return prior == {"prepare"} and type(row.get("exit_status")) is int
     if phase == "started" and prior == {"prepare"}:
         requested = attempt["prepare"]["target"]["session"]
         return (native.uuid_string(row.get("session")) and (requested is None or requested == row["session"])
@@ -5311,10 +5378,11 @@ def _codex_schedule(a):
             raise ValueError("pass a non-empty single-line --prompt for the scheduled continuation")
         codex_home = _codex_home()
         catalog = _codex_input_path(a.catalog or DEF_CATALOG)
-        binding = _codex_native().digest([
-            "scheduled-resume", at.isoformat(), spec, ap, catalog,
-            _codex_path(workdir), codex_home, a.codex_profile, a.session, prompt, a.ref,
-        ])
+        if a.codex_profile is not None and not _harness_config().valid_codex_profile(a.codex_profile):
+            raise ValueError("pass the original Codex profile name")
+        bound = _codex_schedule_destination(_assets_at(ap), codex_home, _codex_path(workdir), a.codex_profile, a.session)
+        source = {"spec": spec, "assets": ap, "catalog": catalog}
+        binding = _codex_schedule_binding(at.isoformat(), source, bound, prompt, a.ref)
         command = [sys.executable, os.path.join(HERE, "orch.py"), "launch", spec, "--harness", "codex",
                    "--resume", a.session, "--assets", ap, "--run-resume=" + prompt,
                    "--scheduled-token", f"{at.isoformat()}/{binding}"]
@@ -6809,6 +6877,7 @@ def _probe(a, ap, cache_home=None, unsaved=False):
         if _CURRENT_HARNESS != "codex" or _map(_infer_probe(fallback)).get("kind") == "codex":
             targets = [fallback]
 
+    shared_codex_homes = _harness_config().shared_codex_homes(assets)
     worst = 0
     probers = {"codex": probe_codex, "claude": probe_claude, "antigravity": probe_antigravity}
     for p in targets:
@@ -6820,6 +6889,10 @@ def _probe(a, ap, cache_home=None, unsaved=False):
         fn = probers.get(kind)
         if not fn:
             emit(f"{pid}: unverified (unknown probe kind {kind})")
+            tally["unverified"] = tally.get("unverified", 0) + 1
+            continue
+        if kind == "codex" and os.path.realpath(_harness_config().probe_account_home(cfg, kind)) in shared_codex_homes:
+            emit(f"{pid}: using saved quota (Codex home contains multiple provider accounts)")
             tally["unverified"] = tally.get("unverified", 0) + 1
             continue
         if kind == "claude":
@@ -16567,7 +16640,8 @@ def main():
         return 1
     _CURRENT_HARNESS = _harness_config().detect_harness(a.current_harness, os.environ,
                                                         getattr(a, "capabilities_discovery", False))
-    if (a.cmd == "launch" and (a.harness == "codex" or a.dispatch)) or (a.cmd == "log" and a.codex_request):
+    if ((a.cmd == "launch" and (a.harness == "codex" or a.dispatch))
+            or (a.cmd == "schedule-codex" and a.job == "resume") or (a.cmd == "log" and a.codex_request)):
         _CURRENT_HARNESS = "codex"
     available = _opt_str(a, "available")
     a.discovery_supplied = available is not None

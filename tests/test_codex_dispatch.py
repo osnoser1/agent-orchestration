@@ -26,6 +26,8 @@ class CodexDispatch(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="ao-native-test-")))
         self.home = self.root / "codex-home"
+        (self.root / ".agents").mkdir()
+        (self.root / ".agents/orchestration.md").write_text("- Repo-name: example\n")
         self.assets = self.root / "assets.yaml"
         self.spec = self.root / "task.launch.yaml"
         self.payload = self.root / "task.payload.json"
@@ -42,11 +44,20 @@ class CodexDispatch(unittest.TestCase):
             {"type": "turn.completed", "turn_id": "owned-turn"},
         ]
 
-    def grant(self):
+    def grant(self, profile=None):
+        probe = f"    probe: {{kind: codex, codex_profile: {profile}}}\n" if profile else ""
         self.assets.write_text(
-            f'providers:\n  - id: codex\n    service_tier: fast-when-approved\n'
+            f'providers:\n  - id: codex\n    service_tier: fast-when-approved\n{probe}'
             f'preferences: {{approved_fast: [{{target: codex, until: "{EXPIRY}"}}]}}\n'
         )
+        if profile:
+            self.native_profile(profile)
+
+    def native_profile(self, profile, config='model_provider = "openai"\n'):
+        self.home.mkdir(exist_ok=True)
+        path = self.home / (profile + ".config.toml")
+        path.write_text(config)
+        return path
 
     def set_spec(self, offers="[codex:gpt-6.2-sol]", rubric=0):
         self.spec.write_text(
@@ -132,7 +143,44 @@ class CodexDispatch(unittest.TestCase):
         self.spawn.assert_not_called()
         self.assertEqual(["prepare", "no-start"], [row["phase"] for row in self.rows()])
 
+    def test_scheduled_resume_never_borrows_quota_from_another_profile(self):
+        self.assets.write_text(
+            f"providers:\n  - id: codex\n    probe: {{kind: codex, codex_home: '{self.home}'}}\n"
+            f"  - id: codex-work\n    status: exhausted\n"
+            f"    probe: {{kind: codex, codex_home: '{self.home}', codex_profile: work}}\n"
+        )
+        self.set_spec("[codex:gpt-6.2-sol, codex-work:gpt-6.2-sol]")
+        self.native_profile("work")
+        self.stopped_session(quota=True, profile="work")
+        # A fresh, unpartitioned rate-limit sample in the shared home belongs to the other account.
+        sampled = orch.get_now()
+        day = self.home / "sessions" / sampled.strftime("%Y/%m/%d")
+        day.mkdir(parents=True, exist_ok=True)
+        (day / "rollout-other-account.jsonl").write_text(json.dumps({
+            "type": "event_msg", "timestamp": sampled.isoformat(), "payload": {
+                "type": "token_count", "rate_limits": {"primary": {
+                    "used_percent": 1, "window_minutes": 300, "resets_at": sampled.timestamp() + 3600,
+                }},
+            },
+        }) + "\n")
+        rendered = self.cli("schedule-codex", "resume", "test-resume", "--spec", self.spec, "--session", SESSION,
+                            "--codex-profile", "work", "--at", "2026-11-20T21:01:00Z", "--now", NOW, "--full")
+        scheduled = shlex.split(rendered.splitlines()[0].removeprefix("runs: "))[2:]
+        self.clock = orch.get_now("2026-11-20T21:02:00Z")
+        self.spawn.side_effect = AssertionError("exhausted profile reached the Codex executor")
+        output = self.cli(*scheduled, configured=False, expected=4)
+        self.assertIn("action:", output)
+
+        # An implicit default account can contribute those same unpartitioned samples.
+        self.assets.write_text(
+            f"providers:\n  - id: codex-work\n    status: exhausted\n"
+            f"    probe: {{kind: codex, codex_home: '{self.home}', codex_profile: work}}\n"
+        )
+        self.cli(*scheduled, configured=False, expected=4)
+        self.spawn.assert_not_called()
+
     def test_scheduled_send_binds_target_and_checks_grant_after_last_write(self):
+        self.grant(profile="work")
         self.stopped_session(quota=True, profile="work")
         rendered = self.cli("schedule-codex", "resume", "test-resume", "--spec", self.spec, "--session", SESSION,
                             "--codex-profile", "work", "--ref", "quota-a", "--at", "2026-11-20T21:01:00Z",
@@ -157,6 +205,17 @@ class CodexDispatch(unittest.TestCase):
         self.assertEqual(prepared["target"]["session"], SESSION)
         self.assertEqual(prepared["selection"]["ref"], "quota-a")
         self.assertEqual(blocked["phase"], "no-start")
+
+    def test_scheduled_retry_names_an_orphaned_output_before_preparation(self):
+        self.stopped_session(quota=True)
+        rendered = self.cli("schedule-codex", "resume", "test-resume", "--spec", self.spec, "--session", SESSION,
+                            "--at", "2026-11-20T21:01:00Z", "--now", NOW, "--full")
+        scheduled = shlex.split(rendered.splitlines()[0].removeprefix("runs: "))[2:]
+        self.clock = orch.get_now("2026-11-20T21:02:00Z")
+        with patch.object(orch, "_append_ledger", side_effect=OSError("interrupted prepare")):
+            self.cli(*scheduled, configured=False, expected=3)
+        self.assertIn("orphaned Codex output", self.cli(*scheduled, configured=False, expected=3))
+        self.spawn.assert_not_called()
 
     def test_late_hold_after_reservation_preserves_selector_action(self):
         payload = self.preview()
@@ -191,7 +250,36 @@ class CodexDispatch(unittest.TestCase):
         self.spawn.assert_not_called()
         self.assertEqual("no-start", self.rows()[-1]["phase"])
 
+    def test_launch_refuses_ambient_account_overrides(self):
+        payload = self.preview()
+        self.env["OPENAI_BASE_URL"] = "https://different-account.example"
+        self.env["CODEX_API_KEY"] = "test-key"
+        self.assertIn("ambient Codex account overrides", self.send(payload, expected=3))
+        self.spawn.assert_not_called()
+
+    def test_launch_cannot_apply_another_profiles_configuration(self):
+        self.native_profile("work")
+        self.preview("--codex-profile", "work", expected=1)
+        self.assertFalse(self.payload.exists())
+        self.spawn.assert_not_called()
+
+    def test_receipt_pins_the_native_profile_and_its_environment_key(self):
+        self.grant(profile="work")
+        config = self.native_profile("work", 'model_provider = "custom"\n[model_providers.custom]\n'
+                                     'env_key = "WORK_API_KEY"\nbase_url = "https://original.example"\n')
+        self.env["WORK_API_KEY"] = "original"
+        payload = self.preview()
+        self.assertEqual("work", payload["intent"]["target"]["profile"])
+        original = config.read_text()
+        config.write_text(original.replace("original.example", "other.example"))
+        self.assertIn("restore the original configuration", self.send(payload, expected=3))
+        config.write_text(original)
+        self.env["WORK_API_KEY"] = "different"
+        self.assertIn("restore the original configuration", self.send(payload, expected=3))
+        self.spawn.assert_not_called()
+
     def test_receipt_is_exact_and_revalidates_discovery_and_configured_pool(self):
+        self.grant(profile="work")
         available = self.root / "offers.txt"
         available.write_text("codex:gpt-6.2-sol\n")
         payload = self.preview("--available", "@offers.txt", "--codex-profile", "work")
@@ -211,6 +299,7 @@ class CodexDispatch(unittest.TestCase):
         self.spawn.assert_not_called()
 
     def test_resume_uses_exact_profile_and_waits_for_correlated_turn(self):
+        self.grant(profile="work")
         self.stopped_session(profile="work")
         payload = self.preview("--resume", SESSION, "--codex-profile", "work")
         self.assertIn("exact Codex turn", self.send(payload, expected=3))
@@ -271,7 +360,7 @@ class CodexDispatch(unittest.TestCase):
         ]
         return self.send(payload)
 
-    def test_definite_no_start_and_indeterminate_thread_only_differ(self):
+    def test_definite_no_start_and_exited_without_turn_release_resume(self):
         self.stopped_session()
         first = self.preview("--resume", SESSION)
         self.spawn.side_effect = FileNotFoundError("codex")
@@ -281,10 +370,34 @@ class CodexDispatch(unittest.TestCase):
         self.spawn.side_effect = self.fake
         second = self.preview("--resume", SESSION)
         self.events = [{"type": "thread.started", "thread_id": SESSION}]
-        self.assertIn("start unconfirmed", self.send(second, expected=3))
-        third = self.preview("--resume", SESSION)
-        self.assertIn("earlier Codex attempt", self.send(third, expected=3))
+        self.assertIn("exited before starting a turn", self.send(second, expected=3))
+        self.assertIn("exited before starting a turn", self.reconcile(second))
         self.assertEqual([], [row for row in self.rows() if row["event"] == "select"])
+        self.assertIn("use the recorded session ID", self.finish_without_turn_id(self.preview("--resume", SESSION)))
+
+    def test_partial_turn_evidence_keeps_resume_on_hold(self):
+        self.stopped_session()
+        self.events = [{"type": "thread.started", "thread_id": SESSION}, {"type": "turn.started"}]
+        self.assertIn("start unconfirmed", self.send(self.preview("--resume", SESSION), expected=3))
+        self.assertIn("earlier Codex attempt", self.send(self.preview("--resume", SESSION), expected=3))
+        self.spawn.assert_called_once()
+
+    def test_unexpected_final_preflight_error_releases_resume(self):
+        self.stopped_session()
+        payload = self.preview("--resume", SESSION)
+        evaluate = orch._eval_selection
+
+        def fail_after_prepare(*args, **kwargs):
+            if kwargs.get("ledger_rows") is not None:
+                raise RuntimeError("unexpected preflight failure")
+            return evaluate(*args, **kwargs)
+
+        with patch.object(orch, "_eval_selection", side_effect=fail_after_prepare):
+            with self.assertRaisesRegex(RuntimeError, "unexpected preflight failure"):
+                self.send(payload)
+        self.spawn.assert_not_called()
+        self.assertIn("did not start", self.reconcile(payload))
+        self.assertIn("use the recorded session ID", self.finish_without_turn_id(self.preview("--resume", SESSION)))
 
     def test_checkpoint_interruption_after_observation_recovers_single_attempt(self):
         self.stopped_session()
@@ -339,7 +452,11 @@ class CodexDispatch(unittest.TestCase):
         self.assets.write_text(provider_rows + "preferences: {below_tier: proceed, tier_floors: {T4: 50}}\n")
         payload = self.preview()
         self.assertTrue(payload["intent"]["decision"]["provisional"])
-        self.finish_without_turn_id(payload)
+        with patch.object(orch, "_codex_spawn", side_effect=FileNotFoundError("codex")):
+            self.send(payload, expected=1)
+        self.assertNotIn("item-a", self.assets.read_text())
+
+        self.finish_without_turn_id(self.preview())
         self.assertIn("item-a", self.assets.read_text())
         self.assertTrue(self.rows()[-1]["provisional"])
         self.assertEqual(self.rows()[-1]["ref"], "item-a")

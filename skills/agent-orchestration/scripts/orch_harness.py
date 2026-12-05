@@ -287,8 +287,12 @@ def infer_probe(pool):
         return None
     kind = (pool.get("id") or "").lower()
     if kind in ("antigravity", "claude", "codex"):
-        return {"kind": kind}
+        return {**_map(pool.get("probe")), "kind": kind} if kind == "codex" else {"kind": kind}
     return None
+
+
+def valid_codex_profile(value):
+    return isinstance(value, str) and bool(_HARNESS_ID.fullmatch(value))
 
 
 def probe_account_home(probe, kind):
@@ -300,6 +304,43 @@ def probe_account_home(probe, kind):
     return os.path.expanduser((path if isinstance(path, str) else None) or os.environ.get(env) or default)
 
 
+def codex_account(pool):
+    probe = _map(pool.get("probe"))
+    kind = probe.get("kind") or ("codex" if str(pool.get("id")).lower() == "codex" else None)
+    if kind != "codex":
+        if "codex_profile" in probe:
+            raise ValueError("use probe.kind: codex with probe.codex_profile")
+        return None
+    home, profile = probe.get("codex_home"), probe.get("codex_profile")
+    if home is not None and (not isinstance(home, str) or not home.strip() or "\0" in home):
+        raise ValueError("set probe.codex_home to a valid account directory")
+    if profile is not None and not valid_codex_profile(profile):
+        raise ValueError("set probe.codex_profile to an exact Codex profile name")
+    return os.path.realpath(probe_account_home(probe, "codex")), profile
+
+
+def shared_codex_homes(assets):
+    pools = _pool_rows(_map(assets))
+    homes, shared, profiled = set(), set(), set()
+    for pool in pools:
+        try:
+            account = codex_account(pool)
+        except ValueError:
+            continue
+        if account:
+            home, profile = account
+            if home in homes:
+                shared.add(home)
+            homes.add(home)
+            if profile is not None:
+                profiled.add(home)
+    if profiled and not any(pool["id"] == "codex" for pool in pools):
+        default = os.path.realpath(probe_account_home({}, "codex"))
+        if default in profiled:
+            shared.add(default)
+    return shared
+
+
 def _duplicate_probe_notes(pools):
     seen, notes = [], []
     for pool in pools:
@@ -307,7 +348,12 @@ def _duplicate_probe_notes(pools):
         kind = probe.get("kind")
         if not isinstance(kind, str) or not kind.strip():
             continue
-        if kind in ("claude", "codex"):
+        if kind == "codex":
+            try:
+                account = (kind, *codex_account(pool))
+            except ValueError:
+                continue
+        elif kind == "claude":
             account = (kind, os.path.realpath(probe_account_home(probe, kind)))
         elif kind == "antigravity":
             account = (kind,)
@@ -331,6 +377,10 @@ def configuration_issues(assets):
         if provider in provider_ids:
             errors.append(f"assets providers: duplicate canonical provider ID {provider!r}")
         provider_ids.add(provider)
+        try:
+            codex_account(pool)
+        except ValueError as exc:
+            errors.append(f"assets provider {provider}: {exc}")
 
     targets = _alias_targets(pools, errors)
     for harness in targets:

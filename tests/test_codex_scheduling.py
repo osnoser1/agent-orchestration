@@ -107,9 +107,12 @@ class CodexScheduling(unittest.TestCase):
 
     def test_resume_schedule_can_render_on_exhaustion_and_checks_state_at_execution(self):
         self.assets.write_text(
-            "providers:\n  - id: codex\n    status: exhausted\n    exhausted_until: 2001-11-21T00:00:00Z\n",
+            "providers:\n  - id: codex\n    status: exhausted\n    exhausted_until: 2001-11-21T00:00:00Z\n"
+            "    probe: {kind: codex, codex_profile: example-profile}\n",
             encoding="utf-8",
         )
+        self.home.mkdir()
+        (self.home / "example-profile.config.toml").write_text('model_provider = "openai"\n')
         runs, _, _, _ = self.run_orch("schedule-codex", "resume", "example", "--spec", self.spec, "--session", SESSION,
                                       "--at", "2001-11-21T00:02:00Z", "--repo", self.repo,
                                       "--codex-profile", "example-profile", "--ref", "quota-example",
@@ -126,7 +129,7 @@ class CodexScheduling(unittest.TestCase):
         rollout.write_bytes(quota.read_bytes().replace(b"2026-11-", b"2001-11-"))
         self.assets.write_text(
             "providers:\n  - id: codex\n    status: exhausted\n    exhausted_until: 2001-11-20T20:00:00Z\n"
-            f"    probe: {{kind: codex, codex_home: '{self.home}'}}\n",
+            f"    probe: {{kind: codex, codex_home: '{self.home}', codex_profile: example-profile}}\n",
             encoding="utf-8",
         )
         self.assertIn("ref: quota-example", self.rendered(command, cwd=self.repo, dispatched=True))
@@ -169,7 +172,11 @@ class CodexScheduling(unittest.TestCase):
     def test_named_provider_and_worktree_have_actionable_fallbacks(self):
         spec = self.spec.read_text()
         self.spec.write_text(spec.replace("codex:gpt", "other:gpt"))
-        self.assertIn("--codex-profile", self.run_orch(*self.launch_args(), expected=1)[-1])
+        self.assertIn("probe.codex_profile", self.run_orch(*self.launch_args(), expected=1)[-1])
+        self.assets.write_text(
+            "providers:\n  - id: other\n    probe: {kind: codex, codex_profile: other-account}\n")
+        self.home.mkdir()
+        (self.home / "other-account.config.toml").write_text('model_provider = "openai"\n')
         self.run_orch(*self.launch_args(), "--codex-profile", "other-account")
         self.assertEqual(json.loads(self.payload.read_text())["intent"]["target"]["profile"], "other-account")
         self.spec.write_text(spec.replace("strategy: root", "strategy: worktree, base: main"))
