@@ -57,6 +57,7 @@ from statistics import median
 from difflib import SequenceMatcher, get_close_matches
 import io
 import posixpath
+from pathlib import Path
 import shlex
 import stat
 import uuid
@@ -141,6 +142,7 @@ PREFERENCE_KEYS = (
     "orchestrator.defaults", "orchestrator.ladder", "orchestrator.max_effort", "orchestrator.max_escalations",
     "orchestrator.phase_effort", "orchestrator.tiers", "orchestrator.unflagged_findings", "pay_per_use", "tier_floors",
     "ui_fallback", "usage_cache_ttl_seconds", "usage.flag_unapproved_fast",
+    "workspace.root", "workspace.pr_commands", "workspace.branch_prefix", "workspace.base",
     "board.language", "board.stale_hours", "board.state_prefixes", "board.default_repo", "board.reconcile",
     "board.forge_cache_ttl_seconds", "board.forge_batch_size", "board.forge_timeout_seconds", "board.nudge_timezone", "board.thread_id_max_chars", "ledger.repo_aliases", "review.max_rounds", "tick.interval_minutes",
     "tick.max_quiet_ticks", "tick.pr_hold_hours", "tick.signal_timeout_seconds", "tick.signals", "tick.stall_minutes",
@@ -7062,7 +7064,7 @@ def _landing_remote_repo(url):
         return None
 
 
-def _checkout_has_forge_repo(root, repo):
+def _checkout_forge_remote(root, repo):
     # Git resolves insteadOf and selects the first fetch URL. A matching upstream is enough for a fork.
     rc, names = _git(root, "remote")
     if rc == 0:
@@ -7072,8 +7074,12 @@ def _checkout_has_forge_repo(root, repo):
                 continue
             actual = _landing_remote_repo(url.strip())
             if actual and _forge_repo_identity(actual) == _forge_repo_identity(repo):
-                return True
-    return False
+                return name
+    return None
+
+
+def _checkout_has_forge_repo(root, repo):
+    return _checkout_forge_remote(root, repo) is not None
 
 
 def _landing_checkout(root, repo):
@@ -12220,6 +12226,12 @@ def _process_preference_errors(assets):
         ("tick.pr_hold_hours", _preference(assets, "tick.pr_hold_hours"), _POSITIVE_INT, "positive integer"),
         ("tick.signal_timeout_seconds", _preference(assets, "tick.signal_timeout_seconds"), _POSITIVE_INT, "positive integer"),
         ("tick.signals", _preference(assets, "tick.signals"), _signal_map, "map of names to non-empty lists of strings"),
+        ("workspace.branch_prefix", _preference(assets, "workspace.branch_prefix", "work/"),
+         lambda v: _workspace_ref(v + "item") if isinstance(v, str) else False, "valid Git branch prefix"),
+        ("workspace.base", _preference(assets, "workspace.base", "HEAD"), _workspace_ref, "Git ref or HEAD"),
+        ("workspace.root", _preference(assets, "workspace.root"), _workspace_root, "absolute or ~/ path, or null"),
+        ("workspace.pr_commands", _preference(assets, "workspace.pr_commands", {}),
+         _workspace_pr_commands, "map of forge hosts to PR command argv"),
         ("review.max_rounds", _preference(assets, "review.max_rounds"), _POSITIVE_INT, "positive integer"),
         ("review.stop_on_regression", _preference(assets, "review.stop_on_regression"), _BOOL, "boolean"),
         ("review.after_cap_blocking", _preference(assets, "review.after_cap_blocking"), _review_blocking_classes,
@@ -12259,7 +12271,9 @@ def _process_preference_errors(assets):
                 "boolean" if isinstance(SURFACE_DEFAULTS[key], bool) else "positive integer")
                for key, value in _surface_preferences(assets).items())
     return [f"assets preferences.{key}: expected {expected}" for key, value, valid, expected in (*fields, *board, *surface)
-            if (value is not None or key in ("review.signal", "review.legacy_item_refs")) and not valid(value)]
+            if (value is not None or key in ("review.signal", "review.legacy_item_refs",
+                                            "workspace.base", "workspace.branch_prefix", "workspace.pr_commands"))
+            and not valid(value)]
 
 
 def _signal_map(value):
@@ -14909,7 +14923,7 @@ def _dispatch_receipts(path):
     if not isinstance(receipts, dict) or any(
         not re.fullmatch(r"(launch|complete|milestone)-[0-9a-f]{32}", key) or not isinstance(record, dict)
         or any(not isinstance(record.get(field), str) for field in ("item", "step", "state"))
-        or any(not isinstance(record[field], str) for field in ("thread", "harness", "run") if field in record)
+        or any(not isinstance(record[field], str) for field in ("thread", "harness", "run", "repo") if field in record)
         or (key.startswith("milestone-") and
             (not _BOOL(record.get("report")) or not isinstance(record.get("event"), dict)
              or not isinstance(record.get("before"), dict) or not isinstance(record.get("changes"), dict)))
@@ -14953,20 +14967,119 @@ def _retire_item_dispatches(path, items):
     return len(retired)
 
 
-def _reconcile_dispatch(key):
+def _reconcile_dispatch(key, workspace=""):
     print(f"request: {key}")
+    if workspace:
+        print(workspace)
     return "reconcile the printed dispatch request with the harness before sending again"
 
 
-def _item_dispatch(a, plan, row, changes, options, now, gate):
+def _workspace_ref(value):
+    return (isinstance(value, str) and bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_./-]*", value))
+            and all(part and not part.startswith(".") and not part.endswith(".lock")
+                    for part in value.split("/")) and ".." not in value and not value.endswith("."))
+
+
+def _workspace_root(value):
+    return value is None or (isinstance(value, str) and value.isprintable()
+                             and (os.path.isabs(value) or value.startswith("~/")))
+
+
+def _workspace_pr_commands(value):
+    return isinstance(value, dict) and all(
+        isinstance(host, str) and re.fullmatch(r"[a-z0-9][a-z0-9.-]*(?::[0-9]+)?", host)
+        and _ARGV(argv) and all(arg.isprintable() for arg in argv)
+        for host, argv in value.items()
+    )
+
+
+def _dispatch_repo(row, plan, options):
+    ref = row["ref"]
+    canonical = re.finditer(rf"(?<![\w./-]){_LANDING_ITEM.pattern}", ref, re.IGNORECASE)
+    repos = {_policy_forge_repo(match["repo"]) for match in canonical
+             if any(char in match["repo"].split("/", 1)[0] for char in ".:")}
+    repos.update(f"github.com/{repo}" for match in _forge_matches(ref)
+                 if (repo := _forge_repo(match["url"] or match["repo"])))
+    plan_repo = _plan_repo(plan, options)
+    target = f"github.com/{plan_repo}" if plan_repo else None
+    if len(repos) > 1:
+        if target not in repos:
+            raise ValueError("use one target repository per item or set Repo: to its target")
+        return target
+    return next(iter(repos), target)
+
+
+def _dispatch_workspace(repo, item, assets, ap):
+    if repo is None:
+        return "note: target repository unknown; add owner/repo to the ref or Repo: to the plan"
+    checkout = _default_repo_dir()
+    if _checkout_has_forge_repo(checkout, repo):
+        return ""
+    host, _, repo_path = repo.partition("/")
+    if any(part in (".", "..") for part in repo_path.split("/")):
+        raise ValueError("use a canonical target repository path")
+    name = repo_path.rsplit("/", 1)[-1]
+    status, common = _git(checkout, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    parent = (Path(common.strip()).parent if status == 0 else Path(checkout)).parent
+    source = parent / name
+    root = _preference(assets, "workspace.root")
+    commands = _preference(assets, "workspace.pr_commands", {})
+    errors = [error for error in _process_preference_errors(assets) if error.startswith("assets preferences.workspace.")]
+    if errors:
+        raise ValueError(f"{ap}: " + "; ".join(errors))
+    path = (Path(root).expanduser() if root else parent / f"{name}-wt") / item
+    url = f"https://{repo}.git"
+    git = ["git", "-C", str(source)]
+    remote = _checkout_forge_remote(source, repo)
+    if remote is None and os.path.lexists(source):
+        raise ValueError(f"{source} belongs to another checkout; place the {repo} checkout at that path or move the conflicting directory")
+    base = _preference(assets, "workspace.base", "HEAD")
+    branch = _preference(assets, "workspace.branch_prefix", "work/") + item
+    fetch = shlex.join([*git, "fetch", "--", remote or "origin", base])
+    add = [*git, "worktree", "add"]
+    existing_branch = shlex.join([*git, "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"])
+    attach = shlex.join([*add, str(path), branch])
+    create_branch = shlex.join([*add, "-b", branch, str(path), "FETCH_HEAD"])
+    init = ""
+    if remote is None:
+        clone = shlex.join(["git", "clone", "--", url, str(source)])
+        configured = shlex.join([*git, "config", "--get", "remote.origin.url"])
+        source_path = shlex.quote(str(source))
+        init = (f'{{ if [ -e {source_path} ] || [ -L {source_path} ]; then '
+                f'[ "$({configured})" = {shlex.quote(url)} ]; else {clone}; fi; }} && ')
+    worktree = ["git", "-C", str(path)]
+    common_dir = ["rev-parse", "--path-format=absolute", "--git-common-dir"]
+    actual = shlex.join([*worktree, *common_dir])
+    expected = shlex.join([*git, *common_dir])
+    actual_branch = shlex.join([*worktree, "symbolic-ref", "--quiet", "--short", "HEAD"])
+    status = shlex.join([*worktree, "status", "--short"])
+    reuse = (f'actual=$({actual}) && expected=$({expected}) && [ "$actual" = "$expected" ] '
+             f'&& [ "$({actual_branch})" = {shlex.quote(branch)} ] && {status}')
+    quoted_path = shlex.quote(str(path))
+    create = (f"if [ -e {quoted_path} ] || [ -L {quoted_path} ]; then {reuse}; "
+              f"else {init}if {existing_branch}; then {attach}; "
+              f"else {fetch} && {create_branch}; fi; fi")
+    if host in commands:
+        publish = shlex.join([*commands[host], repo])
+    elif host == "github.com":
+        publish = shlex.join(["gh", "pr", "create", "-R", repo_path])
+    else:
+        raise ValueError(f"configure preferences.workspace.pr_commands for {host} before preparing dispatch")
+    return (f"WORKSPACE: {repo}\n"
+            f"Path: {path}\n"
+            f"Create: {create}\n"
+            f"PR fallback (run from the worktree): {publish}")
+
+
+def _item_dispatch(a, plan, row, changes, options, now, gate, assets, ap):
     try:
-        return _item_dispatch_decision(a, plan, row, changes, options, now, gate)
+        return _item_dispatch_decision(a, plan, row, changes, options, now, gate, assets, ap)
     except ValueError:
         gate.hold("dispatch-guard")
         raise
 
 
-def _item_dispatch_decision(a, plan, row, changes, options, now, gate):
+def _item_dispatch_decision(a, plan, row, changes, options, now, gate, assets, ap):
     path, item = plan["path"], row["id"]
     key = _dispatch_key(plan, row, a.dispatch)
     receipts = _dispatch_receipts(path)
@@ -15003,18 +15116,25 @@ def _item_dispatch_decision(a, plan, row, changes, options, now, gate):
         if record is not None:
             if reason := record.get("retired") or ("item closed" if closed else None):
                 return f"none; dispatch retired ({reason})"
+        elif pending := _pending_dispatch(receipts, plan, options, item):
+            key, record = pending[0]
+        if record is not None:
+            workspace = _dispatch_workspace(record.get("repo"), item, assets, ap)
             gate.hold("dispatch-reconcile")
-            return _reconcile_dispatch(key)
-        if pending := _pending_dispatch(receipts, plan, options, item):
-            gate.hold("dispatch-reconcile")
-            return _reconcile_dispatch(pending[0][0])
+            return _reconcile_dispatch(key, workspace)
         _project_items(_item_rows(plan), options)
         if row["readiness"] not in ("ready", "active"):
             raise ValueError("resolve the item's recorded blockers before dispatch")
+        repo = _dispatch_repo(row, plan, options)
+        workspace = _dispatch_workspace(repo, item, assets, ap)
         receipts[key] = {"item": item, "step": a.dispatch, "state": row["state"]}
+        if repo:
+            receipts[key]["repo"] = repo
         _write_dispatch_receipts(path, receipts)
         gate.passed()
         print(f"request: {key}")
+        if workspace:
+            print(workspace)
         command = _orch_command(a, "item", path, item, "--dispatch", a.dispatch,
                                 "--thread=<child-id>", "--thread-harness=<harness>", "--worker-run=<run-id>",
                                 "--expected=<P:M@E,tier>", "--observed=<file>",
@@ -15746,7 +15866,7 @@ def item_cmd(a):
                     raise ValueError("dispatch using an existing explicit item ID")
                 gate = _plan_gate(a, "item-dispatch", path, row["id"], assets=assets,
                                   repo=_plan_repo(plan, options), now=now)
-                decision = _item_dispatch(a, plan, row, changes, options, now, gate)
+                decision = _item_dispatch(a, plan, row, changes, options, now, gate, assets, ap)
             if check is not None:
                 success = decision + " and verified" if check[0] == "ok" else decision
                 rc, decision = _dispatch_result(a, ap, assets, now, check, row["id"],

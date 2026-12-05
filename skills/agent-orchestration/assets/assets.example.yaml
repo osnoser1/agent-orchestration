@@ -111,6 +111,12 @@ preferences:
       pending: [pending, open, opened, backlog, not started, scheduled, observing, waiting, ready]
       done: [done, closed, complete, completed, landed, merged, cancelled, canceled, aborted]
       blocked: [blocked, failed, held, quota]
+  # Cross-repository dispatch settings (references/harnesses.md).
+  workspace:
+    branch_prefix: work/
+    base: HEAD
+    root: null
+    pr_commands: {}
   review:
     cross_family_high_risk: false
     allow_authorized_exception: false

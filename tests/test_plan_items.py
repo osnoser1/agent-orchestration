@@ -7,6 +7,7 @@ import re
 import shlex
 import shutil
 import stat
+import subprocess
 import sys
 from pathlib import Path
 import tempfile
@@ -33,9 +34,9 @@ class PlanItems(unittest.TestCase):
         self.plan = self.plans / "sample.md"
         self.plan.write_text(HEADER, encoding="utf-8")
 
-    def run_orch(self, command, *args, now=NOW, want=0, env=None, input=None):
+    def run_orch(self, command, *args, now=NOW, want=0, env=None, input=None, cwd=None):
         p = run_cli(ORCH, command, *map(str, args), "--assets", str(self.assets), "--now", now,
-                    cwd=self.root, env=env, capture_output=True, text=True, input=input)
+                    cwd=cwd or self.root, env=env, capture_output=True, text=True, input=input)
         self.assertEqual(p.returncode, want, p.stdout + p.stderr)
         self.assertEqual(p.stderr, "")
         return p.stdout
@@ -321,6 +322,97 @@ class PlanItems(unittest.TestCase):
         updated = self.board()["items"][0]
         self.assertEqual((updated["state"], updated["readiness"]), ("paused", "blocked"))
         self.assertFalse(updated["needs_owner"])
+
+    def test_dispatch_workspace_and_target_repository(self):
+        host = self.root / "host"
+        for name in ("host", "app"):
+            checkout = self.root / name
+            subprocess.run(["git", "init", "-q", str(checkout)], check=True)
+            subprocess.run(["git", "-C", str(checkout), "remote", "add", "upstream",
+                            f"git@github.com:acme/{name}.git"], check=True)
+        for name, ref, repo, fallback in (
+            ("Local", "acme/host#1", "github.com/acme/host", None),
+            ("Remote", "acme/app#2", "github.com/acme/app", "gh pr create -R acme/app"),
+            ("Other", "FORGE.EXAMPLE/team/tool#3", "forge.example/team/tool",
+             "example-cli open forge.example/team/tool"),
+        ):
+            with self.subTest(ref=ref):
+                self.run_orch("item", "sample", name, "--new", "--ref", ref)
+                self.assets.write_text(
+                    f"preferences:\n  workspace:\n    root: {self.root / 'my worktrees'}\n"
+                    "    pr_commands:\n      forge.example: [example-cli, open]\n"
+                    if name == "Other" else ""
+                )
+                rows = self.board()["items"]
+                item = next(row["id"] for row in rows if row["title"] == name)
+                output = self.run_orch("item", "sample", item, "--dispatch", "implement", cwd=host)
+                receipt = json.loads(self.plan.with_name(self.plan.name + ".dispatch.json").read_text())
+                record = next(record for record in receipt.values() if record["item"] == item)
+                self.assertEqual(record["repo"], repo)
+                if fallback:
+                    self.assertIn("WORKSPACE:", output)
+                    expected_path = (self.root / "my worktrees" if name == "Other"
+                                     else self.root / "app-wt") / item
+                    command = next(line.removeprefix("Create: ") for line in output.splitlines()
+                                   if line.startswith("Create: "))
+                    self.assertIn("worktree add", command)
+                    self.assertIn(str(expected_path), shlex.split(command))
+                    if name == "Other":
+                        self.assertIn(f"https://{repo}.git", shlex.split(command))
+                    else:
+                        self.assertIn("fetch -- upstream HEAD", command)
+                        self.assertNotIn("clone", shlex.split(command))
+                    self.assertIn(fallback, output)
+                else:
+                    self.assertNotIn("WORKSPACE:", output)
+                self.assets.unlink()
+
+    def test_dispatch_workspace_command_reuses_existing_branch_and_worktree(self):
+        projects = self.root / "project files"
+        host, source = projects / "host", projects / "app"
+        projects.mkdir()
+        for checkout in (host, source):
+            subprocess.run(["git", "init", "-q", str(checkout)], check=True)
+        git = ["git", "-C", str(source)]
+        subprocess.run([*git, "remote", "add", "origin", "https://github.com/acme/app.git"], check=True)
+        subprocess.run([*git, "-c", "user.name=Test", "-c", "user.email=test@example.test",
+                        "commit", "-q", "--allow-empty", "-m", "Initial"], check=True)
+        self.assets.write_text("preferences:\n  workspace:\n    branch_prefix: dispatch/\n    base: main\n")
+        self.run_orch("item", "sample", "Work", "--new", "--ref", "acme/app#4")
+        item = self.board()["items"][0]["id"]
+        args = ("item", "sample", item, "--dispatch", "implement")
+        output = self.run_orch(*args, cwd=host)
+        command = next(line.removeprefix("Create: ") for line in output.splitlines() if line.startswith("Create: "))
+        self.assertIn("fetch -- origin main", command)
+        subprocess.run([*git, "branch", f"dispatch/{item}"], check=True)
+        for _ in range(2):
+            subprocess.run(["sh", "-c", command], check=True, capture_output=True)
+        replay = self.run_orch(*args, cwd=host)
+        self.assertIn("Create: " + command, replay)
+        self.assertIn("reconcile", replay)
+
+    def test_dispatch_workspace_reports_unresolved_targets_and_configuration(self):
+        host = self.root / "host"
+        host.mkdir()
+        (self.root / "app").mkdir()
+        cases = (
+            ("Collision", "acme/app#1", "", "belongs to another checkout"),
+            ("Ambiguous", "acme/app#1, acme/other#2", "", "use one target repository"),
+            ("Mixed forges", "acme/app#1, forge.example/acme/tool#3", "", "use one target repository"),
+            ("Missing adapter", "forge.example/acme/tool#3", "", "workspace.pr_commands for forge.example"),
+            ("Invalid root", "acme/tool#1", "preferences:\n  workspace:\n    root: relative\n",
+             f"{self.assets}: assets preferences.workspace.root"),
+            ("Unknown", "#7", "", "target repository unknown"),
+        )
+        for title, ref, config, expected in cases:
+            with self.subTest(title=title):
+                self.assets.write_text(config)
+                self.run_orch("item", "sample", title, "--new", "--ref", ref)
+                item = next(row["id"] for row in self.board()["items"] if row["title"] == title)
+                result = self.run_orch("item", "sample", item, "--dispatch", "implement",
+                                       cwd=host, want=0 if title == "Unknown" else 1)
+                self.assertIn(expected, result)
+                self.assertNotIn("WORKSPACE:", result)
 
     def test_dispatch_replays_and_replacement_preserve_peer_harnesses(self):
         codex_id = "00000000-0000-4000-8000-000000000001"

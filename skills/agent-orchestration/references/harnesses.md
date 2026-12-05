@@ -33,6 +33,16 @@ When a running child (implementer or reviewer) hits a quota limit, follow this e
 
 On `BLOCKED-ON-PEER`, confirm the reported stop in the peer's activity. A healthy or resumed peer needs no switch. Record one recovery decision per peer thread and stopped run, even if several dependents report it. Use the peer's role and remaining work to choose recovery (step 1 for a worker or [Orchestrator's own quota](orchestrator.md#orchestrators-own-quota) for a coordinator). Apply an authorized in-place switch to the peer from outside its turn, verify it, and send one continuation if idle. If switching is unavailable, track renewal on the same peer thread. Resume dependent work when the peer delivers the required result.
 
+## Cross-repository dispatch
+
+Paste the `WORKSPACE` block from `orch.py item <plan> <item> --dispatch <step>` into the worker brief. The dispatch receipt carries the canonical target repository. Use a qualified item ref (for example, `owner/repo#42` for GitHub or `forge.example/team/repo#42` for another forge), or the plan repository for bare refs. For an item with references to several repositories, set the plan repository to the dispatch target.
+
+Run the printed create command and work from the printed path. Rerun it to use the existing worktree on the same branch. Use the target repository's PR instructions and template. If the harness PR tool points at another repository, publish with the printed forge CLI command. Stop publication for missing credentials and report the required access.
+
+*Done when*: the worktree belongs to the target repository and, when requested, the PR URL points to that repository.
+
+**Workspace preferences.** The command uses a sibling checkout named for the target repository, cloning it if absent. Resolve a sibling path occupied by a different repository before dispatching. The worktree defaults to `<repo parent>/<repo>-wt/<item>`. Set `preferences.workspace.root` to an absolute or `~/` directory to override the worktree parent. Set `preferences.workspace.branch_prefix` to override `work/` and `preferences.workspace.base` to fetch a ref other than the remote `HEAD` for a new branch. GitHub defaults to `gh pr create -R owner/repo`. For another forge, set `preferences.workspace.pr_commands.<host>` to the adapter's PR command argv, for example `[forge-cli, pr, create, --repo]`. The script appends the canonical `host/path` as one argument.
+
 ## Service tier at dispatch
 
 Pass the `service_tier` from `orch.py select` on every dispatch or reconfiguration. Use the matrix's **Service tier** column and record the tier in `SERVICE_TIER` in the brief. For native subagents that inherit the tier, verify the parent's setting before dispatch when it is observable.
