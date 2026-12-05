@@ -3721,6 +3721,19 @@ def _dispatch_value(raw):
     return None
 
 
+def _dispatch_model_resolver(catalog):
+    resolve = _catalog_model_resolver(catalog)
+
+    def resolve_snapshot(mid, *, allow_prefixes=True):
+        model, ambiguous = resolve(mid, allow_prefixes=allow_prefixes)
+        if model or ambiguous:
+            return model, ambiguous
+        base = re.sub(r"-(?:20[0-9]{6}|20[0-9]{2}-[0-9]{2}-[0-9]{2})$", "", mid)
+        return resolve(base, allow_prefixes=allow_prefixes) if base != mid else (None, False)
+
+    return resolve_snapshot
+
+
 def _dispatch_spend(a, catalog, assets, now, selection, expected, resolve):
     provider, mid, effort, tier = (selection[key] for key in _DISPATCH_FIELDS)
     pool = _provider_config(assets, provider)
@@ -3735,6 +3748,23 @@ def _dispatch_spend(a, catalog, assets, now, selection, expected, resolve):
         yield "approved_emergency"
     if _is_fast_tier(catalog, assets, provider, tier) and not _fast_approved(catalog, assets, provider, now):
         yield "approved_fast"
+
+
+def _dispatch_reconfigure(harness, catalog, assets, raw, target, denied):
+    if denied:
+        return "rerun select before reconfiguring the same thread; then rerun dispatch-check with fresh evidence"
+    command = "reconfigure the same thread using the harness model controls"
+    provider, model, effort, tier = (target[key] for key in _DISPATCH_FIELDS)
+    thread = raw.get("worker")
+    if harness == "t3" and isinstance(thread, str) and len(thread) <= 120 and RUN_ID.fullmatch(thread):
+        effort_key = _effort_option_key(assets, provider)
+        options = _t3_selection_options(catalog, assets, provider, effort_key, effort, tier) if effort_key else []
+        if len(options) == 2:
+            params = {"threadId": thread, "modelSelection": {"instanceId": provider, "model": model, "options": options}}
+            payload = json.dumps(params, separators=(",", ":"))
+            if len(payload) <= 240:
+                command = "call t3_thread_configure " + payload
+    return f"{command}; then rerun dispatch-check with fresh evidence"
 
 
 def _check_dispatch(a, ap, assets, now, harness, *, worker=None, run=None):
@@ -3763,7 +3793,14 @@ def _check_dispatch(a, ap, assets, now, harness, *, worker=None, run=None):
         provider = reported["provider"] or expected["provider"]
         reported["service_tier"] = ("default" if not _is_fast_tier(catalog, assets, provider, tier)
                                     else "fast" if tier.casefold() in ("priority", "fast") else tier.casefold())
-    resolve = _catalog_model_resolver(catalog)
+    target = expected.copy()
+    expected["provider"] = _pool_id(assets, expected["provider"])
+    if reported["provider"]:
+        observed_provider = reported["provider"]
+        reported["provider"] = _pool_id(assets, observed_provider)
+        if reported["provider"] == expected["provider"]:
+            target["provider"] = observed_provider
+    resolve = _dispatch_model_resolver(catalog)
     if reported["model"]:
         for selection in (expected, reported):
             model, _ = resolve(selection["model"], allow_prefixes=executed is not None)
@@ -3772,12 +3809,16 @@ def _check_dispatch(a, ap, assets, now, harness, *, worker=None, run=None):
     missing = [key for key in _DISPATCH_FIELDS if reported[key] is None]
     effective = {**expected, **{key: value for key, value in reported.items() if value is not None}}
     mismatches = [key for key in _DISPATCH_FIELDS if effective[key] != expected[key]]
-    for selection in (expected, effective) if mismatches else (expected,):
-        mismatches.extend(reason for reason in _dispatch_spend(a, catalog, assets, now, selection, expected, resolve)
-                          if reason not in mismatches)
-    if expected["service_tier"] == "fast" and "approved_fast" not in mismatches:
+    denied = list(_dispatch_spend(a, catalog, assets, now, expected, expected, resolve))
+    if expected["service_tier"] == "fast" and "approved_fast" not in denied:
         if _service_tier(catalog, assets, expected["provider"], now)[0] != "fast":
-            mismatches.append("service_tier_policy")
+            denied.append("service_tier_policy")
+    if mismatches:
+        mismatches.extend(reason for reason in _dispatch_spend(a, catalog, assets, now, effective, expected, resolve)
+                          if reason not in denied)
+    mismatches.extend(denied)
+    if _opt_bool(a, "resumed") and mismatches:
+        return "mismatch", mismatches, missing, _dispatch_reconfigure(harness, catalog, assets, raw, target, denied)
     task = raw.get("task")
     cancel = None
     if harness == "t3" and isinstance(task, str) and len(task) <= 120 and RUN_ID.fullmatch(task):
@@ -3791,12 +3832,12 @@ def _check_dispatch(a, ap, assets, now, harness, *, worker=None, run=None):
     return ("mismatch" if mismatches else "unverified" if missing else "ok"), mismatches, missing, cancel
 
 
-def _dispatch_result(a, ap, assets, now, check, ref, *, request=None, repo=None, success="none; dispatch verified"):
-    result, mismatches, missing, cancel = check
+def _dispatch_result(a, ap, assets, now, check, ref, *, request=None, repo=None, success=None):
+    result, mismatches, missing, recovery = check
     fields = mismatches or missing
     print(f"dispatch-check: {result}" + (f" ({', '.join(fields)})" if fields else ""))
     if result == "off":
-        return 0, "none; dispatch verification is off"
+        return 0, success or "none; dispatch verification is off"
     aliases = _repo_aliases(assets)
     row = {"event": "dispatch-check", "ts": now.isoformat(timespec="seconds"),
            "repo": _alias_repo(_repo_key(repo), aliases) if repo else _log_repo(a, aliases),
@@ -3810,13 +3851,18 @@ def _dispatch_result(a, ap, assets, now, check, ref, *, request=None, repo=None,
     except (OSError, UnicodeError):
         recorded = False
     if result == "mismatch":
-        stop = cancel or "stop the worker using the harness cancellation control"
-        next_step = "reserve a new dispatch step" if request else "redispatch"
-        decision = f"{stop}; confirm it stopped, then rerun select and {next_step}"
+        decision = recovery
+        if not _opt_bool(a, "resumed"):
+            stop = recovery or "stop the worker using the harness cancellation control"
+            replace = ("remove the stopped assignment from the item (see supervision.md#confirm-stop-before-replacement), "
+                       "then rerun select and reserve a new dispatch step" if request else "rerun select and redispatch")
+            decision = f"{stop}; confirm it stopped, then {replace}"
         return 3, decision if recorded else f"{decision}; {retry}"
     if not recorded:
         return 1, retry
-    return 0, "record the unverified settings in the report" if result == "unverified" else success
+    if result == "unverified":
+        return 0, "record the unverified settings in the report"
+    return 0, success or "none; dispatch verified"
 
 
 def dispatch_check_cmd(a):
@@ -4295,6 +4341,16 @@ def _effort_option_key(assets, prov):
     return ek.strip() if isinstance(ek, str) and ek.strip() else next((key for pfx, key in EFFORT_KEY_PREFIXES if prov.startswith(pfx) or p.get("id", "").startswith(pfx)), None)
 
 
+def _t3_selection_options(catalog, assets, provider, effort_key, effort, tier):
+    options = [{"id": effort_key, "value": effort}]
+    tier_key = _provider_quirk(catalog, assets, provider, "t3_tier_option")
+    if not tier_key and (provider.startswith("codex") or tier == "fast"):
+        tier_key = "serviceTier"
+    if tier_key:
+        options.append({"id": tier_key, "value": tier == "fast" if tier_key == "fastMode" else tier})
+    return options
+
+
 def _validate_launch_spec(spec_path, cli_available, catalog):
     if not os.path.isfile(spec_path):
         return [f"spec file not found: {spec_path}"], None
@@ -4690,14 +4746,7 @@ def launch_cmd(a):
     deg_why = _reviewer_why(rev_rt, rev_pick, rev_impl, floors[rev_rt], native_review=native_review) if rev_pick else None
     deg_header = f"reviewer degraded: {deg_why} (step {rev_pick[0]}); state it in the report" if deg_why else None
     h_mid = _harness_mid(cand)
-    options = [{"id": effort_key, "value": cand["effort"]}]
-    tier_option = _provider_quirk(catalog, assets, prov, "t3_tier_option")
-    if not tier_option and (prov.startswith("codex") or cand["service_tier"] == "fast"):
-        tier_option = "serviceTier"
-    if tier_option:
-        tier = cand["service_tier"]
-        value = tier == "fast" if tier_option == "fastMode" else tier
-        options.append({"id": tier_option, "value": value})
+    options = _t3_selection_options(catalog, assets, prov, effort_key, cand["effort"], cand["service_tier"])
     ws = parsed["workspace"]
     if ws["strategy"] == "worktree":
         ws_strat = {"type": "worktree", "baseRef": ws["base"], "startFromOrigin": "/" in ws["base"], **({"branch": ws["branch"]} if ws.get("branch") else {})}
@@ -15010,9 +15059,10 @@ def item_cmd(a):
                     raise ValueError("dispatch using an existing explicit item ID")
                 decision = _item_dispatch(a, plan, row, changes, options, now)
             if check is not None:
+                success = decision + " and verified" if check[0] == "ok" else decision
                 rc, decision = _dispatch_result(a, ap, assets, now, check, row["id"],
                                                 request=_dispatch_key(plan, row, a.dispatch),
-                                                repo=_plan_repo(plan, options), success=decision + " and verified")
+                                                repo=_plan_repo(plan, options), success=success)
                 _action(decision if rc else _item_owner_action(a, plan, options, decision))
                 return rc
             if a.thread and _preference(assets, "dispatch.verify", "check") != "off":
@@ -16172,6 +16222,7 @@ def build_parser():
         if n == "dispatch-check":
             p.add_argument("--ref", required=True, help="item label")
             p.add_argument("--harness", dest="current_harness", default=argparse.SUPPRESS, help="harness that reported the observation")
+            p.add_argument("--resumed", action="store_true", help="resolve a mismatch in the existing thread")
             _dispatch_arguments(p, standalone=True)
         if n == "select":
             p.add_argument("--plan", metavar="FILE", help=argparse.SUPPRESS)

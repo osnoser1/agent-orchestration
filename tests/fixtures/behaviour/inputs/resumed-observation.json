@@ -1,0 +1,8 @@
+{
+  "threadId": "worker-api",
+  "modelSelection": {
+    "instanceId": "pool-b",
+    "model": "engine-b",
+    "options": [{"id": "effort", "value": "high"}, {"id": "fastMode", "value": false}]
+  }
+}

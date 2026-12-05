@@ -924,7 +924,7 @@ class RepoContract(unittest.TestCase):
             ],
             "behaviour": [
                 Case(["behaviour"], 1, CHECK_FINAL, runner=self.behaviour_runner,
-                     shows=("6 happy-path budgets matched",), hides=("happy path: dispatch: 3/3",)),
+                     shows=("7 happy-path budgets matched",), hides=("happy path: dispatch: 3/3",)),
                 Case(["behaviour", "--live"], 1, CHECK_FINAL, rc=1, shows=("supply all live pins and limits",)),
             ],
             "conformance": [

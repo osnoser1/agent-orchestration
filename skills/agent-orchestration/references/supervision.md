@@ -156,7 +156,9 @@ A reworded brief states the task's real, legitimate purpose plainly, such as a d
 
 Before a replacement child writes to the same paths or branch as an old child, cancel the old child and confirm it stopped as the Cancel column in `references/harnesses.md` says. This covers every replacement, including the quota flow's new child (`references/harnesses.md` step 3); a quota-stopped child the harness resumes on its own counts as running until cancelled. Launch the replacement only after that confirmation: never run two writers on one checkout.
 
-*Done when*: the Cancel column's confirming read shows the old child stopped before the replacement's first write.
+For a managed dispatch mismatch, remove the stopped child's assignment with `orch.py item PLAN ID --thread ID`, repeating `--thread` for each assignment to keep. Pass `--thread ""` to clear the last one. Reserve a new dispatch step for the replacement.
+
+*Done when*: the confirming read shows the old child stopped before the replacement's first write, and a managed dispatch mismatch no longer lists that child's assignment.
 
 ## Idempotent child messages
 

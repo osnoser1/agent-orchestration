@@ -92,6 +92,36 @@ class DispatchCheckTests(unittest.TestCase):
         out = self.cli(*args, "--expected", EXPECTED, data=raw, want=3)
         self.assertIn('call t3_thread_interrupt {"threadId":"thread-a","stop":true,"runId":"run-a"}', out)
 
+    def test_resumed_thread_reconfigures_in_place_with_active_selection(self):
+        raw = {"threadId": "thread-a", "modelSelection": {"instanceId": "codex", "model": MODEL,
+               "options": {"reasoningEffort": "medium", "serviceTier": "default"}}}
+        args = ("--harness", "t3", "dispatch-check", "--resumed", "--ref", "item-a",
+                "--expected", f"codex:{MODEL}@high", "--observed", "-")
+        out = self.cli(*args, data=raw, want=3)
+        action = out.splitlines()[-1]
+        command, _, retry = action.removeprefix("action: call t3_thread_configure ").partition("; ")
+        self.assertEqual(json.loads(command), {"threadId": "thread-a", "modelSelection": {
+            "instanceId": "codex", "model": MODEL, "options": [
+                {"id": "reasoningEffort", "value": "high"}, {"id": "serviceTier", "value": "default"}]}})
+        self.assertIn("rerun dispatch-check", retry)
+        self.assets.write_text(f"preferences: {{approved_emergency: [{{target: codex:*, until: {NOW}}}]}}\n")
+        expired = (*args[:7], f"codex:{MODEL}@max", *args[8:])
+        self.assertIn("action: rerun select before reconfiguring", self.cli(*expired, data=raw, want=3))
+
+    def test_harness_alias_identifies_the_same_provider_pool(self):
+        self.assets.write_text("providers:\n  - id: codex\n    aliases: {t3: [codex-work]}\n")
+        raw = {"providerInstanceId": "codex-work", "model": MODEL,
+               "options": {"reasoningEffort": "high", "serviceTier": "default"}}
+        self.assertIn("dispatch-check: ok", self.cli("--harness", "t3", "dispatch-check", "--ref", "item-a",
+                      "--expected", f"codex:{MODEL}@high", "--observed", "-", data=raw))
+
+    def test_dated_snapshots_match_the_catalog_base_model(self):
+        for base, snapshot in ((MODEL, MODEL + "-2026-11-01"), ("claude-opus-5-5", "claude-opus-5-5-20261101")):
+            with self.subTest(snapshot=snapshot):
+                self.assertIn("dispatch-check: ok", self.check(f"pool-a:{base}@high",
+                              "--provider", "pool-a", "--model", base, "--executed-model", snapshot,
+                              "--effort", "high", "--service-tier", "default"))
+
     def test_metered_policy_requires_an_exact_approved_selection(self):
         pool = "providers:\n  - id: pool-a\n    pay_per_use: true\n"
         flags = ("--provider", "pool-a", "--model", MODEL, "--effort", "high", "--service-tier", "default")
@@ -144,7 +174,7 @@ class DispatchCheckTests(unittest.TestCase):
         self.cli(*record, data={**raw, "childThreadId": "worker-b"}, want=1)
         self.assertNotIn("worker-a", plan.read_text())
         for _ in range(2):
-            self.cli(*record, data=raw, want=3)
+            self.assertIn("remove the stopped assignment", self.cli(*record, data=raw, want=3))
         self.assertIn("worker-a", plan.read_text())
         receipt = json.loads(plan.with_suffix(".md.dispatch.json").read_text())
         self.assertEqual(next(iter(receipt.values()))["run"], "run-a")
@@ -152,3 +182,5 @@ class DispatchCheckTests(unittest.TestCase):
         raw["options"]["reasoningEffort"] = "high"
         self.assertIn("dispatch-check: ok", self.cli(*record, data=raw))
         self.assertEqual([row["result"] for row in self.rows()], ["mismatch", "ok"])
+        self.assets.write_text("preferences: {dispatch: {verify: off}}\n")
+        self.assertTrue(self.cli(*record, data=raw).endswith("action: none; dispatch already recorded\n"))
