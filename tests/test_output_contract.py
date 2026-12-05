@@ -434,6 +434,10 @@ class OrchContract(unittest.TestCase):
         cap_ledger = w.write("", "review-caps.jsonl")
         cap_round = ["review-round", "--repo", "app", "--ref", "PR-8", "--run-id", "round-1",
                      "--ledger", cap_ledger, *w.common(cap_assets)]
+        cases["review-brief"] = [
+            Case(["review-brief", "--ref", "PR-7", "--base", "missing", *w.common()],
+                 1, ORCH_FINAL, rc=1, env=env, cwd=w.dir, shows=("fetch the base and head commits",)),
+        ]
         cases["review-round"] = [
             Case(lambda: ["review-round", "--repo", "app", "--ref", "PR-7", "--run-id", "review-1", "--result", "regression",
                           "--ledger", next(review_paths), *w.common()], 2, ORCH_FINAL, env=env, cwd=w.dir,
