@@ -7435,13 +7435,19 @@ def land_check_cmd(a):
                             validate=required, legacy=item is None, defer_range_diff_validation=True) if repo else []
         if any(_has_range_diff(row) for row in rows):
             _, rebase_errors = _checked_range_diffs(rows, repo_dir, model_catalog, author_for)
-        reviews, head = _landing_review(a, repo_dir, rows, allow_empty=required and signal == "none",
+        reviews, head, inherited_findings = _landing_review(a, repo_dir, rows, allow_empty=required and signal == "none",
                                         rebase_errors=rebase_errors, repo=repo, ref=ref, rebase_author=rebase_author)
     except (OSError, UnicodeError):
         return gate.hold("review-ledger", "hold landing; restore access to the review ledger")
     except ValueError as exc:
         return gate.hold("review-evidence", f"hold landing; {exc}")
     gate.inputs.update(rows=rows, reviewed_head=head)
+    if inherited_findings:
+        for line in _capped([f"review findings: {_shown(row.get('run_id') or 'unrecorded', 100)} "
+                             f"on {row['base']}..{row['head']}" for row in inherited_findings]):
+            print(line)
+        return gate.hold("review-findings", "hold landing; verify the fixes with a review on each affected range "
+                         "or its equivalent patch and record --resolves for the listed findings")
     ready, blocked = [], []
     for n, row in reviews:
         if _review_outcome(row, n, options) in ("clean", "nonblocking"):
@@ -8628,12 +8634,18 @@ def _unresolved_reviews(reviews):
     return [(n, row) for n, row in reviews if row.get("run_id") not in resolved]
 
 
+class _RangeDiffScopeNeeded(ValueError):
+    pass
+
+
 def _range_diff_author(author_for, catalog, base, head, description):
     author = author_for(base, head)
     family = _receipt_family(catalog, author)
     if not family or author.get("role") not in ("implementer", "orchestrator"):
-        raise ValueError(f"record scope --base {base} --author P:M@E --author-role ROLE --ref ITEM "
-                         f"at {head} for the {description} range")
+        raise _RangeDiffScopeNeeded(
+            f"record scope --base {base} --author P:M@E --author-role ROLE --ref ITEM "
+            f"at {head} for the {description} range"
+        )
     return author, family
 
 
@@ -8746,6 +8758,42 @@ def _rebase_review_command(a, repo_dir, repo, ref, old, base, head, author):
     return _orch_command(a, "review-round", *args, preserve=("assets", "catalog", "ledger")) + dynamic
 
 
+def _invalid_range_diff_findings(n, row, errors):
+    if n in errors and row.get("result") != "clean":
+        run = _shown(row.get("run_id") or "unrecorded", 100)
+        raise ValueError(f"repair the malformed review round {run} with findings; {errors[n]}")
+
+
+def _inherited_range_diff_findings(bound, matching, rebase_errors, matches_range):
+    if not any(_has_range_diff(row) for _, row in bound):
+        return []
+    pending = list(matching)
+    seen = set()
+    findings = {}
+    while pending:
+        n, row = pending.pop()
+        if n in seen:
+            continue
+        seen.add(n)
+        if row.get("scope") == "range-diff":
+            source = row["old_base"], row["old_head"]
+            source_reviews = []
+            for m, prior in bound:
+                if matches_range((prior["base"], prior.get("head")), source):
+                    _invalid_range_diff_findings(m, prior, rebase_errors)
+                    if m not in rebase_errors and prior.get("dirty") is False:
+                        source_reviews.append((m, prior))
+            findings.update((m, prior) for m, prior in _unresolved_reviews(source_reviews)
+                            if prior.get("result") != "clean")
+            pending.extend((m, prior) for m, prior in source_reviews if m < n)
+        elif delta := row.get("delta_from"):
+            # Same-base deltas can also rely on coverage inherited through a rebase.
+            pending.extend((m, prior) for m, prior in bound
+                           if m < n and m not in rebase_errors and prior.get("dirty") is False
+                           and (prior["base"], prior.get("head")) == (row["base"], delta))
+    return [findings[n] for n in sorted(findings)]
+
+
 def _landing_review(a, repo_dir, rows, *, allow_empty=False, rebase_errors, repo, ref, rebase_author):
     bound = [(i, row) for i, row in enumerate(rows, 1) if row.get("base")]
     base_arg = _opt_str(a, "base")
@@ -8753,13 +8801,13 @@ def _landing_review(a, repo_dir, rows, *, allow_empty=False, rebase_errors, repo
     if base_arg is None and not bound:
         if len(rows) in rebase_errors:
             raise ValueError(rebase_errors[len(rows)])
-        return [(len(rows), rows[-1])] if rows else [], (head_arg or "").lower()
+        return [(len(rows), rows[-1])] if rows else [], (head_arg or "").lower(), []
     base = _review_commit(repo_dir, base_arg) if base_arg != "HEAD" else None
     head = _review_commit(repo_dir, head_arg or "HEAD")
     if not base or not head:
         raise ValueError("pass the current merge-base SHA with --base and a checkout containing the head")
     if allow_empty and not rows:
-        return [], head
+        return [], head, []
     patch_ids = {}
 
     def patch_id(examined):
@@ -8767,14 +8815,18 @@ def _landing_review(a, repo_dir, rows, *, allow_empty=False, rebase_errors, repo
             patch_ids[examined] = _review_patch_id(repo_dir, *examined)
         return patch_ids[examined]
 
+    def matches_range(examined, target):
+        return (examined == target or
+                (all(isinstance(sha, str) for sha in examined) and
+                 (target_patch := patch_id(target)) and patch_id(examined) == target_patch))
+
     matching, exact, equivalent_ranges = [], [], set()
     last_range = invalid_match = None
     for n, row in bound:
         examined = row["base"], row.get("head")
         if n in rebase_errors:
-            if (examined == (base, head) or
-                    (all(isinstance(sha, str) for sha in examined) and
-                     (current_patch := patch_id((base, head))) and patch_id(examined) == current_patch)):
+            if matches_range(examined, (base, head)):
+                _invalid_range_diff_findings(n, row, rebase_errors)
                 invalid_match = rebase_errors[n]
             continue
         if examined == (base, head):
@@ -8783,21 +8835,21 @@ def _landing_review(a, repo_dir, rows, *, allow_empty=False, rebase_errors, repo
             continue
         last_range = examined
         if examined != (base, head):
-            current_patch = patch_id((base, head))
-            if not current_patch or patch_id(examined) != current_patch:
+            if not matches_range(examined, (base, head)):
                 continue
             equivalent_ranges.add(examined)
         matching.append((n, row))
     if exact and exact[-1].get("dirty") is not False:
         raise ValueError(f"review the committed range {base}..{head}; current evidence is from a dirty tree")
     if matching:
-        if any(not row.get("base") and n not in rebase_errors
+        if any(not row.get("base") and (n not in rebase_errors or row.get("result") != "clean")
                for n, row in enumerate(rows[matching[-1][0]:], matching[-1][0] + 1)):
             raise ValueError("record range evidence for the latest unbound review before landing")
         for line in _capped([f"review evidence: equivalent patch {old_base}..{old_head}"
                              for old_base, old_head in sorted(equivalent_ranges)]):
             print(line)
-        return _unresolved_reviews(matching), head
+        inherited = _inherited_range_diff_findings(bound, matching, rebase_errors, matches_range)
+        return _unresolved_reviews(matching), head, inherited
     if invalid_match:
         raise ValueError(f"re-review the full range {base}..{head}; {invalid_match}")
     if not bound:
@@ -8812,6 +8864,8 @@ def _landing_review(a, repo_dir, rows, *, allow_empty=False, rebase_errors, repo
         earlier = [(n, row) for n, row in enumerate(rows, 1) if n not in rebase_errors]
         try:
             author = rebase_author(last_range, (base, head), earlier)
+        except _RangeDiffScopeNeeded as exc:
+            raise ValueError(f"re-review the full range {base}..{head}, or {exc} to enable a range-diff review") from exc
         except ValueError as exc:
             raise ValueError(f"re-review the full range {base}..{head}; {exc}") from exc
         command = _rebase_review_command(a, repo_dir, repo, ref, last_range, base, head, author)

@@ -381,3 +381,45 @@ class RebaseReview(ReceiptFixture, unittest.TestCase):
         self.record()
         self.catalog = self.root / "missing-catalog.yaml"
         self.assertIn("pass a readable --catalog", self.land(rc=3))
+
+    def test_invalid_range_diff_findings_hold_despite_clean_full_review(self):
+        self.scope()
+        self.review("approved", "pool-b", "engine-b")
+        self.rebase()
+        self.record("--result", "findings")
+        self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
+                 "--run-id", "full-new", "--result", "clean", "--evidence", "checks:green",
+                 "--implementer", "engine-b", "--reviewer", "pool-a:engine-a@high", *self.range)
+        rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
+        self.write_ledger([{**row, "old_head": "invalid"} if row.get("scope") == "range-diff" else row
+                           for row in rows])
+        self.assertIn("repair the malformed review round", self.land(rc=3))
+
+    def test_findings_reported_after_range_diff_hold_until_resolved(self):
+        self.scope()
+        self.review("approved", "pool-b", "engine-b")
+        self.rebase()
+        self.record()
+        rebased_range = self.range
+        self.assertIn("action: land now", self.land())
+        base, head = behaviour.fixture_rebase(self.checkout, self.env, rebased_range[1], rebased_range[3],
+                                             suffix="-again")
+        self.range = ["--base", base, "--head", head]
+        self.cli("scope", "--repo", str(self.checkout), "--base", base, "--ref", self.ref,
+                 "--author", "pool-b:engine-b@high", "--author-role", "implementer")
+        self.record("--run-id", "chained", "--rebase-from", rebased_range[3])
+        self.assertIn("action: land now", self.land())
+        previous = ("--base", self.base, "--head", self.head)
+        review = ("--repo-dir", str(self.checkout), "--ref", self.ref, "--evidence", "checks:green",
+                  "--implementer", "engine-a", "--reviewer", "pool-b:engine-b@high")
+        self.cli("review-round", *review, *previous, "--run-id", "late-findings",
+                 "--result", "findings", "--finding-class", "follow-up")
+        chained_range = self.range
+        for examined in (rebased_range, chained_range):
+            self.range = examined
+            held = self.land(rc=3)
+            self.assertIn(f"late-findings on {self.base}..{self.head}", held)
+            self.assertIn("--resolves", held.splitlines()[-1])
+        self.cli("review-round", *review, *previous, "--run-id", "verified-resolution",
+                 "--result", "clean", "--resolves", "late-findings")
+        self.assertIn("action: land now", self.land())
