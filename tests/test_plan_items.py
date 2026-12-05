@@ -589,10 +589,15 @@ class PlanItems(unittest.TestCase):
         result = self.run_orch("item", "sample", item, "--dispatch", "implementation")
         command = shlex.split(result.splitlines()[-1].partition(", then run ")[2])
         self.assertIn("--worker-run=<run-id>", command)
-        bindings = {"<child-id>": "worker", "<harness>": "fixture", "<run-id>": "run-1"}
+        self.assertIn("--expected=<P:M@E,tier>", command)
+        self.assertIn("--observed=<file>", command)
+        observed = self.lifecycle_input("settings", {"provider": "codex", "model": "gpt-6-2-sol",
+                                                     "effort": "high", "service_tier": "default"})
+        bindings = {"<child-id>": "worker", "<harness>": "fixture", "<run-id>": "run-1",
+                    "<P:M@E,tier>": "codex:gpt-6-2-sol@high,default", "<file>": str(observed)}
         arguments = [flag.partition("=")[0] + "=" + bindings[flag.partition("=")[2]]
                      if flag.partition("=")[2] in bindings else flag for flag in command[1:]]
-        self.run_orch(*arguments)
+        self.assertIn("dispatch-check: ok", self.run_orch(*arguments))
         event = {"item": item, "worker": "worker", "harness": "fixture",
                  "run_id": "run-1", "kind": "terminal", "state": "done"}
         notice = self.lifecycle_input("native", event)
@@ -836,7 +841,7 @@ print(json.dumps"""))
         output = self.run_orch("launch", spec, "--no-probe")
         command = next(line for line in output.splitlines() if line.startswith("log: "))
         flags = shlex.split(command)[3:]
-        supplied = [v.replace("<P:M@E>", "codex:gpt-6.2-sol@unknown") for v in flags]
+        supplied = [*flags, "--effective", "codex:gpt-6.2-sol@unknown"]
         if "--assets" in supplied:
             pos = supplied.index("--assets")
             del supplied[pos:pos + 2]

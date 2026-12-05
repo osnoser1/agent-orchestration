@@ -82,11 +82,11 @@ Maintainers send notices to recipients listed by `tools/repo.py release` after p
 
 ### Dispatch receipt
 
-Before sending a managed child launch, run `orch.py item <plan> <id> --dispatch <step>` and follow `action:`. Choose a stable step ID for this logical launch. Pass the printed request ID to the harness and record its returned child in the same turn with the same item and step plus `--thread <child-id> --thread-harness <harness>`. Pass `--state` for a custom in-progress state. Keep the adjacent `.dispatch.json` with the plan.
+Before sending a managed child launch, run `orch.py item <plan> <id> --dispatch <step>` and follow `action:`. Choose a stable step ID for this logical launch and pass the printed request ID to the harness. Record the child in the same turn with the same item and step plus `--thread <child-id> --thread-harness <harness>` and the returned `--worker-run <id>` when available. Include [the dispatch check](harnesses.md#verify-dispatch) in that call and follow its action. Pass `--state` for a custom in-progress state. Keep the adjacent `.dispatch.json` with the plan.
 
 On a reconciliation action, recover the child by request ID or replay the same request on a harness that deduplicates it. On other harnesses, confirm no match before retrying. When the harness confirms no child was created and the step should be dropped, repeat the preparation command with `--abandon-dispatch`. Closing an item retires pending receipts and clears them from handoff. A late child ID can still be recorded for a closed item. Use a new step ID for authorized work after a receipt retires.
 
-*Done when*: the receipt records the child, and the plan lists its assignment without reverting state changes made while dispatch was in flight.
+*Done when*: the receipt and plan record the child, state changes made while dispatch was in flight are preserved, and the verification action is applied.
 
 ## Context refresh at batch boundaries
 
@@ -156,7 +156,9 @@ A reworded brief states the task's real, legitimate purpose plainly, such as a d
 
 Before a replacement child writes to the same paths or branch as an old child, cancel the old child and confirm it stopped as the Cancel column in `references/harnesses.md` says. This covers every replacement, including the quota flow's new child (`references/harnesses.md` step 3); a quota-stopped child the harness resumes on its own counts as running until cancelled. Launch the replacement only after that confirmation: never run two writers on one checkout.
 
-*Done when*: the Cancel column's confirming read shows the old child stopped before the replacement's first write.
+For a managed dispatch mismatch, remove the stopped child's assignment with `orch.py item PLAN ID --thread ID`, repeating `--thread` for each assignment to keep. Pass `--thread ""` to clear the last one. Reserve a new dispatch step for the replacement.
+
+*Done when*: the confirming read shows the old child stopped before the replacement's first write, and a managed dispatch mismatch no longer lists that child's assignment.
 
 ## Idempotent child messages
 

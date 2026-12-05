@@ -1,6 +1,6 @@
 # Brief template
 
-One outcome per child. Supply known facts directly so children skip re-discovery; give reviewers the raw diff (or shared evidence pack) alone so judgments stay independent.
+One outcome per child. Supply known facts directly so children skip re-discovery. Give reviewers the raw diff or shared evidence pack so judgments stay independent. [Verify dispatch](harnesses.md#verify-dispatch) as the caller using the settings in the brief.
 
 ```
 GOAL: <one-sentence outcome>

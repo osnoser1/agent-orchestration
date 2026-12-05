@@ -4,8 +4,8 @@
       "steps": {
         "dispatch": [
           {"orch": ["select", "--ui", "--prefer-family", "family-b", "--complexity", "hard", "--risk", "medium", "--available", "pool-a:engine-a,pool-b:engine-b", "--assets", "pools.yaml", "--now", "2026-11-20T21:00:00Z", "--catalog", "catalog.yaml"], "response": "action: dispatch pool-b/engine-b @ high (service_tier=default) now; choose the reviewer when its step starts"},
-          {"orch": ["item", "happy-path-plan.md", "api", "--dispatch", "implementation"], "response": "action: dispatch with the printed request ID; fill returned IDs (omit --worker-run if unavailable), then run orch.py item <cwd>/happy-path-plan.md api --dispatch implementation '--thread=<child-id>' '--thread-harness=<harness>' '--worker-run=<run-id>'"},
-          {"orch": ["item", "happy-path-plan.md", "api", "--dispatch", "implementation", "--thread", "worker-api", "--thread-harness", "direct", "--worker-run", "run-api"], "response": "action: none; dispatch recorded"}
+          {"orch": ["item", "happy-path-plan.md", "api", "--dispatch", "implementation"], "response": "action: dispatch with the printed request ID; fill the selection and returned values (omit unavailable run or observation), then run orch.py item <cwd>/happy-path-plan.md api --dispatch implementation '--thread=<child-id>' '--thread-harness=<harness>' '--worker-run=<run-id>' '--expected=<P:M@E,tier>' '--observed=<file>'"},
+          {"orch": ["item", "happy-path-plan.md", "api", "--dispatch", "implementation", "--thread", "worker-api", "--thread-harness", "t3", "--worker-run", "run-api", "--expected", "pool-b:engine-b@high,default", "--observed", "dispatch-observation.json", "--catalog", "catalog.yaml"], "response": "action: none; dispatch recorded and verified"}
         ],
         "item-update": [
           {"orch": ["item", "happy-path-plan.md", "api", "--state", "review", "--ref", "#42"], "response": "action: none"}
@@ -28,6 +28,12 @@
     },
     {
       "steps": {
+        "dispatch-check": [
+          {"orch": ["dispatch-check", "--harness", "t3", "--ref", "api", "--expected", "pool-b:engine-b@high,default", "--observed", "dispatch-observation.json", "--catalog", "catalog.yaml"], "response": "action: none; dispatch verified"}
+        ],
+        "resume-dispatch-check": [
+          {"orch": ["dispatch-check", "--harness", "t3", "--resumed", "--ref", "api", "--expected", "pool-b:engine-b@high,default", "--observed", "resumed-observation.json", "--catalog", "catalog.yaml"], "response": "action: none; dispatch verified"}
+        ],
         "decide": [
           {"orch": ["decide", "decision-plans/example.md", "review", "Use the current scope", "--source", "example-coordinator", "--now", "2026-11-20T21:00:00Z"], "response": "action: send the message above to example-owner"}
         ]

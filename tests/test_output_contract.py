@@ -167,6 +167,12 @@ class OrchContract(unittest.TestCase):
             ],
         }
         cases["select"] += self.select_scenarios(w)
+        cases["dispatch-check"] = [
+            Case(["dispatch-check", "--ref", "work", "--expected", "claude:claude-opus-5-5@high",
+                  "--provider", "claude", "--model", "claude-opus-5-5", "--effort", "medium",
+                  "--service-tier", "default", *w.common(assets)],
+                 2, ORCH_FINAL, rc=3, env=env, cwd=w.dir, shows=("dispatch-check: mismatch (effort)",)),
+        ]
         cases["launch"] = self.launch_cases(w, assets, avail)
         stale_assets = w.write("providers: []\nfollowups:\n" + "".join(
             f"  - kind: resume\n    ref: stale-{i:02}\n    needs: any\n    seen_at: 2026-11-01T00:00:00Z\n"
@@ -918,7 +924,7 @@ class RepoContract(unittest.TestCase):
             ],
             "behaviour": [
                 Case(["behaviour"], 1, CHECK_FINAL, runner=self.behaviour_runner,
-                     shows=("5 happy-path budgets matched",), hides=("happy path: dispatch: 3/3",)),
+                     shows=("7 happy-path budgets matched",), hides=("happy path: dispatch: 3/3",)),
                 Case(["behaviour", "--live"], 1, CHECK_FINAL, rc=1, shows=("supply all live pins and limits",)),
             ],
             "conformance": [

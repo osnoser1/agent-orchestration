@@ -1,0 +1,9 @@
+{
+  "taskId": "task-api",
+  "childThreadId": "worker-api",
+  "runId": "run-api",
+  "providerInstanceId": "pool-b",
+  "model": "engine-b",
+  "executedModel": "engine-b",
+  "options": [{"id": "effort", "value": "high"}, {"id": "fastMode", "value": false}]
+}
