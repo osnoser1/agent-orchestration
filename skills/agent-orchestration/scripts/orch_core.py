@@ -6987,7 +6987,7 @@ def _policy_forge_repo(repo, default_port=None):
     name, separator, port = host.lower().partition(":")
     if default_port and port.lstrip("0") == default_port:
         separator, port = "", ""
-    return _forge_repo_identity(f"{name}{separator}{port}/{path}")
+    return _forge_repo_identity(f"{name}{separator}{port}/{path.removesuffix('.git')}")
 
 
 def _legacy_pr_url_key(ref):
@@ -7012,9 +7012,9 @@ class ForgeItem(NamedTuple):
 
     @property
     def policy_key(self) -> tuple[str, str]:
-        return _policy_forge_repo(self.repo), self.item_id
+        return _policy_forge_repo(self.repo, "443"), self.item_id
 
-    def policy_scope(self, ref: str) -> Literal["canonical", "possible", "unrelated"]:
+    def policy_scope(self, ref: str) -> Literal["canonical", "possible", "unrelated", "unscoped"]:
         def possible(key):
             return "possible" if tuple(part.casefold() for part in key) == folded else "unrelated"
 
@@ -7029,14 +7029,16 @@ class ForgeItem(NamedTuple):
             return possible(hosted.policy_key)
         if qualified := _LEGACY_QUALIFIED_REF.fullmatch(ref):
             # A path without a host can still refer to this forge, but needs an owner association.
-            repo = _policy_forge_repo(f"{host}/{qualified['path']}")
+            repo = _policy_forge_repo(f"{host}/{qualified['path']}", "443")
             return possible((repo, qualified["item"]))
         if canonical := self.parse(ref):
             return possible(canonical.policy_key)
         short = re.fullmatch(r"(?:#|pr[-_ #]+)([1-9][0-9]*)", ref, re.I)
-        if short and self.item_id.isdecimal() and short[1] != self.item_id:
-            return "unrelated"
-        return "possible"
+        if short:
+            return "possible" if short[1] == self.item_id else "unrelated"
+        if ref and _ledger_ref_key(ref) == _ledger_ref_key(self.ref):
+            return "possible"
+        return "unscoped"
 
 
 def _landing_remote_repo(url):
@@ -7064,7 +7066,7 @@ def _landing_remote_repo(url):
         return None
 
 
-def _checkout_forge_remote(root, repo):
+def _checkout_forge_remotes(root, repo):
     # Git resolves insteadOf and selects the first fetch URL. A matching upstream is enough for a fork.
     rc, names = _git(root, "remote")
     if rc == 0:
@@ -7074,12 +7076,11 @@ def _checkout_forge_remote(root, repo):
                 continue
             actual = _landing_remote_repo(url.strip())
             if actual and _forge_repo_identity(actual) == _forge_repo_identity(repo):
-                return name
-    return None
+                yield name
 
 
 def _checkout_has_forge_repo(root, repo):
-    return _checkout_forge_remote(root, repo) is not None
+    return next(_checkout_forge_remotes(root, repo), None) is not None
 
 
 def _landing_checkout(root, repo):
@@ -7156,7 +7157,7 @@ def _legacy_item_refs(value):
                 or not isinstance(row, dict) or set(row) != {"repo", "ref"}
                 or not all(isinstance(field, str) for field in row.values())
                 or not _typed_process_field("Repo-name", row["repo"])
-                or not _valid_policy_ref(row["ref"]) or item.policy_scope(row["ref"]) != "possible"):
+                or not _valid_policy_ref(row["ref"]) or item.policy_scope(row["ref"]) not in ("possible", "unscoped")):
             return None
         label = _legacy_policy_key(row["ref"])
         if not label or label == "current-task" or label in by_label:
@@ -7166,24 +7167,61 @@ def _legacy_item_refs(value):
     return by_label
 
 
-def _forge_landing_followups(followups, item: ForgeItem, by_label):
+def _followup_origin(followup):
+    thread = _shown(str(followup.get("thread") or "unknown"), 100)
+    recorded = _shown(str(followup.get("recorded_at") or "unknown"), 50)
+    return f"thread {thread}, recorded at {recorded}"
+
+
+def _forge_landing_followups(a, followups, item: ForgeItem, by_label):
     matching = []
     for followup in followups:
         if not _is_land_followup(followup):
             continue
-        ref = str(followup.get("ref") or "").strip()
-        label = _legacy_policy_key(ref)
-        scope = item.policy_scope(ref)
-        if scope == "canonical" or label == "current-task":
-            matching.append((followup, ref, label == "current-task"))
-        elif scope == "possible":
-            associated = by_label.get(label)
-            if associated is None:
-                raise ValueError("ask the owner to associate pending review "
-                                 f"{shlex.quote(_shown(ref))} via preferences.review.legacy_item_refs")
-            if associated.policy_key == item.policy_key:
-                matching.append((followup, ref, False))
+        ref = str(followup.get("ref") or "")
+        scope = item.policy_scope(ref.strip())
+        associated = by_label.get(_legacy_policy_key(ref.strip()))
+        associated_here = associated is not None and associated.policy_key == item.policy_key
+        if scope == "canonical" or (scope != "unrelated" and associated_here):
+            matching.append((followup, ref))
+        elif scope == "possible" and associated is None:
+            origin = _followup_origin(followup)
+            done = _done_hint(a, followups, ref, lead="if complete, clear it with")
+            raise ValueError(f"associate pending review {_shown(ref)!r} ({origin}) via "
+                             f"preferences.review.legacy_item_refs; {done}")
     return matching
+
+
+def _landing_merge_base(root, tip, head):
+    rc, out = _git(root, "--no-replace-objects", "merge-base", "--all", tip, head)
+    base = out.strip()
+    return base if rc == 0 and COMMIT_SHA.fullmatch(base) else None
+
+
+def _local_landing_range(a, root):
+    """Infer only from a fetched remote default; the adapter owns live and non-default targets."""
+    item = ForgeItem.parse(a.ref)
+    remotes = _checkout_forge_remotes(root, item.repo) if item else ("origin",)
+    tips = set()
+    for remote in remotes:
+        prefix = f"refs/remotes/{remote}/"
+        rc, ref = _git(root, "symbolic-ref", "--quiet", prefix + "HEAD")
+        if rc or not ref.strip().startswith(prefix):
+            continue
+        rc, tip = _git(root, "--no-replace-objects", "rev-parse", "--verify", ref.strip() + "^{commit}")
+        if rc == 0 and COMMIT_SHA.fullmatch(tip.strip()):
+            tips.add(tip.strip())
+    if len(tips) != 1:
+        if item or tips:
+            raise ValueError("fetch the target remote's default branch or pass --base")
+        return None
+    tip = tips.pop()
+    head = _review_commit(root, _opt_str(a, "head") or "HEAD")
+    base = _landing_merge_base(root, tip, head) if head else None
+    if not base:
+        raise ValueError("pass --base and a checkout containing the head and a unique merge base")
+    a.base, a.head = base, head
+    return tip
 
 
 def _landing_forge_call(a, operation, current=None, *, attestation=None):
@@ -7268,9 +7306,8 @@ def _prepare_landing(a, repo_dir):
                        base_ref=current["base_ref"], head=current["head"], ref=item.ref, risk=a.risk)
     if saved is not None and any(saved.get(key) != value for key, value in coordinates.items()):
         raise ValueError("receipt does not match the forge range or item; rerun land-check --write-receipt")
-    rc, out = _git(repo_dir, "--no-replace-objects", "merge-base", "--all", current["base"], current["head"])
-    base = out.strip()
-    if rc or not COMMIT_SHA.fullmatch(base):
+    base = _landing_merge_base(repo_dir, current["base"], current["head"])
+    if not base:
         raise ValueError("fetch both forge commits and ensure they have a unique merge base")
     a.base, a.head = base, current["head"]
     return LandingPreflight(item, current, coordinates, saved)
@@ -7322,15 +7359,18 @@ def land_check_cmd(a):
     prepared = None
     receipt_mode = any(_opt_str(a, option) for option in (
         "adapter", "forge_state", "target", "operation", "receipt", "write_receipt", "merge_method"))
+    local_tip = None
     try:
         if receipt_mode:
             prepared = _prepare_landing(a, repo_dir)
-        loaded = _load_repo_policy(repo_dir, check_fs=False, decode_errors="strict",
-                                   base_tip=prepared.state["base"] if prepared is not None else None)
+        elif _opt_str(a, "base") is None:
+            local_tip = _local_landing_range(a, repo_dir)
+        base_tip = prepared.state["base"] if prepared is not None else local_tip
+        loaded = _load_repo_policy(repo_dir, check_fs=False, decode_errors="strict", base_tip=base_tip)
     except ValueError as exc:
         return gate.hold("preflight", f"hold landing; {exc}")
     item = prepared.item if prepared is not None else None
-    if prepared is not None and loaded["errors"]:
+    if base_tip is not None and loaded["errors"]:
         gate.hold("base-policy")
         _action("hold landing; repair live base policy: " + _shown(loaded["errors"][0], 180))
         return 3
@@ -7362,15 +7402,16 @@ def land_check_cmd(a):
                 raise ValueError("forge range changed while verifying the live review attestation; rerun land-check")
         except ValueError as exc:
             return gate.hold("forge-attestation", f"hold landing; {exc}")
-    ref = item.ref if item is not None else _clean_ref(a.ref)
+    review_item = item or (ForgeItem.parse(a.ref) if local_tip is not None else None)
+    ref = review_item.ref if review_item is not None else _clean_ref(a.ref)
     now = get_now(_opt_str(a, "now"))
     aliases = _repo_aliases(assets)
     explicit = _opt_str(a, "repo_name")
     if explicit is not None and not _typed_process_field("Repo-name", explicit.strip()):
         return gate.hold("repo-name", "hold landing; pass a canonical repository name or alias with --repo-name")
     requested_repo = _alias_repo(_repo_key(explicit), aliases) if explicit else None
-    if item is not None:
-        repo = _alias_repo(policy.get("Repo-name") or item.repo.rsplit("/", 1)[-1], aliases)
+    if review_item is not None:
+        repo = _alias_repo(policy.get("Repo-name") or review_item.repo.rsplit("/", 1)[-1], aliases)
         if requested_repo and requested_repo != repo:
             return gate.hold("repo-identity", "hold landing; use the trusted base repository identity for the review ledger")
     else:
@@ -7413,7 +7454,7 @@ def land_check_cmd(a):
     }
     if required and (not repo or not _opt_str(a, "base")):
         gate.hold("missing-range")
-        _action("hold landing; pass the current --base and a checkout with a canonical repo name")
+        _action("hold landing; fetch the target remote's default branch or pass --base and a canonical repo name")
         return 3
     strict = signal != "none" or _opt_str(a, "base") is not None
     catalog = None
@@ -7438,10 +7479,10 @@ def land_check_cmd(a):
     rebase_errors = {}
     try:
         rows = _review_rows(path, repo, ref, aliases=aliases, strict=strict,
-                            validate=required, legacy=item is None, defer_range_diff_validation=True) if repo else []
+                            validate=required, legacy=review_item is None, defer_range_diff_validation=True) if repo else []
         if any(_has_range_diff(row) for row in rows):
             _, rebase_errors = _checked_range_diffs(rows, repo_dir, model_catalog, author_for)
-        reviews, head, inherited_findings = _landing_review(a, repo_dir, rows, allow_empty=required and signal == "none",
+        reviews, head, inherited_findings = _landing_review(a, repo_dir, rows, allow_empty=(required or local_tip is not None) and signal == "none",
                                         rebase_errors=rebase_errors, repo=repo, ref=ref, rebase_author=rebase_author)
     except (OSError, UnicodeError):
         return gate.hold("review-ledger", "hold landing; restore access to the review ledger")
@@ -7489,14 +7530,14 @@ def land_check_cmd(a):
             verified_rows = [row for n, row in enumerate(rows, 1) if n not in rebase_errors]
             qualifying = _landing_receipt(a, repo, ref, path, aliases, catalog, assets, options, verified_rows, ready, head,
                                           required, signal, available, approvals=approvals, legacy_item=legacy_item,
-                                          legacy=item is None)
+                                          legacy=review_item is None)
         except (OSError, UnicodeError):
             return gate.hold("implementation-ledger", "hold landing; restore access to the implementation ledger and catalog")
         except ValueError as exc:
             gate.hold("review-required")
             _action(f"hold landing; {exc}")
             return 3
-    check_followups = (a.risk == "high" and not required) or (prepared is not None and required)
+    check_followups = a.risk == "high" or (prepared is not None and required)
 
     if qualifying and "exception" in qualifying:
         gate.grants["exception"] = _landing_fingerprint(qualifying["exception"])
@@ -7519,7 +7560,7 @@ def land_check_cmd(a):
             "families": sorted(_review_families(_exposed_review_models(catalog, assets, available))) if catalog else [],
         }
         if check_followups:
-            inputs.update(hold_hours=hold_hours, followups=[fu for fu, _, _ in fus], landing_action=action)
+            inputs.update(hold_hours=hold_hours, followups=[fu for fu, _ in fus], landing_action=action)
         evidence = {"selected": selected, "rounds": rows,
                     "attestations": [attested[id(row)] for row in ready if id(row) in attested]}
         return _finish_landing(a, prepared, repo, inputs, evidence, action, adapter_attestation, gate)
@@ -7532,26 +7573,24 @@ def land_check_cmd(a):
     raw_hh = _preference(assets, "land_hold_hours")
     hold_hours = float(raw_hh) if (isinstance(raw_hh, (int, float)) and not isinstance(raw_hh, bool) and raw_hh >= 0) else DEFAULT_LAND_HOLD_HOURS
     all_fus = [fu for fu in (assets.get("followups") or []) if isinstance(fu, dict)]
-    if item is not None:
+    followup_item = item or ForgeItem.parse(a.ref)
+    if followup_item is not None:
+        associations = by_label if item else _legacy_item_refs(_preference(raw_assets, "review.legacy_item_refs", {}))
         try:
-            fus = _forge_landing_followups(all_fus, item, by_label)
+            fus = _forge_landing_followups(a, all_fus, followup_item, associations or {})
         except ValueError as exc:
             gate.hold("followup-association")
             _action(f"hold landing; {exc}")
             return 3
     else:
         target_key = _land_ref_key(a.ref)
-        fus = [
-            (fu, str(fu.get("ref") or ""), sk == "current-task" and target_key != "current-task")
-            for fu in all_fus
-            if _is_land_followup(fu) and (sk := _land_ref_key(fu.get("ref"))) and (sk == target_key or sk == "current-task")
-        ]
+        fus = [(fu, str(fu.get("ref") or "")) for fu in all_fus
+               if _is_land_followup(fu) and _land_ref_key(fu.get("ref")) == target_key]
     if not fus:
         return approve()
     lines, usable_pick, soon_dts, later_picks, all_needs, usable_refs = [], None, [], [], [], []
-    includes_current_task = False
     cutoff = now + timedelta(hours=hold_hours)
-    for fu, stored_ref, any_ref in fus:
+    for fu, stored_ref in fus:
         need, fol = str(fu.get("needs") or "").strip(), fu.get("fail_on_low") is True
         usable = (find_usable_in_available(catalog, assets, now, need, available, fail_on_low=fol) if available is not None
                   else find_usable_in_assets(catalog, assets, now, need, fail_on_low=fol))
@@ -7561,7 +7600,6 @@ def land_check_cmd(a):
             continue
         need = _review_need_label(need, exposed, available)
         all_needs.append(need)
-        includes_current_task |= any_ref
         if usable:
             status = "usable now"
             usable_pick = usable_pick or need
@@ -7576,21 +7614,17 @@ def land_check_cmd(a):
                 later_picks.append((dt, need, stored_ref))
         else:
             status = "renews unknown" if matched else "no matching model offered"
-        ref_label = f"{stored_ref.strip()} (applies to any --ref)" if any_ref else stored_ref.strip()
-        lines.append(f"followup: {fu.get('kind')} {ref_label} needs {need} — {status}")
+        origin = _followup_origin(fu)
+        done = _done_hint(a, all_fus, stored_ref, lead="if complete, clear it with")
+        lines.append(f"followup: {fu.get('kind')} {stored_ref.strip()} needs {need} — {status} ({origin}); {done}")
     if not lines:
         return approve()
-    stale_tail = (
-        "; if current-task is from other work, clear it with "
-        + _orch_command(a, "followups", "--done", "current-task", preserve=("assets",)) + " and rerun land-check"
-        if includes_current_task else ""
-    )
     counts = {}
     for line in lines:
         counts[line] = counts.get(line, 0) + 1
     details = [f"{line} (×{n})" if n > 1 else line for line, n in counts.items()]
     if usable_pick is not None and not _FULL and len(details) > 1:
-        first = next(line for line in details if " — usable now" in line)
+        first = next(line for line in details if " — usable now (" in line)
         details = [f"{first}; {_more(len(details) - 1)}"]
     if blocking_followups:
         gate.inputs["blocking_followups"] = [(_gate_followup(fu), reset) for fu, reset in blocking_followups]
@@ -7605,10 +7639,10 @@ def land_check_cmd(a):
             "--implementer", "<implementer-model>", "--available", discovery or "<available>",
             preserve=("assets", "catalog"))
         print("run: " + command + ("" if discovery else " # fill <available> with discovered provider:model pairs"))
-        _action(f"hold landing; run the cross-family review, {_done_hint(a, all_fus, usable_refs)}{stale_tail}")
+        _action(f"hold landing; run the cross-family review, {_done_hint(a, all_fus, usable_refs)}")
         return 3
     if soon_dts:
-        _action(f"hold landing until {_plus_margin(min(soon_dts))}; schedule a wakeup, run the cross-family review, then land; at the wakeup, rerun land-check{stale_tail}")
+        _action(f"hold landing until {_plus_margin(min(soon_dts))}; schedule a wakeup, run the cross-family review, then land; at the wakeup, rerun land-check")
         return 3
     if later_picks:
         dt, need, done_ref = min(later_picks, key=lambda x: x[0])
@@ -8123,7 +8157,7 @@ def log_cmd(a):
         legacy = _clean_ref(clean_ref)
         if legacy != clean_ref:
             prior = _ledger_attempt(ledger_path, repo, legacy, role, aliases)
-            if prior.get("select"):
+            if prior.get("select") and _map(prior.get("complete")).get("outcome", "incomplete") == "incomplete":
                 # Keep the key of the original attempt. This completion cannot confer forge identity.
                 clean_ref, attempt = legacy, prior
     prior_select, prior_complete = attempt.get("select"), attempt.get("complete")
@@ -8499,11 +8533,14 @@ def _receipt_family(catalog, row):
 
 
 def _qualifying_review(rows, ready, catalog, author, author_family, *, same_family_range=None):
-    # A qualifying delta extends earlier qualifying coverage of the same base.
-    covered, selected = set(), None
+    # A delta extends qualifying coverage only after resolving its predecessor's findings.
+    reviewed, pending, selected = set(), {}, None
     ready_ids = {id(row) for row in ready}
     for row in rows:
         delta, pointers = row.get("delta_from"), row.get("evidence")
+        examined = row.get("base"), row.get("head")
+        if row.get("result") != "clean" and row.get("dirty") is False:
+            pending.setdefault(examined, set()).add(row.get("run_id"))
         family = _receipt_family(catalog, row)
         same_family = family == author_family
         if (not family or (same_family and (same_family_range is None or row.get("role") != "reviewer"))
@@ -8514,10 +8551,13 @@ def _qualifying_review(rows, ready, catalog, author, author_family, *, same_fami
                 or not isinstance(pointers, list) or not all(_review_pointer(p) for p in pointers)
                 or (row.get("report") is not None and not _review_report(row["report"]))
                 or not (pointers or row.get("report")) or not _review_row_shape(row) or not row.get("base")
-                or (delta is not None and (delta == row["head"] or (row["base"], delta) not in covered))):
+                or (delta is not None and (delta == row["head"] or (row["base"], delta) not in reviewed
+                                           or pending.get((row["base"], delta), set()).difference(row.get("resolves", ()))))):
             continue
-        if row.get("result") == "clean" and row.get("base"):
-            covered.add((row["base"], row["head"]))
+        if row.get("result") == "clean":
+            pending.get(examined, set()).difference_update(row.get("resolves", ()))
+        if row.get("result") in REVIEW_RESULTS:
+            reviewed.add(examined)
         if id(row) in ready_ids and (not same_family or (row["base"], row["head"]) == same_family_range):
             selected = row
     return selected
@@ -8883,8 +8923,7 @@ def _landing_review(a, repo_dir, rows, *, allow_empty=False, rebase_errors, repo
 
 def _review_finding_counts(values):
     counts = {}
-    message = ("pass --finding-class CLASS or CLASS=COUNT "
-               "(regression-vs-base, security, data-loss, follow-up, or accepted-risk)")
+    message = "pass --finding-class CLASS or CLASS=COUNT (" + ", ".join(REVIEW_FINDING_CLASSES) + ")"
     for value in values:
         kind, sep, count = value.partition("=")
         try:
@@ -8895,6 +8934,28 @@ def _review_finding_counts(values):
             raise ValueError(message)
         counts[kind] = counts.get(kind, 0) + n
     return counts
+
+
+def _review_report_result(path):
+    headers = {}
+    try:
+        with open(os.path.expanduser(path), encoding="utf-8") as stream:
+            for line in stream:
+                key, _, value = line.partition(":")
+                if key not in ("VERDICT", "FINDINGS"):
+                    continue
+                if key in headers:
+                    raise ValueError(f"use one {key}: line in --from-report")
+                headers[key] = value.strip()
+    except (OSError, UnicodeError):
+        raise ValueError("pass a readable UTF-8 review file with --from-report") from None
+    result = headers.get("VERDICT")
+    if result not in REVIEW_RESULTS:
+        raise ValueError("use VERDICT: " + "|".join(REVIEW_RESULTS) + " in --from-report")
+    counts = _review_finding_counts(headers.get("FINDINGS", "").split())
+    if (result == "clean") == bool(counts):
+        raise ValueError("use FINDINGS: CLASS=COUNT ... for a verdict with findings and omit counts for clean")
+    return result, counts
 
 
 def _rebase_review_range(value, row, earlier):
@@ -8929,11 +8990,13 @@ def _record_review(path, record, now, self_limit, aliases, repo_dir, *, rebase_f
             raise ValueError("use the original result and evidence or pass a new reviewer turn ID")
         effective = {**previous, **record}
         if event == "review-round":
-            if (delta := effective.get("delta_from")) and not any(
+            delta = effective.get("delta_from")
+            if delta and not any(
                 row.get("base") == effective["base"] and row.get("head") == delta and row.get("dirty") is False
                 for row in rows[:n - 1]
             ):
-                raise ValueError("record a full review; --delta-from needs earlier clean-tree evidence on this base")
+                raise ValueError(f"record the review of {delta} first with clean-tree evidence on this base, "
+                                 "or record a full review without --delta-from")
             result = effective.get("result") or DEFAULT_REVIEW_RESULT
             if result == "clean" and "finding_classes" in record:
                 raise ValueError("pass --finding-class for a review with findings")
@@ -8954,13 +9017,14 @@ def _record_review(path, record, now, self_limit, aliases, repo_dir, *, rebase_f
                 for run in resolves:
                     prior = candidates.get(run, {})
                     previous_range = prior.get("base"), prior.get("head")
-                    if previous_range == examined:
+                    if previous_range == examined or (delta and previous_range == (examined[0], delta)):
                         continue
                     if prior:
                         current_patch = current_patch or _review_patch_id(repo_dir, *examined)
                         if current_patch and _review_patch_id(repo_dir, *previous_range) == current_patch:
                             continue
-                    raise ValueError("pass an earlier findings run ID on the same or an equivalent range to --resolves")
+                    raise ValueError("pass an earlier findings run ID on the same or an equivalent range "
+                                     "or on this base at --delta-from")
             if result != "clean":
                 # A null map lets a later call classify this round with the same ID.
                 effective.setdefault("finding_classes", None)
@@ -8973,7 +9037,7 @@ def _record_review(path, record, now, self_limit, aliases, repo_dir, *, rebase_f
 def review_round_cmd(a):
     _begin(a)
     review_fields = (a.result, a.head, a.reviewer, a.implementer, a.report, a.finding_class, a.base,
-                     a.delta_from, a.rebase_from is not None, a.evidence, a.dirty, a.resolves)
+                     a.delta_from, a.rebase_from is not None, a.evidence, a.dirty, a.resolves, a.from_report)
     if a.text_only:
         if a.run_id or a.self_review or any(review_fields):
             _action("use --text-only by itself or record a review run with its result and evidence")
@@ -9016,11 +9080,14 @@ def review_round_cmd(a):
         if a.self_review:
             row.update(event="self-review", role="implementer")
         else:
-            counts = _review_finding_counts(a.finding_class)
+            if a.from_report and (a.result is not None or a.finding_class):
+                raise ValueError("use --from-report or --result and --finding-class")
+            result, counts = (_review_report_result(a.from_report) if a.from_report
+                              else (a.result, _review_finding_counts(a.finding_class)))
             row.update(event="review-round", role="reviewer", **_review_identity(a, ap))
             row.update(_review_range(a, repo_dir))
-            if a.result is not None:
-                row["result"] = a.result
+            if result is not None:
+                row["result"] = result
             if counts:
                 row["finding_classes"] = counts
             if a.resolves:
@@ -9186,10 +9253,12 @@ def _log_retro_row(a, event, now, ledger_path, root):
         cat = cat.casefold()
         cat = FRICTION_ALIASES.get(cat, cat)
     if cat is not None and cat not in RETRO_CATEGORIES:
-        print("category: " + ", ".join(_capped(RETRO_CATEGORIES)))
-        match = get_close_matches(cat, (*RETRO_CATEGORIES, *FRICTION_ALIASES), n=1, cutoff=0)
-        suggested = next(iter(match), default_cat)
-        _action(f"rerun log with --category {FRICTION_ALIASES.get(suggested, suggested)}")
+        print("category: " + ", ".join(RETRO_CATEGORIES))
+        match = get_close_matches(cat, (*RETRO_CATEGORIES, *FRICTION_ALIASES), n=1)
+        if match:
+            _action(f"rerun log with --category {FRICTION_ALIASES.get(match[0], match[0])}")
+        else:
+            _action("rerun log with one of the listed --category values")
         return 1
     if cat is None:
         cat = default_cat
@@ -15030,7 +15099,7 @@ def _dispatch_workspace(repo, item, assets, ap):
     path = (Path(root).expanduser() if root else parent / f"{name}-wt") / item
     url = f"https://{repo}.git"
     git = ["git", "-C", str(source)]
-    remote = _checkout_forge_remote(source, repo)
+    remote = next(_checkout_forge_remotes(source, repo), None)
     if remote is None and os.path.lexists(source):
         raise ValueError(f"{source} belongs to another checkout; place the {repo} checkout at that path or move the conflicting directory")
     base = _preference(assets, "workspace.base", "HEAD")
@@ -16611,7 +16680,7 @@ def board_cmd(a):
         if threads:
             selections = {}
             for _, entry in _ledger_entries(def_ledger(ap)):
-                key = _alias_repo(entry.get("repo"), aliases), entry.get("ref"), _entry_role(entry)
+                key = _alias_repo(entry.get("repo"), aliases), _ledger_ref_key(entry.get("ref")), _entry_role(entry)
                 if key in threads and entry.get("event") == "select":
                     selections[key] = entry.get("surface_rule")
             for key, rule in selections.items():
@@ -16996,7 +17065,7 @@ def build_parser():
         p.add_argument(
             "--full",
             action="store_true",
-            help=argparse.SUPPRESS if n in ("log", "item") else "print every detail line and remove the list caps",
+            help=argparse.SUPPRESS if n in ("log", "item", "review-round") else "print every detail line and remove the list caps",
         )
         if n not in ("policy", "classify", "plan-check", "export-sessions"):
             p.add_argument("--assets", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust", "item", "review-round") else None)
@@ -17351,12 +17420,14 @@ def build_parser():
             p.add_argument("--ref", required=True, help="stable item or PR label across rounds")
             p.add_argument("--run-id", help="reviewer run ID or unique self-review pass ID")
             p.add_argument("--result", choices=REVIEW_RESULTS, metavar="RESULT", help=f"default: {DEFAULT_REVIEW_RESULT}")
-            p.add_argument("--finding-class", action="append", default=[], metavar="CLASS[=COUNT]", help="blocker, follow-up, or accepted-risk (repeatable)")
+            p.add_argument("--finding-class", action="append", default=[], metavar="CLASS[=COUNT]",
+                           help=", ".join(REVIEW_FINDING_CLASSES) + " (repeatable)")
+            p.add_argument("--from-report", metavar="FILE", help="read VERDICT: RESULT and FINDINGS: CLASS=COUNT ...")
             p.add_argument("--self", dest="self_review", action="store_true", help="record an implementer's self-review pass")
             p.add_argument("--text-only", action="store_true", help="use a diff check for a text-only change")
             p.add_argument("--base", metavar="SHA", help="full reviewed merge-base")
             p.add_argument("--head", metavar="SHA", help="exact reviewed commit")
-            p.add_argument("--delta-from", metavar="SHA", help="previous reviewed head for a delta review")
+            p.add_argument("--delta-from", metavar="SHA", help="previous head with a round already recorded on this base")
             p.add_argument("--rebase-from", metavar="SHA|BASE..HEAD", help="previous reviewed range for a range-diff review")
             p.add_argument("--resolves", action="append", default=[], metavar="RUN_ID", help="earlier findings resolved by this clean review (repeatable)")
             p.add_argument("--evidence", action="append", default=[], metavar="RESULT", help="command result label or URL (repeatable)")

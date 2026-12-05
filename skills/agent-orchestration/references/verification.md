@@ -40,14 +40,14 @@ Every child message and notification rereads the orchestrator's context, so scre
 
 ## Final check before landing (Step 5.4)
 
-After review findings are resolved and before landing, verify six items:
+Before landing, verify six items:
 
 1. **Diff and one key test**: run one key verification command yourself, and read the diff only when it reads at a glance. Otherwise delegate reading it to a `cheap` subagent (or reuse the reviewer **evidence pack** from `references/review.md`) and judge its `path:line` summary yourself.
 2. **Dependency and tooling proportionality**: re-run `orch.py scope` (**Scope check before review**) on the diff after review fixes, and flag new dependencies, scripts, or abstractions that are disproportionately large for the problem solved.
 3. **User-visible evidence**: when the change is user-visible, get the delegated reviewer's verdict on concrete visual or behavioral evidence (screenshots, recordings, or transcripts) scaled to `preferences.evidence` and repo `Evidence:` (**Evidence review outside the orchestrator**).
 4. **Repo budgets and limits**: verify any size, bundle, performance, lint, or schema budgets the target repository defines.
 5. **Maintainability**: confirm clean module boundaries and proportionate tests; `orch.py scope` lists stray scratch files (check debug leftovers yourself).
-6. **Review gate**: run `orch.py land-check` through the repository's [landing process](repo-policy.md#landing-adapter) and follow its `action:` line.
+6. **Review gate**: run `orch.py land-check --ref ITEM --risk RISK` at the reviewed head for a decision against the fetched default branch. Use the repository's [landing adapter](repo-policy.md#landing-adapter) for a live range or receipt. Follow the `action:` line.
 
 Send any follow-up fixes to the implementing child via the harness's continue mechanism (`references/harnesses.md`).
 

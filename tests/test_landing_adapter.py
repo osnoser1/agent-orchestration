@@ -6,7 +6,8 @@ from pathlib import Path
 import sys
 import unittest
 
-from tests.test_land_receipts import ReceiptFixture, setUpModule
+from tests._isolation import run_cli
+from tests.test_land_receipts import ReceiptFixture, SKILL, setUpModule
 
 
 class LandingAdapter(ReceiptFixture, unittest.TestCase):
@@ -346,18 +347,18 @@ else:
     def test_qualified_legacy_followups_only_affect_the_referenced_repo_and_item(self):
         offers = ("--available", "pool-b:engine-b")
         for unrelated in ("other/example#7", "team/example#8", "other.example/team/example#7",
-                          "forge.example/team/example#8", "PR-8", "#8",
+                          "forge.example/team/example#8", "PR-8", "#8", "release-candidate",
                           "https://github.com/other/example/pull/7", "https://forge.example/team/example/pull/8#discussion"):
             with self.subTest(ref=unrelated):
                 self.write_legacy_policy(followup_ref=unrelated)
                 self.prepare(*offers)
 
-        for possible in ("team/example#7", "#7", "release-candidate", "https://forge.example/team/example/pull/7"):
+        for possible in ("team/example#7", "#7", "https://forge.example/team/example/pull/7"):
             with self.subTest(ref=possible):
                 self.write_legacy_policy(followup_ref=possible)
                 self.assertIn("associate pending review", self.prepare(*offers, rc=3))
 
-        for ref in ("team/example#7", "https://forge.example/team/example/pull/7"):
+        for ref in ("team/example#7", "release-candidate", "https://forge.example/team/example/pull/7"):
             with self.subTest(associated=ref):
                 association = {self.ref: {"repo": "example", "ref": ref}}
                 self.write_legacy_policy(association, followup_ref=ref)
@@ -674,3 +675,128 @@ else:
         self.assertIn("trusted executable adapter", self.github_gate("--receipt", str(self.receipt),
                                                                     "--operation", "merge", *options, rc=3))
         self.assertNotIn('"PUT"', self.github_calls.read_text())
+
+    def test_findings_delta_and_inferred_land_replay(self):
+        self.ledger.unlink()  # The replay starts before the first independent review.
+        tip = self.target["base"]
+        self.git("update-ref", "refs/remotes/origin/main", tip)
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+
+        def record(run, *options, rc=0):
+            return self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
+                            "--run-id", run, "--reviewer", "pool-b:engine-b@high",
+                            "--implementer", "engine-a", "--evidence", "checks:green",
+                            *self.range, *options, rc=rc)
+
+        previous = self.head
+        report = self.root / "review.txt"
+        report.write_text("VERDICT: findings\nFINDINGS: regression-vs-base=1\n\nReproduction included below.\n")
+        record("findings", "--from-report", str(report))
+        (self.checkout / "index.txt").write_text("fixed\n")
+        self.git("commit", "-am", "Fix review finding")
+        self.head = self.git("rev-parse", "HEAD")
+        self.range = ["--base", self.base, "--head", self.head]
+        self.scope()
+        record("fixed", "--result", "clean", "--delta-from", previous, "--resolves", "findings")
+        self.set_forge(head=self.head)
+        self.write_legacy_policy(followup_ref="current-task")
+
+        def land(*options, rc=0):
+            return self.cli("land-check", "--repo", str(self.checkout), "--ref", self.ref,
+                            "--risk", "high", "--available", "pool-b:engine-b", *options, rc=rc)
+
+        self.assertTrue(land().endswith("action: land now\n"))
+        self.prepare("--available", "pool-b:engine-b")
+        self.write_legacy_policy(followup_ref="#7")
+        self.assertIn("followups --done '#7'", land(rc=3))
+        self.write_legacy_policy()
+        self.git("commit", "--allow-empty", "-m", "Unreviewed head")
+        self.assertIn("record scope", land(rc=3))
+        self.git("checkout", "--quiet", "--detach", self.head)
+        self.git("symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
+        self.assertIn("pass", land(rc=3))
+
+    def test_closed_historical_attempt_is_not_reused_by_completion(self):
+        historical = self.ref.replace("/", "-")
+        flags = ("--repo-dir", str(self.checkout), "--role", "reviewer")
+        self.cli("log", *flags, "--event", "select", "--ref", historical,
+                 "--complexity", "standard", "--risk", "high",
+                 "--provider", "pool-b", "--model", "engine-b", "--effort", "high")
+        self.cli("log", *flags, "--outcome", "ok", "--ref", historical)
+        self.cli("log", *flags, "--outcome", "ok", "--ref", self.ref)
+        row = json.loads(self.ledger.read_text().splitlines()[-1])
+        self.assertEqual(row["ref"], self.ref)
+        self.assertTrue(row["select_missing"])
+
+    def test_legacy_host_spellings_hold_with_the_origin_and_clear_command(self):
+        for host in ("github.com", "gitlab.example.com"):
+            self.ref = f"{host}/team/example#7"
+            self.git("remote", "set-url", "origin", f"https://{host}/team/example.git")
+            self.set_forge(repo=f"{host}/team/example", target=self.ref)
+            self.scope()
+            self.review(f"review-{host}", "pool-b", "engine-b")
+            for ref in (f"{host}:443/team/example#7", f"{host}/team/example.git#7"):
+                with self.subTest(ref=ref):
+                    assets = self.write_legacy_policy(followup_ref=ref)
+                    data = json.loads(assets.read_text().split("followups: ", 1)[1])
+                    data[0].update(thread="review-7", recorded_at="2026-12-04T10:00:00Z")
+                    assets.write_text("followups: " + json.dumps(data) + "\n")
+                    result = self.prepare(rc=3)
+                    self.assertIn(f"followups --done '{ref}'", result)
+                    self.assertIn("thread review-7", result)
+                    self.assertIn("recorded at 2026-12-04T10:00:00Z", result)
+
+    def test_delta_requires_prior_evidence_and_explicit_resolution(self):
+        previous = self.head
+        self.ledger.unlink()
+        (self.checkout / "index.txt").write_text("fixed\n")
+        self.git("commit", "-am", "Fix findings")
+        self.head = self.git("rev-parse", "HEAD")
+        self.range = ["--base", self.base, "--head", self.head]
+        self.scope()
+        evidence = ("--repo-dir", str(self.checkout), "--ref", self.ref,
+                    "--reviewer", "pool-b:engine-b@high", "--implementer", "engine-a", "--evidence", "tests:green")
+        delta = (*evidence, *self.range, "--run-id", "clean", "--result", "clean", "--delta-from", previous)
+        self.assertIn(f"record the review of {previous} first", self.cli("review-round", *delta, rc=1))
+        self.cli("review-round", *evidence, "--base", self.base, "--head", previous,
+                 "--run-id", "findings", "--finding-class", "security")
+        self.cli("review-round", *delta)
+        self.assertIn("select --role reviewer", self.land(rc=3))
+        self.cli("review-round", *delta, "--resolves", "findings")
+        self.assertIn("run clean", self.land())
+
+    def test_board_joins_forge_ref_selections_with_normalized_threads(self):
+        self.cli("log", "--repo-dir", str(self.checkout), "--event", "select", "--ref", self.ref,
+                 "--role", "orchestrator", "--complexity", "standard",
+                 "--risk", "high", "--provider", "pool-b", "--model", "engine-b", "--effort", "high",
+                 "--surface-rule", "phases")
+        plans = self.root / "plans"
+        plans.mkdir()
+        (plans / "example.threads.json").write_text(json.dumps({
+            "repo": "example", "threads": [{"ref": self.ref, "role": "orchestrator",
+                                            "state": "running", "id": "thread-7"}],
+        }))
+        result = run_cli(SKILL / "scripts/orch.py", "board", "--json", "--plans-dir", str(plans),
+                         cwd=self.root, env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        board = json.loads(result.stdout)
+        self.assertEqual(board["plans"][0]["threads"][0]["surface_rule"], "phases")
+
+    def test_review_help_and_errors_share_finding_classes(self):
+        classes = "regression-vs-base, security, data-loss, follow-up, accepted-risk, other"
+        help_text = self.cli("review-round", "--help")
+        rejected = self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
+                            "--run-id", "invalid", "--finding-class", "blocker=3", rc=1)
+        for output in (help_text, rejected):
+            self.assertIn(classes, " ".join(output.split()))
+
+    def test_report_import_rejects_inconsistent_verdicts(self):
+        report = self.root / "review.txt"
+        options = ("--repo-dir", str(self.checkout), "--ref", self.ref,
+                   "--run-id", "invalid", "--from-report", str(report))
+        for contents in ("VERDICT: findings\n", "VERDICT: clean\nFINDINGS: security=1\n"):
+            with self.subTest(contents=contents):
+                report.write_text(contents)
+                self.assertIn("use FINDINGS:", self.cli("review-round", *options, rc=1))
+        report.write_text("VERDICT: clean\n")
+        self.assertIn("use --from-report or --result", self.cli("review-round", *options, "--result", "clean", rc=1))
