@@ -1,10 +1,12 @@
 # Reviewer and review gate
 
+Use this file at review start and for every re-review.
+
 ## Generate the brief
 
-Run `orch.py review-brief --ref ITEM --pr N --implementer MODEL --available DISCOVERY --complexity TIER --risk LEVEL` from the target checkout with both forge commits fetched. Use the complexity and risk from `classify` and the same ledger item across rounds. Add `--focus TEXT` for judgment calls. Omit `--pr` and pass `--base REF` for a checkout-only review. Use `--adapter PATH` for a trusted executable implementing the [forge read protocol](repo-policy.md#landing-adapter).
+Run `orch.py review-brief --ref ITEM --pr N --implementer MODEL --available DISCOVERY --complexity TIER --risk LEVEL` from the target checkout and follow the printed fetch command if commits are missing. Use the complexity and risk from `classify` and the same ledger item across rounds. Add `--focus TEXT` for judgment calls. Omit `--pr` and pass `--base REF` for a checkout-only review. Use `--adapter PATH` for a trusted executable implementing the [forge read protocol](repo-policy.md#landing-adapter).
 
-*Done when*: the selected reviewer receives the generated brief with the exact range, prior findings, and recording command.
+*Done when*: the selected reviewer receives the exact range, any stored findings summaries or evidence links, and the recording command.
 
 ## Reviewer selection
 
@@ -14,9 +16,9 @@ Run `orch.py review-brief --ref ITEM --pr N --implementer MODEL --available DISC
 - **From `select` only**: when Python is available, every reviewer, including a mid-review quota replacement, comes from a `select` `action:` line. For a quota stop, use [quota recovery](harnesses.md#quota-recovery-switch-in-place-new-child-or-scheduled-resume) with reviewer selection arguments. Pass `--paths` from the brief for `Review-skip` policy. For a refusal, follow the [failure action](supervision.md#failure-mode-retries).
 
 ## Re-reviews and evidence packs
-- **Re-reviews**: run `land-check` and follow its `action:` line. Regenerate the brief for the current head.
+- **Re-reviews**: run `land-check` and follow its `action:` line. Regenerate the brief for the current head and continue with the same reviewer when possible.
 - **Shared evidence pack**: capture the merge base and head as full commit IDs before dispatch. For a large diff, have a cheap model assemble one `path:line` pack with the range, diff, and verification results. Give each reviewer only the same pack and raw diff for its independent first pass.
-- **Round decision**: run `scripts/orch.py review-round --ref <item> --run-id <turn> --result <result> --base <SHA> --head <SHA> --evidence <result-label-or-URL>` and follow its `action:` line. Use a distinct `--run-id` per turn and full commit SHAs. Add `--delta-from <prior head>` for a delta on the same base. Repeat `--evidence` for multiple results, using labels or stable HTTP(S) URLs free of credentials, queries, and fragments. A linked attestation report can also supply evidence. Use `--repo-dir DIR` for the reviewed checkout. The tool detects tracked changes when that checkout is at `--head`. Use `--dirty` when evidence includes untracked files or tracked changes from another checkout.
+- **Round decision**: run `scripts/orch.py review-round --ref <item> --run-id <turn> --result <result> --base <SHA> --head <SHA> --evidence <result-label-or-URL>` and follow its `action:` line. Use a distinct `--run-id` per turn and full commit SHAs. Add `--delta-from <prior head>` for a delta on the same base. Repeat `--evidence` for multiple results, using labels or stable HTTP(S) URLs free of credentials, queries, and fragments. For findings, pass `--findings-file FILE` with a concise UTF-8 summary containing path:line and the failure or fix to verify. The tool reads up to 4 KiB and sanitizes the summary before storing it. A linked attestation report can also supply evidence. Use `--repo-dir DIR` for the reviewed checkout. The tool detects tracked changes when that checkout is at `--head`. Use `--dirty` when evidence includes untracked files or tracked changes from another checkout.
 - **At the cap**: include a concrete reproduction for every `regression-vs-base`, `security`, or `data-loss` classification. On `stop-and-redesign`, report the evidence and cut scope, open a redesign issue, or ask the owner.
 - **Resolve parallel findings**: on a clean follow-up, repeat `--resolves <run-id>` for each earlier run whose findings this review verified as resolved on the same or an equivalent patch.
 - **Results**: use `regression` when the last fix introduced the finding and `design-gap` when the fix requires a design change outside the diff.

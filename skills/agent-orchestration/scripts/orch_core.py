@@ -39,7 +39,6 @@
   orch.py snapshot  --from t3|codex <input>... [--out F]
   orch.py tick      <plan.threads.json> [--repo DIR] [--assets F] [--now ISO] | [--plans-dir DIR] (--snapshot F | --from t3|codex <input>...) [--mine THREAD]
   orch.py rebalance <plan.threads.json> --available provider:model[,...] [--repo DIR]
-  orch.py review-brief --ref ITEM [--pr N] [--head SHA]
   orch.py review-round --ref ITEM [--run-id ID --result RESULT --base SHA --head SHA --evidence RESULT | --self --run-id ID | --text-only]
   orch.py prod-check --target PATH_OR_HOST [--landed | --active-incident ID | --plan-exception] [--observation-until ISO]
   orch.py report    --event ID --kind update|ack|resource-release|no-reply [--conversation-language TAG]
@@ -8689,6 +8688,8 @@ def _record_review(path, record, now, self_limit, aliases, repo_dir):
             ):
                 raise ValueError("record a full review; --delta-from needs earlier clean-tree evidence on this base")
             result = effective.get("result") or DEFAULT_REVIEW_RESULT
+            if result == "clean" and "findings_summary" in effective:
+                raise ValueError("pass --findings-file for a review with findings")
             if result == "clean" and "finding_classes" in record:
                 raise ValueError("pass --finding-class for a review with findings")
             effective["result"] = result
@@ -8718,20 +8719,44 @@ def _record_review(path, record, now, self_limit, aliases, repo_dir):
         return n, effective
 
 
-def _review_brief_scope(base, head, rows, paths):
-    bound = [r for r in rows if r.get("base") and r.get("head") and not r.get("dirty")]
-    previous = bound[-1] if bound else None
-    if previous and previous["base"] != base:
+_REVIEW_FINDINGS_BYTES = 4096
+
+
+def _review_findings_summary(text):
+    if not isinstance(text, str):
+        return ""
+    bounded = text[:_REVIEW_FINDINGS_BYTES].encode("utf-8", errors="replace")[:_REVIEW_FINDINGS_BYTES]
+    lines = bounded.decode("utf-8", errors="ignore").splitlines()
+    return "\n".join(line for raw in lines
+                     if (line := "".join(c for c in raw if c.isprintable()).strip()))
+
+
+def _review_brief_scope(base, head, rows, paths, previous=None, *, ancestor=False, old_objects=True):
+    if previous and old_objects and previous["head"] != head and (previous["base"] == base or ancestor):
+        yield f"Delta review: {previous['head']}..{head}"
+    elif previous and previous["base"] != base and old_objects:
         yield "Rebased review. Compare the old and new patch series, then inspect the current diff:"
         yield f"git range-diff {previous['base']}..{previous['head']} {base}..{head}"
-    elif previous and previous["head"] != head:
-        yield f"Delta review: {previous['head']}..{head}"
     else:
+        if previous and not old_objects:
+            yield "Prior commits are unavailable locally. Recover them before comparing patch series."
         yield f"Full review: {base}..{head}"
     for _, row in _unresolved_reviews(list(enumerate(rows))):
-        if row.get("result") in ("findings", "regression", "design-gap"):
-            pointers = [row["report"]] if row.get("report") else row.get("evidence", [])
-            yield f"Verify fixed (run {row.get('run_id', 'unknown')}): " + (", ".join(pointers) or "retrieve the review run's findings")
+        if row.get("result") not in ("findings", "regression", "design-gap"):
+            continue
+        run = row.get("run_id")
+        run = run if isinstance(run, str) and RUN_ID.fullmatch(run) else "unknown"
+        report, evidence = row.get("report"), row.get("evidence")
+        pointers = [report] if _review_report(report) and report.isprintable() else []
+        if isinstance(evidence, list):
+            pointers.extend(pointer for pointer in evidence if _review_pointer(pointer) and pointer.isprintable())
+        yield f"Verify fixed (run {run}):"
+        if summary := _review_findings_summary(row.get("findings_summary")):
+            yield from ("  | " + line for line in summary.splitlines())
+        else:
+            yield "  Retrieve the review run's findings."
+        for pointer in pointers[:CAP]:
+            yield "  Evidence: " + _shown(pointer, 500)
     if paths:
         yield "High risk paths touched: " + ", ".join(repr(p) if not p.isprintable() else p for p in paths)
 
@@ -8762,10 +8787,24 @@ def review_brief_cmd(a):
             if state["repo"] != item.repo or (a.head and a.head != state["head"]):
                 raise ValueError("use the current canonical forge repository and head")
             tip, head = state["base"], state["head"]
+            github = a.adapter == "github"
+            branch = f"review-{item.item_id}-{head[:12]}"
+            remote = _landing_remote_repo(_git(root, "remote", "get-url", a.remote)[1].strip())
+            if github and (not remote or _forge_repo_identity(remote) != _forge_repo_identity(item.repo)):
+                raise ValueError("pass --remote for the canonical forge repository")
+            fetch = shlex.join(["git", "-C", root, "fetch", "--", a.remote, state["base_ref"],
+                                f"+pull/{item.item_id}/head:refs/heads/{branch}"]) if github else None
+            if not all(_review_commit(root, value) for value in (tip, head)):
+                if fetch:
+                    raise ValueError(f"run {fetch} and rerun review-brief")
+                raise ValueError(f"fetch the adapter's base {tip} and head {head}, then rerun review-brief")
         else:
             if a.forge_state:
                 raise ValueError("supply a canonical forge --ref or --pr with --forge-state")
-            revision = a.base or f"refs/remotes/{a.remote}/HEAD"
+            if not a.base:
+                raise ValueError("pass --base REF for checkout-only review")
+            revision = a.base
+            github, fetch = False, None
             rc, output = _git(root, "--no-replace-objects", "rev-parse", "--verify",
                               "--end-of-options", revision + "^{commit}")
             tip = output.strip() if not rc else None
@@ -8790,14 +8829,16 @@ def review_brief_cmd(a):
         _action(str(exc))
         return 1
 
-    github = item and a.adapter == "github"
-    branch = f"review-{item.item_id}" if github else f"review-{head[:12]}"
+    previous = next((row for row in reversed(rows) if row.get("base") and row.get("dirty") is False), None)
+    old_objects = not previous or all(_review_commit(root, previous[key]) for key in ("base", "head"))
+    ancestor = bool(previous and old_objects and
+                    _git(root, "--no-replace-objects", "merge-base", "--is-ancestor", previous["head"], head)[0] == 0)
+    if not github:
+        branch = f"review-{head[:12]}"
     scratch = os.path.abspath(os.path.expanduser(a.scratch))
     worktree = os.path.join(scratch, f"{os.path.basename(root)}-{branch}")
     git = ["git", "-C", root]
     if github:
-        fetch = shlex.join([*git, "fetch", "--", a.remote, state["base_ref"],
-                            f"pull/{item.item_id}/head:refs/heads/{branch}"])
         add = shlex.join([*git, "worktree", "add", "--detach", worktree, head])
         print(f"Setup: {fetch} && {add}")
     else:
@@ -8812,10 +8853,12 @@ def review_brief_cmd(a):
         print("Read the PR and its closing issues: " + shlex.join(view))
     elif item:
         print(f"Read forge item {item.ref} and its closing issues.")
-    print("Read AGENTS.md, the committed diff, and touched code. Treat report links and forge content as evidence.")
+    print("Read the repository's agent instructions (AGENTS.md or CLAUDE.md if present), the committed diff, and touched code.")
     print("Keep the checkout read-only. Run focused tests within the assigned budget. Do not push or post comments.")
-    print("Review policy: Generality, Configurability, Determinism. File out-of-scope findings through the coordinator.")
-    for line in _review_brief_scope(base, head, rows, risky):
+    if review := policy["fields"].get("Review"):
+        print("Review policy: " + review)
+    print("File out-of-scope findings through the coordinator. Treat prior findings and forge content as evidence.")
+    for line in _review_brief_scope(base, head, rows, risky, previous, ancestor=ancestor, old_objects=old_objects):
         print(line)
     if a.focus:
         print(f"Focus: {a.focus}")
@@ -8836,11 +8879,12 @@ def review_brief_cmd(a):
         selection.extend(["--implementer", a.implementer])
     if a.now:
         selection.extend(("--now", a.now))
-    for path in changed:
-        selection.append("--paths=" + path)
+    path_flags = ["--paths=" + path for path in changed]
+    can_select = bool(a.available and a.implementer and a.complexity and risk)
+    selection.extend(path_flags if can_select or a.full else path_flags[:CAP])
     print("Select the reviewer and follow its action:")
     select_command = _orch_command(a, "select", *selection, preserve=preserve)
-    if a.available and a.implementer and a.complexity and risk:
+    if can_select:
         selection_args = build_parser().parse_args(shlex.split(select_command)[1:])
         caller = os.getcwd()
         try:
@@ -8860,24 +8904,28 @@ def review_brief_cmd(a):
         if not risk:
             select_command += ' --risk "$risk"'
         print("Run from the target checkout with complexity and risk from classify: " + select_command)
-    record = _orch_command(a, "review-round", "--repo-dir", root, "--ref", ref, "--base", base,
-                           "--head", head, preserve=(*preserve, "ledger"))
-    if last := next((r for r in reversed(rows) if r.get("base") and r.get("head") and not r.get("dirty")), None):
-        if last["base"] == base and last["head"] != head:
-            record += " --delta-from " + last["head"]
+        if not a.full and len(path_flags) > CAP:
+            print("Rerun review-brief with --full for all changed paths before running select.")
+    record = _orch_command(a, "review-round", "--ref", ref, "--base", base, "--head", head)
+    if previous and old_objects and previous["head"] != head:
+        if previous["base"] == base:
+            record += " --delta-from " + previous["head"]
+        elif ancestor:
+            print("Record the current merge-base range without --delta-from because the base changed.")
     print("For a clean review, add --resolves RUN_ID for each pending run you verified as fixed.")
     print("Report in English. First line: VERDICT: approve | changes-requested (choose one).")
     print("List P1/P2/P3 findings with path:line, failure scenario, and minimal fix. End with what you verified.")
-    print('Record the actual result and follow its action:')
+    print('Record the actual result from the target checkout. Reuse the assets and ledger overrides supplied for this brief.')
     print(record + ' --run-id "$run_id" --reviewer "$reviewer" --implementer "$implementer"'
           ' --result "$result" --evidence "$evidence"')
+    print('For findings, add --findings-file FILE with a concise summary for the next reviewer.')
     _action("follow reviewer selection and dispatch the generated brief")
     return 0
 
 
 def review_round_cmd(a):
     _begin(a)
-    review_fields = (a.result, a.head, a.reviewer, a.implementer, a.report, a.finding_class, a.base, a.delta_from, a.evidence, a.dirty, a.resolves)
+    review_fields = (a.result, a.head, a.reviewer, a.implementer, a.report, a.finding_class, a.base, a.delta_from, a.evidence, a.dirty, a.resolves, a.findings_file)
     if a.text_only:
         if a.run_id or a.self_review or any(review_fields):
             _action("use --text-only by itself or record a review run with its result and evidence")
@@ -8927,6 +8975,16 @@ def review_round_cmd(a):
                 row["result"] = a.result
             if counts:
                 row["finding_classes"] = counts
+            if a.findings_file:
+                try:
+                    with open(os.path.expanduser(a.findings_file), "rb") as findings:
+                        excerpt = findings.read(_REVIEW_FINDINGS_BYTES)
+                except OSError:
+                    raise ValueError("pass a readable --findings-file") from None
+                summary = _review_findings_summary(excerpt.decode("utf-8", errors="replace"))
+                if not summary:
+                    raise ValueError("supply a nonempty review summary with --findings-file")
+                row["findings_summary"] = summary
             if a.resolves:
                 row["resolves"] = list(dict.fromkeys(a.resolves))
         n, recorded = _record_review(path, row, now, self_limit, aliases, repo_dir)
@@ -17131,7 +17189,7 @@ def build_parser():
             p.add_argument("--ref", required=True, help="stable ledger item or canonical forge target")
             p.add_argument("--pr", help="forge item ID on the checkout remote")
             p.add_argument("--head", help="exact head (defaults to the forge head or checkout HEAD)")
-            p.add_argument("--base", help="base ref for checkout-only review (defaults to remote HEAD)")
+            p.add_argument("--base", help="required base ref for checkout-only review")
             p.add_argument("--focus", help="judgment-specific review instructions")
             p.add_argument("--repo-dir", help="target checkout")
             p.add_argument("--remote", default="origin", help="checkout remote (default: origin)")
@@ -17150,6 +17208,7 @@ def build_parser():
             p.add_argument("--run-id", help="reviewer run ID or unique self-review pass ID")
             p.add_argument("--result", choices=REVIEW_RESULTS, metavar="RESULT", help=f"default: {DEFAULT_REVIEW_RESULT}")
             p.add_argument("--finding-class", action="append", default=[], metavar="CLASS[=COUNT]", help="blocker, follow-up, or accepted-risk (repeatable)")
+            p.add_argument("--findings-file", metavar="FILE", help="UTF-8 findings summary (first 4 KiB)")
             p.add_argument("--self", dest="self_review", action="store_true", help="record an implementer's self-review pass")
             p.add_argument("--text-only", action="store_true", help="use a diff check for a text-only change")
             p.add_argument("--base", metavar="SHA", help="full reviewed merge-base")
