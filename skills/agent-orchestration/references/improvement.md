@@ -36,6 +36,10 @@ Reach this section when a child reports obstacles, a delegation or child fails (
 
 *Done when*: friction is logged, each batch close passed `retro-check`, and each retro has a claim with linked issues and retained deferred rows. Each dispatch passed `retro-check --dispatch`. Lands passed the lane re-check on their final SHA. `pr-only` and `confirm` PRs stopped ready with `hold`, and out-of-scope issues sit in the next batch.
 
+## Gate friction
+
+When `retro-check` reports gate friction, run `scripts/orch.py history --gates --repo <name>` with `--since` set to the retro window's start. Inspect unchanged-input passes as possible false positives.
+
 ## Calibrating the default ladder
 
 Run `scripts/orch.py history --role <role> --by model,effort`. Evaluate each combination after about 10 runs in that role.

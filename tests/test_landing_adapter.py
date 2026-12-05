@@ -398,6 +398,17 @@ else:
         self.review("other", "pool-b", "engine-b")
         self.prepare(*offers)
 
+    def test_association_records_a_manual_resolution_for_the_same_forge_item(self):
+        offers = ("--available", "pool-b:engine-b")
+        assets = self.write_legacy_policy(followup_ref="PR-7")
+        assets.write_text(assets.read_text().replace("!family-a/T4", "family-a"))
+        self.assertIn("associate pending review", self.prepare(*offers, rc=3))
+        association = {self.ref: {"repo": "example", "ref": "PR-7"}}
+        self.write_legacy_policy(association, followup_ref="PR-7")
+        assets.write_text(assets.read_text().replace("!family-a/T4", "family-a"))
+        self.prepare(*offers)
+        self.assertIn('"reason":"resolved-association"', self.ledger.read_text())
+
     def test_owner_exception_uses_only_the_associated_item_and_exact_range(self):
         self.set_base_policy('- Repo-name: example\n'
                              '- Review-options: {"cross_family_high_risk": true, "allow_authorized_exception": true}\n')

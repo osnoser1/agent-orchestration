@@ -136,6 +136,7 @@ preferences:
   owner_language: null
   report_acks: false
   retro:
+    gate_manual_clear_ratio: 0.3  # flag gates above this share of manually cleared holds
     max_groups_per_day: 3  # shared filing/dispatch cap per repository in a rolling day
     min_gap_hours: 6
     bypass_severity: high  # critical (P0) | high (P0/P1) | medium (P0-P2) | low (all) | off
