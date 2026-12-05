@@ -4,7 +4,7 @@ Use this file at review start and for every re-review.
 
 ## Reviewer selection
 
-- Run `scripts/orch.py probe` at review start, then `orch.py select --role reviewer --implementer <model-id>` and follow its `action:` line. Start the first review in a fresh context using the [delegation surface](harnesses.md#delegation-surface). Capability comes before independence.
+- Run [dispatch preflight](harnesses.md#dispatch-preflight) with `--role reviewer --implementer <model-id>` at review start. Start the first review in a fresh context using the [delegation surface](harnesses.md#delegation-surface). Capability comes before independence.
 - Record `same-family` or `cross-family` in the receipt. A same-family selection may still fail the [scoped harness requirement](harness-settings.md#review-requirement) at landing.
 - **High-risk reviewer (`stage` and `proceed`)**: on `high` risk, the review takes a reviewer meeting the reviewer tier when available. Follow the selection action when it calls for a quota hold or a degraded review.
 - **From `select` only**: when Python is available, every reviewer, including a mid-review quota replacement, comes from a `select` `action:` line. For a quota stop, use [quota recovery](harnesses.md#quota-recovery-switch-in-place-new-child-or-scheduled-resume) with reviewer selection arguments. Pass `--paths` from the brief for `Review-skip` policy. For a refusal, follow the [failure action](supervision.md#failure-mode-retries).

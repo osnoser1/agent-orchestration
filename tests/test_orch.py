@@ -6710,13 +6710,7 @@ class TestLaunchSpec(unittest.TestCase):
         self.assertRegex(out, r"log: orch\.py log .*--role orchestrator .*--ref orch-[a-f0-9]{24}")
         self.assertIn("--requested codex:gpt-6.2-sol@medium", out)
         action = out.strip().splitlines()[-1]
-        location = payload_path if payload_path in action else "the payload: path above"
-        self.assertLessEqual(len(action), 350, action)
-        self.assertEqual(
-            action,
-            f"action: call t3_thread_launch with the JSON in {location}; "
-            "then run dispatch-check with the launch observation and requested selection",
-        )
+        self.assertEqual(action, "action: inspect the offline payload; use fresh discovery to prepare a dispatch")
 
         # Parse and run the emitted selection log command.
         log_line = next(l for l in out.splitlines() if l.startswith("log: orch.py log "))
@@ -6924,39 +6918,28 @@ class TestLaunchSpec(unittest.TestCase):
         rc, out = self._launch(rev_deg, name="deg-rev.launch.yaml")
         self.assertEqual(rc, 0, out)
         self.assertIn("[note] reviewer degraded: no other model meets T2; using the implementer's model in a fresh conversation. State this in the report.", out)
-        self.assertTrue(out.strip().splitlines()[-1].endswith("; state the reviewer degradation in the report"), out)
+        self.assertIn("inspect the offline payload", out.splitlines()[-1])
+        self.assertIn("State this in the report.", out)
         with open(os.path.join(self.tmp.name, "deg-rev.payload.json"), encoding="utf-8") as fh:
             p_deg = json.load(fh)
         h_deg = p_deg["message"].partition("\n\n")[0].splitlines()
         self.assertTrue(any(l.startswith("reviewer degraded: ") and l.endswith("; state it in the report") for l in h_deg), h_deg)
 
-    def test_no_assets_probe_skip_probe_failure_note_unwritable_out_stale_cleanup_and_ignored_keys(self):
+    def test_launch_without_discovery_and_offline_payload_errors(self):
         spec = (
             "version: 1\nrole: implementer\ntitle: worker\nbrief: brief.md\n"
             "rubric: {size: 1, uncertainty: 0, deps: 0, consequences: 0, verification: 0, coordination: 0}\n"
             "ladder: auto\ncaps: {max_escalations: 1}\n"
             "available: [claudeAgent:claude-sonnet-5-5]\nworkspace: {strategy: root}\n"
         )
-        # 1. Missing assets file without --no-probe -> skips probe with note, plus notes ignored ladder/max_escalations for implementer
         missing_assets = os.path.join(self.tmp.name, "no-such-assets.yaml")
-        rc1, out1 = self._launch(spec, name="w1.launch.yaml", assets=missing_assets, no_probe=False)
-        self.assertEqual(rc1, 0, out1)
-        self.assertIn("note: no assets file: probe skipped (run orch.py probe --init)", out1)
-        self.assertIn("note: ignored for role implementer: caps.max_escalations", out1)  # `ladder: auto` is the default
+        rc, out = self._launch(spec, name="w1.launch.yaml", assets=missing_assets, no_probe=False)
+        self.assertEqual(rc, 2, out)
+        self.assertIn("save current harness discovery", out)
         self.assertFalse(os.path.exists(missing_assets))
-
-        # 2. Existing assets file whose providers have no probe settings, run WITHOUT --no-probe -> succeeds
-        no_probe_cfg_assets = os.path.join(self.tmp.name, "no-probe-cfg.yaml")
-        _write(no_probe_cfg_assets, "version: 1\nproviders:\n  - id: claudeAgent\n    status: ok\n")
-        rc2, out2 = self._launch(spec, name="w2.launch.yaml", assets=no_probe_cfg_assets, no_probe=False)
-        self.assertEqual(rc2, 0, out2)
-        self.assertNotIn("probe failed", out2)
-
-        # 3. Probe raises or exits non-zero -> prints note: probe failed (...); resolving on the last known quota
-        with mock.patch("orch._probe", side_effect=RuntimeError("boom")):
-            rc3, out3 = self._launch(spec, name="w3.launch.yaml", assets=no_probe_cfg_assets, no_probe=False)
-        self.assertEqual(rc3, 0, out3)
-        self.assertIn("note: probe failed (boom); resolving on the last known quota", out3)
+        rc, out = self._launch(spec, name="w1.launch.yaml")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("note: ignored for role implementer: caps.max_escalations", out)
 
         # 4. --out pointing to a directory -> clean error, exit 1, no traceback
         rc4, out4 = self._launch(spec, name="w4.launch.yaml", out=self.tmp.name)

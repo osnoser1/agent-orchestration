@@ -23,6 +23,7 @@ preferences:
   approved_fast: []
   dispatch:
     verify: check  # check | off
+    max_snapshot_age_seconds: 60  # Positive integer. Bounds discovery and quota age at dispatch.
   usage:
     flag_unapproved_fast: true  # flag fast usage without active approval
   usage_cache_ttl_seconds: 300  # seconds `probe` reuses a cached Claude usage reading

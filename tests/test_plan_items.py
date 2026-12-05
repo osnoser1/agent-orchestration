@@ -463,7 +463,7 @@ class PlanItems(unittest.TestCase):
         self.run_orch(*prepare, "--thread", "worker", want=1)
         new = self.run_orch("item", "sample", item, "--dispatch", "after")
         self.assertNotIn(original, new)
-        self.assertIn("dispatch with the printed request ID", new)
+        self.assertIn("before sending this request", new)
 
     def test_termination_between_plan_write_and_receipt_ack(self):
         item = json.loads(self.run_orch("item", "sample", "API", "--new", "--json"))["id"]
@@ -574,7 +574,7 @@ class PlanItems(unittest.TestCase):
         dispatch = shlex.split(reserve.removeprefix("reserve: "))[1:]
         with ThreadPoolExecutor(max_workers=2) as pool:
             attempts = list(pool.map(lambda _: self.run_orch(*dispatch), range(2)))
-        self.assertEqual(sum("dispatch with the printed request" in out for out in attempts), 1)
+        self.assertEqual(sum("before sending this request" in out for out in attempts), 1)
         self.assertIn(attempts[0].splitlines()[0], attempts[1])
         self.assertIn("reconcile", self.run_orch(*args, "--snapshot", snapshot))
         self.run_orch(*dispatch, "--thread", "worker-ui")
@@ -587,7 +587,9 @@ class PlanItems(unittest.TestCase):
     def test_lifecycle_dispatch_action_binds_the_verified_run(self):
         item = json.loads(self.run_orch("item", "sample", "API", "--new", "--json"))["id"]
         result = self.run_orch("item", "sample", item, "--dispatch", "implementation")
-        command = shlex.split(result.splitlines()[-1].partition(", then run ")[2])
+        record = next(line.removeprefix("record existing child: ") for line in result.splitlines()
+                      if line.startswith("record existing child: "))
+        command = shlex.split(record)
         self.assertIn("--worker-run=<run-id>", command)
         self.assertIn("--expected=<P:M@E,tier>", command)
         self.assertIn("--observed=<file>", command)
