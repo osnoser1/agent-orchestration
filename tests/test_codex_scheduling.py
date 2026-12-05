@@ -30,6 +30,7 @@ class CodexScheduling(unittest.TestCase):
             "brief: brief.md\n"
             "rubric: {size: 0, uncertainty: 0, deps: 0, consequences: 0, verification: 0, coordination: 0}\n"
             "available: [codex:gpt-6.2-sol]\n"
+            "discovery: discovery.json\n"
             "workspace: {strategy: root}\n",
             encoding="utf-8",
         )
@@ -93,8 +94,10 @@ class CodexScheduling(unittest.TestCase):
         )
         self.run_orch("schedule-codex", "resume", "example", "--spec", self.spec, "--session", SESSION,
                       "--at", "2026-11-21T00:02:00Z")
-        runtime = ("launch", self.spec, "--harness", "codex", "--resume", SESSION, "--run-resume=Continue.", "--no-probe")
-        self.run_orch(*runtime, expected=3)
+        runtime = ("launch", self.spec, "--harness", "codex", "--resume", SESSION, "--run-resume=Continue.")
+        self.run_orch(*runtime, expected=2)
+        (self.root / "discovery.json").write_text(json.dumps(
+            {"harness": "codex", "observed_at": NOW, "offers": ["codex:gpt-6.2-sol"]}))
 
         home = self.root / "quota pool"
         sessions = home / "sessions" / "2026" / "11" / "20"
@@ -102,13 +105,15 @@ class CodexScheduling(unittest.TestCase):
         row = ORCH.parents[3] / "tests" / "fixtures" / "golden" / "input" / "codex-sessions" / "2026" / "11" / "20"
         quota = next(row.glob(f"*{SESSION}.jsonl"))
         rollout = sessions / quota.name
-        rollout.write_bytes(quota.read_bytes())
+        usage = {"timestamp": NOW, "payload": {"type": "token_count", "rate_limits": {
+            "primary": {"used_percent": 30, "window_minutes": 300, "resets_at": "2026-11-20T23:00:00Z"}}}}
+        lines = quota.read_text().splitlines()
+        rollout.write_text("\n".join([*lines[:-1], json.dumps(usage), lines[-1]]) + "\n")
         self.assets.write_text(
             f"providers:\n  - id: codex\n    status: exhausted\n    exhausted_until: 2026-11-20T20:00:00Z\n"
             f"    probe: {{kind: codex, codex_home: '{home}'}}\n",
             encoding="utf-8",
         )
-        runtime = runtime[:-1]  # Use the real local quota probe at wakeup.
         self.run_orch(*runtime, "--codex-profile", "example-profile", dispatched=True)
         self.assertEqual(self.log.read_text().splitlines()[:5],
                          [str(home), "exec", "--profile", "example-profile", "resume"])

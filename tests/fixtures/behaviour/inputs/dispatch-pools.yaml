@@ -1,0 +1,9 @@
+version: 1
+providers:
+  - id: pool-a
+    family: family-a
+    status: ok
+  - id: pool-b
+    family: family-b
+    status: ok
+    probe: {kind: codex, codex_home: dispatch-quota}

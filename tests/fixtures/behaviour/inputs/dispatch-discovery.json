@@ -1,0 +1,5 @@
+{
+  "harness": "t3",
+  "observed_at": "2026-11-20T21:00:00Z",
+  "offers": ["pool-a:engine-a", "pool-b:engine-b"]
+}

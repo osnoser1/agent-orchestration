@@ -6,7 +6,7 @@ ladder: codex/gpt-6.2-sol @ medium -> codex/gpt-6.2-sol @ high ; provider switch
 note: provider switch is not an escalation (score 51.84 <= ladder top 54.89)
 payload: <TMP>/payload.json
 log: orch.py log --event select --surface conversation --repo golden --role orchestrator --complexity hard --risk medium --provider codex --model gpt-6.2-sol --effort medium --rubric size=2,uncertainty=1,deps=2,consequences=1,verification=1,coordination=2 --requested codex:gpt-6.2-sol@medium --ref orch-b1bab28fedc74f4870c75514
-action: call t3_thread_launch with the JSON in <TMP>/payload.json; then run dispatch-check with the launch observation and requested selection
+action: inspect the offline payload; use fresh discovery to prepare a dispatch
 --- payload.json
 {
   "title": "golden: orchestrator launch",
@@ -45,7 +45,7 @@ ladder: codex/gpt-6.2-sol @ medium -> codex/gpt-6.2-sol @ high ; provider switch
   note: provider switch is not an escalation (score 51.84 <= ladder top 54.89)
 payload: <TMP>/payload.json
 log: orch.py log --event select --surface conversation --repo golden --role orchestrator --complexity hard --risk medium --provider codex --model gpt-6.2-sol --effort medium --rubric size=2,uncertainty=1,deps=2,consequences=1,verification=1,coordination=2 --requested codex:gpt-6.2-sol@medium --ref orch-b1bab28fedc74f4870c75514
-action: call t3_thread_launch with the JSON in <TMP>/payload.json; then run dispatch-check with the launch observation and requested selection
+action: inspect the offline payload; use fresh discovery to prepare a dispatch
 --- payload.json
 {
   "title": "golden: orchestrator launch",
@@ -82,7 +82,7 @@ note: group Claude and GPT models exhausted: antigravity:claude-sonnet-5-5
 note: pay-per-use/avoid, skipped: openai-api
 payload: <TMP>/payload.json
 log: orch.py log --event select --surface conversation --repo golden --role orchestrator --complexity hard --risk medium --provider antigravity --model gemini-4-hydrogen --effort high --rubric size=2,uncertainty=1,deps=2,consequences=1,verification=1,coordination=2 --requested antigravity:gemini-4-hydrogen@high --ref orch-7f034208fb3dd1ac8bd39515
-action: call t3_thread_launch with the JSON in <TMP>/payload.json; then run dispatch-check with the launch observation and requested selection
+action: inspect the offline payload; use fresh discovery to prepare a dispatch
 --- payload.json
 {
   "title": "golden: orchestrator launch",
@@ -119,7 +119,7 @@ ladder: antigravity/gemini-4-hydrogen @ high ; provider switch: claudeAgent_seco
   note: openai-api:gpt-6-2-sol: pay-per-use/avoid, skipped
 payload: <TMP>/payload.json
 log: orch.py log --event select --surface conversation --repo golden --role orchestrator --complexity hard --risk medium --provider antigravity --model gemini-4-hydrogen --effort high --rubric size=2,uncertainty=1,deps=2,consequences=1,verification=1,coordination=2 --requested antigravity:gemini-4-hydrogen@high --ref orch-7f034208fb3dd1ac8bd39515
-action: call t3_thread_launch with the JSON in <TMP>/payload.json; then run dispatch-check with the launch observation and requested selection
+action: inspect the offline payload; use fresh discovery to prepare a dispatch
 --- payload.json
 {
   "title": "golden: orchestrator launch",
@@ -147,7 +147,7 @@ role: reviewer · hard/high · tier T4 (implementer gpt-6-2-sol)
 requested: antigravity:gemini-4-neon@high (service_tier=default)
 payload: <TMP>/payload.json
 log: orch.py log --event select --surface conversation --repo golden --role reviewer --complexity hard --risk high --provider antigravity --model gemini-4-neon --effort high --rubric size=1,uncertainty=1,deps=1,consequences=2,verification=1,coordination=0 --requested antigravity:gemini-4-neon@high --ref golden-reviewer-launch
-action: call t3_thread_launch with the JSON in <TMP>/payload.json; then run dispatch-check with the launch observation and requested selection
+action: inspect the offline payload; use fresh discovery to prepare a dispatch
 --- payload.json
 {
   "title": "golden: reviewer launch",
@@ -177,7 +177,7 @@ reviewer (T4, different family): antigravity / gemini-4-neon @ high (score 60, p
   note: antigravity:gemini-4-neon: pace unavailable
 payload: <TMP>/payload.json
 log: orch.py log --event select --surface conversation --repo golden --role reviewer --complexity hard --risk high --provider antigravity --model gemini-4-neon --effort high --rubric size=1,uncertainty=1,deps=1,consequences=2,verification=1,coordination=0 --requested antigravity:gemini-4-neon@high --ref golden-reviewer-launch
-action: call t3_thread_launch with the JSON in <TMP>/payload.json; then run dispatch-check with the launch observation and requested selection
+action: inspect the offline payload; use fresh discovery to prepare a dispatch
 --- payload.json
 {
   "title": "golden: reviewer launch",
@@ -206,7 +206,7 @@ note: group Claude and GPT models exhausted: antigravity:claude-sonnet-5-5
 note: pay-per-use/avoid, skipped: openai-api
 payload: <TMP>/payload.json
 log: orch.py log --surface conversation --repo golden --role reviewer --complexity hard --risk high --provider claudeAgent_secondary_01 --model claude-opus-5-5 --effort xhigh --rubric size=1,uncertainty=1,deps=1,consequences=2,verification=1,coordination=0 --requested claudeAgent_secondary_01:claude-opus-5-5@xhigh --ref golden-reviewer-launch
-action: call t3_thread_launch with the JSON in <TMP>/payload.json; then run dispatch-check with the launch observation and requested selection
+action: inspect the offline payload; use fresh discovery to prepare a dispatch
 --- payload.json
 {
   "title": "golden: reviewer launch",
@@ -243,7 +243,7 @@ reviewer (T4, different family): claudeAgent_secondary_01 / claude-opus-5-5 @ xh
   note: openai-api:gpt-6-2-sol: pay-per-use/avoid, skipped
 payload: <TMP>/payload.json
 log: orch.py log --surface conversation --repo golden --role reviewer --complexity hard --risk high --provider claudeAgent_secondary_01 --model claude-opus-5-5 --effort xhigh --rubric size=1,uncertainty=1,deps=1,consequences=2,verification=1,coordination=0 --requested claudeAgent_secondary_01:claude-opus-5-5@xhigh --ref golden-reviewer-launch
-action: call t3_thread_launch with the JSON in <TMP>/payload.json; then run dispatch-check with the launch observation and requested selection
+action: inspect the offline payload; use fresh discovery to prepare a dispatch
 --- payload.json
 {
   "title": "golden: reviewer launch",
@@ -275,7 +275,7 @@ ladder: codex/gpt-6-2-sol @ medium -> codex/gpt-6-2-sol @ high
 payload: <TMP>/payload.json
 note: the log: line omits --assets <TMP>/quota-approvals.yaml to fit; add them when you run it
 log: orch.py log --event select --surface conversation --repo golden --role orchestrator --complexity hard --risk medium --provider codex --model gpt-6-2-sol --effort medium --service-tier fast --rubric size=2,uncertainty=1,deps=2,consequences=1,verification=1,coordination=2 --requested codex:gpt-6-2-sol@medium --ref orch-b20c370cedc2a88c808cfdcc
-action: call t3_thread_launch with the JSON in <TMP>/payload.json; then run dispatch-check with the launch observation and requested selection
+action: inspect the offline payload; use fresh discovery to prepare a dispatch
 --- payload.json
 {
   "title": "golden: orchestrator launch",
@@ -312,7 +312,7 @@ ladder: codex/gpt-6-2-sol @ medium -> codex/gpt-6-2-sol @ high
 payload: <TMP>/payload.json
 note: the log: line omits --assets <TMP>/quota-approvals.yaml to fit; add them when you run it
 log: orch.py log --event select --surface conversation --repo golden --role orchestrator --complexity hard --risk medium --provider codex --model gpt-6-2-sol --effort medium --service-tier fast --rubric size=2,uncertainty=1,deps=2,consequences=1,verification=1,coordination=2 --requested codex:gpt-6-2-sol@medium --ref orch-b20c370cedc2a88c808cfdcc
-action: call t3_thread_launch with the JSON in <TMP>/payload.json; then run dispatch-check with the launch observation and requested selection
+action: inspect the offline payload; use fresh discovery to prepare a dispatch
 --- payload.json
 {
   "title": "golden: orchestrator launch",

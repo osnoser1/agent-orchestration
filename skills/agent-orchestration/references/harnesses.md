@@ -39,15 +39,28 @@ Pass the `service_tier` from `orch.py select` on every dispatch or reconfigurati
 
 *Done when*: the dispatch explicitly sets the tier, the native child inherits a verified matching tier, or the harness limitation is recorded.
 
+## Dispatch preflight
+
+Capture current harness discovery as JSON with `harness`, `observed_at` (ISO timestamp with offset), and `offers` (array of `provider:model` strings). Use the harness's original provider instance and model spellings. Select and probe in one call at each role's start.
+
+```sh
+orch.py --harness <id> select --role implementer --complexity <level> --risk <level> \
+  --ref <item> --discovery offers.json --write-preflight preflight.json
+```
+
+Use `--role reviewer` with `--implementer`, or `--role orchestrator` with `--coordination` in place of complexity and risk. Follow the action and carry the printed receipt into the dispatch. For managed dispatch, [validate it when reserving the step](supervision.md#dispatch-receipt). For an immediate standalone dispatch, use the fresh selection. For a delayed send, run `dispatch-check --before --dispatch-role <role> --ref <item> --expected @preflight.json` under the discovery harness. The preflight uses `preferences.dispatch.max_snapshot_age_seconds` to bound discovery and quota age. Follow its recovery action when evidence expires.
+
+*Done when*: the role has a fresh receipt for the dispatch or the selection action has been applied.
+
 ## Verify dispatch
 
-Immediately after dispatch, pass the selected tuple and the worker's observation to the check. For a managed item, add the same `--expected` and `--observed` arguments when [recording the child](supervision.md#dispatch-receipt).
+Immediately after dispatch, pass the selected tuple and the worker's observation to the check. For a managed item, pass `--observed` when [recording the child](supervision.md#dispatch-receipt) to check against the reserved selection.
 
 ```bash
 orch.py dispatch-check --harness <id> --ref <item> --expected <P:M@E,tier> --observed <file>
 ```
 
-Use `--expected @FILE` for a JSON `select` ledger row. A tuple without a tier expects `default`. For the observation, pass a JSON object by file or stdin (`--observed -`). T3 Code accepts the `delegate_task` or `t3_thread_launch` result. When `t3_thread_read` supplies an `executedModel` for the same worker run later, add it to that observation and recheck. For Claude Code use the assistant metadata record. For Codex use the rollout's `turn_context` record. See [adapter overrides](harness-settings.md#shared-pools-and-scoped-settings).
+Use `--expected @FILE` for the preflight receipt or an existing JSON `select` ledger row. A tuple without a tier expects `default`. For the observation, pass a JSON object by file or stdin (`--observed -`). T3 Code accepts the `delegate_task` or `t3_thread_launch` result. When `t3_thread_read` supplies an `executedModel` for the same worker run later, add it to that observation and recheck. For Claude Code use the assistant metadata record. For Codex use the rollout's `turn_context` record. See [adapter overrides](harness-settings.md#shared-pools-and-scoped-settings).
 
 Set the T3 tier option explicitly, including `serviceTier: default` or `fastMode: false` for standard routing when the provider exposes that option. Omitting it can leave the effective tier unverified. For Claude Code, pass effort explicitly in the call when exposed. Frontmatter `effort:` is unreliable. [Claude Code #43083](https://github.com/anthropics/claude-code/issues/43083)
 

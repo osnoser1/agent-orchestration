@@ -68,7 +68,8 @@ NON_HOLD = {
         1: r"use --text-only by itself or record a review run with its result and evidence",
     },
     "item": {
-        0: r"none(?:; dispatch (?:already )?recorded)?|dispatch with the printed request ID;.+"
+        0: r"none(?:; dispatch (?:already )?recorded)?|dispatch the validated selection with the request ID,.+"
+           r"|run orch\.py select --discovery FILE --write-preflight FILE for the role before sending this request"
            r"|add Owner thread: .+ as the first field under Current state in .+"
            r"|select and prepare the next step for each listed ready item|take .+ through the existing gates",
     },

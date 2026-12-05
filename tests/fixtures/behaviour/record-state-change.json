@@ -10,7 +10,7 @@
     ["references/supervision.md", "## Completion notices", "0dba3eeebda83146f00404d6c5bd84af5b4d6148458260144192e220c891678a"]
   ],
   "replay": [
-    {"call": {"action": "prepare_worker"}, "orch": ["item", "shopping-example.md", "EX-51", "--dispatch", "implementation", "--now", "2026-11-20T21:00:00Z"], "response": "action: dispatch with the printed request ID; fill the selection and returned values (omit unavailable run or observation), then run orch.py item <cwd>/shopping-example.md EX-51 --dispatch implementation '--thread=<child-id>' '--thread-harness=<harness>' '--worker-run=<run-id>' '--expected=<P:M@E,tier>' '--observed=<file>'", "rc": 0},
+    {"call": {"action": "prepare_worker"}, "orch": ["item", "shopping-example.md", "EX-51", "--dispatch", "implementation", "--now", "2026-11-20T21:00:00Z"], "response": "action: run orch.py select --discovery FILE --write-preflight FILE for the role before sending this request", "rc": 0},
     {"call": {"action": "record_worker"}, "orch": ["item", "shopping-example.md", "EX-51", "--dispatch", "implementation", "--thread", "worker-search", "--thread-harness", "fixture", "--worker-run", "run-search", "--now", "2026-11-20T21:00:00Z"], "response": "action: add Owner thread: <owning-thread-id> as the first field under Current state in shopping-example.md", "rc": 0},
     {"call": {"action": "item", "plan": "shopping-example.md", "item": "EX-51", "state": "review", "ref": "PR-62"}, "response": "action: add Owner thread: <owning-thread-id> as the first field under Current state in shopping-example.md; then run the listed report commands", "orch": ["item", "lifecycle", "shopping-example.md", "--event-file", "search-milestone.json", "--now", "2026-11-20T21:00:00Z"], "rc": 0}
   ],

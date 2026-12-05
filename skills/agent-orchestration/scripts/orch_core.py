@@ -5,7 +5,7 @@
   orch.py surface   [--phases N] [--children N] [--repo NAME] [--expected-hours N] [--stacked] [--owner-steers]
   orch.py [--harness NAME] select --available provider:model[,...] [--role R] [--complexity C --risk R | --coordination 0|1|2]
                     [--ref TEXT] [--implementer M] [--phase plan|review|supervise --current P:M@E] (see select --help)
-  orch.py dispatch-check --ref ITEM --expected P:M@E[,TIER]|@RECEIPT [--observed FILE|- | setting flags]
+  orch.py dispatch-check --ref ITEM --expected P:M@E[,TIER]|@RECEIPT [--before --dispatch-role ROLE | --observed FILE|-]
   orch.py launch    <spec> [--harness t3|codex] [--resume UUID] [--available provider:model[,...]] [--no-probe] [--out FILE] [--assets F] [--catalog F] [--now ISO]
   orch.py schedule-codex <resume|board|tick> <unit> [--at ISO | --calendar EXPR] [--spec FILE --session UUID]
   orch.py defer     --ref ITEM [--role implementer|reviewer|orchestrator] [--complexity C --risk R | --coordination 0|1|2]
@@ -103,7 +103,7 @@ VALID_PHASES = ("plan", "review", "supervise")  # orchestrator per-phase effort 
 ORCH_TIERS_DEFAULT = {0: "T1", 1: "T2", 2: "T3"}
 ORCH_EFFORTS = ("none", "low", "medium", "high")
 RUBRIC_KEYS = ("size", "uncertainty", "deps", "consequences", "verification", "coordination")
-LAUNCH_KEYS = ("version", "role", "title", "repo", "brief", "rubric", "ladder", "implementer", "available", "workspace", "caps", "plan", "multi_item")
+LAUNCH_KEYS = ("version", "role", "title", "repo", "brief", "rubric", "ladder", "implementer", "available", "discovery", "workspace", "caps", "plan", "multi_item")
 EFFORT_KEY_PREFIXES = (("claudeAgent", "effort"), ("codex", "reasoningEffort"), ("antigravity", "thought_level"))
 VALID_FAILURE_CLASSES = ("quota", "infra", "refusal", "context-cap", "tool", "unknown")
 RETRY_CLASSES = ("context-cap", "tool", "unknown")  # the only classes that count toward the retry limit
@@ -136,7 +136,7 @@ SURFACE_RULES = (*CONVERSATION_RULES, "bounded-work", "harness")
 PREFERENCE_KEYS = (
     "surface.orchestrator_min_phases", "surface.orchestrator_min_children", "surface.orchestrator_min_hours",
     "surface.delegate_high_risk", "surface.orchestrator_on_stacked", "surface.orchestrator_on_other_repo", "surface.orchestrator_on_owner_steers",
-    "approved_emergency", "approved_fast", "below_tier", "design_checkpoints", "dispatch.verify", "escalation.findings", "escalation.max",
+    "approved_emergency", "approved_fast", "below_tier", "design_checkpoints", "dispatch.max_snapshot_age_seconds", "dispatch.verify", "escalation.findings", "escalation.max",
     "context.refresh_tokens", "context.refresh_percent", "evidence", "exhausted_threshold", "implementer_family", "land_hold_hours", "low_threshold", "new_conversations",
     "orchestrator.defaults", "orchestrator.ladder", "orchestrator.max_effort", "orchestrator.max_escalations",
     "orchestrator.phase_effort", "orchestrator.tiers", "orchestrator.unflagged_findings", "pay_per_use", "tier_floors",
@@ -2413,6 +2413,7 @@ def _eval_select_reviewer(
             "candidate": pick[1],
             "provider": pick[1]["provider"],
             "reviewer_stage": pick[0],
+            "reviewer_pick": pick, "reviewer_tier": rt, "implementer": m, "native_review": native_review,
             "provisional": False,
             "resume_iso": None,
         }
@@ -2825,7 +2826,9 @@ def _eval_select_orchestrator(a, catalog, assets, avail, floors, now, ap=None, a
     ignored_line = f"note: ignored for --role orchestrator: {', '.join(ignored)}" if ignored else None
 
     _, same_rungs, switch_rung, extra_notes, info = _compute_orchestrator_ladder(
-        catalog, assets, avail, floors, coord, now, fail_on_low=fail_on_low
+        catalog, assets, avail, floors, coord, now, fail_on_low=fail_on_low,
+        ladder_override=_opt_str(a, "ladder_override") or _opt_list(a, "ladder_override") or None,
+        max_escalations_override=_opt_int(a, "max_escalations_override"),
     )
     tier, floor, stop_rc = info["tier"], info["floor"], info["rc"]
     if stop_rc != 0:
@@ -2866,9 +2869,17 @@ def _eval_select_orchestrator(a, catalog, assets, avail, floors, now, ap=None, a
         lines.extend(_picked_pace_notes(same_rungs[0], len(same_rungs) + bool(switch_rung)))
     lines.extend(_note_lines(extra_notes))
     phase_act = None
+    candidate = same_rungs[0]
     if phase:
-        line, phase_act = _phase_effort(catalog, assets, _orchestrator_prefs(assets)[0], phase, cur, now)
+        line, phase_act, effort = _phase_effort(catalog, assets, _orchestrator_prefs(assets)[0], phase, cur, now)
         lines.append(line)
+        if _opt_str(a, "discovery"):
+            pair, _ = _match_catalog_offer(avail, _catalog_model_resolver(catalog), cur[0], cur[1])
+            phase_candidates, _, _ = candidates(catalog, assets, [pair], 0, floors, now, fail_on_low=fail_on_low)
+            if not phase_candidates:
+                return _stop(3, "stop", "select an eligible base rung before switching phase effort")
+            candidate = {**phase_candidates[0], "effort": effort}
+            phase_act = phase_act or f"stay on {_cand_ref(candidate)}"
     act = phase_act or (
         f"launch the orchestrator on {_dispatch_ref(same_rungs[0])}; "
         "climb the ladder only on an escalation trigger (references/escalation.md)"
@@ -2879,9 +2890,10 @@ def _eval_select_orchestrator(a, catalog, assets, avail, floors, now, ap=None, a
         "kind": "dispatch_orchestrator",
         "lines": lines,
         "action": act,
-        "candidate": same_rungs[0],
+        "candidate": candidate,
         "same_rungs": same_rungs,
         "switch_rung": switch_rung,
+        "max_escalations": info["max_escalations"],
         "tier": tier,
         "provider": same_rungs[0]["provider"],
         "reviewer_stage": None,
@@ -2896,14 +2908,14 @@ def _rung_model(catalog, mid):
 
 
 def _phase_effort(catalog, assets, oprefs, phase, cur, now):
-    """`(line, action)` for the orchestrator's effort at a phase boundary: plan keeps the base rung `cur`, review takes the
+    """`(line, action, effort)` for the orchestrator's effort at a phase boundary: plan keeps the base rung `cur`, review takes the
     next higher rated effort (<= max_effort), supervise the next lower one (never below low); same model and provider.
     `action` is None while `preferences.orchestrator.phase_effort` is off (the line is then a note)."""
     prov, mid, eff = cur
     m = _rung_model(catalog, mid)
     here = _offer_ref(prov, mid, eff)
     if oprefs["phase_effort"] != "on":
-        return f"note: phase effort is off (preferences.orchestrator.phase_effort); stay on {here}", None
+        return f"note: phase effort is off (preferences.orchestrator.phase_effort); stay on {here}", None, eff
     allowed, emerg = _emergency_access(catalog, assets, m, prov, now)
     rated = _rated_efforts(m, emerg, max_effort=oprefs["max_effort"]) if allowed else []
     rank, cur_sc = EFFORT_ORDER.get(eff, 99), _rung_score(m, eff)
@@ -2913,7 +2925,7 @@ def _phase_effort(catalog, assets, oprefs, phase, cur, now):
     elif phase == "supervise":
         new = next((e for e, _ in reversed(rated) if EFFORT_ORDER["low"] <= EFFORT_ORDER.get(e, 99) < rank), eff)
     to = _offer_ref(prov, mid, new)
-    return f"phase effort: {phase} -> {to}", (f"at this phase boundary switch the orchestrator in place to {to}" if new != eff else f"stay on {here}")
+    return f"phase effort: {phase} -> {to}", (f"at this phase boundary switch the orchestrator in place to {to}" if new != eff else f"stay on {here}"), new
 
 
 def select_orchestrator(a, catalog, assets, avail, floors, now, ap=None, assets_exists=False):
@@ -3678,6 +3690,213 @@ def _selection_action(a, plan, decision):
     _action(decision)
 
 
+_DISPATCH_SNAPSHOT_AGE = 60
+_DISPATCH_RECEIPT_EVENT = "dispatch-preflight"
+
+
+def _dispatch_digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def _dispatch_snapshot_age(assets):
+    ttl = _preference(assets, "dispatch.max_snapshot_age_seconds", _DISPATCH_SNAPSHOT_AGE)
+    if not _POSITIVE_INT(ttl):
+        raise ValueError("set preferences.dispatch.max_snapshot_age_seconds to a positive integer")
+    return ttl
+
+
+def _dispatch_state(assets, catalog):
+    # Follow-up bookkeeping can change during selection without changing the decision inputs.
+    selection_state = {key: value for key, value in assets.items() if key in ("providers", "preferences", "harnesses")}
+    return _dispatch_digest([selection_state, catalog])
+
+
+def _dispatch_time(value, now, ttl):
+    stamp = _ts({"ts": value}, require_offset=True)
+    return stamp if stamp and 0 <= (now - stamp).total_seconds() < ttl else None
+
+
+def _dispatch_discovery(path, assets, catalog, now, ttl, harness):
+    raw = _map(_read_json(path))
+    offers = raw.get("offers")
+    if (not isinstance(offers, list) or not offers or not all(isinstance(pair, str) for pair in offers)
+            or bad_available_entries(offers, catalog) or not isinstance(raw.get("harness"), str)
+            or not POOL_ID.fullmatch(raw["harness"]) or (harness and raw["harness"] != harness)):
+        raise ValueError("discovery must name the active harness and list its provider:model offers")
+    stamp = _dispatch_time(raw.get("observed_at"), now, ttl)
+    if stamp is None:
+        raise ValueError("discovery is stale or missing its observation time")
+    return {"harness": raw["harness"], "observed_at": stamp.isoformat(),
+            "offers": sorted(set(_harness_offers(assets, [pair.strip() for pair in offers])))}
+
+
+def _dispatch_retry(a):
+    # Reproduce the selected role and its flags when a handoff has to be refreshed.
+    argv = _opt_list(a, "preflight_argv")
+    if argv:
+        return shlex.join(["orch.py", *argv])
+    return f"orch.py {_opt_str(a, 'cmd', 'launch' if hasattr(a, 'spec') else 'select')} --help"
+
+
+def _dispatch_quota_offers(discovery, observations, assets, catalog, now, ttl):
+    resolve = _catalog_model_resolver(catalog)
+    verified = {}
+    for pair in discovery["offers"]:
+        provider, _, model = pair.partition(":")
+        entry, _, _ = _resolve_offer_model(resolve, model, _provider_config(assets, provider))
+        names = {norm(model), norm(entry["id"])} if entry else {norm(model)}
+        for sample in observations.get(_pool_id(assets, provider), []):
+            observed = _dispatch_time(sample["observed_at"], now, ttl)
+            models = sample["models"]
+            if observed is None or (models is not None and names.isdisjoint(map(norm, models))):
+                continue
+            resets = [_ts({"ts": reset}, require_offset=True) for reset in sample["resets_at"]]
+            expiry = min([observed.timestamp() + ttl, *(reset.timestamp() for reset in resets if reset)])
+            if now.timestamp() < expiry:
+                verified[pair] = expiry
+                break
+    return verified
+
+
+def _dispatch_preflight(a, ap, catalog, now, discovery, ttl, *, eligible=None):
+    """Run probe and select against one discovery observation, reusing bounded quota evidence."""
+    identity = _dispatch_digest(discovery)
+    cache_path = os.path.realpath(ap) + ".dispatch-cache.json"
+    with _file_lock(cache_path + ".lock"):
+        assets = _assets_at(ap, validate=True)
+        state = _dispatch_state(assets, catalog)
+        cached = _usage_cache_read(cache_path)
+        stamp = _dispatch_time(cached.get("observed_at"), now, ttl)
+        if stamp and cached.get("offers") == discovery["offers"] and cached.get("harness") == discovery["harness"] and cached.get("state") == state:
+            verified = {pair: expiry for pair, expiry in _map(cached.get("quota")).items()
+                        if pair in discovery["offers"] and type(expiry) in (float, int) and now.timestamp() < expiry}
+        else:
+            verified = {}
+        if not verified or len(verified) != len(_map(cached.get("quota"))):
+            import contextlib, io
+            observations = {}
+            ns = argparse.Namespace(assets=ap, catalog=_opt_str(a, "catalog"), now=now.isoformat(),
+                                    provider=None, available=",".join(discovery["offers"]), fresh=False,
+                                    low_threshold=None, exhausted_threshold=None)
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    _probe(ns, ap, observations=observations, snapshot_ttl=ttl)
+            except (ValueError, TypeError, RuntimeError) as exc:
+                raise OSError("quota probe unavailable") from exc
+            assets = _assets_at(ap, validate=True)
+            verified = _dispatch_quota_offers(discovery, observations, assets, catalog, now, ttl)
+            state = _dispatch_state(assets, catalog)
+            cache = {"observed_at": now.isoformat(), "harness": discovery["harness"],
+                     "offers": discovery["offers"], "quota": verified, "state": state}
+            _atomic_text(cache_path, json.dumps(cache) + "\n", mode=0o600)
+    offered = discovery["offers"] if eligible is None else eligible
+    a.review_discovery = ",".join(discovery["offers"])
+    a.available = ",".join(pair for pair in offered if pair in verified)
+    unknown = len(set(offered) - verified.keys())
+    if unknown:
+        print(f"quota: unknown for {unknown} offer(s)")
+    if not a.available:
+        raise ValueError("refresh quota evidence, then run " + _dispatch_retry(a))
+    return assets, {"discovery": identity, "state": state, "verified": verified}
+
+
+def _preflight_receipt(a, ap, discovery, snapshot, cand, now, ttl, *, payload=None):
+    requested = f"{cand['provider']}:{_harness_mid(cand)}@{cand['effort']}"
+    offer = requested.rsplit("@", 1)[0]
+    observed = _ts({"ts": discovery["observed_at"]}, require_offset=True)
+    if offer not in snapshot["verified"]:
+        raise ValueError("selected quota is unknown; refresh quota evidence and run " + _dispatch_retry(a))
+    expires = min(snapshot["verified"][offer], observed.timestamp() + ttl)
+    if not _opt_str(a, "now") and datetime.now(timezone.utc).timestamp() >= expires:
+        raise ValueError("refresh discovery and run " + _dispatch_retry(a))
+    receipt = {"event": _DISPATCH_RECEIPT_EVENT, "role": a.role, "ref": _opt_str(a, "ref"),
+               "inputs": {key: getattr(a, key) for key in
+                          ("complexity", "risk", "coordination", "implementer", "ui", "prefer_family", "paths",
+                           "exclude_provider", "fail_on_low", "fallback", "below_tier", "ladder_override",
+                           "max_escalations_override", "phase", "current") if hasattr(a, key)},
+               "requested": requested, "service_tier": cand["service_tier"],
+               "harness": discovery["harness"], "discovery": snapshot["discovery"],
+               "discovery_file": os.path.abspath(a.discovery), "state": snapshot["state"],
+               "assets": os.path.realpath(ap), "catalog": os.path.realpath(_opt_str(a, "catalog") or DEF_CATALOG),
+               "issued_at": now.isoformat(), "expires_at": expires,
+               "retry": _dispatch_retry(a)}
+    if payload is not None:
+        receipt["payload"] = _dispatch_digest(payload)
+    receipt["id"] = _dispatch_digest(receipt)
+    return receipt
+
+
+def _write_preflight(path, receipt, *, spec=None):
+    inputs = [receipt["discovery_file"], receipt["assets"], receipt["catalog"], spec]
+    if any(source and os.path.realpath(path) == os.path.realpath(source) for source in inputs):
+        raise ValueError("choose a receipt file separate from the discovery, assets, catalog and launch spec")
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    _atomic_text(path, json.dumps(receipt, indent=2) + "\n", mode=0o600)
+    return receipt["expires_at"]
+
+
+def _load_preflight_discovery(a, assets, catalog, now, ttl, harness):
+    try:
+        return _dispatch_discovery(a.discovery, assets, catalog, now, ttl, harness)
+    except (OSError, ValueError, RecursionError):
+        raise ValueError("refresh harness discovery in the discovery file and run " + _dispatch_retry(a)) from None
+
+
+def _prepare_preflight(a, ap, catalog, assets, now, harness, *, discovery=None, eligible=None):
+    ttl = _dispatch_snapshot_age(assets)
+    if not harness:
+        raise ValueError("identify the discovery harness and run orch.py --harness <id> " +
+                         _dispatch_retry(a).removeprefix("orch.py "))
+    if discovery is None:
+        discovery = _load_preflight_discovery(a, assets, catalog, now, ttl, harness)
+    if not os.path.isfile(ap):
+        print("quota: unknown (assets file missing)")
+        raise ValueError("initialize a quota source with " + shlex.join(["orch.py", "probe", "--init", "--assets", ap]))
+    try:
+        assets, snapshot = _dispatch_preflight(a, ap, catalog, now, discovery, ttl, eligible=eligible)
+    except OSError:
+        print("quota: unknown (probe unavailable)")
+        raise ValueError("refresh quota evidence, then run " + _dispatch_retry(a)) from None
+    return assets, discovery, snapshot, ttl
+
+
+def _validate_preflight(a, receipt, ap, now, harness, ref, *, payload=None):
+    if receipt.get("id") != _dispatch_digest({key: value for key, value in receipt.items() if key != "id"}):
+        raise ValueError("restore the dispatch preflight with orch.py select --help")
+    retry = "refresh discovery and run " + _map(receipt).get("retry", "orch.py select --help")
+    role = _opt_str(a, "dispatch_role")
+    if role is None or role != receipt.get("role") or harness != receipt.get("harness") or (
+        receipt.get("ref") is not None and receipt["ref"] != ref
+    ):
+        raise ValueError("preflight role, harness or reference mismatch; " + retry)
+    if os.path.realpath(ap) != receipt.get("assets") or os.path.realpath(_opt_str(a, "catalog") or DEF_CATALOG) != receipt.get("catalog"):
+        raise ValueError("preflight configuration mismatch; " + retry)
+    assets = _harness_config().effective_assets(_read_assets(ap, validate=True), harness)
+    ttl = _dispatch_snapshot_age(assets)
+    expiry = receipt.get("expires_at")
+    if type(expiry) not in (float, int) or not now.timestamp() < expiry or not _dispatch_time(receipt.get("issued_at"), now, ttl):
+        raise ValueError("dispatch preflight expired; " + retry)
+    catalog = load_catalog_with_local(receipt["catalog"], ap)
+    try:
+        discovery = _dispatch_discovery(receipt["discovery_file"], assets, catalog, now, ttl, harness)
+        payload_matches = "payload" not in receipt or (payload and _dispatch_digest(_read_json(payload)) == receipt["payload"])
+    except (KeyError, TypeError, OSError, ValueError, RecursionError):
+        raise ValueError("dispatch evidence unavailable; " + retry) from None
+    if _dispatch_digest(discovery) != receipt.get("discovery") or not payload_matches:
+        raise ValueError("dispatch discovery or payload changed; " + retry)
+    if _dispatch_state(assets, catalog) != receipt.get("state"):
+        raise ValueError("dispatch quota or policy changed; " + retry)
+    expected = _dispatch_expected("@", receipt)
+    pair = f"{expected['provider']}:{expected['model']}"
+    if pair not in discovery["offers"]:
+        raise ValueError("the selected offer changed; " + retry)
+    expected["provider"] = _pool_id(assets, expected["provider"])
+    resolve = _dispatch_model_resolver(catalog)
+    if (list(_dispatch_spend(a, catalog, assets, now, expected, expected, resolve))
+            or expected["service_tier"] != _service_tier(catalog, assets, expected["provider"], now)[0]):
+        raise ValueError("dispatch spend policy changed; " + retry)
+
+
 def select(a):
     _begin(a)
     try:
@@ -3688,7 +3907,30 @@ def select(a):
     if _selection_owner_answer(a, plan[0] if plan else None):
         return 0
     gate = _Gate(a, "select")
-    res = _eval_select(a, record_followups=True, manual_reset=True, note_pending=True, gate=gate)
+    stamp = None
+    if _opt_str(a, "discovery"):
+        a.role = _opt_str(a, "role") or ("reviewer" if _opt_str(a, "implementer") else DEFAULT_SELECT_ROLE)
+        ap = _opt_str(a, "assets") or def_assets()
+        now = get_now(_opt_str(a, "now"))
+        try:
+            catalog = load_catalog_with_local(_opt_str(a, "catalog") or DEF_CATALOG, ap)
+            scoped_assets = _assets_at(ap, validate=True)
+            assets, discovery, snapshot, ttl = _prepare_preflight(a, ap, catalog, scoped_assets, now, _CURRENT_HARNESS)
+            res = _eval_select(a, assets_override=assets, record_followups=True, manual_reset=True, note_pending=True, gate=gate)
+            if res["rc"] == 0 and res["candidate"]:
+                receipt = _preflight_receipt(a, ap, discovery, snapshot, res["candidate"], now, ttl)
+                stamp = _write_preflight(a.write_preflight, receipt)
+        except ValueError as exc:
+            gate.hold("preflight-unverified", str(exc))
+            return 2
+        except OSError:
+            gate.hold("preflight-unverified", "restore access to the discovery, assets and receipt paths and run " + _dispatch_retry(a))
+            return 1
+    else:
+        res = _eval_select(a, record_followups=True, manual_reset=True, note_pending=True, gate=gate)
+    if stamp is not None:
+        expires = datetime.fromtimestamp(stamp, timezone.utc).isoformat()
+        print(f"preflight: @{a.write_preflight} (expires {expires})")
     if rule := _opt_str(a, "surface_rule"):
         print(f"surface: {_rule_surface(rule)} ({rule})")
     for line in res["lines"]:
@@ -3710,13 +3952,19 @@ _DISPATCH_FIELDS = ("provider", "model", "effort", "service_tier")
 _DISPATCH_VERIFY = ("check", "off")
 
 
-def _dispatch_expected(value):
-    if value.startswith("@"):
+def _dispatch_receipt(value):
+    if value and value.startswith("@"):
         try:
-            receipt = _map(_read_json(os.path.expanduser(value[1:])))
+            return _map(_read_json(os.path.expanduser(value[1:])))
         except (OSError, ValueError, RecursionError):
-            raise ValueError("pass a readable JSON select receipt with --expected @FILE") from None
-        if receipt.get("event") != "select":
+            raise ValueError("pass a readable JSON receipt with --expected @FILE") from None
+    return {}
+
+
+def _dispatch_expected(value, receipt=None):
+    if value.startswith("@"):
+        receipt = _dispatch_receipt(value) if receipt is None else receipt
+        if receipt.get("event") not in ("select", _DISPATCH_RECEIPT_EVENT):
             raise ValueError("pass a select ledger row with --expected @FILE")
         selection = receipt.get("requested")
         if selection is None:
@@ -3925,6 +4173,17 @@ def dispatch_check_cmd(a):
     try:
         if not a.ref.strip() or not a.ref.isprintable():
             raise ValueError("pass a single-line item label with --ref")
+        if a.payload and not a.before:
+            raise ValueError("use --payload with dispatch-check --before")
+        if a.before:
+            if a.observed is not None or _dispatch_flags(a):
+                raise ValueError("pass the harness observation after dispatch")
+            receipt = _dispatch_receipt(a.expected)
+            if receipt.get("event") != _DISPATCH_RECEIPT_EVENT:
+                raise ValueError("pass --expected @FILE with the receipt from orch.py select --write-preflight FILE")
+            _validate_preflight(a, receipt, ap, now, _CURRENT_HARNESS, a.ref, payload=a.payload)
+            _action("dispatch the selection in the validated preflight receipt now")
+            return 0
         check = _check_dispatch(a, ap, assets, now, _CURRENT_HARNESS)
     except _harness_config().ProviderConfigurationError:
         raise
@@ -4423,7 +4682,7 @@ def _t3_selection_options(catalog, assets, provider, effort_key, effort, tier):
     return options
 
 
-def _validate_launch_spec(spec_path, cli_available, catalog):
+def _validate_launch_spec(spec_path, cli_available, catalog, *, require_available=True):
     if not os.path.isfile(spec_path):
         return [f"spec file not found: {spec_path}"], None
     try:
@@ -4501,9 +4760,12 @@ def _validate_launch_spec(spec_path, cli_available, catalog):
         avail = [x.strip() for x in ra.split(",") if x.strip()]
     elif ra is not None:
         errs.append("available: must be a list of provider:model pairs")
-    if not avail:
+    discovery = spec.get("discovery")
+    if discovery is not None and not _is_str(discovery):
+        errs.append("discovery: must be a non-empty path")
+    if not avail and require_available:
         errs.append("available: provide available in the spec or --available on the CLI")
-    else:
+    if avail and require_available:
         bad_av = bad_available_entries(avail, catalog)
         if bad_av:
             errs.append("available: malformed provider:model entries: " + ", ".join(_show_entry(x) for x in bad_av))
@@ -4571,7 +4833,7 @@ def _validate_launch_spec(spec_path, cli_available, catalog):
         "role": role, "title": title, "repo": spec["repo"].strip() if _is_str(spec.get("repo")) else None,
         "brief_text": brief_text, "rubric": rubric, "ladder": ladder,
         "implementer": raw_impl.strip() if _is_str(raw_impl) else None,
-        "available": avail, "workspace": ws, "caps": caps,
+        "available": avail, "discovery": discovery, "workspace": ws, "caps": caps,
     }
 
 
@@ -4700,7 +4962,8 @@ def launch_cmd(a):
             _action(str(exc))
             return 1
     catalog = load_catalog_with_local(cat_path, ap)
-    errs, parsed = _validate_launch_spec(a.spec, _opt_str(a, "available"), catalog)
+    offline = _opt_bool(a, "no_probe")
+    errs, parsed = _validate_launch_spec(a.spec, _opt_str(a, "available"), catalog, require_available=offline)
     if errs:
         for line in _capped(["error: " + e for e in errs]):
             print(line)
@@ -4722,35 +4985,38 @@ def launch_cmd(a):
     gate = _Gate(a, "launch", "spec-" + _gate_digest(os.path.realpath(a.spec))[:20], root=repo_dir, now=now)
     excluded = set(_opt_list(a, "exclude_provider"))
     assets = _assets_at(ap, validate=True) if os.path.exists(ap) else None
-    avail = _harness_offers(assets, parsed["available"])
-    if not avail:
-        _cleanup_stale_payload(out_path)
-        gate.inputs = {"offers": []}
-        gate.hold("no-offers", "discover a model in a pool exposed by this harness and rerun launch")
-        return 2
-    avail = [pair for pair in avail if pair.partition(":")[0] not in excluded]
-    if role == "reviewer":
-        avail = _review_availability(a, avail, policy)
     pre_notes = []
-    if not _opt_bool(a, "no_probe"):
-        if not os.path.exists(ap):
-            pre_notes.append("note: no assets file: probe skipped (run orch.py probe --init)")
-        else:
-            import contextlib, io
-            probe_ns = argparse.Namespace(
-                assets=ap, catalog=cat_path, now=_opt_str(a, "now"), provider=None,
-                low_threshold=None, exhausted_threshold=None, available=",".join(avail), fresh=False, full=False,
-            )
-            try:
-                with contextlib.redirect_stdout(io.StringIO()):
-                    p_rc = _probe(probe_ns, ap)
-                if p_rc:
-                    pre_notes.append(f"note: probe failed (exit {p_rc}); resolving on the last known quota")
-            except Exception as exc:
-                reason = str(exc).splitlines()[0][:80] if str(exc) else exc.__class__.__name__
-                pre_notes.append(f"note: probe failed ({reason}); resolving on the last known quota")
+    discovery = snapshot = ttl = None
+    if offline:
+        avail = _harness_offers(assets, parsed["available"])
+        if not avail:
+            _cleanup_stale_payload(out_path)
+            gate.inputs = {"offers": []}
+            gate.hold("no-offers", "discover a model in a pool exposed by this harness and rerun launch")
+            return 2
+        avail = [pair for pair in avail if pair.partition(":")[0] not in excluded]
+        if role == "reviewer":
+            avail = _review_availability(a, avail, policy)
+    else:
+        a.discovery = _opt_str(a, "discovery") or (
+            os.path.join(os.path.dirname(a.spec), parsed["discovery"]) if parsed["discovery"] else None)
+        if not a.discovery:
+            _cleanup_stale_payload(out_path)
+            gate.hold("preflight-unverified", f"save current harness discovery, then run {_dispatch_retry(a)} --discovery FILE")
+            return 2
+        try:
+            harness = "codex" if is_codex else _CURRENT_HARNESS or "t3"
+            ttl = _dispatch_snapshot_age(assets)
+            discovery = _load_preflight_discovery(a, assets, catalog, now, ttl, harness)
+            eligible = _review_availability(a, discovery["offers"], policy) if role == "reviewer" else discovery["offers"]
+            assets, _, snapshot, ttl = _prepare_preflight(a, ap, catalog, assets, now, harness,
+                                                         discovery=discovery, eligible=eligible)
+            avail = a.available.split(",")
+        except ValueError as exc:
+            _cleanup_stale_payload(out_path)
+            gate.hold("preflight-unverified", str(exc))
+            return 2
 
-    assets = _assets_at(ap, validate=True) if os.path.exists(ap) else None
     floors = {**FLOORS, **(_preference(assets, "tier_floors") or {})}
     rubric = parsed["rubric"]
     if role != "orchestrator":
@@ -4774,7 +5040,32 @@ def launch_cmd(a):
 
     same_rungs, switch_rung, max_esc, notes, rev_pick, rev_rt, rev_impl = [], None, 2, [], None, None, None
     native_review = False
-    if role == "orchestrator":
+    stage_action = None
+    if discovery is not None:
+        a.role, a.implementer = role, parsed["implementer"]
+        a.coordination = rubric["coordination"] if role == "orchestrator" else None
+        a.complexity, a.risk = (None, None) if role == "orchestrator" else (complexity, risk)
+        a.fail_on_low = a.ui = False
+        a.ladder_override = parsed["ladder"]
+        a.max_escalations_override = parsed["caps"]["max_escalations"]
+        result = _eval_select(a, assets_override=assets, record_followups=False, manual_reset=True)
+        cand = result["candidate"]
+        for line in result["lines"]:
+            print(line)
+        if result["rc"] or not cand or result["kind"] not in ("stage", "dispatch", "dispatch_reviewer", "dispatch_orchestrator"):
+            _cleanup_stale_payload(out_path)
+            gate.retry_after = result.get("resume_iso")
+            gate.hold("no-dispatchable-model", result["action"])
+            return result["rc"] or 3
+        if result["kind"] == "stage":
+            stage_action = result["action"]
+            print(stage_action)
+        same_rungs, switch_rung = result.get("same_rungs", []), result.get("switch_rung")
+        max_esc = result.get("max_escalations", 2)
+        rev_pick, rev_rt, rev_impl = (result.get(key) for key in ("reviewer_pick", "reviewer_tier", "implementer"))
+        native_review = result.get("native_review", False)
+        role_head = f"role: {role} · {complexity}/{risk} · tier {rev_rt or result.get('tier') or TIER[complexity][risk]}"
+    elif role == "orchestrator":
         cand, same_rungs, switch_rung, notes, info = _compute_orchestrator_ladder(
             catalog, assets, avail, floors, rubric["coordination"], now,
             ladder_override=parsed["ladder"], max_escalations_override=parsed["caps"]["max_escalations"],
@@ -4834,6 +5125,9 @@ def launch_cmd(a):
 
     header_lines = _build_launch_header(role, cand, same_rungs, switch_rung, max_esc, parsed["caps"], ws, rubric_str, complexity, risk, deg_line=deg_header,
                                         thresholds=(_escalation_prefs(assets)["findings"], _orchestrator_prefs(assets)[0]["unflagged_findings"]))
+    if stage_action:
+        header_lines.append(stage_action)
+        header_lines.append("Re-run dispatch preflight at the phase boundary before switching.")
     if role == "implementer":
         mode = _worker_self_review(_map(assets), policy)
         header_lines.append(f"worker self-review: {mode} (references/brief-template.md)")
@@ -4878,14 +5172,36 @@ def launch_cmd(a):
             _action(str(exc))
             return 1
         if run_resume is not None:
-            gate.passed()
-            return _run_scheduled_codex_resume(resume, payload)
+            if discovery is None:
+                gate.hold("preflight-unverified", "run the scheduled launch with a fresh --discovery FILE")
+                return 2
+            try:
+                receipt = _preflight_receipt(a, ap, discovery, snapshot, cand, now, ttl)
+                a.dispatch_role = role
+                def validate():
+                    _validate_preflight(a, receipt, ap, get_now(_opt_str(a, "now")), "codex", None)
+                    gate.passed()
+
+                return _run_scheduled_codex_resume(resume, payload, validate)
+            except ValueError as exc:
+                gate.hold("preflight-unverified", str(exc))
+                return 2
     try:
-        if os.path.dirname(os.path.abspath(out_path)):
-            os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
-        with open(out_path, "w", encoding="utf-8") as fh:
-            json.dump(payload, fh, indent=2)
-            fh.write("\n")
+        if discovery is not None and any(os.path.realpath(out_path) == os.path.realpath(source) for source in
+                                         (a.discovery, a.spec, ap, cat_path)):
+            raise ValueError("pass an output path separate from the discovery, assets, catalog and launch spec")
+        os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+        if discovery is not None:
+            receipt_path = out_path + ".preflight.json"
+            receipt = _preflight_receipt(a, ap, discovery, snapshot, cand, now, ttl, payload=payload)
+            expiry = _write_preflight(receipt_path, receipt, spec=a.spec)
+        _atomic_text(out_path, json.dumps(payload, indent=2) + "\n", mode=0o600)
+        if discovery is not None:
+            print(f"preflight: @{receipt_path} (expires {datetime.fromtimestamp(expiry, timezone.utc).isoformat()})")
+    except ValueError as exc:
+        _cleanup_stale_payload(out_path)
+        _action(str(exc))
+        return 2
     except OSError as exc:
         reason = exc.strerror or str(exc)
         print(f"error: cannot write payload to {out_path}: {reason}")
@@ -4931,7 +5247,10 @@ def launch_cmd(a):
         print("note: the log: line omits " + ", ".join(lost) + " to fit; add them when you run it")
     print(log_line)
     review_tail = _reviewer_action_suffix(rev_pick, rev_impl, native_review) if rev_pick else ""
-    verify = f"run dispatch-check with the launch observation and requested selection{review_tail}"
+    if offline:
+        _action("inspect the offline payload; use fresh discovery to prepare a dispatch")
+        return 0
+    verify = f"run dispatch-check with the launch observation and preflight receipt{review_tail}"
     act_full = f"call t3_thread_launch with the JSON in {out_path}; then {verify}"
     if len("action: " + act_full) > 350:
         act_full = f"call t3_thread_launch with the JSON in the payload: path above; then {verify}"
@@ -4950,7 +5269,7 @@ def _validate_scheduled_codex_assets(path):
             raise ValueError("use the block-form providers list from assets.example.yaml for a writable quota probe")
 
 
-def _run_scheduled_codex_resume(thread_id, payload):
+def _run_scheduled_codex_resume(thread_id, payload, validate):
     env = os.environ.copy()
     if home := payload.get("codexHome"):
         env["CODEX_HOME"] = home
@@ -4961,6 +5280,11 @@ def _run_scheduled_codex_resume(thread_id, payload):
         if (row.get("status"), row.get("last_run_outcome")) != ("idle", "quota"):
             _action("check the session's current status before manually continuing it")
             return 0
+    except (OSError, ValueError):
+        _action("check the session's local rollout before manually continuing it")
+        return 1
+    validate()
+    try:
         argv = payload["argv"]
         print("run: " + shlex.join(argv[:-1]) + " '<continuation>'", flush=True)
         result = subprocess.run(argv, cwd=payload["cwd"], env=env, stdin=subprocess.DEVNULL)
@@ -6392,7 +6716,7 @@ def probe(a):
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
-def _probe(a, ap, cache_home=None, unsaved=False):
+def _probe(a, ap, cache_home=None, unsaved=False, *, observations=None, snapshot_ttl=None):
     now = get_now(a.now)
     catalog_path = a.catalog or DEF_CATALOG
     catalog = load_catalog_with_local(catalog_path, ap) if os.path.exists(catalog_path) else {"models": []}
@@ -6558,12 +6882,24 @@ def _probe(a, ap, cache_home=None, unsaved=False):
             ttl = _preference(assets, "usage_cache_ttl_seconds")
             ttl = ttl if isinstance(ttl, (int, float)) and not isinstance(ttl, bool) and ttl >= 0 else USAGE_CACHE_TTL
             cache_dir = os.path.join(os.path.dirname(os.path.abspath(cache_home or ap)), "usage-cache")
-            cfg = {**cfg, "_cache_dir": cache_dir, "_fresh": _opt_bool(a, "fresh"), "_cache_ttl": ttl}
+            cfg = {**cfg, "_cache_dir": cache_dir, "_fresh": _opt_bool(a, "fresh"),
+                   "_cache_ttl": min(ttl, snapshot_ttl) if snapshot_ttl is not None else ttl}
         result, err = fn(cfg, now, catalog) if kind == "antigravity" else fn(cfg, now)
         if err:
             emit(f"{pid}: {err}")
             tally["unverified"] = tally.get("unverified", 0) + 1
             continue
+
+        if observations is not None:
+            samples = result.get("groups", [result])
+            observations[pid] = [
+                {"observed_at": sample.get("observed_at") or result.get("observed_at")
+                 or (None if kind == "codex" else now.isoformat()),
+                 "resets_at": [w.get("resets_at") for w in _sampled_windows(sample)] or [sample.get("resets_at")],
+                 "models": sample.get("models")}
+                for sample in samples if all(_window_usage(window) is not None
+                                             for window in (_sampled_windows(sample) or [sample]))
+            ]
 
         # Keep the sampled threshold for recovery checks, but cap threshold-only exhaustion on resettable pools.
         manual_reset = p.get("manual_reset") is True
@@ -10749,14 +11085,17 @@ def _refusal_select(a, role):
         tokens = shlex.split(raw)
     except ValueError as exc:
         raise ValueError(f"--select: {exc}")
-    head = next((i for i, t in enumerate(tokens) if t.startswith("-")), len(tokens))
-    if "select" in tokens[:head]:  # drop a leading `[python3 ]orch.py select` prefix; keep every argument as given
-        tokens = tokens[tokens.index("select") + 1:]
+    program = next((i + 1 for i, token in enumerate(tokens[:2]) if os.path.basename(token) == "orch.py"), 0)
+    tokens = tokens[program:]
+    if not program and tokens[:1] != ["select"]:
+        tokens = ["select", *tokens]
     with redirect_stderr(io.StringIO()):
         try:
-            build_parser().parse_args(["select", *tokens, "--role", role])
+            parsed = build_parser().parse_args([*tokens, "--role", role])
         except SystemExit:
-            raise ValueError("--select must hold the original select arguments, including --available")
+            parsed = None
+    if parsed is None or parsed.cmd != "select":
+        raise ValueError("--select must hold the original select arguments, including its discovery inputs")
     return tokens
 
 
@@ -10851,7 +11190,7 @@ def _refusal_failure(a, path, repo_dir, assets, now, ref, evidence, family=None)
         _action(f"retry on the same provider instance {where}: {brief}; use the new attempt's --run-id if it refuses")
     else:
         excludes = "".join(" " + shlex.join(["--exclude-provider", p]) for p in sorted(refused))
-        rerun = (f"run orch.py {shlex.join(['select', *original, '--role', role])}{excludes}" if original is not None
+        rerun = (f"run orch.py {shlex.join([*original, '--role', role])}{excludes}" if original is not None
                  else f"rerun the original orch.py select for this item with the same inputs plus --role {role}{excludes}")
         if not _FULL and len(rerun) > REFUSAL_COMMAND_CHARS:
             names = sorted(refused)
@@ -11920,6 +12259,7 @@ def _process_preference_errors(assets):
     retro = _PROCESS_MAPS["Retro"]
     fields = (
         ("dispatch.verify", _preference(assets, "dispatch.verify"), _DISPATCH_VERIFY.__contains__, "check or off"),
+        ("dispatch.max_snapshot_age_seconds", _preference(assets, "dispatch.max_snapshot_age_seconds"), _POSITIVE_INT, "positive integer"),
         ("context.refresh_tokens", _preference(assets, "context.refresh_tokens"),
          lambda v: v == "auto" or _POSITIVE_INT(v), "positive integer, auto, or null"),
         ("context.refresh_percent", _preference(assets, "context.refresh_percent"), _CONTEXT_PERCENT, "integer from 1 to 100 or null"),
@@ -14652,6 +14992,10 @@ def _dispatch_receipts(path):
         or (key.startswith("milestone-") and
             (not _BOOL(record.get("report")) or not isinstance(record.get("event"), dict)
              or not isinstance(record.get("before"), dict) or not isinstance(record.get("changes"), dict)))
+        or ("awaiting_preflight" in record and not _BOOL(record["awaiting_preflight"]))
+        or ("preflight" in record and (not isinstance(record["preflight"], dict)
+            or any(not isinstance(record["preflight"].get(field), str)
+                   for field in ("expected", "harness", "role", "discovery"))))
         or ("applied" in record and not _BOOL(record["applied"]))
         or ("retired" in record and record["retired"] not in ("item closed", "no child found"))
         or (key.startswith("complete-") and
@@ -14697,15 +15041,15 @@ def _reconcile_dispatch(key):
     return "reconcile the printed dispatch request with the harness before sending again"
 
 
-def _item_dispatch(a, plan, row, changes, options, now, gate):
+def _item_dispatch(a, plan, row, changes, options, now, gate, preflight):
     try:
-        return _item_dispatch_decision(a, plan, row, changes, options, now, gate)
+        return _item_dispatch_decision(a, plan, row, changes, options, now, gate, preflight)
     except ValueError:
         gate.hold("dispatch-guard")
         raise
 
 
-def _item_dispatch_decision(a, plan, row, changes, options, now, gate):
+def _item_dispatch_decision(a, plan, row, changes, options, now, gate, preflight):
     path, item = plan["path"], row["id"]
     key = _dispatch_key(plan, row, a.dispatch)
     receipts = _dispatch_receipts(path)
@@ -14742,24 +15086,38 @@ def _item_dispatch_decision(a, plan, row, changes, options, now, gate):
         if record is not None:
             if reason := record.get("retired") or ("item closed" if closed else None):
                 return f"none; dispatch retired ({reason})"
-            gate.hold("dispatch-reconcile")
-            return _reconcile_dispatch(key)
-        if pending := _pending_dispatch(receipts, plan, options, item):
-            gate.hold("dispatch-reconcile")
-            return _reconcile_dispatch(pending[0][0])
-        _project_items(_item_rows(plan), options)
-        if row["readiness"] not in ("ready", "active"):
-            raise ValueError("resolve the item's recorded blockers before dispatch")
-        receipts[key] = {"item": item, "step": a.dispatch, "state": row["state"]}
+            if not record.get("awaiting_preflight") or preflight is None:
+                gate.hold("dispatch-reconcile")
+                return _reconcile_dispatch(key)
+            _project_items(_item_rows(plan), options)
+            if row["readiness"] not in ("ready", "active"):
+                raise ValueError("resolve the item's recorded blockers before dispatch")
+        else:
+            if pending := _pending_dispatch(receipts, plan, options, item):
+                gate.hold("dispatch-reconcile")
+                return _reconcile_dispatch(pending[0][0])
+            _project_items(_item_rows(plan), options)
+            if row["readiness"] not in ("ready", "active"):
+                raise ValueError("resolve the item's recorded blockers before dispatch")
+            record = receipts[key] = {"item": item, "step": a.dispatch, "state": row["state"],
+                                      "awaiting_preflight": True}
+        if preflight is not None:
+            record.pop("awaiting_preflight")
+            record["preflight"] = preflight
         _write_dispatch_receipts(path, receipts)
-        gate.passed()
+        if preflight is None:
+            gate.hold("dispatch-preflight")
+        else:
+            gate.passed()
         print(f"request: {key}")
         command = _orch_command(a, "item", path, item, "--dispatch", a.dispatch,
                                 "--thread=<child-id>", "--thread-harness=<harness>", "--worker-run=<run-id>",
-                                "--expected=<P:M@E,tier>", "--observed=<file>",
-                                preserve=("assets", "repo"))
-        return ("dispatch with the printed request ID; fill the selection and returned values (omit unavailable run or observation), "
-                "then run " + command)
+                                *(("--expected=<P:M@E,tier>",) if preflight is None else ()),
+                                "--observed=<file>", preserve=("assets", "catalog", "repo"))
+        if preflight is not None:
+            return "dispatch the validated selection with the request ID, then run " + command
+        print("record existing child: " + command)
+        return "run orch.py select --discovery FILE --write-preflight FILE for the role before sending this request"
     if record is None:
         raise ValueError("prepare the dispatch with item --dispatch before recording a child")
     thread = a.thread[0]
@@ -14804,6 +15162,7 @@ def _dispatch_assignment(row, record, thread, harness, changes, options):
 
 def _record_dispatch_worker(receipts, key, worker, harness, run):
     record = receipts.pop(key)
+    record.pop("awaiting_preflight", None)
     record["thread"] = worker
     if run:
         record.update(harness=harness, run=run)
@@ -15394,10 +15753,11 @@ def item_cmd(a):
     path = _item_path(a, a.item if mode else a.plan, ap)
     try:
         changes = _item_changes(a, options["thread_id_max_chars"])
-        if (a.expected is not None or a.observed is not None or a.pay_per_use_approved or _dispatch_flags(a)) and (
-            not a.dispatch or not a.thread or a.expected is None
-        ):
-            raise ValueError("use --expected and any observation with item --dispatch STEP --thread ID")
+        if (a.expected is not None or a.observed is not None or a.pay_per_use_approved or _dispatch_flags(a)
+                or a.dispatch_role is not None) and not a.dispatch:
+            raise ValueError("pass the preflight receipt or observation with item --dispatch STEP")
+        if not a.thread and (a.observed is not None or _dispatch_flags(a)):
+            raise ValueError("pass the observation with item --dispatch STEP --thread ID")
         retired = 0
         report = None
         if a.relayed_from is not None:
@@ -15472,8 +15832,7 @@ def item_cmd(a):
                     or (a.thread is not None and (len(a.thread) != 1 or not changes["threads"]))
                     or (a.state is not None and _state_kind(a.state, options) != "in-progress")):
                 raise ValueError("use --dispatch STEP with an optional single --thread and in-progress --state")
-            check = (_check_dispatch(a, ap, assets, now, a.thread_harness or _CURRENT_HARNESS,
-                                     worker=a.thread[0], run=a.worker_run) if a.expected is not None else None)
+            check = None
             os.stat(path)
             with _file_lock(path + ".items.lock"):
                 plan = _read_plan(path, strict=True)
@@ -15485,7 +15844,31 @@ def item_cmd(a):
                     raise ValueError("dispatch using an existing explicit item ID")
                 gate = _plan_gate(a, "item-dispatch", path, row["id"], assets=assets,
                                   repo=_plan_repo(plan, options), now=now)
-                decision = _item_dispatch(a, plan, row, changes, options, now, gate)
+                harness = a.thread_harness or _CURRENT_HARNESS
+                preflight = None
+                if a.thread:
+                    record = _dispatch_receipts(path).get(_dispatch_key(plan, row, a.dispatch), {})
+                    if bound := record.get("preflight"):
+                        if harness != bound["harness"] or (a.expected and _dispatch_expected(a.expected) != _dispatch_expected(bound["expected"])):
+                            raise ValueError("record the child with the reserved preflight harness and selection")
+                        a.expected = bound["expected"]
+                    if a.expected is not None:
+                        check = _check_dispatch(a, ap, assets, now, harness, worker=a.thread[0], run=a.worker_run)
+                    elif a.observed is not None or _dispatch_flags(a):
+                        raise ValueError("pass --expected with the observation when there is no reserved selection")
+                elif a.expected is not None or a.dispatch_role is not None:
+                    try:
+                        receipt = _dispatch_receipt(a.expected)
+                        if receipt.get("event") != _DISPATCH_RECEIPT_EVENT:
+                            raise ValueError("pass the preflight receipt with --expected @FILE")
+                        _validate_preflight(a, receipt, ap, now, harness, row["id"])
+                    except ValueError:
+                        gate.hold("dispatch-preflight")
+                        raise
+                    preflight = {"expected": receipt["requested"] + "," + receipt["service_tier"],
+                                 "harness": harness, "role": receipt["role"], "discovery": receipt["discovery"],
+                                 "id": receipt["id"], "expires_at": receipt["expires_at"]}
+                decision = _item_dispatch(a, plan, row, changes, options, now, gate, preflight)
             if check is not None:
                 success = decision + " and verified" if check[0] == "ok" else decision
                 rc, decision = _dispatch_result(a, ap, assets, now, check, row["id"],
@@ -16348,9 +16731,9 @@ EXAMPLES = {  # one example per subcommand, shown at the end of `<command> --hel
     "probe": "probe --available claude:claude-opus-5-5",
     "surface": "surface --phases 3 --children 4",
     "classify": "classify --size 2 --uncertainty 1 --deps 2 --consequences 1 --verification 1 --coordination 2",
-    "select": "select --complexity standard --risk low --available claude:claude-opus-5-5,codex:gpt-6-2-sol",
+    "select": "select --complexity standard --risk low --discovery offers.json --write-preflight preflight.json",
     "dispatch-check": "dispatch-check --harness t3 --ref PR-42 --expected codex:gpt-6.2-sol@high --observed result.json",
-    "launch": "launch task.launch.yaml --available codex:gpt-6.2-sol,claudeAgent:claude-opus-5-5",
+    "launch": "launch task.launch.yaml --discovery offers.json",
     "schedule-codex": "schedule-codex board orchestration-board --calendar hourly",
     "defer": "defer --ref PR-42 --role implementer --complexity standard --risk low --available claude:claude-opus-5-5,codex:gpt-6-2-sol",
     "followups": "followups --due --available claude:claude-opus-5-5",
@@ -16407,6 +16790,10 @@ class _ArgumentHelp(argparse.RawDescriptionHelpFormatter):
             import textwrap
             return textwrap.wrap(text, width, break_long_words=False, break_on_hyphens=False)
         return super()._split_lines(text, width)
+
+
+def _select_has_inputs(a):
+    return (a.available is not None and not a.write_preflight) or bool(a.discovery and a.write_preflight)
 
 
 class _ArgumentParser(argparse.ArgumentParser):
@@ -16468,9 +16855,11 @@ class _ArgumentParser(argparse.ArgumentParser):
 
     def parse_args(self, args=None, namespace=None):
         parsed, extras = self.parse_known_args(args, namespace)
-        if not extras:
-            return parsed
         command = getattr(parsed, "cmd", None)
+        if not extras:
+            if command == "select" and not _select_has_inputs(parsed):
+                self.error("select needs --discovery FILE and --write-preflight FILE, or --available for planning")
+            return parsed
         message = "unrecognized arguments: " + " ".join(extras)
         if command == "item" and parsed.item == "add" and len(extras) == 1 and not extras[0].startswith("-"):
             corrected = self._item_add_example(parsed, extras[0])
@@ -16562,7 +16951,9 @@ def _parse_example(args):
         parsed, extras = parser.parse_known_args(args)
     except (argparse.ArgumentError, _EmptyPathOption):
         return None
-    return None if extras else parsed
+    if extras or (parsed.cmd == "select" and not _select_has_inputs(parsed)):
+        return None
+    return parsed
 
 
 def _dispatch_arguments(parser, *, standalone):
@@ -16570,7 +16961,8 @@ def _dispatch_arguments(parser, *, standalone):
         return help_text if standalone else argparse.SUPPRESS
 
     parser.add_argument("--expected", required=standalone, metavar="P:M@E[,TIER]|@RECEIPT",
-                        help=show("selection from select or a JSON select ledger row"))
+                        help=show("expected settings or receipt"))
+    parser.add_argument("--dispatch-role", choices=VALID_ROLES, metavar="ROLE", help=show("role from the preflight receipt"))
     parser.add_argument("--observed", metavar="FILE|-", help=show("harness JSON file or stdin"))
     parser.add_argument("--ledger", metavar="FILE", help=show("ledger path (defaults to ledger.jsonl next to assets)"))
     parser.add_argument("--pay-per-use-approved", action="store_true", help=show("owner approved metered spend for this selection"))
@@ -16646,11 +17038,13 @@ def build_parser():
             p.add_argument("--approved", action="store_true", help="owner already authorized this conversation")
         if n in ("select", "log"):
             p.add_argument("--surface-rule", choices=SURFACE_RULES, metavar="RULE",
-                           help=argparse.SUPPRESS if n == "log" else "from surface")
+                           help=argparse.SUPPRESS)
         if n == "dispatch-check":
             p.add_argument("--ref", required=True, help="item label")
             p.add_argument("--harness", dest="current_harness", default=argparse.SUPPRESS, help="harness that reported the observation")
             p.add_argument("--resumed", action="store_true", help="resolve a mismatch in the existing thread")
+            p.add_argument("--before", action="store_true", help="validate a preflight receipt before dispatch")
+            p.add_argument("--payload", metavar="FILE", help="prepared launch payload to check with --before")
             _dispatch_arguments(p, standalone=True)
         if n == "select":
             p.add_argument("--plan", metavar="FILE", help=argparse.SUPPRESS)
@@ -16660,7 +17054,10 @@ def build_parser():
             p.add_argument("--complexity", choices=list(TIER))
             p.add_argument("--risk", choices=["low", "medium", "high"])
             p.add_argument("--coordination", type=int, choices=[0, 1, 2])
-            p.add_argument("--available", required=True)
+            inputs = p.add_mutually_exclusive_group()
+            inputs.add_argument("--available", help=argparse.SUPPRESS)
+            inputs.add_argument("--discovery", metavar="FILE", help="timestamped JSON discovery for dispatch preflight")
+            p.add_argument("--write-preflight", metavar="FILE", help="write the dispatch preflight receipt")
             p.add_argument("--ui", action="store_true")
             p.add_argument("--prefer-family")
             p.add_argument("--fallback", choices=list(VALID_UI_FALLBACK))
@@ -16674,7 +17071,8 @@ def build_parser():
             p.add_argument("--plans-dir", metavar="DIR", help="board root for a managed plan")
             p.add_argument("spec", help="path to <name>.launch.yaml")
             p.add_argument("--available", help="comma-separated provider:model pairs (overrides spec available)")
-            p.add_argument("--no-probe", action="store_true", help="skip quota refresh before resolving the model")
+            p.add_argument("--discovery", metavar="FILE", help="timestamped harness discovery (overrides the spec path)")
+            p.add_argument("--no-probe", action="store_true", help="render an offline payload without a preflight receipt")
             p.add_argument("--out", metavar="FILE", help="output JSON path (default: <spec without .launch.yaml>.payload.json)")
             p.add_argument("--conversation-language", metavar="TAG", help="owner language when assets omit it")
             p.add_argument("--harness", choices=("codex", "t3"), default="t3", help="payload format (default: t3)")
@@ -17123,6 +17521,8 @@ def main():
         help_command = shlex.join(["python3", os.path.join(HERE, "orch.py"), command, "--help"])
         print(f"error: 1 problem(s); action: supply a non-empty path to {flag}; see {help_command}")
         return 1
+    if a.cmd in ("select", "launch"):
+        a.preflight_argv = list(sys.argv[1:])
     bad = _expand_available(a)
     if bad:
         print(f"error: --available file {_show_entry(bad)}" + ("" if bad.endswith(")") else " is not readable"))
@@ -17130,6 +17530,8 @@ def main():
         return 1
     _CURRENT_HARNESS = _harness_config().detect_harness(a.current_harness, os.environ,
                                                         getattr(a, "capabilities_discovery", False))
+    if a.cmd == "launch" and not a.no_probe:
+        _CURRENT_HARNESS = "codex" if a.harness == "codex" else _CURRENT_HARNESS or "t3"
     available = _opt_str(a, "available")
     a.discovery_supplied = available is not None
     if available is not None:

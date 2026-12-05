@@ -53,12 +53,12 @@ On `action: recover orchestrator quota`, read the stopped run and confirm the th
 
 Use a `<name>.launch.yaml` spec (`assets/orchestrator.launch.example.yaml`) whenever you open a new top-level conversation for an **orchestrator**, or for an **implementer** or **reviewer** that runs as its own top-level conversation (`surface: conversation` in `references/harnesses.md`). Store real specs and briefs in `~/.config/agent-orchestration/plans/` (outside git).
 
-Use the [example spec](../assets/orchestrator.launch.example.yaml) as a starting point. Supply current `provider:model` discovery in the spec’s `available` list or via `orch.py launch --available <pairs>`. A nonempty list is required. Pass the implementing model in `implementer` for a reviewer.
+Use the [example spec](../assets/orchestrator.launch.example.yaml) as a starting point. Supply the [discovery JSON](harnesses.md#dispatch-preflight) via `--discovery FILE` or a `discovery` path relative to the spec. Pass the implementing model in `implementer` for a reviewer.
 
 ## Launch and header contract
 
 1. **Resolve**: run `scripts/orch.py launch <spec>` and follow its `action:` line.
-2. **Dispatch**: use the generated payload for T3 Code. On other harnesses, pass its message and selected settings to the [new-conversation tool](harnesses.md#harness-matrix). [Verify dispatch](harnesses.md#verify-dispatch) with the tuple and tier from `requested:` and the item ref from `log:`.
+2. **Dispatch**: use the generated payload for T3 Code. On other harnesses, pass its message and selected settings to the [new-conversation tool](harnesses.md#harness-matrix). Use the adjacent `.preflight.json` with `dispatch-check --expected @FILE`. For a delayed launch, add `--before --dispatch-role <role> --payload <payload.json>` to validate before sending.
 3. **Phase-boundary header**: at each phase boundary, the launched orchestrator repeats the launch header updated with the active rung and remaining escalations and budget.
 4. **Phase receipts**: run the printed selection log. Use the header's closure command with `--outcome` at phase end. Add `--handback` for a handback. Use the same phase ref for the supervisor in snapshots. Inspect the result with `history --role orchestrator` and `ledger-check`.
 
