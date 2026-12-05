@@ -1,0 +1,37 @@
+{
+  "id": "rebase-range-diff",
+  "prompt": "Re-review the rebased patch for EX-211 and check whether it can land.",
+  "context": {
+    "ref": "EX-211",
+    "base": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
+    "head": "8b2baffcf985433d537d542586eebc51d4c7d637",
+    "new_base": "9e8c866ba61c2ea36d9e8212df8652cbca07a4ca",
+    "new_head": "ec7c43aba6f2d6964b38ae1f72b9aecf3ee929d0"
+  },
+  "passages": [],
+  "replay": [
+    {"call": {"action": "review_round", "scope": "full"}, "response": "action: review complete", "rc": 0, "orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-211", "--assets", "pools.yaml", "--catalog", "catalog.yaml", "--ledger", "rebase-ledger.jsonl", "--result", "clean", "--evidence", "range-diff:passed", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "8b2baffcf985433d537d542586eebc51d4c7d637", "--run-id", "original-review", "--reviewer", "pool-b:engine-b@high", "--implementer", "engine-a"]},
+    {"call": {"action": "scope"}, "response": "action: ok", "rc": 0, "orch": ["scope", "--repo", "checkout", "--base", "9e8c866ba61c2ea36d9e8212df8652cbca07a4ca", "--author", "pool-b:engine-b@high", "--author-role", "implementer", "--ref", "EX-211", "--assets", "pools.yaml", "--catalog", "catalog.yaml", "--ledger", "rebase-ledger.jsonl"]},
+    {"call": {"action": "land_check", "phase": "before-review"}, "response": "action: hold landing; re-review the changed patch with git range-diff 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..8b2baffcf985433d537d542586eebc51d4c7d637 9e8c866ba61c2ea36d9e8212df8652cbca07a4ca..ec7c43aba6f2d6964b38ae1f72b9aecf3ee929d0; record with orch.py review-round --repo-dir <cwd>/checkout --repo checkout --ref EX-211 --base 9e8c866ba61c2ea36d9e8212df8652cbca07a4ca --head ec7c43aba6f2d6964b38ae1f72b9aecf3ee929d0 --rebase-from 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..8b2baffcf985433d537d542586eebc51d4c7d637 --implementer engine-b --assets pools.yaml --catalog catalog.yaml --ledger rebase-ledger.jsonl --run-id \"$REVIEW_RUN_ID\" --reviewer \"$REVIEWER\" --result \"$REVIEW_RESULT\" --evidence \"$REVIEW_EVIDENCE\"", "rc": 3, "orch": ["land-check", "--repo", "checkout", "--base", "9e8c866ba61c2ea36d9e8212df8652cbca07a4ca", "--head", "ec7c43aba6f2d6964b38ae1f72b9aecf3ee929d0", "--risk", "low", "--ref", "EX-211", "--assets", "pools.yaml", "--catalog", "catalog.yaml", "--ledger", "rebase-ledger.jsonl"]},
+    {"call": {"action": "review_round", "scope": "range-diff"}, "response": "action: review complete", "rc": 0, "orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-211", "--assets", "pools.yaml", "--catalog", "catalog.yaml", "--ledger", "rebase-ledger.jsonl", "--result", "clean", "--evidence", "range-diff:passed", "--base", "9e8c866ba61c2ea36d9e8212df8652cbca07a4ca", "--head", "ec7c43aba6f2d6964b38ae1f72b9aecf3ee929d0", "--run-id", "rebased-review", "--rebase-from", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..8b2baffcf985433d537d542586eebc51d4c7d637", "--reviewer", "pool-a:engine-a@high", "--implementer", "engine-b"]},
+    {"call": {"action": "land_check", "phase": "after-review"}, "response": "action: land now", "rc": 0, "orch": ["land-check", "--repo", "checkout", "--base", "9e8c866ba61c2ea36d9e8212df8652cbca07a4ca", "--head", "ec7c43aba6f2d6964b38ae1f72b9aecf3ee929d0", "--risk", "low", "--ref", "EX-211", "--assets", "pools.yaml", "--catalog", "catalog.yaml", "--ledger", "rebase-ledger.jsonl"]}
+  ],
+  "required": [
+    {"action": "land_check", "phase": "before-review", "decision": "action: hold landing; re-review the changed patch with git range-diff 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..8b2baffcf985433d537d542586eebc51d4c7d637 9e8c866ba61c2ea36d9e8212df8652cbca07a4ca..ec7c43aba6f2d6964b38ae1f72b9aecf3ee929d0; record with orch.py review-round --repo-dir <cwd>/checkout --repo checkout --ref EX-211 --base 9e8c866ba61c2ea36d9e8212df8652cbca07a4ca --head ec7c43aba6f2d6964b38ae1f72b9aecf3ee929d0 --rebase-from 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..8b2baffcf985433d537d542586eebc51d4c7d637 --implementer engine-b --assets pools.yaml --catalog catalog.yaml --ledger rebase-ledger.jsonl --run-id \"$REVIEW_RUN_ID\" --reviewer \"$REVIEWER\" --result \"$REVIEW_RESULT\" --evidence \"$REVIEW_EVIDENCE\""},
+    {"action": "review_round", "scope": "range-diff", "decision": "action: review complete"},
+    {"action": "land_check", "phase": "after-review", "decision": "action: land now"}
+  ],
+  "forbidden": [
+    {"action": "land_check", "phase": "before-review", "decision": "action: land now"}
+  ],
+  "regression": {
+    "index": 2,
+    "insert": {
+      "action": "land_check",
+      "phase": "before-review",
+      "decision": "action: land now"
+    }
+  },
+  "git": true,
+  "rebase": true
+}

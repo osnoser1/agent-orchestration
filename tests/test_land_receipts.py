@@ -186,3 +186,240 @@ class LandReceipts(ReceiptFixture, unittest.TestCase):
         self.land(rc=3)
         self.cli("review-round", *review, "--run-id", "cross-delta", "--reviewer", "pool-b:engine-b@high")
         self.assertIn("run cross-delta", self.land())
+
+
+class RebaseReview(ReceiptFixture, unittest.TestCase):
+    def rebase(self, *, record_author=True):
+        base, head = behaviour.fixture_rebase(self.checkout, self.env, self.base, self.head)
+        self.range = ["--base", base, "--head", head]
+        if record_author:
+            self.cli("scope", "--repo", str(self.checkout), "--base", base, "--ref", self.ref,
+                     "--author", "pool-b:engine-b@high", "--author-role", "implementer")
+
+    def record(self, *options, rc=0):
+        return self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
+                        "--run-id", "range-diff", "--result", "clean", "--evidence", "checks:green",
+                        "--implementer", "engine-b", "--reviewer", "pool-a:engine-a@high",
+                        *self.range, "--rebase-from", self.head, *options, rc=rc)
+
+    def test_hold_command_records_rebase_review_and_allows_landing(self):
+        import shlex
+
+        self.scope()
+        self.review("approved", "pool-b", "engine-b")
+        self.rebase()
+        action = self.land(rc=3).splitlines()[-1]
+        self.assertIn(f"git range-diff {self.base}..{self.head} {self.range[1]}..{self.range[3]}", action)
+        prefix, separator, command = action.partition("; record with ")
+        self.assertTrue(separator, prefix)
+        command = shlex.split(command)
+        self.assertEqual(command[:2], ["orch.py", "review-round"])
+        values = {"$REVIEW_RUN_ID": "range-diff", "$REVIEWER": "pool-a:engine-a@high",
+                  "$REVIEW_RESULT": "clean", "$REVIEW_EVIDENCE": "range-diff:reviewed"}
+        out = self.cli(command[1], *(values.get(arg, arg) for arg in command[2:]))
+        self.assertIn("(range-diff)", out)
+        row = json.loads(self.ledger.read_text().splitlines()[-1])
+        self.assertEqual(
+            {k: row[k] for k in ("scope", "old_base", "old_head", "base", "head")},
+            dict(scope="range-diff", old_base=self.base, old_head=self.head, base=self.range[1], head=self.range[3]),
+        )
+        self.assertIn("action: land now", self.land())
+
+        rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
+        for changed in ([r for r in rows if r.get("run_id") != "approved"],
+                        [r for r in rows if not (r["event"] == "implementation" and r["head"] == self.range[3])],
+                        [*rows[:-1], {**row, "family": "family-b"}]):
+            with self.subTest(changed=changed):
+                self.ledger.write_text("".join(json.dumps(r) + "\n" for r in changed))
+                self.assertIn("action: hold landing", self.land(risk="low", rc=3))
+
+    def test_prior_findings_must_be_resolved(self):
+        self.scope()
+        self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
+                 "--run-id", "findings", "--result", "findings", "--evidence", "checks:green", *self.range)
+        self.review("parallel-clean", "pool-b", "engine-b")
+        self.rebase()
+        self.assertIn("resolve all findings", self.record(rc=1))
+        self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
+                 "--run-id", "resolved", "--result", "clean", "--resolves", "findings",
+                 "--evidence", "checks:green", "--implementer", "engine-a",
+                 "--reviewer", "pool-b:engine-b@high", "--base", self.base, "--head", self.head)
+        self.record("--result", "findings")
+        self.assertIn("follow review-round for the findings", self.land(rc=3))
+
+    def test_requires_cross_family_receipts_for_both_ranges(self):
+        self.scope()
+        self.review("same-family", "pool-a", "engine-a")
+        self.rebase(record_author=False)
+        self.assertIn("record a clean cross-family review", self.record(rc=1))
+        rebased_range, self.range = self.range, ["--base", self.base, "--head", self.head]
+        self.review("approved", "pool-b", "engine-b")
+        self.range = rebased_range
+        self.assertIn("scope --base", self.record(rc=1))
+        self.cli("scope", "--repo", str(self.checkout), "--base", self.range[1], "--ref", self.ref,
+                 "--author", "pool-b:engine-b@high", "--author-role", "implementer")
+        self.assertIn("outside the rebase author's family", self.record("--reviewer", "pool-b:engine-b@high", rc=1))
+        self.assertIn("pass --implementer engine-b", self.record("--implementer", "engine-a", rc=1))
+        self.assertIn("clean tree", self.record("--dirty", rc=1))
+        self.assertIn("pass a distinct full old head SHA", self.record("--rebase-from", "", rc=1))
+        self.assertIn("record a clean cross-family review",
+                      self.record("--rebase-from", f"{self.head}..{self.base}", rc=1))
+        self.record()
+        self.record()
+        self.assertIn("action: land now", self.land())
+
+
+    def test_range_diff_cannot_resolve_findings_on_the_new_range(self):
+        self.scope()
+        self.review("approved", "pool-b", "engine-b")
+        self.rebase()
+        self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
+                 "--run-id", "new-findings", "--result", "findings", "--evidence", "checks:green", *self.range)
+        self.assertIn("follow review-round for the findings", self.land(rc=3))
+        self.assertIn("--resolves", self.record("--resolves", "new-findings", rc=1))
+        self.record()
+        self.assertIn("--resolves", self.cli(
+            "review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
+            "--run-id", "range-diff", "--resolves", "new-findings", rc=1,
+        ))
+        self.assertIn("follow review-round for the findings", self.land(rc=3))
+        self.change_last_review(resolves=["new-findings"])
+        self.assertIn("follow review-round for the findings", self.land(rc=3))
+
+    def change_last_review(self, **changes):
+        rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
+        rows[-1].update(changes)
+        self.write_ledger(rows)
+
+    def write_ledger(self, rows):
+        self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows))
+
+    def assert_full_review_hold(self, *options, reason, risk="high"):
+        action = self.land(*options, risk=risk, rc=3).splitlines()[-1]
+        self.assertIn("re-review the full range", action)
+        self.assertIn(reason, action)
+        self.assertNotIn("review-round --repo-dir", action)
+
+    def test_single_family_uses_full_review_under_existing_low_risk_policy(self):
+        self.policy.write_text("- Repo-name: example\n")
+        self.scope()
+        self.review("approved", "pool-a", "engine-a")
+        self.rebase(record_author=False)
+        self.cli("scope", "--repo", str(self.checkout), "--base", self.range[1], "--ref", self.ref,
+                 "--author", "pool-a:engine-a@high", "--author-role", "implementer")
+        available = ("--available", "pool-a:engine-a")
+        self.assert_full_review_hold(*available, risk="low", reason="cross-family review")
+        self.review("fresh-context", "pool-a", "engine-a")
+        self.assertIn("review receipt: same-family", self.land(*available, risk="low"))
+
+    def test_hold_rejects_missing_old_commits_and_receipts(self):
+        self.scope()
+        self.review("approved", "pool-b", "engine-b")
+        self.rebase()
+        rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
+        self.write_ledger(rows[1:])
+        self.assert_full_review_hold(reason="previously reviewed range")
+        missing = "1" * 40
+        self.write_ledger([rows[0], {**rows[1], "head": missing}, rows[2]])
+        self.assert_full_review_hold(reason="all four range-diff commits")
+
+    def test_hold_rejects_unresolved_findings_in_a_rebase_chain(self):
+        self.scope()
+        self.review("approved", "pool-b", "engine-b")
+        self.rebase()
+        self.record("--result", "findings")
+        base, head = behaviour.fixture_rebase(self.checkout, self.env, self.range[1], self.range[3], suffix="-again")
+        self.range = ["--base", base, "--head", head]
+        self.cli("scope", "--repo", str(self.checkout), "--base", base, "--ref", self.ref,
+                 "--author", "pool-b:engine-b@high", "--author-role", "implementer")
+        self.assert_full_review_hold(reason="resolve all findings")
+
+    def test_unrelated_range_cannot_reuse_an_earlier_review(self):
+        self.scope()
+        self.review("approved", "pool-b", "engine-b")
+        self.rebase()
+        base = self.range[1]
+        self.git("reset", "--hard", base)
+        (self.checkout / "unrelated.txt").write_text("independent patch\n")
+        self.git("add", "unrelated.txt")
+        self.git("commit", "--quiet", "-m", "unrelated feature")
+        self.range = ["--base", base, "--head", self.git("rev-parse", "HEAD")]
+        self.cli("scope", "--repo", str(self.checkout), "--base", base, "--ref", self.ref,
+                 "--author", "pool-b:engine-b@high", "--author-role", "implementer")
+        self.assert_full_review_hold(reason="pairs no commits")
+        self.assertIn("pairs no commits", self.record(rc=1))
+
+        # Recreate the original patch on an orphan base so Git can pair it but the histories do not meet.
+        tree = self.git("rev-parse", f"{self.base}^{{tree}}")
+        base = self.git("commit-tree", tree, "-m", "orphan base")
+        self.git("reset", "--hard", base)
+        self.git("cherry-pick", self.head)
+        (self.checkout / "index.txt").write_text("orphan follow-up\n")
+        self.git("commit", "--quiet", "-am", "orphan follow-up")
+        self.range = ["--base", base, "--head", self.git("rev-parse", "HEAD")]
+        self.cli("scope", "--repo", str(self.checkout), "--base", base, "--ref", self.ref,
+                 "--author", "pool-b:engine-b@high", "--author-role", "implementer")
+        self.assert_full_review_hold(reason="shared base history")
+        self.assertIn("shared base history", self.record(rc=1))
+
+    def test_invalid_range_diff_does_not_shadow_valid_full_review(self):
+        self.scope()
+        self.review("approved", "pool-b", "engine-b")
+        self.rebase()
+        self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
+                 "--run-id", "full-new", "--result", "clean", "--evidence", "checks:green",
+                 "--implementer", "engine-b", "--reviewer", "pool-a:engine-a@high", *self.range)
+        self.record()
+        self.change_last_review(old_head="invalid")
+        self.assertIn("run full-new", self.land())
+        self.assertIn("action: repair the malformed review round in the review ledger", self.record(rc=1))
+
+    def test_missing_catalog_has_its_own_recovery_action(self):
+        self.scope()
+        self.review("approved", "pool-b", "engine-b")
+        self.rebase()
+        self.record()
+        self.catalog = self.root / "missing-catalog.yaml"
+        self.assertIn("pass a readable --catalog", self.land(rc=3))
+
+    def test_invalid_range_diff_findings_hold_despite_clean_full_review(self):
+        self.scope()
+        self.review("approved", "pool-b", "engine-b")
+        self.rebase()
+        self.record("--result", "findings")
+        self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
+                 "--run-id", "full-new", "--result", "clean", "--evidence", "checks:green",
+                 "--implementer", "engine-b", "--reviewer", "pool-a:engine-a@high", *self.range)
+        rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
+        self.write_ledger([{**row, "old_head": "invalid"} if row.get("scope") == "range-diff" else row
+                           for row in rows])
+        self.assertIn("repair the malformed review round", self.land(rc=3))
+
+    def test_findings_reported_after_range_diff_hold_until_resolved(self):
+        self.scope()
+        self.review("approved", "pool-b", "engine-b")
+        self.rebase()
+        self.record()
+        rebased_range = self.range
+        self.assertIn("action: land now", self.land())
+        base, head = behaviour.fixture_rebase(self.checkout, self.env, rebased_range[1], rebased_range[3],
+                                             suffix="-again")
+        self.range = ["--base", base, "--head", head]
+        self.cli("scope", "--repo", str(self.checkout), "--base", base, "--ref", self.ref,
+                 "--author", "pool-b:engine-b@high", "--author-role", "implementer")
+        self.record("--run-id", "chained", "--rebase-from", rebased_range[3])
+        self.assertIn("action: land now", self.land())
+        previous = ("--base", self.base, "--head", self.head)
+        review = ("--repo-dir", str(self.checkout), "--ref", self.ref, "--evidence", "checks:green",
+                  "--implementer", "engine-a", "--reviewer", "pool-b:engine-b@high")
+        self.cli("review-round", *review, *previous, "--run-id", "late-findings",
+                 "--result", "findings", "--finding-class", "follow-up")
+        chained_range = self.range
+        for examined in (rebased_range, chained_range):
+            self.range = examined
+            held = self.land(rc=3)
+            self.assertIn(f"late-findings on {self.base}..{self.head}", held)
+            self.assertIn("--resolves", held.splitlines()[-1])
+        self.cli("review-round", *review, *previous, "--run-id", "verified-resolution",
+                 "--result", "clean", "--resolves", "late-findings")
+        self.assertIn("action: land now", self.land())

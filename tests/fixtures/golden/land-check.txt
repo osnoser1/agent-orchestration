@@ -77,11 +77,11 @@ action: hold landing; re-review the delta <REVIEW_PRIOR>..<REVIEW_HEAD>; record 
 === land-check --repo <TMP>/review-tree --ref PR-2 --risk low --ledger <TMP>/evidence.jsonl --now 2026-11-20T21:00:00Z --base <REVIEW_PRIOR>
 rc: 3
 review evidence: stale <REVIEW_BASE>..<REVIEW_PRIOR>
-action: hold landing; re-review the changed patch with git range-diff <REVIEW_BASE>..<REVIEW_PRIOR> <REVIEW_PRIOR>..<REVIEW_HEAD>
+action: hold landing; re-review the full range <REVIEW_PRIOR>..<REVIEW_HEAD>, or record scope --base <REVIEW_BASE> --author P:M@E --author-role ROLE --ref ITEM at <REVIEW_PRIOR> for the previously reviewed range to enable a range-diff review
 === land-check --repo <TMP>/review-tree --ref PR-2 --risk low --ledger <TMP>/evidence.jsonl --now 2026-11-20T21:00:00Z --base <REVIEW_PRIOR> --full
 rc: 3
 review evidence: stale <REVIEW_BASE>..<REVIEW_PRIOR>
-action: hold landing; re-review the changed patch with git range-diff <REVIEW_BASE>..<REVIEW_PRIOR> <REVIEW_PRIOR>..<REVIEW_HEAD>
+action: hold landing; re-review the full range <REVIEW_PRIOR>..<REVIEW_HEAD>, or record scope --base <REVIEW_BASE> --author P:M@E --author-role ROLE --ref ITEM at <REVIEW_PRIOR> for the previously reviewed range to enable a range-diff review
 === land-check --repo <TMP>/review-tree --ref PR-2 --risk low --ledger <TMP>/evidence.jsonl --now 2026-11-20T21:00:00Z --base <REVIEW_BASE> --head <REVIEW_PRIOR>
 rc: 0
 action: land now
