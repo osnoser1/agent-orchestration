@@ -1,3 +1,4 @@
+import argparse
 import contextlib
 import concurrent.futures
 import copy
@@ -9278,3 +9279,60 @@ providers:
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ActionableArgumentsTests(unittest.TestCase):
+    def cli(self, *args):
+        return run_cli(ORCH, *args, text=True, capture_output=True)
+
+    def test_invalid_choice_examples_preserve_caller_arguments(self):
+        for value, replacement in (("hgh", "high"), ("???", "low")):
+            with self.subTest(value=value):
+                result = self.cli("select", "--risk=" + value, "--ref", "a ref", "--available", "codex:gpt-6-2-sol")
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("valid values: low|medium|high", result.stderr)
+                example = result.stderr.split("corrected example: ")[1].splitlines()[0]
+                argv = shlex.split(example)
+                self.assertEqual(argv[2:], ["select", "--risk=" + replacement, "--ref", "a ref", "--available", "codex:gpt-6-2-sol"])
+                self.assertEqual(orch.build_parser().parse_args(argv[2:]).risk, replacement)
+                self.assertEqual("did you mean" in result.stderr, value == "hgh")
+
+    def test_unknown_flag_and_item_add(self):
+        for args, hint in (
+            (("select", "--tier", "low"), "--complexity/--risk"),
+            (("select", "--riks=low", "--available", "codex:gpt-6-2-sol"), "--risk"),
+            (("item", "demo", "add", "A title"), "item demo 'A title'"),
+            (("item", "demo", "add", "Title"), "item demo Title --new"),
+        ):
+            with self.subTest(args=args):
+                result = self.cli(*args)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(hint, result.stderr.split("unrecognized arguments:")[1])
+
+    def test_enum_help_uses_accepted_values(self):
+        parser = orch.build_parser()
+        commands = next(action for action in parser._actions if action.dest == "cmd")
+        for command, subparser in commands.choices.items():
+            for action in subparser._actions:
+                if action.choices is None or action.help == argparse.SUPPRESS:
+                    continue
+                with self.subTest(command=command, argument=action.dest):
+                    choices = list(map(str, action.choices))
+                    expected = ("choices: " + "|".join(choices) if action.metavar is not None
+                                else "{" + ",".join(choices) + "}")
+                    self.assertIn(expected, " ".join(subparser.format_help().split()))
+                    for choice in action.choices:
+                        subparser._check_value(action, choice)
+
+    def test_invalid_assets_policy_names_file_key_and_choices(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            assets = Path(tmp, "custom.yaml")
+            assets.write_text("providers: [{id: example, policy: low}]\n")
+            for command in ("check", "select"):
+                with self.subTest(command=command):
+                    result = self.cli(command, "--assets", str(assets), "--available", "codex:gpt-6-2-sol")
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(
+                        f"{assets}: providers[example].policy: 'low' not in ending|spend-first|normal|preserve|avoid",
+                        result.stdout,
+                    )
