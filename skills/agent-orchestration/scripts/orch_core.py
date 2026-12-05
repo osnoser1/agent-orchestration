@@ -7410,10 +7410,19 @@ def land_check_cmd(a):
         _action("hold landing; pass the current --base and a checkout with a canonical repo name")
         return 3
     strict = signal != "none" or _opt_str(a, "base") is not None
+    def author_for(base, head):
+        return _implementation_receipt(path, repo, ref, aliases, base, head, legacy=item is None)
+
+    catalog = None
+    rebase_errors = {}
     try:
         rows = _review_rows(path, repo, ref, aliases=aliases, strict=strict,
                             validate=required, legacy=item is None) if repo else []
-        reviews, head = _landing_review(a, repo_dir, rows, allow_empty=required and signal == "none")
+        if any(_has_range_diff(row) for row in rows):
+            catalog = load_catalog_with_local(cpath, ap)
+            _, rebase_errors = _checked_range_diffs(rows, repo_dir, catalog, author_for)
+        reviews, head = _landing_review(a, repo_dir, rows, allow_empty=required and signal == "none",
+                                        rebase_errors=rebase_errors, repo=repo, ref=ref, author_for=author_for)
     except (OSError, UnicodeError):
         return gate.hold("review-ledger", "hold landing; restore access to the review ledger")
     except ValueError as exc:
@@ -7429,9 +7438,10 @@ def land_check_cmd(a):
         for line in _capped([f"review findings: {_shown(row.get('run_id') or 'unrecorded', 100)}" for row in blocked]):
             print(line)
         return gate.hold("review-findings", "hold landing; follow review-round for the findings on this range")
-    catalog, attested, qualifying = None, {}, None
+    attested, qualifying = {}, None
     if signal != "none":
-        catalog = load_catalog_with_local(cpath, ap) if os.path.exists(cpath) else {"models": []}
+        catalog = catalog if catalog is not None else (
+            load_catalog_with_local(cpath, ap) if os.path.exists(cpath) else {"models": []})
         families = _review_families(_exposed_review_models(catalog, assets, available))
         single_family = next(iter(families)) if len(families) == 1 else None
         same_family = None if required and options["scoped_cross_family_requirement"] is True else single_family
@@ -7450,7 +7460,8 @@ def land_check_cmd(a):
         try:
             catalog = catalog if catalog is not None else load_catalog_with_local(cpath, ap)
             approvals = _preference(approval_assets, "review.authorized_exceptions")
-            qualifying = _landing_receipt(a, repo, ref, path, aliases, catalog, assets, options, rows, ready, head,
+            verified_rows = [row for n, row in enumerate(rows, 1) if n not in rebase_errors]
+            qualifying = _landing_receipt(a, repo, ref, path, aliases, catalog, assets, options, verified_rows, ready, head,
                                           required, signal, available, approvals=approvals, legacy_item=legacy_item,
                                           legacy=item is None)
         except (OSError, UnicodeError):
@@ -8320,7 +8331,7 @@ def _review_rows(path, repo, ref=None, *, event="review-round", aliases=None, st
     for pos, row in _ledger_entries(path, strict=strict, validate=validate):
         row_ref = _ledger_ref_key(row.get("ref")) if legacy else row.get("ref")
         if row.get("event") == event and _alias_repo(row.get("repo"), aliases or {}) == repo and (ref is None or row_ref == ref):
-            if validate and not _review_row_shape(row):
+            if (validate or _has_range_diff(row)) and not _review_row_shape(row):
                 raise ValueError("repair the malformed review round and rerun land-check")
             key = (str(row_ref), str(row.get("run_id")) if row.get("run_id") else pos)
             rounds[key] = row  # an evidence update preserves the round's original position
@@ -8365,12 +8376,22 @@ def _review_report(value):
     return isinstance(value, str) and bool(re.fullmatch(r"[a-z][a-z0-9+.-]*://\S+", value))
 
 
+def _has_range_diff(row):
+    return any(key in row for key in ("scope", "old_base", "old_head"))
+
+
 def _review_row_shape(row):
     def sha(value):
         return isinstance(value, str) and COMMIT_SHA.fullmatch(value)
 
     resolves = row.get("resolves", [])
     if not isinstance(resolves, list) or not all(isinstance(run, str) and RUN_ID.fullmatch(run) for run in resolves):
+        return False
+    if _has_range_diff(row) and not (
+        row.get("scope") == "range-diff" and sha(row.get("old_base")) and sha(row.get("old_head"))
+        and row.get("base") and row["old_base"] not in (row["base"], row["old_head"])
+        and row["old_head"] != row.get("head") and row.get("delta_from") is None
+    ):
         return False
     if row.get("base") is None:
         return row.get("delta_from") is None
@@ -8532,8 +8553,10 @@ def _authorized_review_exception(row):
 
 
 def _review_range(a, repo_dir):
+    if a.rebase_from is not None and a.delta_from is not None:
+        raise ValueError("choose --rebase-from for a changed base or --delta-from for the same base")
     if a.base is None:
-        if a.delta_from or a.evidence or a.dirty:
+        if a.rebase_from is not None or a.delta_from or a.evidence or a.dirty:
             raise ValueError("pass --base SHA and --head SHA for range evidence")
         return {}
     if not all(COMMIT_SHA.fullmatch((value or "").lower()) for value in (a.base, a.head)):
@@ -8588,7 +8611,90 @@ def _unresolved_reviews(reviews):
     return [(n, row) for n, row in reviews if row.get("run_id") not in resolved]
 
 
-def _landing_review(a, repo_dir, rows, *, allow_empty=False):
+def _range_diff_author(author_for, catalog, base, head, description):
+    author = author_for(base, head)
+    family = _receipt_family(catalog, author)
+    if not family or author.get("role") not in ("implementer", "orchestrator"):
+        raise ValueError(f"record scope --base {base} --author P:M@E --author-role ROLE --ref ITEM "
+                         f"at {head} for the {description} range")
+    return author, family
+
+
+def _check_range_diff(row, earlier, repo_dir, catalog, author_for):
+    if not _review_row_shape(row) or row.get("dirty") is not False:
+        raise ValueError("record range-diff evidence on distinct committed ranges from a clean tree")
+    if row.get("result") not in REVIEW_RESULTS or row.get("role") != "reviewer":
+        raise ValueError("record the range-diff with the independent reviewer's result")
+    old = row["old_base"], row["old_head"]
+    current = row["base"], row["head"]
+    if current[0] == current[1] or not all(_review_commit(repo_dir, sha) for sha in (*old, *current)):
+        raise ValueError("pass --repo-dir with all four range-diff commits and two nonempty ranges")
+    old_reviews = [(n, prior) for n, prior in earlier
+                   if (prior.get("base"), prior.get("head")) == old and prior.get("dirty") is False]
+    if not old_reviews:
+        raise ValueError(f"record a clean cross-family review of {old[0]}..{old[1]} before using --rebase-from")
+    old_author, old_family = _range_diff_author(author_for, catalog, *old, "previously reviewed")
+    old_patch = _review_patch_id(repo_dir, *old)
+    for n, prior in earlier:
+        examined = prior.get("base"), prior.get("head")
+        if not examined[0] or prior.get("dirty") is not False or examined == old:
+            continue
+        # Findings and their resolutions on equivalent patches also affect the old range.
+        if prior.get("result") == "clean" and not prior.get("resolves"):
+            continue
+        if old_patch and _review_patch_id(repo_dir, *examined) == old_patch:
+            old_reviews.append((n, prior))
+    if any(not _review_row_shape(prior) or not isinstance(prior.get("run_id"), str)
+           for _, prior in old_reviews):
+        raise ValueError("repair the malformed review evidence on the previously reviewed range")
+    unresolved = _unresolved_reviews(old_reviews)
+    if any(prior.get("result") != "clean" for _, prior in unresolved):
+        raise ValueError(f"resolve all findings on {old[0]}..{old[1]} before using --rebase-from")
+    clean = [prior for _, prior in unresolved if (prior["base"], prior["head"]) == old]
+    if not _qualifying_review([prior for _, prior in earlier], clean, catalog, old_author, old_family):
+        raise ValueError(f"record a clean cross-family review of {old[0]}..{old[1]} before using --rebase-from")
+    author, family = _range_diff_author(author_for, catalog, *current, "rebased")
+    if row.get("implementer") != author["model"] or row.get("author_family") != family:
+        raise ValueError(f"pass --implementer {author['model']} from the rebased range's scope receipt")
+    if not _qualifying_review([row], [row], catalog, author, family):
+        raise ValueError("pass --reviewer P:M@E from outside the rebase author's family and valid range-diff evidence")
+
+
+def _checked_range_diffs(rows, repo_dir, catalog, author_for):
+    verified, errors = [], {}
+    rejected_ranges, verified_ranges = set(), set()
+    for n, row in enumerate(rows, 1):
+        examined = row.get("base"), row.get("head")
+        try:
+            if _has_range_diff(row):
+                _check_range_diff(row, verified, repo_dir, catalog, author_for)
+            elif (delta := row.get("delta_from")):
+                predecessor = examined[0], delta
+                if predecessor in rejected_ranges and predecessor not in verified_ranges:
+                    raise ValueError("repair the range-diff evidence used by this delta")
+        except ValueError as exc:
+            errors[n] = str(exc)
+            if row.get("dirty") is False:
+                rejected_ranges.add(examined)
+            continue
+        verified.append((n, row))
+        if row.get("dirty") is False:
+            verified_ranges.add(examined)
+    return verified, errors
+
+
+def _rebase_review_command(a, repo_dir, repo, ref, old, base, head, author):
+    args = ["--repo-dir", repo_dir, "--repo", repo, "--ref", ref,
+            "--base", base, "--head", head, "--rebase-from", "..".join(old)]
+    dynamic = ' --run-id "$REVIEW_RUN_ID" --reviewer "$REVIEWER" --result "$REVIEW_RESULT" --evidence "$REVIEW_EVIDENCE"'
+    if isinstance(author.get("model"), str):
+        args.extend(("--implementer", author["model"]))
+    else:
+        dynamic += ' --implementer "$REBASE_AUTHOR_MODEL"'
+    return _orch_command(a, "review-round", *args, preserve=("assets", "catalog", "ledger")) + dynamic
+
+
+def _landing_review(a, repo_dir, rows, *, allow_empty=False, rebase_errors, repo, ref, author_for):
     bound = [(i, row) for i, row in enumerate(rows, 1) if row.get("base")]
     base_arg = _opt_str(a, "base")
     head_arg = _opt_str(a, "head")
@@ -8616,13 +8722,14 @@ def _landing_review(a, repo_dir, rows, *, allow_empty=False):
         if row.get("dirty") is not False:
             continue
         last_range = examined
-        if examined == (base, head):
-            matching.append((n, row))
-        else:
+        if examined != (base, head):
             current_patch = patch_id((base, head))
-            if current_patch and patch_id(examined) == current_patch:
-                matching.append((n, row))
-                equivalent_ranges.add(examined)
+            if not current_patch or patch_id(examined) != current_patch:
+                continue
+            equivalent_ranges.add(examined)
+        if n in rebase_errors:
+            raise ValueError(rebase_errors[n])
+        matching.append((n, row))
     if exact and exact[-1].get("dirty") is not False:
         raise ValueError(f"review the committed range {base}..{head}; current evidence is from a dirty tree")
     if matching:
@@ -8639,10 +8746,14 @@ def _landing_review(a, repo_dir, rows, *, allow_empty=False):
     if prior:
         print(f"review evidence: stale {base}..{prior['head']}")
         raise ValueError(f"re-review the delta {prior['head']}..{head}; record with --delta-from {prior['head']}")
-    if (last_range and base != head and last_range[0] != last_range[1]
+    if (last_range and base != head and last_range[0] != last_range[1] and last_range[1] != head
             and all(_review_commit(repo_dir, commit) for commit in last_range)):
         print(f"review evidence: stale {last_range[0]}..{last_range[1]}")
-        raise ValueError(f"re-review the changed patch with git range-diff {last_range[0]}..{last_range[1]} {base}..{head}")
+        author = author_for(base, head)
+        command = _rebase_review_command(a, repo_dir, repo, ref, last_range, base, head, author)
+        scope = "" if author else f"; record the rebase author with scope --base {base} --ref {shlex.quote(ref)} --author P:M@E --author-role ROLE"
+        raise ValueError(f"re-review the changed patch with git range-diff {last_range[0]}..{last_range[1]} "
+                         f"{base}..{head}{scope}; record with {command}")
     print("review evidence: stale for the current range")
     raise ValueError(f"re-review the full range {base}..{head}")
 
@@ -8663,7 +8774,22 @@ def _review_finding_counts(values):
     return counts
 
 
-def _record_review(path, record, now, self_limit, aliases, repo_dir):
+def _rebase_review_range(value, row, earlier):
+    old_base, sep, old_head = value.lower().partition("..")
+    if not sep:
+        old_head = old_base
+    if not COMMIT_SHA.fullmatch(old_head) or old_head == row["head"]:
+        raise ValueError("pass a distinct full old head SHA or OLD_BASE..OLD_HEAD with --rebase-from")
+    bases = {prior["base"] for prior in earlier if prior.get("head") == old_head
+             and prior.get("base") not in (None, row["base"])}
+    if not sep:
+        if len(bases) != 1:
+            raise ValueError("pass the earlier reviewed OLD_BASE..OLD_HEAD with --rebase-from, or use --delta-from on the same base")
+        old_base = next(iter(bases))
+    return {"scope": "range-diff", "old_base": old_base, "old_head": old_head}
+
+
+def _record_review(path, record, now, self_limit, aliases, repo_dir, *, rebase_from, catalog):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with _file_lock(os.path.realpath(path) + ".reviews.lock"):
         event, run_id = record["event"], record["run_id"]
@@ -8672,6 +8798,10 @@ def _record_review(path, record, now, self_limit, aliases, repo_dir):
         if event == "self-review" and (n <= len(rows) or len(rows) >= self_limit):
             return len(rows), record
         previous = rows[n - 1] if n <= len(rows) else {}
+        if rebase_from is not None:
+            if previous and previous.get("scope") != "range-diff":
+                raise ValueError("pass a new reviewer turn ID for the range-diff")
+            record.update(_rebase_review_range(rebase_from, record, rows[:n - 1]))
         if any(previous.get(k) not in (None, val) for k, val in record.items() if k != "repo"):
             raise ValueError("use the original result and evidence or pass a new reviewer turn ID")
         effective = {**previous, **record}
@@ -8702,6 +8832,13 @@ def _record_review(path, record, now, self_limit, aliases, repo_dir):
                         if current_patch and _review_patch_id(repo_dir, *previous_range) == current_patch:
                             continue
                     raise ValueError("pass an earlier findings run ID on the same or an equivalent range to --resolves")
+            if _has_range_diff(effective):
+                def author_for(base, head):
+                    return _implementation_receipt(path, record["repo"], record["ref"], aliases, base, head)
+
+                model_catalog = catalog()
+                verified, _ = _checked_range_diffs(rows[:n - 1], repo_dir, model_catalog, author_for)
+                _check_range_diff(effective, verified, repo_dir, model_catalog, author_for)
             if result != "clean":
                 # A null map lets a later call classify this round with the same ID.
                 effective.setdefault("finding_classes", None)
@@ -8713,7 +8850,8 @@ def _record_review(path, record, now, self_limit, aliases, repo_dir):
 
 def review_round_cmd(a):
     _begin(a)
-    review_fields = (a.result, a.head, a.reviewer, a.implementer, a.report, a.finding_class, a.base, a.delta_from, a.evidence, a.dirty, a.resolves)
+    review_fields = (a.result, a.head, a.reviewer, a.implementer, a.report, a.finding_class, a.base,
+                     a.delta_from, a.rebase_from is not None, a.evidence, a.dirty, a.resolves)
     if a.text_only:
         if a.run_id or a.self_review or any(review_fields):
             _action("use --text-only by itself or record a review run with its result and evidence")
@@ -8765,7 +8903,10 @@ def review_round_cmd(a):
                 row["finding_classes"] = counts
             if a.resolves:
                 row["resolves"] = list(dict.fromkeys(a.resolves))
-        n, recorded = _record_review(path, row, now, self_limit, aliases, repo_dir)
+        n, recorded = _record_review(
+            path, row, now, self_limit, aliases, repo_dir,
+            rebase_from=a.rebase_from, catalog=lambda: load_catalog_with_local(_opt_str(a, "catalog") or DEF_CATALOG, ap),
+        )
     except (OSError, UnicodeError):
         _action("restore ledger access before recording the review round")
         return 1
@@ -8789,7 +8930,11 @@ def review_round_cmd(a):
         delta = recorded.get("delta_from")
         scope = "delta" if delta else "full"
         dirty = ", dirty tree" if recorded.get("dirty") else ""
-        print(f"evidence: {delta or recorded['base']}..{recorded['head']} ({scope}{dirty})")
+        if recorded.get("scope") == "range-diff":
+            print(f"evidence: {recorded['old_base']}..{recorded['old_head']} -> "
+                  f"{recorded['base']}..{recorded['head']} (range-diff)")
+        else:
+            print(f"evidence: {delta or recorded['base']}..{recorded['head']} ({scope}{dirty})")
     outcome = _review_outcome(recorded, n, options)
     gate.inputs = {"review": row, "options": options, "round": n}
     if recorded.get("dirty") and outcome in ("clean", "nonblocking"):
@@ -16600,6 +16745,8 @@ def build_parser():
             if n == "item"
             else "orch.py plan-check <plan.md> [options]"
             if n == "plan-check"
+            else "orch.py review-round [options] [--assets FILE]"
+            if n == "review-round"
             else f"orch.py {n} [options]"
         )
         p = sub.add_parser(
@@ -16616,7 +16763,7 @@ def build_parser():
             help=argparse.SUPPRESS if n in ("log", "item") else "print every detail line and remove the list caps",
         )
         if n not in ("policy", "classify", "plan-check", "export-sessions"):
-            p.add_argument("--assets", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust", "item") else None)
+            p.add_argument("--assets", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust", "item", "review-round") else None)
             p.add_argument("--now", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust", "review-round", "select", "item", "scope", "usage") else None)
         elif n in ("policy", "classify", "export-sessions"):
             p.add_argument("--assets")
@@ -16974,6 +17121,7 @@ def build_parser():
             p.add_argument("--base", metavar="SHA", help="full reviewed merge-base")
             p.add_argument("--head", metavar="SHA", help="exact reviewed commit")
             p.add_argument("--delta-from", metavar="SHA", help="previous reviewed head for a delta review")
+            p.add_argument("--rebase-from", metavar="SHA|BASE..HEAD", help="previous reviewed range for a range-diff review")
             p.add_argument("--resolves", action="append", default=[], metavar="RUN_ID", help="earlier findings resolved by this clean review (repeatable)")
             p.add_argument("--evidence", action="append", default=[], metavar="RESULT", help="command result label or URL (repeatable)")
             p.add_argument("--dirty", action="store_true", help="mark evidence from an uncommitted tree")

@@ -186,3 +186,84 @@ class LandReceipts(ReceiptFixture, unittest.TestCase):
         self.land(rc=3)
         self.cli("review-round", *review, "--run-id", "cross-delta", "--reviewer", "pool-b:engine-b@high")
         self.assertIn("run cross-delta", self.land())
+
+
+class RebaseReview(ReceiptFixture, unittest.TestCase):
+    def rebase(self, *, record_author=True):
+        base, head = behaviour.fixture_rebase(self.checkout, self.env, self.base)
+        self.range = ["--base", base, "--head", head]
+        if record_author:
+            self.cli("scope", "--repo", str(self.checkout), "--base", base, "--ref", self.ref,
+                     "--author", "pool-b:engine-b@high", "--author-role", "implementer")
+
+    def record(self, *options, rc=0):
+        return self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
+                        "--run-id", "range-diff", "--result", "clean", "--evidence", "checks:green",
+                        "--implementer", "engine-b", "--reviewer", "pool-a:engine-a@high",
+                        *self.range, "--rebase-from", self.head, *options, rc=rc)
+
+    def test_hold_command_records_rebase_review_and_allows_landing(self):
+        import shlex
+
+        self.scope()
+        self.review("approved", "pool-b", "engine-b")
+        self.rebase()
+        action = self.land(rc=3).splitlines()[-1]
+        self.assertIn(f"git range-diff {self.base}..{self.head} {self.range[1]}..{self.range[3]}", action)
+        prefix, separator, command = action.partition("; record with ")
+        self.assertTrue(separator, prefix)
+        command = shlex.split(command)
+        self.assertEqual(command[:2], ["orch.py", "review-round"])
+        values = {"$REVIEW_RUN_ID": "range-diff", "$REVIEWER": "pool-a:engine-a@high",
+                  "$REVIEW_RESULT": "clean", "$REVIEW_EVIDENCE": "range-diff:reviewed"}
+        out = self.cli(command[1], *(values.get(arg, arg) for arg in command[2:]))
+        self.assertIn("(range-diff)", out)
+        row = json.loads(self.ledger.read_text().splitlines()[-1])
+        self.assertEqual(
+            {k: row[k] for k in ("scope", "old_base", "old_head", "base", "head")},
+            dict(scope="range-diff", old_base=self.base, old_head=self.head, base=self.range[1], head=self.range[3]),
+        )
+        self.assertIn("action: land now", self.land())
+
+        rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
+        for changed in ([r for r in rows if r.get("run_id") != "approved"],
+                        [r for r in rows if not (r["event"] == "implementation" and r["head"] == self.range[3])],
+                        [*rows[:-1], {**row, "family": "family-b"}]):
+            with self.subTest(changed=changed):
+                self.ledger.write_text("".join(json.dumps(r) + "\n" for r in changed))
+                self.assertIn("action: hold landing", self.land(risk="low", rc=3))
+
+    def test_prior_findings_must_be_resolved(self):
+        self.scope()
+        self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
+                 "--run-id", "findings", "--result", "findings", "--evidence", "checks:green", *self.range)
+        self.review("parallel-clean", "pool-b", "engine-b")
+        self.rebase()
+        self.assertIn("resolve all findings", self.record(rc=1))
+        self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
+                 "--run-id", "resolved", "--result", "clean", "--resolves", "findings",
+                 "--evidence", "checks:green", "--implementer", "engine-a",
+                 "--reviewer", "pool-b:engine-b@high", "--base", self.base, "--head", self.head)
+        self.record("--result", "findings")
+        self.assertIn("follow review-round for the findings", self.land(rc=3))
+
+    def test_requires_cross_family_receipts_for_both_ranges(self):
+        self.scope()
+        self.review("same-family", "pool-a", "engine-a")
+        self.rebase(record_author=False)
+        self.assertIn("record a clean cross-family review", self.record(rc=1))
+        rebased_range, self.range = self.range, ["--base", self.base, "--head", self.head]
+        self.review("approved", "pool-b", "engine-b")
+        self.range = rebased_range
+        self.assertIn("scope --base", self.record(rc=1))
+        self.cli("scope", "--repo", str(self.checkout), "--base", self.range[1], "--ref", self.ref,
+                 "--author", "pool-b:engine-b@high", "--author-role", "implementer")
+        self.assertIn("outside the rebase author's family", self.record("--reviewer", "pool-b:engine-b@high", rc=1))
+        self.assertIn("pass --implementer engine-b", self.record("--implementer", "engine-a", rc=1))
+        self.assertIn("clean tree", self.record("--dirty", rc=1))
+        self.assertIn("pass a distinct full old head SHA", self.record("--rebase-from", "", rc=1))
+        self.assertIn("record a clean cross-family review",
+                      self.record("--rebase-from", f"{self.head}..{self.base}", rc=1))
+        self.record()
+        self.record()
+        self.assertIn("action: land now", self.land())

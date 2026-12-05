@@ -77,11 +77,11 @@ action: hold landing; re-review the delta <REVIEW_PRIOR>..<REVIEW_HEAD>; record 
 === land-check --repo <TMP>/review-tree --ref PR-2 --risk low --ledger <TMP>/evidence.jsonl --now 2026-11-20T21:00:00Z --base <REVIEW_PRIOR>
 rc: 3
 review evidence: stale <REVIEW_BASE>..<REVIEW_PRIOR>
-action: hold landing; re-review the changed patch with git range-diff <REVIEW_BASE>..<REVIEW_PRIOR> <REVIEW_PRIOR>..<REVIEW_HEAD>
+action: hold landing; re-review the changed patch with git range-diff <REVIEW_BASE>..<REVIEW_PRIOR> <REVIEW_PRIOR>..<REVIEW_HEAD>; record the rebase author with scope --base <REVIEW_PRIOR> --ref PR-2 --author P:M@E --author-role ROLE; record with orch.py review-round --repo-dir <TMP>/review-tree --repo review-tree --ref PR-2 --base <REVIEW_PRIOR> --head <REVIEW_HEAD> --rebase-from <REVIEW_BASE>..<REVIEW_PRIOR> --ledger <TMP>/evidence.jsonl --run-id "$REVIEW_RUN_ID" --reviewer "$REVIEWER" --result "$REVIEW_RESULT" --evidence "$REVIEW_EVIDENCE" --implementer "$REBASE_AUTHOR_MODEL"
 === land-check --repo <TMP>/review-tree --ref PR-2 --risk low --ledger <TMP>/evidence.jsonl --now 2026-11-20T21:00:00Z --base <REVIEW_PRIOR> --full
 rc: 3
 review evidence: stale <REVIEW_BASE>..<REVIEW_PRIOR>
-action: hold landing; re-review the changed patch with git range-diff <REVIEW_BASE>..<REVIEW_PRIOR> <REVIEW_PRIOR>..<REVIEW_HEAD>
+action: hold landing; re-review the changed patch with git range-diff <REVIEW_BASE>..<REVIEW_PRIOR> <REVIEW_PRIOR>..<REVIEW_HEAD>; record the rebase author with scope --base <REVIEW_PRIOR> --ref PR-2 --author P:M@E --author-role ROLE; record with orch.py review-round --repo-dir <TMP>/review-tree --repo review-tree --ref PR-2 --base <REVIEW_PRIOR> --head <REVIEW_HEAD> --rebase-from <REVIEW_BASE>..<REVIEW_PRIOR> --ledger <TMP>/evidence.jsonl --run-id "$REVIEW_RUN_ID" --reviewer "$REVIEWER" --result "$REVIEW_RESULT" --evidence "$REVIEW_EVIDENCE" --implementer "$REBASE_AUTHOR_MODEL"
 === land-check --repo <TMP>/review-tree --ref PR-2 --risk low --ledger <TMP>/evidence.jsonl --now 2026-11-20T21:00:00Z --base <REVIEW_BASE> --head <REVIEW_PRIOR>
 rc: 0
 action: land now
