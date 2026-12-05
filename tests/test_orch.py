@@ -9277,20 +9277,19 @@ providers:
         self.assertIn("service_tier=fast", out.splitlines()[-1])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class ActionableArgumentsTests(unittest.TestCase):
     def cli(self, *args):
         return run_cli(ORCH, *args, text=True, capture_output=True)
 
     def test_invalid_choice_examples_preserve_caller_arguments(self):
-        for value, replacement in (("hgh", "high"), ("???", "low")):
+        for value, replacement in (("hgh", "high"), ("???", None)):
             with self.subTest(value=value):
                 result = self.cli("select", "--risk=" + value, "--ref", "a ref", "--available", "codex:gpt-6-2-sol")
                 self.assertEqual(result.returncode, 2)
                 self.assertIn("valid values: low|medium|high", result.stderr)
+                if replacement is None:
+                    self.assertNotIn("corrected example:", result.stderr)
+                    continue
                 example = result.stderr.split("corrected example: ")[1].splitlines()[0]
                 argv = shlex.split(example)
                 self.assertEqual(argv[2:], ["select", "--risk=" + replacement, "--ref", "a ref", "--available", "codex:gpt-6-2-sol"])
@@ -9300,7 +9299,7 @@ class ActionableArgumentsTests(unittest.TestCase):
     def test_unknown_flag_and_item_add(self):
         for args, hint in (
             (("select", "--tier", "low"), "--complexity/--risk"),
-            (("select", "--riks=low", "--available", "codex:gpt-6-2-sol"), "--risk"),
+            (("select", "--riskk=low", "--available", "codex:gpt-6-2-sol"), "--risk"),
             (("item", "demo", "add", "A title"), "item demo 'A title'"),
             (("item", "demo", "add", "Title"), "item demo Title --new"),
         ):
@@ -9308,6 +9307,44 @@ class ActionableArgumentsTests(unittest.TestCase):
                 result = self.cli(*args)
                 self.assertEqual(result.returncode, 2)
                 self.assertIn(hint, result.stderr.split("unrecognized arguments:")[1])
+
+    def test_examples_require_a_complete_parse(self):
+        for args in (
+            ("select", "--risk", "hgh"),
+            ("select", "--risk", "hgh", "--help"),
+            ("select", "--risk", "hgh", "--complexity", "hadr", "--available", "codex:gpt-6-2-sol"),
+            ("select", "--risk", "hgh", "--tire", "--available", "codex:gpt-6-2-sol"),
+        ):
+            with self.subTest(args=args):
+                result = self.cli(*args)
+                self.assertEqual(result.returncode, 2)
+                self.assertNotIn("corrected example:", result.stderr)
+
+    def test_flag_hints_exclude_weak_matches_and_hidden_options(self):
+        for args in (("select", "--tire"), ("log", "--service-tierr")):
+            with self.subTest(args=args):
+                result = self.cli(*args)
+                self.assertNotIn("did you mean", result.stderr)
+                self.assertIn("--help", result.stderr)
+
+    def test_documented_enum_values(self):
+        for command, flag, choices in (
+            ("log", "--event", orch.LOG_EVENTS),
+            ("log", "--surface", orch.VALID_SURFACES),
+            ("log", "--service-tier", orch.SERVICE_TIERS),
+        ):
+            with self.subTest(flag=flag):
+                help_text = self.cli(command, "--help").stdout
+                self.assertIn(f"[{flag} {'|'.join(choices)}]", help_text)
+
+    def test_history_tolerates_invalid_assets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            assets = Path(tmp, "assets.yaml")
+            assets.write_text("providers: [{id: example, policy: low}]\n")
+            result = self.cli("history", "--assets", str(assets))
+            self.assertEqual(result.returncode, 0, result.stdout)
+            self.assertIn("providers[example].policy", result.stdout)
+            self.assertTrue(result.stdout.rstrip().endswith(f"action: fix {assets} and rerun"))
 
     def test_enum_help_uses_accepted_values(self):
         parser = orch.build_parser()
@@ -9327,7 +9364,7 @@ class ActionableArgumentsTests(unittest.TestCase):
     def test_invalid_assets_policy_names_file_key_and_choices(self):
         with tempfile.TemporaryDirectory() as tmp:
             assets = Path(tmp, "custom.yaml")
-            assets.write_text("providers: [{id: example, policy: low}]\n")
+            assets.write_text("providers: [{id: example, policy: low, status: invalid}]\n")
             for command in ("check", "select"):
                 with self.subTest(command=command):
                     result = self.cli(command, "--assets", str(assets), "--available", "codex:gpt-6-2-sol")
@@ -9336,3 +9373,10 @@ class ActionableArgumentsTests(unittest.TestCase):
                         f"{assets}: providers[example].policy: 'low' not in ending|spend-first|normal|preserve|avoid",
                         result.stdout,
                     )
+                    self.assertIn("providers[example].status: 'invalid' not in ok|low|exhausted", result.stdout)
+                    if command == "select":
+                        self.assertTrue(result.stdout.rstrip().endswith(f"action: fix {assets} and rerun"))
+
+
+if __name__ == "__main__":
+    unittest.main()

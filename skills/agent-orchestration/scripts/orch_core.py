@@ -56,7 +56,6 @@ from difflib import get_close_matches
 import io
 import posixpath
 import shlex
-import textwrap
 import stat
 import uuid
 from contextlib import contextmanager, redirect_stderr, suppress
@@ -86,6 +85,7 @@ VALID_BELOW_TIER = ("stage", "wait", "proceed")
 VALID_PAY_PER_USE = ("never", "ask")
 VALID_NEW_CONVERSATIONS = ("ask", "allow")
 VALID_DESIGN_CHECKPOINTS = ("ask", "delegate")
+LOG_EVENTS = ("select", "complete", "friction", "retro")
 SERVICE_TIERS = ("default", "fast")
 SERVICE_TIER_POLICIES = (*SERVICE_TIERS, "fast-when-approved")
 VALID_OUTCOMES = ("ok", "failed", "quota", "stall", "rework", "incomplete")
@@ -437,6 +437,12 @@ class _AssetsChoiceError(Exception):
     pass
 
 
+def _print_assets_choice_errors(path, errors):
+    for error in errors:
+        print(f"error: {error}")
+    print(f"error: {len(errors)} problem(s); action: fix {path} and rerun")
+
+
 def _provider_choice_errors(path, assets):
     providers = _map(assets).get("providers")
     if not isinstance(providers, list):
@@ -472,9 +478,9 @@ def _read_assets(path, *, validate=True):
     except (OSError, UnicodeError) as exc:
         raise _AssetsReadError(path) from exc
     if validate:
-        error = next(_provider_choice_errors(path, assets), None)
-        if error:
-            raise _AssetsChoiceError(error)
+        errors = list(_provider_choice_errors(path, assets))
+        if errors:
+            raise _AssetsChoiceError(path, errors)
     return assets
 
 
@@ -505,8 +511,8 @@ def _asset_view(raw):
     return raw
 
 
-def _assets_at(path):
-    return _asset_view(_read_assets(path))
+def _assets_at(path, *, validate=True):
+    return _asset_view(_read_assets(path, validate=validate))
 
 
 def _pool_id(assets, pid):
@@ -5250,7 +5256,7 @@ def _print_followup_entries(label, entries):
 def find_existing_followup(path, kind, ref, needs=None):
     if not os.path.exists(path):
         return None
-    assets = _read_assets(path) or {}
+    assets = _read_assets(path, validate=False) or {}
     for fu in (assets.get("followups") or []):
         if not isinstance(fu, dict):
             continue
@@ -9413,7 +9419,7 @@ def _history_active_threads(pdir, options):
 
 def _history_tier_actions(a, assets_path, ledger, rows):
     with suppress(OSError, ValueError, _AssetsReadError):
-        assets = _assets_at(assets_path)
+        assets = _assets_at(assets_path, validate=False)
         policy = _project_options()
         if _flag_unapproved_fast(assets, policy):
             # Avoid loading a catalog for legacy ledgers with no tier observations.
@@ -9469,7 +9475,7 @@ def _usage_history(a, ledger, role, last, assets_path):
 
     try:
         if a.context:
-            assets = _assets_at(assets_path)
+            assets = _assets_at(assets_path, validate=False)
             aliases = _repo_aliases(assets)
             mapping = _process_option({}, "quality_signals", _preference(assets, "history.quality_signals"),
                                       module.QUALITY_SIGNALS, module.valid_quality_signals)
@@ -9546,6 +9552,15 @@ def _usage_history(a, ledger, role, last, assets_path):
 def history_cmd(a):
     _begin(a)
     ap = _opt_str(a, "assets") or def_assets()
+    result = _history_report(a, ap)
+    with suppress(_AssetsReadError, ValueError):
+        errors = list(_provider_choice_errors(ap, _read_assets(ap, validate=False)))
+        if errors:
+            _print_assets_choice_errors(ap, errors)
+    return result
+
+
+def _history_report(a, ap):
     ledger_path = _opt_str(a, "ledger") or def_ledger(ap)
     want = _clean_ref(_opt_str(a, "ref")) if _opt_str(a, "ref") else None
     last = _opt_int(a, "last")
@@ -9562,7 +9577,7 @@ def history_cmd(a):
         return history_by(a, ledger_path, ap, want_role)
     runs, unreferenced = read_ledger_refs(ledger_path, want=want)
     try:
-        assets = _read_assets(ap)
+        assets = _read_assets(ap, validate=False)
     except (_AssetsReadError, OSError, ValueError):
         assets = {}
     pending = {}  # cleaned ref -> that ref's follow-ups still in assets
@@ -15712,7 +15727,7 @@ def _path_option_type(command, flag):
 
 
 def _command_example(args):
-    return shlex.join(["python3", os.path.join(HERE, "orch.py"), *args])
+    return shlex.join(["python3", sys.argv[0], *args])
 
 
 class _ArgumentHelp(argparse.RawDescriptionHelpFormatter):
@@ -15721,11 +15736,14 @@ class _ArgumentHelp(argparse.RawDescriptionHelpFormatter):
 
     def _split_lines(self, text, width):
         if "choices: " in text:
+            import textwrap
             return textwrap.wrap(text, width, break_long_words=False, break_on_hyphens=False)
         return super()._split_lines(text, width)
 
 
 class _ArgumentParser(argparse.ArgumentParser):
+    _validating_example = False
+
     def parse_known_args(self, args=None, namespace=None):
         self._input_args = list(sys.argv[1:] if args is None else args)
         return super().parse_known_args(self._input_args, namespace)
@@ -15735,13 +15753,13 @@ class _ArgumentParser(argparse.ArgumentParser):
             return
         choices = list(map(str, action.choices))
         nearest = get_close_matches(str(value), choices, n=1)
-        replacement = nearest[0] if nearest else choices[0]
         message = f"invalid choice: {value!r}; valid values: {'|'.join(choices)}"
-        if nearest:
+        if nearest and not self._validating_example:
+            replacement = nearest[0]
             message += f"; did you mean {replacement!r}?"
-        corrected = self._correct_choice(action, value, replacement)
-        if corrected is not None:
-            message += "\ncorrected example: " + _command_example(corrected)
+            corrected = self._correct_choice(action, value, replacement)
+            if corrected is not None and _valid_example(corrected):
+                message += "\ncorrected example: " + _command_example(corrected)
         raise argparse.ArgumentError(action, message)
 
     def _correct_choice(self, action, value, replacement):
@@ -15808,7 +15826,18 @@ class _ArgumentParser(argparse.ArgumentParser):
             message += self._flag_hints(extras)
         self.error(message)
 
+    def print_help(self, file=None):
+        if not self._validating_example:
+            super().print_help(file)
+
+    def exit(self, status=0, message=None):
+        if self._validating_example:
+            raise argparse.ArgumentError(None, message or "example exits during parsing")
+        super().exit(status, message)
+
     def error(self, message):
+        if self._validating_example:
+            raise argparse.ArgumentError(None, message)
         if "the following arguments are required:" in message:
             unknown = []
             for token in self._input_args:
@@ -15830,13 +15859,26 @@ class _ArgumentParser(argparse.ArgumentParser):
             if getattr(self, "_command", None) == "select" and flag == "--tier":
                 hints.append("use --complexity/--risk to specify the selection tier")
                 continue
-            matches = get_close_matches(flag, self._option_string_actions, n=1)
+            visible = [option for option, action in self._option_string_actions.items()
+                       if action.help != argparse.SUPPRESS]
+            matches = get_close_matches(flag, visible, n=1, cutoff=0.8)
             if matches:
                 hints.append(f"unknown flag {flag!r}; did you mean {matches[0]!r}?")
             else:
                 command = [self._command] if hasattr(self, "_command") else []
                 hints.append(f"see {_command_example([*command, '--help'])} for supported flags")
         return "".join("\n" + hint for hint in dict.fromkeys(hints))
+
+
+def _valid_example(args):
+    parser = build_parser()
+    for candidate in (parser, *parser._command_parsers.values()):
+        candidate._validating_example = True
+    try:
+        _, extras = parser.parse_known_args(args)
+    except (argparse.ArgumentError, _EmptyPathOption):
+        return False
+    return not extras
 
 
 def build_parser():
@@ -15849,7 +15891,7 @@ def build_parser():
     ap._command_parsers = sub.choices
     for n in EXAMPLES:
         usage = (
-            "orch.py log [options] [--event select|complete|friction|retro] [--handback] [--category SLUG --severity P0-P3 --note TEXT] [--phase start [--if-due [--closed-issue REF]] | --claim ID [--defer-rows N,...]] [--ui] [--surface subagent|conversation] [--surface-rule RULE] [--service-tier default|fast] [--repo NAME] [--repo-dir DIR] [--assets F] [--catalog F] [--ledger F] [--now ISO] [--full]"
+            f"orch.py log [options] [--event {'|'.join(LOG_EVENTS)}] [--handback] [--category SLUG --severity P0-P3 --note TEXT] [--phase start [--if-due [--closed-issue REF]] | --claim ID [--defer-rows N,...]] [--ui] [--surface {'|'.join(VALID_SURFACES)}] [--surface-rule RULE] [--service-tier {'|'.join(SERVICE_TIERS)}] [--repo NAME] [--repo-dir DIR] [--assets F] [--catalog F] [--ledger F] [--now ISO] [--full]"
             if n == "log"
             else "orch.py launch <spec> [options]"
             if n == "launch"
@@ -15993,7 +16035,7 @@ def build_parser():
         if n == "log":
             p.add_argument("--ledger", help=argparse.SUPPRESS)
             p.add_argument("--catalog", help=argparse.SUPPRESS)
-            p.add_argument("--event", choices=["select", "complete", "friction", "retro"], help=argparse.SUPPRESS)
+            p.add_argument("--event", choices=LOG_EVENTS, help=argparse.SUPPRESS)
             p.add_argument("--phase", choices=["start"], help=argparse.SUPPRESS)
             p.add_argument("--if-due", action="store_true", help=argparse.SUPPRESS)
             p.add_argument("--claim", help=argparse.SUPPRESS)
@@ -16387,8 +16429,8 @@ def main():
         try:
             offers = _harness_offers(_assets_at(ap), [part.strip() for part in available.split(",") if part.strip()])
         except _AssetsChoiceError as exc:
-            if a.cmd != "check":
-                print(f"error: {exc}")
+            if a.cmd not in ("check", "history"):
+                _print_assets_choice_errors(*exc.args)
                 return 1
             offers = []
         except _AssetsReadError:
@@ -16444,7 +16486,7 @@ def main():
         print(f"error: 1 problem(s); action: restore read access to {_shown(_safe_path(str(exc)), 100)}")
         return 1
     except _AssetsChoiceError as exc:
-        print(f"error: {exc}")
+        _print_assets_choice_errors(*exc.args)
         return 1
     except _AssetsProviderLayoutError:
         _action("write providers as a block list with each entry starting with an unquoted id in assets.yaml, then rerun")
