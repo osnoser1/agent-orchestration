@@ -333,7 +333,7 @@ class PlanItems(unittest.TestCase):
         for name, ref, repo, fallback in (
             ("Local", "acme/host#1", "github.com/acme/host", None),
             ("Remote", "acme/app#2", "github.com/acme/app", "gh pr create -R acme/app"),
-            ("Other", "forge.example/team/tool#3", "forge.example/team/tool",
+            ("Other", "FORGE.EXAMPLE/team/tool#3", "forge.example/team/tool",
              "example-cli open forge.example/team/tool"),
         ):
             with self.subTest(ref=ref):
@@ -366,6 +366,53 @@ class PlanItems(unittest.TestCase):
                 else:
                     self.assertNotIn("WORKSPACE:", output)
                 self.assets.unlink()
+
+    def test_dispatch_workspace_command_reuses_existing_branch_and_worktree(self):
+        projects = self.root / "project files"
+        host, source = projects / "host", projects / "app"
+        projects.mkdir()
+        for checkout in (host, source):
+            subprocess.run(["git", "init", "-q", str(checkout)], check=True)
+        git = ["git", "-C", str(source)]
+        subprocess.run([*git, "remote", "add", "origin", "https://github.com/acme/app.git"], check=True)
+        subprocess.run([*git, "-c", "user.name=Test", "-c", "user.email=test@example.test",
+                        "commit", "-q", "--allow-empty", "-m", "Initial"], check=True)
+        self.assets.write_text("preferences:\n  workspace:\n    branch_prefix: dispatch/\n    base: main\n")
+        self.run_orch("item", "sample", "Work", "--new", "--ref", "acme/app#4")
+        item = self.board()["items"][0]["id"]
+        args = ("item", "sample", item, "--dispatch", "implement")
+        output = self.run_orch(*args, cwd=host)
+        command = next(line.removeprefix("Create: ") for line in output.splitlines() if line.startswith("Create: "))
+        self.assertIn("fetch -- origin main", command)
+        subprocess.run([*git, "branch", f"dispatch/{item}"], check=True)
+        for _ in range(2):
+            subprocess.run(["sh", "-c", command], check=True, capture_output=True)
+        replay = self.run_orch(*args, cwd=host)
+        self.assertIn("Create: " + command, replay)
+        self.assertIn("reconcile", replay)
+
+    def test_dispatch_workspace_reports_unresolved_targets_and_configuration(self):
+        host = self.root / "host"
+        host.mkdir()
+        (self.root / "app").mkdir()
+        cases = (
+            ("Collision", "acme/app#1", "", "belongs to another checkout"),
+            ("Ambiguous", "acme/app#1, acme/other#2", "", "use one target repository"),
+            ("Mixed forges", "acme/app#1, forge.example/acme/tool#3", "", "use one target repository"),
+            ("Missing adapter", "forge.example/acme/tool#3", "", "workspace.pr_commands for forge.example"),
+            ("Invalid root", "acme/tool#1", "preferences:\n  workspace:\n    root: relative\n",
+             f"{self.assets}: assets preferences.workspace.root"),
+            ("Unknown", "#7", "", "target repository unknown"),
+        )
+        for title, ref, config, expected in cases:
+            with self.subTest(title=title):
+                self.assets.write_text(config)
+                self.run_orch("item", "sample", title, "--new", "--ref", ref)
+                item = next(row["id"] for row in self.board()["items"] if row["title"] == title)
+                result = self.run_orch("item", "sample", item, "--dispatch", "implement",
+                                       cwd=host, want=0 if title == "Unknown" else 1)
+                self.assertIn(expected, result)
+                self.assertNotIn("WORKSPACE:", result)
 
     def test_dispatch_replays_and_replacement_preserve_peer_harnesses(self):
         codex_id = "00000000-0000-4000-8000-000000000001"

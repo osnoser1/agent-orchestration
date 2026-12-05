@@ -113,6 +113,8 @@ preferences:
       blocked: [blocked, failed, held, quota]
   # Cross-repository dispatch settings (references/harnesses.md).
   workspace:
+    branch_prefix: work/
+    base: HEAD
     root: null
     pr_commands: {}
   review:
