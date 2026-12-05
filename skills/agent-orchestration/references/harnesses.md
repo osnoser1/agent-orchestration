@@ -35,13 +35,13 @@ On `BLOCKED-ON-PEER`, confirm the reported stop in the peer's activity. A health
 
 ## Cross-repository dispatch
 
-Paste the `WORKSPACE` block from `orch.py item <plan> <item> --dispatch <step>` into the worker brief. The dispatch receipt carries the canonical target repository. Use a qualified item ref (for example, `owner/repo#42` for GitHub or `forge.example/team/repo#42` for another forge), or the plan repository for bare refs.
+Paste the `WORKSPACE` block from `orch.py item <plan> <item> --dispatch <step>` into the worker brief. The dispatch receipt carries the canonical target repository. Use a qualified item ref (for example, `owner/repo#42` for GitHub or `forge.example/team/repo#42` for another forge), or the plan repository for bare refs. For an item with references to several repositories, set the plan repository to the dispatch target.
 
-Run the printed create command and work from the printed path. Use the target repository's PR instructions and template. If the harness PR tool points at another repository, publish with the printed forge CLI command. Stop publication for missing credentials and report the required access.
+Run the printed create command and work from the printed path. Rerun it to use the existing worktree on the same branch. Use the target repository's PR instructions and template. If the harness PR tool points at another repository, publish with the printed forge CLI command. Stop publication for missing credentials and report the required access.
 
 *Done when*: the worktree belongs to the target repository and, when requested, the PR URL points to that repository.
 
-**Workspace preferences.** The command uses a sibling checkout named for the target repository, cloning it if absent. The worktree defaults to `<repo parent>/<repo>-wt/<item>`. Set `preferences.workspace.root` to an absolute or `~/` directory to override the worktree parent. GitHub defaults to `gh pr create -R owner/repo`. For another forge, set `preferences.workspace.pr_commands.<host>` to the adapter's PR command argv, for example `[forge-cli, pr, create, --repo]`. The script appends the canonical `host/path` as one argument.
+**Workspace preferences.** The command uses a sibling checkout named for the target repository, cloning it if absent. Resolve a sibling path occupied by a different repository before dispatching. The worktree defaults to `<repo parent>/<repo>-wt/<item>`. Set `preferences.workspace.root` to an absolute or `~/` directory to override the worktree parent. Set `preferences.workspace.branch_prefix` to override `work/` and `preferences.workspace.base` to fetch a ref other than the remote `HEAD` for a new branch. GitHub defaults to `gh pr create -R owner/repo`. For another forge, set `preferences.workspace.pr_commands.<host>` to the adapter's PR command argv, for example `[forge-cli, pr, create, --repo]`. The script appends the canonical `host/path` as one argument.
 
 ## Service tier at dispatch
 
