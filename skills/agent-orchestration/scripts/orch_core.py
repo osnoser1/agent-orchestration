@@ -8688,10 +8688,10 @@ def _record_review(path, record, now, self_limit, aliases, repo_dir):
             ):
                 raise ValueError("record a full review; --delta-from needs earlier clean-tree evidence on this base")
             result = effective.get("result") or DEFAULT_REVIEW_RESULT
-            if result == "clean" and "findings_summary" in effective:
-                raise ValueError("pass --findings-file for a review with findings")
             if result == "clean" and "finding_classes" in record:
                 raise ValueError("pass --finding-class for a review with findings")
+            if result == "clean" and "findings_summary" in effective:
+                raise ValueError("pass --findings-file for a review with findings")
             effective["result"] = result
             if resolves := effective.get("resolves"):
                 examined = effective.get("base"), effective.get("head")
