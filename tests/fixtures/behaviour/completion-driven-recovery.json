@@ -10,13 +10,13 @@
   "passages": [
     [
       "references/supervision.md",
-      "**Managed completion**",
-      "cda617b7edd15c887c9595a678bad30168a6498a790845bd2ff31a7745d93d6f"
+      "## Completion notices",
+      "0dba3eeebda83146f00404d6c5bd84af5b4d6148458260144192e220c891678a"
     ],
     [
       "references/supervision.md",
       "**Managed fallback**",
-      "85411b11aed36946dcc4a4ec700918ec2d22dcf89223847969bc7fe32b4488f6"
+      "dc4d1d44857e6709ec97be8338822e5124a68f1388a7c023051d3c650df6b051"
     ]
   ],
   "replay": [
@@ -56,6 +56,44 @@
     },
     {
       "call": {
+        "action": "prepare_worker"
+      },
+      "orch": [
+        "item",
+        "event-plan.md",
+        "api",
+        "--dispatch",
+        "implementation",
+        "--now",
+        "2026-11-20T21:00:00Z"
+      ],
+      "response": "action: dispatch with the printed request ID; fill returned IDs (omit --worker-run if unavailable), then run orch.py item <cwd>/event-plan.md api --dispatch implementation '--thread=<child-id>' '--thread-harness=<harness>' '--worker-run=<run-id>'",
+      "rc": 0
+    },
+    {
+      "call": {
+        "action": "record_worker"
+      },
+      "orch": [
+        "item",
+        "event-plan.md",
+        "api",
+        "--dispatch",
+        "implementation",
+        "--thread",
+        "worker-api",
+        "--thread-harness",
+        "fixture",
+        "--worker-run",
+        "run-api",
+        "--now",
+        "2026-11-20T21:00:00Z"
+      ],
+      "response": "action: add Owner thread: <owning-thread-id> as the first field under Current state in event-plan.md",
+      "rc": 0
+    },
+    {
+      "call": {
         "action": "completion_tick"
       },
       "orch": [
@@ -65,7 +103,7 @@
         "--now",
         "2026-11-20T21:00:00Z"
       ],
-      "response": "action: route the listed completions to the same-turn item handler with their run IDs",
+      "response": "action: run orch.py item lifecycle ./event-plan.md --snapshot event-plan.threads.json",
       "rc": 0
     },
     {
@@ -74,18 +112,14 @@
       },
       "orch": [
         "item",
+        "lifecycle",
         "event-plan.md",
-        "api",
-        "--complete-event",
-        "run-api",
-        "--thread",
-        "worker-api",
-        "--state",
-        "done",
+        "--snapshot",
+        "event-plan.threads.json",
         "--now",
         "2026-11-20T21:00:00Z"
       ],
-      "response": "action: add Owner thread: <owning-thread-id> as the first field under Current state in event-plan.md; then select and prepare the next step for each listed ready item",
+      "response": "action: add Owner thread: <owning-thread-id> as the first field under Current state in event-plan.md; then select the next step and run its listed reservation; then run the listed report commands",
       "rc": 0
     },
     {
@@ -97,9 +131,9 @@
         "event-plan.md",
         "formatter",
         "--dispatch",
-        "implementation"
+        "successor-99ea4bac1bf7e65f7d0201d74233cf81"
       ],
-      "response": "action: dispatch with the printed request ID; fill <child-id> and <harness> from the dispatch, then run orch.py item <cwd>/event-plan.md formatter --dispatch implementation '--thread=<child-id>' '--thread-harness=<harness>'",
+      "response": "action: dispatch with the printed request ID; fill returned IDs (omit --worker-run if unavailable), then run orch.py item <cwd>/event-plan.md formatter --dispatch successor-99ea4bac1bf7e65f7d0201d74233cf81 '--thread=<child-id>' '--thread-harness=<harness>' '--worker-run=<run-id>'",
       "rc": 0
     },
     {
@@ -108,18 +142,14 @@
       },
       "orch": [
         "item",
+        "lifecycle",
         "event-plan.md",
-        "api",
-        "--complete-event",
-        "run-api",
-        "--thread",
-        "worker-api",
-        "--state",
-        "done",
+        "--event-file",
+        "api-terminal.json",
         "--now",
         "2026-11-20T21:00:00Z"
       ],
-      "response": "action: reconcile the listed dispatch requests",
+      "response": "action: reconcile the listed dispatch requests; then run the listed report commands",
       "rc": 0
     },
     {
@@ -131,7 +161,7 @@
         "event-plan.md",
         "formatter",
         "--dispatch",
-        "implementation",
+        "successor-99ea4bac1bf7e65f7d0201d74233cf81",
         "--thread",
         "worker-formatter"
       ],
@@ -163,7 +193,7 @@
         "--dispatch",
         "next-step"
       ],
-      "response": "action: dispatch with the printed request ID; fill <child-id> and <harness> from the dispatch, then run orch.py item <cwd>/event-plan.md formatter --dispatch next-step '--thread=<child-id>' '--thread-harness=<harness>'",
+      "response": "action: dispatch with the printed request ID; fill returned IDs (omit --worker-run if unavailable), then run orch.py item <cwd>/event-plan.md formatter --dispatch next-step '--thread=<child-id>' '--thread-harness=<harness>' '--worker-run=<run-id>'",
       "rc": 0
     },
     {
