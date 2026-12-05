@@ -15,6 +15,8 @@ import tempfile
 
 SKILL_PATH = "skills/agent-orchestration"
 FIXTURES = "tests/fixtures/behaviour"
+HAPPY_PATHS = "tests/fixtures/happy-paths.json"
+BUDGETS = "tools/happy-path-budgets.json"
 CLOCK = "2026-11-20T21:00:00Z"
 GIT_COMMAND_TIMEOUT = 10
 ORCH_COMMAND_TIMEOUT = 10
@@ -173,6 +175,65 @@ def replay(root, cli=None):
     cli = cli or call_orch
     return [(case["id"], replay_case(case, root / SKILL_PATH, root / FIXTURES / "inputs", cli))
             for case in load_cases(root)]
+
+
+def load_happy_paths(root):
+    return json.loads((root / HAPPY_PATHS).read_text(encoding="utf-8"))["workflows"]
+
+
+def happy_counts(workflows):
+    counts = {}
+    for workflow in workflows:
+        for name, rows in workflow["steps"].items():
+            if not re.fullmatch(r"[a-z][a-z0-9-]*", name) or name in counts or not rows:
+                raise ValueError(f"invalid, duplicate or empty happy-path scenario: {name}")
+            counts[name] = len(rows)
+    if not counts:
+        raise ValueError("no happy-path scenarios")
+    return counts
+
+
+def effective_budgets(config, names):
+    default, overrides = config["default"], config["overrides"]
+    values = [default, *overrides.values()]
+    if any(type(value) is not int or value < 1 for value in values) or overrides.keys() - names:
+        raise ValueError("happy-path budgets must be positive integers with overrides for known scenarios")
+    return {name: overrides.get(name, default) for name in names}
+
+
+def load_budgets(root, names):
+    config = json.loads((root / BUDGETS).read_text(encoding="utf-8"))
+    return effective_budgets(config, names)
+
+
+def replay_happy_paths(root, cli=None):
+    workflows = load_happy_paths(root)
+    counts = happy_counts(workflows)
+    budgets = load_budgets(root, counts.keys())
+    results = []
+    for workflow in workflows:
+        tagged = [
+            {**row, "step": name}
+            for name, rows in workflow["steps"].items() for row in rows
+        ]
+        seen = dict.fromkeys(counts, 0)
+        failures = {}
+        for recorded, actual in replay_rows({**workflow, "replay": tagged}, root / SKILL_PATH,
+                                            root / FIXTURES / "inputs", cli or call_orch):
+            name = recorded["step"]
+            if "orch" not in recorded:
+                raise ValueError(f"{name}: happy-path rows must invoke orch.py")
+            seen[name] += 1
+            expected = recorded["response"]
+            if actual["rc"] != 0 or decision(actual["response"]) != expected:
+                failures.setdefault(name, f"expected {expected!r}, got {decision(actual['response'])!r} (exit {actual['rc']})")
+        for name in workflow["steps"]:
+            count, budget = seen[name], budgets[name]
+            failure = failures.get(name)
+            if count > budget:
+                failure = f"{count} orch.py invocations exceed budget {budget}"
+            results.append((name, count, budget, failure))
+    return results
 
 
 def run_adapter(adapter, request, cwd, timeout):

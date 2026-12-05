@@ -1,0 +1,11 @@
+{
+  "default": 1,
+  "overrides": {
+    "dispatch": 3,
+    "land-check": 2
+  },
+  "notes": {
+    "dispatch": "Select a worker, prepare its dispatch, and record the returned child.",
+    "land-check": "Prepare and consume the landing receipt. Issue #195 targets a lower budget."
+  }
+}

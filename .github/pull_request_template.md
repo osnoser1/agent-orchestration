@@ -14,6 +14,10 @@
 
 <!-- Required. Name the scripted decisions and explain any rules that require judgment. -->
 
+## Friction
+
+<!-- When a gate changes, a happy-path count changes, or a budget increases, list the affected scenarios as `- scenario: before -> after` (orch.py calls). Add ` | reason` to each raised budget's row. -->
+
 ## Verification
 
 <!-- Include red-to-green evidence for script changes and the golden-diff output when snapshots change. -->

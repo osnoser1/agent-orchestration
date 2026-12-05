@@ -208,7 +208,10 @@ class PerformanceGuard(unittest.TestCase):
                     "78\t0\tskills/agent-orchestration/scripts/orch_core.py\n"
                     "20\t0\tskills/agent-orchestration/SKILL.md")
             lines = []
-            with patch.object(repo, "check_base", return_value=False):
+            with (
+                patch.object(repo, "check_base", return_value=False),
+                patch.object(repo, "pr_happy_path_errors", return_value=[]),
+            ):
                 self.assertEqual(repo.cmd_check_pr(tmp, "main", body, out=lines.append, run=lambda *_: (0, diff),
                                                   orch_line_warning=7), 0)
             self.assertIn("+8 (warning:", lines[0])

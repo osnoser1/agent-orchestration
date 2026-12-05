@@ -572,6 +572,42 @@ class TestBaseGuard(unittest.TestCase):
                     [f"fill in ## {section}"],
                 )
 
+    def test_gate_change_requires_measured_friction(self):
+        for friction, expected in (
+            ("", "expected one ## Friction section"),
+            ("## Friction\nNo added friction.\n", "scenario: before -> after"),
+            ("## Friction\n- dispatch: 3 -> 4\n", "expected 3 -> 3"),
+            ("## Friction\n- dispatch: 3 -> 3\n", None),
+        ):
+            with self.subTest(friction=friction):
+                root = git_fixture(self)
+                write(root, "tests/fixtures/happy-paths.json",
+                      '{"workflows": [{"steps": {"dispatch": [{}, {}, {}]}}]}')
+                write(root, "tools/happy-path-budgets.json", '{"default": 3, "overrides": {}}')
+                git(root, "add", "-A")
+                git(root, "commit", "-qm", "baseline for friction")
+                write(root, repo.ORCH_CORE, "# changed gate\n")
+                write(root, repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT)
+                _, rc, lines = self.guards(root, self.COMPLETE_BODY + friction)
+                self.assertEqual(rc, int(expected is not None), lines)
+                if expected:
+                    self.assertIn(expected, "\n".join(lines))
+
+    def test_budget_only_increase_needs_a_reason(self):
+        root = git_fixture(self)
+        write(root, "tests/fixtures/happy-paths.json", '{"workflows": [{"steps": {"decide": [{}]}}]}')
+        budgets = "tools/happy-path-budgets.json"
+        write(root, budgets, '{"default": 1, "overrides": {}}')
+        git(root, "add", "-A")
+        git(root, "commit", "-qm", "baseline budget")
+        write(root, budgets, '{"default": 2, "overrides": {}}')
+        _, rc, lines = self.guards(root, "## Friction\n- decide: 1 -> 1\n")
+        self.assertEqual(rc, 1, lines)
+        self.assertIn("state a reason in ## Friction for raising the decide budget from 1 to 2", "\n".join(lines))
+        body = os.path.join(root, "body.md")
+        Path(body).write_text("## Friction\n- decide: 1 -> 1 | Reserve a call for a receipt migration.\n")
+        self.assertEqual(repo.cmd_check_pr(root, "HEAD~1", body, out=lines.append), 0, lines)
+
     def test_checks_require_exactly_one_new_valid_fragment(self):
         cases = (
             ((), "found 0"),
