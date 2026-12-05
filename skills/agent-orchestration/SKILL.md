@@ -65,7 +65,7 @@ Execute routine choices yourself: in-place model switches, staged Phase 1 launch
 
 **Reporting to the user** uses one line per event to say what finished, what is next, and what the user must decide. Use `OWNER_LANGUAGE` for all owner-facing text, including interim notes, and restate it after compaction or handoff. Run `scripts/orch.py report --event <id> --kind <kind>` and follow its `action:` line. Apply the [acknowledgment rule](references/brief-template.md) when reporting. Name each change, then its PR or issue number. For user-visible copy or behavior, give its surface, trigger, and any relevant limits on effects such as blocking, navigation, or forced updates. Use `orch.py history` for model questions and `orch.py board` for open work and owner decisions. Keep model details in the report unless the owner asks or needs them to decide.
 
-**Owner decisions**. [Record and route answers](references/supervision.md#owner-decisions) from any thread in the same turn. Check before re-asking.
+**Owner decisions**. [Record answers and follow receipt actions](references/supervision.md#owner-decisions) from any thread in the same turn. Check before re-asking.
 
 Update your plan with `orch.py item` at each state change. Apply [lifecycle events](references/supervision.md#completion-notices) and collect the batch receipt. Run or schedule [tick](references/supervision.md#supervision-loop).
 

@@ -72,7 +72,9 @@ NON_HOLD = {
            r"|add Owner thread: .+ as the first field under Current state in .+"
            r"|select and prepare the next step for each listed ready item|take .+ through the existing gates",
     },
-    "decide": {0: r"send the message above to .+", 1: r"send the message above to .+"},
+    "decide": {0: r"continue from the recorded decision|delivery pending; .+",
+               1: r"delivery pending; .+|delivery verified; reconcile the plan .+"
+                  r"|no item .+ in .+; pass --new to orch\.py item to create it"},
 }
 
 

@@ -60,7 +60,7 @@ import posixpath
 import shlex
 import stat
 import uuid
-from contextlib import contextmanager, redirect_stderr, suppress
+from contextlib import ExitStack, contextmanager, redirect_stderr, suppress
 from datetime import datetime, timedelta, timezone, date
 from functools import lru_cache
 from importlib.util import module_from_spec, spec_from_file_location
@@ -15091,6 +15091,8 @@ def _item_decisions(row):
             not isinstance(entry, dict) or any(not isinstance(entry.get(k), str) or not entry[k].isprintable()
                                                for k in ("at", "text"))
             or ("question" in entry and (not isinstance(entry["question"], str) or not entry["question"].isprintable()))
+            or any(field in entry and (not isinstance(entry[field], str) or not _DECISION_HASH.fullmatch(entry[field]))
+                   for field in ("routing", "reused"))
             or (entry.get("source") is not None and
                 (not isinstance(entry["source"], str) or not entry["source"].isprintable()))
             for entry in entries):
@@ -15159,7 +15161,8 @@ def _decision_candidates(plan, row, matches):
         with suppress(ValueError):
             for decision in _item_decisions(candidate):
                 key = _decision_id(candidate, decision)
-                if key not in rejected and (stamp := _ts({"ts": decision["at"]})):
+                if (key not in rejected and decision.get("routing") not in rejected
+                        and (stamp := _ts({"ts": decision["at"]}))):
                     candidates.append((stamp, key, decision, source, candidate))
     return candidates
 
@@ -15182,7 +15185,7 @@ def _known_answer(plan, row, matches):
         newest = max(entry[0] for entry in fresh)
         latest = [entry for entry in fresh if entry[0] == newest]
         if len({entry[2]["text"] for entry in latest}) == 1:
-            _, key, decision, source, candidate = latest[0]
+            _, key, decision, source, candidate = min(latest, key=lambda entry: entry[1])
             return (decision["text"], source, candidate, key), None
     return None, max(earlier, default=None)
 
@@ -15214,7 +15217,21 @@ def _selection_owner_answer(a, plan):
         if len(candidates) != 1:
             return False
         plan, row = next(iter(candidates.values()))
-    answer, earlier = _known_answer(plan, row, _decision_matches(index, plan, row, options))
+    matches = _decision_matches(index, plan, row, options)
+    try:
+        receipts = _read_decision_receipts(_decision_receipts_path(ap))
+    except (OSError, ValueError):
+        _action(_DECISION_STORE_ACTION)
+        return True
+    with suppress(ValueError):
+        pending = next(_pending_decisions(plan, row, options, receipts, matches), None)
+        if pending:
+            key, origin, candidate = pending
+            retry = _decision_receipt_command(a, origin, candidate, "--receipt", key, needs_text=True)
+            print(_decision_command_line("retry: ", retry))
+            _action("owner answer pending; reconcile the decision receipt before asking again")
+            return True
+    answer, earlier = _known_answer(plan, row, matches)
     if not answer:
         if earlier:
             print(_earlier_decision_note(earlier.date()))
@@ -15260,119 +15277,383 @@ def _plan_owner(plan, limit):
     return owner
 
 
+_DECISION_RECEIPTS = "decision-receipts.json"
+_DECISION_HASH = re.compile(r"[0-9a-f]{64}")
+_DECISION_STORE_ACTION = "restore access to the local decision receipt file and retry"
+_DECISION_FLAGS = ("assets", "plans_dir", "repo")
+
+
+def _decision_digest(*fields):
+    return hashlib.sha256(json.dumps(fields, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def _decision_receipts_path(ap):
+    if override := os.environ.get("AGENT_ORCHESTRATION_DECISION_RECEIPTS"):
+        return os.path.realpath(os.path.expanduser(override))
+    return os.path.join(os.path.dirname(os.path.realpath(ap)), _DECISION_RECEIPTS)
+
+
+def _read_decision_receipts(path):
+    try:
+        records = _read_json(path)
+    except FileNotFoundError:
+        return {}
+    except (ValueError, RecursionError):
+        raise ValueError(_DECISION_STORE_ACTION) from None
+
+    def digest(value):
+        return isinstance(value, str) and _DECISION_HASH.fullmatch(value)
+
+    def target(value):
+        return (isinstance(value, dict) and value.keys() <= {"revision", "recorded", "reuse"}
+                and digest(value.get("revision")) and isinstance(value.get("recorded"), bool)
+                and ("reuse" not in value or digest(value["reuse"])))
+
+    def receipt(value):
+        hashes = {"answer", "source", "owner", "identity"}
+        return (isinstance(value, dict) and value.keys() == hashes | {"at", "delivery", "targets"}
+                and all(digest(value.get(key)) for key in hashes)
+                and isinstance(value.get("at"), str) and len(value["at"]) <= 32
+                and _ts({"ts": value["at"]}, require_offset=True) is not None
+                and value.get("delivery") in ("pending", "delivered")
+                and isinstance(value.get("targets"), dict)
+                and all(digest(key) and target(entry) for key, entry in value["targets"].items()))
+
+    if not isinstance(records, dict) or not all(digest(key) and receipt(value) for key, value in records.items()):
+        raise ValueError(_DECISION_STORE_ACTION)
+    return records
+
+
+def _write_decision_receipts(path, receipts):
+    _atomic_text(path, json.dumps(receipts, sort_keys=True) + "\n")
+
+
+def _decision_location(plan, row):
+    return _decision_digest(os.path.realpath(plan["path"]), row["id"])
+
+
+def _decision_question(row, latest, options):
+    return row["decision"] if _needs_decision(row, options) else latest.get("question")
+
+
+def _decision_revision(row, question):
+    return _decision_digest(question, row.get("asked_at") or None)
+
+
+def _decision_target(plan, item):
+    row = _item_target(plan, item)
+    if row is None or row["id"] != item or row["needs"] is None:
+        raise ValueError("use the ID of an existing item with a valid Needs owner cell")
+    return row
+
+
+def _decision_reject(a, plan, row, options, ap, receipts, now):
+    if not _needs_decision(row, options):
+        raise ValueError("reject advice on an item with an open owner question")
+    index = _decision_rows(_plans_dir(a, ap), options, plan)
+    matches = _decision_matches(index, plan, row, options)
+    keys = {entry[1] for entry in _decision_candidates(plan, row, matches)}
+    for key, _, _ in _pending_decisions(plan, row, options, receipts, matches):
+        keys.update((key, receipts[key]["identity"]))
+    if keys:
+        keys.update(_rejected_decisions(row))
+        row["changes"] = {"rejected_decisions": json.dumps(sorted(keys))}
+        _write_items(plan, _item_rows(plan), now)
+    _action("continue with the open owner question")
+    return 0
+
+
+def _pending_decision_ids(plan, row, options, receipts, *, include_delivery=False):
+    owner = _decision_digest(_plan_owner(plan, options["thread_id_max_chars"]))
+    rejected = _rejected_decisions(row)
+    latest = _item_decisions(row)
+    question = _decision_question(row, latest[-1] if latest else {}, options)
+    revision = _decision_revision(row, question)
+    location = _decision_location(plan, row)
+    for key, receipt in receipts.items():
+        if include_delivery and latest and _decision_digest(latest[-1]["text"]) != receipt["answer"]:
+            continue
+        target = receipt["targets"].get(location)
+        if (key not in rejected and receipt["identity"] not in rejected and receipt["owner"] == owner and target and target["revision"] == revision
+                and (not target["recorded"] or (include_delivery and receipt["delivery"] == "pending"))):
+            yield key
+
+
+def _pending_decisions(plan, row, options, receipts, matches):
+    if not receipts:
+        return
+    for key in _pending_decision_ids(plan, row, options, receipts):
+        yield key, plan, row
+    if not row["decision"]:
+        return
+    rejected = _rejected_decisions(row)
+    asked = _ts({"ts": row.get("asked_at")})
+    for other, candidate in matches:
+        if (other["closed"] or candidate["id"] != row["id"] or candidate["decision"] != row["decision"]
+                or not _needs_decision(candidate, options)):
+            continue
+        with suppress(ValueError):
+            for key in _pending_decision_ids(other, candidate, options, receipts):
+                receipt = receipts[key]
+                if (key not in rejected and receipt["identity"] not in rejected
+                        and (asked is None or _ts({"ts": receipt["at"]}) >= asked)):
+                    yield key, other, candidate
+
+
+def _decision_receipt_command(a, plan, row, mode, request_id, *, needs_text=False):
+    args = [os.path.abspath(plan["path"]), row["id"]]
+    if needs_text:
+        args.append("<original answer>")
+    args += [mode, request_id]
+    if mode == "--receipt" and (source := _opt_str(a, "source")):
+        args += ["--source", source]
+    if adapter := _opt_str(a, "adapter"):
+        args += ["--adapter", adapter]
+    return _orch_command(a, "decide", *args, preserve=_DECISION_FLAGS)
+
+
+def _decision_message(item, text):
+    safe_text = _handoff_text(_PROMPTISH.sub("<prompt redacted>", text), limit=None)
+    return f"Owner decision for {_handoff_text(item, limit=80)}: {safe_text}"
+
+
+def _decision_send(adapter, owner, request_id, message):
+    # The transport owns native idempotency and verification. Its output and errors may be sensitive.
+    request = {"request_id": request_id, "owner": owner, "message": message}
+    try:
+        result = subprocess.run([os.path.expanduser(adapter)], input=json.dumps(request), text=True,
+                                capture_output=True, timeout=10)
+        if result.returncode == 0 and len(result.stdout) <= 4096:
+            return json.loads(result.stdout) == {"request_id": request_id, "owner": owner, "status": "delivered"}
+    except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
+        pass
+    return False
+
+
+def _decision_route(a, plan, row, owner, text, request_id, receipt, recorded):
+    if not recorded:
+        print("note: plan write pending; retain the original answer for reconciliation")
+    if not owner:
+        follow = "route the recorded decision" if recorded else "record and route the answer"
+        _action(f"add Owner thread: <id> to the plan and rerun decide to {follow}")
+        return int(not recorded)
+    print(f"decision receipt: {request_id} ({receipt['delivery']})")
+    retry = _decision_receipt_command(a, plan, row, "--receipt", request_id, needs_text=not recorded)
+    if receipt["delivery"] == "pending":
+        if not a.adapter:
+            message = "message: " + _decision_message(row["id"], text)
+            if not _FULL and len(message) > PLAN_LINE_MAX:
+                _action("delivery pending; rerun decide with --full to get the message")
+                return int(not recorded)
+            print(message)
+            ack = _decision_receipt_command(a, plan, row, "--ack", request_id)
+            print(_decision_command_line("acknowledge: ", ack))
+        print(_decision_command_line("retry: ", retry))
+        if not a.adapter:
+            _action(f"delivery pending; send to {shlex.quote(owner)} with the receipt ID, then acknowledge verified delivery")
+        else:
+            _action("delivery pending; retry with the command above")
+    elif not recorded:
+        print(_decision_command_line("retry: ", retry))
+        _action("delivery verified; reconcile the plan with the command above")
+    else:
+        _action("continue from the recorded decision")
+    return int(not recorded)
+
+
+def _prepare_decision(a, plan, row, options, ap, receipts, owner, now):
+    decisions = _item_decisions(row)
+    latest = decisions[-1] if decisions else {}
+    repeated = not _needs_decision(row, options) and latest.get("text") == a.decision
+    question = _decision_question(row, latest if repeated or a.receipt else {}, options)
+    location = _decision_location(plan, row)
+    revision = _decision_revision(row, question)
+    owner_key = _decision_digest(owner)
+    previous = receipts.get(a.receipt) if a.receipt else None
+    rejected = _rejected_decisions(row)
+    if a.receipt:
+        target = previous["targets"].get(location) if previous else None
+        if (not target or previous["owner"] != owner_key or target["revision"] != revision or a.receipt in rejected):
+            raise ValueError("review the current owner question and recipient; this receipt no longer applies")
+        text = a.decision or latest.get("text")
+        if not text or previous["answer"] != _decision_digest(text):
+            raise ValueError("retry this receipt with the original answer")
+        if (not _needs_decision(row, options) and latest.get("text") != text
+                and (latest_at := _ts({"ts": latest.get("at")})) and latest_at >= _ts({"ts": previous["at"]})):
+            raise ValueError("review the newer recorded answer before retrying this receipt")
+        recorded = not _needs_decision(row, options) and latest.get("text") == text
+        return decisions, text, question, previous["identity"], previous["at"], revision, recorded
+
+    text = a.decision
+    refs = _decision_keys(row["ref"], _plan_repo(plan, options), options)
+    identity = _decision_digest(refs or (location,), row["id"], revision, text)
+    stamp = now.astimezone(timezone.utc).isoformat(timespec="microseconds")
+    if repeated:
+        identity = latest.get("routing", identity)
+        if old_stamp := _ts({"ts": latest["at"]}):
+            stamp = old_stamp.astimezone(timezone.utc).isoformat(timespec="microseconds")
+    if not repeated and (asked := _ts({"ts": row.get("asked_at")})) and now < asked:
+        raise ValueError("review the current owner question; the answer predates it")
+    if _needs_decision(row, options) and (refs or a.reuse):
+        index = _decision_rows(_plans_dir(a, ap), options, plan)
+        matches = _decision_matches(index, plan, row, options)
+        answer, _ = _known_answer(plan, row, matches)
+        matching_answer = answer and answer[0] == text and (not a.reuse or answer[3] == a.reuse)
+        if a.reuse and not matching_answer:
+            raise ValueError("review the current owner question; the suggested answer is no longer current")
+        if matching_answer:
+            _, answer_plan, candidate, key = answer
+            decision = next(entry for entry in _item_decisions(candidate) if _decision_id(candidate, entry) == key)
+            identity = decision.get("routing") or _decision_digest(os.path.realpath(answer_plan["path"]), key)
+            stamp = _ts({"ts": decision["at"]}).astimezone(timezone.utc).isoformat(timespec="microseconds")
+        else:
+            for key, _, _ in _pending_decisions(plan, row, options, receipts, matches):
+                previous = receipts[key]
+                if previous["answer"] == _decision_digest(text):
+                    identity, stamp = previous["identity"], previous["at"]
+                    break
+    elif a.reuse and (not repeated or latest.get("reused") != a.reuse):
+        raise ValueError("review the current owner question; the suggested answer is no longer current")
+    return decisions, text, question, identity, stamp, revision, repeated
+
+
+def _decision_gate_outcome(gate, owner, recorded):
+    gate.inputs = {"owner": owner, "saved": recorded}
+    if not recorded or owner is None:
+        gate.hold("decision-save" if not recorded else "decision-owner")
+    else:
+        gate.passed()
+
+
+def _apply_decision(a, plan, row, options, ap, store, receipts, now, writable, owner, gate):
+    location = _decision_location(plan, row)
+    owner_key = _decision_digest(owner)
+    if a.ack:
+        receipt = receipts.get(a.ack)
+        if not receipt or receipt["owner"] != owner_key or location not in receipt["targets"]:
+            raise ValueError("pass the receipt ID for this item and recipient")
+        if receipt["delivery"] != "delivered":
+            receipt["delivery"] = "delivered"
+            _write_decision_receipts(store, receipts)
+        if receipt["targets"][location]["recorded"]:
+            _action("continue from the recorded decision")
+        else:
+            retry = _decision_receipt_command(a, plan, row, "--receipt", a.ack, needs_text=True)
+            print(_decision_command_line("retry: ", retry))
+            _action("delivery verified; reconcile the plan with the command above")
+        return 0
+
+    decisions, text, question, identity, stamp, revision, recorded = _prepare_decision(
+        a, plan, row, options, ap, receipts, owner, now)
+    request_id = a.receipt or _decision_digest(identity, owner_key)
+    if _rejected_decisions(row) & {request_id, identity}:
+        raise ValueError("review the current owner question; this decision receipt was rejected")
+    receipt = receipts.get(request_id)
+    reuse = a.reuse
+    if owner:
+        if receipt is None:
+            receipt = receipts[request_id] = {
+                "identity": identity, "answer": _decision_digest(text), "source": _decision_digest(a.source),
+                "owner": owner_key, "at": stamp, "delivery": "pending", "targets": {},
+            }
+        stamp = receipt["at"]
+        reuse = reuse or receipt["targets"].get(location, {}).get("reuse")
+        target = {"revision": revision, "recorded": recorded, **({"reuse": reuse} if reuse else {})}
+        changed = receipt["targets"].get(location) != target
+        already_received = a.source == owner and not a.receipt
+        if changed or (already_received and receipt["delivery"] == "pending"):
+            receipt["targets"][location] = target
+            if already_received:
+                receipt["delivery"] = "delivered"
+            # Commit before attempting the plan write or exposing a send request.
+            _write_decision_receipts(store, receipts)
+        target = receipt["targets"][location]
+
+    if not recorded and writable:
+        decisions.append({"at": stamp, "text": text, "source": a.source, "routing": identity,
+                          **({"reused": reuse} if reuse else {}),
+                          **({"question": question} if question else {})})
+        row["changes"] = {"owner": "no", "decisions": json.dumps(decisions, ensure_ascii=False)}
+        if _state_kind(row["state"], options) == "needs-owner":
+            row["changes"]["state"] = options["state_prefixes"]["blocked"][0]
+        try:
+            _write_items(plan, _item_rows(plan), now)
+            recorded = True
+        except OSError:
+            pass
+
+    if receipt:
+        delivery = receipt["delivery"]
+        if delivery == "pending" and a.adapter and _decision_send(a.adapter, owner, request_id, _decision_message(row["id"], text)):
+            receipt["delivery"] = "delivered"
+        if target["recorded"] != recorded or delivery != receipt["delivery"]:
+            target["recorded"] = recorded
+            _write_decision_receipts(store, receipts)
+    _decision_gate_outcome(gate, owner, recorded)
+    return _decision_route(a, plan, row, owner, text, request_id, receipt, recorded)
+
+
 def decide_cmd(a):
     _begin(a)
     ap = _opt_str(a, "assets") or def_assets()
     assets = _assets_at(ap)
     options = _board_options(assets, _project_options(a.repo))
-    limit = options["thread_id_max_chars"]
     path = _item_path(a, a.plan, ap)
-    text, source = (a.decision or "").strip(), a.source
+    store = _decision_receipts_path(ap)
     if not _ITEM_ID.fullmatch(a.item):
         _action("pass an existing item ID")
         return 1
-    if a.reject and (a.decision is not None or source is not None or a.reuse):
-        _action("pass only a plan and item with decide --reject")
+    if (a.reject or a.ack) and (a.decision is not None or a.source is not None or a.adapter):
+        _action("pass a plan and item with --reject or --ack RECEIPT")
         return 1
-    if not a.reject and (not text or not text.isprintable() or (source is not None and not _thread_id(source, limit))):
+    if a.decision is not None:
+        a.decision = a.decision.strip()
+    if ((a.decision is not None and (not a.decision or not a.decision.isprintable()))
+            or (a.decision is None and not (a.reject or a.ack or a.receipt))
+            or (a.source is not None and not _thread_id(a.source, options["thread_id_max_chars"]))):
         _action("pass a nonempty single-line decision and a valid source thread ID")
         return 1
 
-    def target(plan):
-        row = _item_target(plan, a.item)
-        if row is None or row["id"] != a.item or row["needs"] is None:
-            raise ValueError("use the ID of an existing item with a valid Needs owner cell")
-        return row
-
-    owner, problem, owner_action = None, None, "none"
+    owner = None
     gate = _plan_gate(a, "decide", path, a.item, assets=assets)
     try:
-        os.stat(path)
-        with _file_lock(path + ".items.lock"):
-            plan = _read_plan(path, strict=True)
-            owner = _plan_owner(plan, limit)
+        os.makedirs(os.path.dirname(store), exist_ok=True)
+        with _file_lock(store + ".lock"), ExitStack() as stack:
+            receipts = _read_decision_receipts(store)
+            writable = True
+            if not a.ack:
+                try:
+                    os.stat(path)
+                    stack.enter_context(_file_lock(path + ".items.lock"))
+                except OSError:
+                    writable = False
+            try:
+                plan = _read_plan(path, strict=True)
+            except (OSError, UnicodeError):
+                raise ValueError("restore read access to the destination plan") from None
+            owner = _plan_owner(plan, options["thread_id_max_chars"])
             gate.repo = _plan_repo(plan, options)
-            if plan["closed"]:
+            if plan["closed"] and not a.ack:
                 raise ValueError("use an open plan to record the decision")
-            row = target(plan)
+            row = _decision_target(plan, a.item)
+            now = get_now(a.now)
             if a.reject:
-                if not _needs_decision(row, options):
-                    raise ValueError("reject advice on an item with an open owner question")
-                index = _decision_rows(_plans_dir(a, ap), options, plan)
-                matches = _decision_matches(index, plan, row, options)
-                keys = {entry[1] for entry in _decision_candidates(plan, row, matches)}
-                if keys:
-                    keys.update(_rejected_decisions(row))
-                    row["changes"] = {"rejected_decisions": json.dumps(sorted(keys))}
-                    _write_items(plan, _item_rows(plan), get_now(a.now))
-                _action("continue with the open owner question")
-                return 0
-            if a.reuse:
-                index = _decision_rows(_plans_dir(a, ap), options, plan)
-                answer, _ = _known_answer(plan, row, _decision_matches(index, plan, row, options))
-                if not answer or answer[0] != text or answer[3] != a.reuse:
-                    _action("review the current owner question; the suggested answer is no longer current")
-                    return 1
-            decisions = _item_decisions(row)
-            latest = decisions[-1] if decisions else {}
-            if row["needs"] or (latest.get("text"), latest.get("source")) != (text, source):
-                now = get_now(a.now)
-                decisions.append({"at": now.astimezone(timezone.utc).isoformat(timespec="microseconds"),
-                                  "text": text, "source": source,
-                                  **({"question": row["decision"]} if row["decision"] else {})})
-                row["changes"] = {"owner": "no", "decisions": json.dumps(decisions, ensure_ascii=False)}
-                if _state_kind(row["state"], options) == "needs-owner":
-                    row["changes"]["state"] = options["state_prefixes"]["blocked"][0]
-                _write_items(plan, _item_rows(plan), now)
-                owner_action = _item_owner_action(None, plan, options, owner=owner)
-    except (OSError, UnicodeError):
-        problem = "the decision could not be saved to the plan"
-        try:
-            owner = _plan_owner(_read_plan(path, strict=True), limit)
-        except FileNotFoundError:
-            problem = "plan not found"
-        except (OSError, UnicodeError):
-            pass
+                if not writable:
+                    raise ValueError("restore write access to the plan to reject advice")
+                try:
+                    return _decision_reject(a, plan, row, options, ap, receipts, now)
+                except OSError:
+                    raise ValueError("restore write access to the plan to reject advice") from None
+            return _apply_decision(a, plan, row, options, ap, store, receipts, now, writable, owner, gate)
+    except OSError:
+        if not (a.reject or a.ack):
+            _decision_gate_outcome(gate, owner, False)
+        _action(_DECISION_STORE_ACTION)
     except ValueError as exc:
-        problem = str(exc)
-    if a.reject:
-        _action(problem or "check the plan and its item")
-        return 1
-    gate.inputs = {"owner": owner, "saved": problem is None}
-    if problem is not None or owner is None:
-        gate.hold("decision-save" if problem is not None else "decision-owner")
-    else:
-        gate.passed()
-    return _route_decision(path, a.item, text, source, owner, problem, owner_action)
-
-
-def _route_decision(path, item, text, source, owner, problem, owner_action="none"):
-    recorded = problem is None
-    origin = f" (received in {source})" if source else ""
-    message = f"Owner decision for {os.path.basename(path)}/{item}{origin}: {text}"
-    if not recorded:
-        message += " Record this decision on the item with orch.py decide."
-        print("note: " + problem.rstrip(".") + ".")
-    message = "message: " + message
-    if _FULL or len(message) <= PLAN_LINE_MAX:
-        print(message)
-        detail = "send the message above to"
-    elif not recorded:
-        print(message[:PLAN_LINE_MAX])
-        width = PLAN_LINE_MAX - 2
-        for offset in range(PLAN_LINE_MAX, len(message), width):
-            print("  " + message[offset:offset + width])
-        detail = "send the message above to"
-    else:
-        detail = "rerun with --full to get the message, then send it to"
-    if owner:
-        follow = f"{detail} {shlex.quote(owner)}" if source != owner or not recorded else "continue from the recorded decision"
-        _action(follow if owner_action == "none" else f"{owner_action}; then {follow}")
-    elif recorded:
-        _action("add Owner thread: <id> to the plan and rerun decide to route the recorded decision")
-    else:
-        _action("find the owning thread and send the decision so it can record it")
-    return 0 if recorded else 1
+        if not (a.reject or a.ack):
+            _decision_gate_outcome(gate, owner, False)
+        _action(str(exc))
+    return 1
 
 
 def _relay_state(state):
@@ -15953,6 +16234,9 @@ def _board_item_json(row, keys, path):
     data = {**{k: row[k] for k in keys}, "needs_owner": row["needs"], "updated_at": row["updated"] or None}
     if row["thread_harnesses"]:
         data["thread_harnesses"] = row["thread_harnesses"]
+    if key := row.get("pending_decision"):
+        data["pending_decision"] = key
+        data["needs_owner"] = False
     if row["group"] == "needs-owner":
         data["plan_path"] = path
         data["decision_plans"] = row["decision_plans"]
@@ -16148,7 +16432,12 @@ def board_cmd(a):
                  **_plan_status(plan, snapshot, options, now, states)} for n, (plan, snapshot) in records.items()}
     rows = [(n, row) for n, plan in plans.items() for row in plan["rows"]]
     pending = [(name, row) for name, row in rows if row["group"] == "needs-owner"]
-    answers, earlier_answers = {}, {}
+    answers, earlier_answers, pending_decisions = {}, {}, {}
+    try:
+        decision_receipts = _read_decision_receipts(_decision_receipts_path(ap)) if rows else {}
+    except (OSError, ValueError):
+        _action(_DECISION_STORE_ACTION)
+        return 1
     if pending:
         index = _decision_rows(pdir, options, *(p for p, _ in records.values() if p.get("path")))
         for name, row in pending:
@@ -16158,6 +16447,13 @@ def board_cmd(a):
                                       "item": candidate["id"],
                                       **({"owner": thread} if (thread := _decision_owner(other, options)) else {})}
                                      for other, candidate in [(plan, row), *matches] if not other["closed"]]
+            with suppress(ValueError):
+                if matched := next(_pending_decisions(plan, row, options, decision_receipts, matches), None):
+                    key, origin, candidate = matched
+                    row["pending_decision"] = key
+                    pending_decisions[name, row["id"]] = _decision_receipt_command(
+                        a, origin, candidate, "--receipt", key, needs_text=True)
+                    continue
             answer, earlier = _known_answer(plan, row, matches)
             if answer:
                 text, _, _, key = answer
@@ -16171,8 +16467,18 @@ def board_cmd(a):
     no_table = [p["plan"] for p in plans.values() if p["needs_table"]]
     n_bad = sum(1 for _, row in rows if row["needs"] is None)
     fixes = ([f"add an Items table to {len(no_table)} plan(s)"] if no_table else []) + ([f"fix {n_bad} Needs owner cell(s)"] if n_bad else [])
-    n_owner = len(pending) - len(answers)
-    parts = (["reuse decision(s) via the listed decide commands before asking the owner"] if answers else []) + (
+    n_owner = len(pending) - len(answers) - len(pending_decisions)
+    for name, row in rows:
+        if row["group"] == "needs-owner" or not decision_receipts:
+            continue
+        plan = records[name][0]
+        with suppress(ValueError):
+            key = next(_pending_decision_ids(plan, row, options, decision_receipts, include_delivery=True), None)
+            if key:
+                row["pending_decision"] = key
+                pending_decisions[name, row["id"]] = _decision_receipt_command(a, plan, row, "--receipt", key)
+    parts = (["reconcile the listed decision receipts"] if pending_decisions else []) + (
+        ["reuse decision(s) via the listed decide commands before asking the owner"] if answers else []) + (
         [f"bring the {n_owner} owner decision(s) to the owner, one line each (SKILL.md Step 7)"] if n_owner else []) + (
         [f"restore read access to {len(unreadable)} plan file(s) (the board is partial), then rerun board"] if unreadable else []) + (
         [f"{' and '.join(fixes)} ({_ITEMS_TABLE_REF})"] if fixes else [])
@@ -16249,8 +16555,10 @@ def board_cmd(a):
                 target = os.path.abspath(os.path.expanduser(publish))
                 local = os.path.join(os.path.realpath(os.path.dirname(target)), os.path.basename(target))
                 protected = (".md", _THREAD_SNAPSHOT, ".tick.json", ".tick.json.lock", ".items.lock", ".dispatch.json", _NUDGE_STATE, _NUDGE_STATE + ".lock", ".skill-versions.json", ".skill-versions.json.lock")
+                decision_store = _decision_receipts_path(ap)
                 if any(os.path.dirname(path) == os.path.realpath(pdir) and path.endswith(protected)
                        or os.path.basename(path) in (_FORGE_CACHE, _FORGE_CACHE + ".lock")
+                       or path in (decision_store, decision_store + ".lock")
                        for path in (local, os.path.realpath(target))):
                     raise OSError("target overlaps plan state")
                 _atomic_text(target, rendered)
@@ -16273,6 +16581,8 @@ def board_cmd(a):
         print("acknowledge: " + version_ack)
     for name in _capped(close_due):
         print(f"close due: {cell(name)}")
+    for cmd in _capped(dict.fromkeys(pending_decisions.values())):
+        print(_decision_command_line("retry: ", cmd))
     for cmd in _capped(answers.values()):
         print(_decision_command_line("apply: ", cmd))
     earlier_lines = []
@@ -16284,6 +16594,8 @@ def board_cmd(a):
     for line in _board_conversation_lines(a, pdir, alerts, now):
         print(line)
     def owner(row):
+        if "pending_decision" in row and row["group"] == "needs-owner":
+            return "answer pending"
         if "reuse_decision" in row:
             return "answer available, " + cell(row["reuse_decision"])
         if row["needs"]:
@@ -16926,8 +17238,12 @@ def build_parser():
             p.add_argument("plan", help="plan file or slug")
             p.add_argument("item", metavar="id", help="existing item ID")
             p.add_argument("decision", nargs="?", help="the owner's decision")
-            p.add_argument("--reject", action="store_true", help="dismiss existing advice for the open question")
-            p.add_argument("--reuse", help=argparse.SUPPRESS)
+            decision_mode = p.add_mutually_exclusive_group()
+            decision_mode.add_argument("--reject", action="store_true", help="dismiss existing advice for the open question")
+            decision_mode.add_argument("--reuse", help=argparse.SUPPRESS)
+            decision_mode.add_argument("--receipt", metavar="ID", help="retry delivery or reconcile a pending plan write")
+            decision_mode.add_argument("--ack", metavar="ID", help="acknowledge verified delivery to the recipient")
+            p.add_argument("--adapter", metavar="EXECUTABLE", help="send and verify via an idempotent adapter (JSON over stdin)")
             p.add_argument("--source", metavar="THREAD", help="conversation where the owner answered")
             p.add_argument("--repo", metavar="DIR", help="repository policy for the plan")
             p.add_argument("--plans-dir", metavar="DIR", help="plan files (default: plans/ next to assets.yaml)")

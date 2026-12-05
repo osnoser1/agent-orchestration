@@ -60,11 +60,15 @@ Create or edit rows with `orch.py item <plan> <id-or-title>` and follow its `act
 
 ### Owner decisions
 
-Find the plan path, item ID, and owning thread on the `board` row. When updating another thread’s plan, pass `--source <receiving-thread>` to `orch.py item` and use any `decision route:` it prints. Record the answer in the same turn with `orch.py decide <plan> <id> "<decision>" --source <receiving-thread>` and follow its `action:` line. Send the generated message to the owning thread even if the plan write fails.
+Find the plan and item on the `board` row or use the `decision route:` command from `item`. Run `orch.py decide <plan> <id> "<answer>" --source <receiving-thread>` and follow its `action:` line.
 
-Before repeating a question, run `orch.py board --mine <thread>` or use `select --plan <plan> --ref <id>`. On `action: reuse decision`, run the printed command after confirming the answer covers the question. Reuse requires the same item ID and question text, and the answer must be at least as recent as a recorded question timestamp. An earlier-decision note leaves the question open. To dismiss current advice for that question, run `orch.py decide --reject <plan> <id>` and follow its `action:` line. Mirrored items are found by shared forge ref or an identical external ref. Set `Repo: owner/repo` for bare issue numbers. A state that explicitly waits for the owner moves to the configured blocked state until the owning thread applies the answer. Other states are preserved.
+Before repeating a question, run `orch.py board --mine <thread>` or `select --plan <plan> --ref <id>`. Confirm that a suggested answer addresses the question before running the printed reuse command. To dismiss advice, run `orch.py decide --reject <plan> <id>` and follow its action. Use `Repo: owner/repo` to resolve bare forge refs.
 
-*Done when*: the answer is recorded on the item and the owning thread has it. If the plan is unwritable, the owning thread has the answer and the request to record it.
+**Delivery pending**. Use the receipt ID as the native idempotency key (T3 `clientRequestId`). After the harness verifies acceptance for the intended thread, run the printed acknowledgement. If acceptance is uncertain, look up the original send or retry with the same ID on a deduplicating transport. On other transports, confirm no prior acceptance before sending again. While acceptance is unverified, keep the receipt pending. For a pending plan write, run the printed retry with the original answer after write access returns.
+
+**Executable adapter**. Pass `decide --adapter EXECUTABLE` to send and acknowledge within the same invocation. The adapter reads one JSON object from stdin with `request_id`, `owner`, and `message`. Reuse the request ID on every native retry. On verified acceptance, exit zero and return a JSON object with the same `request_id` and `owner` plus `"status": "delivered"`. Any other result leaves delivery pending. The local queue defaults to `decision-receipts.json` next to the active assets file. Set `AGENT_ORCHESTRATION_DECISION_RECEIPTS` to use a different writable file, and use the same queue for every retry.
+
+*Done when*: the receipt action confirms both delivery and the plan write, or reports what is pending and how to retry.
 
 ### Plan closure
 

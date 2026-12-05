@@ -1,18 +1,20 @@
 === decide <TMP>/decision-plans/example.md review Use the current scope --source other-thread --now 2026-11-20T21:00:00Z
 rc: 0
-message: Owner decision for example.md/review (received in other-thread): Use the current scope
-action: send the message above to example-owner
+decision receipt: <ID> (pending)
+message: Owner decision for review: Use the current scope
+acknowledge: orch.py decide <TMP>/decision-plans/example.md review --ack <ID>
+retry: orch.py decide <TMP>/decision-plans/example.md review --receipt <ID> --source other-thread
+action: delivery pending; send to example-owner with the receipt ID, then acknowledge verified delivery
 === decide <TMP>/decision-plans/example.md review Use the current scope --source other-thread --now 2026-11-20T21:00:00Z --full
 rc: 0
-message: Owner decision for example.md/review (received in other-thread): Use the current scope
-action: send the message above to example-owner
+decision receipt: <ID> (pending)
+message: Owner decision for review: Use the current scope
+acknowledge: orch.py decide <TMP>/decision-plans/example.md review --ack <ID>
+retry: orch.py decide <TMP>/decision-plans/example.md review --receipt <ID> --source other-thread
+action: delivery pending; send to example-owner with the receipt ID, then acknowledge verified delivery
 === decide <TMP>/decision-plans/example.md missing Use the current scope --now 2026-11-20T21:00:00Z
 rc: 1
-note: no item missing in example.md; pass --new to orch.py item to create it.
-message: Owner decision for example.md/missing: Use the current scope Record this decision on the item with orch.py decide.
-action: send the message above to example-owner
+action: no item missing in example.md; pass --new to orch.py item to create it
 === decide <TMP>/decision-plans/example.md missing Use the current scope --now 2026-11-20T21:00:00Z --full
 rc: 1
-note: no item missing in example.md; pass --new to orch.py item to create it.
-message: Owner decision for example.md/missing: Use the current scope Record this decision on the item with orch.py decide.
-action: send the message above to example-owner
+action: no item missing in example.md; pass --new to orch.py item to create it

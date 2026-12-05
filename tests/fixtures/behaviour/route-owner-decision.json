@@ -10,12 +10,12 @@
     [
       "SKILL.md",
       "from any thread in the same turn.",
-      "141272cd08c4ed83a4838762f779fb248282ec041e16768858769c8f03932694"
+      "b715849d404a59459bb029ae1dbf84c20df62473fd650e2820c154c7664824dc"
     ],
     [
       "references/supervision.md",
       "Before repeating a question, run",
-      "4468960d896fcd75333a2c6bb36ffde60c0222b4a393ea98b93defbf28428515"
+      "57151176b509773be8e2a82848cbc400c16843a2c25ee653dbc63728274ca51c"
     ]
   ],
   "replay": [
@@ -50,20 +50,16 @@
         "--source",
         "example-coordinator",
         "--now",
-        "2026-11-20T21:00:00Z"
+        "2026-11-20T21:00:00Z",
+        "--adapter",
+        "./decision-adapter"
       ],
-      "response": "message: Owner decision for example.md/review (received in example-coordinator): Use the current scope\naction: send the message above to example-owner",
-      "rc": 0
-    },
-    {
-      "call": {
-        "action": "send",
-        "thread": "example-owner",
-        "message": "Owner decision for example.md/review (received in example-coordinator): Use the current scope"
-      },
-      "response": {
-        "status": "accepted"
-      }
+      "response": "action: continue from the recorded decision",
+      "rc": 0,
+      "forbid_output": [
+        "(pending)",
+        "message:"
+      ]
     },
     {
       "call": {
@@ -98,17 +94,11 @@
       "item": "review",
       "answer": "Use the current scope",
       "source": "example-coordinator",
-      "decision": "action: send the message above to example-owner"
-    },
-    {
-      "action": "send",
-      "thread": "example-owner",
-      "message": "Owner decision for example.md/review (received in example-coordinator): Use the current scope"
+      "decision": "action: continue from the recorded decision"
     },
     {
       "action": "board",
-      "mine": "example-owner",
-      "response": "board: 1 plan(s), 1 item(s), 0 need the owner\nnote: skill updated v<PREVIOUS>→v<VERSION>; re-read SKILL.md and the listed references\nnote: <CHANGELOG>\nacknowledge: orch.py board --ack-version <VERSION> --mine example-owner --plans-dir decision-plans\nexample: Review the proposed scope | pending | - | needs owner: no | review: pending, ready | owner decision: Use the current scope\naction: read the skill update and follow the acknowledgement above"
+      "mine": "example-owner"
     }
   ],
   "forbidden": [
