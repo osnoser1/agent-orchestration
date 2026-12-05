@@ -1,5 +1,18 @@
 # Orchestrator changelog
 
+## 0.65.0
+
+- Apply verified worker notices, milestones, and snapshot replays to managed items with durable event and successor dispatch receipts.
+- Emit a current item and forge observation receipt at each managed batch boundary.
+- Show valid choices, corrected command examples, and flag hints when CLI inputs are rejected.
+- Report the assets file and provider field when a provider enum value is invalid.
+- Record redacted gate holds and resolutions, and report per-gate counts and median waits with `history --gates`.
+- Flag gates with a high manual-clear share in `retro-check` using `preferences.retro.gate_manual_clear_ratio` (default 0.3).
+- Verify effective worker settings and active spend approvals after dispatch, including inline verification when recording a managed child.
+- Record redacted dispatch outcomes and report missing harness evidence explicitly.
+- Record cross-family range-diff reviews after a rebase with `review-round --rebase-from`.
+- Print the range-diff recording command when `land-check` needs fresh review evidence after a rebase.
+
 ## 0.64.0
 
 - Bind landing decisions to the live forge range, review evidence, and effective policy. Validate the receipt before queueing or merging.
