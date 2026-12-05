@@ -23,6 +23,7 @@ preferences:
   approved_fast: []
   dispatch:
     verify: check  # check | off
+    cross_repo_routes: [subagent, thread, shared-worktree]  # Distinct routes. Include shared-worktree. Omit thread to avoid top-level sessions.
   usage:
     flag_unapproved_fast: true  # flag fast usage without active approval
   usage_cache_ttl_seconds: 300  # seconds `probe` reuses a cached Claude usage reading
@@ -114,9 +115,12 @@ preferences:
   # Cross-repository dispatch settings (references/harnesses.md).
   workspace:
     branch_prefix: work/
-    base: HEAD
-    root: null
-    pr_commands: {}
+    base: HEAD  # Ref fetched from the target remote for a new branch.
+    root: null  # Absolute or ~/ path. Default worktree is <repo parent>/<repo>-wt/<item>.
+    # A sibling checkout supplies the worktree and is cloned if absent.
+    # GitHub defaults to gh pr create -R owner/repo.
+    # For another forge, set its host to a command argv. The script appends host/path.
+    pr_commands: {}  # e.g. {forge.example: [forge-cli, pr, create, --repo]}
   review:
     cross_family_high_risk: false
     allow_authorized_exception: false
@@ -205,7 +209,10 @@ harnesses: {}
 #     preferences:
 #       review: {cross_family_high_risk: false}
 #     routines: {tick: {interval_minutes: 30}}
-#     adapters: {snapshot: t3, dispatch: t3}
+#     adapters:
+#       snapshot: t3
+#       dispatch: t3
+#       cross_repo: {subagent: true, thread: true}  # Target workspace support. Thread includes coordinator notification.
 
 # Top-level followups use kind: ui-review | preferred-review | resume and a work ref.
 # needs: ui-ux-review, a family, !<family>/<tier>, a tier, a model ID, or any.

@@ -51,7 +51,7 @@ On `action: recover orchestrator quota`, read the stopped run and confirm the th
 
 ## Spec keys (`<name>.launch.yaml`)
 
-Use a `<name>.launch.yaml` spec (`assets/orchestrator.launch.example.yaml`) whenever you open a new top-level conversation for an **orchestrator**, or for an **implementer** or **reviewer** that runs as its own top-level conversation (`surface: conversation` in `references/harnesses.md`). Store real specs and briefs in `~/.config/agent-orchestration/plans/` (outside git).
+For [managed cross-repository dispatch](harnesses.md#cross-repository-dispatch), use the route from `item --dispatch` with the selection already in hand. For other top-level conversations, use a `<name>.launch.yaml` spec (`assets/orchestrator.launch.example.yaml`). Store real specs and briefs in `~/.config/agent-orchestration/plans/` (outside git).
 
 Use the [example spec](../assets/orchestrator.launch.example.yaml) as a starting point. Supply current `provider:model` discovery in the spec’s `available` list or via `orch.py launch --available <pairs>`. A nonempty list is required. Pass the implementing model in `implementer` for a reviewer.
 

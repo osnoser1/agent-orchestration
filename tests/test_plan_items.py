@@ -35,6 +35,10 @@ class PlanItems(unittest.TestCase):
         self.plan.write_text(HEADER, encoding="utf-8")
 
     def run_orch(self, command, *args, now=NOW, want=0, env=None, input=None, cwd=None):
+        if env is None:
+            env = dict(os.environ)
+            for marker in ("AGENT_ORCHESTRATION_HARNESS", "T3CODE_THREAD_ID", "CODEX_THREAD_ID"):
+                env.pop(marker, None)
         p = run_cli(ORCH, command, *map(str, args), "--assets", str(self.assets), "--now", now,
                     cwd=cwd or self.root, env=env, capture_output=True, text=True, input=input)
         self.assertEqual(p.returncode, want, p.stdout + p.stderr)
@@ -365,7 +369,84 @@ class PlanItems(unittest.TestCase):
                     self.assertIn(fallback, output)
                 else:
                     self.assertNotIn("WORKSPACE:", output)
+                    self.assertNotIn("route", record)
                 self.assets.unlink()
+
+    def test_cross_repo_dispatch_route_and_receipt(self):
+        self.plan.write_text(HEADER + "- Owner thread: plan-owner\n")
+        self.assets.write_text(
+            "harnesses:\n"
+            "  target-aware:\n"
+            "    adapters:\n"
+            "      cross_repo: {subagent: true, thread: true}\n"
+        )
+        self.run_orch("item", "sample", "Work", "--new", "--ref", "acme/app#4")
+        receipts = self.plan.with_name(self.plan.name + ".dispatch.json")
+        args = ("item", "sample", self.board()["items"][0]["id"], "--dispatch")
+        cases = (
+            ("target-aware", "subagent", (), ""),
+            ("t3", "thread", ("subagent",), ""),
+            ("unrecognized", "shared-worktree", ("subagent", "thread"), ""),
+            ("target-aware", "thread", (), "preferences:\n  dispatch:\n"
+             "    cross_repo_routes: [thread, shared-worktree, subagent]\n"),
+            ("t3", "shared-worktree", ("subagent",), "preferences:\n  dispatch:\n"
+             "    cross_repo_routes: [subagent, shared-worktree]\n"),
+        )
+        base = self.assets.read_text()
+        for index, (harness, route, skipped, override) in enumerate(cases):
+            with self.subTest(harness=harness, route=route, override=override):
+                self.assets.write_text(base + override)
+                prepare = ("--harness", harness, *args, f"step-{index}")
+                env = {"T3CODE_THREAD_ID": "active-coordinator"} if harness == "t3" else None
+                output = self.run_orch(*prepare, env=env)
+                record, = json.loads(receipts.read_text()).values()
+                self.assertEqual(record["route"], route)
+                self.assertEqual(tuple(record["route_skipped"]), skipped)
+                action = output.splitlines()[-1]
+                self.assertIn(f"route {route}", action)
+                for name in skipped:
+                    self.assertIn(f"{name}: {record['route_skipped'][name]}", action)
+                self.assertEqual("WORKSPACE:" in output, route == "shared-worktree")
+                self.assertEqual("COORDINATOR:" in output, route == "thread")
+                if route == "thread":
+                    coordinator = "active-coordinator" if harness == "t3" else "plan-owner"
+                    self.assertEqual(record["coordinator"], coordinator)
+                    self.assertIn(f"COORDINATOR: {coordinator}", output)
+                    self.assertIn("PR <full URL>, head <SHA>, checks and reviews <state>", output)
+                self.assets.write_text("preferences:\n  dispatch:\n    cross_repo_routes: [shared-worktree]\n")
+                replay = self.run_orch(*prepare)
+                self.assertIn(f"route {route}", replay.splitlines()[-1])
+                self.assertIn("reconcile", replay.splitlines()[-1])
+                if route == "thread":
+                    self.assertIn(f"COORDINATOR: {coordinator}", replay)
+                receipts.unlink()
+
+    def test_cross_repo_dispatch_missing_coordinator_and_invalid_order(self):
+        self.run_orch("item", "sample", "Work", "--new", "--ref", "acme/app#4")
+        prepare = ("--harness", "t3", "item", "sample", self.board()["items"][0]["id"], "--dispatch", "implement")
+        for order in ("[]", "[duplicate, shared-worktree]", "[thread, thread, shared-worktree]",
+                      "[thread]", "shared-worktree", "null"):
+            with self.subTest(order=order):
+                self.assets.write_text(f"preferences:\n  dispatch:\n    cross_repo_routes: {order}\n")
+                self.assertIn("preferences.dispatch.cross_repo_routes", self.run_orch(*prepare, want=1))
+                self.assertIn("preferences.dispatch.cross_repo_routes", self.run_orch("check", want=1))
+                self.assertFalse(self.plan.with_name(self.plan.name + ".dispatch.json").exists())
+        self.assets.unlink()
+        output = self.run_orch(*prepare)
+        self.assertIn("route shared-worktree", output.splitlines()[-1])
+        self.assertIn("thread: coordinator ID unavailable", output.splitlines()[-1])
+
+    def test_cross_repo_dispatch_validates_adapter_flags(self):
+        self.assets.write_text(
+            "harnesses:\n  t3:\n    adapters:\n      cross_repo: {thread: maybe}\n"
+        )
+        self.run_orch("item", "sample", "Work", "--new", "--ref", "acme/app#4")
+        item = self.board()["items"][0]["id"]
+        error = "adapters.cross_repo.thread: expected true or false"
+        self.assertIn(error, self.run_orch("check", want=1))
+        result = self.run_orch("--harness", "t3", "item", "sample", item, "--dispatch", "implement", want=1)
+        self.assertIn(error, result)
+        self.assertFalse(self.plan.with_name(self.plan.name + ".dispatch.json").exists())
 
     def test_dispatch_workspace_command_reuses_existing_branch_and_worktree(self):
         projects = self.root / "project files"

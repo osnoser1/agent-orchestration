@@ -12,6 +12,14 @@ _SHARED_APPROVALS = ("approved_emergency", "approved_fast")
 _SERVICE_TIERS = ("default", "fast", "fast-when-approved")
 _SNAPSHOT_ADAPTERS = ("codex", "t3")
 DISPATCH_ADAPTERS = ("t3", "claude", "codex", "normalized")
+CROSS_REPO_ROUTES = ("subagent", "thread", "shared-worktree")
+# Thread support includes delivery back to the coordinator.
+_CROSS_REPO_CAPABILITIES = {"t3": {"thread": True}}
+
+
+def conversation_id(harness, environ):
+    marker = {"t3": "T3CODE_THREAD_ID", "codex": "CODEX_THREAD_ID"}.get(harness)
+    return environ.get(marker) if marker else None
 
 
 def detect_harness(explicit, environ, capabilities=False):
@@ -162,7 +170,7 @@ def _routines(scope, path, issues):
 def _adapters(scope, path, issues):
     adapters = _section(scope, "adapters", path, issues)
     choices = {"snapshot": _SNAPSHOT_ADAPTERS, "dispatch": DISPATCH_ADAPTERS}
-    _unknown_fields(adapters, choices, f"{path}.adapters", issues)
+    _unknown_fields(adapters, (*choices, "cross_repo"), f"{path}.adapters", issues)
     result = {}
     for key, names in choices.items():
         if key in adapters:
@@ -170,7 +178,22 @@ def _adapters(scope, path, issues):
                 result[key] = adapters[key]
             else:
                 issues.append(f"{path}.adapters.{key}: expected {'|'.join(names)}")
+    cross_repo_path = f"{path}.adapters"
+    capabilities = _section(adapters, "cross_repo", cross_repo_path, issues)
+    _unknown_fields(capabilities, CROSS_REPO_ROUTES[:2], f"{cross_repo_path}.cross_repo", issues)
+    for name, supported in capabilities.items():
+        if not isinstance(supported, bool):
+            issues.append(f"{cross_repo_path}.cross_repo.{name}: expected true or false")
+    if capabilities:
+        result["cross_repo"] = capabilities
     return result
+
+
+def cross_repo_capabilities(assets, harness):
+    if errors := getattr(assets, "cross_repo_errors", ()):
+        raise ValueError(errors[0])
+    overrides = getattr(assets, "adapters", {}).get("cross_repo", {})
+    return {**_CROSS_REPO_CAPABILITIES.get(harness, {}), **overrides}
 
 
 def _t3_dispatch(raw, effort_key, tier_key):
@@ -277,6 +300,7 @@ class HarnessAssets(dict):
 
         self.routines = _routines(scope, path, issues)
         self.adapters = _adapters(scope, path, issues)
+        self.cross_repo_errors = [issue for issue in issues if issue.startswith(f"{path}.adapters.cross_repo")]
         preferences = _preferences(scope, path, issues)
         review_requirement = _map(preferences.get("review")).get("cross_family_high_risk")
         self.scoped_review_requirement = review_requirement if isinstance(review_requirement, bool) else None

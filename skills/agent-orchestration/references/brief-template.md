@@ -4,7 +4,7 @@ One outcome per child. Supply known facts directly so children skip re-discovery
 
 ```
 GOAL: <one-sentence outcome>
-WORKSPACE: <paste the block emitted by item --dispatch when present; see harnesses.md#cross-repository-dispatch>
+<paste any WORKSPACE or COORDINATOR block from item --dispatch; see harnesses.md#cross-repository-dispatch>
 OWNER_LANGUAGE: <resolved tag> for all owner-facing text, including interim notes, questions, and reports. Carry it through compaction and handoffs.
 ACKS: Omit routine acknowledgments unless report_acks is enabled. Handle "no reply needed" silently.
 SELECTION: <exact provider instance, model, and effort from select>

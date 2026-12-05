@@ -135,7 +135,8 @@ SURFACE_RULES = (*CONVERSATION_RULES, "bounded-work", "harness")
 PREFERENCE_KEYS = (
     "surface.orchestrator_min_phases", "surface.orchestrator_min_children", "surface.orchestrator_min_hours",
     "surface.delegate_high_risk", "surface.orchestrator_on_stacked", "surface.orchestrator_on_other_repo", "surface.orchestrator_on_owner_steers",
-    "approved_emergency", "approved_fast", "below_tier", "design_checkpoints", "dispatch.verify", "escalation.findings", "escalation.max",
+    "approved_emergency", "approved_fast", "below_tier", "design_checkpoints", "dispatch.verify",
+    "dispatch.cross_repo_routes", "escalation.findings", "escalation.max",
     "context.refresh_tokens", "context.refresh_percent", "evidence", "exhausted_threshold", "implementer_family", "land_hold_hours", "low_threshold", "new_conversations",
     "orchestrator.defaults", "orchestrator.ladder", "orchestrator.max_effort", "orchestrator.max_escalations",
     "orchestrator.phase_effort", "orchestrator.tiers", "orchestrator.unflagged_findings", "pay_per_use", "tier_floors",
@@ -11541,6 +11542,7 @@ def _process_preference_errors(assets):
     retro = _PROCESS_MAPS["Retro"]
     fields = (
         ("dispatch.verify", _preference(assets, "dispatch.verify"), _DISPATCH_VERIFY.__contains__, "check or off"),
+        ("dispatch.cross_repo_routes", _cross_repo_routes(assets), _valid_cross_repo_routes, _CROSS_REPO_ORDER_EXPECTED),
         ("context.refresh_tokens", _preference(assets, "context.refresh_tokens"),
          lambda v: v == "auto" or _POSITIVE_INT(v), "positive integer, auto, or null"),
         ("context.refresh_percent", _preference(assets, "context.refresh_percent"), _CONTEXT_PERCENT, "integer from 1 to 100 or null"),
@@ -11623,7 +11625,7 @@ def _process_preference_errors(assets):
                 "boolean" if isinstance(SURFACE_DEFAULTS[key], bool) else "positive integer")
                for key, value in _surface_preferences(assets).items())
     return [f"assets preferences.{key}: expected {expected}" for key, value, valid, expected in (*fields, *board, *surface)
-            if (value is not None or key in ("review.signal", "review.legacy_item_refs",
+            if (value is not None or key in ("dispatch.cross_repo_routes", "review.signal", "review.legacy_item_refs",
                                             "workspace.base", "workspace.branch_prefix", "workspace.pr_commands"))
             and not valid(value)]
 
@@ -14124,8 +14126,7 @@ def _item_owner_action(a, plan, options, decision="none", *, owner=None):
     if not plan.get("items_written") or _owning_thread(plan, {}, options["thread_id_max_chars"]):
         return decision
     if a is not None:
-        marker = {"t3": "T3CODE_THREAD_ID", "codex": "CODEX_THREAD_ID"}.get(_CURRENT_HARNESS)
-        owner = _opt_str(a, "owner_thread") or (os.environ.get(marker) if marker else None)
+        owner = _opt_str(a, "owner_thread") or _harness_config().conversation_id(_CURRENT_HARNESS, os.environ)
     value = owner if _thread_id(owner, options["thread_id_max_chars"]) else "<owning-thread-id>"
     action = f"add Owner thread: {value} as the first field under Current state in {_shown(os.path.basename(plan['path']))}"
     return action if decision == "none" or decision.startswith("none;") else f"{action}; then {decision}"
@@ -14276,6 +14277,7 @@ def _dispatch_receipts(path):
         not re.fullmatch(r"(launch|complete|milestone)-[0-9a-f]{32}", key) or not isinstance(record, dict)
         or any(not isinstance(record.get(field), str) for field in ("item", "step", "state"))
         or any(not isinstance(record[field], str) for field in ("thread", "harness", "run", "repo") if field in record)
+        or ("route" in record and not _valid_dispatch_route(record))
         or (key.startswith("milestone-") and
             (not _BOOL(record.get("report")) or not isinstance(record.get("event"), dict)
              or not isinstance(record.get("before"), dict) or not isinstance(record.get("changes"), dict)))
@@ -14319,11 +14321,11 @@ def _retire_item_dispatches(path, items):
     return len(retired)
 
 
-def _reconcile_dispatch(key, workspace=""):
+def _reconcile_dispatch(key, record=None, brief=""):
     print(f"request: {key}")
-    if workspace:
-        print(workspace)
-    return "reconcile the printed dispatch request with the harness before sending again"
+    if brief:
+        print(brief)
+    return _dispatch_route_action(record or {}) + "reconcile the printed dispatch request with the harness before sending again"
 
 
 def _workspace_ref(value):
@@ -14361,12 +14363,82 @@ def _dispatch_repo(row, plan, options):
     return next(iter(repos), target)
 
 
-def _dispatch_workspace(repo, item, assets, ap):
-    if repo is None:
-        return "note: target repository unknown; add owner/repo to the ref or Repo: to the plan"
-    checkout = _default_repo_dir()
-    if _checkout_has_forge_repo(checkout, repo):
+_CROSS_REPO_ORDER_EXPECTED = "distinct routes from subagent, thread, shared-worktree, including shared-worktree"
+_CROSS_REPO_REPORT = "PR <full URL>, head <SHA>, checks and reviews <state>"
+
+
+def _cross_repo_routes(assets):
+    return _preference(assets, "dispatch.cross_repo_routes", list(_harness_config().CROSS_REPO_ROUTES))
+
+
+def _valid_cross_repo_routes(routes):
+    known = _harness_config().CROSS_REPO_ROUTES
+    return (isinstance(routes, list) and "shared-worktree" in routes
+            and all(route in known for route in routes) and len(set(routes)) == len(routes))
+
+
+def _valid_dispatch_route(record):
+    known = _harness_config().CROSS_REPO_ROUTES
+    route = record["route"]
+    skipped = record.get("route_skipped")
+    coordinator = record.get("coordinator")
+    return (route in known and isinstance(record.get("repo"), str) and isinstance(skipped, dict)
+            and all(name in known[:2] and name != route and isinstance(reason, str) and reason.isprintable()
+                    for name, reason in skipped.items())
+            and (route != "thread" or isinstance(coordinator, str) and _thread_id(coordinator, len(coordinator))))
+
+
+def _choose_cross_repo_route(a, plan, options, assets):
+    if "dispatch" in _invalid_preference_namespaces(assets):
+        raise ValueError("preferences.dispatch: must be a map")
+    routes = _cross_repo_routes(assets)
+    if not _valid_cross_repo_routes(routes):
+        raise ValueError(f"preferences.dispatch.cross_repo_routes: expected {_CROSS_REPO_ORDER_EXPECTED}")
+    harness = _harness_config()
+    capabilities = harness.cross_repo_capabilities(assets, _CURRENT_HARNESS)
+    limit = options["thread_id_max_chars"]
+    coordinator = next((value for value in (_opt_str(a, "owner_thread"),
+                       harness.conversation_id(_CURRENT_HARNESS, os.environ), _owning_thread(plan, {}, limit))
+                        if _thread_id(value, limit)), None)
+    skipped = {}
+    for route in routes:
+        if route != "shared-worktree" and not capabilities.get(route):
+            skipped[route] = "harness lacks target-workspace " + (
+                "subagents" if route == "subagent" else "thread launch with coordinator notification")
+        elif route == "thread" and coordinator is None:
+            skipped[route] = "coordinator ID unavailable"
+        else:
+            decision = {"route": route, "route_skipped": skipped}
+            if route == "thread":
+                decision["coordinator"] = coordinator
+            return decision
+
+
+def _dispatch_route_action(record):
+    if not (route := record.get("route")):
         return ""
+    skipped = ", ".join(f"{name}: {reason}" for name, reason in record["route_skipped"].items())
+    return f"route {route}" + (f" (skipped {skipped})" if skipped else "") + "; "
+
+
+def _dispatch_brief(record, assets, ap, *, checkout=None):
+    route = record.get("route")
+    if route == "thread":
+        return (f"COORDINATOR: {record['coordinator']}\n"
+                "Send the coordinator a message on completion or when blocked, ending with this report line:\n"
+                f"{_CROSS_REPO_REPORT}")
+    if route == "shared-worktree":
+        return _dispatch_workspace(record["repo"], record["item"], assets, ap, checkout or _default_repo_dir())
+    if route is None:
+        if not (repo := record.get("repo")):
+            return "note: target repository unknown; add owner/repo to the ref or Repo: to the plan"
+        if checkout is None and not _checkout_has_forge_repo(checkout := _default_repo_dir(), repo):
+            # A pending receipt from before route selection used the shared worktree.
+            return _dispatch_workspace(repo, record["item"], assets, ap, checkout)
+    return ""
+
+
+def _dispatch_workspace(repo, item, assets, ap, checkout):
     host, _, repo_path = repo.partition("/")
     if any(part in (".", "..") for part in repo_path.split("/")):
         raise ValueError("use a canonical target repository path")
@@ -14458,25 +14530,36 @@ def _item_dispatch(a, plan, row, changes, options, now, assets, ap):
         elif pending := _pending_dispatch(receipts, plan, options, item):
             key, record = pending[0]
         if record is not None:
-            workspace = _dispatch_workspace(record.get("repo"), item, assets, ap)
-            return _reconcile_dispatch(key, workspace)
+            return _reconcile_dispatch(key, record, _dispatch_brief(record, assets, ap))
         _project_items(_item_rows(plan), options)
         if row["readiness"] not in ("ready", "active"):
             raise ValueError("resolve the item's recorded blockers before dispatch")
         repo = _dispatch_repo(row, plan, options)
-        workspace = _dispatch_workspace(repo, item, assets, ap)
-        receipts[key] = {"item": item, "step": a.dispatch, "state": row["state"]}
+        record = {"item": item, "step": a.dispatch, "state": row["state"]}
+        checkout = None
         if repo:
-            receipts[key]["repo"] = repo
+            record["repo"] = repo
+            checkout = _default_repo_dir()
+            if not _checkout_has_forge_repo(checkout, repo):
+                record.update(_choose_cross_repo_route(a, plan, options, assets))
+        brief = _dispatch_brief(record, assets, ap, checkout=checkout)
+        receipts[key] = record
         _write_dispatch_receipts(path, receipts)
         print(f"request: {key}")
-        if workspace:
-            print(workspace)
+        if brief:
+            print(brief)
         command = _orch_command(a, "item", path, item, "--dispatch", a.dispatch,
                                 "--thread=<child-id>", "--thread-harness=<harness>", "--worker-run=<run-id>",
                                 "--expected=<P:M@E,tier>", "--observed=<file>",
                                 preserve=("assets", "repo"))
-        return ("dispatch with the printed request ID; fill the selection and returned values (omit unavailable run or observation), "
+        launch = {
+            "subagent": (f"start a native subagent in {repo}", ""),
+            "thread": (f"launch an authorized thread in {repo}", " and coordinator brief"),
+            "shared-worktree": ("dispatch a shared-checkout worker", " and WORKSPACE block"),
+        }
+        dispatch, block = launch.get(record.get("route"), ("dispatch", ""))
+        return (_dispatch_route_action(record) + f"{dispatch} with the printed request ID{block}; "
+                "fill the selection and returned values (omit unavailable run or observation), "
                 "then run " + command)
     if record is None:
         raise ValueError("prepare the dispatch with item --dispatch before recording a child")
@@ -15133,7 +15216,7 @@ def item_cmd(a):
                 if pending:
                     key, record = pending[0]
                     print(f"dispatch: {_shown(record['item'], 60)} --dispatch {_shown(record['step'], 80)}")
-                    _action(_reconcile_dispatch(key))
+                    _action(_reconcile_dispatch(key, record))
                 else:
                     _handoff(plan, options, a.only)
             return 0
