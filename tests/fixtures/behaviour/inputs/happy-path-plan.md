@@ -6,4 +6,4 @@
 
 | ID | Item | State | PR / issue | Needs owner |
 | --- | --- | --- | --- | --- |
-| api | Example API | pending | #41 | no |
+| api | Example API | pending | example/api#41 | no |

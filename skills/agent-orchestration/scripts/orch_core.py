@@ -55,6 +55,7 @@ import argparse, fnmatch, glob, hashlib, json, os, re, shutil, subprocess, sys, 
 from difflib import SequenceMatcher, get_close_matches
 import io
 import posixpath
+from pathlib import Path
 import shlex
 import stat
 import uuid
@@ -134,11 +135,13 @@ SURFACE_RULES = (*CONVERSATION_RULES, "bounded-work", "harness")
 PREFERENCE_KEYS = (
     "surface.orchestrator_min_phases", "surface.orchestrator_min_children", "surface.orchestrator_min_hours",
     "surface.delegate_high_risk", "surface.orchestrator_on_stacked", "surface.orchestrator_on_other_repo", "surface.orchestrator_on_owner_steers",
-    "approved_emergency", "approved_fast", "below_tier", "design_checkpoints", "dispatch.verify", "escalation.findings", "escalation.max",
+    "approved_emergency", "approved_fast", "below_tier", "design_checkpoints", "dispatch.verify",
+    "dispatch.cross_repo_routes", "escalation.findings", "escalation.max",
     "context.refresh_tokens", "context.refresh_percent", "evidence", "exhausted_threshold", "implementer_family", "land_hold_hours", "low_threshold", "new_conversations",
     "orchestrator.defaults", "orchestrator.ladder", "orchestrator.max_effort", "orchestrator.max_escalations",
     "orchestrator.phase_effort", "orchestrator.tiers", "orchestrator.unflagged_findings", "pay_per_use", "tier_floors",
     "ui_fallback", "usage_cache_ttl_seconds", "usage.flag_unapproved_fast",
+    "workspace.root", "workspace.pr_commands", "workspace.branch_prefix", "workspace.base",
     "board.language", "board.stale_hours", "board.state_prefixes", "board.default_repo", "board.reconcile",
     "board.forge_cache_ttl_seconds", "board.forge_batch_size", "board.forge_timeout_seconds", "board.nudge_timezone", "board.thread_id_max_chars", "ledger.repo_aliases", "review.max_rounds", "tick.interval_minutes",
     "tick.max_quiet_ticks", "tick.pr_hold_hours", "tick.signal_timeout_seconds", "tick.signals", "tick.stall_minutes",
@@ -6982,7 +6985,7 @@ def _landing_remote_repo(url):
         return None
 
 
-def _checkout_has_forge_repo(root, repo):
+def _checkout_forge_remote(root, repo):
     # Git resolves insteadOf and selects the first fetch URL. A matching upstream is enough for a fork.
     rc, names = _git(root, "remote")
     if rc == 0:
@@ -6992,8 +6995,12 @@ def _checkout_has_forge_repo(root, repo):
                 continue
             actual = _landing_remote_repo(url.strip())
             if actual and _forge_repo_identity(actual) == _forge_repo_identity(repo):
-                return True
-    return False
+                return name
+    return None
+
+
+def _checkout_has_forge_repo(root, repo):
+    return _checkout_forge_remote(root, repo) is not None
 
 
 def _landing_checkout(root, repo):
@@ -11535,6 +11542,7 @@ def _process_preference_errors(assets):
     retro = _PROCESS_MAPS["Retro"]
     fields = (
         ("dispatch.verify", _preference(assets, "dispatch.verify"), _DISPATCH_VERIFY.__contains__, "check or off"),
+        ("dispatch.cross_repo_routes", _cross_repo_routes(assets), _valid_cross_repo_routes, _CROSS_REPO_ORDER_EXPECTED),
         ("context.refresh_tokens", _preference(assets, "context.refresh_tokens"),
          lambda v: v == "auto" or _POSITIVE_INT(v), "positive integer, auto, or null"),
         ("context.refresh_percent", _preference(assets, "context.refresh_percent"), _CONTEXT_PERCENT, "integer from 1 to 100 or null"),
@@ -11574,6 +11582,12 @@ def _process_preference_errors(assets):
         ("tick.pr_hold_hours", _preference(assets, "tick.pr_hold_hours"), _POSITIVE_INT, "positive integer"),
         ("tick.signal_timeout_seconds", _preference(assets, "tick.signal_timeout_seconds"), _POSITIVE_INT, "positive integer"),
         ("tick.signals", _preference(assets, "tick.signals"), _signal_map, "map of names to non-empty lists of strings"),
+        ("workspace.branch_prefix", _preference(assets, "workspace.branch_prefix", "work/"),
+         lambda v: _workspace_ref(v + "item") if isinstance(v, str) else False, "valid Git branch prefix"),
+        ("workspace.base", _preference(assets, "workspace.base", "HEAD"), _workspace_ref, "Git ref or HEAD"),
+        ("workspace.root", _preference(assets, "workspace.root"), _workspace_root, "absolute or ~/ path, or null"),
+        ("workspace.pr_commands", _preference(assets, "workspace.pr_commands", {}),
+         _workspace_pr_commands, "map of forge hosts to PR command argv"),
         ("review.max_rounds", _preference(assets, "review.max_rounds"), _POSITIVE_INT, "positive integer"),
         ("review.stop_on_regression", _preference(assets, "review.stop_on_regression"), _BOOL, "boolean"),
         ("review.after_cap_blocking", _preference(assets, "review.after_cap_blocking"), _review_blocking_classes,
@@ -11611,7 +11625,9 @@ def _process_preference_errors(assets):
                 "boolean" if isinstance(SURFACE_DEFAULTS[key], bool) else "positive integer")
                for key, value in _surface_preferences(assets).items())
     return [f"assets preferences.{key}: expected {expected}" for key, value, valid, expected in (*fields, *board, *surface)
-            if (value is not None or key in ("review.signal", "review.legacy_item_refs")) and not valid(value)]
+            if (value is not None or key in ("dispatch.cross_repo_routes", "review.signal", "review.legacy_item_refs",
+                                            "workspace.base", "workspace.branch_prefix", "workspace.pr_commands"))
+            and not valid(value)]
 
 
 def _signal_map(value):
@@ -14110,8 +14126,7 @@ def _item_owner_action(a, plan, options, decision="none", *, owner=None):
     if not plan.get("items_written") or _owning_thread(plan, {}, options["thread_id_max_chars"]):
         return decision
     if a is not None:
-        marker = {"t3": "T3CODE_THREAD_ID", "codex": "CODEX_THREAD_ID"}.get(_CURRENT_HARNESS)
-        owner = _opt_str(a, "owner_thread") or (os.environ.get(marker) if marker else None)
+        owner = _opt_str(a, "owner_thread") or _harness_config().conversation_id(_CURRENT_HARNESS, os.environ)
     value = owner if _thread_id(owner, options["thread_id_max_chars"]) else "<owning-thread-id>"
     action = f"add Owner thread: {value} as the first field under Current state in {_shown(os.path.basename(plan['path']))}"
     return action if decision == "none" or decision.startswith("none;") else f"{action}; then {decision}"
@@ -14261,7 +14276,8 @@ def _dispatch_receipts(path):
     if not isinstance(receipts, dict) or any(
         not re.fullmatch(r"(launch|complete|milestone)-[0-9a-f]{32}", key) or not isinstance(record, dict)
         or any(not isinstance(record.get(field), str) for field in ("item", "step", "state"))
-        or any(not isinstance(record[field], str) for field in ("thread", "harness", "run") if field in record)
+        or any(not isinstance(record[field], str) for field in ("thread", "harness", "run", "repo") if field in record)
+        or ("route" in record and not _valid_dispatch_route(record))
         or (key.startswith("milestone-") and
             (not _BOOL(record.get("report")) or not isinstance(record.get("event"), dict)
              or not isinstance(record.get("before"), dict) or not isinstance(record.get("changes"), dict)))
@@ -14305,12 +14321,181 @@ def _retire_item_dispatches(path, items):
     return len(retired)
 
 
-def _reconcile_dispatch(key):
+def _reconcile_dispatch(key, record=None, brief=""):
     print(f"request: {key}")
-    return "reconcile the printed dispatch request with the harness before sending again"
+    if brief:
+        print(brief)
+    return _dispatch_route_action(record or {}) + "reconcile the printed dispatch request with the harness before sending again"
 
 
-def _item_dispatch(a, plan, row, changes, options, now):
+def _workspace_ref(value):
+    return (isinstance(value, str) and bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_./-]*", value))
+            and all(part and not part.startswith(".") and not part.endswith(".lock")
+                    for part in value.split("/")) and ".." not in value and not value.endswith("."))
+
+
+def _workspace_root(value):
+    return value is None or (isinstance(value, str) and value.isprintable()
+                             and (os.path.isabs(value) or value.startswith("~/")))
+
+
+def _workspace_pr_commands(value):
+    return isinstance(value, dict) and all(
+        isinstance(host, str) and re.fullmatch(r"[a-z0-9][a-z0-9.-]*(?::[0-9]+)?", host)
+        and _ARGV(argv) and all(arg.isprintable() for arg in argv)
+        for host, argv in value.items()
+    )
+
+
+def _dispatch_repo(row, plan, options):
+    ref = row["ref"]
+    canonical = re.finditer(rf"(?<![\w./-]){_LANDING_ITEM.pattern}", ref, re.IGNORECASE)
+    repos = {_policy_forge_repo(match["repo"]) for match in canonical
+             if any(char in match["repo"].split("/", 1)[0] for char in ".:")}
+    repos.update(f"github.com/{repo}" for match in _forge_matches(ref)
+                 if (repo := _forge_repo(match["url"] or match["repo"])))
+    plan_repo = _plan_repo(plan, options)
+    target = f"github.com/{plan_repo}" if plan_repo else None
+    if len(repos) > 1:
+        if target not in repos:
+            raise ValueError("use one target repository per item or set Repo: to its target")
+        return target
+    return next(iter(repos), target)
+
+
+_CROSS_REPO_ORDER_EXPECTED = "distinct routes from subagent, thread, shared-worktree, including shared-worktree"
+_CROSS_REPO_REPORT = "PR <full URL>, head <SHA>, checks and reviews <state>"
+
+
+def _cross_repo_routes(assets):
+    return _preference(assets, "dispatch.cross_repo_routes", list(_harness_config().CROSS_REPO_ROUTES))
+
+
+def _valid_cross_repo_routes(routes):
+    known = _harness_config().CROSS_REPO_ROUTES
+    return (isinstance(routes, list) and "shared-worktree" in routes
+            and all(route in known for route in routes) and len(set(routes)) == len(routes))
+
+
+def _valid_dispatch_route(record):
+    known = _harness_config().CROSS_REPO_ROUTES
+    route = record["route"]
+    skipped = record.get("route_skipped")
+    coordinator = record.get("coordinator")
+    return (route in known and isinstance(record.get("repo"), str) and isinstance(skipped, dict)
+            and all(name in known[:2] and name != route and isinstance(reason, str) and reason.isprintable()
+                    for name, reason in skipped.items())
+            and (route != "thread" or isinstance(coordinator, str) and _thread_id(coordinator, len(coordinator))))
+
+
+def _choose_cross_repo_route(a, plan, options, assets):
+    if "dispatch" in _invalid_preference_namespaces(assets):
+        raise ValueError("preferences.dispatch: must be a map")
+    routes = _cross_repo_routes(assets)
+    if not _valid_cross_repo_routes(routes):
+        raise ValueError(f"preferences.dispatch.cross_repo_routes: expected {_CROSS_REPO_ORDER_EXPECTED}")
+    harness = _harness_config()
+    capabilities = harness.cross_repo_capabilities(assets, _CURRENT_HARNESS)
+    limit = options["thread_id_max_chars"]
+    coordinator = next((value for value in (_opt_str(a, "owner_thread"),
+                       harness.conversation_id(_CURRENT_HARNESS, os.environ), _owning_thread(plan, {}, limit))
+                        if _thread_id(value, limit)), None)
+    skipped = {}
+    for route in routes:
+        if route != "shared-worktree" and not capabilities.get(route):
+            skipped[route] = "harness lacks target-workspace " + (
+                "subagents" if route == "subagent" else "thread launch with coordinator notification")
+        elif route == "thread" and coordinator is None:
+            skipped[route] = "coordinator ID unavailable"
+        else:
+            decision = {"route": route, "route_skipped": skipped}
+            if route == "thread":
+                decision["coordinator"] = coordinator
+            return decision
+
+
+def _dispatch_route_action(record):
+    if not (route := record.get("route")):
+        return ""
+    skipped = ", ".join(f"{name}: {reason}" for name, reason in record["route_skipped"].items())
+    return f"route {route}" + (f" (skipped {skipped})" if skipped else "") + "; "
+
+
+def _dispatch_brief(record, assets, ap, *, checkout=None):
+    route = record.get("route")
+    if route == "thread":
+        return (f"COORDINATOR: {record['coordinator']}\n"
+                "Send the coordinator a message on completion or when blocked, ending with this report line:\n"
+                f"{_CROSS_REPO_REPORT}")
+    if route == "shared-worktree":
+        return _dispatch_workspace(record["repo"], record["item"], assets, ap, checkout or _default_repo_dir())
+    if route is None:
+        if not (repo := record.get("repo")):
+            return "note: target repository unknown; add owner/repo to the ref or Repo: to the plan"
+        if checkout is None and not _checkout_has_forge_repo(checkout := _default_repo_dir(), repo):
+            # A pending receipt from before route selection used the shared worktree.
+            return _dispatch_workspace(repo, record["item"], assets, ap, checkout)
+    return ""
+
+
+def _dispatch_workspace(repo, item, assets, ap, checkout):
+    host, _, repo_path = repo.partition("/")
+    if any(part in (".", "..") for part in repo_path.split("/")):
+        raise ValueError("use a canonical target repository path")
+    name = repo_path.rsplit("/", 1)[-1]
+    status, common = _git(checkout, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    parent = (Path(common.strip()).parent if status == 0 else Path(checkout)).parent
+    source = parent / name
+    root = _preference(assets, "workspace.root")
+    commands = _preference(assets, "workspace.pr_commands", {})
+    errors = [error for error in _process_preference_errors(assets) if error.startswith("assets preferences.workspace.")]
+    if errors:
+        raise ValueError(f"{ap}: " + "; ".join(errors))
+    path = (Path(root).expanduser() if root else parent / f"{name}-wt") / item
+    url = f"https://{repo}.git"
+    git = ["git", "-C", str(source)]
+    remote = _checkout_forge_remote(source, repo)
+    if remote is None and os.path.lexists(source):
+        raise ValueError(f"{source} belongs to another checkout; place the {repo} checkout at that path or move the conflicting directory")
+    base = _preference(assets, "workspace.base", "HEAD")
+    branch = _preference(assets, "workspace.branch_prefix", "work/") + item
+    fetch = shlex.join([*git, "fetch", "--", remote or "origin", base])
+    add = [*git, "worktree", "add"]
+    existing_branch = shlex.join([*git, "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"])
+    attach = shlex.join([*add, str(path), branch])
+    create_branch = shlex.join([*add, "-b", branch, str(path), "FETCH_HEAD"])
+    init = ""
+    if remote is None:
+        clone = shlex.join(["git", "clone", "--", url, str(source)])
+        configured = shlex.join([*git, "config", "--get", "remote.origin.url"])
+        source_path = shlex.quote(str(source))
+        init = (f'{{ if [ -e {source_path} ] || [ -L {source_path} ]; then '
+                f'[ "$({configured})" = {shlex.quote(url)} ]; else {clone}; fi; }} && ')
+    worktree = ["git", "-C", str(path)]
+    common_dir = ["rev-parse", "--path-format=absolute", "--git-common-dir"]
+    actual = shlex.join([*worktree, *common_dir])
+    expected = shlex.join([*git, *common_dir])
+    actual_branch = shlex.join([*worktree, "symbolic-ref", "--quiet", "--short", "HEAD"])
+    status = shlex.join([*worktree, "status", "--short"])
+    reuse = (f'actual=$({actual}) && expected=$({expected}) && [ "$actual" = "$expected" ] '
+             f'&& [ "$({actual_branch})" = {shlex.quote(branch)} ] && {status}')
+    quoted_path = shlex.quote(str(path))
+    create = (f"if [ -e {quoted_path} ] || [ -L {quoted_path} ]; then {reuse}; "
+              f"else {init}if {existing_branch}; then {attach}; "
+              f"else {fetch} && {create_branch}; fi; fi")
+    if host in commands:
+        publish = shlex.join([*commands[host], repo])
+    elif host == "github.com":
+        publish = shlex.join(["gh", "pr", "create", "-R", repo_path])
+    else:
+        raise ValueError(f"configure preferences.workspace.pr_commands for {host} before preparing dispatch")
+    return (f"WORKSPACE: {repo}\n"
+            f"Path: {path}\n"
+            f"Create: {create}\n"
+            f"PR fallback (run from the worktree): {publish}")
+
+
+def _item_dispatch(a, plan, row, changes, options, now, assets, ap):
     path, item = plan["path"], row["id"]
     key = _dispatch_key(plan, row, a.dispatch)
     receipts = _dispatch_receipts(path)
@@ -14342,20 +14527,39 @@ def _item_dispatch(a, plan, row, changes, options, now):
         if record is not None:
             if reason := record.get("retired") or ("item closed" if closed else None):
                 return f"none; dispatch retired ({reason})"
-            return _reconcile_dispatch(key)
-        if pending := _pending_dispatch(receipts, plan, options, item):
-            return _reconcile_dispatch(pending[0][0])
+        elif pending := _pending_dispatch(receipts, plan, options, item):
+            key, record = pending[0]
+        if record is not None:
+            return _reconcile_dispatch(key, record, _dispatch_brief(record, assets, ap))
         _project_items(_item_rows(plan), options)
         if row["readiness"] not in ("ready", "active"):
             raise ValueError("resolve the item's recorded blockers before dispatch")
-        receipts[key] = {"item": item, "step": a.dispatch, "state": row["state"]}
+        repo = _dispatch_repo(row, plan, options)
+        record = {"item": item, "step": a.dispatch, "state": row["state"]}
+        checkout = None
+        if repo:
+            record["repo"] = repo
+            checkout = _default_repo_dir()
+            if not _checkout_has_forge_repo(checkout, repo):
+                record.update(_choose_cross_repo_route(a, plan, options, assets))
+        brief = _dispatch_brief(record, assets, ap, checkout=checkout)
+        receipts[key] = record
         _write_dispatch_receipts(path, receipts)
         print(f"request: {key}")
+        if brief:
+            print(brief)
         command = _orch_command(a, "item", path, item, "--dispatch", a.dispatch,
                                 "--thread=<child-id>", "--thread-harness=<harness>", "--worker-run=<run-id>",
                                 "--expected=<P:M@E,tier>", "--observed=<file>",
                                 preserve=("assets", "repo"))
-        return ("dispatch with the printed request ID; fill the selection and returned values (omit unavailable run or observation), "
+        launch = {
+            "subagent": (f"start a native subagent in {repo}", ""),
+            "thread": (f"launch an authorized thread in {repo}", " and coordinator brief"),
+            "shared-worktree": ("dispatch a shared-checkout worker", " and WORKSPACE block"),
+        }
+        dispatch, block = launch.get(record.get("route"), ("dispatch", ""))
+        return (_dispatch_route_action(record) + f"{dispatch} with the printed request ID{block}; "
+                "fill the selection and returned values (omit unavailable run or observation), "
                 "then run " + command)
     if record is None:
         raise ValueError("prepare the dispatch with item --dispatch before recording a child")
@@ -15012,7 +15216,7 @@ def item_cmd(a):
                 if pending:
                     key, record = pending[0]
                     print(f"dispatch: {_shown(record['item'], 60)} --dispatch {_shown(record['step'], 80)}")
-                    _action(_reconcile_dispatch(key))
+                    _action(_reconcile_dispatch(key, record))
                 else:
                     _handoff(plan, options, a.only)
             return 0
@@ -15057,7 +15261,7 @@ def item_cmd(a):
                 if (row is None or row["id"] != a.item or not _ITEM_ID.fullmatch(row["id"])
                         or not row["wide"] or "id" not in plan["layout"]["columns"]):
                     raise ValueError("dispatch using an existing explicit item ID")
-                decision = _item_dispatch(a, plan, row, changes, options, now)
+                decision = _item_dispatch(a, plan, row, changes, options, now, assets, ap)
             if check is not None:
                 success = decision + " and verified" if check[0] == "ok" else decision
                 rc, decision = _dispatch_result(a, ap, assets, now, check, row["id"],

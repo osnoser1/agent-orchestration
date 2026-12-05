@@ -1,0 +1,11 @@
+{
+  "threadId": "worker-api",
+  "projectId": "project-api",
+  "runId": "run-api",
+  "modelSelection": {
+    "providerInstanceId": "pool-b",
+    "model": "engine-b",
+    "options": [{"id": "effort", "value": "high"}, {"id": "fastMode", "value": false}]
+  },
+  "executedModel": "engine-b"
+}
