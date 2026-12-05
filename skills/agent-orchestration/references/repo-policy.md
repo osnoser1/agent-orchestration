@@ -111,10 +111,10 @@ preferences:
       "forge.example/team/example#7": {repo: example, ref: PR-7}
 ```
 
-Use the stored spelling. An unscoped follow-up holds until you associate it, re-record it
-under the verified item, or clear it with the command in the hold. Pass the canonical item
-as `select --ref ITEM` to scope new follow-ups. Record receipt evidence under the canonical
-forge item from a matching checkout. Decision-only checks also accept historical ledger labels.
+Use the stored spelling. For an unscoped follow-up, use the printed `followups --rekey`
+command once its item is verified. For stale work, run the printed clear-and-retry command.
+Record receipt evidence under the canonical forge item from a matching checkout. Decision-only
+checks also accept historical ledger labels.
 
 *Done when*: `orch.py check` accepts the associations and `land-check` reports the current decision.
 

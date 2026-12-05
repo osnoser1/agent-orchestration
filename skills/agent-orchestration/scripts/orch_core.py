@@ -3695,6 +3695,11 @@ def select(a):
         print(f"surface: {_rule_surface(rule)} ({rule})")
     for line in res["lines"]:
         print(line)
+    if (not _opt_str(a, "ref")
+            and any(line.startswith(("followup recorded:", "followup updated:")) and "] current-task (" in line
+                    for line in res["lines"])
+            and next(_checkout_forge_remotes(_default_repo_dir(), None), None) is not None):
+        print("note: pass --ref ITEM once the item exists")
     if res["kind"] in ("stage", "queue_step", "hold", "ask", "gate", "stop"):
         gate.retry_after = res.get("resume_iso")
         followups = _gate_resume_entries(gate.ap, a.ref, gate.retry_after)
@@ -5249,7 +5254,8 @@ def ensure_assets(path, now):
 def _update_top_updated(lines, now_iso):
     for i, l in enumerate(lines):
         if re.match(r"^updated:\s*", l):
-            lines[i] = f"updated: {now_iso}"
+            suffix = l[len(_strip(l)):]
+            lines[i] = f"updated: {now_iso}" + suffix
             return
     for i, l in enumerate(lines):
         if re.match(r"^version:\s*", l):
@@ -5389,6 +5395,8 @@ def _top_section_span(lines, key):
         if l.strip() and not l.startswith(" ") and not l.startswith("#"):
             break
         end += 1
+    while end > start + 1 and (not lines[end - 1].strip() or lines[end - 1].startswith("#")):
+        end -= 1
     return start, end
 
 
@@ -5466,6 +5474,8 @@ def _edit_followups(path, now):
     with _assets_edit(path, now) as lines:
         assets = load_yaml("\n".join(lines))
         followups = assets.get("followups")
+        if isinstance(followups, str) and followups.startswith("["):
+            raise ValueError("use a YAML block or one-line flow list for followups; a multi-line flow list is unsupported")
         if followups is not None and not isinstance(followups, list):
             raise ValueError("repair the followups list in assets.yaml")
         followups = list(followups or [])
@@ -5479,6 +5489,22 @@ def _edit_followups(path, now):
                 fend = fstart + 1 if fstart is not None else None
             rendered = _format_yaml_field(0, "followups", followups) if followups else []
             if fstart is not None:
+                heading = lines[fstart]
+                suffix = heading[len(_strip(heading)):].rstrip()
+                if suffix.lstrip().startswith("#"):
+                    if not rendered:
+                        rendered = ["followups: []"]
+                    rendered[0] += suffix
+                comments = []
+                for line in lines[fstart + 1:fend]:
+                    data = _strip(line)
+                    comment = line[len(data):].lstrip()
+                    if comment.startswith("#"):
+                        comments.append(line if not data else "  " + comment)
+                if comments:
+                    if not rendered:
+                        rendered = ["followups: []"]
+                    rendered[1:1] = comments
                 lines[fstart:fend] = rendered
             elif rendered:
                 lines.extend(rendered)
@@ -6778,6 +6804,10 @@ def _probe(a, ap, cache_home=None, unsaved=False):
     return worst
 
 
+def _followups_with_ref(followups, ref):
+    return [entry for entry in followups if isinstance(entry, dict) and entry.get("ref") == ref]
+
+
 def followups_cmd(a):
     _begin(a)
     now = get_now(_opt_str(a, "now"))
@@ -6787,17 +6817,29 @@ def followups_cmd(a):
     avail = _review_discovery(a)
 
     done_ref, restore_ref = _opt_str(a, "done"), _opt_str(a, "restore")
+    rekey, target = _opt_str(a, "rekey"), _opt_str(a, "ref")
+    if rekey is not None and (not rekey.strip() or not target or not target.strip() or rekey == target):
+        _action("pass --rekey OLD_REF --ref NEW_REF with two distinct refs")
+        return 1
     expire, stale_only = _opt_bool(a, "expire"), _opt_bool(a, "stale")
-    if done_ref or restore_ref or expire or stale_only:
+    if done_ref or restore_ref or rekey or expire or stale_only:
         affected, found = [], False
         try:
             if os.path.exists(ap) or (restore_ref and os.path.isfile(_followup_archive(ap))):
                 with _edit_followups(ap, now) as (assets, followups):
-                    _stamp_unseen_followups(followups, now)
+                    if not rekey:
+                        _stamp_unseen_followups(followups, now)
                     if restore_ref:
                         affected, found = _restore_followups(_followup_archive(ap), followups, restore_ref, now)
-                    elif done_ref:
-                        affected = [entry for entry in followups if isinstance(entry, dict) and entry.get("ref") == done_ref]
+                    elif done_ref or rekey:
+                        affected = _followups_with_ref(followups, done_ref or rekey)
+                        if rekey and affected:
+                            occupied = {_followup_key(entry) for entry in _followups_with_ref(followups, target)}
+                            moved = [dict(entry, ref=target) for entry in affected]
+                            if occupied.intersection(map(_followup_key, moved)):
+                                raise ValueError("clear the conflicting destination follow-up before re-keying")
+                            replacement = dict(zip(map(id, affected), moved))
+                            followups[:] = [replacement.get(id(entry), entry) for entry in followups]
                     else:
                         affected = [entry for entry in followups if isinstance(entry, dict) and _expired_followup(entry, assets, now)]
                         if expire:
@@ -6805,9 +6847,16 @@ def followups_cmd(a):
                     if (done_ref or expire) and affected:
                         removed = {id(entry) for entry in affected}
                         followups[:] = [entry for entry in followups if id(entry) not in removed]
-        except (OSError, ValueError, TypeError):
+        except ValueError as exc:
+            _action(str(exc))
+            return 1
+        except (OSError, TypeError):
             _action("repair access and format for the assets and follow-up archive, then retry")
             return 1
+        if rekey:
+            _action(f"re-keyed {len(affected)} follow-up(s) from {rekey} to {target}" if affected else
+                    "no follow-up matches --rekey")
+            return 0 if affected else 1
         if restore_ref:
             _print_followup_entries("restored", affected)
             _action(f"restored {len(affected)} follow-up(s)" if affected else
@@ -7078,7 +7127,7 @@ def _checkout_forge_remotes(root, repo):
             if status:
                 continue
             actual = _landing_remote_repo(url.strip())
-            if actual and _forge_repo_identity(actual) == _forge_repo_identity(repo):
+            if actual and (repo is None or _forge_repo_identity(actual) == _forge_repo_identity(repo)):
                 yield name
 
 
@@ -7176,11 +7225,45 @@ def _followup_origin(followup):
     return f"thread {thread}, recorded at {recorded}"
 
 
-def _unscoped_followup_hint(a, followups, followup, *, association=None):
-    ref = str(followup.get("ref") or "")
-    done = _done_hint(a, followups, ref, lead="if complete, clear it with")
-    scope = association or "re-record the follow-up under its verified item"
-    return f"associate pending review {_shown(ref)!r} ({_followup_origin(followup)}): {scope}; {done}"
+class _UnscopedLandingFollowup(ValueError):
+    def __init__(self, a, followups, followup, *, association=None):
+        self.ref = str(followup.get("ref") or "")
+        self.entries = _followups_with_ref(followups, self.ref)
+        self.clearable = bool(self.entries) and all(_is_land_followup(entry) for entry in self.entries)
+        target = a.ref if ForgeItem.parse(a.ref) else "ITEM"
+        source = ("--rekey", self.ref) if not self.ref.startswith("-") else (f"--rekey={self.ref}",)
+        rekey = _orch_command(a, "followups", *source, "--ref", target, preserve=("assets",))
+        done = _done_hint(a, followups, self.ref, lead="if complete, clear it with")
+        scope = f"re-record the follow-up under its verified item with {rekey}"
+        if association:
+            scope += f"; {association}"
+        super().__init__(f"associate pending review {_shown(self.ref)!r} ({_followup_origin(followup)}): {scope}; {done}")
+
+
+def _resolve_landing_hold(a, replay, path, now, hold):
+    clear = _opt_str(a, "clear_followup")
+    if clear is None:
+        if hold.clearable and not a.operation:
+            command = _orch_command(replay, "land-check", f"--clear-followup={hold.ref}", preserve=(
+                "ref", "risk", "repo", "repo_name", "base", "head", "available", "ledger", "assets", "catalog",
+                "now", "adapter", "forge_state", "target", "write_receipt", "merge_method", "attestation"))
+            print(f"clear and retry: {command}")
+        _action(f"hold landing; {hold}")
+        return 3
+    if clear != hold.ref or not hold.clearable:
+        _action(f"hold landing; --clear-followup must match the clearable blocking ref; {hold}")
+        return 3
+    try:
+        with _edit_followups(path, now) as (_, followups):
+            entries = _followups_with_ref(followups, clear)
+            if entries != hold.entries:
+                raise ValueError("the follow-up changed; rerun land-check to inspect it")
+            followups[:] = [entry for entry in followups if entry not in entries]
+    except (OSError, ValueError) as exc:
+        _action(f"hold landing; {exc if isinstance(exc, ValueError) else 'restore access to the assets file'}")
+        return 3
+    replay.clear_followup = None
+    return land_check_cmd(replay)
 
 
 def _forge_landing_followups(a, followups, item: ForgeItem, by_label, repo):
@@ -7196,10 +7279,11 @@ def _forge_landing_followups(a, followups, item: ForgeItem, by_label, repo):
             matching.append((followup, ref))
         elif scope in ("possible", "unscoped") and associated is None:
             association = None
-            if repo and _valid_policy_ref(ref) and _legacy_policy_key(ref) != "current-task":
+            if (repo and _valid_policy_ref(ref) and _legacy_policy_key(ref) != "current-task"
+                    and all(target.policy_key != item.policy_key for target in by_label.values())):
                 entry = json.dumps({item.ref: {"repo": repo, "ref": ref}})
                 association = f"if this is its item, add {entry} to preferences.review.legacy_item_refs"
-            raise ValueError(_unscoped_followup_hint(a, followups, followup, association=association))
+            raise _UnscopedLandingFollowup(a, followups, followup, association=association)
     return matching
 
 
@@ -7369,6 +7453,10 @@ def _finish_landing(a, prepared: LandingPreflight, repo, inputs, evidence, actio
 
 def land_check_cmd(a):
     _begin(a)
+    replay = argparse.Namespace(**vars(a))
+    if _opt_str(a, "clear_followup") is not None and _opt_str(a, "operation"):
+        _action("hold landing; clear a stale follow-up during preflight before consuming a receipt")
+        return 3
     ap = _opt_str(a, "assets") or def_assets()
     cpath = _opt_str(a, "catalog") or DEF_CATALOG
     repo_dir = os.path.expanduser(_opt_str(a, "repo") or _default_repo_dir())
@@ -7566,6 +7654,9 @@ def land_check_cmd(a):
         gate.grants["exception"] = _landing_fingerprint(qualifying["exception"])
 
     def approve(action="land now"):
+        if _opt_str(a, "clear_followup") is not None:
+            _action("hold landing; no unscoped follow-up blocks this decision; rerun without --clear-followup")
+            return 3
         if prepared is None:
             gate.passed()
             _action(action)
@@ -7601,10 +7692,8 @@ def land_check_cmd(a):
         associations = by_label if item else _legacy_item_refs(_preference(raw_assets, "review.legacy_item_refs", {}))
         try:
             fus = _forge_landing_followups(a, all_fus, followup_item, associations or {}, repo)
-        except ValueError as exc:
-            gate.hold("followup-association")
-            _action(f"hold landing; {exc}")
-            return 3
+        except _UnscopedLandingFollowup as exc:
+            return _resolve_landing_hold(a, replay, ap, now, exc)
     else:
         target_key = _land_ref_key(a.ref)
         fus = []
@@ -7615,8 +7704,7 @@ def land_check_cmd(a):
             if key == target_key:
                 fus.append((fu, str(fu.get("ref") or "")))
             elif key == "current-task":
-                _action("hold landing; " + _unscoped_followup_hint(a, all_fus, fu))
-                return 3
+                return _resolve_landing_hold(a, replay, ap, now, _UnscopedLandingFollowup(a, all_fus, fu))
     if not fus:
         return approve()
     lines, usable_pick, soon_dts, later_picks, all_needs, usable_refs = [], None, [], [], [], []
@@ -8879,7 +8967,7 @@ def _review_delta_history(earlier_rows, base, predecessor):
 
 
 def _landing_delta_reviews(rows, matching, options, rebase_errors):
-    eligible, pending = [], set()
+    eligible, pending = [], None
     for n, row in matching:
         delta = row.get("delta_from")
         if not delta or _review_outcome(row, n, options) not in ("clean", "nonblocking"):
@@ -8892,18 +8980,20 @@ def _landing_delta_reviews(rows, matching, options, rebase_errors):
             if prior.get("base") == base and prior.get("head") in heads:
                 _invalid_range_diff_findings(i, prior, rebase_errors)
         resolved = {run for prior in history if prior.get("result") == "clean" for run in prior.get("resolves", ())}
-        resolved.update(row.get("resolves", ()))
         # Include findings from concurrent reviews recorded after this delta.
-        missing = {prior["run_id"] for prior in rows if prior.get("base") == base and prior.get("head") in heads
-                   and prior.get("dirty") is False and prior.get("result") != "clean" and prior.get("run_id")
-                   and prior["run_id"] not in resolved}
-        if missing:
-            pending.update(missing)
+        required = {prior["run_id"] for i, prior in enumerate(rows, 1)
+                    if prior.get("base") == base and prior.get("head") in heads
+                    and prior.get("dirty") is False and prior.get("run_id")
+                    and _review_outcome(prior, i, options) not in ("clean", "nonblocking")
+                    and prior["run_id"] not in resolved}
+        if required.difference(row.get("resolves", ())):
+            pending = delta, required
         else:
             eligible.append((n, row))
     if not eligible and pending:
-        flags = " ".join(f"--resolves {shlex.quote(run)}" for run in sorted(pending))
-        raise ValueError(f"re-review the delta and record a clean round with {flags}")
+        delta, runs = pending
+        flags = " ".join(f"--resolves {shlex.quote(run)}" for run in sorted(runs))
+        raise ValueError(f"re-review from --delta-from {delta} and record a clean round with {flags}")
     return _unresolved_reviews(eligible)
 
 
@@ -17255,6 +17345,7 @@ def build_parser():
             operation = p.add_mutually_exclusive_group()
             operation.add_argument("--add", action="store_true")
             operation.add_argument("--done")
+            operation.add_argument("--rekey", metavar="OLD_REF", help="move follow-ups to --ref NEW_REF")
             operation.add_argument("--stale", action="store_true", help="list stale follow-ups")
             operation.add_argument("--expire", action="store_true", help="archive stale follow-ups")
             operation.add_argument("--restore", metavar="REF", help="restore archived follow-ups for this ref")
@@ -17393,6 +17484,7 @@ def build_parser():
             p.add_argument("--merge-method", choices=("squash", "merge", "rebase"),
                            help=f"GitHub direct merge method (default: {DEFAULT_GITHUB_MERGE_METHOD})")
             p.add_argument("--ledger", help=argparse.SUPPRESS)
+            p.add_argument("--clear-followup", metavar="REF", help=argparse.SUPPRESS)
         if n == "failure":
             p.add_argument("message", help="the child's error text")
             p.add_argument("--ref", required=True, help="short item label (no paths)")

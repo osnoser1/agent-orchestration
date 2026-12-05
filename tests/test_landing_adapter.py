@@ -2,6 +2,7 @@
 
 import json
 import os
+import shlex
 from pathlib import Path
 import sys
 import unittest
@@ -852,9 +853,11 @@ else:
         record("resolved", self.head, *both)
         self.prepare()
         record("late", first, "--finding-class", "security")
-        self.assertIn("--resolves late", self.prepare(rc=3))
+        held = self.prepare(rc=3)
         self.assertIn("--resolves late", self.land(rc=3))
-        record("all-resolved", self.head, *both, "--resolves", "late")
+        flags = shlex.split(held.split("record a clean round with ")[-1])
+        self.assertEqual(set(flags[1::2]), {"first", "second", "late"})
+        record("all-resolved", self.head, *clean, *flags)
         self.prepare()
 
     def test_stale_fetched_tip_suggests_fetch_and_historical_labels_still_work(self):
@@ -882,3 +885,89 @@ else:
         self.assertIn("--from-report", self.cli("review-round", *flags, "--self", rc=1))
         self.cli("review-round", "--repo-dir", str(self.checkout), *flags)
         self.assertEqual(json.loads(self.ledger.read_text().splitlines()[-1])["result"], "regression")
+
+    def test_second_unscoped_followup_offers_rekey_instead_of_another_association(self):
+        self.write_legacy_policy({self.ref: {"repo": "example", "ref": "PR-7"}}, followup_ref="release-candidate")
+        hold = self.prepare(rc=3)
+        self.assertNotIn("preferences.review.legacy_item_refs", hold)
+        self.assertIn(f"followups --rekey release-candidate --ref '{self.ref}'", hold)
+
+    def test_landing_hold_prints_one_command_to_clear_and_complete_preflight(self):
+        assets = self.write_legacy_policy(followup_ref="current-task")
+        flags = ("--repo", str(self.checkout), "--ref", self.ref, "--risk", "high", "--adapter",
+                 str(self.adapter), "--target", self.ref, "--write-receipt", str(self.receipt))
+        hold = self.cli("land-check", *flags, rc=3)
+        command = next(line.removeprefix("clear and retry: ") for line in hold.splitlines()
+                       if line.startswith("clear and retry: "))
+        self.assertIn("current-task", assets.read_text())
+        self.cli("land-check", *flags, "--clear-followup", "other", rc=3)
+        self.assertIn("current-task", assets.read_text())
+        self.assertFalse(self.receipt.exists())
+        self.cli(*shlex.split(command)[1:])
+        self.assertNotIn("current-task", assets.read_text())
+        self.assertTrue(self.receipt.exists())
+        self.execute("merge", "--clear-followup", "current-task", rc=3)
+        self.assertNotIn("merge", self.operations())
+        self.write_legacy_policy(followup_ref="current-task")
+        held = self.land(rc=3)
+        retry = next(line.split(": ", 1)[1] for line in held.splitlines() if line.startswith("clear and retry: "))
+        self.assertIn("action: land now", self.cli(*shlex.split(retry)[1:]))
+
+    def test_rekey_and_done_keep_followup_fields_and_comments(self):
+        assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
+        assets.write_text(
+            "followups: # block note\n  # entry note\n  - kind: preferred-review # kind note\n"
+            "    ref: current-task\n    needs: '!family-a/T4'\n    after: 2026-12-04T10:00:00Z # after note\n"
+            "# preferences note\npreferences: {}\n"
+        )
+        self.cli("followups", "--rekey", "current-task", "--ref", self.ref)
+        changed = assets.read_text()
+        for text in (self.ref, "preferred-review", "!family-a/T4", "2026-12-04T10:00:00Z"):
+            self.assertIn(text, changed)
+        self.assertNotIn("current-task", changed)
+        self.cli("followups", "--done", self.ref)
+        cleared = assets.read_text()
+        for note in ("block", "entry", "kind", "after", "preferences"):
+            self.assertIn(f"# {note} note", cleared)
+        self.assertIn("# preferences note\npreferences:", cleared)
+        assets.write_text("followups: [{kind: preferred-review, ref: current-task}] # inline note\n")
+        self.cli("followups", "--done", "current-task")
+        self.assertIn("# inline note", assets.read_text())
+        assets.write_text("followups: [\n  {kind: preferred-review, ref: current-task}\n]\n")
+        result = self.cli("followups", "--done", "current-task", rc=1)
+        self.assertIn("multi-line flow list", result)
+
+    def test_delta_does_not_require_resolving_capped_nonblocking_findings(self):
+        self.policy.write_text('- Repo-name: example\n'
+                               '- Review-options: {"cross_family_high_risk": true, "max_rounds": 1}\n')
+        self.set_base_policy(self.policy.read_text())
+        self.ledger.unlink()
+        evidence = ("--repo-dir", str(self.checkout), "--ref", self.ref, "--base", self.base,
+                    "--reviewer", "pool-b:engine-b@high", "--implementer", "engine-a", "--evidence", "tests:green")
+        prior = self.head
+        self.cli("review-round", *evidence, "--head", prior, "--run-id", "defer", "--finding-class", "follow-up")
+        (self.checkout / "index.txt").write_text("updated\n")
+        self.git("commit", "-am", "Update reviewed change")
+        self.head = self.git("rev-parse", "HEAD")
+        self.range = ["--base", self.base, "--head", self.head]
+        self.set_forge(head=self.head)
+        self.scope()
+        self.cli("review-round", *evidence, "--head", self.head, "--run-id", "clean",
+                 "--result", "clean", "--delta-from", prior)
+        self.prepare()
+
+    def test_select_prompts_to_scope_new_generic_followup_once(self):
+        assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
+        pools = self.catalog.with_name("pools.yaml").read_text()
+        assets.write_text(pools.rsplit("status: ok", 1)[0] +
+                          "status: exhausted\n    exhausted_until: 2026-11-22T10:00:00Z\n")
+        args = ("select", "--ui", "--prefer-family", "family-b", "--complexity", "hard", "--risk", "medium",
+                "--available", "pool-a:engine-a,pool-b:engine-b", "--now", "2026-11-20T21:00:00Z",
+                "--catalog", str(self.catalog))
+        for ref in ((), ("--ref", self.ref)):
+            with self.subTest(ref=ref):
+                result = run_cli(SKILL / "scripts/orch.py", *args, *ref, cwd=self.checkout, env=self.env,
+                                 capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(f"] {self.ref if ref else 'current-task'} (needs ", result.stdout)
+                self.assertEqual(result.stdout.count("pass --ref ITEM once the item exists"), 0 if ref else 1)

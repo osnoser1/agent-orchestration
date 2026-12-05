@@ -2,7 +2,8 @@
   "default": 1,
   "overrides": {
     "dispatch": 3,
-    "land-check": 2
+    "land-check": 1,
+    "landing-receipt": 2
   },
   "gate_paths": [
     "skills/agent-orchestration/scripts/orch.py",
@@ -13,7 +14,8 @@
     "dispatch-check": "Uses the default one-call budget to verify a dispatch outside a managed plan.",
     "resume-dispatch-check": "Uses the default one-call budget to verify a switch in the existing thread.",
     "review-recording": "Counts recording a clean review with a committed range and evidence. Excludes running the review.",
-    "land-check": "Counts preparing and consuming the landing receipt with an offline adapter. Excludes review recording and retries. Issue #195 targets a lower budget.",
+    "land-check": "Counts the decision-only default-branch check with neither SHA supplied.",
+    "landing-receipt": "Counts preparing and consuming an exact-range receipt with an offline adapter.",
     "item-update": "Counts one state and reference update on an existing item. Excludes dispatch and plan setup.",
     "prod-check-empty-gate-index": "Counts approving a landed production target with an empty telemetry index.",
     "decide": "Counts recording and routing the answer on a plan with an owner thread. Excludes discovery and sending the message."

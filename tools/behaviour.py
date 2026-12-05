@@ -149,6 +149,11 @@ def replay_rows(case, skill, inputs, cli=call_orch):
             if remote := case.get("checkout_remote"):
                 subprocess.run(["git", "-C", str(cwd / "checkout"), "remote", "add", "origin", remote],
                                env=env, check=True, timeout=GIT_COMMAND_TIMEOUT)
+            if case.get("checkout_default_branch"):
+                checkout = ["git", "-C", str(cwd / "checkout")]
+                remote_main = "refs/remotes/origin/main"
+                for args in (["update-ref", remote_main, base], ["symbolic-ref", "refs/remotes/origin/HEAD", remote_main]):
+                    subprocess.run([*checkout, *args], env=env, check=True, timeout=GIT_COMMAND_TIMEOUT)
             if case.get("rebase"):
                 new_range = fixture_rebase(cwd / "checkout", env, base, head)
                 if new_range != (case["context"]["new_base"], case["context"]["new_head"]):
