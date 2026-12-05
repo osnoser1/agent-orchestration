@@ -6867,7 +6867,7 @@ def _followup_edit_command(a, option, ref, selector=None, *, target=None):
     args = [option, ref] if not ref.startswith("-") else [f"{option}={ref}"]
     if target is not None:
         args.extend(("--ref", target))
-    command = _orch_command(a, "followups", *args, preserve=("assets",))
+    command = _orch_command(a, "followups", *args, preserve=("assets", "ledger"))
     return f"{command} --entry {selector}" if selector else command
 
 
@@ -6934,6 +6934,7 @@ def followups_cmd(a):
             _action("check access and fix invalid YAML in the assets file or follow-up archive, then retry")
             return 1
         if rekey:
+            _gate_followups_cleared(a, affected, now, reason="resolved-association")
             _action(f"re-keyed {len(affected)} follow-up(s) from {rekey} to {target}" if affected else
                     "no follow-up matches --rekey")
             return 0 if affected else 1
@@ -7308,15 +7309,17 @@ def _followup_origin(followup):
     return f"thread {thread}, recorded at {recorded}"
 
 
-class _UnscopedLandingFollowup(ValueError):
+class _UnscopedLandingFollowup:
     def __init__(self, a, followups, followup, *, association=None):
         self.ref = str(followup.get("ref") or "")
         self.entries = _followups_with_ref(followups, self.ref)
         self.target = a.ref if ForgeItem.parse(a.ref) else "ITEM"
         self.association = association if len(self.entries) == 1 else None
+        self.blockers = []
 
 
-def _landing_hold_hints(a, replay, hold):
+def _landing_hold_hints(a, replay, hold, gate, blockers):
+    gate.hold("followup-association", followups=blockers)
     choices = list(_followup_selectors(hold.entries))
     target = hold.target
     for selector, entry in choices:
@@ -7341,11 +7344,11 @@ def _landing_hold_hints(a, replay, hold):
     return 3
 
 
-def _resolve_landing_hold(a, replay, path, now, hold):
+def _resolve_landing_hold(a, replay, path, now, hold, gate, blockers):
     clear, selector = _opt_str(a, "clear_followup"), _opt_str(a, "entry")
     target = _pick_followup(hold.entries, selector)
     if clear != hold.ref or target is None or not _is_land_followup(target):
-        return _landing_hold_hints(a, replay, hold)
+        return _landing_hold_hints(a, replay, hold, gate, blockers)
     try:
         with _edit_followups(path, now) as (_, followups):
             entries = _followups_with_ref(followups, clear)
@@ -7354,17 +7357,17 @@ def _resolve_landing_hold(a, replay, path, now, hold):
             selected = _pick_followup(entries, selector)
             followups[:] = [entry for entry in followups if entry is not selected]
     except _FollowupEditError as exc:
-        _action(f"hold landing; {exc}")
-        return 3
+        return gate.hold("followup-clear-conflict", f"hold landing; {exc}", followups=blockers)
     except (OSError, TypeError, ValueError):
-        _action("hold landing; check access and fix invalid YAML in the assets file")
-        return 3
+        return gate.hold("followup-clear-assets", "hold landing; check access and fix invalid YAML in the assets file",
+                         followups=blockers)
+    _gate_followups_cleared(a, [selected], now)
     replay.clear_followup = replay.entry = None
     return land_check_cmd(replay)
 
 
 def _forge_landing_followups(a, followups, item: ForgeItem, by_label, repo):
-    matching = []
+    matching, hold = [], None
     for followup in followups:
         if not _is_land_followup(followup):
             continue
@@ -7375,13 +7378,15 @@ def _forge_landing_followups(a, followups, item: ForgeItem, by_label, repo):
         if scope == "canonical" or (scope != "unrelated" and associated_here):
             matching.append((followup, ref))
         elif scope in ("possible", "unscoped") and associated is None:
-            association = None
-            if (repo and _valid_policy_ref(ref) and _legacy_policy_key(ref) != "current-task"
-                    and all(target.policy_key != item.policy_key for target in by_label.values())):
-                entry = json.dumps({item.ref: {"repo": repo, "ref": ref}})
-                association = f"if this is its item, add {entry} to preferences.review.legacy_item_refs"
-            raise _UnscopedLandingFollowup(a, followups, followup, association=association)
-    return matching
+            if hold is None:
+                association = None
+                if (repo and _valid_policy_ref(ref) and _legacy_policy_key(ref) != "current-task"
+                        and all(target.policy_key != item.policy_key for target in by_label.values())):
+                    entry = json.dumps({item.ref: {"repo": repo, "ref": ref}})
+                    association = f"if this is its item, add {entry} to preferences.review.legacy_item_refs"
+                hold = _UnscopedLandingFollowup(a, followups, followup, association=association)
+            hold.blockers.append(followup)
+    return matching, hold
 
 
 def _landing_merge_base(root, tip, head):
@@ -7552,17 +7557,15 @@ def land_check_cmd(a):
     _begin(a)
     replay = argparse.Namespace(**vars(a))
     clearing = _opt_str(a, "clear_followup") is not None
-    if _opt_str(a, "entry") is not None and not clearing:
-        _action("hold landing; use --entry with --clear-followup")
-        return 3
-    if clearing and _opt_str(a, "operation"):
-        _action("hold landing; clear a stale follow-up during preflight before consuming a receipt")
-        return 3
     ap = _opt_str(a, "assets") or def_assets()
     cpath = _opt_str(a, "catalog") or DEF_CATALOG
     repo_dir = os.path.expanduser(_opt_str(a, "repo") or _default_repo_dir())
     gate_id = f"land-check-{a.operation}" if _opt_str(a, "operation") else "land-check"
     gate = _Gate(a, gate_id, _opt_str(a, "target") or a.ref, root=repo_dir)
+    if _opt_str(a, "entry") is not None and not clearing:
+        return gate.hold("followup-arguments", "hold landing; use --entry with --clear-followup")
+    if clearing and _opt_str(a, "operation"):
+        return gate.hold("followup-arguments", "hold landing; clear a stale follow-up during preflight before consuming a receipt")
     blocking_followups = []
     if not os.path.isdir(repo_dir):
         return gate.hold("checkout-unreadable", "hold landing; pass a readable checkout with --repo")
@@ -7755,9 +7758,9 @@ def land_check_cmd(a):
         gate.grants["exception"] = _landing_fingerprint(qualifying["exception"])
 
     def approve(action="land now"):
-        if _opt_str(a, "clear_followup") is not None:
-            _action("hold landing; no unscoped follow-up blocks this decision; rerun without --clear-followup")
-            return 3
+        if clearing:
+            return gate.hold("followup-clear-missing", "hold landing; no unscoped follow-up blocks this decision; "
+                             "rerun without --clear-followup")
         if prepared is None:
             gate.passed()
             _action(action)
@@ -7791,13 +7794,10 @@ def land_check_cmd(a):
     followup_item = item or ForgeItem.parse(a.ref)
     if followup_item is not None:
         associations = by_label if item else _legacy_item_refs(_preference(raw_assets, "review.legacy_item_refs", {}))
-        try:
-            fus = _forge_landing_followups(a, all_fus, followup_item, associations or {}, repo)
-        except _UnscopedLandingFollowup as exc:
-            return _resolve_landing_hold(a, replay, ap, now, exc)
+        fus, hold = _forge_landing_followups(a, all_fus, followup_item, associations or {}, repo)
     else:
         target_key = _land_ref_key(a.ref)
-        fus = []
+        fus, hold = [], None
         for fu in all_fus:
             if not _is_land_followup(fu):
                 continue
@@ -7805,8 +7805,10 @@ def land_check_cmd(a):
             if key == target_key:
                 fus.append((fu, str(fu.get("ref") or "")))
             elif key == "current-task":
-                return _resolve_landing_hold(a, replay, ap, now, _UnscopedLandingFollowup(a, all_fus, fu))
-    if not fus:
+                if hold is None:
+                    hold = _UnscopedLandingFollowup(a, all_fus, fu)
+                hold.blockers.append(fu)
+    if not fus and hold is None:
         return approve()
     lines, usable_pick, soon_dts, later_picks, all_needs, usable_refs = [], None, [], [], [], []
     cutoff = now + timedelta(hours=hold_hours)
@@ -7837,6 +7839,12 @@ def land_check_cmd(a):
         origin = _followup_origin(fu)
         done = _done_hint(a, all_fus, stored_ref, lead="if complete, clear it with")
         lines.append(f"followup: {fu.get('kind')} {stored_ref.strip()} needs {need} — {status} ({origin}); {done}")
+    if hold is not None:
+        blocking_followups.extend((entry, None) for entry in hold.blockers)
+    if blocking_followups:
+        gate.inputs["blocking_followups"] = [(_gate_followup(fu), reset) for fu, reset in blocking_followups]
+    if hold is not None:
+        return _resolve_landing_hold(a, replay, ap, now, hold, gate, [fu for fu, _ in blocking_followups])
     if not lines:
         return approve()
     counts = {}
@@ -7847,7 +7855,6 @@ def land_check_cmd(a):
         first = next(line for line in details if " — usable now (" in line)
         details = [f"{first}; {_more(len(details) - 1)}"]
     if blocking_followups:
-        gate.inputs["blocking_followups"] = [(_gate_followup(fu), reset) for fu, reset in blocking_followups]
         reason = "review-followup-ready" if usable_refs else "review-followup-reset"
         gate.hold(reason, followups=[fu for fu, _ in blocking_followups])
     for line in _capped(details):

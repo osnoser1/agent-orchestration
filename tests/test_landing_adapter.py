@@ -884,7 +884,9 @@ else:
         flags = ("--ref", self.ref, "--run-id", "report", "--from-report", str(report))
         self.assertIn("--from-report", self.cli("review-round", *flags, "--self", rc=1))
         self.cli("review-round", "--repo-dir", str(self.checkout), *flags)
-        self.assertEqual(json.loads(self.ledger.read_text().splitlines()[-1])["result"], "regression")
+        rows = map(json.loads, reversed(self.ledger.read_text().splitlines()))
+        latest_round = next(row for row in rows if row.get("event") == "review-round")
+        self.assertEqual(latest_round["result"], "regression")
 
     def test_second_unscoped_followup_offers_rekey_instead_of_another_association(self):
         self.write_legacy_policy({self.ref: {"repo": "example", "ref": "PR-7"}}, followup_ref="release-candidate")
