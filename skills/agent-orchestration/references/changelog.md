@@ -1,5 +1,10 @@
 # Orchestrator changelog
 
+## 0.64.0
+
+- Bind landing decisions to the live forge range, review evidence, and effective policy. Validate the receipt before queueing or merging.
+- Reuse qualifying patch-equivalent review evidence after a rebase. A configured signal still needs trusted attestation for the current forge item and head.
+
 ## 0.63.5
 
 - No orchestrator-facing changes.
