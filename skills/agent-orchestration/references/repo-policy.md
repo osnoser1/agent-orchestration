@@ -113,6 +113,7 @@ preferences:
 
 Use the stored spelling. For an unscoped follow-up, use the printed `followups --rekey`
 command once its item is verified. For stale work, run the printed clear-and-retry command.
+If several entries share a ref, choose one by the printed origin and `--entry` command.
 Record receipt evidence under the canonical forge item from a matching checkout. Decision-only
 checks also accept historical ledger labels.
 

@@ -897,20 +897,21 @@ else:
         flags = ("--repo", str(self.checkout), "--ref", self.ref, "--risk", "high", "--adapter",
                  str(self.adapter), "--target", self.ref, "--write-receipt", str(self.receipt))
         hold = self.cli("land-check", *flags, rc=3)
-        command = next(line.removeprefix("clear and retry: ") for line in hold.splitlines()
-                       if line.startswith("clear and retry: "))
+        command = next(line.removeprefix("if stale, clear and retry: ") for line in hold.splitlines()
+                       if line.startswith("if stale, clear and retry: "))
         self.assertIn("current-task", assets.read_text())
         self.cli("land-check", *flags, "--clear-followup", "other", rc=3)
         self.assertIn("current-task", assets.read_text())
         self.assertFalse(self.receipt.exists())
-        self.cli(*shlex.split(command)[1:])
+        retried = self.cli(*shlex.split(command)[1:])
+        self.assertEqual(retried.count("review receipt:"), 1)
         self.assertNotIn("current-task", assets.read_text())
         self.assertTrue(self.receipt.exists())
         self.execute("merge", "--clear-followup", "current-task", rc=3)
         self.assertNotIn("merge", self.operations())
         self.write_legacy_policy(followup_ref="current-task")
         held = self.land(rc=3)
-        retry = next(line.split(": ", 1)[1] for line in held.splitlines() if line.startswith("clear and retry: "))
+        retry = next(line.split(": ", 1)[1] for line in held.splitlines() if line.startswith("if stale, clear and retry: "))
         self.assertIn("action: land now", self.cli(*shlex.split(retry)[1:]))
 
     def test_rekey_and_done_keep_followup_fields_and_comments(self):
@@ -922,13 +923,17 @@ else:
         )
         self.cli("followups", "--rekey", "current-task", "--ref", self.ref)
         changed = assets.read_text()
+        self.assertIn("preferred-review # kind note", changed)
+        self.assertIn("2026-12-04T10:00:00Z # after note", changed)
         for text in (self.ref, "preferred-review", "!family-a/T4", "2026-12-04T10:00:00Z"):
             self.assertIn(text, changed)
         self.assertNotIn("current-task", changed)
         self.cli("followups", "--done", self.ref)
         cleared = assets.read_text()
-        for note in ("block", "entry", "kind", "after", "preferences"):
+        for note in ("block", "entry", "preferences"):
             self.assertIn(f"# {note} note", cleared)
+        for note in ("kind", "after"):
+            self.assertNotIn(f"# {note} note", cleared)
         self.assertIn("# preferences note\npreferences:", cleared)
         assets.write_text("followups: [{kind: preferred-review, ref: current-task}] # inline note\n")
         self.cli("followups", "--done", "current-task")
@@ -971,3 +976,63 @@ else:
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertIn(f"] {self.ref if ref else 'current-task'} (needs ", result.stdout)
                 self.assertEqual(result.stdout.count("pass --ref ITEM once the item exists"), 0 if ref else 1)
+
+    def test_unscoped_commands_select_one_followup_and_leave_other_item_held(self):
+        assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
+        assets.write_text("followups: " + json.dumps([
+            {"kind": "preferred-review", "ref": "current-task", "needs": "!family-a/T4",
+             "thread": f"thread-{tag}", "recorded_at": f"2026-12-04T1{index}:00:00Z"}
+            for index, tag in enumerate(("A", "B"))
+        ]) + "\n")
+        original = assets.read_text()
+        hold = self.prepare(rc=3)
+        for output in (hold,
+                       self.cli("followups", "--done", "current-task", rc=1),
+                       self.cli("followups", "--rekey", "current-task", "--ref", self.ref, rc=1),
+                       self.prepare("--clear-followup", "current-task", rc=3)):
+            self.assertIn("thread thread-A, recorded at 2026-12-04T10:00:00Z", output)
+            self.assertIn("thread thread-B, recorded at 2026-12-04T11:00:00Z", output)
+        self.assertNotIn("clear and retry:", hold)
+        self.assertEqual(assets.read_text(), original)
+        self.assertFalse(self.receipt.exists())
+
+        first = next(line for line in hold.splitlines() if line.startswith("followup:") and "thread-A" in line)
+        command = shlex.split(first.split("if complete, clear it with ", 1)[1])
+        selector = command[command.index("--entry") + 1]
+        self.prepare("--clear-followup", "current-task", "--entry", selector, rc=3)
+        self.assertNotIn("thread-A", assets.read_text())
+        self.assertIn("thread-B", assets.read_text())
+        self.assertFalse(self.receipt.exists())
+        self.cli(*command[1:], rc=1)
+
+        self.ref = "forge.example/team/example#8"
+        self.set_forge(target=self.ref)
+        self.scope()
+        self.review("other-item", "pool-b", "engine-b")
+        later = self.prepare(rc=3)
+        self.assertIn("thread-B", later)
+        self.assertNotIn("thread-A", later)
+
+        assets.write_text(original)
+        rekey = self.cli("followups", "--rekey", "current-task", "--ref", self.ref, rc=1)
+        second = next(line for line in rekey.splitlines() if line.startswith("followup:") and "thread-B" in line)
+        self.cli(*shlex.split(second.split("; ", 1)[1])[1:])
+        remaining = self.prepare(rc=3)
+        self.assertIn("thread-A", remaining)
+        self.assertNotIn("thread-B", remaining)
+        self.assertIn(self.ref, assets.read_text())
+
+    def test_identical_followups_require_distinct_current_selectors(self):
+        assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
+        row = {"kind": "preferred-review", "ref": "current-task", "needs": "!family-a/T4"}
+        assets.write_text("followups: " + json.dumps([row, row]) + "\n")
+        choices = self.cli("followups", "--done", "current-task", rc=1)
+        commands = [shlex.split(line.split("; ", 1)[1])[1:] for line in choices.splitlines()
+                    if line.startswith("followup:")]
+        self.assertEqual(len(commands), 2)
+        self.assertNotEqual(*commands)
+        self.cli(*commands[0])
+        self.cli(*commands[0], rc=1)
+        self.assertEqual(assets.read_text().count("current-task"), 1)
+        self.cli("followups", "--rekey", "current-task", "--ref", "bad ref", rc=1)
+        self.assertIn("current-task", assets.read_text())

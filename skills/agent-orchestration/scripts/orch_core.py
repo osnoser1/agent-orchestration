@@ -61,6 +61,7 @@ from pathlib import Path
 import shlex
 import stat
 import uuid
+from collections import Counter
 from contextlib import contextmanager, redirect_stderr, suppress
 from datetime import datetime, timedelta, timezone, date
 from functools import lru_cache
@@ -5469,15 +5470,61 @@ def _refresh_approvals(path, catalog, now, bind_resets=False, *, preserve_fast=(
     return expired
 
 
+class _FollowupEditError(ValueError):
+    pass
+
+
+def _followup_comments(lines, previous, followups, rendered):
+    """Keep inline comments with surviving entries and standalone notes in the section."""
+    indent = next((re.match(r"^ *", line)[0] for line in lines if _strip(line).lstrip().startswith("- ")), None)
+    inline, notes, row = {}, [], -1
+    for line in lines:
+        data = _strip(line)
+        if not data:
+            if line.lstrip().startswith("#"):
+                notes.append(line)
+            continue
+        if indent is not None and data.startswith(indent + "- "):
+            row += 1
+        suffix = line[len(data):].rstrip()
+        if suffix.lstrip().startswith("#") and 0 <= row < len(previous):
+            field = data.lstrip().removeprefix("- ")
+            key = "" if field.startswith(("{", "[")) else _split_kv(field)[0]
+            inline.setdefault(id(previous[row]), {})[key] = suffix
+    if not rendered and notes:
+        rendered = ["followups: []"]
+    if rendered:
+        rendered[1:1] = notes
+    if not inline or not followups:
+        return rendered
+    original = {_followup_key(entry): entry for entry in previous if isinstance(entry, dict)}
+    original_ids = {id(entry) for entry in previous}
+    row, comments = -1, {}
+    for i, line in enumerate(rendered):
+        if line.startswith("  - "):
+            row += 1
+            entry = followups[row]
+            old = original.get(_followup_key(entry)) if isinstance(entry, dict) else None
+            if id(entry) in original_ids:
+                old = entry
+            elif old is None and len(previous) == len(followups) and isinstance(previous[row], dict):
+                old = previous[row] if dict(previous[row], ref=entry.get("ref")) == entry else None
+            comments = inline.get(id(old), {})
+        if row >= 0:
+            key = _split_kv(line.lstrip().removeprefix("- "))[0]
+            rendered[i] += comments.get(key, comments.get("", "") if line.startswith("  - ") else "")
+    return rendered
+
+
 @contextmanager
 def _edit_followups(path, now):
     with _assets_edit(path, now) as lines:
         assets = load_yaml("\n".join(lines))
         followups = assets.get("followups")
         if isinstance(followups, str) and followups.startswith("["):
-            raise ValueError("use a YAML block or one-line flow list for followups; a multi-line flow list is unsupported")
+            raise _FollowupEditError("use a YAML block or one-line flow list for followups; a multi-line flow list is unsupported")
         if followups is not None and not isinstance(followups, list):
-            raise ValueError("repair the followups list in assets.yaml")
+            raise _FollowupEditError("repair the followups list in assets.yaml")
         followups = list(followups or [])
         previous = followups.copy()
         yield _asset_view(assets), followups
@@ -5495,17 +5542,7 @@ def _edit_followups(path, now):
                     if not rendered:
                         rendered = ["followups: []"]
                     rendered[0] += suffix
-                comments = []
-                for line in lines[fstart + 1:fend]:
-                    data = _strip(line)
-                    comment = line[len(data):].lstrip()
-                    if comment.startswith("#"):
-                        comments.append(line if not data else "  " + comment)
-                if comments:
-                    if not rendered:
-                        rendered = ["followups: []"]
-                    rendered[1:1] = comments
-                lines[fstart:fend] = rendered
+                lines[fstart:fend] = _followup_comments(lines[fstart + 1:fend], previous, followups, rendered)
             elif rendered:
                 lines.extend(rendered)
 
@@ -6808,6 +6845,38 @@ def _followups_with_ref(followups, ref):
     return [entry for entry in followups if isinstance(entry, dict) and entry.get("ref") == ref]
 
 
+def _followup_selectors(entries):
+    hashes = [_landing_fingerprint(entry)[:16] for entry in entries]
+    totals = Counter(hashes)
+    seen = Counter()
+    for key, entry in zip(hashes, entries):
+        seen[key] += 1
+        token = key if totals[key] == 1 else f"{key}-{seen[key]}-of-{totals[key]}"
+        yield token, entry
+
+
+def _pick_followup(entries, selector):
+    if selector is None and len(entries) < 2:
+        return next(iter(entries), None)
+    if selector is not None:
+        return dict(_followup_selectors(entries)).get(selector)
+    return None
+
+
+def _followup_edit_command(a, option, ref, selector=None, *, target=None):
+    args = [option, ref] if not ref.startswith("-") else [f"{option}={ref}"]
+    if target is not None:
+        args.extend(("--ref", target))
+    command = _orch_command(a, "followups", *args, preserve=("assets",))
+    return f"{command} --entry {selector}" if selector else command
+
+
+def _followup_choices(a, entries, option, ref, *, target=None):
+    for token, entry in _followup_selectors(entries):
+        command = _followup_edit_command(a, option, ref, token, target=target)
+        print(f"followup: {_followup_origin(entry)}; {command}")
+
+
 def followups_cmd(a):
     _begin(a)
     now = get_now(_opt_str(a, "now"))
@@ -6818,8 +6887,12 @@ def followups_cmd(a):
 
     done_ref, restore_ref = _opt_str(a, "done"), _opt_str(a, "restore")
     rekey, target = _opt_str(a, "rekey"), _opt_str(a, "ref")
-    if rekey is not None and (not rekey.strip() or not target or not target.strip() or rekey == target):
-        _action("pass --rekey OLD_REF --ref NEW_REF with two distinct refs")
+    selector = _opt_str(a, "entry")
+    if selector is not None and not (done_ref or rekey):
+        _action("use --entry with --done or --rekey")
+        return 1
+    if rekey is not None and (not rekey.strip() or not target or not _valid_policy_ref(target) or rekey == target):
+        _action("pass --rekey OLD_REF --ref NEW_REF with a distinct valid policy or forge ref")
         return 1
     expire, stale_only = _opt_bool(a, "expire"), _opt_bool(a, "stale")
     if done_ref or restore_ref or rekey or expire or stale_only:
@@ -6827,19 +6900,26 @@ def followups_cmd(a):
         try:
             if os.path.exists(ap) or (restore_ref and os.path.isfile(_followup_archive(ap))):
                 with _edit_followups(ap, now) as (assets, followups):
-                    if not rekey:
+                    if not (done_ref or rekey):
                         _stamp_unseen_followups(followups, now)
                     if restore_ref:
                         affected, found = _restore_followups(_followup_archive(ap), followups, restore_ref, now)
                     elif done_ref or rekey:
-                        affected = _followups_with_ref(followups, done_ref or rekey)
+                        source = done_ref or rekey
+                        entries = _followups_with_ref(followups, source)
+                        entry = _pick_followup(entries, selector)
+                        if entry is None and (selector is not None or len(entries) > 1):
+                            _followup_choices(a, entries, "--rekey" if rekey else "--done", source,
+                                              target=target if rekey else None)
+                            raise _FollowupEditError("choose one follow-up using a listed --entry command" if entries else
+                                                     "no follow-up matches this --entry; inspect orch.py followups")
+                        affected = [entry] if entry is not None else []
                         if rekey and affected:
-                            occupied = {_followup_key(entry) for entry in _followups_with_ref(followups, target)}
-                            moved = [dict(entry, ref=target) for entry in affected]
-                            if occupied.intersection(map(_followup_key, moved)):
-                                raise ValueError("clear the conflicting destination follow-up before re-keying")
-                            replacement = dict(zip(map(id, affected), moved))
-                            followups[:] = [replacement.get(id(entry), entry) for entry in followups]
+                            moved = dict(entry, ref=target)
+                            if any(_followup_key(other) == _followup_key(moved)
+                                   for other in _followups_with_ref(followups, target)):
+                                raise _FollowupEditError("clear the conflicting destination follow-up before re-keying")
+                            followups[:] = [moved if other is entry else other for other in followups]
                     else:
                         affected = [entry for entry in followups if isinstance(entry, dict) and _expired_followup(entry, assets, now)]
                         if expire:
@@ -6847,11 +6927,11 @@ def followups_cmd(a):
                     if (done_ref or expire) and affected:
                         removed = {id(entry) for entry in affected}
                         followups[:] = [entry for entry in followups if id(entry) not in removed]
-        except ValueError as exc:
+        except _FollowupEditError as exc:
             _action(str(exc))
             return 1
-        except (OSError, TypeError):
-            _action("repair access and format for the assets and follow-up archive, then retry")
+        except (OSError, TypeError, ValueError):
+            _action("check access and fix invalid YAML in the assets file or follow-up archive, then retry")
             return 1
         if rekey:
             _action(f"re-keyed {len(affected)} follow-up(s) from {rekey} to {target}" if affected else
@@ -7000,19 +7080,22 @@ def _land_ref_key(ref):
 
 
 def _done_hint(a, all_fus, done_refs, lead="then clear it with"):
-    """`followups --done` for every stored ref the review satisfies; refs that also carry other follow-up kinds are named
-    for a manual edit of assets.yaml instead, since `--done` clears every entry of a ref."""
+    """Name the review follow-ups that can be cleared after completion."""
     refs = list(dict.fromkeys(done_refs if isinstance(done_refs, (list, tuple)) else [done_refs]))
-    clear, manual = [], []
+    clear, choose, manual = [], [], []
     for ref in refs:
         others = [x for x in all_fus if str(x.get("ref") or "") == ref and not _is_land_followup(x)]
         short = ref if len(ref) <= 40 else ref[:37] + "..."
         if others:
             kinds = ", ".join(dict.fromkeys(str(x.get("kind") or "other") for x in others))
             manual.append(f"{shlex.quote(short)} (also has {kinds})")
+        elif len(_followups_with_ref(all_fus, ref)) > 1:
+            choose.append(_followup_edit_command(a, "--done", ref))
         else:
-            clear.append(_orch_command(a, "followups", "--done", ref, preserve=("assets",)))
+            clear.append(_followup_edit_command(a, "--done", ref))
     parts = ([f"{lead} " + "; ".join(clear)] if clear else [])
+    if choose:
+        parts.append("list the choices with " + "; ".join(choose))
     if manual:
         parts.append("remove only the review entry of " + ", ".join(manual) + " in assets.yaml")
     return "; ".join(parts) if parts else lead.replace(" with", "")
@@ -7229,40 +7312,54 @@ class _UnscopedLandingFollowup(ValueError):
     def __init__(self, a, followups, followup, *, association=None):
         self.ref = str(followup.get("ref") or "")
         self.entries = _followups_with_ref(followups, self.ref)
-        self.clearable = bool(self.entries) and all(_is_land_followup(entry) for entry in self.entries)
-        target = a.ref if ForgeItem.parse(a.ref) else "ITEM"
-        source = ("--rekey", self.ref) if not self.ref.startswith("-") else (f"--rekey={self.ref}",)
-        rekey = _orch_command(a, "followups", *source, "--ref", target, preserve=("assets",))
-        done = _done_hint(a, followups, self.ref, lead="if complete, clear it with")
-        scope = f"re-record the follow-up under its verified item with {rekey}"
-        if association:
-            scope += f"; {association}"
-        super().__init__(f"associate pending review {_shown(self.ref)!r} ({_followup_origin(followup)}): {scope}; {done}")
+        self.target = a.ref if ForgeItem.parse(a.ref) else "ITEM"
+        self.association = association if len(self.entries) == 1 else None
+
+
+def _landing_hold_hints(a, replay, hold):
+    choices = list(_followup_selectors(hold.entries))
+    target = hold.target
+    for selector, entry in choices:
+        rekey = _followup_edit_command(a, "--rekey", hold.ref, selector, target=target)
+        done = _followup_edit_command(a, "--done", hold.ref, selector)
+        origin = _followup_origin(entry)
+        if len(choices) > 1:
+            print(f"followup: {origin}; if this is its item, re-key with {rekey}; if complete, clear it with {done}")
+        else:
+            if _is_land_followup(entry) and not _opt_str(a, "operation"):
+                command = _orch_command(replay, "land-check", f"--clear-followup={hold.ref}", "--entry", selector, preserve=(
+                    "ref", "risk", "repo", "repo_name", "base", "head", "available", "ledger", "assets", "catalog",
+                    "now", "adapter", "forge_state", "target", "write_receipt", "merge_method", "attestation"))
+                print(f"if stale, clear and retry: {command}")
+            scope = f"re-record the follow-up under its verified item. If this is its item, run {rekey}"
+            if hold.association:
+                scope += f"; {hold.association}"
+            _action(f"hold landing; associate pending review {_shown(hold.ref)!r} ({origin}): {scope}; "
+                    f"if complete, clear it with {done}")
+            return 3
+    _action(f"hold landing; associate pending review {_shown(hold.ref)!r}; choose one entry using the commands above")
+    return 3
 
 
 def _resolve_landing_hold(a, replay, path, now, hold):
-    clear = _opt_str(a, "clear_followup")
-    if clear is None:
-        if hold.clearable and not a.operation:
-            command = _orch_command(replay, "land-check", f"--clear-followup={hold.ref}", preserve=(
-                "ref", "risk", "repo", "repo_name", "base", "head", "available", "ledger", "assets", "catalog",
-                "now", "adapter", "forge_state", "target", "write_receipt", "merge_method", "attestation"))
-            print(f"clear and retry: {command}")
-        _action(f"hold landing; {hold}")
-        return 3
-    if clear != hold.ref or not hold.clearable:
-        _action(f"hold landing; --clear-followup must match the clearable blocking ref; {hold}")
-        return 3
+    clear, selector = _opt_str(a, "clear_followup"), _opt_str(a, "entry")
+    target = _pick_followup(hold.entries, selector)
+    if clear != hold.ref or target is None or not _is_land_followup(target):
+        return _landing_hold_hints(a, replay, hold)
     try:
         with _edit_followups(path, now) as (_, followups):
             entries = _followups_with_ref(followups, clear)
             if entries != hold.entries:
-                raise ValueError("the follow-up changed; rerun land-check to inspect it")
-            followups[:] = [entry for entry in followups if entry not in entries]
-    except (OSError, ValueError) as exc:
-        _action(f"hold landing; {exc if isinstance(exc, ValueError) else 'restore access to the assets file'}")
+                raise _FollowupEditError("the follow-up changed; rerun land-check to inspect it")
+            selected = _pick_followup(entries, selector)
+            followups[:] = [entry for entry in followups if entry is not selected]
+    except _FollowupEditError as exc:
+        _action(f"hold landing; {exc}")
         return 3
-    replay.clear_followup = None
+    except (OSError, TypeError, ValueError):
+        _action("hold landing; check access and fix invalid YAML in the assets file")
+        return 3
+    replay.clear_followup = replay.entry = None
     return land_check_cmd(replay)
 
 
@@ -7454,7 +7551,11 @@ def _finish_landing(a, prepared: LandingPreflight, repo, inputs, evidence, actio
 def land_check_cmd(a):
     _begin(a)
     replay = argparse.Namespace(**vars(a))
-    if _opt_str(a, "clear_followup") is not None and _opt_str(a, "operation"):
+    clearing = _opt_str(a, "clear_followup") is not None
+    if _opt_str(a, "entry") is not None and not clearing:
+        _action("hold landing; use --entry with --clear-followup")
+        return 3
+    if clearing and _opt_str(a, "operation"):
         _action("hold landing; clear a stale follow-up during preflight before consuming a receipt")
         return 3
     ap = _opt_str(a, "assets") or def_assets()
@@ -7641,7 +7742,7 @@ def land_check_cmd(a):
             verified_rows = [row for n, row in enumerate(rows, 1) if n not in rebase_errors]
             qualifying = _landing_receipt(a, repo, ref, path, aliases, catalog, assets, options, verified_rows, ready, head,
                                           required, signal, available, approvals=approvals, legacy_item=legacy_item,
-                                          legacy=item is None)
+                                          legacy=item is None, emit=(lambda *args: None) if clearing else print)
         except (OSError, UnicodeError):
             return gate.hold("implementation-ledger", "hold landing; restore access to the implementation ledger and catalog")
         except ValueError as exc:
@@ -8678,7 +8779,7 @@ def _qualifying_review(rows, ready, catalog, author, author_family, *, same_fami
 
 
 def _landing_receipt(a, repo, ref, path, aliases, catalog, assets, options, rows, ready, head, required, signal,
-                     available, *, approvals, legacy_item, legacy):
+                     available, *, approvals, legacy_item, legacy, emit=print):
     base = _opt_str(a, "base")
     base = base.lower() if base else base
     author = _implementation_receipt(path, repo, ref, aliases, base, head, legacy=legacy)
@@ -8696,7 +8797,7 @@ def _landing_receipt(a, repo, ref, path, aliases, catalog, assets, options, rows
     if qualifying:
         relation = _review_relation(author_family, qualifying["family"])
         label = f"{relation} {author_family} -> {qualifying['family']}" if available is None else relation
-        print(f"review receipt: {label}; "
+        emit(f"review receipt: {label}; "
               f"run {_shown(qualifying['run_id'], 100)}; author role {author['role']}; head {head}")
         return {"author": author, "review": qualifying}
     if not required and signal == "none":
@@ -8704,7 +8805,7 @@ def _landing_receipt(a, repo, ref, path, aliases, catalog, assets, options, rows
             fallback = next((row for row in reversed(ready) if _receipt_family(catalog, row) == author_family
                              and row.get("implementer") == author["model"]), None)
             if fallback:
-                print(f"review receipt: same-family fallback ({author_family}); run {_shown(str(fallback.get('run_id')), 100)}; head {head}")
+                emit(f"review receipt: same-family fallback ({author_family}); run {_shown(str(fallback.get('run_id')), 100)}; head {head}")
                 return {"author": author, "review": fallback}
         return None
     allow_exception = signal == "none" and options["allow_authorized_exception"]
@@ -8714,7 +8815,7 @@ def _landing_receipt(a, repo, ref, path, aliases, catalog, assets, options, rows
             if (_authorized_review_exception(row) and
                     _alias_repo(row["repo"], aliases) == repo and
                     row["ref"] in approval_refs and (row["base"], row["head"]) == (base, head)):
-                print(f"review receipt: authorized exception {row['approval']}; head {head}")
+                emit(f"review receipt: authorized exception {row['approval']}; head {head}")
                 return {"author": author, "exception": row}
     if available is not None:
         exception = " or ask the owner to record an authorized exception for this range" if allow_exception else ""
@@ -17345,6 +17446,7 @@ def build_parser():
             operation = p.add_mutually_exclusive_group()
             operation.add_argument("--add", action="store_true")
             operation.add_argument("--done")
+            p.add_argument("--entry", metavar="ID", help="entry ID printed for an ambiguous ref")
             operation.add_argument("--rekey", metavar="OLD_REF", help="move follow-ups to --ref NEW_REF")
             operation.add_argument("--stale", action="store_true", help="list stale follow-ups")
             operation.add_argument("--expire", action="store_true", help="archive stale follow-ups")
@@ -17485,6 +17587,7 @@ def build_parser():
                            help=f"GitHub direct merge method (default: {DEFAULT_GITHUB_MERGE_METHOD})")
             p.add_argument("--ledger", help=argparse.SUPPRESS)
             p.add_argument("--clear-followup", metavar="REF", help=argparse.SUPPRESS)
+            p.add_argument("--entry", metavar="ID", help=argparse.SUPPRESS)
         if n == "failure":
             p.add_argument("message", help="the child's error text")
             p.add_argument("--ref", required=True, help="short item label (no paths)")
