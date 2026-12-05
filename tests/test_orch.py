@@ -5,6 +5,7 @@ import copy
 import io
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -9308,6 +9309,20 @@ class ActionableArgumentsTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 2)
                 self.assertIn(hint, result.stderr.split("unrecognized arguments:")[1])
 
+    def test_numeric_choices_only_list_valid_values(self):
+        for value in ("10", "12", "22"):
+            with self.subTest(value=value):
+                result = self.cli("select", "--coordination", value, "--available", "codex:gpt-6-2-sol")
+                self.assertIn("valid values: 0|1|2", result.stderr)
+                self.assertNotIn("did you mean", result.stderr)
+                self.assertNotIn("corrected example:", result.stderr)
+
+    def test_item_example_preserves_flag_values(self):
+        result = self.cli("item", "--event-file", "add", "demo", "add", "Title", "--note", "Title")
+        example = shlex.split(result.stderr.split("corrected example: ")[1].splitlines()[0])
+        self.assertEqual(example[2:], ["item", "--event-file", "add", "demo", "Title", "--note", "Title", "--new"])
+        self.assertEqual(orch.build_parser().parse_args(example[2:]).item, "Title")
+
     def test_examples_require_a_complete_parse(self):
         for args in (
             ("select", "--risk", "hgh"),
@@ -9344,7 +9359,47 @@ class ActionableArgumentsTests(unittest.TestCase):
             result = self.cli("history", "--assets", str(assets))
             self.assertEqual(result.returncode, 0, result.stdout)
             self.assertIn("providers[example].policy", result.stdout)
-            self.assertTrue(result.stdout.rstrip().endswith(f"action: fix {assets} and rerun"))
+            self.assertIn(f"fix {assets} and rerun", result.stdout)
+            result = self.cli("history", "--ref", "missing", "--assets", str(assets))
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(result.stdout.count("action:"), 1)
+            self.assertIn("rerun history without --ref", result.stdout.splitlines()[-1])
+
+    def test_non_selection_commands_tolerate_provider_enum_errors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            assets = Path(tmp, "assets.yaml")
+            for command in ("surface", "followups"):
+                with self.subTest(command=command):
+                    assets.write_text("providers: [{id: example, policy: normal}]\n")
+                    baseline = self.cli(command, "--assets", str(assets))
+                    self.assertEqual(baseline.returncode, 0, baseline.stdout + baseline.stderr)
+                    assets.write_text("providers: [{id: example, policy: low}]\n")
+                    result = self.cli(command, "--assets", str(assets))
+                    self.assertEqual(result.returncode, baseline.returncode, result.stdout + result.stderr)
+
+    def test_documented_defaults_match_effective_defaults(self):
+        commands = orch.build_parser()._command_parsers
+        for command, flag, fallback in (
+            ("select", "--role", orch.DEFAULT_SELECT_ROLE),
+            ("failure", "--role", orch.DEFAULT_REFUSAL_ROLE),
+            ("land-check", "--merge-method", orch.DEFAULT_GITHUB_MERGE_METHOD),
+            ("plan", "--outcome", orch.DEFAULT_PLAN_CLOSE_OUTCOME),
+            ("review-round", "--result", orch.DEFAULT_REVIEW_RESULT),
+            ("escalate", "--cause", None),
+        ):
+            with self.subTest(command=command, flag=flag):
+                action = commands[command]._option_string_actions[flag]
+                effective = fallback if action.default is None else action.default
+                default = re.search(r"default:\s*(\w+)", action.help)
+                self.assertEqual(default.group(1) if default else None, effective)
+                if effective is None:
+                    self.assertTrue(action.required)
+                else:
+                    self.assertIn(effective, action.choices)
+
+    def test_choice_suggestions_require_a_unique_best_match(self):
+        self.assertIsNone(orch._unique_close_choice("c", ["ca", "cb"]))
+        self.assertEqual(orch._unique_close_choice("hgh", ["low", "medium", "high"]), "high")
 
     def test_enum_help_uses_accepted_values(self):
         parser = orch.build_parser()
