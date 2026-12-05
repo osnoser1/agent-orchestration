@@ -1,0 +1,37 @@
+{
+  "workflows": [
+    {
+      "steps": {
+        "dispatch": [
+          {"orch": ["select", "--ui", "--prefer-family", "family-b", "--complexity", "hard", "--risk", "medium", "--available", "pool-a:engine-a,pool-b:engine-b", "--assets", "pools.yaml", "--now", "2026-11-20T21:00:00Z", "--catalog", "catalog.yaml"], "response": "action: dispatch pool-b/engine-b @ high (service_tier=default) now; choose the reviewer when its step starts"},
+          {"orch": ["item", "happy-path-plan.md", "api", "--dispatch", "implementation"], "response": "action: dispatch with the printed request ID; fill returned IDs (omit --worker-run if unavailable), then run orch.py item <cwd>/happy-path-plan.md api --dispatch implementation '--thread=<child-id>' '--thread-harness=<harness>' '--worker-run=<run-id>'"},
+          {"orch": ["item", "happy-path-plan.md", "api", "--dispatch", "implementation", "--thread", "worker-api", "--thread-harness", "direct", "--worker-run", "run-api"], "response": "action: none; dispatch recorded"}
+        ],
+        "item-update": [
+          {"orch": ["item", "happy-path-plan.md", "api", "--state", "review", "--ref", "#42"], "response": "action: none"}
+        ]
+      }
+    },
+    {
+      "git": true,
+      "checkout_remote": "https://forge.example/test/checkout.git",
+      "context": {"base": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "head": "8b2baffcf985433d537d542586eebc51d4c7d637"},
+      "steps": {
+        "review-recording": [
+          {"orch": ["review-round", "--repo-dir", "checkout", "--ref", "forge.example/test/checkout#41", "--run-id", "review-41", "--result", "clean", "--evidence", "checks:green", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "8b2baffcf985433d537d542586eebc51d4c7d637", "--ledger", "ledger.jsonl", "--assets", "pools.yaml", "--now", "2026-11-20T21:00:00Z", "--catalog", "catalog.yaml"], "response": "action: review complete"}
+        ],
+        "land-check": [
+          {"orch": ["land-check", "--repo", "checkout", "--ref", "forge.example/test/checkout#41", "--risk", "high", "--available", "pool-a:engine-a,pool-b:engine-b", "--ledger", "ledger.jsonl", "--assets", "pools.yaml", "--catalog", "catalog.yaml", "--adapter", "./landing-adapter", "--target", "forge.example/test/checkout#41", "--write-receipt", "landing.json"], "response": "action: pass the receipt to land-check --receipt FILE --operation queue or merge"},
+          {"orch": ["land-check", "--repo", "checkout", "--ref", "forge.example/test/checkout#41", "--risk", "high", "--available", "pool-a:engine-a,pool-b:engine-b", "--ledger", "ledger.jsonl", "--assets", "pools.yaml", "--catalog", "catalog.yaml", "--adapter", "./landing-adapter", "--target", "forge.example/test/checkout#41", "--receipt", "landing.json", "--operation", "merge"], "response": "action: merged"}
+        ]
+      }
+    },
+    {
+      "steps": {
+        "decide": [
+          {"orch": ["decide", "decision-plans/example.md", "review", "Use the current scope", "--source", "example-coordinator", "--now", "2026-11-20T21:00:00Z"], "response": "action: send the message above to example-owner"}
+        ]
+      }
+    }
+  ]
+}

@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from tests._isolation import isolate_module as setUpModule, run_cli  # noqa: E402
+from tests.hold_actions import assert_gate_action, assert_hold_action  # noqa: E402
 
 SPEC = importlib.util.spec_from_file_location("behaviour", ROOT / "tools/behaviour.py")
 behaviour = importlib.util.module_from_spec(SPEC)
@@ -32,6 +33,51 @@ class ReplayTests(unittest.TestCase):
         results = behaviour.replay(ROOT, run_cli)
         self.assertTrue(results)
         self.assertEqual({status for _, status in results}, {"pass"}, results)
+
+    def test_happy_path_rejects_an_extra_cli_invocation(self):
+        workflows = [{
+            "steps": {"example": [
+                {"orch": ["check"], "response": "ok: checked"},
+                {"orch": ["check"], "response": "ok: checked"},
+            ]},
+        }]
+
+        def cli(*args, **kwargs):
+            return subprocess.CompletedProcess(args, 0, stdout="ok: checked\n")
+
+        for budget, expected in (
+            (1, "2 orch.py invocations exceed budget 1"),
+            (2, None),
+            (3, "2 orch.py invocations below budget 3; lower the budget to 2"),
+        ):
+            with self.subTest(budget=budget), patch.object(
+                behaviour, "load_happy_paths", return_value=workflows
+            ), patch.object(behaviour, "load_budgets", return_value={"example": budget}):
+                self.assertEqual(behaviour.replay_happy_paths(ROOT, cli),
+                                 [("example", 2, budget, expected)])
+
+    def test_happy_paths_stay_within_budget(self):
+        results = behaviour.replay_happy_paths(ROOT, run_cli)
+        self.assertEqual({failure for _, _, _, failure in results}, {None}, results)
+
+    def test_hold_requires_a_command_or_owner_decision(self):
+        from tests.test_output_contract import ORCH, load_module
+
+        parser = load_module("orch_hold_action", ORCH).build_parser()
+        for action in ("action: try again", "run: orch.py decide plan.md item yes",
+                       "action: orch.py decide <plan> item yes", "action: ask the owner about it",
+                       "action: orch.py decide", "action: orch.py unsupported"):
+            with self.subTest(action=action), self.assertRaises(AssertionError):
+                assert_hold_action(action, parser)
+        assert_hold_action("action: orch.py decide plan.md item 'Use the current scope'", parser)
+        assert_hold_action("action: ask the owner to authorize the production change", parser)
+        for command, rc, action in (
+            ("select", 0, "action: wait until tomorrow"),
+            ("land-check", 1, "action: wait for quota"),
+            ("land-check", 3, "action: land now"),
+        ):
+            with self.subTest(command=command, action=action), self.assertRaises(AssertionError):
+                assert_gate_action(command, rc, action, parser)
 
     def test_bump_excludes_only_the_version_from_the_instruction_hash(self):
         text = "---\ndescription: fixture trigger\nmetadata:\n  version: 1.0.0\n---\n# Instructions\nBody.\n"
