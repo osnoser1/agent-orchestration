@@ -342,9 +342,9 @@ class OrchContract(unittest.TestCase):
         ]
         cases["decide"] = [
             Case(["decide", decision_plan, "i-9ab8da42", "Use the current scope", "--source", "another-thread", *w.common()],
-                 2, ORCH_FINAL, env=env, cwd=w.dir, shows=("action: send the message above to plan-owner",)),
+                 5, ORCH_FINAL, env=env, cwd=w.dir, shows=("action: delivery pending; send to plan-owner",)),
             Case(["decide", decision_plan, "unknown", "Use the current scope", *w.common()],
-                 3, ORCH_FINAL, rc=1, env=env, cwd=w.dir, shows=("message: Owner decision",)),
+                 1, ORCH_FINAL, rc=1, env=env, cwd=w.dir, shows=("action: no item unknown",)),
         ]
         cases["board"] = [
             Case(["board", "--plans-dir", plans], 13, re.compile(r"^(action|ok): \S"), last="p29: item", env=env, cwd=w.dir,

@@ -325,6 +325,9 @@ def run_case(argv):
         # the bare temp folder name too: commands that hide absolute paths print only a folder's last segment
         for src, dst in ((os.path.realpath(tmp), "<TMP>"), (tmp, "<TMP>"), (REPO_ROOT, "<REPO>"), (os.path.basename(tmp), "<TMP>")):
             body = body.replace(src, dst)
+        if argv[0] == "decide":
+            body = re.sub(r"(?<=decision receipt: )[0-9a-f]{64}|(?<=--ack )[0-9a-f]{64}|(?<=--receipt )[0-9a-f]{64}",
+                          "<ID>", body)
         if argv[0] == "schedule-codex":
             body = body.replace(sys.executable, "<PYTHON>")
         for placeholder, commit in revisions.items():

@@ -1,0 +1,14 @@
+#!/usr/bin/env python3
+"""Offline idempotent decision transport for behaviour replay."""
+import json
+from pathlib import Path
+import sys
+
+request = json.load(sys.stdin)
+request_id = request["request_id"]
+delivery = Path("decision-delivery-" + request_id)
+if delivery.exists():
+    assert delivery.read_text(encoding="utf-8") == request["message"]
+else:
+    delivery.write_text(request["message"], encoding="utf-8")
+print(json.dumps({"request_id": request_id, "owner": request["owner"], "status": "delivered"}))
