@@ -276,9 +276,10 @@ def _provider_choice_errors(path, assets):
 
 
 def _validated_providers(path, assets, errors):
-    if not isinstance(assets, dict) or "providers" not in assets:
+    providers = _map(assets).get("providers")
+    # The assets editor writes a bare providers key before any provider is added.
+    if providers is None:
         return assets
-    providers = assets["providers"]
     if not isinstance(providers, list):
         errors.append(f"{path}: providers: expected a list of mappings; replace it with a list")
         return {**assets, "providers": []}
