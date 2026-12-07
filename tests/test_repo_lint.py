@@ -1,14 +1,14 @@
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 from tests._isolation import isolate_module, run_cli
-from tools import repo
+from tools import repo, repo_lint
 
 setUpModule = isolate_module
 
@@ -116,18 +116,42 @@ class RepoLintTests(unittest.TestCase):
         self.lint(0, "--base", base, "--update-baseline")
         self.assertEqual(json.loads((self.root / LIMITS).read_text())["baseline"], {})
 
-    def test_missing_ruff_reports_venv_install_and_finds_local_ruff(self):
-        env = dict(os.environ, PATH=str(self.root))
-        ruff = shutil.which("ruff") or ROOT / ".venv/bin/ruff"
-        result = self.invoke("lint", env=env)
-        self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertEqual(result.stdout.splitlines()[-1],
-                         "action: python3 -m venv .venv && .venv/bin/pip install ruff==0.15.6")
-        self.assertEqual(result.stdout.count("action: "), 1)
-        local = self.root / ".venv/bin/ruff"
-        local.parent.mkdir(parents=True)
-        local.symlink_to(ruff)
-        self.lint(0, env=env)
+    def test_missing_ruff_reports_venv_install(self):
+        with patch.object(repo_lint, "__file__", self.root / "tools/repo_lint.py"), patch.dict(os.environ, PATH=str(self.root)):
+            findings, _, _ = repo_lint.run_lint(self.root)
+        finding, = findings
+        self.assertEqual(finding.action, "python3 -m venv .venv && .venv/bin/pip install ruff==0.15.6")
+
+    def test_ruff_prefers_target_then_checkout_then_path(self):
+        checkout = self.root / "checkout"
+        target = self.root / "target"
+        fallback = "/path/bin/ruff"
+        with patch.object(repo_lint, "__file__", checkout / "tools/repo_lint.py"), patch.object(
+            repo_lint.shutil, "which", return_value=fallback
+        ):
+            self.assertEqual(repo_lint.find_ruff(target), fallback)
+            for directory in (checkout, target):
+                rel = directory.relative_to(self.root) / ".venv/bin/ruff"
+                self.write(rel, "")
+                self.assertEqual(repo_lint.find_ruff(target), str(directory / ".venv/bin/ruff"))
+
+    def test_force_added_gitignored_python_is_linted(self):
+        self.git("init", "-q")
+        self.write(".gitignore", "ignored.py\n")
+        self.write("ignored.py", "print(undefined_name)\n")
+        self.git("add", "-f", "ignored.py")
+        self.assertIn("F821", self.lint(1)["decision"])
+
+    def test_unused_setup_module_import_keeps_isolation_action(self):
+        self.write("tests/test_example.py", "from tests.test_land_receipts import setUpModule\n")
+        findings = self.lint(1)["findings"]
+        action, = [finding["action"] for finding in findings if "F401" in finding["detail"]]
+        self.assertIn("assign setUpModule = isolate_module", action)
+
+    def test_check_pr_reports_lint_and_body_errors(self):
+        with patch.object(repo, "cmd_lint", return_value=1), patch.object(repo, "cmd_check_pr", return_value=2) as check:
+            self.assertEqual(repo.main(["check-pr", "--base", "HEAD", "--body-file", "body.md"]), 3)
+        check.assert_called_once()
 
     def test_aggregate_guard_activates_when_fragments_exist(self):
         self.git("init", "-q")
@@ -141,7 +165,7 @@ class RepoLintTests(unittest.TestCase):
         self.assertIn("fixtures/items/", self.lint(1, "--base", base)["decision"])
         result = self.invoke("check-pr", "--base", base, "--body-file", "unused.md")
         self.assertEqual(result.returncode, 1)
-        self.assertIn("put the new entry in fixtures/items/", result.stdout.splitlines()[-1])
+        self.assertIn("action: put the new entry in fixtures/items/", result.stdout)
         self.write("aggregate.json", "[1, 2]\n")
         self.assertIn("fixtures/items/", self.lint(1, "--base", base)["decision"])
 
@@ -229,6 +253,7 @@ class RepoLintTests(unittest.TestCase):
         base = self.commit()
         for before, after, action in (
             ('"B006", ', "", "re-enable B006"),
+            ("[lint]\n", 'builtins = ["nope"]\n\n[lint]\n', "remove nope in builtins"),
             ("[lint]\n", '[lint]\nignore = ["F"]\n', "re-enable"),
             ("[lint]\n", 'extend-exclude = ["src/*"]\n\n[lint]\n', "remove src/* in extend-exclude"),
             ("[lint]\n", 'exclude = ["src/*"]\n\n[lint]\n', "remove src/* in exclude"),
