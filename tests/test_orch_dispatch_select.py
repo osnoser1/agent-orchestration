@@ -406,21 +406,31 @@ class TestSelectIdFormats(unittest.TestCase):
         pools = [{"id": "pool-a", "policy": "spend-first"}, {"id": "pool-b"}]
         now = orch.get_now("2026-11-23T14:00:00Z")
         assets = {"providers": pools}
-        rows, _, _ = orch.candidates(self.catalog, assets, [first, second], 40, orch.FLOORS, now)
+        rows, _, _ = orch.candidates(
+            catalog=self.catalog, assets=assets, available=[first, second], floor=40, floors=orch.FLOORS, now=now,
+        )
         self.assertEqual([(r["pair"], r["provider"], r["model"]["id"]) for r in rows],
                          [(first, "pool-a", "gpt-6-2-sol"), (second, "pool-b", "gpt-6-2-sol")])
         future = "2026-11-23T15:00:00+00:00"
         pools[0]["groups"] = [{"name": "Example", "models": ["gpt-6-2-sol"], "window": "5h",
                                "status": "exhausted", "resets_at": future}]
-        rows, _, _ = orch.candidates(self.catalog, assets, [first, second], 40, orch.FLOORS, now)
+        rows, _, _ = orch.candidates(
+            catalog=self.catalog, assets=assets, available=[first, second], floor=40, floors=orch.FLOORS, now=now,
+        )
         self.assertEqual([r["pair"] for r in rows], [second])
         self.assertEqual(orch.find_usable_in_available(self.catalog, assets, now, "openai", [first, second]), ["pool-b"])
-        self.assertEqual(orch.classify_unmet_preference(self.catalog, assets, [first], "openai", 40, now),
+        self.assertEqual(orch.classify_unmet_preference(
+            catalog=self.catalog, assets=assets, available=[first], need="openai", floor=40, now=now,
+        ),
                          ("exhausted", future))
-        self.assertEqual(orch.earliest_exhausted_tier_reset(self.catalog, assets, [first, second], 40, now),
+        self.assertEqual(orch.earliest_exhausted_tier_reset(
+            catalog=self.catalog, assets=assets, available=[first, second], floor=40, now=now,
+        ),
                          (True, orch.get_now(future)))
         pools[0].update(pay_per_use=True, groups=[])
-        rows, _, _ = orch.candidates(self.catalog, assets, [first, second], 40, orch.FLOORS, now)
+        rows, _, _ = orch.candidates(
+            catalog=self.catalog, assets=assets, available=[first, second], floor=40, floors=orch.FLOORS, now=now,
+        )
         self.assertEqual([r["pair"] for r in rows], [second])
 
     def test_plain_route_breaks_rank_ties_only_within_the_same_pool(self):

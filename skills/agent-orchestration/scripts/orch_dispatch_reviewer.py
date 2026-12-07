@@ -75,7 +75,9 @@ def _reviewer_lines(core, rt, pick, impl_model, floor, always=False, native_revi
 
 def print_reviewer(core, rt, pick, impl_model, floor, always=False, native_review=False):
     """Print the reviewer lines and return any degradation reason."""
-    for line in _reviewer_lines(core, rt, pick, impl_model, floor, always=always, native_review=native_review):
+    for line in _reviewer_lines(
+        core=core, rt=rt, pick=pick, impl_model=impl_model, floor=floor, always=always, native_review=native_review,
+    ):
         print(line)
     return _reviewer_why(rt, pick, impl_model, floor, native_review=native_review)
 
@@ -91,19 +93,29 @@ def choose_reviewer(core, catalog, assets, avail, floors, rt, now, impl_model, f
                     impl_below_tier=False, impl_effort=None):
     """Return `(pick, wait, meet, notes, reasons)` from the reviewer candidate scans."""
     floor = floors[rt]
-    meet, _, _ = core.candidates(catalog, assets, avail, floor, floors, now, fail_on_low=fail_on_low)
-    anyc, notes, reasons = core.candidates(catalog, assets, avail, 0, floors, now, fail_on_low=fail_on_low,
-                                      pick_top=True, task_floor=floor)
+    meet, _, _ = core.candidates(
+        catalog=catalog, assets=assets, available=avail, floor=floor, floors=floors, now=now, fail_on_low=fail_on_low,
+    )
+    anyc, notes, reasons = core.candidates(
+        catalog=catalog, assets=assets, available=avail, floor=0, floors=floors, now=now, fail_on_low=fail_on_low,
+        pick_top=True, task_floor=floor,
+    )
     ranked = sorted(meet, key=lambda c: c["key"])
     anyc.sort(key=lambda c: (-c["score"], c["key"]))
     if risk == "high" and (below_tier_mode == "stage" or (below_tier_mode == "proceed" and impl_below_tier)):
-        pick = _pick_reviewer(core, ranked, (), impl_model, floor, impl_effort)
+        pick = _pick_reviewer(
+            core=core, meet=ranked, anyc=(), impl_model=impl_model, floor=floor, impl_effort=impl_effort,
+        )
         if pick:
             return pick, None, meet, notes, reasons
-        saw, earliest_dt, needs, _ = core.exhausted_tier_candidates(catalog, assets, avail, rt, floor, now)
+        saw, earliest_dt, needs, _ = core.exhausted_tier_candidates(
+            catalog=catalog, assets=assets, available=avail, tier=rt, floor=floor, now=now,
+        )
         if saw:
             return None, (earliest_dt, needs), meet, notes, reasons
-    return _pick_reviewer(core, ranked, anyc, impl_model, floor, impl_effort), None, meet, notes, reasons
+    return _pick_reviewer(
+        core=core, meet=ranked, anyc=anyc, impl_model=impl_model, floor=floor, impl_effort=impl_effort,
+    ), None, meet, notes, reasons
 
 
 def _review_discovery(core, a):
@@ -182,21 +194,27 @@ def _eval_select_reviewer(
            else "implementer: previous implementation")
     avail = core._review_availability(a, avail)
     pick, wait, meet, notes, reasons = choose_reviewer(
-        core,
-        catalog, assets, avail, floors, rt, now, m, fail_on_low, a.risk, below_tier_mode,
-        impl_below_tier=impl_baseline is None, impl_effort=impl_effort,
+        core=core, catalog=catalog, assets=assets, avail=avail, floors=floors, rt=rt, now=now, impl_model=m,
+        fail_on_low=fail_on_low, risk=a.risk, below_tier_mode=below_tier_mode, impl_below_tier=impl_baseline is None,
+        impl_effort=impl_effort,
     )
     if pick:
         target = None
         if not pick[2]:
             lines.extend(core._note_lines(core._candidate_pace_notes(meet)))
             if not fail_on_low:
-                target = core._short_reset_target(catalog, assets, avail, meet, pick[1], rt, floors[rt], now,
-                                             implementer=m, allow_unknown_pace=True)
+                target = core._short_reset_target(
+                    catalog=catalog, assets=assets, avail=avail, meet=meet, pick=pick[1], tier=rt, floor=floors[rt],
+                    now=now, implementer=m, allow_unknown_pace=True,
+                )
                 if target and (target.get("confirmed_short_reset") or all(c["over_pace"] for c in meet)):
-                    return core._queue_short_reset(target, lines, ap, ref, now, record_followups)
+                    return core._queue_short_reset(
+                        target=target, lines=lines, ap=ap, ref=ref, now=now, record=record_followups,
+                    )
         lines.extend(core._picked_pace_notes(pick[1], len(meet), short_reset=bool(target)))
-        lines.extend(_reviewer_lines(core, rt, pick, m, floors[rt], always=True, native_review=native_review))
+        lines.extend(_reviewer_lines(
+            core=core, rt=rt, pick=pick, impl_model=m, floor=floors[rt], always=True, native_review=native_review,
+        ))
         reviewer_suffix = _reviewer_action_suffix(pick, m, native_review)
         act = f"dispatch reviewer {core._dispatch_ref(pick[1])} now{reviewer_suffix}"
         fu_suffix = ""
@@ -237,13 +255,15 @@ def _eval_select_reviewer(
             lines.append(sched_line)
         rec = False
         if record_followups:
-            rec, rline = core._record_resume_lines(ap, ref, needs, resume_iso, now, fail_on_low=fail_on_low)
+            rec, rline = core._record_resume_lines(
+                ap=ap, ref=ref, needs=needs, after_iso=resume_iso, now=now, fail_on_low=fail_on_low,
+            )
             lines.append(rline)
         return {
             "rc": 4,
             "kind": "hold",
             "lines": lines,
-            "action": core._stop_action_text(4, resume_iso, "the review", recorded=rec),
+            "action": core._stop_action_text(rc=4, resume_iso=resume_iso, who="the review", recorded=rec),
             "candidate": None,
             "provider": None,
             "reviewer_stage": None,
@@ -258,7 +278,7 @@ def _eval_select_reviewer(
             "rc": 3,
             "kind": "ask" if cause == "ask" else "stop",
             "lines": lines,
-            "action": core._stop_action_text(3, None, "the review", cause),
+            "action": core._stop_action_text(rc=3, resume_iso=None, who="the review", cause=cause),
             "candidate": None,
             "provider": None,
             "reviewer_stage": None,
@@ -266,23 +286,29 @@ def _eval_select_reviewer(
             "resume_iso": None,
         }
     if reasons["exhausted"] > 0:
-        saw, earliest_dt, needs, _ = core.exhausted_tier_candidates(catalog, assets, avail, rt, floors[rt], now)
+        saw, earliest_dt, needs, _ = core.exhausted_tier_candidates(
+            catalog=catalog, assets=assets, available=avail, tier=rt, floor=floors[rt], now=now,
+        )
         label = f"{rt} reviewers"
         if not saw:
-            _, earliest_dt, _, _ = core.exhausted_tier_candidates(catalog, assets, avail, "any", 0, now)
+            _, earliest_dt, _, _ = core.exhausted_tier_candidates(
+                catalog=catalog, assets=assets, available=avail, tier="any", floor=0, now=now,
+            )
             needs, label = "any", "reviewers"
         resume_iso, sched_line = core._schedule_resume_line(label, earliest_dt)
         if sched_line:
             lines.append(sched_line)
         rec = False
         if record_followups:
-            rec, rline = core._record_resume_lines(ap, ref, needs, resume_iso, now, fail_on_low=fail_on_low)
+            rec, rline = core._record_resume_lines(
+                ap=ap, ref=ref, needs=needs, after_iso=resume_iso, now=now, fail_on_low=fail_on_low,
+            )
             lines.append(rline)
         return {
             "rc": 4,
             "kind": "hold",
             "lines": lines,
-            "action": core._stop_action_text(4, resume_iso, "the review", recorded=rec),
+            "action": core._stop_action_text(rc=4, resume_iso=resume_iso, who="the review", recorded=rec),
             "candidate": None,
             "provider": None,
             "reviewer_stage": None,
@@ -293,7 +319,7 @@ def _eval_select_reviewer(
         "rc": 2,
         "kind": "stop",
         "lines": lines,
-        "action": core._stop_action_text(2, None, notes=notes),
+        "action": core._stop_action_text(rc=2, resume_iso=None, notes=notes),
         "candidate": None,
         "provider": None,
         "reviewer_stage": None,
@@ -305,8 +331,8 @@ def _eval_select_reviewer(
 def select_reviewer_only(core, a, catalog, assets, avail, floors, tier, impl_id, now, ap=None, below_tier_mode="stage", assets_exists=False):
     """Reviewer step: the implementer already ran, so rank the reviewer against the model that did."""
     res = _eval_select_reviewer(
-        core,
-        a, catalog, assets, avail, floors, tier, impl_id, now, ap=ap, below_tier_mode=below_tier_mode, assets_exists=assets_exists
+        core=core, a=a, catalog=catalog, assets=assets, avail=avail, floors=floors, tier=tier, impl_id=impl_id,
+        now=now, ap=ap, below_tier_mode=below_tier_mode, assets_exists=assets_exists,
     )
     for line in res["lines"]:
         print(line)

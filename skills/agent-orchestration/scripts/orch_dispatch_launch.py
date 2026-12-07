@@ -32,7 +32,7 @@ def _effort_option_key(core, assets, prov):
 
 def _t3_selection_options(core, catalog, assets, provider, effort_key, effort, tier):
     options = [{"id": effort_key, "value": effort}]
-    tier_key = core._provider_quirk(catalog, assets, provider, "t3_tier_option")
+    tier_key = core._provider_quirk(catalog=catalog, assets=assets, provider=provider, field="t3_tier_option")
     if not tier_key and (provider.startswith("codex") or tier == "fast"):
         tier_key = "serviceTier"
     if tier_key:
@@ -185,7 +185,9 @@ def _validate_launch_spec(core, spec_path, cli_available, catalog):
     else:
         rubric = {k: raw_rubric[k] for k in core.RUBRIC_KEYS}
 
-    ladder, raw_impl, avail = _launch_spec_offers(core, spec, errs, _is_str, role, cli_available, catalog)
+    ladder, raw_impl, avail = _launch_spec_offers(
+        core=core, spec=spec, errs=errs, _is_str=_is_str, role=role, cli_available=cli_available, catalog=catalog,
+    )
 
     ws = _launch_spec_workspace(spec, errs, _is_str)
 
@@ -335,23 +337,29 @@ def _report_launch_dispatch(
     core, ap, role, out_path, gate, is_codex, floors, pre_notes, complexity, risk, rubric_str,
     offer, prov, h_mid, slug, phase_ref, repo_base,
 ):
-    cand, role_head, same_rungs, switch_rung, _, notes, rev_pick, rev_rt, rev_impl, native_review = offer
+    cand = offer.candidate
     req_str = f"{prov}:{h_mid}@{cand['effort']}"
-    print(role_head)
+    print(offer.role_heading)
     print(f"requested: {req_str} (service_tier={cand['service_tier']})")
     if role == "orchestrator":
-        print("ladder: " + " -> ".join(core._cand_ref(r) for r in same_rungs) + (f" ; provider switch: {core._cand_ref(switch_rung)}" if switch_rung else ""))
-        for r in (same_rungs if core._FULL else ()):
+        print(
+            "ladder: " + " -> ".join(core._cand_ref(r) for r in offer.same_rungs)
+            + (f" ; provider switch: {core._cand_ref(offer.switch_rung)}" if offer.switch_rung else "")
+        )
+        for r in (offer.same_rungs if core._FULL else ()):
             core._detail(f"  rung: {core._fmt_cand(r)}")
-        if core._FULL and switch_rung:
-            core._detail(f"  switch: {core._fmt_cand(switch_rung)}")
+        if core._FULL and offer.switch_rung:
+            core._detail(f"  switch: {core._fmt_cand(offer.switch_rung)}")
     elif role == "reviewer":
-        core.print_reviewer(rev_rt, rev_pick, rev_impl, floors[rev_rt], always=True, native_review=native_review)
+        core.print_reviewer(
+            rt=offer.reviewer_tier, pick=offer.reviewer_pick, impl_model=offer.reviewer_implementer,
+            floor=floors[offer.reviewer_tier], always=True, native_review=offer.native_review,
+        )
     else:
         core._detail(f"  candidate: {core._fmt_cand(cand)}")
     for pn in pre_notes:
         print(pn)
-    core._print_notes(notes)
+    core._print_notes(offer.notes)
     print(f"payload: {out_path}")
     # Optional flags (log defaults: --event select, --repo = cwd
     # basename, --surface subagent) are dropped in this order only to keep the line within the output contract.
@@ -373,7 +381,10 @@ def _report_launch_dispatch(
     if lost:
         print("note: the log: line omits " + ", ".join(lost) + " to fit; add them when you run it")
     print(log_line)
-    review_tail = core._reviewer_action_suffix(rev_pick, rev_impl, native_review) if rev_pick else ""
+    review_tail = (
+        core._reviewer_action_suffix(offer.reviewer_pick, offer.reviewer_implementer, offer.native_review)
+        if offer.reviewer_pick else ""
+    )
     verify = f"run dispatch-check with the launch observation and requested selection{review_tail}"
     act_full = f"call t3_thread_launch with the JSON in {out_path}; then {verify}"
     if len("action: " + act_full) > 350:
@@ -389,7 +400,7 @@ def _finish_launch_dispatch(
     core, a, ap, now, catalog, assets, policy, parsed, role, repo_dir, plan_path, out_path, gate,
     is_codex, run_resume, resume, conversation, floors, pre_notes, complexity, risk, rubric_str, offer,
 ):
-    cand, _, same_rungs, switch_rung, max_esc, _, rev_pick, rev_rt, rev_impl, native_review = offer
+    cand = offer.candidate
     prov = cand["provider"]
     effort_key = "model_reasoning_effort" if is_codex else _effort_option_key(core, assets, prov)
     if not effort_key:
@@ -398,10 +409,19 @@ def _finish_launch_dispatch(
         print(f"error: 1 problem(s); action: set effort_key on {prov} in assets.yaml and rerun launch")
         return 1
 
-    deg_why = core._reviewer_why(rev_rt, rev_pick, rev_impl, floors[rev_rt], native_review=native_review) if rev_pick else None
-    deg_header = f"reviewer degraded: {deg_why} (step {rev_pick[0]}); state it in the report" if deg_why else None
+    deg_why = (
+        core._reviewer_why(
+            offer.reviewer_tier, offer.reviewer_pick, offer.reviewer_implementer,
+            floors[offer.reviewer_tier], native_review=offer.native_review,
+        )
+        if offer.reviewer_pick else None
+    )
+    deg_header = f"reviewer degraded: {deg_why} (step {offer.reviewer_pick[0]}); state it in the report" if deg_why else None
     h_mid = core._harness_mid(cand)
-    options = _t3_selection_options(core, catalog, assets, prov, effort_key, cand["effort"], cand["service_tier"])
+    options = _t3_selection_options(
+        core=core, catalog=catalog, assets=assets, provider=prov, effort_key=effort_key, effort=cand["effort"],
+        tier=cand["service_tier"],
+    )
     ws = parsed["workspace"]
     if ws["strategy"] == "worktree":
         ws_strat = {"type": "worktree", "baseRef": ws["base"], "startFromOrigin": "/" in ws["base"], **({"branch": ws["branch"]} if ws.get("branch") else {})}
@@ -410,8 +430,12 @@ def _finish_launch_dispatch(
     else:
         ws_strat = {"type": "root"}
 
-    header_lines = _build_launch_header(core, role, cand, same_rungs, switch_rung, max_esc, parsed["caps"], ws, rubric_str, complexity, risk, deg_line=deg_header,
-                                        thresholds=(core._escalation_prefs(assets)["findings"], core._orchestrator_prefs(assets)[0]["unflagged_findings"]))
+    header_lines = _build_launch_header(
+        core=core, role=role, cand=cand, same_rungs=offer.same_rungs, switch_rung=offer.switch_rung,
+        max_esc=offer.max_escalations, caps=parsed["caps"], ws=ws, rubric_str=rubric_str, complexity=complexity,
+        risk=risk, deg_line=deg_header,
+        thresholds=(core._escalation_prefs(assets)["findings"], core._orchestrator_prefs(assets)[0]["unflagged_findings"]),
+    )
     if role == "implementer":
         mode = core._worker_self_review(core._map(assets), policy)
         header_lines.append(f"worker self-review: {mode} (references/brief-template.md)")
@@ -450,7 +474,7 @@ def _finish_launch_dispatch(
     }
     if is_codex:
         try:
-            _codex_launch(core, a, payload, cand, assets, now, repo_dir)
+            _codex_launch(core=core, a=a, payload=payload, cand=cand, assets=assets, now=now, repo_dir=repo_dir)
         except ValueError as exc:
             _cleanup_stale_payload(out_path)
             core._action(str(exc))
@@ -472,8 +496,9 @@ def _finish_launch_dispatch(
         return 1
 
     return _report_launch_dispatch(
-        core, ap, role, out_path, gate, is_codex, floors, pre_notes, complexity, risk, rubric_str,
-        offer, prov, h_mid, slug, phase_ref, repo_base,
+        core=core, ap=ap, role=role, out_path=out_path, gate=gate, is_codex=is_codex, floors=floors,
+        pre_notes=pre_notes, complexity=complexity, risk=risk, rubric_str=rubric_str, offer=offer, prov=prov,
+        h_mid=h_mid, slug=slug, phase_ref=phase_ref, repo_base=repo_base,
     )
 
 
@@ -490,7 +515,7 @@ def _select_launch_offer(core, a, catalog, assets, avail, now, parsed, role, out
     native_review = False
     if role == "orchestrator":
         cand, same_rungs, switch_rung, notes, info = core._compute_orchestrator_ladder(
-            catalog, assets, avail, floors, rubric["coordination"], now,
+            catalog=catalog, assets=assets, avail=avail, floors=floors, coord=rubric["coordination"], now=now,
             ladder_override=parsed["ladder"], max_escalations_override=parsed["caps"]["max_escalations"],
         )
         if info["rc"] != 0 or not cand:
@@ -500,9 +525,15 @@ def _select_launch_offer(core, a, catalog, assets, avail, now, parsed, role, out
     elif role == "implementer":
         tier = core.TIER[complexity][risk]
         family = core._catalog_family(catalog, core._preference(assets, "implementer_family"))
-        cands, notes, _ = core.candidates(catalog, assets, avail, floors[tier], floors, now, prefer_family=family)
+        cands, notes, _ = core.candidates(
+            catalog=catalog, assets=assets, available=avail, floor=floors[tier], floors=floors, now=now,
+            prefer_family=family,
+        )
         cands.sort(key=lambda c: c["key"])
-        if not cands or core._short_reset_target(catalog, assets, avail, cands, cands[0], tier, floors[tier], now):
+        if not cands or core._short_reset_target(
+            catalog=catalog, assets=assets, avail=avail, meet=cands, pick=cands[0], tier=tier, floor=floors[tier],
+            now=now,
+        ):
             return _fail_non_dispatch(notes, f"select --complexity {complexity} --risk {risk} --available {avail_arg}")
         cand, role_head = cands[0], f"role: implementer · {complexity}/{risk} · tier {tier}"
     else:
@@ -515,17 +546,24 @@ def _select_launch_offer(core, a, catalog, assets, avail, now, parsed, role, out
         impl_baseline = core.best_effort(rev_impl, floors[tier], emerg)
         impl_effort = core._review_implementer_effort(parsed["implementer"], impl_baseline)
         rev_pick, _, meet, notes, _ = core.choose_reviewer(
-            catalog, assets, avail, floors, rev_rt, now, rev_impl, False, risk,
-            core._preference(assets, "below_tier") or "stage", impl_below_tier=impl_baseline is None, impl_effort=impl_effort,
+            catalog=catalog, assets=assets, avail=avail, floors=floors, rt=rev_rt, now=now, impl_model=rev_impl,
+            fail_on_low=False, risk=risk, below_tier_mode=core._preference(assets, "below_tier") or "stage",
+            impl_below_tier=impl_baseline is None, impl_effort=impl_effort,
         )
         known = exposed is None or rev_impl in exposed
         impl_arg = parsed["implementer"] if exposed is None else rev_impl["id"] if known else "<implementing-model>"
-        if not rev_pick or (not rev_pick[2] and core._short_reset_target(catalog, assets, avail, meet, rev_pick[1],
-                                                                   rev_rt, floors[rev_rt], now, implementer=rev_impl)):
+        if not rev_pick or (not rev_pick[2] and core._short_reset_target(
+            catalog=catalog, assets=assets, avail=avail, meet=meet, pick=rev_pick[1], tier=rev_rt,
+            floor=floors[rev_rt], now=now, implementer=rev_impl,
+        )):
             return _fail_non_dispatch(notes, f"select --role reviewer --complexity {complexity} --risk {risk} --implementer {impl_arg} --available {avail_arg}")
         impl_label = rev_impl["id"] if known else "previous implementation"
         cand, role_head = rev_pick[1], f"role: reviewer · {complexity}/{risk} · tier {rev_rt} (implementer {impl_label})"
-    return _LaunchOffer(cand, role_head, same_rungs, switch_rung, max_esc, notes, rev_pick, rev_rt, rev_impl, native_review)
+    return _LaunchOffer(
+        candidate=cand, role_heading=role_head, same_rungs=same_rungs, switch_rung=switch_rung,
+        max_escalations=max_esc, notes=notes, reviewer_pick=rev_pick, reviewer_tier=rev_rt,
+        reviewer_implementer=rev_impl, native_review=native_review,
+    )
 
 
 def _launch_probe_notes(core, a, ap, cat_path, avail):
@@ -602,7 +640,9 @@ def launch_cmd(core, a):
         spec_dir = os.path.dirname(os.path.abspath(a.spec))
         repo_dir = os.path.normpath(os.path.join(spec_dir, os.path.expanduser(repo_dir)))
     policy = core._project_options(repo_dir)
-    gate = core._Gate(a, "launch", "spec-" + core._gate_digest(os.path.realpath(a.spec))[:20], root=repo_dir, now=now)
+    gate = core._Gate(
+        a=a, gate="launch", ref="spec-" + core._gate_digest(os.path.realpath(a.spec))[:20], root=repo_dir, now=now,
+    )
     excluded = set(core._opt_list(a, "exclude_provider"))
     assets = core._assets_at(ap, validate=True) if os.path.exists(ap) else None
     avail = core._harness_offers(assets, parsed["available"])
@@ -630,11 +670,17 @@ def launch_cmd(core, a):
     gate.inputs = lambda: {"offers": avail, "role": role, "rubric": rubric, "models": catalog.get("models"),
                            "providers": core._map(assets).get("providers"), "policy": policy}
 
-    offer = _select_launch_offer(core, a, catalog, assets, avail, now, parsed, role, out_path, gate, floors, pre_notes, rubric, complexity, risk, orch_tier, avail_arg)
+    offer = _select_launch_offer(
+        core=core, a=a, catalog=catalog, assets=assets, avail=avail, now=now, parsed=parsed, role=role,
+        out_path=out_path, gate=gate, floors=floors, pre_notes=pre_notes, rubric=rubric, complexity=complexity,
+        risk=risk, orch_tier=orch_tier, avail_arg=avail_arg,
+    )
 
     if isinstance(offer, int):
         return offer
     return _finish_launch_dispatch(
-        core, a, ap, now, catalog, assets, policy, parsed, role, repo_dir, plan_path, out_path, gate,
-        is_codex, run_resume, resume, conversation, floors, pre_notes, complexity, risk, rubric_str, offer,
+        core=core, a=a, ap=ap, now=now, catalog=catalog, assets=assets, policy=policy, parsed=parsed, role=role,
+        repo_dir=repo_dir, plan_path=plan_path, out_path=out_path, gate=gate, is_codex=is_codex,
+        run_resume=run_resume, resume=resume, conversation=conversation, floors=floors, pre_notes=pre_notes,
+        complexity=complexity, risk=risk, rubric_str=rubric_str, offer=offer,
     )

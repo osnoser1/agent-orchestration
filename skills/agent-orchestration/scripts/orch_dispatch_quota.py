@@ -250,14 +250,16 @@ def _short_reset_target(core, catalog, assets, avail, meet, pick, tier, floor, n
     unknown = allow_unknown_pace and len(meet) == 1 and pick["pace_missing"]
     if not meet or any(c["policy"] != "preserve" or c["model"]["family"] != family for c in meet):
         return None
-    if (ui and not core._model_matches_need(pick["model"], "ui-ux-review")) or (prefer_family and not core._model_matches_need(pick["model"], prefer_family)):
+    if (ui and not core._model_matches_need(m=pick["model"], need="ui-ux-review")) or (prefer_family and not core._model_matches_need(m=pick["model"], need=prefer_family)):
         return None
-    _, _, _, blocked = core.exhausted_tier_candidates(catalog, assets, avail, tier, floor, now)
+    _, _, _, blocked = core.exhausted_tier_candidates(
+        catalog=catalog, assets=assets, available=avail, tier=tier, floor=floor, now=now,
+    )
     for c in blocked:
         reset, model = c["reset_dt"], c["model"]
         if model["family"] != family or not reset or reset - now > SHORT_RESET_WAIT:
             continue
-        if ui and not core._model_matches_need(model, "ui-ux-review"):
+        if ui and not core._model_matches_need(m=model, need="ui-ux-review"):
             continue
         if implementer and model["id"] == implementer["id"] != pick["model"]["id"]:
             continue

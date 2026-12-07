@@ -256,9 +256,13 @@ class TestCrossFamilyReviewFixes(unittest.TestCase):
         cat = orch.load_file(os.path.join(os.path.dirname(orch.__file__), "..", "catalog.yaml"))
         argon = next(m for m in cat["models"] if m["id"] == "gemini-4-argon")
         need = "provider:antigravity/gemini-4-argon/T3"  # written by v0.21.0/0.21.1
-        self.assertTrue(orch._model_matches_need(argon, need, provider_id="antigravity", group_name="Gemini Models"))
+        self.assertTrue(orch._model_matches_need(
+            m=argon, need=need, provider_id="antigravity", group_name="Gemini Models",
+        ))
         neon = next(m for m in cat["models"] if m["id"] == "gemini-4-neon")
-        self.assertFalse(orch._model_matches_need(neon, need, provider_id="antigravity", group_name="Gemini Models"))
+        self.assertFalse(orch._model_matches_need(
+            m=neon, need=need, provider_id="antigravity", group_name="Gemini Models",
+        ))
 
     def test_f6_f8_f9_individual_locks_carriers_and_resume_needs(self):
         _write(self.assets, "version: 1\nproviders:\n  - id: antigravity\n    status: ok\n    probe: {kind: antigravity}\n")
