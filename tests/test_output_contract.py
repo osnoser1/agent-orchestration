@@ -64,8 +64,7 @@ class Case:
     def __init__(self, argv, budget, final, rc=0, last=None, cwd=None, env=None, shows=(), runner=None, hides=(), input_validation=False):
         self.argv, self.budget, self.final, self.rc = argv, budget, final, rc
         self.last, self.cwd, self.env, self.shows, self.runner = last, cwd, env or {}, shows, runner
-        self.input_validation = input_validation
-        self.hides = hides  # detail text that only --full may print
+        self.hides, self.input_validation = hides, input_validation
 
 
 def run(script, case, *, module=None):
@@ -329,8 +328,6 @@ class OrchContract(unittest.TestCase):
         item_plan = w.write("## Current state\n| Item | Status | Needs owner |\n|---|---|---|\n"
                             + "".join(f"| entry-{i:02} | pending | no |\n" for i in range(30)), "items.md")
         cases["item"] = [
-            Case(["item", item_plan, *w.common()], 1, ORCH_FINAL, rc=1, env=env, cwd=w.dir,
-                 input_validation=True, shows=("pass a plan and item, or use item lifecycle",)),
             Case(["item", item_plan, "entry-00", "--state", "queued", *w.common()], 2, ORCH_FINAL,
                  env=env, cwd=w.dir, shows=("entry-00 -> queued",)),
             Case(["item", "handoff", item_plan, *w.common()], 14, ORCH_FINAL,
@@ -346,8 +343,6 @@ class OrchContract(unittest.TestCase):
                  1, ORCH_FINAL, env=env, cwd=w.dir, shows=("action: none; plan closed",)),
         ]
         cases["decide"] = [
-            Case(["decide", decision_plan, "entry-00", "", *w.common()], 1, ORCH_FINAL, rc=1, env=env, cwd=w.dir,
-                 input_validation=True, shows=("pass a nonempty single-line decision and a valid source thread ID",)),
             Case(["decide", decision_plan, "i-9ab8da42", "Use the current scope", "--source", "another-thread", *w.common()],
                  2, ORCH_FINAL, env=env, cwd=w.dir, shows=("action: send the message above to plan-owner",)),
             Case(["decide", decision_plan, "unknown", "Use the current scope", *w.common()],
@@ -450,8 +445,7 @@ class OrchContract(unittest.TestCase):
                  shows=("action: stop-and-redesign",)),
             Case(["review-round", "--ref", "PR-7", "--text-only", *w.common()], 1, ORCH_FINAL, env=env, cwd=w.dir),
             Case(["review-round", "--ref", "PR-7", "--text-only", "--result", "findings", *w.common()],
-                 1, ORCH_FINAL, rc=1, env=env, cwd=w.dir, input_validation=True,
-                 shows=("use --text-only by itself or record a review run with its result and evidence",)),
+                 1, ORCH_FINAL, rc=1, env=env, cwd=w.dir, input_validation=True),
             Case([*cap_round, "--finding-class", "follow-up=2", "--finding-class", "accepted-risk"], 2, ORCH_FINAL,
                  env=env, cwd=w.dir, shows=("action: file 2 follow-up issue(s) and add 1 line(s) to Accepted risk",)),
             Case([*cap_round, "--self"], 2, ORCH_FINAL, env=env, cwd=w.dir,

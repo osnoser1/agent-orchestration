@@ -239,6 +239,19 @@ def happy_flags(workflows):
     return flags
 
 
+def happy_path_growth(before, after, old_budgets, new_budgets, old_flags, new_flags, default):
+    raised = {}
+    for name, budget in new_budgets.items():
+        previous = old_budgets.get(name, default)
+        if budget > previous:
+            raised[name] = (previous, budget)
+    added_flags = {}
+    for name in before.keys() & after.keys():
+        if added := new_flags[name] - old_flags[name]:
+            added_flags[name] = added
+    return raised, added_flags
+
+
 def effective_budgets(config, names):
     default, overrides = config["default"], config["overrides"]
     values = [default, *overrides.values()]

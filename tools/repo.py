@@ -1336,15 +1336,7 @@ def pr_happy_path_errors(root, base, body, run, changes, suggestions):
         yield from pr_friction_errors(body, {}, after, {}, {}, suggestions=suggestions)
         return
     before, old, before_flags = read_scenarios(merge_base, base_config)
-    raised = {}
-    for name, budget in new.items():
-        previous = old.get(name, head_config["default"])
-        if budget > previous:
-            raised[name] = (previous, budget)
-    new_flags = {}
-    for name in sorted(before.keys() & after.keys()):
-        if added := after_flags[name] - before_flags[name]:
-            new_flags[name] = added
+    raised, new_flags = behaviour.happy_path_growth(before, after, old, new, before_flags, after_flags, head_config["default"])
     yield from pr_friction_errors(body, before, after, raised, new_flags, suggestions=suggestions)
 
 

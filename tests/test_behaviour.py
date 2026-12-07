@@ -98,6 +98,23 @@ class ReplayTests(unittest.TestCase):
             self.assertEqual(actual["rc"], 0, actual["response"])
             self.assertEqual(behaviour.decision(actual["response"]), "action: run the listed report commands")
 
+    def test_input_validation_is_distinct_from_gate_holds(self):
+        from tests.test_output_contract import ORCH, load_module
+
+        parser = load_module("orch_validation_action", ORCH).build_parser()
+        with tempfile.TemporaryDirectory() as directory:
+            for argv, expected in (
+                (["item", "items.md"], "pass a plan and item, or use item lifecycle"),
+                (["decide", "items.md", "entry-00", ""], "pass a nonempty single-line decision"),
+            ):
+                with self.subTest(command=argv[0]):
+                    cwd = Path(directory) / argv[0]
+                    cwd.mkdir()
+                    result = run_cli(ORCH, *argv, cwd=cwd, env=behaviour.fixture_env(cwd),
+                                     capture_output=True, text=True)
+                    self.assertIn(expected, behaviour.decision(result.stdout))
+                    assert_gate_action(argv[0], result.returncode, result.stdout, parser, input_validation=True)
+
     def test_hold_requires_a_command_or_owner_decision(self):
         from tests.test_output_contract import ORCH, load_module
 
