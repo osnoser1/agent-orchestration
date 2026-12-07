@@ -286,7 +286,7 @@ def _defer_owner_hold(*, core, a, now, ap, ref, needs, after, on_rec, comp, risk
         core._action("rerun defer --user-hold with an ISO --after timestamp (e.g. 2026-11-23T08:02:00+00:00)")
         return 1
     catalog = core.load_catalog_with_local(core.DEF_CATALOG if not core._opt_str(a, "catalog") else core._opt_str(a, "catalog"), ap)
-    assets = core._assets_at(ap) if os.path.exists(ap) else None
+    assets = core._assets_at(ap, validate="shape") if os.path.exists(ap) else None
     canon_needs, needs_notes, needs_err = _validate_defer_needs(core, needs, catalog, assets, has_after=bool(after))
     if needs_err:
         print(f"error: {needs_err}")

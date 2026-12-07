@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import shlex
+from contextlib import contextmanager
 from datetime import timezone
 from typing import NamedTuple
 
@@ -223,6 +224,24 @@ def _cleanup_stale_payload(out_path):
             print(f"note: removed stale payload {out_path}")
         except OSError:
             pass
+
+
+def _cleanup_launch_assets_error(core, a):
+    if a.cmd == "launch":
+        out_path = core._opt_str(a, "out")
+        if core._opt_str(a, "run_resume") is None:
+            out_path = out_path or _default_payload_path(a.spec)
+        _cleanup_stale_payload(out_path)
+
+
+@contextmanager
+def _launch_assets_guard(core, a):
+    try:
+        yield
+    except (core._AssetsChoiceError, core._AssetsReadError, core._AssetsProviderLayoutError,
+            core._harness_config().ProviderConfigurationError):
+        _cleanup_launch_assets_error(core, a)
+        raise
 
 
 def _build_launch_header(core, role, cand, same_rungs, switch_rung, max_esc, caps, ws, rubric_str, complexity, risk, deg_line=None, thresholds=(3, 3)):
@@ -560,6 +579,7 @@ def launch_cmd(core, a):
         try:
             core._validate_scheduled_codex_assets(ap)
         except (ValueError, OSError) as exc:
+            _cleanup_stale_payload(core._opt_str(a, "out"))
             core._action(str(exc))
             return 1
     catalog = core.load_catalog_with_local(cat_path, ap)

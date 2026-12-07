@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tests._isolation import isolate_module
+from tests._isolation import isolate_module, run_cli
 from tests._orch_test_support import CATALOG_PATH, _Args, _run, _write, orch
 
 setUpModule = isolate_module
@@ -43,6 +43,27 @@ class TestLaunchSpec(unittest.TestCase):
         )
         args.spec = spec_path
         return _run(orch.launch_cmd, args)
+
+    def test_assets_errors_remove_stale_payload_before_and_after_dispatch(self):
+        spec = Path(self.tmp.name, "task.launch.yaml")
+        _write(
+            spec,
+            "role: implementer\nbrief: brief.md\n"
+            "rubric: {size: 0, uncertainty: 0, deps: 0, consequences: 0, verification: 0, coordination: 0}\n"
+            "available: [codex:gpt-6-2-sol]\n",
+        )
+        payload = Path(self.tmp.name, "payload.json")
+        argv = ["launch", str(spec), "--assets", self.assets, "--out", str(payload), "--no-probe"]
+        for discovery in ([], ["--available", "codex:gpt-6-2-sol"]):
+            for invalid in ("providers: true\n", "providers: [{id: codex, status: invalid}]\n"):
+                with self.subTest(discovery=discovery, invalid=invalid):
+                    _write(self.assets, invalid)
+                    _write(payload, '{"modelSelection": {}, "clientRequestId": "previous"}')
+                    result = run_cli(Path(orch.__file__).with_name("orch.py"), *argv, *discovery,
+                                     cwd=self.tmp.name, capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertIn("removed stale payload", result.stdout)
+                    self.assertFalse(payload.exists())
 
     def test_scheduled_codex_resume_with_plan_preserves_session_and_handoff(self):
         plan = Path(self.tmp.name, "work plan.md")
