@@ -27,7 +27,7 @@
                      | --complexity C --risk R --available ... [--role implementer|reviewer] [--implementer M]]
                     [--catalog F] [--assets F] [--now ISO]
   orch.py status    <provider> ok|low [--assets F] [--now ISO]
-  orch.py failure   "<error text>" --ref ITEM [--provider P --model M --run-id ID] [--known REGEX=>ACTION ...] [--repo DIR] [--ledger F]
+  orch.py failure   "<error text>" --ref ITEM [--provider P --model M --run-id ID] [--known REGEX=>ACTION ...] [--repo DIR] [--ledger F] [--dry-run]
   orch.py scope     --base REF [--max-files N] [--max-lines N] [--expect GLOB ...] [--repo DIR]
   orch.py land-check --ref R --risk low|medium|high [--base SHA [--head SHA]] [--available ...]
   orch.py policy    [--repo DIR] [--check | --context-tokens N] [--catalog F] [--assets F]
@@ -507,6 +507,14 @@ def _harness_config():
 @lru_cache(maxsize=1)
 def _usage_module():
     spec = spec_from_file_location("orch_usage", os.path.join(HERE, "orch_usage.py"))
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@lru_cache(maxsize=1)
+def _ledger_writes():
+    spec = spec_from_file_location("orch_ledger_writes", os.path.join(HERE, "orch_ledger_writes.py"))
     module = module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -9556,9 +9564,7 @@ def _log_retro_row(a, event, now, ledger_path, root):
     entry.update(ref=_clean_ref(_opt_str(a, "ref")), category=cat, severity=sev, note=note)
     if changed:
         print("note: --note redacted to one line without paths, secrets, or prompt text; write a one-line summary")
-    _append_ledger(ledger_path, entry)
-    print(f"ok: logged friction for {_shown(repo)}")
-    return 0
+    return _ledger_writes().record_friction(a, ledger_path, entry, _shown(repo), _append_ledger)
 
 
 def _ts(e, *, require_offset=False):
@@ -11392,7 +11398,7 @@ def _refusal_row_provider(row):
     return value if given is True or (given is None and value != "unknown") else None
 
 
-def _refusal_failure(a, path, repo_dir, assets, now, ref, evidence, family=None):
+def _refusal_failure(a, path, repo_dir, assets, now, ref, evidence, family, write_friction):
     repo = _log_repo(None, _repo_aliases(assets), root=repo_dir)
     role = _opt_str(a, "role") or DEFAULT_REFUSAL_ROLE
     provider, run = _opt_str(a, "provider"), _opt_str(a, "run_id")
@@ -11408,8 +11414,7 @@ def _refusal_failure(a, path, repo_dir, assets, now, ref, evidence, family=None)
     limit, reword, max_families = _refusal_options(assets, repo_dir)
     model = _opt_str(a, "model")
     try:
-        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-        with _file_lock(os.path.realpath(path) + ".refusals.lock"):
+        with _ledger_writes().write_lock(path, ".refusals.lock", write_friction, _file_lock):
             # Retries count per provider instance; the family limit counts only families recorded on each row.
             # A run ID with a refusal row is idempotent: its decision is replayed from the ledger, never rewritten.
             attempts_by, refused, families, unattributed, replay = {}, set(), set(), 0, None
@@ -11448,7 +11453,7 @@ def _refusal_failure(a, path, repo_dir, assets, now, ref, evidence, family=None)
             count = len(families)
             final = count >= max_families and (count > 1 or attempts >= limit)
             step = "stop" if final else "retry" if attempts < limit else "switch"
-            if replay is None:
+            if replay is None and write_friction:
                 row = {"event": "friction", "ts": now.isoformat(timespec="seconds"), "repo": repo, "ref": ref,
                        "category": "refusal", "severity": "P2", "role": role, "provider": provider,
                        "provider_given": provider is not None, "run_id": run,
@@ -11519,25 +11524,13 @@ def report_cmd(a):
         _action(str(exc))
         return 1
     path = _opt_str(a, "ledger") or def_ledger(ap)
+    entry = {"event": "report", "ts": now.isoformat(timespec="seconds"),
+             "repo": repo, "ref": a.event, "kind": a.kind, "silent": silent}
     try:
-        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-        with _file_lock(os.path.realpath(path) + ".reports.lock"):
-            seen = refreshed = False
-            for _, row in _ledger_entries(path, strict=True):
-                if row.get("event") != "report":
-                    continue
-                seen |= row.get("repo") == repo and row.get("ref") == a.event
-                refreshed |= bool(refresh_key and row.get("plan_refresh") == refresh_key)
-                if seen and (not refresh_key or refreshed):
-                    break
-            if refresh_key and (seen or refreshed):
-                item_hint = None
-            if not seen:
-                entry = {"event": "report", "ts": now.isoformat(timespec="seconds"),
-                         "repo": repo, "ref": a.event, "kind": a.kind, "silent": silent}
-                if item_hint and refresh_key:
-                    entry["plan_refresh"] = refresh_key
-                _append_ledger(path, entry)
+        seen, item_hint = _ledger_writes().record_report(
+            path, entry, item_hint, refresh_key, _ledger_writes().may_write(a),
+            lock=_file_lock, entries=_ledger_entries, append=_append_ledger,
+        )
     except (OSError, UnicodeError):
         _action("restore ledger access to record this reporting event")
         return 1
@@ -11661,17 +11654,19 @@ def failure_cmd(a):
                                              _opt_str(a, "role") or DEFAULT_REFUSAL_ROLE, _opt_str(a, "run_id"))
         except (_AssetsReadError, OSError, UnicodeError, ValueError):
             recorded = False  # the refusal path reports repo or ledger problems itself
+    write_friction = _ledger_writes().may_write(a)
     if cls == "refusal" or recorded:
         # A run ID that already has a refusal row stays on the refusal path, whatever this call's text classifies as.
         _, family, model_family = _refusal_selectors(catalog, assets, provider, model, now)
-        return _refusal_failure(a, ledger_path, repo_dir, assets, now, ref, evidence, model_family or family)
+        return _refusal_failure(a, ledger_path, repo_dir, assets, now, ref, evidence, model_family or family, write_friction)
     try:
         repo = _log_repo(None, _repo_aliases(assets), repo_dir) or "unknown"
         cat, sev = _friction_defaults(assets, _map(_project_options(repo_dir).get("Ledger")))
         row = {"ts": now.isoformat(timespec="seconds"), "event": "friction", "repo": repo, "ref": ref,
                "category": FAILURE_CATEGORIES.get(cls, cat), "severity": sev,
                "note": f"Dispatch or worker failure ({cls})", "failure_class": cls, **evidence}
-        _append_ledger(ledger_path, row, dedup_keys=("event", "repo", "ref", "error_hash"))
+        if write_friction:
+            _append_ledger(ledger_path, row, dedup_keys=("event", "repo", "ref", "error_hash"))
     except (_AssetsReadError, OSError, UnicodeError):
         print("note: failure friction could not be logged; restore read access to assets and write access to the ledger")
     seen = prior_failures(ledger_path, ref)
@@ -17605,6 +17600,7 @@ def build_parser():
             p.add_argument("--ref", required=True, help="short item label (no paths)")
             p.add_argument("--known", action="append", metavar="REGEX=>ACTION", help="repo `Known failures:` pattern, checked first")
             p.add_argument("--repo", metavar="DIR", help="repository directory to load Known failures from (default: cwd)")
+            p.add_argument("--dry-run", action="store_true", help="classify without writing friction")
             p.add_argument("--ledger")
             p.add_argument("--provider", help="effective provider instance")
             p.add_argument("--model", help="effective model ID")
