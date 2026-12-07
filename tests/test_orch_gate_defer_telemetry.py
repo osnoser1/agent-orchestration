@@ -40,6 +40,26 @@ class TestDeferTelemetry(GateTelemetryFixture, unittest.TestCase):
 
         self.assertEqual(self.gate_reasons("defer"), ["usable-selection", "resolved-override"])
 
+    def test_quota_hold_resolves_the_defer_hold_as_changed(self):
+        self.configure()
+        command = ("defer", "--ref", "PR-6", "--available", OFFERS, *HARD)
+        self.cli(*command, rc=5)
+        self.configure("codex", "claudeAgent", below_tier="wait")
+        self.assertIn("hold until", self.cli(*command, now=END))
+
+        self.assertEqual(self.gate_reasons("defer"), ["usable-selection", "resolved-changed"])
+        self.assertEqual(self.gate_reasons("defer-work"), ["hold"])
+
+    def test_pool_cap_resolves_the_defer_hold_as_changed(self):
+        self.configure()
+        command = ("defer", "--ref", "PR-7", "--available", OFFERS, *HARD)
+        self.cli(*command, rc=5)
+        self.assertIn("queue PR-7 for the next batch",
+                      self.cli(*command, "--pool-busy", "codex=2,claudeAgent=2", now=END))
+
+        self.assertEqual(self.gate_reasons("defer"), ["usable-selection", "resolved-changed"])
+        self.assertEqual(self.gate_reasons("defer-work"), ["pool-cap"])
+
     def test_retry_at_the_deadline_resolves_the_work_hold_as_changed(self):
         self.configure("codex", "claudeAgent", below_tier="wait")
         command = ("defer", "--ref", "PR-2", "--available", OFFERS, *HARD)

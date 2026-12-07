@@ -51,7 +51,7 @@ class TestLandingReceipts(ReceiptFixture, unittest.TestCase):
 
         out = self.receipt_command("high", "--forge-state", str(forge), "--write-receipt", str(receipt), rc=3)
 
-        self.assertIn("hold landing", out)
+        self.assertIn("record a review from outside", out)
         self.assertFalse(receipt.exists())
 
     def test_catalog_change_invalidates_the_receipt(self):

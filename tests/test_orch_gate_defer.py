@@ -180,11 +180,11 @@ class TestDeferGate(_DeferExhaustFixture, unittest.TestCase):
             complexity="hard",
             risk="low",
             available="antigravity:gemini-4-neon,antigravity:gemini-4-argon",
-            pool_busy="antigravity/Gemini Models=2,antigravity/Gemini 4 Argon=2",
+            pool_busy="antigravity/Gemini Models=5,antigravity/Gemini Models=2,antigravity/Gemini 4 Argon=2",
             pool_cap=2,
         )
         self.assertEqual(rc_g2, 0, out_g2)
-        self.assertIn("pool antigravity/Gemini Models at cap 2/2", out_g2.strip().splitlines()[-1])
+        self.assertIn("pool antigravity/Gemini Models at cap 5/2", out_g2.strip().splitlines()[-1])
 
     def test_defer_pool_cap_with_hold_and_with_stage(self):
         # All exhausted + pool-busy -> still holds and records follow-up.
