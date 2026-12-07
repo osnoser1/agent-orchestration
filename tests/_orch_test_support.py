@@ -3,6 +3,7 @@
 import contextlib
 import io
 import os
+import tempfile
 import subprocess
 import sys
 from unittest import mock
@@ -181,3 +182,68 @@ ANTIGRAVITY_ULTRA = (  # an Ultra plan: Argon draws from the Gemini Models pool,
     "      - name: Claude and GPT models\n        models: [claude-opus-5-5, claude-sonnet-5-5]\n        status: ok\n"
     "        used_percent: 10\n        window: 7d\n"
 )
+
+
+class _DeferExhaustFixture:
+    NOW = "2026-11-22T02:00:00Z"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def _write_assets(self, text, name="assets.yaml"):
+        path = os.path.join(self.tmp.name, name)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        return path
+
+    def _defer(self, assets, **kw):
+        defaults = dict(
+            ref="item-1",
+            role="implementer",
+            complexity="standard",
+            risk="medium",
+            coordination=None,
+            available="claudeAgent:claude-opus-5-5,codex:gpt-6-2-sol",
+            implementer=None,
+            ui=False,
+            prefer_family=None,
+            below_tier=None,
+            user_hold=False,
+            needs=None,
+            after=None,
+            on_recovery=False,
+            pool_busy=None,
+            pool_cap=2,
+            catalog=CATALOG_PATH,
+            assets=assets,
+            now=self.NOW,
+            full=False,
+        )
+        defaults.update(kw)
+        return _run_orch(orch.defer_cmd, _Args(**defaults))
+
+    def _exhaust(self, assets, provider, message, **kw):
+        defaults = dict(
+            provider=provider,
+            message=message,
+            group=None,
+            model=None,
+            is_self=False,
+            complexity=None,
+            risk=None,
+            coordination=None,
+            available=None,
+            role=None,
+            implementer=None,
+            ui=False,
+            below_tier=None,
+            ref=None,
+            schedule=None,
+            catalog=CATALOG_PATH,
+            assets=assets,
+            now=self.NOW,
+            full=False,
+        )
+        defaults.update(kw)
+        return _run_orch(orch.exhaust, _Args(**defaults))
