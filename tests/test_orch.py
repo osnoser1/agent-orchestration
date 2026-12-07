@@ -1253,7 +1253,7 @@ class TestRepoPolicy(_RepoPolicyFixture, unittest.TestCase):
         self.assertIn("ok: policy valid (2 fields)", out)
 
 
-class TestExhaustNext(_DeferExhaustFixture, _RepoPolicyFixture, unittest.TestCase):
+class TestExhaustNext(_DeferExhaustFixture, unittest.TestCase):
     """Exhaust and cross-command selection handoffs."""
 
     def test_exhaust_with_selection_args_ends_with_next_dispatch_action(self):

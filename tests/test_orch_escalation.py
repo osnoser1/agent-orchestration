@@ -4,7 +4,15 @@ import tempfile
 import unittest
 
 from tests._isolation import isolate_module
-from tests._orch_test_support import CATALOG_PATH, _Args, _run, _write, orch
+from tests._orch_test_support import (
+    CATALOG_PATH,
+    _Args,
+    _hours_ago,
+    _OrchCliFixture,
+    _run,
+    _write,
+    orch,
+)
 
 setUpModule = isolate_module
 
@@ -342,3 +350,81 @@ class TestQualityEscalation(unittest.TestCase):
         notmap = self.prefs("  escalation: 3\n")
         rc, out = _run(orch.check, _Args(assets=notmap, catalog=CATALOG_PATH, now="2026-11-20T21:00:00Z", lockfile="", full=True))
         self.assertEqual(rc, 1, out)
+
+
+class TestEscalationCli(_OrchCliFixture):
+    def esc(self, current, available, *args, role="implementer", cause="rework", want=0, complexity="standard", risk="low"):
+        extra = ["--coordination", "2"] if role == "orchestrator" else ["--complexity", complexity, "--risk", risk]
+        return self.cli("escalate", "--role", role, "--ref", "x", "--cause", cause, "--current", current,
+                        "--available", available, *extra, *args, want=want)
+
+    def test_reviewer_below_tier_takes_the_best_scored_candidate(self):
+        out = self.esc("claude:claude-haiku-5-5@xhigh", "codex:gpt-6-1-terra,codex:gpt-6-2-sol,claude:claude-haiku-5-5",
+                       "--implementer", "claude:claude-haiku-5-5", role="reviewer", complexity="frontier", risk="high")
+        self.assertIn("-> codex/gpt-6-2-sol @ low", out)
+
+    def assert_no_emergency_ask(self, providers):
+        self.write_assets(providers=providers)
+        out = self.esc("claude:claude-opus-5-5@xhigh", "claude:claude-opus-5-5", want=2)
+        self.assertIn("no higher rung", out)
+
+    def test_emergency_ask_skips_an_exhausted_pool(self):
+        self.assert_no_emergency_ask("providers:\n  - id: claude\n    status: exhausted\n"
+                                     "    exhausted_until: 2026-11-28T00:00:00+00:00\n")
+
+    def test_emergency_ask_skips_a_pay_per_use_pool(self):
+        self.assert_no_emergency_ask("providers:\n  - id: claude\n    pay_per_use: true\n")
+
+    def test_emergency_ask_skips_an_avoided_pool(self):
+        self.assert_no_emergency_ask("providers:\n  - id: claude\n    policy: avoid\n")
+
+    def test_emergency_ask_skips_an_exhausted_group(self):
+        self.assert_no_emergency_ask("providers:\n  - id: claude\n    groups:\n      - name: Opus\n"
+                                     "        models: [claude-opus-5-5]\n        status: exhausted\n"
+                                     "        exhausted_until: 2026-11-28T00:00:00+00:00\n")
+
+    def test_emergency_ask_never_names_the_implementer(self):
+        out = self.esc("claude:claude-sonnet-5-5@xhigh", "claude:claude-opus-5-5,claude:claude-sonnet-5-5",
+                       "--implementer", "claude:claude-opus-5-5", role="reviewer", want=3)
+        self.assertIn("claude:claude-sonnet-5-5@max", out)
+        self.assertNotIn("claude-opus", out)
+
+    def test_explicit_ladder_never_lowers_the_current_models_effort(self):
+        self.write_assets("  orchestrator:\n    tiers: {2: T1}\n    ladder: ['codex:gpt-6-1-terra@none']\n")
+        out = self.esc("codex:gpt-6-1-terra@low", "codex:gpt-6-1-terra", role="orchestrator", want=2)
+        self.assertIn("no higher rung", out)
+
+    def test_explicit_ladder_asks_before_crossing_providers(self):
+        self.write_assets("  orchestrator:\n    ladder: ['antigravity:gemini-4-neon@high']\n")
+        out = self.esc("codex:gpt-6-2-sol@high", "codex:gpt-6-2-sol,antigravity:gemini-4-neon", role="orchestrator", want=3)
+        self.assertIn("ask the user once before switching", out)
+
+    def handbacks(self, count):
+        self.seed(*[{"event": "complete", "outcome": "incomplete", "role": "implementer", "repo": "demo-app", "ref": "x",
+                     "effective": "codex:gpt-6-2-sol@medium", "run_id": f"h{i}", "ts": _hours_ago(1)} for i in range(count)])
+
+    def test_repeated_handback_without_an_alternative_escalates(self):
+        self.handbacks(2)
+        out = self.esc("codex:gpt-6-2-sol@medium", "codex:gpt-6-2-sol", cause="status")
+        self.assertIn("-> codex/gpt-6-2-sol @ high", out)
+
+    def test_approved_switch_is_not_held_by_a_handback(self):
+        self.handbacks(1)
+        out = self.esc("codex:gpt-6-2-sol@medium", "codex:gpt-6-2-sol", "--approved", "--to", "codex:gpt-6-2-sol@high",
+                       cause="status")
+        self.assertIn("; approved)", out)
+
+    def test_approved_target_cannot_be_the_implementer(self):
+        out = self.esc("codex:gpt-6-2-sol@medium", "codex:gpt-6-2-sol,claude:claude-opus-5-5", "--implementer",
+                       "claude:claude-opus-5-5", "--approved", "--to", "claude:claude-opus-5-5@xhigh", role="reviewer", want=1)
+        self.assertIn("--to is the implementer's model", out)
+
+    def test_approved_target_with_an_equal_score_is_refused(self):
+        out = self.esc("antigravity:gemini-4-argon@high", "antigravity:gemini-4-argon,antigravity:gemini-4-hydrogen",
+                       "--approved", "--to", "antigravity:gemini-4-hydrogen@high", want=1)
+        self.assertIn("--to scores 51, not above the current 51", out)
+
+    def test_unrated_reviewer_below_tier_still_steps_effort(self):
+        out = self.esc("antigravity:gemini-3-8-flash@none", "antigravity:gemini-3-8-flash", "--implementer",
+                       "claude:claude-opus-5-5", role="reviewer", complexity="hard", risk="high")
+        self.assertIn("-> antigravity/gemini-3-8-flash @ low", out)

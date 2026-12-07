@@ -5,7 +5,15 @@ import unittest
 from pathlib import Path
 
 from tests._isolation import isolate_module
-from tests._orch_test_support import _Args, _RepoPolicyFixture, _run, _run_orch, orch
+from tests._orch_test_support import (
+    _Args,
+    _hours_ago,
+    _OrchCliFixture,
+    _RepoPolicyFixture,
+    _run,
+    _run_orch,
+    orch,
+)
 
 setUpModule = isolate_module
 
@@ -377,3 +385,34 @@ class TestFailureRepoPolicy(_RepoPolicyFixture, unittest.TestCase):
         )
         self.assertEqual(rc, 0, out)
         self.assertEqual(out.strip().splitlines()[-1], "action: drain node")
+
+
+def refusal(**kw):
+    return {"event": "friction", "category": "refusal", "ts": _hours_ago(2), "repo": "demo-app", "ref": "x", "role": "reviewer",
+            "provider": "codex", "provider_given": True, "family": "openai", "run_id": "r0", **kw}
+
+
+class TestFailureCli(_OrchCliFixture):
+    def fail_(self, message, *args, **kw):
+        return self.cli("failure", message, "--ref", "x", *args, **kw)
+
+    def test_reset_time_alone_is_a_quota_failure(self):
+        self.assertIn("--failure-class quota", self.fail_("usage window resets in 3 hours"))
+
+    def test_ok_completion_restarts_the_refusal_count(self):
+        self.seed(refusal(), {"event": "complete", "outcome": "ok", "repo": "demo-app", "ref": "x", "role": "reviewer"})
+        self.assertIn("retry on the same provider instance", self.fail_("stop_reason=content_filter", "--provider", "codex"))
+
+    def test_long_running_switch_asks_for_a_fresh_child(self):
+        self.seed(refusal())
+        out = self.fail_("stop_reason=content_filter", "--provider", "codex", "--long-running")
+        self.assertIn("dispatch the candidate in a fresh child with a short brief", out)
+
+    def test_relative_paths_are_redacted_from_the_excerpt(self):
+        self.fail_("boom in src/app/main.py")
+        self.assertEqual(self.rows()[-1]["error_excerpt"], "boom in <path>")
+
+    def test_invalid_refusal_provider_writes_nothing(self):
+        out = self.fail_("stop_reason=content_filter", "--provider", "bad provider!", want=1)
+        self.assertIn("valid --run-id", out)
+        self.assertEqual(self.rows(), [])

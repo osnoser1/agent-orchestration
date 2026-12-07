@@ -2,11 +2,17 @@
 
 import contextlib
 import io
+import json
 import os
-import tempfile
 import subprocess
 import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta
+from pathlib import Path
 from unittest import mock
+
+from tests._isolation import run_cli
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPTS_DIR = os.path.join(REPO_ROOT, "skills", "agent-orchestration", "scripts")
@@ -277,3 +283,43 @@ class _RepoPolicyFixture:
             catalog=CATALOG_PATH,
         )
         return _run_orch(orch.policy_cmd, args)
+
+
+CLI_NOW = "2026-11-20T21:00:00Z"
+CLI_PROVIDERS = "providers:\n  - id: antigravity\n  - id: claude\n  - id: codex\n"
+
+
+def _hours_ago(hours):
+    return (datetime.fromisoformat(CLI_NOW) - timedelta(hours=hours)).isoformat()
+
+
+class _OrchCliFixture(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.assets, self.ledger = self.root / "assets.yaml", self.root / "ledger.jsonl"
+        self.plans = self.root / "plans"
+        self.plans.mkdir()
+        (self.root / "AGENTS.md").write_text("## Orchestration\n- Repo-name: demo-app\n", encoding="utf-8")
+        self.write_assets()
+
+    def write_assets(self, preferences="", providers=CLI_PROVIDERS):
+        settings = "preferences:\n" + preferences if preferences else ""
+        self.assets.write_text("version: 1\n" + settings + providers, encoding="utf-8")
+
+    def cli(self, *args, want=0, flags=None):
+        if flags is None:
+            flags = ("--assets", str(self.assets), "--ledger", str(self.ledger), "--now", CLI_NOW)
+        p = run_cli(ORCH, *args, *flags, cwd=self.root, capture_output=True, text=True)
+        self.assertEqual(p.returncode, want, p.stdout + p.stderr)
+        return p.stdout
+
+    def seed(self, *rows):
+        with open(self.ledger, "a", encoding="utf-8") as fh:
+            fh.writelines(json.dumps(row) + "\n" for row in rows)
+
+    def rows(self):
+        if not self.ledger.exists():
+            return []
+        return [json.loads(line) for line in self.ledger.read_text(encoding="utf-8").splitlines()]

@@ -12,7 +12,7 @@ max-statements = 75
 
 # Existing violations. Remove entries as the corresponding code is split or fixed.
 [lint.per-file-ignores]
-"skills/agent-orchestration/scripts/orch_core.py" = ["B023", "B904", "C901", "F402", "PLR0915"]
+"skills/agent-orchestration/scripts/orch_core.py" = ["B023", "C901", "PLR0915"]
 "skills/agent-orchestration/scripts/orch_usage.py" = ["C901"]
 "tests/test_golden.py" = ["B023", "C901", "PLR0915"]
 "tests/test_orch.py" = ["B023"]
