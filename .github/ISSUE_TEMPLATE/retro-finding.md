@@ -46,7 +46,7 @@ Describe the rule, script, template, or catalog adjustment that would prevent th
 
 ## Agent cost
 
-**Required for a new check or gate.** Which agent calls or decisions does it add or remove? Does it block only irreversible or high-risk actions, and what happens without a harness or forge adapter?
+**Required for a new check or gate** (otherwise `n/a`). Name the agent calls or decisions it adds and removes, and how it meets the "New `orch.py` checks and gates" rule in `AGENTS.md`.
 
 ## Affected file(s)
 
