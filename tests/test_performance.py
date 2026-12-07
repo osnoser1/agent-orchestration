@@ -242,6 +242,33 @@ class Profile(unittest.TestCase):
         self.assertIn("class setup example.Fixture", lines[-1])
         self.assertNotIn("test_fast", lines[-1])
 
+    def test_suite_failure_action_fits_the_output_contract(self):
+        slowest = [
+            (1.0, 1.0, f"test_repository_performance.Suite.test_{scenario}_under_cpu_budget")
+            for scenario in ("discovery", "fixtures", "subprocesses", "imports", "reporting")
+        ]
+        result = {
+            "count": len(slowest), "cpu": 6.0, "metric": "suite CPU", "test_cpu": 5.0,
+            "slow_cpu": slowest,
+        }
+        lines = []
+        self.assertEqual(performance.report_suite(ROOT, 1, lines.append, lambda _: result), 1)
+        self.assertTrue(lines[-1].startswith("action: "))
+        self.assertLessEqual(len(lines[-1]), 350)
+        self.assertIn(slowest[0][2], lines[-1])
+        for _, _, name in slowest:
+            self.assertTrue(any(line.startswith("slow: ") and line.endswith(name) for line in lines))
+
+    def test_suite_attributes_distributed_setup_cpu_to_overhead(self):
+        result = {
+            "count": 1, "cpu": 6.0, "metric": "suite CPU", "test_cpu": 1.0,
+            "slow_cpu": [(1.0, 1.0, "test_fast")],
+            "fixtures": [(2.0, "class setup example.First"), (1.5, "class setup example.Second")],
+        }
+        lines = []
+        self.assertEqual(performance.report_suite(ROOT, 5, lines.append, lambda _: result), 1)
+        self.assertIn("suite discovery, fixtures, and runner overhead", lines[-1])
+
     def test_suite_uses_a_wall_budget_without_child_cpu_accounting(self):
         with patch.object(performance, "getrusage", None), patch.object(performance, "process_time", return_value=1.0):
             self.assertEqual(performance.suite_cpu(), 1.0)
