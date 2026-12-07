@@ -6,6 +6,7 @@ import json
 import math
 import os
 from pathlib import Path
+import shlex
 import shutil
 import statistics
 import subprocess
@@ -142,6 +143,33 @@ def compare(measured, baseline, tolerance, absolute, out, *, noise=0):
     return failed
 
 
+def perf_command(root, *options):
+    command = ["python3", "tools/repo.py", "perf", *options]
+    if Path(root).resolve() != Path(__file__).resolve().parents[1]:
+        command.extend(("--root", os.fspath(root)))
+    return shlex.join(command)
+
+
+def benchmark_retry(args):
+    options = ["--runs", str(args.runs), "--tolerance-percent", str(args.tolerance_percent),
+               "--absolute-ms", str(args.absolute_ms), "--noise-ms", str(args.noise_ms)]
+    for flag, value in (("--base", args.base), ("--baseline", args.baseline)):
+        if value is not None:
+            options.append(f"{flag}={value}")
+    if args.record_baseline:
+        options.append("--record-baseline")
+    return perf_command(args.root, *options)
+
+
+def rerun_action(out, prefix, command):
+    line = f"{prefix} and rerun {command}"
+    if len(line) <= 350:
+        out(line)
+    else:
+        out(f"rerun: {command}")
+        out(f"{prefix} and run the command above")
+
+
 def run(args, out, *, benchmark=measure, suite=None):
     try:
         if args.base is not None and (args.suite or args.record_baseline):
@@ -194,10 +222,15 @@ def run(args, out, *, benchmark=measure, suite=None):
         failed = compare(measured, baseline, args.tolerance_percent, args.absolute_ms, out, noise=args.noise_ms)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         out(f"error: perf: {str(exc).splitlines()[0][:250]}")
-        out("error: 1 problem(s); action: correct the benchmark inputs and rerun perf")
+        prefix = "error: 1 problem(s); action: correct the benchmark inputs"
+        command = (perf_command(args.root, "--suite", "--shard", args.shard, "--suite-seconds",
+                                str(args.suite_seconds), "--full") if args.suite else benchmark_retry(args))
+        rerun_action(out, prefix, command)
         return 1
-    action = "investigate the commands over budget and rerun perf" if failed else "paste this summary in the PR body"
-    out(f"action: {action} ({source})")
+    if failed:
+        rerun_action(out, f"action: investigate the commands over budget ({source})", benchmark_retry(args))
+    else:
+        out(f"action: paste this summary in the PR body ({source})")
     return int(failed)
 
 
@@ -230,14 +263,15 @@ def report_suite(root, budget, out, run, *, shard="1/1"):
                 names = "suite discovery, fixtures, and runner overhead"
         detail = "" if child_cpu else " (child CPU unavailable)"
         prefix = f"action: {budget_metric} budget exceeded{detail}; investigate "
-        suffix = f" and rerun python3 tools/repo.py perf --suite --shard {shard} --suite-seconds {budget}"
+        command = perf_command(root, "--suite", "--shard", shard, "--suite-seconds", str(budget))
+        suffix = f" and rerun {command}"
         if len(prefix) + len(names) + len(suffix) > 350:
             if setup:
                 out(f"setup: {setup}")
                 names = "the setup above"
             else:
                 names = "the slow tests above"
-        out(f"{prefix}{names}{suffix}")
+        rerun_action(out, f"{prefix}{names}", command)
     elif wall >= budget:
         out("action: suite within CPU budget (wall time exceeded the threshold; wait does not fail the budget)")
     else:
@@ -320,7 +354,7 @@ def run_suite(root, index, count, *, full=False):
     if result.returncode:
         if full:
             print(result.stderr, file=sys.stderr, end="")
-        raise ValueError("unit tests failed; rerun perf --suite --full for details")
+        raise ValueError("unit tests failed")
     return json.loads(result.stdout)
 
 

@@ -22,11 +22,11 @@ GIT_COMMAND_TIMEOUT = 10
 ORCH_COMMAND_TIMEOUT = 10
 
 
-def decode_json(text, source):
+def decode_json(text, source, *, diagnostic="fix JSON in"):
     try:
         return json.loads(text)
     except json.JSONDecodeError as exc:
-        raise ValueError(f"fix JSON in {source} at line {exc.lineno}, column {exc.colno}: {exc.msg}") from exc
+        raise ValueError(f"{diagnostic} {source} at line {exc.lineno}, column {exc.colno}: {exc.msg}") from exc
 
 
 class BaseWorkflowError(ValueError):
@@ -44,7 +44,8 @@ def read_workflow_json(rev, path, read):
             raise BaseWorkflowError(f"cannot read {source}", path) from exc
         raise ValueError(f"restore {path} to check happy-path friction") from exc
     try:
-        return decode_json(content, path if rev == "HEAD" else source)
+        return (decode_json(content, path) if rev == "HEAD" else
+                decode_json(content, source, diagnostic="invalid JSON in"))
     except ValueError as exc:
         if rev != "HEAD":
             raise BaseWorkflowError(str(exc), path) from exc

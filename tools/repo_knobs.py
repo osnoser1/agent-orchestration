@@ -15,14 +15,21 @@ def load_sources(root, scripts):
 
 
 def knob_registry(sources, scripts, name):
-    definitions = [
-        (source, node)
-        for source, tree in sources.items()
-        for node in tree.body
-        if isinstance(node, ast.Assign)
-        and any(isinstance(target, ast.Name) and target.id == name for target in node.targets)
-        and not isinstance(node.value, (ast.Name, ast.Attribute))
-    ]
+    definitions = []
+    for source, tree in sources.items():
+        for node in tree.body:
+            if isinstance(node, ast.Assign):
+                targets = node.targets
+            elif isinstance(node, (ast.AnnAssign, ast.AugAssign)):
+                targets = [node.target]
+            else:
+                continue
+            if not any(isinstance(target, ast.Name) and target.id == name for target in targets):
+                continue
+            if isinstance(node, ast.AugAssign):
+                raise ValueError(f"{source}:{node.lineno}: {name} cannot use augmented assignment")
+            if node.value is not None and not isinstance(node.value, (ast.Name, ast.Attribute)):
+                definitions.append((source, node))
     if not definitions:
         raise ValueError(f"{scripts} is missing {name}")
     if len(definitions) != 1:
@@ -58,6 +65,12 @@ def preference_uses(sources, scripts, report):
                 continue
             # HarnessAssets assembles the preference map that the accessor will read.
             assembles_preferences = source == scripts + "orch_harness.py" and name == "HarnessAssets"
+            initializer_nodes = {
+                node
+                for member in scope.body
+                if isinstance(member, ast.FunctionDef) and member.name == "__init__"
+                for node in ast.walk(member)
+            } if assembles_preferences and isinstance(scope, ast.ClassDef) else set()
             for node in ast.walk(scope):
                 callee = getattr(node.func, "id", getattr(node.func, "attr", "")) if isinstance(node, ast.Call) else ""
                 if callee == "_preference":
@@ -69,6 +82,6 @@ def preference_uses(sources, scripts, report):
                 elif callee == "_preference_value" and name != "_invalid_preference_namespaces":
                     report.error("knobs", f"{source}:{node.lineno}: use the registered _preference accessor")
                 elif (owner := raw_preference_owner(node)) is not None:
-                    if not (assembles_preferences and isinstance(owner, ast.Name) and owner.id == "self"):
+                    if not (node in initializer_nodes and isinstance(owner, ast.Name) and owner.id == "self"):
                         report.error("knobs", f"{source}:{node.lineno}: read assets preferences through _preference")
     return uses

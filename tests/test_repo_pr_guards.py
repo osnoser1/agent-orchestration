@@ -3,6 +3,7 @@
 from contextlib import redirect_stdout
 from io import StringIO
 import os
+import shlex
 from pathlib import Path
 import tempfile
 import unittest
@@ -73,6 +74,35 @@ class TestKnobCoverage(unittest.TestCase):
         self.assertIn("must have exactly one literal definition", errors[0])
         self.assertIn(f"{alias}:1", errors[0])
         self.assertIn(f"{base}:", errors[0])
+
+
+    def test_only_harness_assets_initializer_can_read_raw_preferences(self):
+        root = fixture_dir(self)
+        source = "skills/agent-orchestration/scripts/orch_harness.py"
+        write(root, source, 'class HarnessAssets:\n'
+              '    def __init__(self):\n        self["preferences"] = {}\n'
+              '    def read(self):\n        return self["preferences"]\n')
+        self.assertEqual(repo.run_checks(root).errors, [
+            f"knobs: {source}:5: read assets preferences through _preference",
+        ])
+
+    def test_registry_counts_annotated_definition_and_rejects_augmentation(self):
+        root = fixture_dir(self)
+        source = "skills/agent-orchestration/scripts/commands/future.py"
+        for assignment, expected in (
+            ("PREFERENCE_KEYS: tuple", None),
+            ('PREFERENCE_KEYS: tuple = ("demo.limit",)', "must have exactly one literal definition"),
+            ('PREFERENCE_KEYS += ("demo.limit",)', "cannot use augmented assignment"),
+        ):
+            with self.subTest(assignment=assignment):
+                write(root, source, assignment + "\n")
+                errors = repo.run_checks(root).errors
+                if expected:
+                    self.assertEqual(len(errors), 1)
+                    self.assertIn(expected, errors[0])
+                    self.assertIn(f"{source}:1", errors[0])
+                else:
+                    self.assertEqual(errors, [])
 
 
 class TestBaseGuard(unittest.TestCase):
@@ -242,8 +272,30 @@ class TestBaseGuard(unittest.TestCase):
         write(root, behaviour.BUDGETS, '{"default": 1, "overrides": {}}')
         _, rc, lines = self.guards(root)
         self.assertEqual(rc, 1, lines)
-        self.assertIn(f"{base}:{behaviour.BUDGETS}", lines[-2])
+        self.assertIn(f"invalid JSON in {base}:{behaviour.BUDGETS}", lines[-2])
         self.assertIn(f"action: fix {behaviour.BUDGETS} on the base branch, then rebase", lines[-1])
+
+    def test_check_pr_names_happy_paths_missing_only_at_merge_base(self):
+        behaviour = repo.load_behaviour()
+        root = git_fixture(self)
+        write(root, behaviour.BUDGETS, '{"default": 1, "overrides": {}}')
+        git(root, "add", "-A")
+        git(root, "commit", "-qm", "base budgets without happy paths")
+        base = git(root, "rev-parse", "HEAD").strip()
+        write(root, behaviour.HAPPY_PATHS, '{"workflows": [{"steps": {"current": [{}]}}]}')
+        _, rc, lines = self.guards(root)
+        self.assertEqual(rc, 1, lines)
+        self.assertIn(f"cannot read {base}:{behaviour.HAPPY_PATHS}", lines[-2])
+        self.assertIn(f"action: fix {behaviour.HAPPY_PATHS} on the base branch, then rebase", lines[-1])
+
+    def test_check_pr_retry_keeps_quoted_arguments(self):
+        lines = []
+        self.assertEqual(repo.cmd_check_pr("/repo path", "topic", "my body.md", out=lines.append,
+                                          run=lambda *_: (1, "")), 1)
+        command = shlex.split(lines[-1].split(" and rerun ", 1)[1])
+        self.assertEqual(command[:3], ["python3", "tools/repo.py", "check-pr"])
+        args = repo.build_parser().parse_args(command[2:])
+        self.assertEqual((args.root, args.base, args.body_file), ("/repo path", "topic", "my body.md"))
 
     def test_behaviour_ends_with_the_stale_override_edit(self):
         behaviour = repo.load_behaviour()
@@ -315,7 +367,7 @@ class TestBaseGuard(unittest.TestCase):
                     self.assertTrue(any("has no heading 'Missing heading'" in error for error in errors), errors)
                     self.assertEqual(rc, 1, lines)
                     self.assertIn("has no heading 'Missing heading'", "\n".join(lines))
-                    self.assertIn("--body-file <file>", lines[-1])
+                    self.assertIn(f"--body-file {root}/body.md", lines[-1])
 
     def test_existing_fragments_cannot_be_edited_or_removed(self):
         for remove in (True, False):
