@@ -4853,7 +4853,7 @@ def failure_cmd(a):
     else:
         known, repo_notes = _load_repo_known_failures(repo_dir, explicit_repo=bool(explicit_repo))
     ledger_path = _opt_str(a, "ledger") or def_ledger(ap)
-    assets = _assets_at(ap, validate=True)
+    assets = _assets_at(ap, validate="shape")
     catalog = load_catalog_with_local(_opt_str(a, "catalog") or DEF_CATALOG, ap)
     provider, model = _opt_str(a, "provider"), _opt_str(a, "model")
     refusals = _refusal_patterns(catalog, assets, provider, model, now)
@@ -10441,7 +10441,7 @@ def main():
     if available is not None:
         ap = _opt_str(a, "assets") or def_assets()
         try:
-            offers = _harness_offers(_assets_at(ap, validate=a.cmd in ("select", "escalate")), [part.strip() for part in available.split(",") if part.strip()])
+            offers = _harness_offers(_assets_at(ap, validate=a.cmd in ("select", "escalate", "launch") or (a.cmd == "defer" and not a.user_hold)), [part.strip() for part in available.split(",") if part.strip()])
         except _AssetsChoiceError as exc:
             _print_assets_choice_errors(*exc.args)
             return 1

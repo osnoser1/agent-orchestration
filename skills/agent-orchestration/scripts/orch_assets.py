@@ -315,7 +315,7 @@ def _read_assets(path, *, validate=False, validation_errors=None):
     if validate or validation_errors is not None:
         errors = []
         assets = _validated_providers(path, assets, errors)
-        errors.extend(_provider_choice_errors(path, assets))
+        errors.extend(() if validate == "shape" else _provider_choice_errors(path, assets))
         if validation_errors is not None:
             validation_errors.extend(errors)
         elif errors:
