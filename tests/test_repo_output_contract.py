@@ -94,7 +94,8 @@ class RepoContract(unittest.TestCase):
             return rc, lines
 
         return Case(["golden-diff"], 2 if err else 13, CHECK_FINAL, rc=1 if err else 0, runner=runner,
-                    last=None if err else "old 059 -> new 059")
+                    last=None if err else "old 059 -> new 059",
+                    shows=("git fetch origin && python3 tools/repo.py golden-diff --base origin/main",) if err else ())
 
     def release_case(self):
         repo = self.repo
