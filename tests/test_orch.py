@@ -22,29 +22,17 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 from tests._isolation import isolate_module, run_cli  # noqa: E402
+from tests._orch_test_support import CATALOG_PATH, ORCH, _Args, _run, _write, orch  # noqa: E402
 
 setUpModule = isolate_module
 
-SCRIPTS_DIR = os.path.join(REPO_ROOT, "skills", "agent-orchestration", "scripts")
-ORCH = os.path.join(SCRIPTS_DIR, "orch.py")
-CATALOG_PATH = os.path.join(REPO_ROOT, "skills", "agent-orchestration", "catalog.yaml")
 FIXTURE_PATH = os.path.join(REPO_ROOT, "tests", "fixtures", "agy-usage-sample.json")
-
-sys.path.insert(0, SCRIPTS_DIR)
-import orch  # noqa: E402
-
 
 def _assert_none_due(tc, text):
     """`followups` with nothing due prints only its closing `action:` line."""
     lines = text.strip().splitlines()
     tc.assertEqual(len(lines), 1, text)
     tc.assertTrue(lines[0].startswith("action: no follow-up is due"), text)
-
-
-def _Args(**kw):
-    """CLI-argument stand-in. These tests assert the detailed (`--full`) output; compact output is covered in test_output_contract.py."""
-    kw.setdefault("full", True)
-    return mock.Mock(**kw)
 
 
 class TestAntigravityGroupQuota(unittest.TestCase):
@@ -933,101 +921,6 @@ class TestUiAndPreferredFallback(unittest.TestCase):
                 self.assertEqual(orch.select(sel_due), 0)
             self.assertIn("followup due", buf_due.getvalue())
             self.assertIn("PR #101", buf_due.getvalue())
-
-
-class TestDecisionLedger(unittest.TestCase):
-    def test_log_appends_jsonl_next_to_assets_and_strips_repo_path(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            assets_path = os.path.join(tmp, "assets.yaml")
-            ledger_path = os.path.join(tmp, "ledger.jsonl")
-
-            sel_log = _Args(
-                assets=assets_path,
-                ledger=None,
-                now="2026-11-20T21:00:00Z",
-                event="select",
-                complexity="hard",
-                risk="high",
-                ui=True,
-                provider="antigravity",
-                model="gemini-4-neon",
-                effort="high",
-                reviewer="claude/claude-opus-5-5@xhigh",
-                outcome=None,
-                findings=None,
-                repo="/home/someone/private/demo-app/",
-                provisional=True,
-            )
-            with contextlib.redirect_stdout(io.StringIO()):
-                self.assertEqual(orch.log_cmd(sel_log), 0)
-
-            done_log = _Args(
-                assets=assets_path,
-                ledger=None,
-                now="2026-11-20T21:30:00Z",
-                event=None,
-                complexity="hard",
-                risk="high",
-                ui=True,
-                provider="antigravity",
-                model="gemini-4-neon",
-                effort="high",
-                reviewer="claude/claude-opus-5-5@xhigh",
-                outcome="ok",
-                findings=2,
-                repo="/home/someone/private/demo-app",
-                provisional=False,
-            )
-            with contextlib.redirect_stdout(io.StringIO()):
-                self.assertEqual(orch.log_cmd(done_log), 0)
-
-            self.assertTrue(os.path.isfile(ledger_path))
-            with open(ledger_path, encoding="utf-8") as fh:
-                raw = fh.read()
-            self.assertNotIn("/home/someone/private", raw)
-            rows = [json.loads(line) for line in raw.strip().splitlines()]
-            self.assertEqual(len(rows), 2)
-            self.assertEqual(rows[0]["event"], "select")
-            self.assertEqual(rows[0]["repo"], "demo-app")
-            self.assertEqual(rows[0]["surface"], "subagent")
-            self.assertEqual(rows[0]["ui"], True)
-            self.assertEqual(rows[0]["provisional"], True)
-            self.assertIsNone(rows[0]["outcome"])
-            self.assertEqual(rows[1]["event"], "complete")
-            self.assertEqual(rows[1]["outcome"], "ok")
-            self.assertEqual(rows[1]["findings"], 2)
-            self.assertEqual(rows[1]["reviewer"], "claude/claude-opus-5-5@xhigh")
-
-    def test_log_follows_env_assets_override_and_records_surface(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            assets_path = os.path.join(tmp, "custom-assets.yaml")
-            expected_ledger = os.path.join(tmp, "ledger.jsonl")
-            args = _Args(
-                assets=None,
-                ledger=None,
-                now="2026-11-20T21:00:00Z",
-                event=None,
-                complexity="standard",
-                risk="low",
-                ui=False,
-                surface="conversation",
-                provider="codex",
-                model="gpt-6-2-sol",
-                effort="low",
-                reviewer=None,
-                outcome="rework",
-                findings=1,
-                repo="sample-repo",
-                provisional=False,
-            )
-            with mock.patch.dict(os.environ, {"AGENT_ORCHESTRATION_ASSETS": assets_path}):
-                with contextlib.redirect_stdout(io.StringIO()):
-                    self.assertEqual(orch.log_cmd(args), 0)
-            self.assertTrue(os.path.isfile(expected_ledger))
-            with open(expected_ledger, encoding="utf-8") as fh:
-                row = json.loads(fh.read().strip())
-            self.assertEqual(row["outcome"], "rework")
-            self.assertEqual(row["surface"], "conversation")
 
 
 class TestCheckExtensions(unittest.TestCase):
@@ -2428,18 +2321,6 @@ class TestBelowTierStaging(unittest.TestCase):
             fus = orch.load_file(assets_path).get("followups") or []
             self.assertEqual(fus[0]["needs"], "provider:claude/claude-opus-5-5/T3")
             self.assertEqual(fus[0]["after"], "2026-11-23T08:02:00+00:00")
-
-
-def _run(fn, args):
-    buf = io.StringIO()
-    with contextlib.redirect_stdout(buf):
-        rc = fn(args)
-    return rc, buf.getvalue()
-
-
-def _write(path, text):
-    with open(path, "w", encoding="utf-8") as fh:
-        fh.write(text)
 
 
 def _sel(assets_path, available, **kw):
@@ -4046,140 +3927,6 @@ def _scope(root, **kw):
     return rc, {k: v for k, _, v in (ln.partition(": ") for ln in lines)}, lines
 
 
-def _hist(ledger, assets=None, ref=None, last=None, full=True, role=None):
-    return _Args(ledger=ledger, assets=assets, ref=ref, last=last, now="2026-11-20T21:00:00Z", full=full, role=role)
-
-
-class TestHistoryCommand(unittest.TestCase):
-    """`orch.py history` answers which-model / which-reviewer / outcome / follow-up questions from the ledger and assets."""
-
-    ENTRIES = [
-        {"event": "select", "ref": "PR-1", "provider": "claude", "model": "claude-opus-5-5", "effort": "high", "reviewer": None, "provisional": True},
-        {"event": "select", "provider": "codex", "model": "gpt-6-2-sol", "effort": "low"},  # no ref: not listed, counted
-        {"event": "complete", "ref": "PR-1", "provider": "claude", "model": "claude-opus-5-5", "effort": "high",
-         "reviewer": "codex:gpt-6-2-sol", "outcome": "ok", "findings": 2},
-        {"event": "select", "ref": "PR-2", "provider": "codex", "model": "gpt-6-2-sol", "effort": "high", "reviewer": None},
-        {"event": "complete", "ref": "PR-2", "provider": "codex", "model": "gpt-6-2-sol", "effort": "high", "outcome": "failed",
-         "failure_class": "context-cap"},
-    ]
-
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.ledger = os.path.join(tmp.name, "ledger.jsonl")
-        self.assets = os.path.join(tmp.name, "assets.yaml")
-        self.write_ledger(self.ENTRIES)
-        _write(self.assets, "version: 1\nproviders:\n  - id: claude\nfollowups:\n  - kind: resume\n    ref: PR-2\n    needs: T3\n"
-                            "  - kind: ui-review\n    ref: PR-9\n    needs: any\n")
-
-    def write_ledger(self, entries):
-        _write(self.ledger, "".join(json.dumps(e) + "\n" for e in entries) + "not json\n[1]\n")
-
-    def history(self, **kw):
-        rc, out = _run(orch.history_cmd, _hist(self.ledger, **{"assets": self.assets, **kw}))
-        return rc, out.rstrip("\n").split("\n")
-
-    def test_one_line_per_ref_most_recent_first_with_a_summary(self):
-        rc, lines = self.history()
-        self.assertEqual(rc, 0)
-        self.assertEqual(lines, [
-            "PR-2: codex:gpt-6-2-sol @ high; reviewer none; failed (context-cap); pending resume",
-            "PR-1: claude:claude-opus-5-5 @ high; reviewer codex:gpt-6-2-sol; ok, 2 finding(s); provisional",
-            "PR-9: no ledger entry; pending ui-review",
-            "ok: 3 ref(s); 2 pending follow-up(s); 1 ledger entry has no ref (log with --ref to track them)",
-        ])
-
-    def test_other_role_select_keeps_the_implementer_attempt(self):
-        self.write_ledger([
-            {"event": "select", "ref": "PR-42", "provider": "claude", "model": "claude-opus-5-5", "effort": "high"},
-            {"event": "complete", "ref": "PR-42", "provider": "claude", "model": "claude-opus-5-5", "effort": "high",
-             "outcome": "ok", "findings": 1},
-            {"event": "select", "ref": "PR-42", "role": "reviewer", "provider": "codex", "model": "gpt-6-2-sol", "effort": "high"},
-        ])
-        _, lines = self.history(ref="PR-42")
-        self.assertEqual(lines, [
-            "PR-42: codex:gpt-6-2-sol @ high; reviewer none; open; role reviewer",
-            "PR-42: claude:claude-opus-5-5 @ high; reviewer none; ok, 1 finding(s)",
-            "ok: 1 ref(s); 0 pending follow-up(s)",
-        ])
-        _, lines = self.history(ref="PR-42", role="implementer")
-        self.assertEqual(lines[0], "PR-42: claude:claude-opus-5-5 @ high; reviewer none; ok, 1 finding(s)")
-        self.assertEqual(lines[-1], "ok: 1 ref(s); 0 pending follow-up(s)")
-
-    def test_last_counts_refs_not_role_lines(self):
-        self.write_ledger([
-            {"event": "select", "ref": "PR-41", "provider": "codex", "model": "gpt-6-2-sol", "effort": "low"},
-            {"event": "select", "ref": "PR-42", "provider": "claude", "model": "claude-opus-5-5", "effort": "high"},
-            {"event": "select", "ref": "PR-42", "role": "reviewer", "provider": "codex", "model": "gpt-6-2-sol", "effort": "high"},
-        ])
-        _, lines = self.history(last=1)
-        self.assertEqual([l.split(";")[0] for l in lines[:-1]], ["PR-42: codex:gpt-6-2-sol @ high", "PR-42: claude:claude-opus-5-5 @ high"])
-        self.assertTrue(lines[-1].startswith("ok: 1 ref(s);"))
-        _, lines = self.history(last=2)
-        self.assertEqual(len(lines) - 1, 3)
-        self.assertTrue(lines[-1].startswith("ok: 2 ref(s);"))
-
-    def test_ref_filter_and_last(self):
-        _, lines = self.history(ref="PR-1")
-        self.assertEqual([l.split(":")[0] for l in lines], ["PR-1", "ok"])
-        self.assertEqual(lines[-1], "ok: 1 ref(s); 0 pending follow-up(s)")
-        _, lines = self.history(last=1)
-        self.assertEqual(lines[0].split(":")[0], "PR-2")
-        self.assertEqual(lines[-1].split(";")[0], "ok: 1 ref(s)")
-
-    def test_open_item_has_no_outcome_yet(self):
-        self.write_ledger(self.ENTRIES[:1])
-        _, lines = self.history()
-        self.assertEqual(lines[0], "PR-1: claude:claude-opus-5-5 @ high; reviewer none; open; provisional")
-
-    def test_a_new_select_starts_a_clean_attempt(self):
-        retry = {"event": "select", "ref": "PR-2", "provider": "claude", "model": "claude-sonnet-5-5", "effort": "low"}
-        self.write_ledger(self.ENTRIES + [retry])
-        _, lines = self.history(ref="PR-2")
-        self.assertEqual(lines[0], "PR-2: claude:claude-sonnet-5-5 @ low; reviewer none; open; pending resume")
-        self.write_ledger(self.ENTRIES + [dict(retry, reviewer="codex:gpt-6-2-sol")])  # a select may carry its own reviewer
-        self.assertIn("reviewer codex:gpt-6-2-sol; open", self.history(ref="PR-2")[1][0])
-
-    def test_last_counts_pending_follow_ups_only_for_the_shown_refs(self):
-        _, lines = self.history(last=1)  # PR-2 only; PR-9's follow-up is not shown
-        self.assertEqual(lines[-1], "ok: 1 ref(s); 1 pending follow-up(s); 1 ledger entry has no ref (log with --ref to track them)")
-
-    def test_ledger_refs_are_cleaned_when_read(self):
-        self.write_ledger([{"event": "select", "ref": "/home/someone/work/PR-1", "provider": "p", "model": "m", "effort": "high"}])
-        _, lines = self.history()
-        self.assertTrue(lines[0].startswith("PR-1: p:m @ high"), lines)
-        self.assertNotIn("/home", "\n".join(lines))
-
-    def test_provisional_flag_help_says_when_to_use_it(self):
-        sub = next(a for a in orch.build_parser()._actions if a.dest == "cmd").choices["log"]
-        text = next(a.help for a in sub._actions if "--provisional" in a.option_strings)
-        self.assertIn("below the required tier", text)
-
-    def test_unknown_ref_is_an_error_with_an_action(self):
-        rc, lines = self.history(ref="PR-404")
-        self.assertEqual(rc, 1)
-        self.assertEqual(lines[0], "error: no ledger entry or follow-up for ref PR-404")
-        self.assertRegex(lines[-1], r"^error: 1 problem\(s\); action: ")
-
-    def test_missing_ledger_and_assets_is_an_empty_ok(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            rc, out = _run(orch.history_cmd, _hist(os.path.join(tmp, "none.jsonl"), assets=os.path.join(tmp, "none.yaml")))
-        self.assertEqual((rc, out), (0, "ok: 0 ref(s); 0 pending follow-up(s)\n"))
-
-    def test_compact_caps_the_list_and_full_shows_all(self):
-        self.write_ledger([{"event": "select", "ref": "item-%02d" % i, "provider": "p", "model": "m", "effort": "high"} for i in range(25)])
-        _, lines = self.history(full=False)
-        self.assertEqual(len(lines), 12)  # 10 refs, the `… N more` line, the summary
-        self.assertEqual(lines[10], "… 17 more (rerun with --full)")
-        _, lines = self.history(full=True)
-        self.assertEqual(len(lines), 28)  # 25 refs, the PR-2 and PR-9 follow-ups (no ledger entry), then the summary
-
-    def test_ledger_privacy_paths_in_refs_are_already_stripped(self):
-        self.write_ledger([{"event": "select", "ref": "PR-1", "provider": "p", "model": "m", "effort": "high"}])
-        _, lines = self.history(ref="/home/someone/work/PR-1")
-        self.assertTrue(lines[0].startswith("PR-1: "), lines)
-
-
 class TestScopeCommand(unittest.TestCase):
     """`orch.py scope` compares the diff to the brief's budget and flags manifests and strays."""
 
@@ -5030,7 +4777,7 @@ class TestSelectIdFormats(unittest.TestCase):
 
 
 class TestClassifyAndOrchestratorRole(unittest.TestCase):
-    """`orch.py classify`, `select --role orchestrator`, `preferences.orchestrator`, `coordinator`, and ledger extensions."""
+    """`orch.py classify`, `select --role orchestrator`, `preferences.orchestrator`, `coordinator`."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -5337,90 +5084,6 @@ class TestClassifyAndOrchestratorRole(unittest.TestCase):
         self.assertEqual(rc3, 1, out3)
         self.assertIn("coordinator", out3)
 
-    def test_log_role_rubric_requested_effective_mismatch_and_history(self):
-        ledger = os.path.join(self.tmp.name, "ledger.jsonl")
-        base_log = dict(
-            assets=self.assets,
-            ledger=ledger,
-            now="2026-11-20T21:00:00Z",
-            event="select",
-            complexity="hard",
-            risk="medium",
-            ui=False,
-            surface="conversation",
-            provider="antigravity",
-            model="gemini-4-neon",
-            effort="high",
-            reviewer=None,
-            outcome=None,
-            findings=None,
-            repo="demo",
-            provisional=False,
-            ref="ORCH-1",
-            failure_class=None,
-        )
-        rc, out = _run(
-            orch.log_cmd,
-            _Args(
-                **base_log,
-                role="orchestrator",
-                rubric="size=2,uncertainty=1,deps=2,consequences=1,verification=1,coordination=2",
-                requested="antigravity:gemini-4-argon@high",
-                effective="antigravity:gemini-4-neon@high",
-            ),
-        )
-        self.assertEqual(rc, 0, out)
-        lines = out.strip().splitlines()
-        self.assertEqual(
-            lines[0],
-            "warning: effective antigravity:gemini-4-neon@high differs from requested antigravity:gemini-4-argon@high; check the thread settings",
-        )
-        self.assertTrue(lines[1].startswith("logged select"), out)
-
-        with open(ledger, encoding="utf-8") as fh:
-            row = json.loads(fh.read().strip())
-        self.assertEqual(row["role"], "orchestrator")
-        self.assertEqual(
-            row["rubric"],
-            {"size": 2, "uncertainty": 1, "deps": 2, "consequences": 1, "verification": 1, "coordination": 2},
-        )
-        self.assertEqual(row["requested"], "antigravity:gemini-4-argon@high")
-        self.assertEqual(row["effective"], "antigravity:gemini-4-neon@high")
-        self.assertTrue(row["mismatch"])
-
-        rc_h, out_h = _run(orch.history_cmd, _hist(ledger, assets=self.assets))
-        self.assertEqual(rc_h, 0, out_h)
-        self.assertIn("role orchestrator", out_h)
-        self.assertIn("effective differs", out_h)
-
-        # Implementer role with matching requested/effective omits role label and mismatch
-        rc_ok, out_ok = _run(
-            orch.log_cmd,
-            _Args(
-                **{**base_log, "ref": "IMPL-1"},
-                role="implementer",
-                rubric=None,
-                requested="antigravity:gemini-4-neon@high",
-                effective="antigravity:gemini-4-neon@high",
-            ),
-        )
-        self.assertEqual(rc_ok, 0, out_ok)
-        self.assertNotIn("warning:", out_ok)
-        rc_h2, out_h2 = _run(orch.history_cmd, _hist(ledger, assets=self.assets, ref="IMPL-1"))
-        self.assertEqual(rc_h2, 0, out_h2)
-        self.assertNotIn("role implementer", out_h2)
-        self.assertNotIn("effective differs", out_h2)
-
-        # Validation failures
-        for bad_kw in (
-            {"rubric": "size=2,uncertainty=1"},
-            {"rubric": "size=3,uncertainty=1,deps=2,consequences=1,verification=1,coordination=2"},
-            {"requested": "no-provider@high"},
-            {"effective": "codex:gpt-6-2-sol"},
-        ):
-            rc_b, _ = _run(orch.log_cmd, _Args(**{**base_log, "role": None, "rubric": None, "requested": None, "effective": None, **bad_kw}))
-            self.assertEqual(rc_b, 1, bad_kw)
-
     def test_non_string_tier_value_does_not_crash(self):
         ap = os.path.join(self.tmp.name, "list-tier.yaml")
         _write(ap, "version: 1\npreferences:\n  orchestrator:\n    tiers: {2: [T3]}\nproviders:\n  - id: codex\n    status: ok\n")
@@ -5476,29 +5139,6 @@ class TestClassifyAndOrchestratorRole(unittest.TestCase):
         rc_f, out_f = _run(orch.followups_cmd, _fu(ap, due=True, available=avail, full=False))
         self.assertEqual(rc_f, 0, out_f)
         _assert_none_due(self, out_f)
-
-    def test_log_requested_effective_normalization_and_select_format(self):
-        ledger = os.path.join(self.tmp.name, "norm-ledger.jsonl")
-        rc, out = _run(
-            orch.log_cmd,
-            _Args(
-                assets=self.assets, ledger=ledger, now="2026-11-20T21:00:00Z", event="select",
-                complexity="hard", risk="low", ui=False, surface="conversation",
-                provider="claudeAgent", model="claude-opus-5-5", effort="high",
-                reviewer=None, outcome=None, findings=None, repo="demo", provisional=False,
-                ref="NORM-1", failure_class=None, role=None, rubric=None,
-                requested="claudeAgent/claude-opus-5-5 @ high",
-                effective="ClaudeAgent:Claude Opus 5.5@HIGH",
-            ),
-        )
-        self.assertEqual(rc, 0, out)
-        self.assertIn("warning: effective ClaudeAgent:", out)
-        with open(ledger, encoding="utf-8") as fh:
-            row = json.loads(fh.read().strip())
-        self.assertEqual(row["role"], "implementer")
-        self.assertEqual(row["requested"], "claudeAgent:claude-opus-5-5@high")  # the provider id stays verbatim
-        self.assertEqual(row["effective"], "ClaudeAgent:claude-opus-5-5@high")
-        self.assertTrue(row["mismatch"])  # the provider instance is an exact harness ID
 
     def test_select_warns_on_ignored_other_role_flags_and_equal_score_rung(self):
         rc1, out1 = self._orch_sel("codex:gpt-6-2-sol", coordination=1, complexity="hard", ui=True, below_tier="wait")
@@ -6995,7 +6635,7 @@ class TestLaunchSpec(unittest.TestCase):
 
 
 class TestQualityEscalation(unittest.TestCase):
-    """`orch.py escalate`, `log --unflagged`, `select --role orchestrator --phase`, `history --by`, and their preferences."""
+    """`orch.py escalate`, `select --role orchestrator --phase`, and their preferences."""
 
     PROVIDERS = (
         "providers:\n"
@@ -7237,17 +6877,6 @@ class TestQualityEscalation(unittest.TestCase):
         rc2, lines2 = self.esc("antigravity:gemini-4-neon@high", "antigravity:gemini-4-neon,claudeAgent:claude-opus-5-5", role="orchestrator")
         self.assertEqual(rc2, 2, lines2)
 
-    # ---------- log --unflagged ----------
-    def test_log_records_unflagged_only_when_given(self):
-        args = dict(assets=self.assets, ledger=self.ledger, now="2026-11-20T21:00:00Z", event=None, complexity="hard", risk="high",
-                    ui=False, provider="codex", model="gpt-6-2-sol", effort="high", reviewer=None, outcome="ok", findings=4,
-                    repo="demo", provisional=False, role="orchestrator", rubric=None, requested=None, effective=None)
-        self.assertEqual(_run(orch.log_cmd, _Args(**args, unflagged=3))[0], 0)
-        self.assertEqual(_run(orch.log_cmd, _Args(**args))[0], 0)
-        rows = self.rows()
-        self.assertEqual(rows[0]["unflagged"], 3)
-        self.assertNotIn("unflagged", rows[1])
-
     # ---------- select --role orchestrator --phase ----------
     def phase(self, phase, current, assets=None, avail="antigravity:gemini-4-neon,claudeAgent:claude-opus-5-5", **kw):
         rc, out = _run(orch.select, _sel(assets or self.assets, avail, role="orchestrator", coordination=2, complexity=None,
@@ -7290,58 +6919,6 @@ class TestQualityEscalation(unittest.TestCase):
                                          current="codex:gpt-6-2-sol@high", full=False))
         self.assertEqual(rc, 0, out)
         self.assertIn("note: ignored for --role implementer: --phase, --current", out)
-
-    # ---------- history --by ----------
-    def by(self, role="implementer", by="model,effort", full=False, **kw):
-        rc, out = _run(orch.history_cmd, _Args(ledger=self.ledger, assets=self.assets, ref=None, last=None, now="2026-11-20T21:00:00Z",
-                                               full=full, role=role, by=by, **kw))
-        return rc, out.rstrip("\n").split("\n")
-
-    def test_history_by_model_effort_aggregates_attempts(self):
-        sol = {"provider": "codex", "model": "gpt-6-2-sol"}
-        self.seed(
-            {"event": "select", "ref": "PR-1", **sol, "effort": "medium"},
-            {"event": "complete", "ref": "PR-1", **sol, "effort": "medium", "outcome": "rework", "findings": 4},
-            {"event": "escalate", "ref": "PR-1", "role": "implementer", "from": "codex:gpt-6-2-sol@medium", "to": "codex:gpt-6-2-sol@high", "cause": "rework"},
-            {"event": "select", "ref": "PR-1", **sol, "effort": "high"},
-            {"event": "complete", "ref": "PR-1", **sol, "effort": "high", "outcome": "ok", "findings": 1},
-            {"event": "select", "ref": "PR-2", **sol, "effort": "medium", "role": "implementer"},
-            {"event": "complete", "ref": "PR-2", **sol, "effort": "medium", "outcome": "ok", "findings": 0},
-            {"event": "select", "ref": "PR-3", "provider": "claude", "model": "Claude Opus 5.5", "effort": "high"},
-            {"event": "complete", "ref": "PR-3", "provider": "claude", "model": "claude-opus-5-5", "effort": "high", "outcome": "ok", "findings": 2},
-            {"event": "select", "ref": "PR-1", "role": "reviewer", "provider": "claude", "model": "claude-opus-5-5", "effort": "high"},
-            {"event": "select", "ref": "PR-1", "role": "orchestrator", "provider": "antigravity", "model": "gemini-4-neon", "effort": "medium"},
-            {"event": "complete", "ref": "PR-1", "role": "orchestrator", "provider": "antigravity", "model": "gemini-4-neon", "effort": "medium",
-             "outcome": "ok", "findings": 3, "unflagged": 1},
-            {"event": "complete", "ref": "PR-4", "provider": "mystery", "model": "m1", "effort": "low", "outcome": "rework"},
-        )
-        rc, lines = self.by()
-        self.assertEqual(rc, 0, lines)
-        self.assertEqual(lines, [
-            "codex:gpt-6-2-sol@medium: 2 item(s); rework 50%; findings avg 2.0; escalations 1; cost normal",
-            "claude:claude-opus-5-5@high: 1 item(s); rework 0%; findings avg 2.0; escalations 0; cost expensive",
-            "codex:gpt-6-2-sol@high: 1 item(s); rework 0%; findings avg 1.0; escalations 0; cost normal",
-            "mystery:m1@low: 1 item(s); rework 100%; findings avg n/a; escalations 0; cost ?",
-            "ok: 4 combination(s) for role implementer",
-        ])
-        rc, lines = self.by(role="orchestrator")
-        self.assertEqual(lines, [
-            "antigravity:gemini-4-neon@medium: 1 item(s); rework 0%; findings avg 3.0; unflagged avg 1.0; escalations 0; cost normal",
-            "ok: 1 combination(s) for role orchestrator",
-        ])
-
-    def test_history_by_caps_and_validates(self):
-        self.seed(*({"event": "select", "ref": "item-%02d" % i, "provider": "claude", "model": "m%02d" % i, "effort": "high"} for i in range(15)))
-        rc, lines = self.by()
-        self.assertEqual(rc, 0, lines)
-        self.assertEqual(len(lines), 12)
-        self.assertEqual(lines[-2:], ["… 5 more (rerun with --full)", "ok: 15 combination(s) for role implementer"])
-        self.assertEqual(len(self.by(full=True)[1]), 16)
-        rc, lines = self.by(role=None)
-        self.assertEqual(rc, 1, lines)
-        self.assertTrue(lines[-1].startswith("error: 1 problem(s); action: rerun history with --role"), lines)
-        rc, lines = self.by(by="model")
-        self.assertEqual(rc, 1, lines)
 
     # ---------- fix round: unscored rungs, reviewer independence, --approved ----------
     def test_unscored_current_rung_never_steps_down(self):
@@ -7430,25 +7007,6 @@ class TestQualityEscalation(unittest.TestCase):
         self.assertIn("escalation cap: at most 2 escalations; never step down mid-phase",
                       orch._build_launch_header("orchestrator", cand, [cand], None, 2, {}, ws, "r", "hard", "low"))
 
-    def test_history_by_rework_rate_effortless_rows_and_catalog(self):
-        cat = os.path.join(self.dir, "cat.yaml")
-        _write(cat, "index_versions: {aa: 1}\nemergency_efforts: [max]\nmodels:\n"
-                    "  - {id: m1, name: M1, family: x, cost: cheap, rating: rated, source: aa, scores: {low: 30}}\n")
-        self.seed(
-            {"event": "complete", "ref": "PR-1", "provider": "p", "model": "m1", "effort": "low", "outcome": "rework"},
-            {"event": "select", "ref": "PR-2", "provider": "p", "model": "m1", "effort": "low"},
-            {"event": "complete", "ref": "PR-2", "provider": "p", "model": "m1", "effort": "low", "outcome": "failed"},
-            {"event": "complete", "ref": "PR-3", "provider": "p", "model": "m1", "effort": "low", "outcome": "ok"},
-            {"event": "select", "ref": "PR-4", "provider": "p", "model": "m1"},
-        )
-        rc, lines = self.by(catalog=cat)
-        self.assertEqual(rc, 0, lines)
-        self.assertEqual(lines, [
-            "p:m1@low: 3 item(s); rework 50%; findings avg n/a; escalations 0; cost cheap",
-            "p:m1@?: 1 item(s); rework n/a; findings avg n/a; escalations 0; cost cheap",
-            "ok: 2 combination(s) for role implementer",
-        ])
-
     # ---------- check ----------
     def test_check_validates_escalation_and_phase_preferences(self):
         bad = self.prefs("  escalation: {findings: 0, max: 4}\n  orchestrator:\n    unflagged_findings: x\n    phase_effort: maybe\n")
@@ -7462,136 +7020,6 @@ class TestQualityEscalation(unittest.TestCase):
         notmap = self.prefs("  escalation: 3\n")
         rc, out = _run(orch.check, _Args(assets=notmap, catalog=CATALOG_PATH, now="2026-11-20T21:00:00Z", lockfile="", full=True))
         self.assertEqual(rc, 1, out)
-
-
-class TestLedgerProviderIdsDuplicatesAndAvailableFile(unittest.TestCase):
-    """Verbatim provider ids in the ledger, the duplicate-`complete` warning, and `--available @file`."""
-
-    LOG = dict(now="2026-11-20T21:00:00Z", event="select", complexity="hard", risk="low", ui=False, surface="subagent",
-               provider="claudeAgent_secondary_01", model="claude-opus-5-5", effort="high", reviewer=None, outcome=None,
-               findings=None, repo="demo", provisional=False, ref=None, failure_class=None, role=None, rubric=None,
-               requested=None, effective=None)
-
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.dir = tmp.name
-        self.assets = os.path.join(self.dir, "assets.yaml")
-        self.ledger = os.path.join(self.dir, "ledger.jsonl")
-        _write(self.assets, "version: 1\nproviders:\n  - id: claudeAgent_secondary_01\n    status: ok\n  - id: codex\n    status: ok\n")
-
-    def log(self, **kw):
-        return _run(orch.log_cmd, _Args(**{**self.LOG, "assets": self.assets, "ledger": self.ledger, "catalog": CATALOG_PATH, **kw}))
-
-    def rows(self):
-        with open(self.ledger, encoding="utf-8") as fh:
-            return [json.loads(line) for line in fh if line.strip()]
-
-    def cli(self, *args):
-        proc = run_cli(ORCH, *args, "--assets", self.assets, "--catalog", CATALOG_PATH, "--now", "2026-11-20T21:00:00Z",
-                       capture_output=True, text=True, cwd=self.dir)
-        return proc.returncode, proc.stdout
-
-    def avail_file(self, text, name="avail.txt"):
-        path = os.path.join(self.dir, name)
-        _write(path, text)
-        return "@" + path
-
-    # ---------- verbatim provider ids ----------
-    def test_requested_effective_keep_the_provider_id_verbatim(self):
-        rc, out = self.log(requested="  claudeAgent_secondary_01:Claude Opus 5.5@HIGH ", effective="claudeAgent_secondary_01/claude-opus-5-5 @ high")
-        self.assertEqual(rc, 0, out)
-        self.assertEqual(out.strip().splitlines(), [f"logged select (demo) -> {self.ledger}"])
-        row = self.rows()[0]
-        self.assertEqual(row["requested"], "claudeAgent_secondary_01:claude-opus-5-5@high")
-        self.assertEqual(row["effective"], "claudeAgent_secondary_01:claude-opus-5-5@high")
-        self.assertNotIn("mismatch", row)
-
-    def test_mismatch_compares_exact_provider_instances(self):
-        rc, out = self.log(requested="claudeAgent_secondary_01:claude-opus-5-5@high", effective="claudeagent-secondary-01:claude-opus-5-5@high")
-        self.assertEqual((rc, "warning:" in out), (0, True), out)
-        rc, out = self.log(requested="claudeAgent_secondary_01:claude-opus-5-5@high", effective="claudeAgent:claude-opus-5-5@high")
-        self.assertIn("warning: effective claudeAgent:claude-opus-5-5@high differs from requested claudeAgent_secondary_01:claude-opus-5-5@high", out)
-        self.assertTrue(self.rows()[-1]["mismatch"])
-
-    def test_escalate_rows_keep_the_provider_id_verbatim(self):
-        rc, out = _run(orch.escalate_cmd, _Args(
-            assets=self.assets, catalog=CATALOG_PATH, now="2026-11-20T21:00:00Z", ledger=self.ledger, role="implementer", ref="PR-7",
-            current="Codex:gpt-6-2-sol@medium", cause="rework", available="Codex:gpt-6-2-sol", findings=None, complexity="standard", risk="low",
-            coordination=None, implementer=None, dry_run=False, repo="demo", full=False, approved=False, to=None))
-        self.assertEqual(rc, 0, out)
-        row = self.rows()[0]
-        self.assertEqual((row["from"], row["to"]), ("Codex:gpt-6-2-sol@medium", "Codex:gpt-6-2-sol@high"))
-
-    def test_history_by_groups_old_lowercase_and_new_verbatim_rows(self):
-        sol = {"model": "gpt-6-2-sol", "effort": "medium"}
-        with open(self.ledger, "w", encoding="utf-8") as fh:
-            for e in ({"event": "select", "ref": "A", "provider": "claudeagent-secondary-01", "model": "claude-opus-5-5", "effort": "high"},
-                      {"event": "complete", "ref": "A", "provider": "claudeagent-secondary-01", "model": "claude-opus-5-5", "effort": "high", "outcome": "ok", "findings": 1},
-                      {"event": "select", "ref": "B", "provider": "claudeAgent_secondary_01", "model": "claude-opus-5-5", "effort": "high"},
-                      {"event": "complete", "ref": "B", "provider": "claudeAgent_secondary_01", "model": "claude-opus-5-5", "effort": "high", "outcome": "rework", "findings": 3},
-                      {"event": "escalate", "ref": "B", "role": "implementer", "from": "claudeAgent_secondary_01:claude-opus-5-5@high",
-                       "to": "claudeAgent_secondary_01:claude-opus-5-5@xhigh", "cause": "rework"},
-                      {"event": "select", "ref": "C", "provider": "codex", **sol}):
-                fh.write(json.dumps(e) + "\n")
-        rc, out = _run(orch.history_cmd, _Args(ledger=self.ledger, assets=self.assets, catalog=CATALOG_PATH, ref=None, last=None,
-                                               full=True, role="implementer", by="model,effort"))
-        self.assertEqual(rc, 0, out)
-        self.assertEqual(out.splitlines(), [
-            "claudeAgent_secondary_01:claude-opus-5-5@high: 2 item(s); rework 50%; findings avg 2.0; escalations 1; cost expensive",
-            "codex:gpt-6-2-sol@medium: 1 item(s); rework n/a; findings avg n/a; escalations 0; cost normal",
-            "ok: 2 combination(s) for role implementer",
-        ])
-
-    # ---------- duplicate complete ----------
-    def test_second_complete_for_an_attempt_warns_but_logs(self):
-        self.log(ref="PR-9")
-        self.assertNotIn("warning:", self.log(ref="PR-9", event="complete", outcome="rework")[1])
-        rc, out = self.log(ref="PR-9", event="complete", outcome="ok")
-        self.assertEqual(rc, 0, out)
-        self.assertEqual(out.splitlines(), [
-            "warning: PR-9 (implementer) already has a complete for this attempt (outcome rework); history keeps the latest — "
-            "log one complete per attempt, after the review gate",
-            f"logged complete (demo) -> {self.ledger}",
-        ])
-        self.assertEqual(len(self.rows()), 3)
-        # a role has its own attempt; a new select starts a new attempt; no --ref means nothing to match
-        self.log(ref="PR-9", role="reviewer", requested="codex:gpt-6-2-sol@medium", effective="codex:gpt-6-2-sol@medium")
-        self.assertNotIn("warning:", self.log(ref="PR-9", event="complete", outcome="ok", role="reviewer")[1])
-        self.log(ref="PR-9")
-        self.assertNotIn("warning:", self.log(ref="PR-9", event="complete", outcome="ok")[1])
-        self.assertNotIn("warning:", self.log(event="complete", outcome="ok")[1])
-        self.assertNotIn("warning:", self.log(event="complete", outcome="ok")[1])
-
-    # ---------- --available @file ----------
-    def test_available_file_for_select_escalate_and_launch(self):
-        avail = self.avail_file("# discovery\ncodex:gpt-6-2-sol, claude:claude-opus-5-5  # inline note\n\n\nantigravity:gemini-4-neon\n")
-        rc, out = self.cli("select", "--complexity", "standard", "--risk", "low", "--available", avail)
-        self.assertEqual(rc, 0, out)
-        self.assertEqual(out.strip().splitlines()[-1], self.cli("select", "--complexity", "standard", "--risk", "low", "--available",
-                                                                "codex:gpt-6-2-sol,claude:claude-opus-5-5,antigravity:gemini-4-neon")[1].strip().splitlines()[-1])
-        rc, out = self.cli("escalate", "--role", "implementer", "--ref", "PR-1", "--current", "codex:gpt-6-2-sol@medium", "--cause", "rework",
-                           "--complexity", "standard", "--risk", "low", "--available", avail, "--ledger", self.ledger)
-        self.assertEqual(rc, 0, out)
-        self.assertIn("escalate: implementer codex/gpt-6-2-sol @ medium -> ", out)
-        _write(os.path.join(self.dir, "brief.md"), "GOAL: ship it.\n")
-        _write(os.path.join(self.dir, "t.launch.yaml"),
-               "version: 1\nrole: orchestrator\ntitle: t\nrepo: o/r\nbrief: brief.md\n"
-               "rubric: {size: 2, uncertainty: 1, deps: 2, consequences: 1, verification: 1, coordination: 2}\nladder: auto\n"
-               "workspace: {strategy: worktree, base: origin/main, children: shared}\n")
-        rc, out = self.cli("launch", os.path.join(self.dir, "t.launch.yaml"), "--available", avail, "--no-probe")
-        self.assertEqual(rc, 0, out)
-        self.assertNotIn("available:", out)
-
-    def test_unreadable_available_file_names_the_path(self):
-        missing = os.path.join(self.dir, "nope.txt")
-        for cmd in (("select", "--complexity", "standard", "--risk", "low"), ("check",)):
-            rc, out = self.cli(*cmd, "--available", "@" + missing)
-            self.assertEqual(rc, 1, out)
-            lines = out.strip().splitlines()
-            self.assertEqual(lines[0], f"error: --available file {missing} is not readable")
-            self.assertTrue(lines[-1].startswith("error: 1 problem(s); action: fix --available "), lines)
-            self.assertTrue(lines[-1].endswith(f"and rerun {cmd[0]}"), lines)
 
 
 class TestRetroSelectionRules(unittest.TestCase):
@@ -7954,18 +7382,6 @@ class TestCrossFamilyReviewFixes(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertIn("phase effort: review -> codex/gpt-6-1-terra @ medium", out)
 
-    # Finding 5: history --by normalises provider and model even when effort is missing (@?)
-    def test_f5_history_by_merges_effortless_provider_and_model_spellings(self):
-        with open(self.ledger, "w", encoding="utf-8") as fh:
-            for row in ({"event": "select", "ref": "PR-1", "provider": "claudeAgent", "model": "Claude Opus 5.5"},
-                        {"event": "select", "ref": "PR-2", "provider": "claudeagent", "model": "claude-opus-5-5"}):
-                fh.write(json.dumps(row) + "\n")
-        rc, out = _run(orch.history_cmd, _Args(ledger=self.ledger, assets=self.assets, ref=None, last=None, now=self.NOW,
-                                               full=False, role="implementer", by="model,effort"))
-        self.assertEqual(rc, 0, out)
-        self.assertIn("claudeagent:claude-opus-5-5@?: 2 item(s)", out)
-        self.assertIn("ok: 1 combination(s) for role implementer", out)
-
     # Findings 6, 8, 9: carrier resume needs, second pre-probe individual lock, find_usable_in_assets ignores carriers
     def test_legacy_carrier_named_resume_need_still_matches_its_model(self):
         cat = orch.load_file(os.path.join(os.path.dirname(orch.__file__), "..", "catalog.yaml"))
@@ -8257,113 +7673,6 @@ class TestLandCheck(unittest.TestCase):
         self.assertIn("(×2)", out)
 
 
-class TestLogInheritWarningsAndCapabilities(unittest.TestCase):
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.dir = tmp.name
-        self.assets = os.path.join(self.dir, "assets.yaml")
-        self.ledger = os.path.join(self.dir, "ledger.jsonl")
-        _write(self.assets, "version: 1\nproviders:\n  - id: claudeAgent\n    status: ok\n  - id: codex\n    status: ok\n")
-
-    def cli(self, *args):
-        extra = [] if args[0] == "log" else ["--catalog", CATALOG_PATH]
-        p = run_cli(ORCH, *args, "--assets", self.assets, *extra, "--now", "2026-11-20T21:00:00Z",
-                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, cwd=self.dir)
-        return p.returncode, p.stdout
-
-    def rows(self):
-        with open(self.ledger, encoding="utf-8") as fh:
-            return [json.loads(line) for line in fh if line.strip()]
-
-    def test_complete_inherits_from_select_and_explicit_wins(self):
-        rc, out = self.cli("log", "--ledger", self.ledger, "--event", "select", "--ref", "PR-10",
-                           "--complexity", "hard", "--risk", "high", "--provider", "codex", "--model", "gpt-6-2-sol",
-                           "--effort", "high", "--surface", "conversation", "--repo", "/tmp/my-repo",
-                           "--rubric", "size=2,uncertainty=1,deps=1,consequences=2,verification=1,coordination=1",
-                           "--requested", "codex:gpt-6-2-sol@high", "--effective", "codex:gpt-6-2-sol@high")
-        self.assertEqual(rc, 0, out)
-        self.assertNotIn("warning:", out)
-        # Compact complete omits note: inherited; explicit --effort overrides select's effort
-        rc, out = self.cli("log", "--ledger", self.ledger, "--event", "complete", "--ref", "PR-10",
-                           "--outcome", "ok", "--findings", "0", "--effort", "xhigh", "--repo", "my-repo")
-        self.assertEqual(rc, 0, out)
-        self.assertNotIn("inherited", out)
-        self.assertNotIn("warning:", out)
-        row = self.rows()[-1]
-        self.assertEqual((row["complexity"], row["risk"], row["provider"], row["model"], row["effort"]),
-                         ("hard", "high", "codex", "gpt-6-2-sol", "xhigh"))
-        self.assertEqual((row["surface"], row["repo"]), ("conversation", "my-repo"))
-        self.assertEqual(row["rubric"]["consequences"], 2)
-        # --full prints note: inherited ...
-        rc, out = self.cli("log", "--ledger", self.ledger, "--event", "select", "--ref", "PR-11",
-                           "--complexity", "standard", "--risk", "low", "--provider", "codex", "--model", "gpt-6-2-sol",
-                           "--effort", "medium", "--requested", "codex:gpt-6-2-sol@medium", "--effective", "codex:gpt-6-2-sol@medium")
-        self.assertEqual(rc, 0, out)
-        rc, out = self.cli("log", "--ledger", self.ledger, "--event", "complete", "--ref", "PR-11", "--outcome", "ok", "--full")
-        self.assertEqual(rc, 0, out)
-        self.assertIn("note: inherited complexity, risk, provider, model, effort, surface from the select of PR-11 (implementer)", out)
-
-    def test_select_missing_flags_errors_and_logs_nothing(self):
-        rc, out = self.cli("log", "--ledger", self.ledger, "--event", "select", "--complexity", "standard")
-        self.assertEqual(rc, 1, out)
-        self.assertIn("action: rerun log with ", out)
-        self.assertFalse(os.path.exists(self.ledger))
-
-    def test_incomplete_row_warnings_and_quota_inference(self):
-        # A selection receipt can be recorded before the dispatch is observed.
-        rc, out = self.cli("log", "--ledger", self.ledger, "--event", "select", "--ref", "W-1",
-                           "--complexity", "standard", "--risk", "low", "--provider", "codex", "--model", "gpt-6-2-sol", "--effort", "medium")
-        self.assertEqual(rc, 0, out)
-        self.assertNotIn("warning: post-dispatch", out)
-        # outcome quota without --failure-class infers quota + notes
-        rc, out = self.cli("log", "--ledger", self.ledger, "--event", "complete", "--ref", "W-1", "--outcome", "quota")
-        self.assertEqual(rc, 0, out)
-        self.assertIn("note: inferred --failure-class quota from --outcome quota", out)
-        self.assertEqual(self.rows()[-1]["failure_class"], "quota")
-        # outcome failed / stall without --failure-class warns
-        for outcome in ("failed", "stall"):
-            rc, out = self.cli("log", "--ledger", self.ledger, "--event", "complete", "--ref", "W-1", "--outcome", outcome)
-            self.assertEqual(rc, 0, out)
-            self.assertIn(f'warning: --outcome {outcome} logged without --failure-class; rerun orch.py failure "<error>" --ref W-1 for the flags', out)
-        # complete with all 5 flags but no earlier select warns
-        rc, out = self.cli("log", "--ledger", self.ledger, "--event", "complete", "--ref", "W-2", "--outcome", "ok",
-                           "--complexity", "standard", "--risk", "low", "--provider", "codex", "--model", "gpt-6-2-sol", "--effort", "medium")
-        self.assertEqual(rc, 0, out)
-        self.assertIn("warning: complete for W-2 (unknown) has no earlier select", out)
-
-    def test_history_reviewer_unlogged_when_findings_without_reviewer_attempt(self):
-        with open(self.ledger, "w", encoding="utf-8") as fh:
-            for e in (
-                {"event": "select", "ref": "R-1", "role": "implementer", "provider": "codex", "model": "gpt-6-2-sol", "effort": "medium"},
-                {"event": "complete", "ref": "R-1", "role": "implementer", "provider": "codex", "model": "gpt-6-2-sol", "effort": "medium", "outcome": "ok", "findings": 3},
-                {"event": "select", "ref": "R-2", "role": "implementer", "provider": "codex", "model": "gpt-6-2-sol", "effort": "medium"},
-                {"event": "complete", "ref": "R-2", "role": "implementer", "provider": "codex", "model": "gpt-6-2-sol", "effort": "medium", "outcome": "ok", "findings": 0},
-            ):
-                fh.write(json.dumps(e) + "\n")
-        rc, out = self.cli("history", "--ledger", self.ledger)
-        self.assertEqual(rc, 0, out)
-        self.assertIn("R-1: codex:gpt-6-2-sol @ medium; reviewer unlogged; ok, 3 finding(s)", out)
-        self.assertIn("R-2: codex:gpt-6-2-sol @ medium; reviewer none; ok, 0 finding(s)", out)
-
-    def test_available_reads_t3_capabilities_json(self):
-        caps = {
-            "providers": [
-                {"providerInstanceId": "codex", "canRunChildTask": True, "models": [{"id": "gpt-6-2-sol"}, {"id": "gpt-6-luna"}]},
-                {"providerInstanceId": "disabled-p", "canRunChildTask": True, "disabled": True, "models": [{"id": "gpt-6-2-sol"}]},
-                {"providerInstanceId": "no-child", "canRunChildTask": False, "models": [{"id": "claude-opus-5-5"}]},
-                {"providerInstanceId": "empty-m", "canRunChildTask": True, "models": []},
-            ]
-        }
-        caps_path = os.path.join(self.dir, "caps.json")
-        _write(caps_path, json.dumps(caps))
-        rc, out = self.cli("select", "--complexity", "standard", "--risk", "low", "--available", "@" + caps_path)
-        self.assertEqual(rc, 0, out)
-        self.assertIn("codex/gpt-6-2-sol", out)
-        self.assertNotIn("claude-opus-5-5", out)
-
-
-
 class TestPlanCheck(unittest.TestCase):
     """orch.py plan-check: a plan's "Current state" section stays bounded and history lives in <slug>.log.md."""
 
@@ -8457,260 +7766,6 @@ class TestPlanCheck(unittest.TestCase):
         rc, out = self._check(os.path.join(self.tmp.name, "nope.md"))
         self.assertEqual(rc, 1, out)
         self.assertTrue(out.strip().splitlines()[-1].startswith("action: rebuild the plan file"), out)
-
-
-class TestRetroLoop(unittest.TestCase):
-    """log --event friction|retro and retro-check: when to run a retro for a repo (references/improvement.md)."""
-
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.ledger = os.path.join(self.tmp.name, "ledger.jsonl")
-
-    def cli(self, *args):
-        p = run_cli(ORCH, *args, "--ledger", self.ledger, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                    universal_newlines=True, cwd=self.tmp.name)
-        return p.returncode, p.stdout
-
-    def friction(self, sev="P2", repo="my-app", cat="tool-economy", note="polled gh pr checks"):
-        return self.cli("log", "--event", "friction", "--repo", repo, "--ref", "PR-1", "--category", cat, "--severity", sev, "--note", note)
-
-    def rows(self):
-        with open(self.ledger, encoding="utf-8") as fh:
-            return [json.loads(x) for x in fh]
-
-    def last(self, out):
-        return out.strip().splitlines()[-1]
-
-    def test_friction_row_keeps_only_the_contract_fields(self):
-        rc, out = self.friction(repo="/home/u/src/my-app", note="read /home/u/.cache/x/run.log\n token ghp_abcdefghijklmnopqr " + "z" * 200)
-        self.assertEqual(rc, 0, out)
-        self.assertIn("note: --note redacted", out)
-        (row,) = self.rows()
-        self.assertEqual({k: row[k] for k in ("event", "repo", "ref", "category", "severity")},
-                         {"event": "friction", "repo": "my-app", "ref": "PR-1", "category": "tool-economy", "severity": "P2"})
-        self.assertNotIn("/home", row["note"])
-        self.assertNotIn("ghp_", row["note"])
-        self.assertIn("run.log", row["note"])
-        self.assertLessEqual(len(row["note"]), orch.NOTE_MAX)
-
-    def test_note_redacts_windows_paths_secret_values_and_prompt_text(self):
-        # Review of #46: these three survived into the ledger verbatim.
-        note = r"C:\Users\demo\report.log unreadable; DB_PASSWORD=demo-password set; P0/P1 rows; prompt: summarize the plan for user"
-        rc, out = self.friction(note=note)
-        self.assertEqual(rc, 0, out)
-        kept = self.rows()[0]["note"]
-        for leaked in ("Users", "demo-password", "summarize", "for user"):
-            self.assertNotIn(leaked, kept)
-        for shown in ("report.log unreadable", "DB_PASSWORD=<redacted>", "P0/P1 rows", "<prompt redacted>"):
-            self.assertIn(shown, kept)
-        for raw, want in ((r"see \\host\share\x.txt", "see x.txt"), (r"open .\logs\a.log", "open a.log"),
-                          ("ran ~/w/run.sh then /usr/bin/env", "ran run.sh then env"), ("user: do it now", "<prompt redacted>")):
-            self.assertEqual(orch._clean_note(raw)[0], want, raw)
-
-    def test_quoted_secret_value_is_redacted_whole(self):
-        # Delta review of #46: only the first word of a quoted value was redacted.
-        self.friction(note='dotenv: DB_PASSWORD="demo password with spaces" ignored; API_KEY=\'two words\' and token: "unterminated value')
-        with open(self.ledger, encoding="utf-8") as fh:
-            raw = fh.read()
-        for leaked in ("demo", "with spaces", "two words", "unterminated"):
-            self.assertNotIn(leaked, raw)
-        self.assertIn("DB_PASSWORD=<redacted> ignored; API_KEY=<redacted> and token=<redacted>", self.rows()[0]["note"])
-
-    def test_windows_repo_path_is_keyed_by_its_last_segment(self):
-        # Delta review of #46: on Linux a Windows --repo path became the key, hiding a P1 from retro-check --repo example.
-        self.friction(repo="C:\\Users\\demo\\work\\example\\", sev="P1")
-        rc, out = self.cli("retro-check", "--repo", "example")
-        self.assertTrue(self.last(out).startswith("action: run retro for example (1 new friction row(s), 1 P0/P1)"), out)
-        self.assertEqual(self.rows()[0]["repo"], "example")
-
-    def test_repos_sharing_a_long_prefix_count_separately(self):
-        # Review of #46: names cut at 40 chars shared one count, so a retro on -b hid the P1 of -a.
-        a, b = "forty-character-prefix-for-the-same-repository-a", "forty-character-prefix-for-the-same-repository-b"
-        self.friction(repo=a, sev="P1")
-        rc, out = self.cli("retro-check", "--repo", b)
-        self.assertTrue(self.last(out).startswith("ok: no retro"), out)
-        self.cli("log", "--event", "retro", "--repo", b)
-        rc, out = self.cli("retro-check", "--repo", a)
-        self.assertTrue(self.last(out).startswith(f"action: run retro for {a} (1 new"), out)
-        self.assertTrue(self.last(out).endswith("(references/improvement.md)"), out)
-        self.assertEqual({r["repo"] for r in self.rows()}, {a, b})
-
-    def test_dispatch_cap_holds_the_fourth_group_across_batches(self):
-        # Review of #46: two batch closes on one day could dispatch three groups each.
-        def dispatch(ref, now="2026-11-30T10:00:00Z"):
-            return self.cli("retro-check", "--repo", "my-app", "--dispatch", ref, "--now", now)
-        for ref in ("retro-1", "retro-2"):  # first batch
-            rc, out = dispatch(ref)
-            self.assertTrue(self.last(out).startswith(f"action: dispatch {ref} ("), out)
-        rc, out = dispatch("retro-3", "2026-11-30T15:00:00Z")  # second batch, same day
-        self.assertIn("(3/3 for my-app in 24 h)", self.last(out))
-        rc, out = dispatch("retro-4", "2026-11-30T16:00:00Z")
-        self.assertEqual(rc, 0, out)
-        self.assertEqual(self.last(out), "action: hold retro-4 for the next batch; rerun retro-check --repo my-app --dispatch retro-4 "
-                                         "after 2026-12-01T10:00+00:00")
-        rc, out = dispatch("retro-2", "2026-11-30T16:00:00Z")
-        self.assertTrue(self.last(out).startswith("action: continue retro-2: already counted on 2026-11-30T10:00:00+00:00"), out)
-        rc, out = dispatch("retro-1", "2026-11-30T16:00:00Z")  # a group from another repo never counts here
-        rc, out = self.cli("retro-check", "--repo", "project-c", "--dispatch", "retro-9", "--now", "2026-11-30T16:00:00Z")
-        self.assertTrue(self.last(out).startswith("action: dispatch retro-9 (1/3"), out)
-        rc, out = dispatch("retro-4", "2026-12-01T10:30:00Z")  # retro-1 and retro-2 left the 24 h window
-        self.assertTrue(self.last(out).startswith("action: dispatch retro-4 (2/3"), out)
-        self.assertEqual(sum(r["event"] == "dispatch" for r in self.rows()), 5)
-
-    def test_a_reservation_outside_the_window_rechecks_the_cap(self):
-        # Delta review of #46: a group recorded yesterday (a `confirm` awaiting approval) came back as a 4th dispatch today.
-        def dispatch(ref, now):
-            return self.cli("retro-check", "--repo", "my-app", "--dispatch", ref, "--now", now)
-        dispatch("retro-101", "2026-11-29T09:00:00Z")
-        for ref in ("retro-1", "retro-2", "retro-3"):
-            dispatch(ref, "2026-11-30T10:00:00Z")
-        rc, out = dispatch("retro-101", "2026-11-30T11:00:00Z")
-        self.assertTrue(self.last(out).startswith("action: hold retro-101 for the next batch"), out)
-        rc, out = dispatch("retro-101", "2026-12-01T10:30:00Z")
-        self.assertTrue(self.last(out).startswith("action: dispatch retro-101 (1/3"), out)
-
-    def test_friction_requires_ref_and_note_and_suggests_invalid_category(self):
-        rc, out = self.cli("log", "--event", "friction", "--repo", "my-app")
-        self.assertEqual(rc, 1, out)
-        self.assertEqual(self.last(out), "action: rerun log --event friction with --ref, --note")
-        self.assertFalse(os.path.exists(self.ledger))
-        rc, out = self.friction(cat="tool-econmy")
-        self.assertEqual(rc, 1, out)
-        self.assertEqual(self.last(out), "action: rerun log with --category tool-economy")
-        self.assertFalse(os.path.exists(self.ledger))
-        rc, out = self.friction(sev="P4")
-        self.assertEqual(rc, 0, out)
-        self.assertIn("--severity P3", out)
-        self.assertEqual([(row["category"], row["severity"]) for row in self.rows()], [("tool-economy", "P3")])
-
-    def test_retro_check_counts_rows_since_the_last_retro_of_that_repo(self):
-        rc, out = self.cli("retro-check", "--repo", "my-app")
-        self.assertEqual(self.last(out), "ok: no retro for my-app yet (0 new friction row(s), no P0/P1; a retro starts at 3 or any P0/P1)")
-        for _ in range(2):
-            self.friction()
-        self.friction(repo="project-c", sev="P0")
-        rc, out = self.cli("retro-check", "--repo", "my-app")
-        self.assertEqual(rc, 0, out)
-        self.assertTrue(self.last(out).startswith("ok: no retro for my-app yet (2 new"), out)
-        self.friction(cat="navigation", sev="P3")
-        rc, out = self.cli("retro-check", "--repo", "my-app")
-        self.assertIn("severity: P2 2, P3 1", out)
-        self.assertIn("category: tool-economy 2, navigation 1", out)
-        self.assertTrue(self.last(out).startswith("action: run retro for my-app (3 new friction row(s)) in a fresh session"), out)
-        self.assertTrue(self.last(out).endswith("(references/improvement.md)"), out)
-        rc, out = self.cli("log", "--event", "retro", "--repo", "my-app")
-        self.assertEqual(rc, 0, out)
-        rc, out = self.cli("retro-check", "--repo", "my-app")
-        self.assertTrue(self.last(out).startswith("ok: no retro for my-app yet (0 new"), out)
-        self.assertIn("since the retro of", out)
-        self.friction()
-        rc, out = self.cli("retro-check", "--repo", "my-app")
-        self.assertIn("1 new row(s)", out)
-
-    def test_one_p0_or_p1_row_calls_for_a_retro(self):
-        for sev, want in (("P1", "1 P0/P1"), ("P0", "2 P0/P1")):
-            self.friction(repo="project-c", sev=sev)
-            rc, out = self.cli("retro-check", "--repo", "project-c")
-            self.assertTrue(self.last(out).startswith("action: run retro for project-c ("), out)
-            self.assertIn(want, self.last(out))
-
-    def test_retro_start_is_scoped_to_the_repo_and_a_finish_closes_it(self):
-        self.friction(sev="P1")
-        self.friction(sev="P1", repo="another")
-        start = ("log", "--event", "retro", "--phase", "start", "--repo", "my-app",
-                 "--now", "2026-11-30T10:00:00Z")
-        rc, out = self.cli(*start)
-        self.assertEqual(rc, 0, out)
-        self.assertTrue(self.last(out).startswith("action: run retro"), out)
-        for repo, expected in (("my-app", "action: retro already running (started 2026-11-30T10:00:00+00:00)"),
-                               ("another", "action: run retro for another")):
-            _, out = self.cli("retro-check", "--repo", repo, "--now", "2026-11-30T10:05:00Z")
-            self.assertTrue(self.last(out).startswith(expected), out)
-        claim = self.rows()[-1]["claim"]
-        self.cli("log", "--event", "retro", "--repo", "my-app", "--claim", claim, "--now", "2026-11-30T10:10:00Z")
-        _, out = self.cli("retro-check", "--repo", "my-app", "--now", "2026-11-30T10:15:00Z")
-        self.assertTrue(self.last(out).startswith("ok: no retro for my-app yet (0 new"), out)
-
-    def test_retro_start_times_out_without_consuming_the_friction(self):
-        self.friction(sev="P1")
-        self.cli("log", "--event", "retro", "--phase", "start", "--repo", "my-app", "--now", "2026-11-30T10:00:00Z")
-        for now, expected in (("15:59:59", "action: retro already running"), ("16:00:00", "action: run retro for my-app (1 new")):
-            _, out = self.cli("retro-check", "--repo", "my-app", "--now", f"2026-11-30T{now}Z")
-            self.assertTrue(self.last(out).startswith(expected), out)
-
-    def test_concurrent_retro_starts_claim_the_repo_once(self):
-        args = ("log", "--event", "retro", "--phase", "start", "--repo", "my-app", "--now", "2026-11-30T10:00:00Z")
-        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-            outcomes = list(pool.map(lambda _: self.cli(*args), range(4)))
-        self.assertTrue(all(rc == 0 for rc, _ in outcomes), outcomes)
-        self.assertEqual(sum(self.last(out).startswith("action: run retro") for _, out in outcomes), 1, outcomes)
-        self.assertEqual(sum(self.last(out).startswith("action: retro already running") for _, out in outcomes), 3, outcomes)
-        (entry,) = self.rows()
-        self.assertEqual(entry["phase"], "start")
-
-    def test_late_finish_cannot_close_a_replacement_claim(self):
-        intro = ("log", "--event", "retro", "--repo", "example")
-        self.cli(*intro, "--phase", "start", "--now", "2026-11-30T10:00:00Z")
-        old = self.rows()[-1]["claim"]
-        self.cli(*intro, "--phase", "start", "--now", "2026-11-30T16:00:00Z")
-        new = self.rows()[-1]["claim"]
-        self.assertNotEqual(old, new)
-        late = ("--now", "2026-11-30T16:01:00Z")
-        rc, out = self.cli(*intro, "--claim", old, *late)
-        self.assertEqual((rc, self.last(out)), (0, "ok: retro claim already closed or replaced"))
-        rc, _ = self.cli(*intro, *late)
-        self.assertEqual(rc, 1)
-        self.assertEqual(len(self.rows()), 2)
-        _, out = self.cli("retro-check", "--repo", "example", *late)
-        self.assertEqual(self.last(out), "action: retro already running (started 2026-11-30T16:00:00+00:00)")
-        self.cli(*intro, "--claim", new, *late)
-        self.assertEqual(self.rows()[-1]["claim"], new)
-
-    def test_due_claim_rechecks_friction_after_the_winner_finishes(self):
-        self.friction(sev="P1", repo="example")
-        intro = ("log", "--event", "retro", "--repo", "example", "--now", "2026-11-30T10:00:00Z")
-        self.cli(*intro, "--phase", "start", "--if-due")
-        claim = self.rows()[-1]["claim"]
-        self.cli(*intro, "--claim", claim)
-        _, out = self.cli(*intro, "--phase", "start", "--if-due")
-        self.assertEqual(self.last(out), "ok: no retro remains due for example")
-        self.assertEqual(len(self.rows()), 3)
-
-    def test_finish_keeps_friction_appended_since_the_claim(self):
-        ledger_time = ("--repo", "example", "--now", "2026-11-30T10:00:00Z")
-        friction = ("log", "--event", "friction", "--category", "tool-economy", *ledger_time)
-        retro = ("log", "--event", "retro", *ledger_time)
-        self.cli(*friction, "--ref", "before", "--severity", "P1", "--note", "before claim")
-        self.cli(*retro, "--phase", "start", "--if-due")
-        claim = self.rows()[-1]["claim"]
-        self.cli(*friction, "--ref", "during", "--severity", "P0", "--note", "during retro")
-        self.cli("log", "--event", "retro", "--repo", "example", "--claim", claim, "--now", "2026-11-30T10:15:00Z")
-        rc, out = self.cli("retro-check", "--repo", "example", "--now", "2026-11-30T10:16:00Z", "--full")
-        self.assertEqual(rc, 0, out)
-        self.assertIn("since the retro of 2026-11-30T10:00:00+00:00", out)
-        self.assertIn("during retro", out)
-        self.assertNotIn("before claim", out)
-        self.assertTrue(self.last(out).startswith("action: run retro for example (1 new friction row(s), 1 P0/P1)"), out)
-
-    def test_windows_lock_failure_reports_one_decision_and_keeps_the_ledger(self):
-        args = orch.build_parser().parse_args(["log", "--event", "retro", "--repo", "example", "--phase", "start",
-                                               "--ledger", self.ledger])
-        msvcrt = mock.Mock(LK_LOCK=1)
-        msvcrt.locking.side_effect = OSError("lock unavailable")
-        with mock.patch.object(orch.os, "name", "nt"), mock.patch.dict(sys.modules, {"msvcrt": msvcrt}):
-            rc, out = _run(orch.log_cmd, args)
-        self.assertEqual(rc, 1, out)
-        self.assertIn("lock unavailable", out)
-        self.assertTrue(self.last(out).startswith("error: 1 problem(s); action: "), out)
-        self.assertFalse(os.path.exists(self.ledger))
-
-    def test_friction_and_retro_rows_stay_out_of_history(self):
-        _write(self.ledger, '{"event":"friction","repo":"r","ref":"PR-1","category":"no-ops","severity":"P3","note":"n"}\n'
-                            '{"event":"retro","repo":"r"}\n{"event":"dispatch","repo":"r","ref":"retro-1"}\n')
-        p = run_cli(ORCH, "history", "--ledger", self.ledger, "--assets", os.path.join(self.tmp.name, "none.yaml"),
-                    stdout=subprocess.PIPE, universal_newlines=True)
-        self.assertEqual(p.stdout.strip(), "ok: 0 ref(s); 0 pending follow-up(s)")
 
 
 class TestBoard(unittest.TestCase):
@@ -9353,19 +8408,6 @@ class ActionableArgumentsTests(unittest.TestCase):
                 help_text = self.cli(command, "--help").stdout
                 self.assertIn(f"[{flag} {'|'.join(choices)}]", help_text)
 
-    def test_history_tolerates_invalid_assets(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            assets = Path(tmp, "assets.yaml")
-            assets.write_text("providers: [{id: example, policy: low}]\n")
-            result = self.cli("history", "--assets", str(assets))
-            self.assertEqual(result.returncode, 0, result.stdout)
-            self.assertIn("providers[example].policy", result.stdout)
-            self.assertIn(f"fix {assets} and rerun", result.stdout)
-            result = self.cli("history", "--ref", "missing", "--assets", str(assets))
-            self.assertEqual(result.returncode, 1)
-            self.assertEqual(result.stdout.count("action:"), 1)
-            self.assertIn("rerun history without --ref", result.stdout.splitlines()[-1])
-
     def test_non_selection_commands_tolerate_provider_enum_errors(self):
         with tempfile.TemporaryDirectory() as tmp:
             assets = Path(tmp, "assets.yaml")
@@ -9432,6 +8474,87 @@ class ActionableArgumentsTests(unittest.TestCase):
                     self.assertIn("providers[example].status: 'invalid' not in ok|low|exhausted", result.stdout)
                     if command == "select":
                         self.assertTrue(result.stdout.rstrip().endswith(f"action: fix {assets} and rerun"))
+
+
+class TestAvailableFile(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = tmp.name
+        self.assets = os.path.join(self.dir, "assets.yaml")
+        self.ledger = os.path.join(self.dir, "ledger.jsonl")
+        _write(self.assets, "version: 1\nproviders:\n  - id: claudeAgent_secondary_01\n    status: ok\n  - id: codex\n    status: ok\n")
+
+    def cli(self, *args):
+        proc = run_cli(ORCH, *args, "--assets", self.assets, "--catalog", CATALOG_PATH, "--now", "2026-11-20T21:00:00Z",
+                       capture_output=True, text=True, cwd=self.dir)
+        return proc.returncode, proc.stdout
+
+    def avail_file(self, text, name="avail.txt"):
+        path = os.path.join(self.dir, name)
+        _write(path, text)
+        return "@" + path
+
+    def test_available_file_for_select_escalate_and_launch(self):
+        avail = self.avail_file("# discovery\ncodex:gpt-6-2-sol, claude:claude-opus-5-5  # inline note\n\n\nantigravity:gemini-4-neon\n")
+        rc, out = self.cli("select", "--complexity", "standard", "--risk", "low", "--available", avail)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out.strip().splitlines()[-1], self.cli("select", "--complexity", "standard", "--risk", "low", "--available",
+                                                                "codex:gpt-6-2-sol,claude:claude-opus-5-5,antigravity:gemini-4-neon")[1].strip().splitlines()[-1])
+        rc, out = self.cli("escalate", "--role", "implementer", "--ref", "PR-1", "--current", "codex:gpt-6-2-sol@medium", "--cause", "rework",
+                           "--complexity", "standard", "--risk", "low", "--available", avail, "--ledger", self.ledger)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("escalate: implementer codex/gpt-6-2-sol @ medium -> ", out)
+        _write(os.path.join(self.dir, "brief.md"), "GOAL: ship it.\n")
+        _write(os.path.join(self.dir, "t.launch.yaml"),
+               "version: 1\nrole: orchestrator\ntitle: t\nrepo: o/r\nbrief: brief.md\n"
+               "rubric: {size: 2, uncertainty: 1, deps: 2, consequences: 1, verification: 1, coordination: 2}\nladder: auto\n"
+               "workspace: {strategy: worktree, base: origin/main, children: shared}\n")
+        rc, out = self.cli("launch", os.path.join(self.dir, "t.launch.yaml"), "--available", avail, "--no-probe")
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("available:", out)
+
+    def test_unreadable_available_file_names_the_path(self):
+        missing = os.path.join(self.dir, "nope.txt")
+        for cmd in (("select", "--complexity", "standard", "--risk", "low"), ("check",)):
+            rc, out = self.cli(*cmd, "--available", "@" + missing)
+            self.assertEqual(rc, 1, out)
+            lines = out.strip().splitlines()
+            self.assertEqual(lines[0], f"error: --available file {missing} is not readable")
+            self.assertTrue(lines[-1].startswith("error: 1 problem(s); action: fix --available "), lines)
+            self.assertTrue(lines[-1].endswith(f"and rerun {cmd[0]}"), lines)
+
+
+class TestAvailableCapabilitiesFile(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = tmp.name
+        self.assets = os.path.join(self.dir, "assets.yaml")
+        self.ledger = os.path.join(self.dir, "ledger.jsonl")
+        _write(self.assets, "version: 1\nproviders:\n  - id: claudeAgent\n    status: ok\n  - id: codex\n    status: ok\n")
+
+    def cli(self, *args):
+        extra = [] if args[0] == "log" else ["--catalog", CATALOG_PATH]
+        p = run_cli(ORCH, *args, "--assets", self.assets, *extra, "--now", "2026-11-20T21:00:00Z",
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, cwd=self.dir)
+        return p.returncode, p.stdout
+
+    def test_available_reads_t3_capabilities_json(self):
+        caps = {
+            "providers": [
+                {"providerInstanceId": "codex", "canRunChildTask": True, "models": [{"id": "gpt-6-2-sol"}, {"id": "gpt-6-luna"}]},
+                {"providerInstanceId": "disabled-p", "canRunChildTask": True, "disabled": True, "models": [{"id": "gpt-6-2-sol"}]},
+                {"providerInstanceId": "no-child", "canRunChildTask": False, "models": [{"id": "claude-opus-5-5"}]},
+                {"providerInstanceId": "empty-m", "canRunChildTask": True, "models": []},
+            ]
+        }
+        caps_path = os.path.join(self.dir, "caps.json")
+        _write(caps_path, json.dumps(caps))
+        rc, out = self.cli("select", "--complexity", "standard", "--risk", "low", "--available", "@" + caps_path)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("codex/gpt-6-2-sol", out)
+        self.assertNotIn("claude-opus-5-5", out)
 
 
 if __name__ == "__main__":

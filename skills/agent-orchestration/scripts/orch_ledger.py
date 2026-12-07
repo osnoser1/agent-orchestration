@@ -1,0 +1,343 @@
+"""Decision ledger rows, storage, and redaction."""
+
+import glob
+import json
+import os
+import re
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+
+LOG_EVENTS = ("select", "complete", "friction", "retro")
+
+
+VALID_ROLES = ("implementer", "reviewer", "orchestrator")
+
+
+QUALITY_CLAIM_EVENTS = ("stalled-tick", "board-nudge")
+
+
+NON_ATTEMPT_EVENTS = (*QUALITY_CLAIM_EVENTS, "escalate", "friction", "retro", "dispatch", "dispatch-check", "filing", "review-round", "self-review", "report", "implementation", "usage", "gate")
+
+
+NOTE_MAX = 160
+
+
+# Backstop for friction notes (references/improvement.md): the orchestrator writes a one-line summary at capture time.
+_PROMPTISH = re.compile(r"(?i)\b(?:system |user |assistant )?prompt\s*[:=].*$|\b(?:system|user|assistant)\s*:\s.*$")
+
+
+_SECRET_KV = re.compile(r"(?i)\b([\w.-]*(?:pass(?:word|wd)?|pwd|secret|token|api[_-]?key|credential|auth|cookie|session)[\w.-]*)\s*[:=]\s*(?:\"[^\"]*\"?|'[^']*'?|\S+)")  # a quoted value goes whole
+
+
+_SECRETISH = re.compile(r"\b(?:gh[pousr]_|github_pat_|sk-|xox[abpr]-|AKIA)[A-Za-z0-9_-]{8,}|\b[A-Za-z0-9+/_=-]{40,}")
+
+
+_PATHISH = re.compile(r"(?<![\w.-])(?:[A-Za-z]:[\\/]|\\\\|~[\\/]|\.\.?[\\/]|/)[^\s,;'\"()<>]*|[^\s,;'\"()<>]*\\[^\s,;'\"()<>]*")
+
+
+def def_ledger(core, assets_path=None):
+    ap = assets_path or core.def_assets()
+    return os.path.join(os.path.dirname(os.path.abspath(ap)), "ledger.jsonl")
+
+
+@contextmanager
+def _file_lock(path):
+    # A process exit releases the OS lock, including when an atomic replace fails.
+    while True:
+        with open(path, "a+b") as lock:
+            if os.name == "nt":
+                import msvcrt
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                # A closed tick can retire the POSIX lock while a caller is waiting on its inode.
+                try:
+                    if not os.path.samestat(os.fstat(lock.fileno()), os.stat(path)):
+                        continue
+                except FileNotFoundError:
+                    continue
+            yield
+            return
+
+
+def _clean_ref(ref):
+    """Return the historical key for ledger joins, including stored canonical forge refs."""
+    label = ref.strip()
+    if re.match(r"(?:[/~\\]|\.\.?/|[A-Za-z]:)", label):  # a filesystem path: keep only its last segment
+        label = os.path.basename(label.rstrip("/\\"))
+    return re.sub(r"[^A-Za-z0-9._#:-]+", "-", label).strip("-")[:64] or "item"
+
+
+def _ledger_ref_key(ref):
+    return _clean_ref(ref) if isinstance(ref, str) and ref.strip() else None
+
+
+def _append_ledger(ledger_path, entry, dedup_keys=()):
+    os.makedirs(os.path.dirname(os.path.abspath(ledger_path)), exist_ok=True)
+    with _file_lock(os.path.realpath(ledger_path) + ".lock"):
+        if dedup_keys and any(all(row.get(k) == entry[k] for k in dedup_keys)
+                              for _, row in _ledger_entries(ledger_path, strict=True)):
+            return False
+        with open(ledger_path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry, separators=(",", ":")) + "\n")
+    return True
+
+
+def _append_usage(ledger, entries, limit, timestamp):
+    os.makedirs(os.path.dirname(os.path.abspath(ledger)), exist_ok=True)
+    with _file_lock(os.path.realpath(ledger) + ".lock"):
+        count, recorded = 0, set()
+        for _, row in _ledger_entries(ledger, strict=True):
+            if row.get("event") == "usage":
+                count += 1
+                if isinstance(key := row.get("run_key"), str):
+                    recorded.add(key)
+        pending, new_keys = [], set()
+        already_recorded, input_duplicates, matched, unknown, over_limit = 0, 0, 0, 0, False
+        for entry, used_mapping in entries:
+            key = entry["run_key"]
+            if key in recorded:
+                already_recorded += 1
+                continue
+            if key in new_keys:
+                input_duplicates += 1
+                continue
+            if count + len(pending) >= limit:
+                over_limit = True
+                break
+            new_keys.add(key)
+            pending.append(json.dumps({**entry, "ts": timestamp}, separators=(",", ":")) + "\n")
+            matched += used_mapping
+            unknown += entry["role"] == "unknown" and "ref" not in entry
+        if pending:
+            with open(ledger, "a", encoding="utf-8") as fh:
+                fh.writelines(pending)
+    return len(pending), already_recorded, input_duplicates, matched, unknown, over_limit
+
+
+def _ledger_archives(path):
+    prefix = path + ".archive-"
+    return sorted(p for p in glob.glob(glob.escape(prefix) + "*")
+                  if re.fullmatch(r"[0-9]{16}", p[len(prefix):]))
+
+
+def _rotate_ledger(path, limit):
+    path = os.path.realpath(path)
+    if not os.path.isfile(path):
+        return False
+    with _file_lock(path + ".lock"):
+        try:
+            if os.path.getsize(path) < limit:
+                return False
+        except FileNotFoundError:
+            return False
+        archives = _ledger_archives(path)
+        number = int(archives[-1].rsplit("-", 1)[1]) + 1 if archives else 1
+        os.replace(path, f"{path}.archive-{number:016d}")
+        return True
+
+
+def _active_ledger(path):
+    try:
+        return open(path, encoding="utf-8")
+    except FileNotFoundError:
+        return None
+
+
+def _ledger_lines(path):
+    path = os.path.realpath(path)
+    # Capture a coherent segment order without locking the append path during a scan.
+    # If rotation moved the open tail into the archive list, retry with the new tail.
+    while True:
+        active = _active_ledger(path)
+        try:
+            archives = _ledger_archives(path)
+            try:
+                current = os.stat(path)
+            except FileNotFoundError:
+                current = None
+            if active is None and current is not None:
+                continue
+            if active is not None and (current is None or not os.path.samestat(os.fstat(active.fileno()), current)):
+                continue
+            for archive in archives:
+                with open(archive, encoding="utf-8") as fh:
+                    for number, line in enumerate(fh, 1):
+                        yield archive, number, line
+            if active is not None:
+                for number, line in enumerate(active, 1):
+                    yield path, number, line
+            return
+        finally:
+            if active is not None:
+                active.close()
+
+
+def _ledger_entries(ledger_path, strict=False, validate=False):
+    """Yield object rows and their physical positions across archived and active segments."""
+    try:
+        for pos, (segment, number, line) in enumerate(_ledger_lines(ledger_path)):
+            try:
+                e = json.loads(line)
+            except ValueError:
+                e = None
+            if isinstance(e, dict):
+                yield pos, e
+            elif validate and line.strip():
+                name = _shown(os.path.basename(segment), 100)
+                raise ValueError(f"repair malformed review ledger row in {name} line {number} and rerun land-check")
+    except (OSError, UnicodeError):
+        if strict:
+            raise
+
+
+_entry_role = lambda e: e.get("role") if e.get("role") in (*VALID_ROLES, "unknown") else "implementer"  # noqa: E731
+
+
+def _clean_note(text):
+    """A friction note as one short line: prompt text, secret values, and token-like strings redacted; paths of either
+    separator cut to their last segment. Returns (note, changed)."""
+    one = " ".join(text.split())
+    out = _PROMPTISH.sub("<prompt redacted>", one)
+    out = _SECRET_KV.sub(lambda m: m.group(1) + "=<redacted>", out)
+    out = _SECRETISH.sub("<redacted>", out)
+    out = _PATHISH.sub(lambda m: re.split(r"[\\/]", m.group(0).rstrip("/\\"))[-1] or "<path>", out)
+    if len(out) > NOTE_MAX:
+        out = out[: NOTE_MAX - 1] + "…"
+    return out, out != one
+
+
+def _repo_key(raw):
+    """A repo's ledger identity: its full basename (paths stripped), compared and stored untruncated."""
+    return re.split(r"[\\/]", os.path.normpath(raw.strip().rstrip("/\\")))[-1] or "unknown"  # either separator, on any OS
+
+
+def _suspicious_repo(repo):
+    return (not isinstance(repo, str) or repo in {"", "unknown"}
+            or bool(re.search(r"[/\\]|^\.|^t3-[a-f0-9]{6,}$|^wt(?:-|$)|-[a-f0-9]{8,}$", repo, re.I)))
+
+
+def _valid_repo_alias(old, new):
+    return isinstance(old, str) and bool(old.strip()) and isinstance(new, str) and _repo_key(new) not in (".", "..", "unknown")
+
+
+def _repo_alias_map(value):
+    return isinstance(value, dict) and all(_valid_repo_alias(old, new) for old, new in value.items())
+
+
+def _ledger_attempt(path, repo, ref, role, aliases, *, strict=False):
+    current = {}
+    for _, row in _ledger_entries(path, strict=strict):
+        if (row.get("ref") != ref or _entry_role(row) != role or row.get("event") not in ("select", "complete")
+                or _alias_repo(row.get("repo"), aliases) != repo):
+            continue
+        if row["event"] == "select":
+            current.clear()
+        current[row["event"]] = row
+    return current
+
+
+def _shown(name, n=80):
+    """A name in a message; in a command an over-long name becomes a placeholder rather than a wrong, cut value."""
+    return name if len(name) <= n else name[: n - 1] + "…"
+
+
+def _ts(e, *, require_offset=False):
+    try:
+        t = datetime.fromisoformat(str(e.get("ts")).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if t.tzinfo:
+        return t
+    return None if require_offset else t.replace(tzinfo=timezone.utc)
+
+
+def _alias_repo(raw, aliases):
+    return aliases.get(_repo_key(raw), raw) if isinstance(raw, str) else None
+
+
+def read_ledger_refs(ledger_path, *, want=None):
+    """`(runs, unreferenced)` from the ledger: per `(ref, role)` the latest attempt and its file position.
+
+    A `select` starts a new attempt only for its own role (dropping that role's earlier completion and reviewer), so a
+    reviewer or orchestrator logged under the item's ref never hides the implementer's outcome. Entries without `role`
+    count as `implementer`.
+    """
+    runs, unreferenced = {}, 0
+    for pos, e in _ledger_entries(ledger_path):
+        if e.get("event") in NON_ATTEMPT_EVENTS:  # escalations, friction, and retros are not attempts
+            continue
+        ref = e.get("ref")
+        if not isinstance(ref, str) or not ref.strip():
+            unreferenced += 1
+            continue
+        ref = _clean_ref(ref)
+        if want and ref != want:
+            continue
+        r = runs.setdefault((ref, _entry_role(e)), {})
+        r["pos"] = pos
+        if e.get("event") == "select":  # a new attempt (retry, other model) of this role starts clean
+            r.pop("complete", None)
+            r.pop("reviewer", None)
+        if e.get("event") in ("select", "complete"):
+            r[e["event"]] = e
+        if e.get("reviewer"):
+            r["reviewer"] = e["reviewer"]
+    return runs, unreferenced
+
+
+def _ledger_zone(name):
+    if name == "local":
+        return None
+    return timezone.utc if name == "UTC" else ZoneInfo(name)
+
+
+def _timezone_valid(value):
+    if not isinstance(value, str):
+        return False
+    try:
+        _ledger_zone(value)
+        return True
+    except (ValueError, ZoneInfoNotFoundError):
+        return False
+
+
+_QUALITY_CLAIM_WARNING = "quality claim telemetry could not be written; restore usage ledger access for future claims"
+
+
+def _append_quality_claims(path, rows):
+    if not rows:
+        return None
+    try:
+        path = os.path.realpath(path)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with _file_lock(path + ".lock"):
+            with open(path, "a", encoding="utf-8") as handle:
+                handle.writelines(json.dumps(row, separators=(",", ":")) + "\n" for row in rows)
+    except (OSError, UnicodeError):
+        return _QUALITY_CLAIM_WARNING
+    return None
+
+
+def _append_tier_friction(ledger, pending):
+    ledger = os.path.realpath(ledger)
+    os.makedirs(os.path.dirname(ledger), exist_ok=True)
+    with _file_lock(ledger + ".lock"):
+        seen = {row.get("thread_key") for _, row in _ledger_entries(ledger, strict=True)
+                if row.get("event") == "friction" and row.get("failure_class") == "unapproved-fast-tier"
+                and isinstance(row.get("thread_key"), str)}
+        new = pending.keys() - seen
+        if new:
+            with open(ledger, "a", encoding="utf-8") as fh:
+                fh.writelines(json.dumps(row, separators=(",", ":")) + "\n"
+                              for key, row in pending.items() if key in new)
+        return new
+
+
+def _usage_rows(ledger, role=None, ref=None):
+    return (row for _, row in _ledger_entries(ledger) if row.get("event") == "usage"
+            and (role is None or row.get("role") == role) and (ref is None or _ledger_ref_key(row.get("ref")) == ref))

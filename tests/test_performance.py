@@ -310,8 +310,8 @@ class InstalledCache(unittest.TestCase):
             project = Path(tmp)
             scripts = project / ".agents/skills/agent-orchestration/scripts"
             scripts.mkdir(parents=True)
-            for name in ("orch.py", "orch_core.py"):
-                shutil.copyfile((ROOT / performance.ENTRY).with_name(name), scripts / name)
+            for source in (ROOT / performance.ENTRY).parent.glob("*.py"):
+                shutil.copyfile(source, scripts / source.name)
 
             def git(*args):
                 return subprocess.run(["git", *args], cwd=project, check=True, capture_output=True, text=True).stdout
