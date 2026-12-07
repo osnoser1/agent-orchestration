@@ -22,13 +22,20 @@ GIT_COMMAND_TIMEOUT = 10
 ORCH_COMMAND_TIMEOUT = 10
 
 
+def decode_json(text, source):
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"fix JSON in {source} at line {exc.lineno}, column {exc.colno}: {exc.msg}") from exc
+
+
 def load_cases(root):
     paths = sorted((root / FIXTURES).glob("*.json"))
     if not paths:
-        raise ValueError("no behaviour fixtures found")
-    cases = [json.loads(path.read_text(encoding="utf-8")) for path in paths]
+        raise ValueError(f"add a behaviour fixture JSON file in {FIXTURES}")
+    cases = [decode_json(path.read_text(encoding="utf-8"), path.relative_to(root)) for path in paths]
     if [case["id"] for case in cases] != [path.stem for path in paths]:
-        raise ValueError("behaviour fixture IDs must match their filenames")
+        raise ValueError(f"edit fixture IDs in {FIXTURES} to match their filenames")
     return cases
 
 
@@ -204,7 +211,7 @@ def replay(root, cli=None):
 
 
 def load_happy_paths(root):
-    return json.loads((root / HAPPY_PATHS).read_text(encoding="utf-8"))["workflows"]
+    return decode_json((root / HAPPY_PATHS).read_text(encoding="utf-8"), HAPPY_PATHS)["workflows"]
 
 
 def happy_counts(workflows):
@@ -212,10 +219,10 @@ def happy_counts(workflows):
     for workflow in workflows:
         for name, rows in workflow["steps"].items():
             if not re.fullmatch(r"[a-z][a-z0-9-]*", name) or name in counts or not rows:
-                raise ValueError(f"invalid, duplicate or empty happy-path scenario: {name}")
+                raise ValueError(f"fix the name, duplicate entry or missing steps for {name!r} in {HAPPY_PATHS}")
             counts[name] = len(rows)
     if not counts:
-        raise ValueError("no happy-path scenarios")
+        raise ValueError(f"add a happy-path scenario under workflows in {HAPPY_PATHS}")
     return counts
 
 
@@ -262,8 +269,14 @@ def effective_budgets(config, names):
     return {name: overrides.get(name, default) for name in names}
 
 
+def scenario_budgets(fixture, config):
+    workflows = fixture["workflows"]
+    counts = happy_counts(workflows)
+    return counts, effective_budgets(config, counts.keys()), happy_flags(workflows)
+
+
 def load_budgets(root, names):
-    config = json.loads((root / BUDGETS).read_text(encoding="utf-8"))
+    config = decode_json((root / BUDGETS).read_text(encoding="utf-8"), BUDGETS)
     return effective_budgets(config, names)
 
 

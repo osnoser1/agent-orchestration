@@ -6,6 +6,7 @@ from fnmatch import fnmatchcase
 import json
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -18,7 +19,7 @@ RUFF_VERSION = "0.15.6"
 ENTRY_POINTS = {"main", "build_parser", "run"}
 RUFF_LISTS = (
     "file_resolver.exclude", "file_resolver.extend_exclude", "file_resolver.include",
-    "file_resolver.extend_include", "linter.exclude",
+    "file_resolver.extend_include", "linter.exclude", "linter.builtins",
 )
 RUFF_THRESHOLDS = {
     "linter.mccabe.max_complexity": "lint.mccabe.max-complexity",
@@ -235,7 +236,7 @@ def ratchet_ruff(settings, previous, base_paths):
         yield Finding("ruff-settings", f"disabled Ruff rules: {rules}",
                       f"edit lint.select and lint.ignore in {RUFF_CONFIG} to re-enable {rules}")
     for key in RUFF_LISTS:
-        option = key.replace("file_resolver.", "").replace("linter.", "lint.").replace("_", "-")
+        option = "builtins" if key == "linter.builtins" else key.replace("file_resolver.", "").replace("linter.", "lint.").replace("_", "-")
         old, new = previous[key], settings[key]
         relaxed = old - new if "include" in key else new - old
         if relaxed:
@@ -290,14 +291,19 @@ def ruff_command(root, ruff, *args):
 def version_action(root, ruff, version):
     if version == RUFF_VERSION:
         return f'set required-version in {RUFF_CONFIG} to "=={RUFF_VERSION}"'
-    if ruff == str(root / ".venv/bin/ruff"):
-        return f".venv/bin/pip install --upgrade ruff=={RUFF_VERSION}"
+    if Path(ruff).parent.parent.name == ".venv":
+        pip = Path(ruff).with_name("pip")
+        if pip == root / ".venv/bin/pip":
+            pip = pip.relative_to(root)
+        return f"{shlex.quote(str(pip))} install --upgrade ruff=={RUFF_VERSION}"
     return install_action()
 
 
 def ruff_findings(root, ruff):
+    ignored = lint_git(root, "ls-files", "-z", "-ci", "--exclude-standard", "--", "*.py", "*.pyi") if (root / ".git").exists() else ""
+    tracked_paths = [str(root / path) for path in ignored.split("\0") if path and (root / path).is_file()]
     result = ruff_command(root, ruff, "--config", RUFF_CONFIG, "--output-format", "json",
-                          "--no-cache", "--ignore-noqa", "--no-fix", ".")
+                          "--no-cache", "--force-exclude", "--ignore-noqa", "--no-fix", ".", *tracked_paths)
     if result.returncode not in (0, 1):
         detail = " ".join(result.stderr.split())
         mismatch = re.search(r"does not match the running version `([^`]+)`", detail)
@@ -315,7 +321,9 @@ def ruff_findings(root, ruff):
         action = f"fix {code} at {location}: {fix or message}"
         if code in {"C901", "PLR0915"}:
             action = f"split the function at {location} ({message})"
-        if code == "F401" and rel.startswith("tests/") and "isolate_module" in message:
+        if code == "F401" and "setUpModule" in message:
+            action = f'replace the setUpModule import with "from tests._isolation import isolate_module" and assign setUpModule = isolate_module in {rel}'
+        elif code == "F401" and rel.startswith("tests/") and "isolate_module" in message:
             action = f"import isolate_module and assign setUpModule = isolate_module in {rel}"
         yield Finding("ruff", f"{location}: {code} {message}", action)
 
@@ -330,7 +338,9 @@ def ruff_settings(root, config, ruff):
     rules = setting_value(output, "linter.rules.enabled")
     settings["rules"] = set(re.findall(r"\(([A-Z]+\d+)\)", rules))
     for key in RUFF_LISTS:
-        settings[key] = set(json.loads("[" + setting_value(output, key).rstrip().removesuffix(",") + "]"))
+        value = setting_value(output, key)
+        settings[key] = ({line.strip().removesuffix(",") for line in value.splitlines() if line.strip()}
+                         if key == "linter.builtins" else set(json.loads("[" + value.rstrip().removesuffix(",") + "]")))
     for key in RUFF_THRESHOLDS:
         settings[key] = int(setting_value(output, key))
     return settings
@@ -393,11 +403,16 @@ def input_finding(rule, error, action):
     return Finding(rule, " ".join(str(error).split()), action)
 
 
+def find_ruff(root):
+    for directory in (root, Path(__file__).resolve().parents[1]):
+        local = directory / ".venv/bin/ruff"
+        if local.is_file():
+            return str(local)
+    return shutil.which("ruff")
+
+
 def run_lint(root, base=None, update=False):
-    ruff = shutil.which("ruff")
-    local = root / ".venv/bin/ruff"
-    if not ruff and local.is_file():
-        ruff = str(local)
+    ruff = find_ruff(root)
     if not ruff:
         return [Finding("ruff-install", "Ruff is missing", install_action())], [], False
 

@@ -1311,31 +1311,23 @@ def pr_friction_errors(body, before, after, raised, new_flags, *, suggestions):
 
 def pr_happy_path_errors(root, base, body, run, changes, suggestions):
     behaviour = load_behaviour()
-    paths = (behaviour.HAPPY_PATHS, behaviour.BUDGETS)
-    if not changes & set(paths):
+    if not changes & {behaviour.HAPPY_PATHS, behaviour.BUDGETS}:
         return
     merge_base = git_output(root, run, "merge-base", base, "HEAD").strip()
-    configs = []
-    for rev in (merge_base, "HEAD"):
-        files = git_files(root, run, rev, *paths)
-        configs.append(json.loads(git_output(root, run, "show", f"{rev}:{behaviour.BUDGETS}"))
-                       if behaviour.BUDGETS in files else None)
-    base_config, head_config = configs
-
-    def read_scenarios(rev, config):
-        fixtures = json.loads(git_output(root, run, "show", f"{rev}:{behaviour.HAPPY_PATHS}"))
-        counts = behaviour.happy_counts(fixtures["workflows"])
-        flags = behaviour.happy_flags(fixtures["workflows"])
-        return counts, behaviour.effective_budgets(config, counts.keys()), flags
-
-    if head_config is None:
-        yield f"restore {behaviour.BUDGETS} to check happy-path friction"
-        return
-    after, new, after_flags = read_scenarios("HEAD", head_config)
-    if base_config is None:
+    def read_json(rev, path):
+        source = path if rev == "HEAD" else f"{rev}:{path}"
+        try:
+            content = git_output(root, run, "show", f"{rev}:{path}")
+        except ValueError as exc:
+            raise ValueError(f"restore {source} to check happy-path friction") from exc
+        return behaviour.decode_json(content, source)
+    head_config = read_json("HEAD", behaviour.BUDGETS)
+    after, new, after_flags = behaviour.scenario_budgets(read_json("HEAD", behaviour.HAPPY_PATHS), head_config)
+    if not git_files(root, run, merge_base, behaviour.BUDGETS):
         yield from pr_friction_errors(body, {}, after, {}, {}, suggestions=suggestions)
         return
-    before, old, before_flags = read_scenarios(merge_base, base_config)
+    base_config = read_json(merge_base, behaviour.BUDGETS)
+    before, old, before_flags = behaviour.scenario_budgets(read_json(merge_base, behaviour.HAPPY_PATHS), base_config)
     raised, new_flags = behaviour.happy_path_growth(before, after, old, new, before_flags, after_flags, head_config["default"])
     yield from pr_friction_errors(body, before, after, raised, new_flags, suggestions=suggestions)
 
@@ -1378,6 +1370,7 @@ def cmd_check_pr(root, base, body_file, out=print, run=sh, orch_line_warning=ORC
         out("ok: PR does not change the published skill")
         return 0
     suggestions = {}
+    action = "fill in the PR body using .github/pull_request_template.md"
     try:
         skill_changed = any(path.startswith(SKILL_PATH) for path in changes)
         try:
@@ -1390,12 +1383,16 @@ def cmd_check_pr(root, base, body_file, out=print, run=sh, orch_line_warning=ORC
         errors += list(pr_happy_path_errors(root, base, body, run, changes.keys(), suggestions))
     except (OSError, UnicodeError):
         errors = ["cannot read --body-file"]
-    except (KeyError, TypeError, ValueError) as exc:
-        errors = [f"cannot check happy-path friction: {exc}"]
+        action = f"pass a readable PR body file with --body-file (currently {body_file})"
+    except ValueError as exc:
+        errors.append(f"cannot check happy-path friction: {exc}")
+        action = "run git fetch origin and retry with a valid base" if str(exc).startswith("git ") else str(exc)
+    except (KeyError, TypeError) as exc:
+        errors.append(f"cannot check happy-path friction: {exc}")
+        action = "correct the workflows in tests/fixtures/happy-paths.json and budgets in tools/happy-path-budgets.json"
     for error in errors:
         out("error: check-pr: " + error)
     if errors:
-        action = "fill in the PR body using .github/pull_request_template.md"
         if suggestions:
             out("Keep affected scenarios and replace any <reason>. Paste under ## Friction:")
             for row in suggestions.values():
@@ -2293,18 +2290,21 @@ def main(argv=None):
     a = build_parser().parse_args(argv)
     if a.cmd == "lint":
         return cmd_lint(a.root, a.base, update=a.update_baseline, json_output=a.json, full=a.full)
-    if a.cmd == "check":
-        if a.self_test:
+    if a.cmd in {"check", "check-pr"}:
+        if a.cmd == "check" and a.self_test:
             return cmd_self_test(full=a.full)
-        lint_rc = cmd_lint(a.root, a.base, full=a.full, quiet=True)
-        check_lines = []
-        check_rc = cmd_check(os.path.abspath(a.root), a.base, out=check_lines.append, full=a.full)
-        for line in check_lines if check_rc or not lint_rc else check_lines[:-1]:
+        lint_lines, check_lines = [], []
+        lint_rc = cmd_lint(a.root, a.base, full=a.full, quiet=True, out=lint_lines.append)
+        root = os.path.abspath(a.root)
+        if a.cmd == "check":
+            check_rc = cmd_check(root, a.base, out=check_lines.append, full=a.full)
+        else:
+            check_rc = cmd_check_pr(root, a.base, a.body_file, out=check_lines.append,
+                                    orch_line_warning=a.orch_line_warning, full=a.full)
+        check_lines = check_lines[:-1] if lint_rc and not check_rc else check_lines
+        for line in (*check_lines, *lint_lines) if lint_rc and a.cmd == "check-pr" else (*lint_lines, *check_lines):
             print(line)
         return lint_rc | check_rc
-    if a.cmd == "check-pr":
-        return cmd_lint(a.root, a.base, full=a.full, quiet=True) or cmd_check_pr(
-            os.path.abspath(a.root), a.base, a.body_file, orch_line_warning=a.orch_line_warning, full=a.full)
     if a.cmd == "load":
         return cmd_load(os.path.abspath(a.root), full=a.full)
     if a.cmd == "perf":
