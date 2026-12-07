@@ -18,8 +18,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "skills/agent-orchestration/scripts"))
 import orch  # noqa: E402
-from tests._isolation import isolate_module as setUpModule, run_cli  # noqa: E402, F401
+from tests._isolation import isolate_module, run_cli  # noqa: E402
 from tools import performance, repo  # noqa: E402
+
+setUpModule = isolate_module
 
 
 class Scaling(unittest.TestCase):

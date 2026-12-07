@@ -1456,6 +1456,8 @@ FIX_TERMS_PATH = "private-terms-fixture.txt"
 FIX_FRAGMENT_PATH = "changes/fixture.md"
 FIX_FRAGMENT = "---\nbump: patch\n---\n\n- No orchestrator-facing changes.\n"
 FIX_FILES = {
+    "ruff.toml": "[lint]\nselect = []\n",
+    "tools/lint-limits.json": '{"limits": {"*.py": 800}, "baseline": {}, "aggregates": {}}\n',
     "README.md": "# Readme\n\nRun `orch.py check`, `orch.py select --full` and `repo.py check`.\n\n| Harness | Path |\n|---|---|\n| Alpha | a |\n| Beta | b |\n| Others via `skills` | x |\n",
     "AGENTS.md": "# AGENTS.md\n\n- Be brief.\n",
     ".gitignore": "__pycache__/\n",
@@ -2229,6 +2231,10 @@ def build_parser():
     c = add("check", "run repo-wide rules", "check --base origin/main")
     c.add_argument("--base", help="git ref (e.g. origin/main): guarded changes since the merge-base need a fragment")
     c.add_argument("--self-test", action="store_true", help="assert every rule fires on a broken fixture tree")
+    lint = add("lint", "run Ruff and repository conflict guards", "lint --base origin/main")
+    lint.add_argument("--base", help="PR base ref for aggregate and baseline checks")
+    lint.add_argument("--json", action="store_true", help="print one JSON document with findings and decision")
+    lint.add_argument("--update-baseline", action="store_true", help="lower size allowances after a clean lint")
     p = add("check-pr", "report workflow deltas and validate required skill PR body sections", "check-pr --body-file pr.md")
     p.add_argument("--base", default="origin/main", help="PR base ref (default: origin/main)")
     p.add_argument("--body-file", required=True, help="file containing the PR body in Markdown")
@@ -2278,13 +2284,29 @@ def cmd_perf(args, out=print):
     return performance.run(args, out)
 
 
+def cmd_lint(root, base=None, *, update=False, json_output=False, full=False, out=print, quiet=False):
+    spec = importlib.util.spec_from_file_location("repo_lint", os.path.join(HERE, "repo_lint.py"))
+    lint = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lint)
+    return lint.command(Path(root).resolve(), base, update, json_output, None if full else CAP, out, quiet)
+
+
 def main(argv=None):
     a = build_parser().parse_args(argv)
+    if a.cmd == "lint":
+        return cmd_lint(a.root, a.base, update=a.update_baseline, json_output=a.json, full=a.full)
     if a.cmd == "check":
-        return cmd_self_test(full=a.full) if a.self_test else cmd_check(os.path.abspath(a.root), a.base, full=a.full)
+        if a.self_test:
+            return cmd_self_test(full=a.full)
+        lint_rc = cmd_lint(a.root, a.base, full=a.full, quiet=True)
+        check_lines = []
+        check_rc = cmd_check(os.path.abspath(a.root), a.base, out=check_lines.append, full=a.full)
+        for line in check_lines if check_rc or not lint_rc else check_lines[:-1]:
+            print(line)
+        return lint_rc | check_rc
     if a.cmd == "check-pr":
-        return cmd_check_pr(os.path.abspath(a.root), a.base, a.body_file,
-                            orch_line_warning=a.orch_line_warning, full=a.full)
+        return cmd_lint(a.root, a.base, full=a.full, quiet=True) or cmd_check_pr(
+            os.path.abspath(a.root), a.base, a.body_file, orch_line_warning=a.orch_line_warning, full=a.full)
     if a.cmd == "load":
         return cmd_load(os.path.abspath(a.root), full=a.full)
     if a.cmd == "perf":

@@ -61,7 +61,6 @@ from pathlib import Path
 import shlex
 import stat
 import uuid
-from collections import Counter
 from contextlib import contextmanager, redirect_stderr, suppress
 from datetime import datetime, timedelta, timezone, date
 from functools import lru_cache
