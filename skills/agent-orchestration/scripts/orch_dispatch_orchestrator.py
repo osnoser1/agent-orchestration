@@ -56,7 +56,7 @@ def _eval_explicit_ladder(core, ladder_items, catalog, assets, avail, tier, floo
     resolve = core._catalog_model_resolver(catalog)
 
     usable, cnotes, _ = core.candidates(
-        catalog, assets, avail, 0, floors, now,
+        catalog=catalog, assets=assets, available=avail, floor=0, floors=floors, now=now,
         fail_on_low=fail_on_low, pick_top=True, max_effort=max_effort, exclude_coordinator=True,
     )
     by_pair = {c["pair"]: c for c in usable}
@@ -157,8 +157,8 @@ def _compute_orchestrator_ladder(
     same_rungs, switch_rung, extra_notes = [], None, list(pref_notes)
     if oprefs["ladder"] != "auto":
         surviving, exp_notes = _eval_explicit_ladder(
-            core,
-            oprefs["ladder"], catalog, assets, avail, tier, floor, floors, max_effort, now, fail_on_low=fail_on_low
+            core=core, ladder_items=oprefs["ladder"], catalog=catalog, assets=assets, avail=avail, tier=tier,
+            floor=floor, floors=floors, max_effort=max_effort, now=now, fail_on_low=fail_on_low,
         )
         extra_notes.extend(exp_notes)
         if surviving:
@@ -170,14 +170,15 @@ def _compute_orchestrator_ladder(
 
     if not same_rungs:
         cands, notes, reasons = core.candidates(
-            catalog, assets, avail, floor, floors, now,
+            catalog=catalog, assets=assets, available=avail, floor=floor, floors=floors, now=now,
             fail_on_low=fail_on_low, max_effort=max_effort, exclude_coordinator=True,
         )
         cands.sort(key=lambda c: c["key"])
         extra_notes.extend(notes)
         if not cands:
             saw_ex_tier, earliest_dt, resume_needs, ex_cands = core.exhausted_tier_candidates(
-                catalog, assets, avail, tier, floor, now, max_effort=max_effort, exclude_coordinator=True,
+                catalog=catalog, assets=assets, available=avail, tier=tier, floor=floor, now=now,
+                max_effort=max_effort, exclude_coordinator=True,
             )
             if saw_ex_tier and reasons["threshold"] == 0:
                 if not resume_needs.lower().startswith("provider:") and ex_cands:
@@ -187,7 +188,10 @@ def _compute_orchestrator_ladder(
                 return None, [], None, extra_notes, {"rc": 3, "tier": tier, "floor": floor, "earliest_dt": None, "resume_needs": None, "cause": core._gate_cause(reasons)}
             return None, [], None, extra_notes, {"rc": 2, "tier": tier, "floor": floor, "earliest_dt": None, "resume_needs": None, "cause": ""}
 
-        same_rungs, switch_rung = _auto_ladder_rungs(core, cands, oprefs, floor, max_effort, switch_rung, extra_notes)
+        same_rungs, switch_rung = _auto_ladder_rungs(
+            core=core, cands=cands, oprefs=oprefs, floor=floor, max_effort=max_effort, switch_rung=switch_rung,
+            extra_notes=extra_notes,
+        )
 
     return same_rungs[0], same_rungs, switch_rung, extra_notes, {"rc": 0, "tier": tier, "floor": floor, "max_escalations": oprefs["max_escalations"]}
 
@@ -248,8 +252,8 @@ def _eval_select_orchestrator(core, a, catalog, assets, avail, floors, now, ap=N
     ignored_line = f"note: ignored for --role orchestrator: {', '.join(ignored)}" if ignored else None
 
     _, same_rungs, switch_rung, extra_notes, info = _compute_orchestrator_ladder(
-        core,
-        catalog, assets, avail, floors, coord, now, fail_on_low=fail_on_low
+        core=core,
+        catalog=catalog, assets=assets, avail=avail, floors=floors, coord=coord, now=now, fail_on_low=fail_on_low
     )
     tier, floor, stop_rc = info["tier"], info["floor"], info["rc"]
     if stop_rc != 0:
@@ -266,14 +270,19 @@ def _eval_select_orchestrator(core, a, catalog, assets, avail, floors, now, ap=N
             rec = False
             if record_followups:
                 rec, rline = core._record_resume_lines(
-                    ap, core._resume_ref(ref_arg, assets_exists), info["resume_needs"], sched_iso, now, fail_on_low=fail_on_low
+                    ap=ap, ref=core._resume_ref(ref_arg, assets_exists), needs=info["resume_needs"],
+                    after_iso=sched_iso, now=now, fail_on_low=fail_on_low,
                 )
                 lines.append(rline)
-            return _stop(4, "hold", core._stop_action_text(4, sched_iso, recorded=rec), resume_iso=sched_iso)
+            return _stop(4, "hold", core._stop_action_text(
+                rc=4, resume_iso=sched_iso, recorded=rec,
+            ), resume_iso=sched_iso)
         if stop_rc == 3:
             cause = info["cause"]
-            return _stop(3, "ask" if cause == "ask" else "stop", core._stop_action_text(3, None, "", cause))
-        return _stop(2, "stop", core._stop_action_text(2, None, notes=extra_notes))
+            return _stop(3, "ask" if cause == "ask" else "stop", core._stop_action_text(
+                rc=3, resume_iso=None, who="", cause=cause,
+            ))
+        return _stop(2, "stop", core._stop_action_text(rc=2, resume_iso=None, notes=extra_notes))
 
     lines.append(f"orchestrator tier {tier} (>= {floor}; coordination {coord})")
     lines.append("ladder: " + " -> ".join(core._cand_ref(r) for r in same_rungs))
@@ -291,7 +300,10 @@ def _eval_select_orchestrator(core, a, catalog, assets, avail, floors, now, ap=N
     lines.extend(core._note_lines(extra_notes))
     phase_act = None
     if phase:
-        line, phase_act = _phase_effort(core, catalog, assets, core._orchestrator_prefs(assets)[0], phase, cur, now)
+        line, phase_act = _phase_effort(
+            core=core, catalog=catalog, assets=assets, oprefs=core._orchestrator_prefs(assets)[0], phase=phase,
+            cur=cur, now=now,
+        )
         lines.append(line)
     act = phase_act or (
         f"launch the orchestrator on {core._dispatch_ref(same_rungs[0])}; "
@@ -337,7 +349,10 @@ def _phase_effort(core, catalog, assets, oprefs, phase, cur, now):
 
 def select_orchestrator(core, a, catalog, assets, avail, floors, now, ap=None, assets_exists=False):
     """Select an orchestrator effort/model ladder and optional cross-provider switch."""
-    res = _eval_select_orchestrator(core, a, catalog, assets, avail, floors, now, ap=ap, assets_exists=assets_exists)
+    res = _eval_select_orchestrator(
+        core=core, a=a, catalog=catalog, assets=assets, avail=avail, floors=floors, now=now, ap=ap,
+        assets_exists=assets_exists,
+    )
     for line in res["lines"]:
         print(line)
     core._action(res["action"])

@@ -53,7 +53,9 @@ def _dispatch_observed(core, a, catalog, assets, harness):
     adapter = getattr(assets, "adapters", {}).get("dispatch", harness)
     return core._harness_config().dispatch_observation(
         adapter, data, lambda provider: core._effort_option_key(assets, provider) if isinstance(provider, str) else None,
-        lambda provider: core._provider_quirk(catalog, assets, provider, "t3_tier_option") if isinstance(provider, str) else None,
+        lambda provider: core._provider_quirk(
+            catalog=catalog, assets=assets, provider=provider, field="t3_tier_option",
+        ) if isinstance(provider, str) else None,
     )
 
 
@@ -88,7 +90,9 @@ def _dispatch_spend(core, a, catalog, assets, now, selection, expected, resolve)
     eligible, gated = core._emergency_access(catalog, assets, model, provider, now)
     if (model is not None and not eligible) or effort in gated:
         yield "approved_emergency"
-    if core._is_fast_tier(catalog, assets, provider, tier) and not core._fast_approved(catalog, assets, provider, now):
+    if core._is_fast_tier(
+        catalog=catalog, assets=assets, provider=provider, tier=tier,
+    ) and not core._fast_approved(catalog, assets, provider, now):
         yield "approved_fast"
 
 
@@ -100,7 +104,9 @@ def _dispatch_reconfigure(core, harness, catalog, assets, raw, target, denied):
     thread = raw.get("worker")
     if harness == "t3" and isinstance(thread, str) and len(thread) <= 120 and core.RUN_ID.fullmatch(thread):
         effort_key = core._effort_option_key(assets, provider)
-        options = core._t3_selection_options(catalog, assets, provider, effort_key, effort, tier) if effort_key else []
+        options = core._t3_selection_options(
+            catalog=catalog, assets=assets, provider=provider, effort_key=effort_key, effort=effort, tier=tier,
+        ) if effort_key else []
         if len(options) == 2:
             params = {"threadId": thread, "modelSelection": {"instanceId": provider, "model": model, "options": options}}
             payload = json.dumps(params, separators=(",", ":"))
@@ -133,7 +139,9 @@ def _check_dispatch(core, a, ap, assets, now, harness, *, worker=None, run=None)
         reported["effort"] = "xhigh" if core.norm(effort) in ("extra-high", "x-high") else effort.casefold()
     if tier := reported["service_tier"]:
         provider = reported["provider"] or expected["provider"]
-        reported["service_tier"] = ("default" if not core._is_fast_tier(catalog, assets, provider, tier)
+        reported["service_tier"] = ("default" if not core._is_fast_tier(
+            catalog=catalog, assets=assets, provider=provider, tier=tier,
+        )
                                     else "fast" if tier.casefold() in ("priority", "fast") else tier.casefold())
     target = expected.copy()
     expected["provider"] = core._pool_id(assets, expected["provider"])
@@ -151,12 +159,18 @@ def _check_dispatch(core, a, ap, assets, now, harness, *, worker=None, run=None)
     missing = [key for key in _DISPATCH_FIELDS if reported[key] is None]
     effective = {**expected, **{key: value for key, value in reported.items() if value is not None}}
     mismatches = [key for key in _DISPATCH_FIELDS if effective[key] != expected[key]]
-    denied = list(_dispatch_spend(core, a, catalog, assets, now, expected, expected, resolve))
+    denied = list(_dispatch_spend(
+        core=core, a=a, catalog=catalog, assets=assets, now=now, selection=expected, expected=expected,
+        resolve=resolve,
+    ))
     if expected["service_tier"] == "fast" and "approved_fast" not in denied:
         if core._service_tier(catalog, assets, expected["provider"], now)[0] != "fast":
             denied.append("service_tier_policy")
     if mismatches:
-        mismatches.extend(reason for reason in _dispatch_spend(core, a, catalog, assets, now, effective, expected, resolve)
+        mismatches.extend(reason for reason in _dispatch_spend(
+            core=core, a=a, catalog=catalog, assets=assets, now=now, selection=effective, expected=expected,
+            resolve=resolve,
+        )
                           if reason not in denied)
     mismatches.extend(denied)
     gate_inputs = {"expected": expected, "reported": reported, "harness": harness,
@@ -164,7 +178,9 @@ def _check_dispatch(core, a, ap, assets, now, harness, *, worker=None, run=None)
                              core._preference(assets, "pay_per_use")],
                    "metered_approved": core._opt_bool(a, "pay_per_use_approved")}
     if core._opt_bool(a, "resumed") and mismatches:
-        recovery = _dispatch_reconfigure(core, harness, catalog, assets, raw, target, denied)
+        recovery = _dispatch_reconfigure(
+            core=core, harness=harness, catalog=catalog, assets=assets, raw=raw, target=target, denied=denied,
+        )
         return "mismatch", mismatches, missing, recovery, gate_inputs
     task = raw.get("task")
     cancel = None
@@ -183,7 +199,7 @@ def _dispatch_result(core, a, ap, assets, now, check, ref, *, request=None, repo
     result, mismatches, missing, recovery, gate_inputs = check
     aliases = core._repo_aliases(assets)
     repo = core._alias_repo(core._repo_key(repo), aliases) if repo else core._log_repo(a, aliases)
-    gate = core._Gate(a, "dispatch-check", ref, assets=assets, repo=repo, now=now)
+    gate = core._Gate(a=a, gate="dispatch-check", ref=ref, assets=assets, repo=repo, now=now)
     gate.inputs = gate_inputs
     fields = mismatches or missing
     print(f"dispatch-check: {result}" + (f" ({', '.join(fields)})" if fields else ""))
@@ -227,12 +243,12 @@ def dispatch_check_cmd(core, a):
     try:
         if not a.ref.strip() or not a.ref.isprintable():
             raise ValueError("pass a single-line item label with --ref")
-        check = _check_dispatch(core, a, ap, assets, now, core._CURRENT_HARNESS)
+        check = _check_dispatch(core=core, a=a, ap=ap, assets=assets, now=now, harness=core._CURRENT_HARNESS)
     except core._harness_config().ProviderConfigurationError:
         raise
     except ValueError as exc:
         core._action(str(exc))
         return 1
-    rc, decision = _dispatch_result(core, a, ap, assets, now, check, a.ref)
+    rc, decision = _dispatch_result(core=core, a=a, ap=ap, assets=assets, now=now, check=check, ref=a.ref)
     core._action(decision)
     return rc

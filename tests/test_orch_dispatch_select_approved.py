@@ -126,13 +126,15 @@ class TestManualResetAndApprovedEmergency(unittest.TestCase):
         rc, out = self.selection("frontier")
         self.assertEqual(rc, 0, out)
         self.assertIn("dispatch codex/gpt-6-2-sol @ max", out)
-        rows, _, _ = orch.candidates(self.catalog, self.config, [self.SOL, "codex:gpt-6-2-astra"],
-                                     57, orch.FLOORS, orch.get_now(self.NOW), max_effort="xhigh")
+        rows, _, _ = orch.candidates(
+            catalog=self.catalog, assets=self.config, available=[self.SOL, "codex:gpt-6-2-astra"], floor=57,
+            floors=orch.FLOORS, now=orch.get_now(self.NOW), max_effort="xhigh",
+        )
         self.assertEqual(rows, [])
         astra = next(m for m in self.catalog["models"] if m["id"] == "gpt-6-2-astra")
         astra.update(rating="rated", scores={"max": 100})
-        rows, _, _ = orch.candidates(self.catalog, self.config, ["codex:gpt-6-2-astra"],
-                                     0, orch.FLOORS, orch.get_now(self.NOW))
+        rows, _, _ = orch.candidates(catalog=self.catalog, assets=self.config, available=["codex:gpt-6-2-astra"],
+                                     floor=0, floors=orch.FLOORS, now=orch.get_now(self.NOW))
         self.assertEqual(rows, [])
 
     def test_reviewer_uses_approved_tier_meeting_effort(self):
@@ -172,11 +174,15 @@ class TestManualResetAndApprovedEmergency(unittest.TestCase):
         now = orch.get_now(self.NOW)
         for grant, expected in (("codex:*", pairs[:1]), ("gpt-6-2-astra", pairs)):
             self.config["preferences"]["approved_emergency"] = [grant]
-            rows, _, _ = orch.candidates(self.catalog, self.config, pairs, 90, orch.FLOORS, now)
+            rows, _, _ = orch.candidates(
+                catalog=self.catalog, assets=self.config, available=pairs, floor=90, floors=orch.FLOORS, now=now,
+            )
             self.assertEqual([row["pair"] for row in rows], expected)
             self.assertTrue(all(row["effort"] == "max" for row in rows))
         astra["rating"] = "unrated"
-        rows, notes, _ = orch.candidates(self.catalog, self.config, pairs, 0, orch.FLOORS, now)
+        rows, notes, _ = orch.candidates(
+            catalog=self.catalog, assets=self.config, available=pairs, floor=0, floors=orch.FLOORS, now=now,
+        )
         self.assertEqual(rows, [])
         self.assertIn("unrated -> research once", notes[0])
 
@@ -234,8 +240,8 @@ class TestManualResetAndApprovedEmergency(unittest.TestCase):
             rc, out = self.cli("probe")
             self.assertEqual(rc, 0, out)
             saved = orch.load_file(self.assets)
-            rows, _, _ = orch.candidates(self.catalog, saved, ["relay:gpt-6-2-sol"],
-                                         57, orch.FLOORS, now)
+            rows, _, _ = orch.candidates(catalog=self.catalog, assets=saved, available=["relay:gpt-6-2-sol"],
+                                         floor=57, floors=orch.FLOORS, now=now)
             self.assertEqual(len(rows), expected)
 
     def test_probe_binds_new_grants_after_replacing_stale_observations(self):
@@ -266,7 +272,10 @@ class TestManualResetAndApprovedEmergency(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertIn("service_tier=fast", out)
         # The short-window expiry must not move to the still-future weekly boundary.
-        res = orch.candidates(self.catalog, self.config, [self.SOL], 57, orch.FLOORS, orch.get_now(soon))
+        res = orch.candidates(
+            catalog=self.catalog, assets=self.config, available=[self.SOL], floor=57, floors=orch.FLOORS,
+            now=orch.get_now(soon),
+        )
         self.assertEqual(res[0], [])
 
     def test_named_reset_waits_for_its_window(self):

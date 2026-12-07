@@ -442,8 +442,14 @@ class TestLaunchSpec(unittest.TestCase):
         cand = {"provider": "codex", "pair": "codex:gpt-6-2-sol", "model": {"id": "gpt-6-2-sol"},
                 "effort": "medium", "service_tier": "default"}
         ws = {"present": False}
-        line = next(l for l in orch._build_launch_header("orchestrator", cand, [cand], None, 2, {}, ws, "r", "hard", "low", thresholds=(5, 4))
+        line = next(l for l in orch._build_launch_header(
+            role="orchestrator", cand=cand, same_rungs=[cand], switch_rung=None, max_esc=2, caps={}, ws=ws,
+            rubric_str="r", complexity="hard", risk="low", thresholds=(5, 4),
+        )
                     if l.startswith("escalate on"))
         self.assertIn("| 4+ findings exposing a gap in your brief or plan (references/escalation.md) (workers: 5+) |", line)
         self.assertIn("escalation cap: at most 2 escalations; never step down mid-phase",
-                      orch._build_launch_header("orchestrator", cand, [cand], None, 2, {}, ws, "r", "hard", "low"))
+                      orch._build_launch_header(
+                          role="orchestrator", cand=cand, same_rungs=[cand], switch_rung=None, max_esc=2, caps={},
+                          ws=ws, rubric_str="r", complexity="hard", risk="low",
+                      ))

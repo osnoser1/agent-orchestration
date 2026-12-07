@@ -69,19 +69,19 @@ def _model_matches_need(core, m, need, floors=None, emerg=None, provider_id=None
         if len(parts) < 2 or not provider_id or core.norm(provider_id) != core.norm(parts[0]):
             return False
         if len(parts) == 2:
-            return _model_matches_need(core, m, parts[1], floors=floors, emerg=emerg)
+            return _model_matches_need(core=core, m=m, need=parts[1], floors=floors, emerg=emerg)
         if len(parts) == 3:
             # v0.21.0/0.21.1 named a lock carrier after its model (`provider:<p>/<model>/<tier>`): match that model too.
             own = core.norm(parts[1]) in {core.norm(x) for x in [m.get("id"), m.get("name"), *(m.get("aliases") or [])] if x}
             if not own and (not group_name or core.norm(group_name) != core.norm(parts[1])):
                 return False
-            return _model_matches_need(core, m, parts[2], floors=floors, emerg=emerg)
+            return _model_matches_need(core=core, m=m, need=parts[2], floors=floors, emerg=emerg)
         return False
     if n.startswith("!"):  # `!<family>/<tier>`: a model of any other family, meeting the tier
         fam, sep, tier = n[1:].partition("/")
         if not sep or not fam or tier.upper() not in core.FLOORS or str(m.get("family") or "").lower() == fam:
             return False
-        return _model_matches_need(core, m, tier, floors=floors, emerg=emerg)
+        return _model_matches_need(core=core, m=m, need=tier, floors=floors, emerg=emerg)
     t_key = n[len("tier:"):].upper() if n.startswith("tier:") else n.upper()
     if t_key in core.FLOORS:
         fl = (floors or core.FLOORS).get(t_key, core.FLOORS[t_key])
@@ -115,7 +115,7 @@ def classify_unmet_preference(core, catalog, assets, available, need, floor, now
         allowed, emerg = core._emergency_access(catalog, assets, m, prov, now)
         if not allowed or m.get("rating") == "unrated":
             continue
-        if not _model_matches_need(core, m, need):
+        if not _model_matches_need(core=core, m=m, need=need):
             continue
         if best_effort(core, m, floor, emerg) is None:
             continue
@@ -179,13 +179,13 @@ def exhausted_tier_candidates(
         if prov_st != "exhausted" and gst != "exhausted" and not lock_until:
             continue
 
-        reset_dt = core._cand_reset_dt(p, prov_st, g, mid, m, now, allow_cadence=True)
+        reset_dt = core._cand_reset_dt(p=p, prov_st=prov_st, g=g, mid=mid, m=m, now=now, allow_cadence=True)
         reset_ts = reset_dt.timestamp() if reset_dt else float("inf")
 
         policy = p.get("policy", "normal")
         pol_rank = core.POLICY.get(policy, 2)
         ui_rank = (0 if "ui-ux-review" in (m.get("strengths") or []) else 1) if ui_primary else 0
-        fam_rank = (0 if _model_matches_need(core, m, pref_fam) else 1) if pref_fam else 0
+        fam_rank = (0 if _model_matches_need(core=core, m=m, need=pref_fam) else 1) if pref_fam else 0
         key = (
             reset_ts,
             ui_rank,
@@ -229,7 +229,9 @@ def exhausted_tier_candidates(
 
 
 def earliest_exhausted_tier_reset(core, catalog, assets, available, floor, now):
-    saw, dt, _, _ = exhausted_tier_candidates(core, catalog, assets, available, "T1", floor, now)
+    saw, dt, _, _ = exhausted_tier_candidates(
+        core=core, catalog=catalog, assets=assets, available=available, tier="T1", floor=floor, now=now,
+    )
     return saw, dt
 
 
@@ -326,7 +328,7 @@ def _eligible_offer(core, assets, catalog, resolve, now, pair, prov, mid, ppu_as
         return None
     if exclude_family and m["family"] == exclude_family:
         return None
-    return _EligibleOffer(p, g, m, st, suffix_match, emerg)
+    return _EligibleOffer(pool=p, group=g, model=m, status=st, suffix_match=suffix_match, blocked_efforts=emerg)
 
 
 def candidates(
@@ -356,14 +358,18 @@ def candidates(
 
     for pair in available:
         prov, _, mid = pair.partition(":")
-        offer = _eligible_offer(core, assets, catalog, resolve, now, pair, prov, mid, ppu_ask, fail_on_low, exclude_coordinator, exclude_family, notes, reasons)
+        offer = _eligible_offer(
+            core=core, assets=assets, catalog=catalog, resolve=resolve, now=now, pair=pair, prov=prov, mid=mid,
+            ppu_ask=ppu_ask, fail_on_low=fail_on_low, exclude_coordinator=exclude_coordinator,
+            exclude_family=exclude_family, notes=notes, reasons=reasons,
+        )
         if offer is None:
             continue
-        p, g, m, st, suffix_match, emerg = offer
+        m = offer.model
 
-        be = top_effort(core, m, emerg, max_effort=max_effort) if pick_top else best_effort(core, m, floor, emerg, max_effort=max_effort)
+        be = top_effort(core, m, offer.blocked_efforts, max_effort=max_effort) if pick_top else best_effort(core, m, floor, offer.blocked_efforts, max_effort=max_effort)
         if not be:
-            missing = unrated_higher_efforts(core, m, emerg, max_effort=max_effort)
+            missing = unrated_higher_efforts(core, m, offer.blocked_efforts, max_effort=max_effort)
             cap_txt = f" (<= {max_effort})" if max_effort is not None else ""
             if missing:
                 notes.append(
@@ -374,21 +380,21 @@ def candidates(
             reasons["tier"] += 1
             continue
 
-        policy = p.get("policy", "normal")
+        policy = offer.pool.get("policy", "normal")
         pol_rank = core.POLICY.get(policy, 2)
-        pace, pace_missing = core._quota_pace(p, g, now)
+        pace, pace_missing = core._quota_pace(offer.pool, offer.group, now)
         pace_penalty = pace is not None and eff_floor >= t3_floor and policy in ("normal", "preserve")
-        pace_note = pace if pace_penalty and st != "low" else None
+        pace_note = pace if pace_penalty and offer.status != "low" else None
         if note := pace_note or (pace_missing if core._FULL else None):
             notes.append(f"{pair}: {note}")
-        low_pen = int((st == "low" or pace_penalty) and eff_floor >= t3_floor and p.get("manual_reset") is not True)
+        low_pen = int((offer.status == "low" or pace_penalty) and eff_floor >= t3_floor and offer.pool.get("manual_reset") is not True)
         # Weak on T3+ work: a low-confidence score, or a best rated score (<= max_effort) less than 3 points above the floor.
-        top = top_effort(core, m, emerg, max_effort=max_effort) or be
+        top = top_effort(core, m, offer.blocked_efforts, max_effort=max_effort) or be
         weak = 1 if eff_floor >= t3_floor and (m.get("confidence") == "low" or top[1] < eff_floor + 3) else 0
-        nxt = core.candidate_next_reset(p, g, now)
+        nxt = core.candidate_next_reset(offer.pool, offer.group, now)
         reset_ts = nxt.timestamp() if nxt else float("inf")
         ui_rank = (0 if "ui-ux-review" in (m.get("strengths") or []) else 1) if ui_primary else 0
-        fam_rank = (0 if _model_matches_need(core, m, pref_fam) else 1) if pref_fam else 0
+        fam_rank = (0 if _model_matches_need(core=core, m=m, need=pref_fam) else 1) if pref_fam else 0
         key = (
             ui_rank,
             fam_rank,
@@ -405,14 +411,14 @@ def candidates(
             {
                 "pair": pair,
                 "provider": prov,
-                "suffix_match": suffix_match,
-                "group": g.get("name") if isinstance(g, dict) else None,
+                "suffix_match": offer.suffix_match,
+                "group": offer.group.get("name") if isinstance(offer.group, dict) else None,
                 "model": m,
                 "effort": be[0],
                 "score": be[1],
                 "policy": policy,
-                "status": st,
-                "blocked_efforts": emerg,
+                "status": offer.status,
+                "blocked_efforts": offer.blocked_efforts,
                 "service_tier": service_tier,
                 "quota_multiplier": multiplier,
                 "over_pace": bool(pace),

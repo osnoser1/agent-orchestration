@@ -43,14 +43,14 @@ def _stop_action_text(rc, resume_iso, who="", cause="", notes=(), recorded=True)
 
 def _stop_action(core, rc, resume_iso, who="", cause="", notes=(), recorded=True):
     """Print the `action:` line for a `select` exit that dispatches nothing (2, 3 or 4)."""
-    core._action(_stop_action_text(rc, resume_iso, who=who, cause=cause, notes=notes, recorded=recorded))
+    core._action(_stop_action_text(rc=rc, resume_iso=resume_iso, who=who, cause=cause, notes=notes, recorded=recorded))
 
 
 def _queue_short_reset(core, target, lines, ap, ref, now, record):
     when = (target["reset_dt"] + core.RESUME_MARGIN).isoformat(timespec="seconds")
     provider = target["provider"]
     if record:
-        _, line = core._record_resume_lines(ap, ref, f"provider:{provider}/{target['model']['id']}", when, now)
+        _, line = core._record_resume_lines(ap=ap, ref=ref, needs=f"provider:{provider}/{target['model']['id']}", after_iso=when, now=now)
         lines.append(line)
     return {
         "rc": 0,
@@ -76,13 +76,13 @@ def _select_manual_reset(core, a, catalog, assets, avail, tier, floors, now, max
         pid = p["id"]
         offered = [pair for pair in avail if core._pool_id(assets, pair.partition(":")[0]) == pid]
         saw, _, _, _ = core.exhausted_tier_candidates(
-            catalog, assets, offered, tier, floor, now,
+            catalog=catalog, assets=assets, available=offered, tier=tier, floor=floor, now=now,
             max_effort=max_effort, exclude_coordinator=exclude_coordinator,
         )
         if not saw:
             continue
         usable, _, _ = core.candidates(
-            catalog, assets, offered, floor, floors, now,
+            catalog=catalog, assets=assets, available=offered, floor=floor, floors=floors, now=now,
             max_effort=max_effort, exclude_coordinator=exclude_coordinator,
         )
         if usable:
@@ -101,7 +101,7 @@ def _select_manual_reset(core, a, catalog, assets, avail, tier, floors, now, max
         return None
 
     simulated = {**assets, "providers": [restored.get(p.get("id"), p) for p in providers]}
-    preview = _eval_select(core, a, record_followups=False, assets_override=simulated)
+    preview = _eval_select(core=core, a=a, record_followups=False, assets_override=simulated)
     winner = preview["candidate"]
     if winner is None or core._pool_id(assets, winner["provider"]) not in restored or winner["score"] < floor:
         return None
@@ -112,7 +112,7 @@ def _select_manual_reset(core, a, catalog, assets, avail, tier, floors, now, max
     model = winner["model"]
     group = core.model_group(p, mid, model)
     scoped = group is not None and (core.group_state(group, now)[0] == "exhausted" or bool(core._locked(group, mid, model, now)))
-    fallback = _eval_select(core, a, record_followups=False, assets_override=assets)
+    fallback = _eval_select(core=core, a=a, record_followups=False, assets_override=assets)
     return _manual_reset_selection(fallback, pid, scoped=scoped)
 
 
@@ -146,7 +146,10 @@ def _eval_select(core, a, record_followups=True, manual_reset=False, assets_over
         assets = core._observe_followups(ap, assets, now)
 
     def evaluate(snapshot, record):
-        return _eval_selection(core, a, catalog, snapshot, now, ap, assets_exists, record, manual_reset)
+        return _eval_selection(
+            core=core, a=a, catalog=catalog, assets=snapshot, now=now, ap=ap, assets_exists=assets_exists, record_followups=record,
+            manual_reset=manual_reset,
+        )
 
     if gate is not None:
         gate.inputs = lambda: core._selection_gate_inputs(a, assets, catalog)
@@ -222,8 +225,13 @@ def _rank_handbacks(core, a, catalog, assets, ap, now):
                             EARLY_HANDBACK_LIMIT, core._NONNEGATIVE_INT)
     hours = core._process_option({}, "early_handback_window_hours", core._preference(assets, "select.early_handback_window_hours"),
                             EARLY_HANDBACK_WINDOW_HOURS)
-    counts = (_early_handbacks(core, core._opt_str(a, "ledger") or core.def_ledger(ap), core._catalog_model_resolver(catalog), now, hours)
-              if limit else {})
+    counts = (
+        _early_handbacks(
+            core=core, path=core._opt_str(a, "ledger") or core.def_ledger(ap),
+            resolve=core._catalog_model_resolver(catalog), now=now, hours=hours,
+        )
+        if limit else {}
+    )
 
     def rank(rows, key):
         demoted = {}
@@ -243,11 +251,15 @@ def _select_available_implementer(core, a, catalog, assets, now, ap, assets_exis
     fmt = core._fmt_cand
     target = None
     if not a.fail_on_low:
-        target = core._short_reset_target(catalog, assets, avail, cands, impl, tier, floors[tier], now, ui=a.ui,
-                                     prefer_family=prefer_family, allow_unknown_pace=True)
+        target = core._short_reset_target(
+            catalog=catalog, assets=assets, avail=avail, meet=cands, pick=impl, tier=tier, floor=floors[tier], now=now, ui=a.ui,
+            prefer_family=prefer_family, allow_unknown_pace=True,
+        )
         if target and (target.get("confirmed_short_reset") or all(c["over_pace"] for c in cands)):
             lines.extend(core._note_lines(notes))
-            return _queue_short_reset(core, target, lines, ap, core._resume_ref(ref_arg, assets_exists), now, record_followups)
+            return _queue_short_reset(
+                core=core, target=target, lines=lines, ap=ap, ref=core._resume_ref(ref_arg, assets_exists), now=now, record=record_followups,
+            )
 
     pref_need = None
     pref_kind = None
@@ -256,13 +268,13 @@ def _select_available_implementer(core, a, catalog, assets, now, ap, assets_exis
     if a.ui and "ui-ux-review" not in (impl["model"].get("strengths") or []):
         pref_need = "ui-ux-review"
         pref_kind = "ui-review"
-    elif prefer_family and not core._model_matches_need(impl["model"], prefer_family):
+    elif prefer_family and not core._model_matches_need(m=impl["model"], need=prefer_family):
         pref_need = prefer_family.strip().lower()
         pref_kind = "preferred-review"
 
     if pref_need:
         pref_state, earliest = core.classify_unmet_preference(
-            catalog, assets, avail, pref_need, floors[tier], now, fail_on_low=bool(a.fail_on_low)
+            catalog=catalog, assets=assets, available=avail, need=pref_need, floor=floors[tier], now=now, fail_on_low=bool(a.fail_on_low)
         )
         if pref_state == "not-offered":
             lines.append(
@@ -339,11 +351,11 @@ def _select_available_implementer(core, a, catalog, assets, now, ap, assets_exis
 
     rt = core.reviewer_tier(tier, a.risk)
     pick, wait, *_ = core.choose_reviewer(
-        catalog, assets, avail, floors, rt, now, impl["model"], bool(a.fail_on_low), a.risk, below_tier_mode,
-        impl_effort=impl["effort"],
+        catalog=catalog, assets=assets, avail=avail, floors=floors, rt=rt, now=now, impl_model=impl["model"], fail_on_low=bool(a.fail_on_low),
+        risk=a.risk, below_tier_mode=below_tier_mode, impl_effort=impl["effort"],
     )
     if pick:
-        lines.extend(core._reviewer_lines(rt, pick, impl["model"], floors[rt], native_review=native_review))
+        lines.extend(core._reviewer_lines(rt=rt, pick=pick, impl_model=impl["model"], floor=floors[rt], native_review=native_review))
     elif wait:
         detail(
             f"reviewer ({rt}): high-risk work under {below_tier_mode} takes a reviewer meeting {rt} (>= {floors[rt]}); "
@@ -398,7 +410,9 @@ def _stage_below_tier(core, a, catalog, assets, now, ap, record_followups, lines
         f"on a harness without a scheduler, report the reset time ({reset_txt}) to the user."
     )
     if record_followups:
-        _, rline = core._record_resume_lines(ap, ref_val, resume_needs, resume_iso, now, fail_on_low=bool(a.fail_on_low))
+        _, rline = core._record_resume_lines(
+            ap=ap, ref=ref_val, needs=resume_needs, after_iso=resume_iso, now=now, fail_on_low=bool(a.fail_on_low),
+        )
         lines.append(rline)
         if ref_val:
             assets = core._assets_at(ap)
@@ -431,12 +445,8 @@ def _stage_below_tier(core, a, catalog, assets, now, ap, record_followups, lines
 
 def _select_below_tier(core, a, catalog, assets, now, ap, assets_exists, record_followups, lines, detail, floors, avail, tier, prefer_family, below_tier_mode, ref_arg, rank, notes, reasons, native_review):
     below_cands, _, _ = core.candidates(
-        catalog,
-        assets,
-        avail,
-        0,
-        floors,
-        now,
+        catalog=catalog, assets=assets, available=avail,
+        floor=0, floors=floors, now=now,
         ui_primary=bool(a.ui),
         prefer_family=prefer_family,
         fail_on_low=bool(a.fail_on_low),
@@ -445,12 +455,8 @@ def _select_below_tier(core, a, catalog, assets, now, ap, assets_exists, record_
     )
     lines.extend(rank(below_cands, lambda c: (-c["score"], c["key"])))
     saw_ex_tier, earliest_dt, resume_needs, ex_cands = core.exhausted_tier_candidates(
-        catalog,
-        assets,
-        avail,
-        tier,
-        floors[tier],
-        now,
+        catalog=catalog, assets=assets, available=avail,
+        tier=tier, floor=floors[tier], now=now,
         ui_primary=bool(a.ui),
         prefer_family=prefer_family,
     )
@@ -463,7 +469,11 @@ def _select_below_tier(core, a, catalog, assets, now, ap, assets_exists, record_
     earliest_iso = earliest_dt.isoformat(timespec="seconds") if earliest_dt else None
     resume_iso = (earliest_dt + core.RESUME_MARGIN).isoformat(timespec="seconds") if earliest_dt else None
     if can_stage and below_tier_mode == "stage":
-        return _stage_below_tier(core, a, catalog, assets, now, ap, record_followups, lines, detail, floors, avail, tier, below_cands, ex_cands, ref_val, earliest_iso, resume_iso, resume_needs, fmt, rt, notes)
+        return _stage_below_tier(
+            core=core, a=a, catalog=catalog, assets=assets, now=now, ap=ap, record_followups=record_followups, lines=lines, detail=detail,
+            floors=floors, avail=avail, tier=tier, below_cands=below_cands, ex_cands=ex_cands, ref_val=ref_val, earliest_iso=earliest_iso,
+            resume_iso=resume_iso, resume_needs=resume_needs, fmt=fmt, rt=rt, notes=notes,
+        )
 
     if can_stage and below_tier_mode == "proceed":
         impl = below_cands[0]
@@ -474,17 +484,19 @@ def _select_below_tier(core, a, catalog, assets, now, ap, assets_exists, record_
             f"— tier-meeting ({tier}) re-review follow-up required"
         )
         if record_followups:
-            _, rline = core._record_resume_lines(ap, ref_val, resume_needs, resume_iso, now, fail_on_low=bool(a.fail_on_low))
+            _, rline = core._record_resume_lines(
+                ap=ap, ref=ref_val, needs=resume_needs, after_iso=resume_iso, now=now, fail_on_low=bool(a.fail_on_low),
+            )
             lines.append(rline)
             if ref_val:
                 assets = core._assets_at(ap)
         detail(f"implementer: {fmt(impl)}")
         pick, wait, *_ = core.choose_reviewer(
-            catalog, assets, avail, floors, rt, now, impl["model"], bool(a.fail_on_low), a.risk, below_tier_mode,
-            impl_below_tier=True, impl_effort=impl["effort"],
+            catalog=catalog, assets=assets, avail=avail, floors=floors, rt=rt, now=now, impl_model=impl["model"],
+            fail_on_low=bool(a.fail_on_low), risk=a.risk, below_tier_mode=below_tier_mode, impl_below_tier=True, impl_effort=impl["effort"],
         )
         if pick:
-            lines.extend(core._reviewer_lines(rt, pick, impl["model"], floors[rt], native_review=native_review))
+            lines.extend(core._reviewer_lines(rt=rt, pick=pick, impl_model=impl["model"], floor=floors[rt], native_review=native_review))
         elif wait:
             detail(
                 f"reviewer ({rt}): high-risk work under {below_tier_mode} takes a reviewer meeting {rt} (>= {floors[rt]}); "
@@ -519,13 +531,15 @@ def _select_below_tier(core, a, catalog, assets, now, ap, assets_exists, record_
             lines.append(sched_line)
         rec = False
         if record_followups:
-            rec, rline = core._record_resume_lines(ap, ref_val, resume_needs, sched_iso, now, fail_on_low=bool(a.fail_on_low))
+            rec, rline = core._record_resume_lines(
+                ap=ap, ref=ref_val, needs=resume_needs, after_iso=sched_iso, now=now, fail_on_low=bool(a.fail_on_low),
+            )
             lines.append(rline)
         return {
             "rc": 4,
             "kind": "hold",
             "lines": lines,
-            "action": _stop_action_text(4, sched_iso, recorded=rec),
+            "action": _stop_action_text(rc=4, resume_iso=sched_iso, recorded=rec),
             "candidate": None,
             "provider": None,
             "reviewer_stage": None,
@@ -538,7 +552,7 @@ def _select_below_tier(core, a, catalog, assets, now, ap, assets_exists, record_
             "rc": 3,
             "kind": "ask" if cause == "ask" else "stop",
             "lines": lines,
-            "action": _stop_action_text(3, None, "", cause),
+            "action": _stop_action_text(rc=3, resume_iso=None, who="", cause=cause),
             "candidate": None,
             "provider": None,
             "reviewer_stage": None,
@@ -549,7 +563,7 @@ def _select_below_tier(core, a, catalog, assets, now, ap, assets_exists, record_
         "rc": 2,
         "kind": "stop",
         "lines": lines,
-        "action": _stop_action_text(2, None, notes=notes),
+        "action": _stop_action_text(rc=2, resume_iso=None, notes=notes),
         "candidate": None,
         "provider": None,
         "reviewer_stage": None,
@@ -592,12 +606,15 @@ def _eval_selection(core, a, catalog, assets, now, ap, assets_exists, record_fol
         coord = core._opt_int(a, "coordination")
         if manual_reset and coord in (0, 1, 2) and not core._opt_str(a, "phase"):
             oprefs, _ = core._orchestrator_prefs(assets)
-            reset = _select_manual_reset(core, a, catalog, assets, avail, oprefs["tiers"][coord], floors, now,
-                                         max_effort=oprefs["max_effort"], exclude_coordinator=True)
+            reset = _select_manual_reset(
+                core=core, a=a, catalog=catalog, assets=assets, avail=avail, tier=oprefs["tiers"][coord], floors=floors, now=now,
+                max_effort=oprefs["max_effort"], exclude_coordinator=True,
+            )
             if reset:
                 return reset
         res = core._eval_select_orchestrator(
-            a, catalog, assets, avail, floors, now, ap=ap, assets_exists=assets_exists, record_followups=record_followups
+            a=a, catalog=catalog, assets=assets, avail=avail, floors=floors, now=now, ap=ap, assets_exists=assets_exists,
+            record_followups=record_followups,
         )
         res["lines"] = lines + res["lines"]
         return res
@@ -646,7 +663,7 @@ def _eval_selection(core, a, catalog, assets, now, ap, assets_exists, record_fol
     tier = core.TIER[complexity][risk]
     if manual_reset:
         reset_tier = core.reviewer_tier(tier, risk) if impl_id else tier
-        reset = _select_manual_reset(core, a, catalog, assets, avail, reset_tier, floors, now)
+        reset = _select_manual_reset(core=core, a=a, catalog=catalog, assets=assets, avail=avail, tier=reset_tier, floors=floors, now=now)
         if reset:
             return reset
     prefer_family = core._opt_str(a, "prefer_family")
@@ -660,14 +677,10 @@ def _eval_selection(core, a, catalog, assets, now, ap, assets_exists, record_fol
 
     if impl_id:
         res = core._eval_select_reviewer(
-            a,
-            catalog,
-            assets,
-            avail,
-            floors,
-            tier,
-            impl_id,
-            now,
+            a=a, catalog=catalog, assets=assets,
+            avail=avail, floors=floors, tier=tier,
+            impl_id=impl_id,
+            now=now,
             ap=ap,
             below_tier_mode=below_tier_mode,
             assets_exists=assets_exists,
@@ -678,24 +691,28 @@ def _eval_selection(core, a, catalog, assets, now, ap, assets_exists, record_fol
 
     rank_family = prefer_family or (None if a.ui else core._catalog_family(catalog, core._preference(assets, "implementer_family")))
     cands, notes, reasons = core.candidates(
-        catalog,
-        assets,
-        avail,
-        floors[tier],
-        floors,
-        now,
+        catalog=catalog, assets=assets, available=avail,
+        floor=floors[tier], floors=floors, now=now,
         ui_primary=bool(a.ui),
         prefer_family=rank_family,
         fail_on_low=bool(a.fail_on_low),
     )
-    rank = _rank_handbacks(core, a, catalog, assets, ap, now)
+    rank = _rank_handbacks(core=core, a=a, catalog=catalog, assets=assets, ap=ap, now=now)
     lines.extend(rank(cands, lambda c: c["key"]))
     detail(f"tier {tier} (>= {floors[tier]})")
     native_review = len(core._review_families(core._exposed_review_models(catalog, assets, core._review_discovery(a)))) == 1
     if not cands:
-        return _select_below_tier(core, a, catalog, assets, now, ap, assets_exists, record_followups, lines, detail, floors, avail, tier, prefer_family, below_tier_mode, ref_arg, rank, notes, reasons, native_review)
+        return _select_below_tier(
+            core=core, a=a, catalog=catalog, assets=assets, now=now, ap=ap, assets_exists=assets_exists, record_followups=record_followups,
+            lines=lines, detail=detail, floors=floors, avail=avail, tier=tier, prefer_family=prefer_family, below_tier_mode=below_tier_mode,
+            ref_arg=ref_arg, rank=rank, notes=notes, reasons=reasons, native_review=native_review,
+        )
 
-    return _select_available_implementer(core, a, catalog, assets, now, ap, assets_exists, record_followups, lines, detail, floors, avail, tier, prefer_family, fallback_mode, below_tier_mode, ref_arg, cands, notes, native_review)
+    return _select_available_implementer(
+        core=core, a=a, catalog=catalog, assets=assets, now=now, ap=ap, assets_exists=assets_exists, record_followups=record_followups,
+        lines=lines, detail=detail, floors=floors, avail=avail, tier=tier, prefer_family=prefer_family, fallback_mode=fallback_mode,
+        below_tier_mode=below_tier_mode, ref_arg=ref_arg, cands=cands, notes=notes, native_review=native_review,
+    )
 
 
 def select(core, a):
@@ -707,8 +724,8 @@ def select(core, a):
         return 1
     if core._selection_owner_answer(a, plan[0] if plan else None):
         return 0
-    gate = core._Gate(a, "select")
-    res = _eval_select(core, a, record_followups=True, manual_reset=True, note_pending=True, gate=gate)
+    gate = core._Gate(a=a, gate="select")
+    res = _eval_select(core=core, a=a, record_followups=True, manual_reset=True, note_pending=True, gate=gate)
     if rule := core._opt_str(a, "surface_rule"):
         print(f"surface: {core._rule_surface(rule)} ({rule})")
     for line in res["lines"]:
