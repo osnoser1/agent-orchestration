@@ -16,7 +16,7 @@
 
 ## Friction
 
-<!-- When a gate changes, a happy-path count changes, or a budget increases, list the affected scenarios as `- scenario: before -> after` (orch.py calls). Add ` | reason` to each raised budget or newly required flag, even if the flag leaves the call count unchanged. Use 0 for a new scenario. -->
+<!-- When a scenario is added or removed, a happy-path budget increases, or a gate adds a required flag, list the affected scenarios as `- scenario: before -> after` (orch.py calls). Add ` | reason` to each raised budget or newly required flag, even if the flag leaves the call count unchanged. Use 0 on the missing side for a new or retired scenario. When a gate makes a flag required, list it in the matching happy-path row’s `required_flags` so check-pr can detect it. -->
 
 ## Verification
 

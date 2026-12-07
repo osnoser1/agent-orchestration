@@ -136,11 +136,13 @@ def normalize_skill_update(output):
     )
 
 
-def replay_rows(case, skill, inputs, cli=call_orch):
+def replay_rows(case, skill, inputs, cli=call_orch, *, extra_inputs=None):
     """Run a scenario in order, sharing its disposable assets, plan and ledger."""
     with tempfile.TemporaryDirectory(prefix="ao-replay-") as folder:
         cwd = Path(folder)
         shutil.copytree(inputs, cwd, dirs_exist_ok=True)
+        if extra_inputs is not None and extra_inputs.is_dir():
+            shutil.copytree(extra_inputs, cwd, dirs_exist_ok=True)
         env = fixture_env(cwd)
         if case.get("git"):
             base, head = fixture_checkout(cwd / "checkout", env)
@@ -217,11 +219,29 @@ def happy_counts(workflows):
     return counts
 
 
+def happy_required_flags(workflows):
+    flags = {}
+    for workflow in workflows:
+        for name, rows in workflow["steps"].items():
+            flags[name] = set()
+            for row in rows:
+                supplied = {arg.partition("=")[0] for arg in row.get("orch", []) if arg.startswith("--")}
+                required = row.get("required_flags", [])
+                if not isinstance(required, list) or any(
+                    not isinstance(flag, str) or flag not in supplied for flag in required
+                ):
+                    raise ValueError(f"{name}: required_flags must list long options supplied in the same orch row")
+                flags[name].update(required)
+    return flags
+
+
 def effective_budgets(config, names):
     default, overrides = config["default"], config["overrides"]
     values = [default, *overrides.values()]
-    if any(type(value) is not int or value < 1 for value in values) or overrides.keys() - names:
-        raise ValueError("happy-path budgets must be positive integers with overrides for known scenarios")
+    if stale := overrides.keys() - names:
+        raise ValueError(f"remove overrides for unknown scenarios from {BUDGETS}: {', '.join(sorted(stale))}")
+    if any(type(value) is not int or value < 1 for value in values):
+        raise ValueError(f"set positive integer budgets in {BUDGETS}")
     return {name: overrides.get(name, default) for name in names}
 
 
@@ -233,6 +253,7 @@ def load_budgets(root, names):
 def replay_happy_paths(root, cli=None):
     workflows = load_happy_paths(root)
     counts = happy_counts(workflows)
+    happy_required_flags(workflows)
     budgets = load_budgets(root, counts.keys())
     results = []
     for workflow in workflows:
@@ -243,7 +264,8 @@ def replay_happy_paths(root, cli=None):
         seen = dict.fromkeys(counts, 0)
         failures = {}
         for recorded, actual in replay_rows({**workflow, "replay": tagged}, root / SKILL_PATH,
-                                            root / FIXTURES / "inputs", cli or call_orch):
+                                            root / FIXTURES / "inputs", cli or call_orch,
+                                            extra_inputs=root / Path(HAPPY_PATHS).parent / "happy-path-inputs"):
             name = recorded["step"]
             if "orch" not in recorded:
                 raise ValueError(f"{name}: happy-path rows must invoke orch.py")
@@ -253,12 +275,12 @@ def replay_happy_paths(root, cli=None):
                 failures.setdefault(name, f"expected {expected!r}, got {decision(actual['response'])!r} (exit {actual['rc']})")
         for name in workflow["steps"]:
             count, budget = seen[name], budgets[name]
-            failure = failures.get(name)
+            problems = [failures[name]] if name in failures else []
             if count > budget:
-                failure = f"{count} orch.py invocations exceed budget {budget}"
+                problems.append(f"{count} orch.py invocations exceed budget {budget}")
             elif count < budget:
-                failure = f"{count} orch.py invocations below budget {budget}; lower the budget to {count}"
-            results.append((name, count, budget, failure))
+                problems.append(f"{count} orch.py invocations below budget {budget}; lower the budget to {count}")
+            results.append((name, count, budget, "; ".join(problems) or None))
     return results
 
 

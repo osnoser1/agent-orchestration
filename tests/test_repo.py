@@ -574,28 +574,20 @@ class TestBaseGuard(unittest.TestCase):
                     [f"fill in ## {section}"],
                 )
 
-    def test_gate_change_requires_measured_friction(self):
-        for friction, expected in (
-            ("", "expected one ## Friction section"),
-            ("## Friction\nNo added friction.\n", "scenario: before -> after"),
-            ("## Friction\n- dispatch: 3 -> 4\n", "expected 3 -> 3"),
-            ("## Friction\n- dispatch: 3 -> 3\n", None),
-        ):
+    def test_comment_only_gate_edit_needs_no_friction(self):
+        for friction in ("", "## Friction\n- none: no gate behaviour change\n"):
             with self.subTest(friction=friction):
                 root = git_fixture(self)
                 write(root, "tests/fixtures/happy-paths.json",
-                      '{"workflows": [{"steps": {"dispatch": [{}, {}, {}]}}]}')
-                write(root, "tools/happy-path-budgets.json", '{"default": 3, "overrides": {}}')
+                      '{"workflows": [{"steps": {"dispatch": [{}]}}]}')
+                write(root, "tools/happy-path-budgets.json", '{"default": 1, "overrides": {}}')
+                write(root, repo.ORCH_CORE, "# Gate comnent.\n")
                 git(root, "add", "-A")
                 git(root, "commit", "-qm", "baseline for friction")
-                write(root, repo.ORCH_CORE, "# changed gate\n")
+                write(root, repo.ORCH_CORE, "# Gate comment.\n")
                 write(root, repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT)
                 _, rc, lines = self.guards(root, self.COMPLETE_BODY + friction)
-                self.assertEqual(rc, int(expected is not None), lines)
-                if expected:
-                    self.assertIn(expected, "\n".join(lines))
-                    self.assertIn("under ## Friction:", "\n".join(lines))
-                    self.assertIn("- dispatch: 3 -> 3", lines)
+                self.assertEqual(rc, 0, lines)
 
     def test_budget_only_increase_needs_a_reason(self):
         root = git_fixture(self)
@@ -622,8 +614,8 @@ class TestBaseGuard(unittest.TestCase):
         git(root, "commit", "-qm", "baseline with custom gate path")
         write(root, "gate.py", "# updated gate")
         _, rc, lines = self.guards(root, "")
-        self.assertEqual(rc, 1, lines)
-        self.assertIn("- decide: 1 -> 1", lines)
+        self.assertEqual(rc, 0, lines)
+        self.assertIn("ok: PR does not change the published skill", lines)
         write(root, fixtures, '{"workflows": [{"steps": {"decide": [{}], "new-step": [{}, {}]}}]}')
         write(root, budgets, '{"default": 1, "overrides": {"new-step": 2}, "gate_paths": []}')
         _, rc, lines = self.guards(root, "## Friction\n- new-step: 0 -> 2\n")
@@ -631,6 +623,26 @@ class TestBaseGuard(unittest.TestCase):
         self.assertIn("- new-step: 0 -> 2 | <reason>", lines)
         body = os.path.join(root, "body.md")
         Path(body).write_text("## Friction\n- new-step: 0 -> 2 | The second call records the receipt.\n")
+        self.assertEqual(repo.cmd_check_pr(root, "HEAD~1", body, out=lines.append), 0, lines)
+
+    def test_flag_and_retirement_require_only_affected_friction_rows(self):
+        root = git_fixture(self)
+        fixtures = "tests/fixtures/happy-paths.json"
+        write(root, fixtures,
+              '{"workflows": [{"steps": {"kept": [{}], "retired": [{}, {}], "flagged": [{"orch": ["land-check"]}]}}]}')
+        write(root, "tools/happy-path-budgets.json", '{"default": 1, "overrides": {"retired": 2}}')
+        git(root, "add", "-A")
+        git(root, "commit", "-qm", "baseline with a scenario to retire")
+        write(root, fixtures,
+              '{"workflows": [{"steps": {"kept": [{"orch": ["check", "--full"]}], '
+              '"flagged": [{"orch": ["land-check", "--receipt=run.json"], "required_flags": ["--receipt"]}]}}]}')
+        write(root, "tools/happy-path-budgets.json", '{"default": 1, "overrides": {}}')
+        _, rc, lines = self.guards(root, "")
+        self.assertEqual(rc, 1, lines)
+        self.assertEqual([line for line in lines if line.startswith("- ")],
+                         ["- flagged: 1 -> 1 | <reason>", "- retired: 2 -> 0"])
+        body = os.path.join(root, "body.md")
+        Path(body).write_text("## Friction\n- flagged: 1 -> 1 | The gate needs the receipt.\n- retired: 2 -> 0\n")
         self.assertEqual(repo.cmd_check_pr(root, "HEAD~1", body, out=lines.append), 0, lines)
 
     def test_checks_require_exactly_one_new_valid_fragment(self):

@@ -58,6 +58,19 @@ class ReplayTests(unittest.TestCase):
                 self.assertEqual(behaviour.replay_happy_paths(ROOT, cli),
                                  [("example", 2, budget, expected)])
 
+    def test_happy_path_preserves_response_mismatch_with_budget_slack(self):
+        workflows = [{"steps": {"example": [{"orch": ["check"], "response": "ok: checked"}]}}]
+
+        def cli(*args, **kwargs):
+            return subprocess.CompletedProcess(args, 1, stdout="action: fix the input\n")
+
+        with patch.object(behaviour, "load_happy_paths", return_value=workflows), patch.object(
+            behaviour, "load_budgets", return_value={"example": 2}
+        ):
+            _, _, _, failure = behaviour.replay_happy_paths(ROOT, cli)[0]
+        self.assertIn("expected 'ok: checked', got 'action: fix the input' (exit 1)", failure)
+        self.assertIn("invocations below budget 2", failure)
+
     def test_happy_paths_stay_within_budget(self):
         results = behaviour.replay_happy_paths(ROOT, run_cli)
         self.assertEqual({failure for _, _, _, failure in results}, {None}, results)
