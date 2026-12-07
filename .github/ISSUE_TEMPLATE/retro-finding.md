@@ -44,6 +44,10 @@ Describe the rule, script, template, or catalog adjustment that would prevent th
 
 **Required.** Name the decision or check the script will compute and the judgment the docs will retain.
 
+## Agent cost
+
+**Required for a new check or gate.** Which agent calls or decisions does it add or remove? Does it block only irreversible or high-risk actions, and what happens without a harness or forge adapter?
+
 ## Affected file(s)
 
 - e.g. `skills/agent-orchestration/references/selection.md`
