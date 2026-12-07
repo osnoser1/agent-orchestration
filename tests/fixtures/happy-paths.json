@@ -8,7 +8,7 @@
           {"orch": ["item", "happy-path-plan.md", "api", "--dispatch", "implementation", "--thread", "worker-api", "--thread-harness", "t3", "--worker-run", "run-api", "--expected", "pool-b:engine-b@high,default", "--observed", "dispatch-observation.json", "--catalog", "catalog.yaml"], "response": "action: none; dispatch recorded and verified"}
         ],
         "item-lifecycle": [
-          {"orch": ["item", "lifecycle", "shopping-example.md", "--event-file", "search-milestone.json", "--now", "2026-11-20T21:00:00Z"], "response": "action: add Owner thread: <owning-thread-id> as the first field under Current state in shopping-example.md; then run the listed report commands"}
+          {"orch": ["item", "lifecycle", "shopping-example.md", "--event-file", "search-milestone.json", "--now", "2026-11-20T21:00:00Z"], "response": "action: run the listed report commands"}
         ],
         "item-update": [
           {"orch": ["item", "happy-path-plan.md", "api", "--state", "review", "--ref", "#42"], "response": "action: none"}

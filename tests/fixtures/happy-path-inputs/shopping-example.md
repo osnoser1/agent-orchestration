@@ -1,6 +1,7 @@
 # Shopping
 
 ## Current state
+- Owner thread: example-owner
 ### Items
 | ID | Item | State | PR / issue | Needs owner | Note | After | Updated | Threads | Thread harnesses |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |

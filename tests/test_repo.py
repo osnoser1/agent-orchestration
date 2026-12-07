@@ -604,12 +604,12 @@ class TestBaseGuard(unittest.TestCase):
         Path(body).write_text("## Friction\n- decide: 1 -> 1 | Reserve a call for a receipt migration.\n")
         self.assertEqual(repo.cmd_check_pr(root, "HEAD~1", body, out=lines.append), 0, lines)
 
-    def test_custom_gate_path_and_new_scenario_above_default(self):
+    def test_legacy_gate_paths_are_ignored_and_new_scenario_above_default_requires_reason(self):
         root = git_fixture(self)
         fixtures = "tests/fixtures/happy-paths.json"
         budgets = "tools/happy-path-budgets.json"
         write(root, fixtures, '{"workflows": [{"steps": {"decide": [{}]}}]}')
-        write(root, budgets, '{"default": 1, "overrides": {}, "gate_paths": ["gate.py"]}')
+        write(root, budgets, '{"default": 1, "overrides": {}, "gate_paths": "unused"}')
         git(root, "add", "-A")
         git(root, "commit", "-qm", "baseline with custom gate path")
         write(root, "gate.py", "# updated gate")
@@ -617,7 +617,7 @@ class TestBaseGuard(unittest.TestCase):
         self.assertEqual(rc, 0, lines)
         self.assertIn("ok: PR does not change the published skill", lines)
         write(root, fixtures, '{"workflows": [{"steps": {"decide": [{}], "new-step": [{}, {}]}}]}')
-        write(root, budgets, '{"default": 1, "overrides": {"new-step": 2}, "gate_paths": []}')
+        write(root, budgets, '{"default": 1, "overrides": {"new-step": 2}}')
         _, rc, lines = self.guards(root, "## Friction\n- new-step: 0 -> 2\n")
         self.assertEqual(rc, 1, lines)
         self.assertIn("- new-step: 0 -> 2 | <reason>", lines)
@@ -634,16 +634,55 @@ class TestBaseGuard(unittest.TestCase):
         git(root, "add", "-A")
         git(root, "commit", "-qm", "baseline with a scenario to retire")
         write(root, fixtures,
-              '{"workflows": [{"steps": {"kept": [{"orch": ["check", "--full"]}], '
-              '"flagged": [{"orch": ["land-check", "--receipt=run.json"], "required_flags": ["--receipt"]}]}}]}')
+              '{"workflows": [{"steps": {"kept": [{"orch": ["check"]}], '
+              '"flagged": [{"orch": ["land-check", "--receipt=run.json"]}]}}]}')
         write(root, "tools/happy-path-budgets.json", '{"default": 1, "overrides": {}}')
         _, rc, lines = self.guards(root, "")
         self.assertEqual(rc, 1, lines)
         self.assertEqual([line for line in lines if line.startswith("- ")],
-                         ["- flagged: 1 -> 1 | <reason>", "- retired: 2 -> 0"])
+                         ["- flagged: 1 -> 1 | <reason>", "- retired: 2 -> 0 | <reason>"])
         body = os.path.join(root, "body.md")
-        Path(body).write_text("## Friction\n- flagged: 1 -> 1 | The gate needs the receipt.\n- retired: 2 -> 0\n")
+        rows = "## Friction\n- none: no gate behaviour change\n- flagged: 1 -> 1 | The gate needs the receipt.\n"
+        Path(body).write_text(rows + "- retired: 2 -> 0\n")
+        lines.clear()
+        self.assertEqual(repo.cmd_check_pr(root, "HEAD~1", body, out=lines.append), 1, lines)
+        self.assertIn("error: check-pr: state a reason in ## Friction for retiring retired", lines)
+        self.assertIn("- retired: 2 -> 0 | <reason>", lines)
+        self.assertNotIn("unknown or duplicate Friction scenario: none", "\n".join(lines))
+        Path(body).write_text(rows + "- retired: 2 -> 0 | The gate was removed.\n")
         self.assertEqual(repo.cmd_check_pr(root, "HEAD~1", body, out=lines.append), 0, lines)
+
+    def test_behaviour_ends_with_the_stale_override_edit(self):
+        behaviour = repo.load_behaviour()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(root, behaviour.HAPPY_PATHS, '{"workflows": [{"steps": {"current": [{}]}}]}')
+            write(root, behaviour.BUDGETS, '{"default": 1, "overrides": {"retired": 1}}')
+            args = repo.build_parser().parse_args(["behaviour", "--root", directory])
+            lines = []
+            with patch.object(repo, "load_behaviour", return_value=behaviour), patch.object(
+                behaviour, "replay", return_value=[]
+            ):
+                self.assertEqual(repo.cmd_behaviour(args, out=lines.append), 1)
+        self.assertEqual(lines, [
+            f"error: 1 problem(s); action: remove overrides for unknown scenarios from {behaviour.BUDGETS}: retired",
+        ])
+
+    def test_behaviour_reports_overage_slack_and_response_corrections(self):
+        behaviour = repo.load_behaviour()
+        args = repo.build_parser().parse_args(["behaviour"])
+        lines = []
+        outcomes = [
+            ("over", 2, 1, "exceeds budget", False),
+            ("slack", 1, 2, "below budget; unexpected response", True),
+        ]
+        with patch.object(repo, "load_behaviour", return_value=behaviour), patch.object(
+            behaviour, "replay", return_value=[]
+        ), patch.object(behaviour, "replay_happy_paths", return_value=outcomes):
+            self.assertEqual(repo.cmd_behaviour(args, out=lines.append), 1)
+        self.assertIn("shorten the path", lines[-1])
+        self.assertIn("lower each unused budget", lines[-1])
+        self.assertIn("restore the replay contract or update the fixtures", lines[-1])
 
     def test_checks_require_exactly_one_new_valid_fragment(self):
         cases = (

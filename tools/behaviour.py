@@ -219,19 +219,23 @@ def happy_counts(workflows):
     return counts
 
 
-def happy_required_flags(workflows):
+def happy_flags(workflows):
     flags = {}
     for workflow in workflows:
         for name, rows in workflow["steps"].items():
             flags[name] = set()
             for row in rows:
-                supplied = {arg.partition("=")[0] for arg in row.get("orch", []) if arg.startswith("--")}
-                required = row.get("required_flags", [])
-                if not isinstance(required, list) or any(
-                    not isinstance(flag, str) or flag not in supplied for flag in required
-                ):
-                    raise ValueError(f"{name}: required_flags must list long options supplied in the same orch row")
-                flags[name].update(required)
+                argv = row.get("orch", [])
+                # The root parser accepts --harness before the subcommand.
+                offset = 2 if argv[:1] == ["--harness"] else 1 if argv and argv[0].startswith("--harness=") else 0
+                if offset >= len(argv):
+                    continue
+                command = argv[offset]
+                for arg in argv:
+                    if arg == "--":
+                        break
+                    if arg.startswith("--"):
+                        flags[name].add((command, arg.partition("=")[0]))
     return flags
 
 
@@ -253,7 +257,6 @@ def load_budgets(root, names):
 def replay_happy_paths(root, cli=None):
     workflows = load_happy_paths(root)
     counts = happy_counts(workflows)
-    happy_required_flags(workflows)
     budgets = load_budgets(root, counts.keys())
     results = []
     for workflow in workflows:
@@ -280,7 +283,7 @@ def replay_happy_paths(root, cli=None):
                 problems.append(f"{count} orch.py invocations exceed budget {budget}")
             elif count < budget:
                 problems.append(f"{count} orch.py invocations below budget {budget}; lower the budget to {count}")
-            results.append((name, count, budget, "; ".join(problems) or None))
+            results.append((name, count, budget, "; ".join(problems) or None, name in failures))
     return results
 
 
