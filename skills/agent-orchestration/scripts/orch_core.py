@@ -71,7 +71,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 @lru_cache(maxsize=None)
-def _ledger_module(name):
+def _sibling_module(name):
     spec = spec_from_file_location(name, os.path.join(HERE, name + ".py"))
     module = module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -79,12 +79,12 @@ def _ledger_module(name):
 
 
 def _ledger_writes():
-    return _ledger_module("orch_ledger_writes")
+    return _sibling_module("orch_ledger_writes")
 
 
-_ledger = _ledger_module("orch_ledger")
-_ledger_log = _ledger_module("orch_ledger_log")
-_ledger_reports = _ledger_module("orch_ledger_reports")
+_ledger = _sibling_module("orch_ledger")
+_ledger_log = _sibling_module("orch_ledger_log")
+_ledger_reports = _sibling_module("orch_ledger_reports")
 
 
 class _CoreGlobals:
@@ -95,7 +95,7 @@ class _CoreGlobals:
             raise AttributeError(name) from None
 
 
-_ledger_core = _CoreGlobals()
+_core_globals = _CoreGlobals()
 VALID_ROLES = _ledger.VALID_ROLES
 QUALITY_CLAIM_EVENTS = _ledger.QUALITY_CLAIM_EVENTS
 NON_ATTEMPT_EVENTS = _ledger.NON_ATTEMPT_EVENTS
@@ -125,22 +125,90 @@ LOG_EVENTS = _ledger.LOG_EVENTS
 _append_tier_friction = _ledger._append_tier_friction
 _append_quality_claims = _ledger._append_quality_claims
 _usage_rows = _ledger._usage_rows
-def_ledger = partial(_ledger.def_ledger, _ledger_core)
-_repo_aliases = partial(_ledger_log._repo_aliases, _ledger_core)
-_log_repo = partial(_ledger_log._log_repo, _ledger_core)
-log_cmd = partial(_ledger_log.log_cmd, _ledger_core)
-_report_ledger_gaps = partial(_ledger_reports._report_ledger_gaps, _ledger_core)
-_report_ledger_drops = partial(_ledger_reports._report_ledger_drops, _ledger_core)
+def_ledger = partial(_ledger.def_ledger, _core_globals)
+_repo_aliases = partial(_ledger_log._repo_aliases, _core_globals)
+_log_repo = partial(_ledger_log._log_repo, _core_globals)
+log_cmd = partial(_ledger_log.log_cmd, _core_globals)
+_report_ledger_gaps = partial(_ledger_reports._report_ledger_gaps, _core_globals)
+_report_ledger_drops = partial(_ledger_reports._report_ledger_drops, _core_globals)
 _ledger_audit_action = _ledger_reports._ledger_audit_action
-ledger_check_cmd = partial(_ledger_reports.ledger_check_cmd, _ledger_core)
-history_cmd = partial(_ledger_reports.history_cmd, _ledger_core)
+ledger_check_cmd = partial(_ledger_reports.ledger_check_cmd, _core_globals)
+history_cmd = partial(_ledger_reports.history_cmd, _core_globals)
 
 
-DEF_CATALOG = os.path.join(HERE, "..", "catalog.yaml")
+_assets = _sibling_module("orch_assets")
+_assets_check = _sibling_module("orch_assets_check")
+_process_preference_errors = partial(_assets_check._process_preference_errors, _core_globals)
+DEF_CATALOG = _assets.DEF_CATALOG
+DEFAULT_LOW_THRESHOLD = _assets.DEFAULT_LOW_THRESHOLD
+DEFAULT_EXHAUSTED_THRESHOLD = _assets.DEFAULT_EXHAUSTED_THRESHOLD
+DEFAULT_LAND_HOLD_HOURS = _assets.DEFAULT_LAND_HOLD_HOURS
+DEFAULT_RELATIVE_RESET_LAG_MINUTES = _assets.DEFAULT_RELATIVE_RESET_LAG_MINUTES
+VALID_UI_FALLBACK = _assets.VALID_UI_FALLBACK
+VALID_BELOW_TIER = _assets.VALID_BELOW_TIER
+VALID_PAY_PER_USE = _assets.VALID_PAY_PER_USE
+VALID_NEW_CONVERSATIONS = _assets.VALID_NEW_CONVERSATIONS
+VALID_DESIGN_CHECKPOINTS = _assets.VALID_DESIGN_CHECKPOINTS
+SERVICE_TIERS = _assets.SERVICE_TIERS
+SERVICE_TIER_POLICIES = _assets.SERVICE_TIER_POLICIES
+ORCH_TIERS_DEFAULT = _assets.ORCH_TIERS_DEFAULT
+ORCH_EFFORTS = _assets.ORCH_EFFORTS
+SURFACE_DEFAULTS = _assets.SURFACE_DEFAULTS
+PREFERENCE_KEYS = _assets.PREFERENCE_KEYS
+COST = _assets.COST
+POLICY = _assets.POLICY
+FLOORS = _assets.FLOORS
+POOL_ID = _assets.POOL_ID
+VALID_FOLLOWUP_KINDS = _assets.VALID_FOLLOWUP_KINDS
+norm = _assets.norm
+def_assets = _assets.def_assets
+_preference = _assets._preference
+_invalid_preference_namespaces = _assets._invalid_preference_namespaces
+_map = _assets._map
+_AssetsReadError = _assets._AssetsReadError
+_AssetsProviderLayoutError = _assets._AssetsProviderLayoutError
+_AssetsChoiceError = _assets._AssetsChoiceError
+_print_assets_choice_errors = _assets._print_assets_choice_errors
+_provider_choice_errors = _assets._provider_choice_errors
+_read_assets = _assets._read_assets
+_harness_config = _assets._harness_config
+_pool_id = _assets._pool_id
+_harness_offers = _assets._harness_offers
+_provider_config = _assets._provider_config
+_infer_probe = _assets._infer_probe
+_provider_inferred_family = _assets._provider_inferred_family
+_pool_need = _assets._pool_need
+_provider_quirk = _assets._provider_quirk
+load_yaml = _assets.load_yaml
+load_file = _assets.load_file
+load_catalog_with_local = _assets.load_catalog_with_local
+_model_keys = _assets._model_keys
+_catalog_model_resolver = _assets._catalog_model_resolver
+_resolve_offer_model = _assets._resolve_offer_model
+_catalog_family = _assets._catalog_family
+_match_catalog_offer = _assets._match_catalog_offer
+model_group = _assets.model_group
+_show_entry = _assets._show_entry
+bad_available_entries = _assets.bad_available_entries
+resolve_implementer = _assets.resolve_implementer
+_implementer_provider = _assets._implementer_provider
+_rung_model = _assets._rung_model
+_catalog_name_map = _assets._catalog_name_map
+check_available_notes = _assets.check_available_notes
+EFFORT_ORDER = _assets.EFFORT_ORDER
+_parse_orch_tier_key = _assets._parse_orch_tier_key
+_orchestrator_prefs = _assets._orchestrator_prefs
+_is_int = _assets._is_int
+_escalation_prefs = _assets._escalation_prefs
+_surface_preferences = _assets._surface_preferences
+_board_preferences = _assets._board_preferences
+_strip = _assets._strip
+_split = _assets._split
+_split_kv = _assets._split_kv
+_unquote_key = _assets._unquote_key
+
+
 ANTHROPIC_USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
-DEFAULT_LOW_THRESHOLD = 85
-DEFAULT_EXHAUSTED_THRESHOLD = 98
-DEFAULT_LAND_HOLD_HOURS = 4
 USAGE_SOURCE_BYTES = 64 * 1024 * 1024
 USAGE_MAX_ROWS = 10000
 USAGE_LIVE_SECONDS = 300
@@ -149,14 +217,6 @@ PACE_MIN_USED = 25
 PACE_MARGIN = 1.5
 SHORT_RESET_WAIT = timedelta(minutes=90)
 WINDOW_RESET_TOLERANCE = timedelta(minutes=2)
-DEFAULT_RELATIVE_RESET_LAG_MINUTES = 60
-VALID_UI_FALLBACK = ("proceed", "defer", "ask")
-VALID_BELOW_TIER = ("stage", "wait", "proceed")
-VALID_PAY_PER_USE = ("never", "ask")
-VALID_NEW_CONVERSATIONS = ("ask", "allow")
-VALID_DESIGN_CHECKPOINTS = ("ask", "delegate")
-SERVICE_TIERS = ("default", "fast")
-SERVICE_TIER_POLICIES = (*SERVICE_TIERS, "fast-when-approved")
 VALID_OUTCOMES = ("ok", "failed", "quota", "stall", "rework", "incomplete")
 VALID_SURFACES = ("subagent", "conversation")
 DEFAULT_SELECT_ROLE = "implementer"
@@ -166,15 +226,12 @@ DEFAULT_PLAN_CLOSE_OUTCOME = "done"
 DEFAULT_REVIEW_RESULT = "findings"
 VALID_CAUSES = ("rework", "findings", "status")  # quality-escalation triggers (references/escalation.md)
 VALID_PHASES = ("plan", "review", "supervise")  # orchestrator per-phase effort (references/orchestrator.md)
-ORCH_TIERS_DEFAULT = {0: "T1", 1: "T2", 2: "T3"}
-ORCH_EFFORTS = ("none", "low", "medium", "high")
 RUBRIC_KEYS = ("size", "uncertainty", "deps", "consequences", "verification", "coordination")
 LAUNCH_KEYS = ("version", "role", "title", "repo", "brief", "rubric", "ladder", "implementer", "available", "workspace", "caps", "plan", "multi_item")
 EFFORT_KEY_PREFIXES = (("claudeAgent", "effort"), ("codex", "reasoningEffort"), ("antigravity", "thought_level"))
 VALID_FAILURE_CLASSES = ("quota", "infra", "refusal", "context-cap", "tool", "unknown")
 RETRY_CLASSES = ("context-cap", "tool", "unknown")  # the only classes that count toward the retry limit
 MAX_RETRIES = 2
-VALID_FOLLOWUP_KINDS = ("ui-review", "preferred-review", "resume")
 RESUME_MARGIN = timedelta(minutes=2)
 STALE_INSTALL_DAYS = 7
 RETRO_CATEGORIES = ("navigation", "automated-checks", "coding-standards", "agents-md", "tool-economy", "no-ops", "information-access", "refusal", "unknown")
@@ -186,44 +243,8 @@ SEVERITIES = ("P0", "P1", "P2", "P3")
 RETRO_MIN_ROWS = 3  # minimum new friction rows when the configured severity bypass does not apply
 RETRO_DAILY_CAP = 3  # default shared filing and dispatch cap per repo
 RETRO_START_TIMEOUT = timedelta(hours=6)
-SURFACE_DEFAULTS = {
-    "delegate_high_risk": False,
-    "orchestrator_min_phases": 3,
-    "orchestrator_min_children": 4,
-    "orchestrator_min_hours": 4,
-    "orchestrator_on_stacked": True,
-    "orchestrator_on_other_repo": True,
-    "orchestrator_on_owner_steers": True,
-}
 CONVERSATION_RULES = ("owner-steers", "other-repo", "stacked", "phases", "children", "hours")
 SURFACE_RULES = (*CONVERSATION_RULES, "bounded-work", "harness")
-PREFERENCE_KEYS = (
-    "surface.orchestrator_min_phases", "surface.orchestrator_min_children", "surface.orchestrator_min_hours",
-    "surface.delegate_high_risk", "surface.orchestrator_on_stacked", "surface.orchestrator_on_other_repo", "surface.orchestrator_on_owner_steers",
-    "approved_emergency", "approved_fast", "below_tier", "design_checkpoints", "dispatch.verify", "escalation.findings", "escalation.max",
-    "context.refresh_tokens", "context.refresh_percent", "evidence", "exhausted_threshold", "implementer_family", "land_hold_hours", "low_threshold", "new_conversations",
-    "orchestrator.defaults", "orchestrator.ladder", "orchestrator.max_effort", "orchestrator.max_escalations",
-    "orchestrator.phase_effort", "orchestrator.tiers", "orchestrator.unflagged_findings", "pay_per_use", "tier_floors",
-    "ui_fallback", "usage_cache_ttl_seconds", "usage.flag_unapproved_fast",
-    "workspace.root", "workspace.pr_commands", "workspace.branch_prefix", "workspace.base",
-    "board.language", "board.stale_hours", "board.state_prefixes", "board.default_repo", "board.reconcile",
-    "board.forge_cache_ttl_seconds", "board.forge_batch_size", "board.forge_timeout_seconds", "board.nudge_timezone", "board.thread_id_max_chars", "ledger.repo_aliases", "review.max_rounds", "tick.interval_minutes",
-    "tick.max_quiet_ticks", "tick.pr_hold_hours", "tick.signal_timeout_seconds", "tick.signals", "tick.stall_minutes",
-    "tick.stall_minutes_by_work_type",
-    "ledger.daily_min_baseline_rows", "ledger.daily_min_ratio", "ledger.daily_timezone", "tick.jitter_seconds",
-    "ledger.friction_default_category", "ledger.friction_default_severity", "ledger.rotate_bytes",
-    "ledger.usage_enabled", "ledger.usage_source_bytes", "ledger.usage_max_rows",
-    "ledger.usage_live_seconds", "ledger.context_unknown_window_ratio", "ledger.session_export_skip_ratio",
-    "history.quality_window_minutes", "history.quality_min_turns", "history.quality_signals", "history.quality_events",
-    "select.early_handback_limit", "select.early_handback_window_hours",
-    "rebalance", "refusal.retries", "refusal.reword_first", "refusal.max_families", "refusal.patterns", "refusal.text_patterns", "review.attest", "review.signal", "review.stop_on_regression", "worker_self_review",
-    "review.after_cap_blocking", "review.after_cap_nonblocking", "review.max_self_passes",
-    "review.cross_family_high_risk", "review.allow_authorized_exception", "review.authorized_exceptions", "review.legacy_item_refs",
-    "owner_language", "prod_changes", "prod_window_override", "report_acks",
-    "retro.gate_manual_clear_ratio", "retro.gate_min_resolved", "retro.bypass_severity", "retro.max_groups_per_day", "retro.min_gap_hours",
-    "relative_reset_lag_minutes", "quota_reset_timezone",
-    "board.close_after_days", "supervision.report_progress", "release.notify", "followups.expire_after_days",
-)
 REVIEW_RESULTS = ("clean", "findings", "regression", "design-gap")
 REVIEW_BLOCKING_CLASSES = ("regression-vs-base", "security", "data-loss")
 REVIEW_NONBLOCKING_CLASSES = ("follow-up", "accepted-risk")
@@ -232,14 +253,7 @@ REPORT_KINDS = ("update", "ack", "resource-release", "no-reply")
 RETRO_BYPASS = {"off": 0, "critical": 1, "high": 2, "medium": 3, "low": 4}
 COMMIT_SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 RUN_ID = re.compile(r"[A-Za-z0-9._:/-]+")
-POOL_ID = re.compile(r"[A-Za-z0-9._/-]+")
 APPROVAL_RESET = re.compile(r"reset(?::[A-Za-z0-9][A-Za-z0-9_-]*)?")
-
-
-def def_assets():
-    return os.environ.get("AGENT_ORCHESTRATION_ASSETS") or os.path.expanduser(
-        "~/.config/agent-orchestration/assets.yaml"
-    )
 
 
 def _opt_str(a, name, default=None):
@@ -336,228 +350,7 @@ def _due_line(fu, usable, need):
     )
 
 
-# ---------- mini YAML: block maps, '- ' lists of maps, one-line {..} / [..], # comments ----------
-def _strip(line):
-    out, q = [], None
-    for i, c in enumerate(line):
-        if q:
-            if c == q:
-                q = None
-        elif c in "\"'" and (i == 0 or line[i - 1] in " [{,:"):
-            q = c
-        elif c == "#" and (i == 0 or line[i - 1] == " "):
-            break
-        out.append(c)
-    return "".join(out).rstrip()
-
-
-def _scalar(s):
-    s = s.strip()
-    if s == "" or s in ("null", "~"):
-        return None
-    if s[0] in "\"'" and s[-1] == s[0] and len(s) > 1:
-        return s[1:-1]
-    if s in ("true", "false"):
-        return s == "true"
-    if re.fullmatch(r"-?\d+", s):
-        return int(s)
-    if re.fullmatch(r"-?\d+\.\d+", s):
-        return float(s)
-    return s
-
-
-def _split(s):
-    parts, depth, cur, q = [], 0, "", None
-    for c in s:
-        if q:
-            cur += c
-            if c == q:
-                q = None
-        elif c in "\"'":
-            q = c
-            cur += c
-        elif c in "[{":
-            depth += 1
-            cur += c
-        elif c in "]}":
-            depth -= 1
-            cur += c
-        elif c == "," and depth == 0:
-            parts.append(cur)
-            cur = ""
-        else:
-            cur += c
-    if cur.strip():
-        parts.append(cur)
-    return parts
-
-
-def _split_kv(p):
-    q = None
-    for i, c in enumerate(p):
-        if q:
-            if c == q:
-                q = None
-        elif c in "\"'":
-            q = c
-        elif c == ":":
-            return p[:i], p[i + 1 :]
-    return p, ""
-
-
-def _unquote_key(k):
-    k = k.strip()
-    return k[1:-1] if len(k) > 1 and k[0] in "\"'" and k[-1] == k[0] else k
-
-
-def _value(s):
-    s = s.strip()
-    if s.startswith("{") and s.endswith("}"):
-        d = {}
-        for p in _split(s[1:-1]):
-            k, v = _split_kv(p)
-            d[_unquote_key(k)] = _value(v)
-        return d
-    if s.startswith("[") and s.endswith("]"):
-        return [_value(p) for p in _split(s[1:-1])]
-    return _scalar(s)
-
-
-def load_yaml(text):
-    lines = []
-    for raw in text.splitlines():
-        l = _strip(raw)
-        if l.strip():
-            lines.append((len(l) - len(l.lstrip(" ")), l.strip()))
-
-    def block(i, ind):
-        if lines[i][1].startswith("- "):
-            res = []
-            while i < len(lines) and lines[i][0] == ind and lines[i][1].startswith("- "):
-                body = lines[i][1][2:]
-                lines[i] = (ind + 2, body)
-                if re.match(r"^[^\s\"'{\[][^:]*:(\s|$)", body):
-                    v, i = block(i, ind + 2)
-                else:
-                    v, i = _value(body), i + 1
-                res.append(v)
-            return res, i
-        d = {}
-        while i < len(lines) and lines[i][0] == ind and not lines[i][1].startswith("- "):
-            k, v = _split_kv(lines[i][1])
-            k, v = _unquote_key(k), v.strip()
-            i += 1
-            if v == "":
-                if i < len(lines) and lines[i][0] > ind:
-                    d[k], i = block(i, lines[i][0])
-                elif i < len(lines) and lines[i][0] == ind and lines[i][1].startswith("- "):
-                    d[k], i = block(i, ind)
-                else:
-                    d[k] = None
-            else:
-                d[k] = _value(v)
-        return d, i
-
-    return block(0, lines[0][0])[0] if lines else {}
-
-
-def load_file(path):
-    with open(path, encoding="utf-8") as f:
-        return load_yaml(f.read())
-
-
-def _preference(assets, key, default=None):
-    if key not in PREFERENCE_KEYS:
-        raise KeyError(f"unregistered preference {key!r}")
-    return _preference_value(assets, key, default)
-
-
-def _preference_value(assets, key, default=None):
-    value = assets
-    for part in ("preferences", *key.split(".")):
-        if not isinstance(value, dict) or part not in value:
-            return default
-        value = value[part]
-    return value
-
-
-def _invalid_preference_namespaces(assets):
-    paths = {key.rsplit(".", i)[0] for key in PREFERENCE_KEYS for i in range(1, key.count(".") + 1)}
-    return [path for path in sorted(paths) if (v := _preference_value(assets, path)) is not None and not isinstance(v, dict)]
-
-
-def _map(value):
-    return value if isinstance(value, dict) else {}
-
-
-class _AssetsReadError(Exception):
-    pass
-
-
-class _AssetsProviderLayoutError(ValueError):
-    pass
-
-
-class _AssetsChoiceError(Exception):
-    pass
-
-
-def _print_assets_choice_errors(path, errors):
-    for error in errors:
-        print(f"error: {error}")
-    print(f"error: {len(errors)} problem(s); action: fix {path} and rerun")
-
-
-def _provider_choice_errors(path, assets):
-    providers = _map(assets).get("providers")
-    if not isinstance(providers, list):
-        return
-    fields = {
-        "policy": ("normal", (*POLICY, "avoid")),
-        "status": ("ok", ("ok", "low", "exhausted")),
-        "service_tier": ("default", SERVICE_TIER_POLICIES),
-    }
-    for index, provider in enumerate(providers):
-        if not isinstance(provider, dict):
-            continue
-        key = provider.get("id", index)
-        for field, (default, choices) in fields.items():
-            value = provider.get(field, default)
-            if value not in choices:
-                yield f"{path}: providers[{key}].{field}: {value!r} not in {'|'.join(choices)}"
-        groups = provider.get("groups")
-        if isinstance(groups, list):
-            for group in groups:
-                if isinstance(group, dict) and group.get("name"):
-                    status = group.get("status", "ok")
-                    choices = fields["status"][1]
-                    if status not in choices:
-                        yield f"{path}: providers[{key}].groups[{group['name']}].status: {status!r} not in {'|'.join(choices)}"
-
-
-def _read_assets(path, *, validate=False):
-    try:
-        assets = load_file(path)
-    except FileNotFoundError:
-        return {}
-    except (OSError, UnicodeError) as exc:
-        raise _AssetsReadError(path) from exc
-    if validate:
-        errors = list(_provider_choice_errors(path, assets))
-        if errors:
-            raise _AssetsChoiceError(path, errors)
-    return assets
-
-
 _CURRENT_HARNESS = None
-
-
-@lru_cache(maxsize=1)
-def _harness_config():
-    spec = spec_from_file_location("orch_harness", os.path.join(HERE, "orch_harness.py"))
-    module = module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 @lru_cache(maxsize=1)
@@ -569,30 +362,11 @@ def _usage_module():
 
 
 def _asset_view(raw):
-    raw = _map(raw)
-    providers = raw.get("providers")
-    if _CURRENT_HARNESS or "harnesses" in raw or (isinstance(providers, list) and any("aliases" in _map(p) for p in providers)):
-        return _harness_config().effective_assets(raw, _CURRENT_HARNESS)
-    return raw
+    return _assets.effective_asset_view(raw, _CURRENT_HARNESS)
 
 
 def _assets_at(path, *, validate=False):
     return _asset_view(_read_assets(path, validate=validate))
-
-
-def _pool_id(assets, pid):
-    canonical = getattr(assets, "canonical_provider", None)
-    return canonical(pid) if canonical else pid
-
-
-def _harness_offers(assets, available):
-    scope = getattr(assets, "offers", None)
-    return scope(available) if scope else list(available)
-
-
-def _provider_config(assets, pid):
-    pid = _pool_id(assets, pid)
-    return next((p for p in (assets or {}).get("providers") or [] if _map(p).get("id") == pid), {})
 
 
 def _atomic_text(path, text, *, mode=None):
@@ -609,11 +383,7 @@ def _atomic_text(path, text, *, mode=None):
 
 
 # ---------- model data ----------
-COST = {"cheap": 0, "normal": 1, "expensive": 2, "emergency": 3}
-POLICY = {"ending": 0, "spend-first": 1, "normal": 2, "preserve": 3}
 STATUS_RANK = {"ok": 0, "low": 1, "exhausted": 2}
-FLOORS = {"T1": 20, "T2": 40, "T3": 50, "T4": 57}
-EFFORT_ORDER = {"none": 0, "low": 1, "medium": 2, "high": 3, "xhigh": 4, "max": 5, "ultra": 6}
 _WINDOW_ALIAS = {"weekly": "7d", "seven_day": "7d", "five_hour": "5h", "5h": "5h", "7d": "7d"}
 WINDOW_DURATIONS = {"session": "5h", "daily": "1d"}
 TIER = {
@@ -622,9 +392,6 @@ TIER = {
     "hard": {"low": "T3", "medium": "T3", "high": "T4"},
     "frontier": {"low": "T4", "medium": "T4", "high": "T4"},
 }
-norm = lambda s: re.sub(r"[^a-z0-9]+", "-", str(s).lower()).strip("-")
-
-
 def get_now(iso_arg=None):
     base = datetime.now(timezone.utc).astimezone()
     if not iso_arg:
@@ -783,56 +550,6 @@ def provider_next_reset(p, now):
     return min(times) if times else None
 
 
-def load_catalog_with_local(catalog_path, assets_path):
-    cat = load_file(catalog_path)
-    local_path = os.path.join(os.path.dirname(os.path.abspath(assets_path)), "catalog.local.yaml")
-    if not os.path.exists(local_path):
-        return cat
-    loc = load_file(local_path)
-    if not isinstance(loc, dict):
-        return cat
-    merged = dict(cat)
-    merged["index_versions"] = {
-        **(cat.get("index_versions") or {}),
-        **(loc.get("index_versions") or {}),
-    }
-    if "refusal_patterns" in loc:
-        base = dict(_map(cat.get("refusal_patterns")))
-        extra = loc["refusal_patterns"]
-        if isinstance(extra, dict):
-            for key, patterns in extra.items():
-                previous = base.get(key, [])
-                if isinstance(previous, list) and isinstance(patterns, list) and all(isinstance(p, str) for p in previous + patterns):
-                    patterns = list(dict.fromkeys(previous + patterns))
-                base[key] = patterns
-            merged["refusal_patterns"] = base
-        else:
-            merged["refusal_patterns"] = extra
-    if loc.get("emergency_efforts"):
-        merged["emergency_efforts"] = list(
-            dict.fromkeys((cat.get("emergency_efforts") or []) + list(loc.get("emergency_efforts") or []))
-        )
-    if "quirks" in loc:
-        merged["quirks"] = {**_map(cat.get("quirks")), **loc["quirks"]} if isinstance(loc["quirks"], dict) else loc["quirks"]
-    by_id = {}
-    order = []
-    for m in (cat.get("models") or []):
-        k = norm(m["id"])
-        by_id[k] = m
-        order.append(k)
-    for m in (loc.get("models") or []):
-        k = norm(m["id"])
-        if k not in by_id:
-            order.append(k)
-        else:
-            prev = by_id[k]
-            if "coordinator" in prev and "coordinator" not in m:
-                m = {**m, "coordinator": prev["coordinator"]}
-        by_id[k] = m
-    merged["models"] = [by_id[k] for k in order]
-    return merged
-
-
 def provider_state(assets, pid, now):
     p = _provider_config(assets, pid)
     st, expired = _scope_state(p, now)
@@ -849,90 +566,6 @@ def partitions_quota(p):
     if ((_infer_probe(p) or {}).get("kind")) == "antigravity":
         return True
     return any(isinstance(g, dict) and (g.get("window") or _sampled_windows(g)) for g in (p.get("groups") or []))
-
-
-def _model_keys(mid, model_obj=None):
-    """Normalised spellings of a model: the given id plus the catalog id, name, and aliases."""
-    keys = {norm(mid)}
-    if isinstance(model_obj, dict):
-        for k in [model_obj.get("id"), model_obj.get("name")] + list(model_obj.get("aliases") or []):
-            if k:
-                keys.add(norm(k))
-    return keys
-
-
-def _catalog_model_resolver(catalog):
-    """Resolve each spelling from longest to shortest, returning the model and whether the match was ambiguous."""
-    exact = {m["id"]: m for m in (catalog or {}).get("models") or [] if m.get("id")}
-    spellings = {}
-    for mid, model in exact.items():
-        for key in _model_keys(mid, model):
-            spellings.setdefault(key, {})[mid] = model
-
-    def resolve(raw, *, allow_prefixes=True):
-        raw = raw.strip()
-        head = raw.split(maxsplit=1)[0] if raw else ""
-        suffixes = (raw[i + 1:] for i, ch in enumerate(head) if ch in ":/") if allow_prefixes else ()
-        for spelling in (raw, *suffixes):
-            if spelling in exact:
-                return exact[spelling], False
-            matches = spellings.get(norm(spelling))
-            if matches:
-                return (next(iter(matches.values())), False) if len(matches) == 1 else (None, True)
-        return None, False
-
-    return resolve
-
-
-def _resolve_offer_model(resolve, mid, pool):
-    """Suffix-only matches require a configured pool before they are eligible to dispatch."""
-    model, ambiguous = resolve(mid)
-    suffix_match = model is not None and resolve(mid, allow_prefixes=False)[0] is None
-    return (None if suffix_match and not pool else model), ambiguous, suffix_match
-
-
-def _catalog_family(catalog, value):
-    if not isinstance(value, str) or not (family := value.strip().lower()):
-        return None
-    families = {str(model.get("family") or "").lower() for model in catalog.get("models") or []}
-    return family if family in families else None
-
-
-def _match_catalog_offer(available, resolve, provider, mid):
-    """An exact route, or the single offer of the requested catalog model in this provider."""
-    offers = {}
-    provider_key = provider.casefold()
-    for pair in available:
-        advertised, _, raw = pair.partition(":")
-        if advertised.casefold() != provider_key:
-            continue
-        raw = raw.strip()
-        if advertised == provider or raw not in offers:
-            offers[raw] = pair
-    if mid in offers:
-        return offers[mid], False
-    model, ambiguous = resolve(mid, allow_prefixes=False)
-    if not model:
-        return None, ambiguous
-    matches = [pair for raw, pair in offers.items() if resolve(raw)[0] == model]
-    return (matches[0], False) if len(matches) == 1 else (None, len(matches) > 1)
-
-
-def model_group(p, mid, model_obj=None):
-    groups = (p or {}).get("groups")
-    if not isinstance(groups, list) or not groups:
-        return None
-    keys = _model_keys(mid, model_obj)
-    for g in groups:
-        if not isinstance(g, dict):
-            continue
-        models = g.get("models")
-        if isinstance(models, list) and models:
-            if any(norm(gm) in keys for gm in models):
-                return g
-        elif g.get("name") and norm(g["name"]) in keys:
-            return g
-    return None
 
 
 def group_state(g, now):
@@ -1117,18 +750,6 @@ def _fast_multiplier(catalog, assets, provider, now):
         value = _map(quirks.get(key)).get("fast_quota_multiplier")
         if _valid_fast_multiplier(value):
             return value
-    return None
-
-
-def _provider_quirk(catalog, assets, provider, field, *, backend=None, family=None):
-    pool = _provider_config(assets, provider) or {"id": provider}
-    backend = backend or _map(_infer_probe(pool)).get("kind")
-    quirks = _map(catalog.get("quirks"))
-    driver_family = _provider_inferred_family({"id": backend}) if backend else None
-    for key in (provider, _pool_id(assets, provider), backend, driver_family, _provider_inferred_family(pool), family):
-        values = _map(quirks.get(key))
-        if field in values:
-            return values[field]
     return None
 
 
@@ -1349,29 +970,6 @@ def _model_matches_need(m, need, floors=None, emerg=None, provider_id=None, grou
     if n in strengths:
         return True
     return str(m.get("family") or "").lower() == n
-
-
-def _pool_need(assets, need):
-    if isinstance(need, str) and need.lower().startswith("provider:"):
-        pid, slash, suffix = need[9:].partition("/")
-        if slash:
-            return f"provider:{_pool_id(assets, pid)}{slash}{suffix}"
-    return need
-
-
-def _provider_inferred_family(p):
-    if p.get("family"):
-        return str(p["family"]).strip().lower()
-    probe_cfg = p.get("probe") if isinstance(p.get("probe"), dict) else {}
-    kind = str(probe_cfg.get("kind") or "").lower()
-    pid = str(p.get("id") or "").lower()
-    if kind == "claude" or "claude" in pid or "anthropic" in pid:
-        return "anthropic"
-    if kind == "codex" or "codex" in pid or "openai" in pid:
-        return "openai"
-    if kind == "antigravity" or "gemini" in pid or "google" in pid:
-        return "google"
-    return None
 
 
 def find_usable_in_available(catalog, assets, now, need, available, fail_on_low=False):
@@ -2287,53 +1885,6 @@ def choose_reviewer(catalog, assets, avail, floors, rt, now, impl_model, fail_on
     return _pick_reviewer(ranked, anyc, impl_model, floor, impl_effort), None, meet, notes, reasons
 
 
-def _show_entry(pair):
-    """An --available entry on one output line: control characters escaped."""
-    return pair if pair.isprintable() else repr(pair)
-
-
-def bad_available_entries(pairs, catalog=None):
-    """Reject malformed `provider:model` pairs. Allow whitespace inside a model's display name."""
-    known = set(_catalog_name_map(catalog)) if catalog else set()
-    resolve = _catalog_model_resolver(catalog)
-    bad = []
-    for pair in pairs:
-        prov, sep, mid = pair.partition(":")
-        mid = mid.strip()
-        extra = mid.split()[1:]
-        joined = any(":" in t or norm(t) in known for t in extra) and not any(resolve(mid))
-        if not sep or not prov or any(ch.isspace() for ch in prov) or not mid or ";" in pair or not pair.isprintable() or joined:
-            bad.append(pair)
-    return bad
-
-
-def resolve_implementer(catalog, impl_id):
-    """Catalog model for `--implementer`: a model id, name, or alias, optionally prefixed `provider:` or `provider/`
-    and suffixed `@ effort` as select prints it. Longer candidates win, so a slash model id beats its last segment."""
-    base = re.sub(r"\s*@\s*\S+$", "", impl_id.strip())
-    return _catalog_model_resolver(catalog)(base)[0]
-
-
-def _implementer_provider(catalog, impl_id, available, model):
-    base = re.sub(r"\s*@\s*\S+$", "", impl_id.strip())
-    resolve = _catalog_model_resolver(catalog)
-    offered = [(prov, mid.strip()) for pair in available for prov, _, mid in [pair.partition(":")]
-               if resolve(mid)[0] == model]
-    explicit = {p for p, mid in offered if base in (f"{p}:{mid}", f"{p}/{mid}")}
-    if explicit:
-        return next(iter(explicit)) if len(explicit) == 1 else None
-    matching = {p for p, mid in offered if base == mid}
-    if matching:
-        return next(iter(matching)) if len(matching) == 1 else None
-    keys = _model_keys(model["id"], model)
-    if norm(base) not in keys:
-        prov, _, mid = base.partition(":" if ":" in base else "/")
-        if resolve(mid)[0] == model:
-            return prov
-    providers = {p for p, _ in offered}
-    return next(iter(providers)) if len(providers) == 1 else None
-
-
 def _review_discovery(a):
     raw = _opt_str(a, "review_discovery", _opt_str(a, "available"))
     return [pair.strip() for pair in raw.split(",") if pair.strip()] if raw is not None else None
@@ -2580,66 +2131,6 @@ def _parse_rubric(val):
     if len(found) != len(RUBRIC_KEYS):
         return None
     return {k: found[k] for k in RUBRIC_KEYS}
-
-
-def _parse_orch_tier_key(k):
-    if isinstance(k, bool):
-        return None
-    if isinstance(k, int) and k in (0, 1, 2):
-        return k
-    if isinstance(k, str) and k.strip() in ("0", "1", "2"):
-        return int(k.strip())
-    return None
-
-
-def _orchestrator_prefs(assets):
-    """Return `(cfg, notes)` for `preferences.orchestrator` with safe defaults and clamping."""
-    notes, tiers, defaults = [], dict(ORCH_TIERS_DEFAULT), {}
-    configured_tiers = _preference(assets, "orchestrator.tiers")
-    if isinstance(configured_tiers, dict):
-        for k, v in configured_tiers.items():
-            ik = _parse_orch_tier_key(k)
-            if ik is not None and isinstance(v, str) and v in FLOORS:
-                tiers[ik] = v
-    max_effort = "high"
-    configured_effort = _preference(assets, "orchestrator.max_effort")
-    if configured_effort is not None:
-        if isinstance(configured_effort, str) and configured_effort in ORCH_EFFORTS:
-            max_effort = configured_effort
-        else:
-            notes.append(f"preferences.orchestrator.max_effort: value {configured_effort!r} invalid or above high -> capped at high")
-    configured_defaults = _preference(assets, "orchestrator.defaults")
-    if isinstance(configured_defaults, dict):
-        for k, v in configured_defaults.items():
-            if not isinstance(k, str) or not k.strip():
-                continue
-            if not isinstance(v, str) or v not in ORCH_EFFORTS:
-                notes.append(f"preferences.orchestrator.defaults[{k}]: invalid effort {v!r} -> ignored")
-            elif EFFORT_ORDER[v] > EFFORT_ORDER[max_effort]:
-                notes.append(f"preferences.orchestrator.defaults[{k}]: {v!r} exceeds max_effort {max_effort} -> capped at {max_effort}")
-                defaults[k.strip()] = max_effort
-            else:
-                defaults[k.strip()] = v
-    esc = _preference(assets, "orchestrator.max_escalations")
-    max_escalations = esc if isinstance(esc, int) and not isinstance(esc, bool) and 0 <= esc <= 3 else 2
-    lad = _preference(assets, "orchestrator.ladder")
-    ladder = list(lad) if isinstance(lad, list) and lad else "auto"
-    unf = _preference(assets, "orchestrator.unflagged_findings")
-    return {
-        "tiers": tiers, "max_effort": max_effort, "defaults": defaults, "max_escalations": max_escalations, "ladder": ladder,
-        "unflagged_findings": unf if _is_int(unf) and unf >= 1 else 3,
-        "phase_effort": "on" if _preference(assets, "orchestrator.phase_effort") == "on" else "off",
-    }, notes
-
-
-_is_int = lambda v: isinstance(v, int) and not isinstance(v, bool)  # noqa: E731
-
-
-def _escalation_prefs(assets):
-    """`preferences.escalation` for workers with defaults: `findings` (trigger threshold, >= 1) and `max` (cap, 0..3)."""
-    f = _preference(assets, "escalation.findings")
-    m = _preference(assets, "escalation.max")
-    return {"findings": f if _is_int(f) and f >= 1 else 3, "max": m if _is_int(m) and 0 <= m <= 3 else 2}
 
 
 def _classify_rubric(rubric, assets=None):
@@ -2924,11 +2415,6 @@ def _eval_select_orchestrator(a, catalog, assets, avail, floors, now, ap=None, a
         "provisional": False,
         "resume_iso": None,
     }
-
-
-def _rung_model(catalog, mid):
-    """Catalog model for a model id, name, or alias, or None."""
-    return _catalog_model_resolver(catalog)(mid)[0]
 
 
 def _phase_effort(catalog, assets, oprefs, phase, cur, now):
@@ -3616,18 +3102,6 @@ def _eval_selection(a, catalog, assets, now, ap, assets_exists, record_followups
 
 def _rule_surface(rule):
     return "conversation" if rule in CONVERSATION_RULES else "subagent"
-
-
-def _surface_preferences(assets):
-    return {
-        "delegate_high_risk": _preference(assets, "surface.delegate_high_risk"),
-        "orchestrator_min_phases": _preference(assets, "surface.orchestrator_min_phases"),
-        "orchestrator_min_children": _preference(assets, "surface.orchestrator_min_children"),
-        "orchestrator_min_hours": _preference(assets, "surface.orchestrator_min_hours"),
-        "orchestrator_on_stacked": _preference(assets, "surface.orchestrator_on_stacked"),
-        "orchestrator_on_other_repo": _preference(assets, "surface.orchestrator_on_other_repo"),
-        "orchestrator_on_owner_steers": _preference(assets, "surface.orchestrator_on_owner_steers"),
-    }
 
 
 def surface_cmd(a):
@@ -6259,21 +5733,6 @@ def probe_claude(cfg, now):
     return result, None
 
 
-def _catalog_name_map(catalog):
-    by_norm = {}
-    for m in (catalog or {}).get("models") or []:
-        mid = m.get("id")
-        if not mid:
-            continue
-        by_norm[norm(mid)] = mid
-        if m.get("name"):
-            by_norm[norm(m["name"])] = mid
-        for alias in (m.get("aliases") or []):
-            if alias:
-                by_norm[norm(alias)] = mid
-    return by_norm
-
-
 def _extract_group_models(group, name_map):
     raw_names = []
     if isinstance(group.get("models"), list) and group["models"]:
@@ -6474,10 +5933,6 @@ def probe_antigravity(cfg, now, catalog=None):
         return None, "unverified (agy output is not JSON)"
 
     return parse_antigravity_usage(data, now, catalog=catalog, group_filter=cfg.get("group") or "")
-
-
-def _infer_probe(p):
-    return _harness_config().infer_probe(p)
 
 
 def probe(a):
@@ -10782,52 +10237,6 @@ def check_install_staleness(now, lockfile_override=None):
     return notes
 
 
-def check_available_notes(catalog, assets_path, loaded_assets, available):
-    """`(reason, item, "[note] ...")` for assets, local-catalog, and followup entries the harness's discovery does not offer."""
-    names = _catalog_name_map(catalog)
-    resolve = _catalog_model_resolver(catalog)
-
-    def canon(x):
-        model, _ = resolve(x)
-        return norm(model["id"] if model else x)
-
-    notes = []
-    avail_models = {}
-    pairs = [x.strip() for x in available.split(",") if x.strip()]
-    bad = set(bad_available_entries(pairs, catalog))
-    for pair in pairs:
-        prov, sep, mid = pair.partition(":")
-        if pair in bad:
-            shown = _show_entry(pair)
-            notes.append(("--available entry is not provider:model; ignored", shown, f"[note] --available entry {shown} is not provider:model; ignored"))
-            continue
-        avail_models.setdefault(norm(prov), set()).add(canon(mid))
-    all_models = set().union(*avail_models.values()) if avail_models else set()
-    for p in (loaded_assets or {}).get("providers") or []:
-        if isinstance(p, dict) and p.get("id") and norm(p["id"]) not in avail_models:
-            notes.append(("assets provider has no available model in --available", p["id"], f"[note] assets provider {p['id']} has no available model in --available"))
-    local_path = os.path.join(os.path.dirname(os.path.abspath(assets_path)), "catalog.local.yaml")
-    loc = load_file(local_path) if os.path.exists(local_path) else None
-    for m in (loc.get("models") or []) if isinstance(loc, dict) else []:
-        if isinstance(m, dict) and m.get("id") and canon(m["id"]) not in all_models:
-            notes.append(("catalog.local.yaml model is not in the available list", m["id"], f"[note] catalog.local.yaml model {m['id']} is not in the available list"))
-    for fu in (loaded_assets or {}).get("followups") or []:
-        if not isinstance(fu, dict) or not fu.get("needs"):
-            continue
-        need = str(fu["needs"]).strip()
-        if need.lower().startswith("provider:"):
-            parts = [x.strip() for x in need[len("provider:"):].split("/") if x.strip()]
-            if len(parts) not in (2, 3):
-                continue
-            models = avail_models.get(norm(parts[0]))
-            missing = models is None or (norm(parts[-1]) in names and canon(parts[-1]) not in models)
-        else:
-            missing = norm(need) in names and canon(need) not in all_models
-        if missing:
-            notes.append(("followup needs a model that is not available", f"{fu.get('ref', '')} (needs {need})", f"[note] followup {fu.get('ref', '')} needs {need}, which is not available"))
-    return notes
-
-
 def _check_note_lines(items):
     """Lines for check's `(reason, item, text)` notes: grouped by reason (compact) or the original text (--full)."""
     if _FULL:
@@ -10850,260 +10259,14 @@ def check(a):
     errs, unlisted_approvals, unknown_windows = [], set(), set()
     ap = _opt_str(a, "assets") or def_assets()
     c = load_catalog_with_local(_opt_str(a, "catalog") or DEF_CATALOG, ap)
-    if "quirks" in c:
-        if not isinstance(c["quirks"], dict):
-            errs.append("catalog quirks: must be a map of provider instance IDs or backends")
-        else:
-            for key, values in c["quirks"].items():
-                if not POOL_ID.fullmatch(key) or not isinstance(values, dict):
-                    errs.append(f"catalog quirks.{key}: expected a provider instance or backend map")
-                else:
-                    if "fast_quota_multiplier" in values and not _valid_fast_multiplier(values["fast_quota_multiplier"]):
-                        errs.append(f"catalog quirks.{key}.fast_quota_multiplier: must be a positive finite number")
-                    if "standard_service_tiers" in values:
-                        names = values["standard_service_tiers"]
-                        if not isinstance(names, list) or not all(
-                                isinstance(name, str) and _usage_module().TIER_ID.fullmatch(name) for name in names):
-                            errs.append(f"catalog quirks.{key}.standard_service_tiers: must be a list of tier names")
-                    if "t3_tier_option" in values:
-                        option = values["t3_tier_option"]
-                        if not isinstance(option, str) or not _usage_module().TIER_ID.fullmatch(option):
-                            errs.append(f"catalog quirks.{key}.t3_tier_option: must be an option ID")
-    for key in ("refusal_patterns", "refusal_text_patterns"):
-        if key in c and not _valid_refusal_patterns(c[key]):
-            errs.append(f"catalog {key}: expected a map of selectors to non-empty regex lists")
-    ids = set()
-    for m in c.get("models", []):
-        for k in ("id", "name", "family", "cost", "rating"):
-            if k not in m:
-                errs.append(f"model {m.get('id')}: missing {k}")
-        if m.get("id") in ids:
-            errs.append(f"duplicate {m['id']}")
-        ids.add(m.get("id"))
-        if m.get("cost") not in COST:
-            errs.append(f"{m.get('id')}: bad cost {m.get('cost')}")
-        if m.get("rating") == "rated" and not (
-            m.get("scores") and m.get("source") in (c.get("index_versions") or {})
-        ):
-            errs.append(f"{m['id']}: rated needs scores + known source")
-        if m.get("rating") == "estimated":
-            sc = m.get("scores")
-            if not isinstance(sc, dict) or not sc or any(
-                isinstance(v, bool) or not isinstance(v, (int, float)) for v in sc.values()
-            ):
-                errs.append(f"{m.get('id')}: estimated needs numeric scores (references/research-unrated.md)")
-        aliases = m.get("aliases")
-        if aliases is not None and (
-            not isinstance(aliases, list)
-            or not aliases
-            or any(not isinstance(x, str) or not x.strip() for x in aliases)
-        ):
-            errs.append(f"{m.get('id')}: aliases must be a non-empty list of strings")
-        if "context_window" in m and not _POSITIVE_INT(m["context_window"]):
-            errs.append(f"{m.get('id')}: context_window must be a positive integer")
-        if "usage_usd_per_million" in m and not _usage_module().valid_prices(m["usage_usd_per_million"]):
-            errs.append(f"{m.get('id')}: usage_usd_per_million must have non-negative uncached, cached, and output rates")
-        coord = m.get("coordinator")
-        if coord is not None and not isinstance(coord, bool):
-            errs.append(f"{m.get('id')}: coordinator must be true or false")
+    _assets_check._catalog_quirk_errors(_core_globals, c, errs)
+    _assets_check._catalog_model_errors(_core_globals, c, errs)
     loaded_assets, harness_notes = {}, []
     no_assets = not os.path.exists(ap)
     if no_assets:
         _detail(f"[note] no assets file at {ap}: defaults apply (all discovered providers ok, policy normal)")
     else:
-        loaded_assets = _read_assets(ap) or {}
-        errs.extend(_provider_choice_errors(ap, loaded_assets))
-        if isinstance(loaded_assets, dict):
-            harness_errors, harness_notes = _harness_config().configuration_issues(loaded_assets)
-            errs.extend(harness_errors)
-            if _has_scoped_legacy_item_refs(loaded_assets):
-                errs.append(f"assets: {_LEGACY_REFS_BASE_ONLY}")
-            if not harness_errors:
-                for harness in _map(loaded_assets.get("harnesses")):
-                    scoped = _harness_config().effective_assets(loaded_assets, harness)
-                    for path in _invalid_preference_namespaces(scoped):
-                        errs.append(f"assets harnesses.{harness}.preferences.{path}: must be a map")
-                    for error in _process_preference_errors(scoped):
-                        errs.append(error.replace("assets preferences.", f"assets harnesses.{harness}.preferences.", 1))
-            provider_ids = {
-                p["id"] for p in loaded_assets.get("providers") or []
-                if isinstance(p, dict) and isinstance(p.get("id"), str)
-            }
-            for key, entries in _approval_lists(loaded_assets).items():
-                for _, target, until, detail in _approval_entries(c, key, entries):
-                    if target is None:
-                        errs.append(f"assets preferences.{key}: {detail}")
-                        continue
-                    if key == "approved_fast" or target.endswith(":*"):
-                        provider = target.removesuffix(":*")
-                        if provider not in provider_ids:
-                            unlisted_approvals.add(provider)
-                    if isinstance(until, str) and (window := until.partition(":")[2]):
-                        if not _known_approval_window(loaded_assets, target, detail, window):
-                            unknown_windows.add(f"{key} {target} ({until})")
-            uif = _preference(loaded_assets, "ui_fallback")
-            if uif is not None and uif not in VALID_UI_FALLBACK:
-                errs.append(f"assets preferences.ui_fallback: bad value {uif} (expected {'|'.join(VALID_UI_FALLBACK)})")
-            ppu = _preference(loaded_assets, "pay_per_use")
-            if ppu is not None and ppu not in VALID_PAY_PER_USE:
-                errs.append(f"assets preferences.pay_per_use: bad value {ppu} (expected {'|'.join(VALID_PAY_PER_USE)})")
-            bt = _preference(loaded_assets, "below_tier")
-            if bt is not None and bt not in VALID_BELOW_TIER:
-                errs.append(f"assets preferences.below_tier: bad value {bt} (expected {'|'.join(VALID_BELOW_TIER)})")
-            nc = _preference(loaded_assets, "new_conversations")
-            if nc is not None and nc not in VALID_NEW_CONVERSATIONS:
-                errs.append(
-                    f"assets preferences.new_conversations: bad value {nc} (expected {'|'.join(VALID_NEW_CONVERSATIONS)})"
-                )
-            dc = _preference(loaded_assets, "design_checkpoints")
-            if dc is not None and dc not in VALID_DESIGN_CHECKPOINTS:
-                errs.append(
-                    f"assets preferences.design_checkpoints: bad value {dc} "
-                    f"(expected {'|'.join(VALID_DESIGN_CHECKPOINTS)})"
-                )
-            family = _preference(loaded_assets, "implementer_family")
-            if family is not None and not _catalog_family(c, family):
-                errs.append("assets preferences.implementer_family: expected a catalog family or null")
-            ev = _preference(loaded_assets, "evidence")
-            if ev is not None and (
-                isinstance(ev, bool)
-                or not isinstance(ev, (str, list, dict))
-                or (isinstance(ev, str) and not ev.strip())
-                or (isinstance(ev, (list, dict)) and not ev)
-            ):
-                errs.append(
-                    f"assets preferences.evidence: bad value {ev} (expected non-empty string, list, or map)"
-                )
-            uct = _preference(loaded_assets, "usage_cache_ttl_seconds")
-            if uct is not None and (isinstance(uct, bool) or not isinstance(uct, (int, float)) or uct < 0):
-                errs.append(f"assets preferences.usage_cache_ttl_seconds: bad value {uct} (expected number >= 0)")
-            lhh = _preference(loaded_assets, "land_hold_hours")
-            if lhh is not None and (isinstance(lhh, bool) or not isinstance(lhh, (int, float)) or lhh < 0):
-                errs.append(f"assets preferences.land_hold_hours: bad value {lhh} (expected number >= 0)")
-            lt = _preference(loaded_assets, "low_threshold")
-            if lt is not None and (isinstance(lt, bool) or not isinstance(lt, (int, float)) or not (0 < lt <= 100)):
-                errs.append(f"assets preferences.low_threshold: bad value {lt} (expected number in (0, 100])")
-            et = _preference(loaded_assets, "exhausted_threshold")
-            if et is not None and (isinstance(et, bool) or not isinstance(et, (int, float)) or not (0 < et <= 100)):
-                errs.append(f"assets preferences.exhausted_threshold: bad value {et} (expected number in (0, 100])")
-            if (
-                isinstance(lt, (int, float))
-                and not isinstance(lt, bool)
-                and isinstance(et, (int, float))
-                and not isinstance(et, bool)
-                and lt > et
-            ):
-                errs.append(
-                    f"assets preferences: low_threshold ({lt}) must not exceed exhausted_threshold ({et})"
-                )
-            for path in _invalid_preference_namespaces(loaded_assets):
-                errs.append(f"assets preferences.{path}: must be a map")
-            errs.extend(_process_preference_errors(loaded_assets))
-            ot = _preference(loaded_assets, "orchestrator.tiers")
-            ome = _preference(loaded_assets, "orchestrator.max_effort")
-            od = _preference(loaded_assets, "orchestrator.defaults")
-            oe = _preference(loaded_assets, "orchestrator.max_escalations")
-            ol = _preference(loaded_assets, "orchestrator.ladder")
-            if ot is not None and not isinstance(ot, dict):
-                errs.append("assets preferences.orchestrator.tiers: must be a map")
-            elif isinstance(ot, dict):
-                for k, v in ot.items():
-                    if _parse_orch_tier_key(k) is None:
-                        errs.append(f"assets preferences.orchestrator.tiers: bad key {k} (expected 0|1|2)")
-                    if not (isinstance(v, str) and v in FLOORS):
-                        errs.append(f"assets preferences.orchestrator.tiers[{k}]: bad tier {v} (expected T1|T2|T3|T4)")
-            if ome is not None and not (isinstance(ome, str) and ome in ORCH_EFFORTS):
-                errs.append(f"assets preferences.orchestrator.max_effort: bad value {ome} (expected {'|'.join(ORCH_EFFORTS)})")
-            if od is not None and not isinstance(od, dict):
-                errs.append("assets preferences.orchestrator.defaults: must be a map")
-            elif isinstance(od, dict):
-                for k, v in od.items():
-                    if not isinstance(k, str) or not k.strip():
-                        errs.append(f"assets preferences.orchestrator.defaults: bad provider key {k!r}")
-                    if not (isinstance(v, str) and v in ORCH_EFFORTS):
-                        errs.append(f"assets preferences.orchestrator.defaults[{k}]: bad effort {v} (expected {'|'.join(ORCH_EFFORTS)})")
-            if oe is not None and (isinstance(oe, bool) or not isinstance(oe, int) or not (0 <= oe <= 3)):
-                errs.append(f"assets preferences.orchestrator.max_escalations: bad value {oe} (expected int 0..3)")
-            if ol is not None and ol != "auto":
-                if not isinstance(ol, list) or not ol:
-                    errs.append(f"assets preferences.orchestrator.ladder: bad value {ol} (expected auto or list of provider:model@effort)")
-                else:
-                    for idx, item in enumerate(ol):
-                        if not _parse_pme(item):
-                            errs.append(f"assets preferences.orchestrator.ladder[{idx}]: bad value {item} (expected provider:model@effort)")
-            ouf, ope = _preference(loaded_assets, "orchestrator.unflagged_findings"), _preference(loaded_assets, "orchestrator.phase_effort")
-            if ouf is not None and not (_is_int(ouf) and ouf >= 1):
-                errs.append(f"assets preferences.orchestrator.unflagged_findings: bad value {ouf} (expected int >= 1)")
-            if ope is not None and ope not in ("on", "off"):
-                errs.append(f"assets preferences.orchestrator.phase_effort: bad value {ope} (expected on|off)")
-            ef, em = _preference(loaded_assets, "escalation.findings"), _preference(loaded_assets, "escalation.max")
-            if ef is not None and not (_is_int(ef) and ef >= 1):
-                errs.append(f"assets preferences.escalation.findings: bad value {ef} (expected int >= 1)")
-            if em is not None and not (_is_int(em) and 0 <= em <= 3):
-                errs.append(f"assets preferences.escalation.max: bad value {em} (expected int 0..3)")
-        else:
-            errs.append("assets: must be a map")
-            loaded_assets = {}
-        for p in loaded_assets.get("providers", []) or []:
-            if "id" not in p:
-                errs.append("assets: provider without id")
-            if "manual_reset" in p and not isinstance(p["manual_reset"], bool):
-                errs.append(f"assets {p.get('id')}: manual_reset must be true or false")
-            if p.get("effort_key") is not None and (not isinstance(p.get("effort_key"), str) or not p.get("effort_key").strip()):
-                errs.append(f"assets {p.get('id')}: effort_key must be a non-empty string")
-            groups = p.get("groups")
-            if groups is not None:
-                if not isinstance(groups, list):
-                    errs.append(f"assets {p.get('id')}: groups must be a list")
-                else:
-                    for g in groups:
-                        if not isinstance(g, dict) or not g.get("name"):
-                            errs.append(f"assets {p.get('id')}: group missing name")
-                            continue
-                        if g.get("models") is not None and not isinstance(g.get("models"), list):
-                            errs.append(f"assets {p.get('id')} group {g.get('name')}: models must be a list")
-                        em = g.get("exhausted_models")
-                        if em is not None and (not isinstance(em, dict) or any(parse_time(v, now) is None for v in em.values())):
-                            errs.append(f"assets {p.get('id')} group {g.get('name')}: exhausted_models must map model ids to timestamps")
-        followups = loaded_assets.get("followups")
-        if followups is not None:
-            if not isinstance(followups, list):
-                errs.append("assets followups: must be a list")
-            else:
-                for idx, fu in enumerate(followups):
-                    if not isinstance(fu, dict):
-                        errs.append(f"assets followups[{idx}]: must be a map")
-                        continue
-                    for req_k in ("kind", "ref", "needs"):
-                        if not fu.get(req_k):
-                            errs.append(f"assets followups[{idx}]: missing {req_k}")
-                    if fu.get("kind") and fu.get("kind") not in VALID_FOLLOWUP_KINDS:
-                        errs.append(
-                            f"assets followups[{idx}].kind: bad value {fu.get('kind')} "
-                            f"(expected {'|'.join(VALID_FOLLOWUP_KINDS)})"
-                        )
-                    for stamp in ("recorded_at", "seen_at"):
-                        if stamp in fu and not _ts({"ts": fu[stamp]}, require_offset=True):
-                            errs.append(f"assets followups[{idx}].{stamp}: expected ISO time with an offset")
-                    for flag in ("on_recovery", "fail_on_low"):
-                        if flag in fu and not isinstance(fu.get(flag), bool):
-                            errs.append(f"assets followups[{idx}].{flag}: must be true or false")
-                    needs_val = str(fu.get("needs") or "").strip()
-                    if needs_val.lower().startswith("provider:"):
-                        parts = [p.strip() for p in needs_val[len("provider:"):].split("/") if p.strip()]
-                        if len(parts) not in (2, 3):
-                            errs.append(
-                                f"assets followups[{idx}].needs: bad value {needs_val} "
-                                "(expected provider:<id>/<tier|model> or provider:<id>/<group>/<tier>)"
-                            )
-                    elif needs_val.startswith("!"):
-                        fam, _, tier = needs_val[1:].lower().partition("/")
-                        if fam not in {str(m.get("family") or "").lower() for m in c.get("models", [])} or tier.upper() not in FLOORS:
-                            errs.append(
-                                f"assets followups[{idx}].needs: bad value {needs_val} (expected !<family>/<tier>: a catalog family and T1-T4)"
-                            )
-        if "compat" in loaded_assets:
-            errs.append("assets compat: removed in 0.14.0 (legacy repo policy is no longer supported); delete the key")
+        loaded_assets, harness_notes, unlisted_approvals, unknown_windows = _assets_check._check_assets(_core_globals, ap, c, now, errs)
     if errs:
         for line in _capped(["error: " + e for e in errs]):
             print(line)
@@ -11318,121 +10481,12 @@ _PROCESS_MAPS = {
 }
 
 
-def _board_preferences(assets):
-    return {
-        "language": _preference(assets, "board.language"),
-        "close_after_days": _preference(assets, "board.close_after_days"),
-        "stale_hours": _preference(assets, "board.stale_hours"),
-        "state_prefixes": _preference(assets, "board.state_prefixes"),
-        "default_repo": _preference(assets, "board.default_repo"),
-        "reconcile": _preference(assets, "board.reconcile"),
-        "forge_cache_ttl_seconds": _preference(assets, "board.forge_cache_ttl_seconds"),
-        "forge_batch_size": _preference(assets, "board.forge_batch_size"),
-        "forge_timeout_seconds": _preference(assets, "board.forge_timeout_seconds"),
-        "nudge_timezone": _preference(assets, "board.nudge_timezone"),
-        "thread_id_max_chars": _preference(assets, "board.thread_id_max_chars"),
-    }
-
-
 def _board_options(assets, policy):
     local, project = _board_preferences(assets), _map(policy.get("Board"))
     options = {key: _process_option(project, key, local[key], default, valid)
                for key, (default, valid, _) in _BOARD_OPTIONS.items()}
     options["state_prefixes"] = {**_BOARD_PREFIXES, **options["state_prefixes"]}
     return options
-
-
-def _process_preference_errors(assets):
-    retro = _PROCESS_MAPS["Retro"]
-    fields = (
-        ("dispatch.verify", _preference(assets, "dispatch.verify"), _DISPATCH_VERIFY.__contains__, "check or off"),
-        ("context.refresh_tokens", _preference(assets, "context.refresh_tokens"),
-         lambda v: v == "auto" or _POSITIVE_INT(v), "positive integer, auto, or null"),
-        ("context.refresh_percent", _preference(assets, "context.refresh_percent"), _CONTEXT_PERCENT, "integer from 1 to 100 or null"),
-        ("select.early_handback_limit", _preference(assets, "select.early_handback_limit"), _NONNEGATIVE_INT, "non-negative integer"),
-        ("select.early_handback_window_hours", _preference(assets, "select.early_handback_window_hours"), _POSITIVE_INT, "positive integer"),
-        ("refusal.patterns", _preference(assets, "refusal.patterns"), _valid_refusal_patterns, "map of selectors to non-empty regex lists"),
-        ("refusal.text_patterns", _preference(assets, "refusal.text_patterns"), _valid_refusal_patterns, "map of selectors to non-empty regex lists"),
-        ("followups.expire_after_days", _preference(assets, "followups.expire_after_days"), _NONNEGATIVE_INT, "non-negative integer"),
-        ("supervision.report_progress", _preference(assets, "supervision.report_progress"),
-         _PROCESS_MAPS["Supervision"]["report_progress"], "on-state-change or always"),
-        ("release.notify", _preference(assets, "release.notify"),
-         _PROCESS_MAPS["Release"]["notify"], "active-only, all, or none"),
-        ("ledger.repo_aliases", _preference(assets, "ledger.repo_aliases"), _repo_alias_map, "map of old names to canonical repo names"),
-        ("ledger.daily_min_ratio", _preference(assets, "ledger.daily_min_ratio"), _RATIO, "number in [0, 1]"),
-        ("ledger.daily_min_baseline_rows", _preference(assets, "ledger.daily_min_baseline_rows"), _POSITIVE_INT, "positive integer"),
-        ("ledger.daily_timezone", _preference(assets, "ledger.daily_timezone"), _timezone_valid, "local or an IANA time zone"),
-        ("ledger.friction_default_category", _preference(assets, "ledger.friction_default_category"), _FRICTION_CATEGORY, "friction category"),
-        ("ledger.friction_default_severity", _preference(assets, "ledger.friction_default_severity"), _FRICTION_SEVERITY, "P0 through P3"),
-        ("usage.flag_unapproved_fast", _preference(assets, "usage.flag_unapproved_fast"), _BOOL, "boolean"),
-        ("ledger.usage_enabled", _preference(assets, "ledger.usage_enabled"), _BOOL, "boolean"),
-        ("ledger.usage_source_bytes", _preference(assets, "ledger.usage_source_bytes"), _POSITIVE_INT, "positive integer"),
-        ("ledger.usage_max_rows", _preference(assets, "ledger.usage_max_rows"), _POSITIVE_INT, "positive integer"),
-        ("ledger.usage_live_seconds", _preference(assets, "ledger.usage_live_seconds"), _NONNEGATIVE_INT, "non-negative integer"),
-        ("ledger.session_export_skip_ratio", _preference(assets, "ledger.session_export_skip_ratio"), _RATIO, "number in [0, 1]"),
-        ("ledger.context_unknown_window_ratio", _preference(assets, "ledger.context_unknown_window_ratio"), _RATIO, "number in [0, 1]"),
-        ("history.quality_events", _preference(assets, "history.quality_events"), _BOOL, "boolean"),
-        ("history.quality_window_minutes", _preference(assets, "history.quality_window_minutes"), _POSITIVE_INT, "positive integer"),
-        ("history.quality_min_turns", _preference(assets, "history.quality_min_turns"), _POSITIVE_INT, "positive integer"),
-        ("history.quality_signals", _preference(assets, "history.quality_signals"),
-         lambda value: _usage_module().valid_quality_signals(value), "map of event.field.value selectors to quality signal names"),
-        ("tick.interval_minutes", _preference(assets, "tick.interval_minutes"), _POSITIVE_INT, "positive integer"),
-        ("tick.jitter_seconds", _preference(assets, "tick.jitter_seconds"), _NONNEGATIVE_INT, "non-negative integer"),
-        ("tick.stall_minutes", _preference(assets, "tick.stall_minutes"), _POSITIVE_INT, "positive integer"),
-        ("tick.stall_minutes_by_work_type", _preference(assets, "tick.stall_minutes_by_work_type"), _stall_bounds,
-         "map of work types to positive minutes"),
-        ("tick.max_quiet_ticks", _preference(assets, "tick.max_quiet_ticks"), _POSITIVE_INT, "positive integer"),
-        ("tick.pr_hold_hours", _preference(assets, "tick.pr_hold_hours"), _POSITIVE_INT, "positive integer"),
-        ("tick.signal_timeout_seconds", _preference(assets, "tick.signal_timeout_seconds"), _POSITIVE_INT, "positive integer"),
-        ("tick.signals", _preference(assets, "tick.signals"), _signal_map, "map of names to non-empty lists of strings"),
-        ("workspace.branch_prefix", _preference(assets, "workspace.branch_prefix", "work/"),
-         lambda v: _workspace_ref(v + "item") if isinstance(v, str) else False, "valid Git branch prefix"),
-        ("workspace.base", _preference(assets, "workspace.base", "HEAD"), _workspace_ref, "Git ref or HEAD"),
-        ("workspace.root", _preference(assets, "workspace.root"), _workspace_root, "absolute or ~/ path, or null"),
-        ("workspace.pr_commands", _preference(assets, "workspace.pr_commands", {}),
-         _workspace_pr_commands, "map of forge hosts to PR command argv"),
-        ("review.max_rounds", _preference(assets, "review.max_rounds"), _POSITIVE_INT, "positive integer"),
-        ("review.stop_on_regression", _preference(assets, "review.stop_on_regression"), _BOOL, "boolean"),
-        ("review.after_cap_blocking", _preference(assets, "review.after_cap_blocking"), _review_blocking_classes,
-         "list of distinct regression-vs-base, security, or data-loss classes"),
-        ("review.after_cap_nonblocking", _preference(assets, "review.after_cap_nonblocking"), _review_nonblocking_classes,
-         "list containing follow-up and optionally accepted-risk"),
-        ("review.max_self_passes", _preference(assets, "review.max_self_passes"), _RETRY_COUNT, "non-negative integer"),
-        ("review.cross_family_high_risk", _preference(assets, "review.cross_family_high_risk"), _BOOL, "boolean"),
-        ("review.allow_authorized_exception", _preference(assets, "review.allow_authorized_exception"), _BOOL, "boolean"),
-        ("review.authorized_exceptions", _preference(assets, "review.authorized_exceptions"),
-         lambda values: isinstance(values, list) and all(_authorized_review_exception(row) for row in values),
-         "list of approved repository, item, range and approval links"),
-        ("review.legacy_item_refs", _preference(assets, "review.legacy_item_refs", {}),
-         lambda value: _legacy_item_refs(value) is not None, "map of canonical forge items to unique legacy repository and ref pairs"),
-        ("review.signal", _preference(assets, "review.signal", "none"), _review_signal, "status:<context>, label:<name>, or none"),
-        ("review.attest", _preference(assets, "review.attest"), _PROCESS_CHOICES["Review-attest"].__contains__, "reviewer or orchestrator-with-run-id"),
-        ("relative_reset_lag_minutes", _preference(assets, "relative_reset_lag_minutes"), _NONNEGATIVE_INT, "non-negative integer"),
-        ("quota_reset_timezone", _preference(assets, "quota_reset_timezone"), _quota_reset_zone, "IANA time zone or null"),
-        ("refusal.retries", _preference(assets, "refusal.retries"), _RETRY_COUNT, "non-negative integer"),
-        ("refusal.reword_first", _preference(assets, "refusal.reword_first"), _BOOL, "boolean"),
-        ("refusal.max_families", _preference(assets, "refusal.max_families"), _POSITIVE_INT, "positive integer"),
-        ("rebalance", _preference(assets, "rebalance"), _PROCESS_CHOICES["Rebalance"].__contains__, "auto, suggest, or off"),
-        ("worker_self_review", _preference(assets, "worker_self_review"), _PROCESS_CHOICES["Worker-self-review"].__contains__, "none, cheap, or full"),
-        ("owner_language", _preference(assets, "owner_language"), _LANGUAGE, "language tag or null"),
-        ("report_acks", _preference(assets, "report_acks"), _BOOL, "boolean"),
-        ("prod_changes", _preference(assets, "prod_changes"), _PROCESS_CHOICES["Prod-changes"].__contains__, "delegate, direct-on-incident, or ask"),
-        ("prod_window_override", _preference(assets, "prod_window_override"), _PROCESS_CHOICES["Prod-window-override"].__contains__, "ask or allow"),
-        ("retro.max_groups_per_day", _preference(assets, "retro.max_groups_per_day"), retro["max_groups_per_day"], "positive integer"),
-        ("retro.gate_manual_clear_ratio", _preference(assets, "retro.gate_manual_clear_ratio"), _RATIO, "number in [0, 1]"),
-        ("retro.gate_min_resolved", _preference(assets, "retro.gate_min_resolved"), _POSITIVE_INT, "positive integer"),
-        ("retro.min_gap_hours", _preference(assets, "retro.min_gap_hours"), retro["min_gap_hours"], "non-negative integer"),
-        ("retro.bypass_severity", _preference(assets, "retro.bypass_severity"), retro["bypass_severity"], ", ".join(RETRO_BYPASS)),
-    )
-    board = ((f"board.{key}", value, _BOARD_OPTIONS[key][1], _BOARD_OPTIONS[key][2])
-             for key, value in _board_preferences(assets).items())
-    surface = ((f"surface.{key}", value, _PROCESS_MAPS["Surface"][key],
-                "boolean" if isinstance(SURFACE_DEFAULTS[key], bool) else "positive integer")
-               for key, value in _surface_preferences(assets).items())
-    return [f"assets preferences.{key}: expected {expected}" for key, value, valid, expected in (*fields, *board, *surface)
-            if (value is not None or key in ("review.signal", "review.legacy_item_refs",
-                                            "workspace.base", "workspace.branch_prefix", "workspace.pr_commands"))
-            and not valid(value)]
 
 
 def _signal_map(value):

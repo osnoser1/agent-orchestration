@@ -27,6 +27,20 @@ class TestKnobCoverage(unittest.TestCase):
                 write(root, source, f"def read(assets, core, key):\n    return {expression}\n")
                 self.assertEqual(repo.run_checks(root).errors, [f"knobs: {source}:2: {message}"])
 
+        base = "skills/agent-orchestration/scripts/orch.py"
+        alias = "skills/agent-orchestration/scripts/commands/future.py"
+        for assignment in ("PREFERENCE_KEYS = REGISTRY", "PREFERENCE_KEYS = registry.PREFERENCE_KEYS"):
+            with self.subTest(assignment=assignment):
+                write(root, alias, assignment + "\n")
+                self.assertEqual(repo.run_checks(root).errors, [])
+
+        write(root, alias, 'PREFERENCE_KEYS = ("demo.limit",)\n')
+        errors = repo.run_checks(root).errors
+        self.assertEqual(len(errors), 1)
+        self.assertIn("must have exactly one literal definition", errors[0])
+        self.assertIn(f"{alias}:1", errors[0])
+        self.assertIn(f"{base}:", errors[0])
+
 
 class TestBaseGuard(unittest.TestCase):
     COMPLETE_BODY = "## Generality\nAny provider.\n## Configurability\nFixed format.\n## Determinism\nCompare fragments.\n## Verification\nOffline checks passed.\n## Not verified\nNo gaps.\n"
