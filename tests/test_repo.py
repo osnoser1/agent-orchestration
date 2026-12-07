@@ -15,7 +15,9 @@ from unittest.mock import patch
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
-from tests._isolation import UserStateAccess, isolate_module as setUpModule, protect_paths, run_cli  # noqa: E402
+from tests._isolation import UserStateAccess, isolate_module, protect_paths, run_cli  # noqa: E402
+
+setUpModule = isolate_module
 
 _spec = importlib.util.spec_from_file_location("repo_tool", os.path.join(REPO_ROOT, "tools", "repo.py"))
 repo = importlib.util.module_from_spec(_spec)

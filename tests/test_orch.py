@@ -21,7 +21,9 @@ from unittest import mock
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
-from tests._isolation import isolate_module as setUpModule, run_cli  # noqa: E402
+from tests._isolation import isolate_module, run_cli  # noqa: E402
+
+setUpModule = isolate_module
 
 SCRIPTS_DIR = os.path.join(REPO_ROOT, "skills", "agent-orchestration", "scripts")
 ORCH = os.path.join(SCRIPTS_DIR, "orch.py")

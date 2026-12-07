@@ -10,7 +10,9 @@ import unittest
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
-from tests._isolation import isolate_module as setUpModule, run_cli  # noqa: E402
+from tests._isolation import isolate_module, run_cli  # noqa: E402
+
+setUpModule = isolate_module
 
 
 ORCH = REPO_ROOT / "skills/agent-orchestration/scripts/orch.py"

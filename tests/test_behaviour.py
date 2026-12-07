@@ -14,8 +14,10 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-from tests._isolation import isolate_module as setUpModule, run_cli  # noqa: E402
+from tests._isolation import isolate_module, run_cli  # noqa: E402
 from tests.hold_actions import assert_gate_action, assert_hold_action  # noqa: E402
+
+setUpModule = isolate_module
 
 SPEC = importlib.util.spec_from_file_location("behaviour", ROOT / "tools/behaviour.py")
 behaviour = importlib.util.module_from_spec(SPEC)

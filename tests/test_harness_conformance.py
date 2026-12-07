@@ -7,8 +7,10 @@ import sqlite3
 import tempfile
 import unittest
 
-from tests._isolation import isolate_module as setUpModule, run_cli
+from tests._isolation import isolate_module, run_cli
 from tests.harness_fixture_evidence import harness_fixture_evidence, t3_projection
+
+setUpModule = isolate_module
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "skills/agent-orchestration/scripts"

@@ -25,9 +25,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(HERE)
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
-from tests._isolation import isolate_module as setUpModule, run_cli, run_orch  # noqa: E402
+from tests._isolation import isolate_module, run_cli, run_orch  # noqa: E402
 from tests.harness_fixture_evidence import t3_projection  # noqa: E402
 from tests.hold_actions import LEGACY_HOLDS, assert_gate_action  # noqa: E402
+
+setUpModule = isolate_module
 
 ORCH = os.path.join(REPO_ROOT, "skills", "agent-orchestration", "scripts", "orch.py")
 REPO = os.path.join(REPO_ROOT, "tools", "repo.py")
@@ -912,7 +914,7 @@ class RepoContract(unittest.TestCase):
                 Case(["check", "--root", broken], 25, CHECK_FINAL, rc=1, last="missing099", env=missing_terms),
                 Case(["check", "--root", clean], 2, CHECK_FINAL, env=missing_terms,
                      shows=("note: private-terms: scan skipped; configure AO_PRIVATE_TERMS or ~/.config/agent-orchestration/private-terms.txt",)),
-                Case(["check", "--root", no_base, "--base", "origin/no-such-ref"], 4, CHECK_FINAL, rc=1, env=missing_terms),
+                Case(["check", "--root", no_base, "--base", "origin/no-such-ref"], 6, CHECK_FINAL, rc=1, env=missing_terms),
                 Case(["check", "--root", private], 12, CHECK_FINAL, rc=1, last="README.md:40:",
                      env={"AO_PRIVATE_TERMS": term_path}, shows=("error: private-terms: README.md:",)),
                 Case(["check", "--self-test"], 1, CHECK_FINAL),
@@ -924,8 +926,8 @@ class RepoContract(unittest.TestCase):
                                           "expected one ## Verification", "expected one ## Not verified")),
             ],
             "lint": [
-                Case(["lint", "--root", clean], 3, CHECK_FINAL, shows=("duplicate top-level name build_parser",)),
-                Case(["lint", "--root", lint_root], 4, ORCH_FINAL, rc=1, shows=("split oversized.py (801 > 800)",)),
+                Case(["lint", "--root", clean], 1, CHECK_FINAL),
+                Case(["lint", "--root", lint_root], 2, ORCH_FINAL, rc=1, shows=("split oversized.py (801 > 800)",)),
             ],
             "load": [
                 Case(["load", "--root", load_root], 13, CHECK_FINAL, last="workflow 11:",
@@ -1015,7 +1017,7 @@ class RepoContract(unittest.TestCase):
         root = self.fixture(lambda r: self.repo._append(r, "README.md", "\n[x](docs/missing.md)\n"))
         (_, lines), _ = run(REPO, Case(["check", "--root", root], 5, CHECK_FINAL, rc=1))
         self.assertIn("fix or remove the broken link", lines[-1])
-        (_, lines), _ = run(REPO, Case(["check", "--root", root, "--base", "origin/no-such-ref"], 5, CHECK_FINAL, rc=1))
+        (_, lines), _ = run(REPO, Case(["check", "--root", root, "--base", "origin/no-such-ref"], 7, CHECK_FINAL, rc=1))
         self.assertIn("run: git fetch", lines[-1])  # the closing line carries the git hint, not "run bump"
         self.assertNotIn("bump", lines[-1])
 

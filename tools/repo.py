@@ -2288,21 +2288,7 @@ def cmd_lint(root, base=None, *, update=False, json_output=False, full=False, ou
     spec = importlib.util.spec_from_file_location("repo_lint", os.path.join(HERE, "repo_lint.py"))
     lint = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(lint)
-    findings, warnings, updated = lint.run_lint(Path(root).resolve(), base, update)
-    if findings:
-        decision = f"action: {findings[0].action}"
-    else:
-        decision = "ok: lint passed" + ("; lowered the size baseline" if updated else "")
-    if json_output:
-        out(json.dumps({"findings": [item._asdict() for item in findings], "warnings": warnings, "decision": decision}))
-    elif findings or not quiet:
-        if not quiet:
-            for warning in capped(warnings, full):
-                out(f"warning: {warning}")
-        for line in capped((f"error: {item.rule}: {item.detail}" for item in findings), full):
-            out(line)
-        out(f"error: {len(findings)} problem(s); {decision}" if quiet else decision)
-    return int(bool(findings))
+    return lint.command(Path(root).resolve(), base, update, json_output, None if full else CAP, out, quiet)
 
 
 def main(argv=None):
@@ -2312,7 +2298,12 @@ def main(argv=None):
     if a.cmd == "check":
         if a.self_test:
             return cmd_self_test(full=a.full)
-        return cmd_lint(a.root, full=a.full, quiet=True) or cmd_check(os.path.abspath(a.root), a.base, full=a.full)
+        lint_rc = cmd_lint(a.root, a.base, full=a.full, quiet=True)
+        check_lines = []
+        check_rc = cmd_check(os.path.abspath(a.root), a.base, out=check_lines.append, full=a.full)
+        for line in check_lines if check_rc or not lint_rc else check_lines[:-1]:
+            print(line)
+        return lint_rc | check_rc
     if a.cmd == "check-pr":
         return cmd_lint(a.root, a.base, full=a.full, quiet=True) or cmd_check_pr(
             os.path.abspath(a.root), a.base, a.body_file, orch_line_warning=a.orch_line_warning, full=a.full)

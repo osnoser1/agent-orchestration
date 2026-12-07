@@ -7,8 +7,10 @@ from pathlib import Path
 import sys
 import unittest
 
-from tests._isolation import run_cli
-from tests.test_land_receipts import ReceiptFixture, SKILL, setUpModule
+from tests._isolation import isolate_module, run_cli
+from tests.test_land_receipts import ReceiptFixture, SKILL
+
+setUpModule = isolate_module
 
 
 class LandingAdapter(ReceiptFixture, unittest.TestCase):

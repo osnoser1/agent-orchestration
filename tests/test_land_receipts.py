@@ -5,8 +5,10 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from tests._isolation import isolate_module as setUpModule, run_cli
+from tests._isolation import isolate_module, run_cli
 from tests.test_behaviour import INPUTS, SKILL, behaviour
+
+setUpModule = isolate_module
 
 
 class ReceiptFixture:

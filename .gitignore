@@ -2,3 +2,4 @@
 __pycache__/
 assets.yaml
 catalog.local.yaml
+.venv/

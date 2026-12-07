@@ -9,7 +9,9 @@ import unittest
 from subprocess import PIPE
 from unittest.mock import patch
 
-from tests._isolation import isolate_module as setUpModule, run_cli
+from tests._isolation import isolate_module, run_cli
+
+setUpModule = isolate_module
 
 
 ORCH = Path(__file__).resolve().parents[1] / "skills/agent-orchestration/scripts/orch.py"

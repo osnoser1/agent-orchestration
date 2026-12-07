@@ -1,10 +1,12 @@
 """Fast repository lint rules that Ruff cannot express."""
 
 import ast
+from collections import defaultdict
 from fnmatch import fnmatchcase
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 from typing import NamedTuple
@@ -12,8 +14,16 @@ from typing import NamedTuple
 
 LIMITS = "tools/lint-limits.json"
 RUFF_CONFIG = "ruff.toml"
-RUFF_INSTALL = "pip install ruff==0.15.6"
-FIXTURE_COUNT = re.compile(r"\b\d+ happy-path budgets matched\b")
+RUFF_VERSION = "0.15.6"
+ENTRY_POINTS = {"main", "build_parser", "run"}
+RUFF_LISTS = (
+    "file_resolver.exclude", "file_resolver.extend_exclude", "file_resolver.include",
+    "file_resolver.extend_include", "linter.exclude",
+)
+RUFF_THRESHOLDS = {
+    "linter.mccabe.max_complexity": "lint.mccabe.max-complexity",
+    "linter.pylint.max_statements": "lint.pylint.max-statements",
+}
 DIFF_HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@", re.M)
 DEFINITION = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 
@@ -62,69 +72,128 @@ def size_finding(rel, count, limit, baseline, definitions):
     return Finding("file-size", detail, f"split {detail}")
 
 
-def count_findings(rel, tree):
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Constant) and isinstance(node.value, str) and FIXTURE_COUNT.search(node.value):
-            yield Finding("fixture-count", f"{rel}:{node.lineno}: hard-coded happy-path fixture count",
-                          "compute the happy-path fixture count from the loaded scenarios")
-
-
 def line_count(source):
     return source.count("\n") + bool(source and not source.endswith("\n"))
 
 
-def check_files(root, config, exceptions, findings):
+def definitions(source):
+    return [node for node in parse_source(source).body if isinstance(node, DEFINITION)]
+
+
+def named_definitions(rel, nodes, names):
+    for node in nodes:
+        if node.name not in ENTRY_POINTS:
+            names[node.name][rel] = node.lineno
+
+
+def naming_scope(rel):
+    return rel.endswith(".py") and not rel.startswith("tests/")
+
+
+def check_files(root, paths, config, base, findings):
     lowered = {}
-    names = {}
+    names = defaultdict(dict)
     limits, baseline = config["limits"], config["baseline"]
-    for rel in files(root):
+    for rel in paths:
         limit = limits_for(rel, limits)
-        python = rel.endswith(".py")
-        if limit is None and not python:
+        track_names = base and naming_scope(rel)
+        if limit is None and not track_names:
             continue
         source = (root / rel).read_text(encoding="utf-8")
-        definitions = []
-        if python:
-            tree = parse_source(source)
-            definitions = [node for node in tree.body if isinstance(node, DEFINITION)]
-            for node in definitions:
-                names.setdefault(node.name, {})[rel] = node.lineno
-            if rel.startswith("tests/") and "happy-path budgets matched" in source:
-                findings.extend(count_findings(rel, tree))
-        if limit is None:
-            continue
         count = line_count(source)
         previous = baseline.get(rel)
-        if count > (previous if previous is not None else limit):
-            findings.append(size_finding(rel, count, limit, previous, definitions))
-        if previous is not None and (count > limit or rel in exceptions):
+        oversized = limit is not None and count > limit
+        grown = oversized and (previous is None or count > previous)
+        nodes = definitions(source) if track_names or (grown and rel.endswith(".py")) else []
+        if track_names:
+            named_definitions(rel, nodes, names)
+        if grown:
+            findings.append(size_finding(rel, count, limit, previous, nodes))
+        if oversized and previous is not None:
             lowered[rel] = min(count, previous)
     return lowered, names
 
 
-def duplicate_names(names):
+def duplicate_names(names, previous):
     for name, locations in sorted(names.items()):
-        if len(locations) > 1:
-            modules = ", ".join(f"{rel}:{line}" for rel, line in locations.items())
-            yield f"duplicate top-level name {name}: {modules}"
-
-
-def excepted_growth(root, base, config, previous):
-    baseline = config["baseline"]
-    paths = sorted(previous.keys() & baseline.keys())
-    if not paths:
-        return
-    changed = lint_git(root, "diff", "--name-only", "--no-renames", "-z", base, "--", *paths)
-    for rel in filter(None, changed.split("\0")):
-        file = root / rel
-        if not file.is_file() or file.is_symlink():
+        old = previous.get(name, {})
+        excess = len(locations) - max(len(old), 1)
+        if excess <= 0:
             continue
-        source = file.read_text(encoding="utf-8")
+        modules = ", ".join(f"{path}:{line}" for path, line in sorted(locations.items()))
+        for rel in sorted(locations.keys() - old.keys())[-excess:]:
+            yield Finding("duplicate-name", f"duplicate top-level name {name}: {modules}",
+                          f"rename {name} at {rel}:{locations[rel]}")
+
+
+def base_names(root, base, base_paths, changed, names):
+    previous = defaultdict(dict)
+    for name, locations in names.items():
+        previous[name].update((rel, line) for rel, line in locations.items() if rel in base_paths and rel not in changed)
+    for rel in sorted(base_paths & changed):
+        if naming_scope(rel):
+            named_definitions(rel, definitions(lint_git(root, "show", f"{base}:{rel}")), previous)
+    return previous
+
+
+def excepted_growth(root, base, config, previous, paths):
+    for rel in sorted(paths & previous.keys() & config["baseline"].keys()):
+        source = (root / rel).read_text(encoding="utf-8")
         count, before = line_count(source), line_count(lint_git(root, "show", f"{base}:{rel}"))
-        if before < count <= baseline[rel]:
-            limit = limits_for(rel, config["limits"])
-            definitions = [node for node in parse_source(source).body if isinstance(node, DEFINITION)] if file.suffix == ".py" else []
-            yield size_finding(rel, count, limit, before, definitions)
+        limit = limits_for(rel, config["limits"])
+        if limit is not None and count > max(limit, before) and count <= config["baseline"][rel]:
+            yield size_finding(rel, count, limit, max(limit, before), definitions(source) if rel.endswith(".py") else [])
+
+
+def ratchet_limits(config, previous, paths):
+    limits, old_limits = config["limits"], previous["limits"]
+    if list(limits.items()) == list(old_limits.items()):
+        return
+    for rel in sorted(paths):
+        pattern = next((pattern for pattern in old_limits if fnmatchcase(rel, pattern)), None)
+        if pattern is None:
+            continue
+        old = old_limits[pattern]
+        new = limits_for(rel, limits)
+        if new is None or new > old:
+            detail = f"{rel}: effective line limit relaxed from {old} to {new if new is not None else 'unlimited'}"
+            yield Finding("line-limit", detail,
+                          f"restore the first matching limit for {rel} to {pattern!r} at {old} in {LIMITS}")
+    for pattern, old in old_limits.items():
+        if limits.get(pattern, old + 1) > old:
+            yield Finding("line-limit", f"{pattern!r}: removed or raised a line limit",
+                          f"set the {pattern!r} limit in {LIMITS} to {old} or less")
+    yield from ratchet_glob_order(limits, old_limits)
+
+
+def ratchet_glob_order(limits, old_limits):
+    if list(limits) == list(old_limits):
+        return
+    old_positions = {pattern: index for index, pattern in enumerate(old_limits)}
+    preceding = []
+    for pattern, value in limits.items():
+        if pattern in old_limits:
+            before = old_positions[pattern]
+            for other, bound in preceding:
+                previously_first = old_positions.get(other, len(old_limits)) < before
+                if not previously_first and bound > old_limits[pattern]:
+                    yield Finding("line-limit", f"{other!r} may shadow the tighter {pattern!r} limit",
+                                  f"move {other!r} after {pattern!r} in {LIMITS} or set it to {old_limits[pattern]} or less")
+        preceding.append((pattern, value))
+
+
+def ratchet_baseline(root, base, config, previous, paths, base_paths, changed):
+    old_baseline = {rel: count for rel, count in previous["baseline"].items() if rel in base_paths}
+    for rel, value in config["baseline"].items():
+        if rel not in old_baseline or value > old_baseline[rel]:
+            yield Finding("baseline-growth", f"{rel}: increased or added a size allowance",
+                          f"restore the base entry for {rel} in {LIMITS} (delete it if absent at the base) and split {rel}")
+    yield from ratchet_limits(config, previous, paths | base_paths)
+    for rel, fragments in previous["aggregates"].items():
+        if config["aggregates"].get(rel) != fragments:
+            yield Finding("aggregate-config", f"{rel}: removed or changed its fragment directory",
+                          f"set aggregates[{rel!r}] to {fragments!r} in {LIMITS}")
+    yield from excepted_growth(root, base, config, old_baseline, paths & changed)
 
 
 def json_additions(before, after):
@@ -151,51 +220,91 @@ def aggregate_expanded(root, base, rel):
     return json_additions(before, after)
 
 
-def check_pr(root, base, config, exceptions):
-    base = lint_git(root, "merge-base", "--", base, "HEAD").strip()
-    if lint_git(root, "ls-tree", base, "--", LIMITS):
-        old_baseline = json.loads(lint_git(root, "show", f"{base}:{LIMITS}"))["baseline"]
-        for rel, value in config["baseline"].items():
-            if rel not in old_baseline or value > old_baseline[rel]:
-                yield Finding("baseline-growth", f"{rel}: increased or added a size allowance",
-                              f"restore the size allowance in {LIMITS} and split {rel}")
-        yield from excepted_growth(root, base, config, old_baseline)
+def ratchet_ruff(settings, previous, base_paths):
+    exceptions, old_exceptions = settings["exceptions"], previous["exceptions"]
+    for rel, codes in exceptions.items():
+        added = codes - (old_exceptions.get(rel, set()) if rel in base_paths else set())
+        if added:
+            rules = ", ".join(sorted(added))
+            yield Finding("ruff-exception", f"{rel}: added a Ruff exception for {rules}",
+                          f"remove {rules} from the {rel!r} per-file-ignores entry in {RUFF_CONFIG} and fix {rel}")
 
-    if lint_git(root, "ls-tree", base, "--", RUFF_CONFIG):
+    disabled = previous["rules"] - settings["rules"]
+    if disabled:
+        rules = ", ".join(sorted(disabled))
+        yield Finding("ruff-settings", f"disabled Ruff rules: {rules}",
+                      f"edit lint.select and lint.ignore in {RUFF_CONFIG} to re-enable {rules}")
+    for key in RUFF_LISTS:
+        option = key.replace("file_resolver.", "").replace("linter.", "lint.").replace("_", "-")
+        old, new = previous[key], settings[key]
+        relaxed = old - new if "include" in key else new - old
+        if relaxed:
+            patterns = ", ".join(sorted(relaxed))
+            edit = "restore" if "include" in key else "remove"
+            yield Finding("ruff-settings", f"relaxed {option}: {patterns}",
+                          f"{edit} {patterns} in {option} in {RUFF_CONFIG}")
+    for key, option in RUFF_THRESHOLDS.items():
+        if settings[key] > previous[key]:
+            yield Finding("ruff-settings", f"increased {option} from {previous[key]} to {settings[key]}",
+                          f"set {option} in {RUFF_CONFIG} to {previous[key]} or less")
+
+
+def check_pr(root, base, config, settings, ruff, paths, names, findings):
+    base_paths = set(lint_git(root, "ls-tree", "-r", "--name-only", "-z", base).split("\0")) - {""}
+    changed = set(lint_git(root, "diff", "--name-only", "--no-renames", "-z", base, "--").split("\0")) - {""}
+    if LIMITS in base_paths:
+        source = lint_git(root, "show", f"{base}:{LIMITS}")
+        previous = load_config(source)
+        findings.extend(ratchet_baseline(root, base, config, previous, paths, base_paths, changed))
+    if RUFF_CONFIG in base_paths:
+        source = lint_git(root, "show", f"{base}:{RUFF_CONFIG}")
+        # The current pin applies to lint. Ignore the old pin when resolving historical settings.
+        source = re.sub(r"(?m)^required-version\s*=.*$", "", source, count=1)
         with tempfile.TemporaryDirectory(prefix="repo-ruff-base-") as tmp:
             original = Path(tmp) / RUFF_CONFIG
-            source = lint_git(root, "show", f"{base}:{RUFF_CONFIG}")
-            # The current pin applies to lint. An older pin must not block reading base exceptions.
-            source = re.sub(r"(?m)^required-version\s*=.*$", "", source, count=1)
             original.write_text(source, encoding="utf-8")
-            previous = ruff_exceptions(root, original)
-        for rel, codes in exceptions.items():
-            added = codes - previous.get(rel, set())
-            if added:
-                rules = ", ".join(sorted(added))
-                yield Finding("ruff-exception", f"{rel}: added a Ruff exception for {rules}",
-                              f"remove the {rules} exception in {RUFF_CONFIG} and fix {rel}")
+            findings.extend(ratchet_ruff(settings, ruff_settings(root, original, ruff), base_paths))
 
     for rel, fragments in config["aggregates"].items():
         if not ((root / fragments).is_dir() or lint_git(root, "ls-tree", "-d", base, "--", fragments)):
             continue
         if aggregate_expanded(root, base, rel):
-            yield Finding("aggregate", f"{rel}: adds content after {fragments}/ became available",
-                          f"put the new entry in {fragments}/")
+            findings.append(Finding("aggregate", f"{rel}: adds content after {fragments}/ became available",
+                                    f"put the new entry in {fragments}/"))
+    return list(duplicate_names(names, base_names(root, base, base_paths, changed, names)))
 
 
-def ruff_findings(root):
-    try:
-        result = subprocess.run(
-            ["ruff", "check", "--config", RUFF_CONFIG, "--output-format", "json", "--no-cache", "."],
-            cwd=root, capture_output=True, text=True,
-        )
-    except FileNotFoundError:
-        yield Finding("ruff-install", "Ruff is missing", RUFF_INSTALL)
-        return
+def install_action():
+    package = f"ruff=={RUFF_VERSION}"
+    for installer in ("pip", "pipx", "uv"):
+        if shutil.which(installer):
+            command = "uv tool" if installer == "uv" else installer
+            return f"{command} install {package}"
+    return f"python3 -m venv .venv && .venv/bin/pip install {package}"
+
+
+def ruff_command(root, ruff, *args):
+    return subprocess.run([ruff, "check", *args], cwd=root, capture_output=True, text=True)
+
+
+def version_action(root, ruff, version):
+    if version == RUFF_VERSION:
+        return f'set required-version in {RUFF_CONFIG} to "=={RUFF_VERSION}"'
+    if ruff == str(root / ".venv/bin/ruff"):
+        return f".venv/bin/pip install --upgrade ruff=={RUFF_VERSION}"
+    return install_action()
+
+
+def ruff_findings(root, ruff):
+    result = ruff_command(root, ruff, "--config", RUFF_CONFIG, "--output-format", "json",
+                          "--no-cache", "--ignore-noqa", "--no-fix", ".")
     if result.returncode not in (0, 1):
         detail = " ".join(result.stderr.split())
-        yield Finding("ruff-command", detail, f"fix ruff.toml or install the pinned Ruff with {RUFF_INSTALL}")
+        mismatch = re.search(r"does not match the running version `([^`]+)`", detail)
+        if mismatch:
+            yield Finding("ruff-version", detail, version_action(root, ruff, mismatch[1]))
+        else:
+            yield Finding("ruff-config", detail, f"correct the key and line reported above in {RUFF_CONFIG}, then rerun python3 tools/repo.py lint")
         return
     for error in json.loads(result.stdout):
         rel = Path(error["filename"]).relative_to(root).as_posix()
@@ -206,20 +315,37 @@ def ruff_findings(root):
         action = f"fix {code} at {location}: {fix or message}"
         if code in {"C901", "PLR0915"}:
             action = f"split the function at {location} ({message})"
+        if code == "F401" and rel.startswith("tests/") and "isolate_module" in message:
+            action = f"import isolate_module and assign setUpModule = isolate_module in {rel}"
         yield Finding("ruff", f"{location}: {code} {message}", action)
 
 
-def ruff_exceptions(root, config):
-    # Ruff resolves its TOML settings for us, including expanded rule selectors, on Python 3.9.
-    # Read the per-file section of the pinned release's settings output.
-    result = subprocess.run(
-        ["ruff", "check", "--config", str(config), "--show-settings", str(Path(__file__).resolve())],
-        cwd=root, capture_output=True, text=True,
-    )
+def ruff_settings(root, config, ruff):
+    # Use the pinned Ruff's resolved rules so selector prefixes and overrides are expanded.
+    result = ruff_command(root, ruff, "--config", str(config), "--show-settings", str(Path(__file__).resolve()))
     if result.returncode:
         raise ValueError(result.stderr.strip())
+    output = result.stdout
+    settings = {"exceptions": parse_exceptions(output)}
+    rules = setting_value(output, "linter.rules.enabled")
+    settings["rules"] = set(re.findall(r"\(([A-Z]+\d+)\)", rules))
+    for key in RUFF_LISTS:
+        settings[key] = set(json.loads("[" + setting_value(output, key).rstrip().removesuffix(",") + "]"))
+    for key in RUFF_THRESHOLDS:
+        settings[key] = int(setting_value(output, key))
+    return settings
+
+
+def setting_value(output, key):
+    match = re.search(rf"(?m)^{re.escape(key)} = (\[\]|\[.*?\n\]|[^\n]+)", output, re.S)
+    if not match:
+        raise ValueError(f"cannot read {key} from Ruff --show-settings")
+    return match[1][1:-1] if match[1].startswith("[") else match[1]
+
+
+def parse_exceptions(output):
     marker = "linter.per_file_ignores = {"
-    _, found, tail = result.stdout.partition(marker)
+    _, found, tail = output.partition(marker)
     if not found:
         raise ValueError("cannot read Ruff per-file ignores from --show-settings")
     settings = tail.split("\n}", 1)[0] if not tail.startswith("}") else ""
@@ -237,41 +363,96 @@ def ruff_exceptions(root, config):
     return exceptions
 
 
-def load_config(root, exceptions):
-    config = json.loads((root / LIMITS).read_text(encoding="utf-8"))
+def load_config(source):
+    config = json.loads(source)
+    if any(not isinstance(config[key], dict) for key in ("limits", "baseline", "aggregates")):
+        raise ValueError("limits, baseline and aggregates must be objects")
     if any(type(value) is not int or value < 1 for value in config["limits"].values()):
         raise ValueError("limits must be positive integers")
     for rel, count in config["baseline"].items():
         if type(count) is not int or count < 0:
             raise ValueError(f"{rel}: line baseline must be a nonnegative integer")
-        limit = limits_for(rel, config["limits"])
-        if limit is None:
-            raise ValueError(f"{rel}: the baseline must use a configured file type")
-    if missing := exceptions.keys() - config["baseline"].keys():
-        raise ValueError(f"{RUFF_CONFIG}: missing line baselines for {', '.join(sorted(missing))}")
+    if any(not isinstance(value, str) or not value for value in config["aggregates"].values()):
+        raise ValueError("aggregate fragment directories must be nonempty strings")
     return config
 
 
+def stale_entries(paths, config, settings):
+    for rel in sorted(config["baseline"].keys() | settings["exceptions"].keys()):
+        if rel in paths:
+            continue
+        edits = []
+        if rel in config["baseline"]:
+            edits.append(f"delete the {rel!r} baseline entry in {LIMITS}")
+        if rel in settings["exceptions"]:
+            edits.append(f"delete the {rel!r} per-file-ignores entry in {RUFF_CONFIG}")
+        yield Finding("stale-exception", f"{rel}: excepted file is missing", " and ".join(edits))
+
+
+def input_finding(rule, error, action):
+    return Finding(rule, " ".join(str(error).split()), action)
+
+
 def run_lint(root, base=None, update=False):
-    findings = []
-    warnings = []
-    updated = False
+    ruff = shutil.which("ruff")
+    local = root / ".venv/bin/ruff"
+    if not ruff and local.is_file():
+        ruff = str(local)
+    if not ruff:
+        return [Finding("ruff-install", "Ruff is missing", install_action())], [], False
+
+    findings = list(ruff_findings(root, ruff))
+    if findings and findings[0].rule in {"ruff-version", "ruff-config"}:
+        return findings, [], False
     try:
-        ruff = list(ruff_findings(root))
-        if ruff and ruff[0].rule in {"ruff-install", "ruff-command"}:
-            return ruff, warnings, False
-        exceptions = ruff_exceptions(root, root / RUFF_CONFIG)
-        config = load_config(root, exceptions)
-        lowered, names = check_files(root, config, exceptions, findings)
-        warnings.extend(duplicate_names(names))
-        if base:
-            findings.extend(check_pr(root, base, config, exceptions))
-        findings.extend(ruff)
-        if update and not findings and lowered != config["baseline"]:
-            config["baseline"] = lowered
-            (root / LIMITS).write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
-            updated = True
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
-        detail = " ".join(str(error).split()).replace(str(root) + "/", "")
-        findings.append(Finding("lint-input", detail, f"fix {LIMITS}, {RUFF_CONFIG} or the Git base named above"))
+        settings = ruff_settings(root, root / RUFF_CONFIG, ruff)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        findings.append(input_finding("ruff-config", error, f"edit {RUFF_CONFIG} to correct the setting named above"))
+        return findings, [], False
+    try:
+        config = load_config((root / LIMITS).read_text(encoding="utf-8"))
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        findings.append(input_finding("lint-config", error, f"fix the reported entry in {LIMITS}, then rerun python3 tools/repo.py lint"))
+        return findings, [], False
+
+    paths = set(files(root))
+    findings.extend(stale_entries(paths, config, settings))
+    lowered, names = check_files(root, sorted(paths), config, base, findings)
+    warnings = []
+    if base:
+        try:
+            merge_base = lint_git(root, "merge-base", "--", base, "HEAD").strip()
+            warnings = check_pr(root, merge_base, config, settings, ruff, paths, names, findings)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            findings.append(input_finding("lint-base", error,
+                                           "run git fetch origin, then rerun with --base set to an existing valid base such as origin/main"))
+    updated = update and not findings and lowered != config["baseline"]
+    if updated:
+        config["baseline"] = lowered
+        (root / LIMITS).write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
     return findings, warnings, updated
+
+
+def command(root, base, update, json_output, cap, out, quiet):
+    findings, warnings, updated = run_lint(root, base, update)
+    if findings:
+        decision = f"action: {findings[0].action}"
+    else:
+        decision = "ok: lint passed" + ("; lowered the size baseline" if updated else "")
+    if json_output:
+        out(json.dumps({"findings": [item._asdict() for item in findings],
+                        "warnings": [item._asdict() for item in warnings], "decision": decision}))
+    else:
+        for warning in warnings[:cap]:
+            out(f"warning: {warning.detail}")
+            out(f"action: {warning.action}")
+        for finding in findings[:cap]:
+            out(f"error: {finding.rule}: {finding.detail}")
+            out(f"action: {finding.action}")
+        omitted = max(len(findings), len(warnings)) - cap if cap is not None else 0
+        if omitted > 0:
+            out(f"… {omitted} more")
+            out("action: rerun the same command with --full")
+        if not findings and not quiet:
+            out(decision)
+    return int(bool(findings))
