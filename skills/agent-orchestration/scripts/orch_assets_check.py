@@ -273,8 +273,7 @@ def _followup_errors(core, c, loaded_assets, errs):
 
 
 def _check_assets(core, ap, c, now, errs):
-    loaded_assets = core._read_assets(ap) or {}
-    errs.extend(core._provider_choice_errors(ap, loaded_assets))
+    loaded_assets = core._read_assets(ap, validation_errors=errs) or {}
     harness_notes, unlisted_approvals, unknown_windows = [], set(), set()
     if isinstance(loaded_assets, dict):
         harness_notes = _harness_issues(core, loaded_assets, errs)

@@ -15,6 +15,27 @@ setUpModule = isolate_module
 
 
 class TestCheckExtensions(unittest.TestCase):
+    def test_invalid_provider_shapes_report_paths_and_action(self):
+        cases = (
+            ("{foo: {}}", ("providers: expected a list",)),
+            ("invalid", ("providers: expected a list",)),
+            ('[invalid, {id: example, status: ok}, 42]',
+             ("providers[0]: expected a mapping", "providers[2]: expected a mapping")),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            assets = Path(tmp) / "assets.yaml"
+            for providers, diagnostics in cases:
+                assets.write_text(f"version: 1\nproviders: {providers}\n", encoding="utf-8")
+                for command, flags in (("check", ()), ("select", ("--available", "codex:gpt-6-2-sol", "--complexity", "standard", "--risk", "low"))):
+                    with self.subTest(providers=providers, command=command):
+                        result = run_cli(ORCH, command, "--assets", str(assets), *flags,
+                                         capture_output=True, text=True)
+                        self.assertNotIn("Traceback", result.stderr)
+                        self.assertEqual(result.returncode, 1)
+                        for diagnostic in diagnostics:
+                            self.assertIn(f"{assets}: {diagnostic}", result.stdout)
+                        self.assertIn("action:", result.stdout)
+
     def test_check_validates_ui_fallback_new_conversations_and_followups(self):
         with tempfile.TemporaryDirectory() as tmp:
             bad = os.path.join(tmp, "bad.yaml")
