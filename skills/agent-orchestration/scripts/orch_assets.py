@@ -275,16 +275,36 @@ def _provider_choice_errors(path, assets):
                         yield f"{path}: providers[{key}].groups[{group['name']}].status: {status!r} not in {'|'.join(choices)}"
 
 
-def _read_assets(path, *, validate=False):
+def _validated_providers(path, assets, errors):
+    if not isinstance(assets, dict) or "providers" not in assets:
+        return assets
+    providers = assets["providers"]
+    if not isinstance(providers, list):
+        errors.append(f"{path}: providers: expected a list of mappings; replace it with a list")
+        return {**assets, "providers": []}
+    valid = []
+    for index, provider in enumerate(providers):
+        if isinstance(provider, dict):
+            valid.append(provider)
+        else:
+            errors.append(f"{path}: providers[{index}]: expected a mapping; replace or remove this entry")
+    return {**assets, "providers": valid} if len(valid) != len(providers) else assets
+
+
+def _read_assets(path, *, validate=False, validation_errors=None):
     try:
         assets = load_file(path)
     except FileNotFoundError:
         return {}
     except (OSError, UnicodeError) as exc:
         raise _AssetsReadError(path) from exc
-    if validate:
-        errors = list(_provider_choice_errors(path, assets))
-        if errors:
+    if validate or validation_errors is not None:
+        errors = []
+        assets = _validated_providers(path, assets, errors)
+        errors.extend(_provider_choice_errors(path, assets))
+        if validation_errors is not None:
+            validation_errors.extend(errors)
+        elif errors:
             raise _AssetsChoiceError(path, errors)
     return assets
 
