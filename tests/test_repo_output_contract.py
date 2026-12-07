@@ -5,11 +5,16 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
-from tests._isolation import isolate_module, run_cli
-from tests.test_output_contract import (
+ROOT = str(Path(__file__).resolve().parents[1])
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+from tests._isolation import isolate_module, run_cli  # noqa: E402
+from tests.test_output_contract import (  # noqa: E402
     CHECK_FINAL, ORCH_FINAL, REPO, REPO_ROOT, Case, assert_contract, assert_help, load_module, run,
 )
 

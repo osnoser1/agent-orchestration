@@ -219,15 +219,19 @@ def report_suite(root, budget, out, run):
     for elapsed, measured_cpu, name in slowest:
         out(f"slow: {elapsed:.2f} s wall, {measured_cpu:.2f} s {metric} {name}")
     if failed:
-        names = ", ".join(name for _, _, name in slowest) or "suite discovery and fixtures"
+        names = slowest[0][2] if slowest else "suite discovery and fixtures"
         if child_cpu and outside_cpu >= test_cpu:
             fixtures = result["fixtures"]
-            if sum(seconds for seconds, _ in fixtures) >= outside_cpu / 2 and fixtures:
+            if fixtures and fixtures[0][0] >= outside_cpu / 2:
                 names = f"{fixtures[0][1]} ({fixtures[0][0]:.2f} s CPU outside tests)"
             else:
                 names = "suite discovery, fixtures, and runner overhead"
         detail = "" if child_cpu else " (child CPU unavailable)"
-        out(f"action: {budget_metric} budget exceeded{detail}; investigate {names} and rerun perf --suite")
+        prefix = f"action: {budget_metric} budget exceeded{detail}; investigate "
+        suffix = " and rerun perf --suite"
+        if len(prefix) + len(names) + len(suffix) > 350:
+            names = "the CPU breakdown and slow tests above" if child_cpu else "the slow tests above"
+        out(f"{prefix}{names}{suffix}")
     elif wall >= budget:
         out("action: suite within CPU budget (wall time exceeded the threshold; wait does not fail the budget)")
     else:

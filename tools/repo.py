@@ -13,7 +13,7 @@ Commands:
   golden-diff [--base REF]          per-group count and decision changes of tests/fixtures/golden vs REF
   release [--publish]               verify release preconditions; dry run unless --publish
 
-Output contract (tests/test_output_contract.py is the source of truth): compact by
+Output contract (see tests/test_repo_output_contract.py): compact by
 default, every list capped at 10 per rule followed by `… N more (rerun with --full)`,
 no color, no prompts, and the last line is the decision: `ok: …` or
 `error: N problem(s); action: <fix or rerun hint>`. `--full` prints every line.
