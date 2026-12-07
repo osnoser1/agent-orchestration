@@ -5,11 +5,62 @@ from __future__ import annotations
 import argparse
 import os
 import shlex
-from datetime import timedelta
-from typing import Optional, TYPE_CHECKING
+from datetime import datetime, timedelta
+from typing import Any, NamedTuple, Optional, TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from orch_core import ForgeItem
+    from orch_core import ForgeItem, LandingPreflight, _Gate
+
+
+class _LandingInputs(NamedTuple):
+    replay: argparse.Namespace
+    clearing: bool
+    assets_path: str
+    catalog_path: str
+    repo_dir: str
+    gate: _Gate
+    blocking_followups: list[tuple[dict, Optional[str]]]
+    prepared: Optional[LandingPreflight]
+    receipt_mode: bool
+    local_tip: Optional[str]
+    local_remote: Optional[str]
+    item: Optional[ForgeItem]
+    loaded: dict[str, Any]
+
+
+class _LandingPolicy(NamedTuple):
+    parsed: dict[str, Any]
+    raw_assets: dict
+    assets: dict
+    signal: str
+    attestation: dict
+    adapter_attestation: Optional[dict]
+    ref: str
+    now: datetime
+    aliases: dict[str, str]
+    repo: Optional[str]
+    legacy_item: Optional[dict[str, str]]
+    approval_assets: dict
+    by_label: Optional[dict[str, ForgeItem]]
+    ledger_path: str
+    options: dict
+    required: bool
+
+
+class _LandingReviewEvidence(NamedTuple):
+    available: Optional[list[str]]
+    catalog: Optional[dict]
+    rebase_errors: dict[int, str]
+    rows: list[dict]
+    head: str
+    ready: list[dict]
+
+
+class _LandingReviewApproval(NamedTuple):
+    catalog: Optional[dict]
+    attested: dict[int, dict]
+    qualifying: Optional[dict]
+    ready: list[dict]
 
 
 def _is_land_followup(fu):
@@ -158,47 +209,37 @@ def land_check_cmd(core, a):
     preflight = _landing_inputs(core, a)
     if isinstance(preflight, int):
         return preflight
-    (replay, clearing, ap, cpath, repo_dir, gate, blocking_followups, prepared,
-     receipt_mode, local_tip, local_remote, item, loaded) = preflight
-    policy_inputs = _landing_policy(core, a, ap, repo_dir, gate, prepared, receipt_mode, item, loaded)
-    if isinstance(policy_inputs, int):
-        return policy_inputs
-    (policy, raw_assets, assets, signal, attestation, adapter_attestation, ref, now, aliases,
-     repo, legacy_item, approval_assets, by_label, path, options, required) = policy_inputs
-    evidence = _landing_review_evidence(
-        core, a, ap, cpath, repo_dir, gate, prepared, local_tip, local_remote, item, assets,
-        signal, attestation, ref, aliases, repo, legacy_item, path, options, required,
-    )
+    policy = _landing_policy(core, a, preflight)
+    if isinstance(policy, int):
+        return policy
+    evidence = _landing_review_evidence(core, a, preflight, policy)
     if isinstance(evidence, int):
         return evidence
-    available, catalog, rebase_errors, rows, head, ready = evidence
-    approval = _landing_review_approval(
-        core, a, clearing, ap, cpath, gate, item, policy, assets, signal, attestation, ref, aliases,
-        repo, legacy_item, approval_assets, path, options, required, available, catalog,
-        rebase_errors, rows, head, ready,
-    )
+    approval = _landing_review_approval(core, a, preflight, policy, evidence)
     if isinstance(approval, int):
         return approval
-    catalog, attested, qualifying, ready = approval
-    check_followups = a.risk == "high" or (prepared is not None and required)
+    gate, item, prepared = preflight.gate, preflight.item, preflight.prepared
+    assets, available, catalog = policy.assets, evidence.available, approval.catalog
+    qualifying = approval.qualifying
+    check_followups = a.risk == "high" or (prepared is not None and policy.required)
 
     if qualifying and "exception" in qualifying:
         gate.grants["exception"] = core._landing_fingerprint(qualifying["exception"])
 
     def approve(action="land now"):
-        if clearing:
+        if preflight.clearing:
             return gate.hold("followup-clear-missing", "hold landing; no unscoped follow-up blocks this decision; "
                              "rerun without --clear-followup")
         if prepared is None:
             gate.passed()
             core._action(action)
             return 0
-        selected = qualifying or {"reviews": ready}
+        selected = qualifying or {"reviews": approval.ready}
         inputs = {
-            "signal": signal, "options": options, "independent_review_required": required,
-            "legacy_item": legacy_item, "policy_source": loaded.get("source_rel"),
-            "attest": core._process_choice(policy, "Review-attest", core._preference(assets, "review.attest"), "reviewer"),
-            "high_risk": policy.get("High risk", []), "land": policy.get("Land"),
+            "signal": policy.signal, "options": policy.options, "independent_review_required": policy.required,
+            "legacy_item": policy.legacy_item, "policy_source": preflight.loaded.get("source_rel"),
+            "attest": core._process_choice(policy.parsed, "Review-attest", core._preference(assets, "review.attest"), "reviewer"),
+            "high_risk": policy.parsed.get("High risk", []), "land": policy.parsed.get("Land"),
             "adapter": (os.path.realpath(os.path.expanduser(a.adapter))
                         if a.adapter and a.adapter != "github" else a.adapter),
             "merge_method": (a.merge_method or core.DEFAULT_GITHUB_MERGE_METHOD) if a.adapter == "github" else None,
@@ -207,22 +248,29 @@ def land_check_cmd(core, a):
         }
         if check_followups:
             inputs.update(hold_hours=hold_hours, followups=[fu for fu, _ in fus], landing_action=action)
-        evidence = {"selected": selected, "rounds": rows,
-                    "attestations": [attested[id(row)] for row in ready if id(row) in attested]}
-        return core._finish_landing(a, prepared, repo, inputs, evidence, action, adapter_attestation, gate)
+        receipt_evidence = {
+            "selected": selected, "rounds": evidence.rows,
+            "attestations": [approval.attested[id(row)] for row in approval.ready if id(row) in approval.attested],
+        }
+        return core._finish_landing(
+            a, prepared, policy.repo, inputs, receipt_evidence, action, policy.adapter_attestation, gate,
+        )
 
     if not check_followups:
         return approve()
     if catalog is None:
-        catalog = core.load_catalog_with_local(cpath, ap) if os.path.exists(cpath) else {"models": []}
+        catalog = (core.load_catalog_with_local(preflight.catalog_path, preflight.assets_path)
+                   if os.path.exists(preflight.catalog_path) else {"models": []})
     exposed = core._exposed_review_models(catalog, assets, available)
     raw_hh = core._preference(assets, "land_hold_hours")
     hold_hours = float(raw_hh) if (isinstance(raw_hh, (int, float)) and not isinstance(raw_hh, bool) and raw_hh >= 0) else core.DEFAULT_LAND_HOLD_HOURS
     all_fus = [fu for fu in (assets.get("followups") or []) if isinstance(fu, dict)]
     followup_item = item or core.ForgeItem.parse(a.ref)
     if followup_item is not None:
-        associations = by_label if item else _legacy_item_refs(core, core._preference(raw_assets, "review.legacy_item_refs", {}))
-        fus, hold = _forge_landing_followups(core, a, all_fus, followup_item, associations or {}, repo)
+        associations = policy.by_label if item else _legacy_item_refs(
+            core, core._preference(policy.raw_assets, "review.legacy_item_refs", {}),
+        )
+        fus, hold = _forge_landing_followups(core, a, all_fus, followup_item, associations or {}, policy.repo)
     else:
         target_key = core._land_ref_key(a.ref)
         fus, hold = [], None
@@ -239,12 +287,12 @@ def land_check_cmd(core, a):
     if not fus and hold is None:
         return approve()
     return _landing_followup_decision(
-        core, a, replay, ap, gate, blocking_followups, assets, now, available, catalog,
+        core, a, preflight.replay, preflight.assets_path, gate, preflight.blocking_followups, assets, policy.now, available, catalog,
         approve, exposed, hold_hours, all_fus, fus, hold,
     )
 
 
-def _landing_inputs(core, a):
+def _landing_inputs(core, a) -> _LandingInputs | int:
     core._begin(a)
     replay = argparse.Namespace(**vars(a))
     clearing = core._opt_str(a, "clear_followup") is not None
@@ -284,16 +332,20 @@ def _landing_inputs(core, a):
     invalid = [key for key in core.REVIEW_GATE_FIELDS if key in loaded["invalid_fields"]]
     if invalid:
         return gate.hold("review-policy", f"hold landing; repair {', '.join(invalid)} in repo policy")
-    return (replay, clearing, ap, cpath, repo_dir, gate, blocking_followups, prepared,
-            receipt_mode, local_tip, local_remote, item, loaded)
+    return _LandingInputs(
+        replay=replay, clearing=clearing, assets_path=ap, catalog_path=cpath, repo_dir=repo_dir, gate=gate,
+        blocking_followups=blocking_followups, prepared=prepared, receipt_mode=receipt_mode,
+        local_tip=local_tip, local_remote=local_remote, item=item, loaded=loaded,
+    )
 
 
-def _landing_policy(core, a, ap, repo_dir, gate, prepared, receipt_mode, item, loaded):
+def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
+    gate, item, loaded = preflight.gate, preflight.item, preflight.loaded
     policy = loaded["parsed"]
-    raw_assets = core._read_assets(ap)
+    raw_assets = core._read_assets(preflight.assets_path)
     assets = core._asset_view(raw_assets)
-    gate.assets, gate.root = assets, repo_dir
-    if receipt_mode and _has_scoped_legacy_item_refs(core, raw_assets):
+    gate.assets, gate.root = assets, preflight.repo_dir
+    if preflight.receipt_mode and _has_scoped_legacy_item_refs(core, raw_assets):
         return gate.hold("association-scope", f"hold landing; {_LEGACY_REFS_BASE_ONLY}")
     preference_signal = _review_signal(core._preference(assets, "review.signal", "none"))
     if preference_signal is None:
@@ -308,7 +360,7 @@ def _landing_policy(core, a, ap, repo_dir, gate, prepared, receipt_mode, item, l
         if adapter_attestation.get("signal") != signal:
             return gate.hold("adapter-attestation", "hold landing; supply a current review attestation for the configured signal to the trusted executable adapter")
         try:
-            if core._landing_forge_call(a, "read", attestation=adapter_attestation) != prepared.state:
+            if core._landing_forge_call(a, "read", attestation=adapter_attestation) != preflight.prepared.state:
                 raise ValueError("forge range changed while verifying the live review attestation; rerun land-check")
         except ValueError as exc:
             return gate.hold("forge-attestation", f"hold landing; {exc}")
@@ -324,7 +376,7 @@ def _landing_policy(core, a, ap, repo_dir, gate, prepared, receipt_mode, item, l
         if requested_repo and requested_repo != repo:
             return gate.hold("repo-identity", "hold landing; use the trusted base repository identity for the review ledger")
     else:
-        repo = requested_repo or core._alias_repo(policy.get("Repo-name"), aliases) or core._log_repo(None, aliases, repo_dir)
+        repo = requested_repo or core._alias_repo(policy.get("Repo-name"), aliases) or core._log_repo(None, aliases, preflight.repo_dir)
     legacy_item = None
     approval_assets = assets
     gate.repo, gate.now = repo, now
@@ -340,7 +392,7 @@ def _landing_policy(core, a, ap, repo_dir, gate, prepared, receipt_mode, item, l
             return gate.hold("association-repo", "hold landing; use the ledger repository in the owner's legacy item association")
         if legacy_item:
             gate.grants["association"] = core._landing_fingerprint(legacy_item)
-    path = core._opt_str(a, "ledger") or core.def_ledger(ap)
+    path = core._opt_str(a, "ledger") or core.def_ledger(preflight.assets_path)
     options = core._review_options(assets, policy)
     cross_family_pref = core._preference(assets, "review.cross_family_high_risk", False)
     if (not isinstance(cross_family_pref, bool) and options["scoped_cross_family_requirement"] is None
@@ -349,60 +401,67 @@ def _landing_policy(core, a, ap, repo_dir, gate, prepared, receipt_mode, item, l
     if options["cross_family_high_risk"] and "High risk" in loaded["invalid_fields"]:
         return gate.hold("risk-policy", "hold landing; repair High risk in repo policy")
     try:
-        required = options["cross_family_high_risk"] and _landing_high_risk(core, a, repo_dir, policy)
+        required = options["cross_family_high_risk"] and _landing_high_risk(core, a, preflight.repo_dir, policy)
     except ValueError as exc:
         return gate.hold("risk-evidence", f"hold landing; {exc}")
-    return (policy, raw_assets, assets, signal, attestation, adapter_attestation, ref, now, aliases,
-            repo, legacy_item, approval_assets, by_label if item is not None else None, path, options, required)
+    return _LandingPolicy(
+        parsed=policy, raw_assets=raw_assets, assets=assets, signal=signal, attestation=attestation,
+        adapter_attestation=adapter_attestation, ref=ref, now=now, aliases=aliases, repo=repo,
+        legacy_item=legacy_item, approval_assets=approval_assets, by_label=by_label if item is not None else None,
+        ledger_path=path, options=options, required=required,
+    )
 
 
-def _landing_review_evidence(
-    core, a, ap, cpath, repo_dir, gate, prepared, local_tip, local_remote, item, assets,
-    signal, attestation, ref, aliases, repo, legacy_item, path, options, required,
-):
+def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _LandingPolicy) -> _LandingReviewEvidence | int:
+    gate, prepared, repo_dir = preflight.gate, preflight.prepared, preflight.repo_dir
+    repo, ref, options = policy.repo, policy.ref, policy.options
     available = core._review_discovery(a)
     gate.inputs = {
-        "operation": core._opt_str(a, "operation"), "risk": a.risk, "required": required,
+        "operation": core._opt_str(a, "operation"), "risk": a.risk, "required": policy.required,
         "base": core._opt_str(a, "base"), "head": core._opt_str(a, "head"),
         "forge": prepared.state if prepared is not None else None,
         "receipt": prepared.saved if prepared is not None else None,
-        "signal": signal, "options": options, "attestation": attestation,
-        "available": available, "association": legacy_item,
+        "signal": policy.signal, "options": options, "attestation": policy.attestation,
+        "available": available, "association": policy.legacy_item,
     }
-    if required and (not repo or not core._opt_str(a, "base")):
+    if policy.required and (not repo or not core._opt_str(a, "base")):
         hint = core._local_default_branch_hint(repo_dir) if not core._opt_str(a, "base") else None
         gate.hold("missing-range")
         core._action("hold landing; " + (hint or "pass --base and a canonical repo name"))
         return 3
-    strict = signal != "none" or core._opt_str(a, "base") is not None
+    strict = policy.signal != "none" or core._opt_str(a, "base") is not None
     catalog = None
 
     def author_for(base, head):
-        return core._implementation_receipt(path, repo, ref, aliases, base, head, legacy=item is None)
+        return core._implementation_receipt(
+            policy.ledger_path, repo, ref, policy.aliases, base, head, legacy=preflight.item is None,
+        )
 
     def model_catalog():
         nonlocal catalog
         if catalog is None:
-            catalog = core._range_diff_catalog(cpath, ap)
+            catalog = core._range_diff_catalog(preflight.catalog_path, preflight.assets_path)
         return catalog
 
     def rebase_author(old, current, earlier):
         models = model_catalog()
         author, family = core._range_diff_prerequisites(old, current, earlier, repo_dir, models, author_for, options)
-        exposed = core._exposed_review_models(models, assets, available)
+        exposed = core._exposed_review_models(models, policy.assets, available)
         if exposed is not None and not (core._review_families(exposed) - {family}):
             raise ValueError("range-diff review needs an available reviewer outside the rebase author's family")
         return author
 
     rebase_errors = {}
     try:
-        rows = core._review_rows(path, repo, ref, aliases=aliases, strict=strict,
-                            validate=required, legacy=item is None, defer_range_diff_validation=True) if repo else []
+        rows = core._review_rows(
+            policy.ledger_path, repo, ref, aliases=policy.aliases, strict=strict,
+            validate=policy.required, legacy=preflight.item is None, defer_range_diff_validation=True,
+        ) if repo else []
         if any(core._has_range_diff(row) for row in rows):
             _, rebase_errors = core._checked_range_diffs(rows, repo_dir, model_catalog, author_for, options)
         reviews, head, inherited_findings = core._landing_review(
-            a, repo_dir, rows, options, allow_empty=(required or local_tip is not None) and signal == "none",
-            local_tip=local_tip, local_remote=local_remote, rebase_errors=rebase_errors,
+            a, repo_dir, rows, options, allow_empty=(policy.required or preflight.local_tip is not None) and policy.signal == "none",
+            local_tip=preflight.local_tip, local_remote=preflight.local_remote, rebase_errors=rebase_errors,
             repo=repo, ref=ref, rebase_author=rebase_author,
         )
     except (OSError, UnicodeError):
@@ -426,24 +485,32 @@ def _landing_review_evidence(
         for line in core._capped([f"review findings: {core._shown(row.get('run_id') or 'unrecorded', 100)}" for row in blocked]):
             print(line)
         return gate.hold("review-findings", "hold landing; follow review-round for the findings on this range")
-    return available, catalog, rebase_errors, rows, head, ready
+    return _LandingReviewEvidence(
+        available=available, catalog=catalog, rebase_errors=rebase_errors, rows=rows, head=head, ready=ready,
+    )
 
 
 def _landing_review_approval(
-    core, a, clearing, ap, cpath, gate, item, policy, assets, signal, attestation, ref, aliases,
-    repo, legacy_item, approval_assets, path, options, required, available, catalog,
-    rebase_errors, rows, head, ready,
-):
+    core, a, preflight: _LandingInputs, policy: _LandingPolicy, evidence: _LandingReviewEvidence,
+) -> _LandingReviewApproval | int:
+    gate, item = preflight.gate, preflight.item
+    ap, cpath = preflight.assets_path, preflight.catalog_path
+    assets, signal, required = policy.assets, policy.signal, policy.required
+    available, catalog, ready = evidence.available, evidence.catalog, evidence.ready
     attested, qualifying = {}, None
     if signal != "none":
         catalog = catalog if catalog is not None else (
             core.load_catalog_with_local(cpath, ap) if os.path.exists(cpath) else {"models": []})
         families = core._review_families(core._exposed_review_models(catalog, assets, available))
         single_family = next(iter(families)) if len(families) == 1 else None
-        same_family = None if required and options["scoped_cross_family_requirement"] is True else single_family
-        attested = {id(row): accepted for row in ready
-                    if (accepted := _valid_attestation(core, a, attestation, signal, policy, assets, catalog, ap, repo, row, head,
-                                                      item=item, same_family=same_family))}
+        same_family = None if required and policy.options["scoped_cross_family_requirement"] is True else single_family
+        attested = {
+            id(row): accepted for row in ready
+            if (accepted := _valid_attestation(
+                core, a, policy.attestation, signal, policy.parsed, assets, catalog, ap, policy.repo, row,
+                evidence.head, item=item, same_family=same_family,
+            ))
+        }
         if not attested:
             if single_family and same_family is None and any(row.get("author_family") == single_family for row in ready):
                 return gate.hold("attestation-family", "hold landing; defer until discovery exposes another family and verify the review attestation")
@@ -455,18 +522,21 @@ def _landing_review_approval(
     if required or any(row.get("family") for row in ready):
         try:
             catalog = catalog if catalog is not None else core.load_catalog_with_local(cpath, ap)
-            approvals = core._preference(approval_assets, "review.authorized_exceptions")
-            verified_rows = [row for n, row in enumerate(rows, 1) if n not in rebase_errors]
-            qualifying = _landing_receipt(core, a, repo, ref, path, aliases, catalog, assets, options, verified_rows, ready, head,
-                                          required, signal, available, approvals=approvals, legacy_item=legacy_item,
-                                          legacy=item is None, emit=(lambda *args: None) if clearing else print)
+            approvals = core._preference(policy.approval_assets, "review.authorized_exceptions")
+            verified_rows = [row for n, row in enumerate(evidence.rows, 1) if n not in evidence.rebase_errors]
+            qualifying = _landing_receipt(
+                core, a, policy.repo, policy.ref, policy.ledger_path, policy.aliases, catalog, assets,
+                policy.options, verified_rows, ready, evidence.head, required, signal, available,
+                approvals=approvals, legacy_item=policy.legacy_item, legacy=item is None,
+                emit=(lambda *args: None) if preflight.clearing else print,
+            )
         except (OSError, UnicodeError):
             return gate.hold("implementation-ledger", "hold landing; restore access to the implementation ledger and catalog")
         except ValueError as exc:
             gate.hold("review-required")
             core._action(f"hold landing; {exc}")
             return 3
-    return catalog, attested, qualifying, ready
+    return _LandingReviewApproval(catalog=catalog, attested=attested, qualifying=qualifying, ready=ready)
 
 
 def _landing_followup_decision(
