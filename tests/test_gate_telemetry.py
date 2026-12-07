@@ -17,7 +17,7 @@ START = "2026-11-20T21:00:00Z"
 END = "2026-11-20T21:10:00Z"
 
 
-class GateTelemetryTests(unittest.TestCase):
+class GateTelemetryFixture:
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -35,6 +35,12 @@ class GateTelemetryTests(unittest.TestCase):
         self.assertRegex(result.stdout.splitlines()[-1], r"^(action|ok|error): ")
         return result.stdout
 
+    def gate_reasons(self, gate):
+        rows = (json.loads(line) for line in self.ledger.read_text().splitlines())
+        return [row["reason"] for row in rows if row.get("event") == "gate" and row["gate"] == gate]
+
+
+class GateTelemetryTests(GateTelemetryFixture, unittest.TestCase):
     def test_manual_and_auto_resolutions_and_retro_threshold(self):
         land = ("land-check", "--ref", "PR-42", "--risk", "high",
                 "--available", "codex:gpt-6.2-sol")

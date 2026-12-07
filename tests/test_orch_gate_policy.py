@@ -1,0 +1,30 @@
+import unittest
+
+from tests._isolation import isolate_module
+from tests.test_gate_telemetry import END, START, GateTelemetryFixture
+
+setUpModule = isolate_module
+
+
+class TestGatePolicy(GateTelemetryFixture, unittest.TestCase):
+    def test_duplicate_conversations_field_still_holds(self):
+        with (self.root / "AGENTS.md").open("a") as policy:
+            policy.write("- Conversations: allow\n- Conversations: allow\n")
+        self.assets.write_text("preferences: {new_conversations: allow}\n")
+
+        out = self.cli("surface", "--phases", "9", rc=3)
+        self.assertIn("ask the owner to authorize a new orchestrator conversation", out)
+
+    def test_observation_window_ends_at_its_timestamp(self):
+        command = ("prod-check", "--target", "prod.example", "--landed", "--observation-until", END)
+        self.assertIn("observe until", self.cli(*command, now=START, rc=3))
+        self.assertIn("delegate with production scope", self.cli(*command, now=END))
+
+    def test_change_approval_resolves_as_override(self):
+        with (self.root / "AGENTS.md").open("a") as policy:
+            policy.write("- Prod-changes: ask\n")
+        command = ("prod-check", "--target", "prod.example", "--landed")
+        self.cli(*command, rc=3)
+        self.cli(*command, "--change-approved", now=END)
+
+        self.assertEqual(self.gate_reasons("prod-check"), ["prod-approval", "resolved-override"])
