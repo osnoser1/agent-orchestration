@@ -154,6 +154,33 @@ class TestBaseGuard(unittest.TestCase):
                 self.assertEqual(rc, 1, lines)
                 self.assertIn(f"action: {action}", lines[-1])
 
+    def test_check_pr_names_deleted_configs(self):
+        behaviour = repo.load_behaviour()
+        for path in (behaviour.BUDGETS, behaviour.HAPPY_PATHS):
+            with self.subTest(path=path):
+                root = git_fixture(self)
+                write(root, behaviour.HAPPY_PATHS, '{"workflows": [{"steps": {"current": [{}]}}]}')
+                write(root, behaviour.BUDGETS, '{"default": 1, "overrides": {}}')
+                git(root, "add", "-A")
+                git(root, "commit", "-qm", "config")
+                git(root, "rm", path)
+                _, rc, lines = self.guards(root)
+                self.assertEqual(rc, 1, lines)
+                self.assertIn(f"action: restore {path} to check happy-path friction", lines[-1])
+
+    def test_check_pr_names_revision_for_malformed_base_json(self):
+        behaviour = repo.load_behaviour()
+        root = git_fixture(self)
+        write(root, behaviour.HAPPY_PATHS, '{"workflows": [{"steps": {"current": [{}]}}]}')
+        write(root, behaviour.BUDGETS, "{")
+        git(root, "add", "-A")
+        git(root, "commit", "-qm", "broken base budgets")
+        base = git(root, "rev-parse", "HEAD").strip()
+        write(root, behaviour.BUDGETS, '{"default": 1, "overrides": {}}')
+        _, rc, lines = self.guards(root)
+        self.assertEqual(rc, 1, lines)
+        self.assertIn(f"action: fix JSON in {base}:{behaviour.BUDGETS}", lines[-1])
+
     def test_behaviour_ends_with_the_stale_override_edit(self):
         behaviour = repo.load_behaviour()
         with tempfile.TemporaryDirectory() as directory:

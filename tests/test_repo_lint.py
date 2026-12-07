@@ -142,11 +142,18 @@ class RepoLintTests(unittest.TestCase):
         self.git("add", "-f", "ignored.py")
         self.assertIn("F821", self.lint(1)["decision"])
 
+    def test_untracked_gitignored_python_is_skipped(self):
+        self.git("init", "-q")
+        self.write(".gitignore", "scratch/\n")
+        self.write("scratch/example.py", "print(undefined_name)\n")
+        self.lint(0)
+
     def test_unused_setup_module_import_keeps_isolation_action(self):
         self.write("tests/test_example.py", "from tests.test_land_receipts import setUpModule\n")
         findings = self.lint(1)["findings"]
         action, = [finding["action"] for finding in findings if "F401" in finding["detail"]]
-        self.assertIn("assign setUpModule = isolate_module", action)
+        self.assertEqual(action, 'replace the setUpModule import with "from tests._isolation import isolate_module"'
+                                 " and assign setUpModule = isolate_module in tests/test_example.py")
 
     def test_check_pr_reports_lint_and_body_errors(self):
         with patch.object(repo, "cmd_lint", return_value=1), patch.object(repo, "cmd_check_pr", return_value=2) as check:
@@ -154,6 +161,7 @@ class RepoLintTests(unittest.TestCase):
         check.assert_called_once()
 
     def test_aggregate_guard_activates_when_fragments_exist(self):
+        repo.write_fixture(self.root)
         self.git("init", "-q")
         self.configure(aggregates={"aggregate.json": "fixtures/items"})
         self.write("aggregate.json", "[\n  1\n]\n")
@@ -165,7 +173,8 @@ class RepoLintTests(unittest.TestCase):
         self.assertIn("fixtures/items/", self.lint(1, "--base", base)["decision"])
         result = self.invoke("check-pr", "--base", base, "--body-file", "unused.md")
         self.assertEqual(result.returncode, 1)
-        self.assertIn("action: put the new entry in fixtures/items/", result.stdout)
+        self.assertIn("action: put the new entry in fixtures/items/", result.stdout.splitlines()[-1])
+        self.assertNotIn("ok:", result.stdout)
         self.write("aggregate.json", "[1, 2]\n")
         self.assertIn("fixtures/items/", self.lint(1, "--base", base)["decision"])
 

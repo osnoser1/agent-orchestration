@@ -300,8 +300,10 @@ def version_action(root, ruff, version):
 
 
 def ruff_findings(root, ruff):
+    ignored = lint_git(root, "ls-files", "-z", "-ci", "--exclude-standard", "--", "*.py", "*.pyi") if (root / ".git").exists() else ""
+    tracked_paths = [str(root / path) for path in ignored.split("\0") if path and (root / path).is_file()]
     result = ruff_command(root, ruff, "--config", RUFF_CONFIG, "--output-format", "json",
-                          "--no-cache", "--no-respect-gitignore", "--ignore-noqa", "--no-fix", ".")
+                          "--no-cache", "--force-exclude", "--ignore-noqa", "--no-fix", ".", *tracked_paths)
     if result.returncode not in (0, 1):
         detail = " ".join(result.stderr.split())
         mismatch = re.search(r"does not match the running version `([^`]+)`", detail)
@@ -319,7 +321,9 @@ def ruff_findings(root, ruff):
         action = f"fix {code} at {location}: {fix or message}"
         if code in {"C901", "PLR0915"}:
             action = f"split the function at {location} ({message})"
-        if code == "F401" and ("setUpModule" in message or (rel.startswith("tests/") and "isolate_module" in message)):
+        if code == "F401" and "setUpModule" in message:
+            action = f'replace the setUpModule import with "from tests._isolation import isolate_module" and assign setUpModule = isolate_module in {rel}'
+        elif code == "F401" and rel.startswith("tests/") and "isolate_module" in message:
             action = f"import isolate_module and assign setUpModule = isolate_module in {rel}"
         yield Finding("ruff", f"{location}: {code} {message}", action)
 
