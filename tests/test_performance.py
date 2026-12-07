@@ -243,6 +243,22 @@ class Profile(unittest.TestCase):
         self.assertIn("class setup example.Fixture", lines[-1])
         self.assertNotIn("test_fast", lines[-1])
 
+    def test_suite_fallback_names_setup_and_keeps_exact_rerun(self):
+        label = "class setup example." + "Fixture" * 50
+        result = {
+            "count": 1, "cpu": 6.0, "metric": "suite CPU", "test_cpu": 1.0,
+            "slow_cpu": [(1.0, 1.0, "test_fast")],
+            "fixtures": [(4.0, label)],
+        }
+        args = repo.build_parser().parse_args(["perf", "--suite", "--shard", "2/3", "--suite-seconds", "4.123456789"])
+        lines = []
+        self.assertEqual(performance.run(args, lines.append, suite=lambda _: result), 1)
+        self.assertIn(f"setup: {label}", lines[-2])
+        self.assertTrue(lines[-1].endswith(
+            "python3 tools/repo.py perf --suite --shard 2/3 --suite-seconds 4.123456789"
+        ))
+        self.assertLessEqual(len(lines[-1]), 350)
+
     def test_suite_failure_action_fits_the_output_contract(self):
         slowest = [
             (1.0, 1.0, f"test_repository_performance.Suite.test_{scenario}_under_cpu_budget")

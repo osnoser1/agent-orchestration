@@ -151,7 +151,7 @@ def run(args, out, *, benchmark=measure, suite=None):
                 raise ValueError("--suite-seconds must be positive and finite")
             index, count = shard_spec(args.shard)
             run = suite or (lambda root: run_suite(root, index, count, full=args.full))
-            return report_suite(args.root, args.suite_seconds, out, run)
+            return report_suite(args.root, args.suite_seconds, out, run, shard=args.shard)
         if args.runs < 1:
             raise ValueError("--runs must be positive")
         if not math.isfinite(args.tolerance_percent) or args.tolerance_percent < 0:
@@ -201,7 +201,7 @@ def run(args, out, *, benchmark=measure, suite=None):
     return int(failed)
 
 
-def report_suite(root, budget, out, run):
+def report_suite(root, budget, out, run, *, shard="1/1"):
     started = perf_counter()
     result = run(root)
     wall = perf_counter() - started
@@ -220,17 +220,23 @@ def report_suite(root, budget, out, run):
         out(f"slow: {elapsed:.2f} s wall, {measured_cpu:.2f} s {metric} {name}")
     if failed:
         names = slowest[0][2] if slowest else "suite discovery and fixtures"
+        setup = None
         if child_cpu and outside_cpu >= test_cpu:
             fixtures = result["fixtures"]
             if fixtures and fixtures[0][0] >= outside_cpu / 2:
-                names = f"{fixtures[0][1]} ({fixtures[0][0]:.2f} s CPU outside tests)"
+                setup = fixtures[0][1]
+                names = f"{setup} ({fixtures[0][0]:.2f} s CPU outside tests)"
             else:
                 names = "suite discovery, fixtures, and runner overhead"
         detail = "" if child_cpu else " (child CPU unavailable)"
         prefix = f"action: {budget_metric} budget exceeded{detail}; investigate "
-        suffix = " and rerun perf --suite"
+        suffix = f" and rerun python3 tools/repo.py perf --suite --shard {shard} --suite-seconds {budget}"
         if len(prefix) + len(names) + len(suffix) > 350:
-            names = "the CPU breakdown and slow tests above" if child_cpu else "the slow tests above"
+            if setup:
+                out(f"setup: {setup}")
+                names = "the setup above"
+            else:
+                names = "the slow tests above"
         out(f"{prefix}{names}{suffix}")
     elif wall >= budget:
         out("action: suite within CPU budget (wall time exceeded the threshold; wait does not fail the budget)")

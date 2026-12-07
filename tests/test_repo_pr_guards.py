@@ -1,5 +1,7 @@
 """Branch and pull request guards, including offline behaviour diagnostics."""
 
+from contextlib import redirect_stdout
+from io import StringIO
 import os
 from pathlib import Path
 import tempfile
@@ -10,6 +12,37 @@ from tests._isolation import isolate_module
 from tests.test_repo import fixture_dir, git, git_fixture, repo, write
 
 setUpModule = isolate_module
+
+
+class TestCheckOutput(unittest.TestCase):
+    def test_lint_action_follows_successful_check_with_warnings(self):
+        def lint(*args, out, **kwargs):
+            out("error: lint; action: fix the lint failure")
+            return 1
+
+        def check(*args, out, **kwargs):
+            out("warning: check warning")
+            out("ok: check passed")
+            return 0
+
+        output = StringIO()
+        with patch.object(repo, "cmd_lint", lint), patch.object(repo, "cmd_check", check), redirect_stdout(output):
+            self.assertEqual(repo.main(["check"]), 1)
+        self.assertEqual(output.getvalue().splitlines(), [
+            "warning: check warning", "error: lint; action: fix the lint failure",
+        ])
+
+    def test_lint_output_survives_check_exception(self):
+        def lint(*args, out, **kwargs):
+            out("error: lint; action: fix the lint failure")
+            return 1
+
+        output = StringIO()
+        with patch.object(repo, "cmd_lint", lint), patch.object(
+            repo, "cmd_check", side_effect=RuntimeError("check failed")
+        ), redirect_stdout(output), self.assertRaisesRegex(RuntimeError, "check failed"):
+            repo.main(["check"])
+        self.assertTrue(output.getvalue().endswith("action: fix the lint failure\n"))
 
 
 class TestKnobCoverage(unittest.TestCase):
@@ -209,7 +242,8 @@ class TestBaseGuard(unittest.TestCase):
         write(root, behaviour.BUDGETS, '{"default": 1, "overrides": {}}')
         _, rc, lines = self.guards(root)
         self.assertEqual(rc, 1, lines)
-        self.assertIn(f"action: fix JSON in {base}:{behaviour.BUDGETS}", lines[-1])
+        self.assertIn(f"{base}:{behaviour.BUDGETS}", lines[-2])
+        self.assertIn(f"action: fix {behaviour.BUDGETS} on the base branch, then rebase", lines[-1])
 
     def test_behaviour_ends_with_the_stale_override_edit(self):
         behaviour = repo.load_behaviour()
