@@ -33,6 +33,24 @@ class TestDeferTelemetry(GateTelemetryFixture, unittest.TestCase):
         self.assertIn("action: queue PR-73 for the next batch", out)
         self.assertEqual(self.gate_reasons("defer-work"), ["pool-cap"])
 
+    def test_owner_hold_reports_scalar_providers_shape_error(self):
+        for scalar in ("5", "true"):
+            with self.subTest(scalar=scalar):
+                self.assets.write_text(f"providers: {scalar}\n")
+                out = self.cli("defer", "--ref", "PR-1", "--user-hold", "--needs", "provider:codex/T3", rc=1)
+                self.assertIn("providers: expected a list of mappings", out)
+                self.assertEqual(self.assets.read_text(), f"providers: {scalar}\n")
+
+    def test_quota_hold_with_capped_pools_resolves_the_defer_hold_as_changed(self):
+        self.configure()
+        command = ("defer", "--ref", "PR-8", "--available", OFFERS, *HARD)
+        self.cli(*command, rc=5)
+        self.configure("codex", "claudeAgent", below_tier="wait")
+        self.assertIn("hold until", self.cli(*command, "--pool-busy", "codex=2", now=END))
+
+        self.assertEqual(self.gate_reasons("defer"), ["usable-selection", "resolved-changed"])
+        self.assertEqual(self.gate_reasons("defer-work"), ["hold"])
+
     def test_owner_hold_resolves_the_defer_hold_as_override(self):
         self.configure()
         self.cli("defer", "--ref", "PR-1", "--available", OFFERS, *HARD, rc=5)

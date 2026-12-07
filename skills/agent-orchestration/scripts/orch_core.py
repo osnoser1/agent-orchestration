@@ -9161,19 +9161,18 @@ def main():
         help_command = shlex.join(["python3", os.path.join(HERE, "orch.py"), command, "--help"])
         print(f"error: 1 problem(s); action: supply a non-empty path to {flag}; see {help_command}")
         return 1
-    bad = _expand_available(a)
-    if bad:
+    if bad := _expand_available(a):
         print(f"error: --available file {_show_entry(bad)}" + ("" if bad.endswith(")") else " is not readable"))
         print(f"error: 1 problem(s); action: fix --available (comma-separated <provider>:<model-id> pairs, or @<readable file>) and rerun {a.cmd}")
         return 1
     _CURRENT_HARNESS = _harness_config().detect_harness(a.current_harness, os.environ,
                                                         getattr(a, "capabilities_discovery", False))
-    available = _opt_str(a, "available")
-    a.discovery_supplied = available is not None
+    a.discovery_supplied = (available := _opt_str(a, "available")) is not None
     if available is not None:
         ap = _opt_str(a, "assets") or def_assets()
         try:
-            offers = _harness_offers(_assets_at(ap, validate=a.cmd in ("select", "escalate", "launch") or (a.cmd == "defer" and not a.user_hold)), [part.strip() for part in available.split(",") if part.strip()])
+            with _dispatch_launch_module._launch_assets_guard(_core_globals, a):
+                offers = _harness_offers(_assets_at(ap, validate=a.cmd in ("select", "escalate", "launch") or (a.cmd == "defer" and not a.user_hold)), [part.strip() for part in available.split(",") if part.strip()])
         except _AssetsChoiceError as exc:
             _print_assets_choice_errors(*exc.args)
             return 1
@@ -9226,7 +9225,8 @@ def main():
         "board": board_cmd,
     }[a.cmd]
     try:
-        return handler(a)
+        with _dispatch_launch_module._launch_assets_guard(_core_globals, a):
+            return handler(a)
     except _AssetsReadError as exc:
         print(f"error: 1 problem(s); action: restore read access to {_shown(_safe_path(str(exc)), 100)}")
         return 1

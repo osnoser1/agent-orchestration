@@ -1,6 +1,7 @@
 import json
 import os
 import shlex
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -43,6 +44,27 @@ class TestLaunchSpec(unittest.TestCase):
         )
         args.spec = spec_path
         return _run(orch.launch_cmd, args)
+
+    def test_assets_errors_remove_stale_payload_before_and_after_dispatch(self):
+        spec = Path(self.tmp.name, "task.launch.yaml")
+        _write(
+            spec,
+            "role: implementer\nbrief: brief.md\n"
+            "rubric: {size: 0, uncertainty: 0, deps: 0, consequences: 0, verification: 0, coordination: 0}\n"
+            "available: [codex:gpt-6-2-sol]\n",
+        )
+        payload = Path(self.tmp.name, "payload.json")
+        argv = ["orch.py", "launch", str(spec), "--assets", self.assets, "--out", str(payload), "--no-probe"]
+        for discovery in ([], ["--available", "codex:gpt-6-2-sol"]):
+            for invalid in ("providers: true\n", "providers: [{id: codex, status: invalid}]\n"):
+                with self.subTest(discovery=discovery, invalid=invalid):
+                    _write(self.assets, invalid)
+                    _write(payload, '{"modelSelection": {}, "clientRequestId": "previous"}')
+                    with mock.patch.object(sys, "argv", argv + discovery):
+                        rc, out = _run(lambda _: orch.main(), None)
+                    self.assertEqual(rc, 1, out)
+                    self.assertIn("removed stale payload", out)
+                    self.assertFalse(payload.exists())
 
     def test_scheduled_codex_resume_with_plan_preserves_session_and_handoff(self):
         plan = Path(self.tmp.name, "work plan.md")
