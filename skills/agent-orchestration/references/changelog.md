@@ -1,5 +1,12 @@
 # Orchestrator changelog
 
+## 0.66.0
+
+- Infer the decision-only landing range from the fetched default branch and record clean delta reviews that resolve earlier findings in one call.
+- Accept structured review reports and print follow-up recovery commands that clear stale entries or re-key them without dropping YAML comments.
+- Normalize legacy forge follow-ups and board joins, and keep new completions separate from closed historical attempts.
+- Emit worktree and forge CLI publication commands for cross-repository dispatches and store the target repository in dispatch receipts.
+
 ## 0.65.0
 
 - Apply verified worker notices, milestones, and snapshot replays to managed items with durable event and successor dispatch receipts.
