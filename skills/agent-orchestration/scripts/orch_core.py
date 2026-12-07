@@ -4853,7 +4853,7 @@ def failure_cmd(a):
     else:
         known, repo_notes = _load_repo_known_failures(repo_dir, explicit_repo=bool(explicit_repo))
     ledger_path = _opt_str(a, "ledger") or def_ledger(ap)
-    assets = _assets_at(ap)
+    assets = _assets_at(ap, validate=True)
     catalog = load_catalog_with_local(_opt_str(a, "catalog") or DEF_CATALOG, ap)
     provider, model = _opt_str(a, "provider"), _opt_str(a, "model")
     refusals = _refusal_patterns(catalog, assets, provider, model, now)
@@ -5035,10 +5035,7 @@ def check(a):
     else:
         loaded_assets, harness_notes, unlisted_approvals, unknown_windows = _assets_check._check_assets(_core_globals, ap, c, now, errs)
     if errs:
-        for line in _capped(["error: " + e for e in errs]):
-            print(line)
-        print(f"error: {len(errs)} problem(s); action: fix the entries above in catalog.yaml or assets.yaml and rerun check")
-        return 1
+        return _assets_check._report_check_errors(_core_globals, ap, errs)
     items = []
     avail_str = _opt_str(a, "available")
     if avail_str:
@@ -10444,7 +10441,10 @@ def main():
     if available is not None:
         ap = _opt_str(a, "assets") or def_assets()
         try:
-            offers = _harness_offers(_assets_at(ap), [part.strip() for part in available.split(",") if part.strip()])
+            offers = _harness_offers(_assets_at(ap, validate=a.cmd in ("select", "escalate")), [part.strip() for part in available.split(",") if part.strip()])
+        except _AssetsChoiceError as exc:
+            _print_assets_choice_errors(*exc.args)
+            return 1
         except _AssetsReadError:
             _action("restore read access to assets.yaml and rerun")
             return 1

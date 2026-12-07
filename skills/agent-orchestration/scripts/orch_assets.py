@@ -242,10 +242,21 @@ class _AssetsChoiceError(Exception):
     pass
 
 
+class _ProvidersShapeDiagnostic(str):
+    pass
+
+
+def _assets_repair_action(path, errors, fallback):
+    if any(isinstance(error, _ProvidersShapeDiagnostic) for error in errors):
+        return f'in {path}, write providers as a list of mappings ("- id: <provider>") and rerun'
+    return fallback
+
+
 def _print_assets_choice_errors(path, errors):
     for error in errors:
         print(f"error: {error}")
-    print(f"error: {len(errors)} problem(s); action: fix {path} and rerun")
+    action = _assets_repair_action(path, errors, f"fix {path} and rerun")
+    print(f"error: {len(errors)} problem(s); action: {action}")
 
 
 def _provider_choice_errors(path, assets):
@@ -280,15 +291,17 @@ def _validated_providers(path, assets, errors):
     # The assets editor writes a bare providers key before any provider is added.
     if providers is None:
         return assets
+    if providers == {}:
+        return {**assets, "providers": []}
     if not isinstance(providers, list):
-        errors.append(f"{path}: providers: expected a list of mappings; replace it with a list")
+        errors.append(_ProvidersShapeDiagnostic(f"{path}: providers: expected a list of mappings; replace it with a list"))
         return {**assets, "providers": []}
     valid = []
     for index, provider in enumerate(providers):
         if isinstance(provider, dict):
             valid.append(provider)
         else:
-            errors.append(f"{path}: providers[{index}]: expected a mapping; replace or remove this entry")
+            errors.append(_ProvidersShapeDiagnostic(f"{path}: providers[{index}]: expected a mapping; replace or remove this entry"))
     return {**assets, "providers": valid} if len(valid) != len(providers) else assets
 
 

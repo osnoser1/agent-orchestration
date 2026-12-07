@@ -34,7 +34,45 @@ class TestCheckExtensions(unittest.TestCase):
                         self.assertEqual(result.returncode, 1)
                         for diagnostic in diagnostics:
                             self.assertIn(f"{assets}: {diagnostic}", result.stdout)
-                        self.assertIn("action:", result.stdout)
+                        self.assertIn(
+                            f'action: in {assets}, write providers as a list of mappings ("- id: <provider>") and rerun',
+                            result.stdout,
+                        )
+
+    def test_provider_shape_is_validated_before_harness_offer_filtering(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            assets = Path(tmp) / "assets.yaml"
+            assets.write_text(
+                "version: 1\nproviders: invalid\nharnesses:\n  local:\n    providers: [example]\n",
+                encoding="utf-8",
+            )
+            result = run_cli(
+                ORCH, "--harness", "local", "select", "--assets", str(assets),
+                "--available", "codex:gpt-6-2-sol", "--complexity", "standard", "--risk", "low",
+                capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 1, result)
+            self.assertIn(f"{assets}: providers: expected a list", result.stdout)
+
+    def test_empty_provider_mapping_is_accepted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            assets = Path(tmp) / "assets.yaml"
+            assets.write_text("version: 1\nproviders: {}\n", encoding="utf-8")
+            result = run_cli(ORCH, "check", "--assets", str(assets), capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result)
+
+    def test_failure_reports_invalid_provider_shape(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            assets = Path(tmp) / "assets.yaml"
+            assets.write_text("version: 1\nproviders: [invalid]\n", encoding="utf-8")
+            result = run_cli(
+                ORCH, "failure", "context length exceeded", "--ref", "demo",
+                "--assets", str(assets), "--provider", "codex", "--dry-run",
+                capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 1, result)
+            self.assertIn(f"{assets}: providers[0]: expected a mapping", result.stdout)
+            self.assertEqual(result.stderr, "")
 
     def test_check_validates_ui_fallback_new_conversations_and_followups(self):
         with tempfile.TemporaryDirectory() as tmp:

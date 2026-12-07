@@ -272,6 +272,15 @@ def _followup_errors(core, c, loaded_assets, errs):
                         )
 
 
+def _report_check_errors(core, path, errors):
+    for line in core._capped(["error: " + error for error in errors]):
+        print(line)
+    fallback = "fix the entries above in catalog.yaml or assets.yaml and rerun check"
+    action = core._assets._assets_repair_action(path, errors, fallback)
+    print(f"error: {len(errors)} problem(s); action: {action}")
+    return 1
+
+
 def _check_assets(core, ap, c, now, errs):
     loaded_assets = core._read_assets(ap, validation_errors=errs) or {}
     harness_notes, unlisted_approvals, unknown_windows = [], set(), set()
