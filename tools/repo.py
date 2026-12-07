@@ -59,7 +59,6 @@ import os
 import posixpath
 from pathlib import Path
 import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -189,7 +188,8 @@ class Report:
             if rule not in rules:
                 rules.append(rule)
         hints = "; ".join("%s: %s" % (r, RULE_FIX[r]) if r in RULE_FIX else r for r in rules)
-        return "error: %d problem(s); action: %s, then rerun python3 tools/repo.py %s" % (len(errors), hints, command)
+        retry = f", then rerun python3 tools/repo.py {command}" if command else ""
+        return f"error: {len(errors)} problem(s); action: {hints}{retry}"
 
 
 def sh(argv, cwd):
@@ -1295,13 +1295,13 @@ def pr_happy_path_errors(root, base, body, run, changes, suggestions):
 
 
 def cmd_check_pr(root, base, body_file, out=print, run=sh, orch_line_warning=ORCH_LINE_WARNING, full=False):
-    retry = "check-pr " + shlex.join(["--base", base, "--body-file", os.fspath(body_file)])
-    retry += " --root " + shlex.quote(os.fspath(root))
+    retries = load_repo_tool("repo_retry")
+    retry = retries.check_pr_command(root, REPO_ROOT, base, body_file, orch_line_warning, ORCH_LINE_WARNING, full)
     rc, diff = ((1, "") if not base or base.startswith("-") else
                 run(["git", "diff", "--no-renames", "--numstat", "-z", base + "...HEAD"], root))
     if rc:
         out("error: check-pr: cannot compare PR paths from %r to HEAD" % base)
-        out(f"error: 1 problem(s); action: fetch the PR base and rerun python3 tools/repo.py {retry}")
+        retries.emit_retry(out, "error: 1 problem(s); action: fetch the PR base", retry)
         return 1
     changes = {path: (added, removed) for added, removed, path in
                (line.split("\t", 2) for line in diff.rstrip("\0").split("\0") if line)}
@@ -1313,7 +1313,7 @@ def cmd_check_pr(root, base, body_file, out=print, run=sh, orch_line_warning=ORC
         load_deltas = pr_load_deltas(root, base, run)
     except ValueError as exc:
         out(f"error: check-pr: {exc}")
-        out(f"error: 1 problem(s); action: fix {LOAD_ROUTES} or its Markdown targets and rerun python3 tools/repo.py {retry}")
+        retries.emit_retry(out, f"error: 1 problem(s); action: fix {LOAD_ROUTES} or its Markdown targets", retry)
         return 1
     for line in capped(load_deltas, full):
         out(line)
@@ -1322,7 +1322,7 @@ def cmd_check_pr(root, base, body_file, out=print, run=sh, orch_line_warning=ORC
     if report.errors:
         for line in report.render_compact(full):
             out(line)
-        out(report.closing(retry))
+        retries.emit_retry(out, report.closing(command=None), retry, ", then rerun ")
         return 1
     if mechanical:
         out("ok: mechanical release matches the pending fragments")
@@ -1344,7 +1344,7 @@ def cmd_check_pr(root, base, body_file, out=print, run=sh, orch_line_warning=ORC
         errors += list(pr_happy_path_errors(root, base, body, run, changes.keys(), suggestions))
     except (OSError, UnicodeError):
         errors = ["cannot read --body-file"]
-        action = f"pass a readable PR body file with --body-file (currently {body_file})"
+        action = "make the file passed to --body-file readable"
     except ValueError as exc:
         errors.append(f"cannot check happy-path friction: {exc}")
         action = "run git fetch origin and retry with a valid base" if str(exc).startswith("git ") else getattr(exc, "action", str(exc))
@@ -1359,7 +1359,7 @@ def cmd_check_pr(root, base, body_file, out=print, run=sh, orch_line_warning=ORC
             for row in suggestions.values():
                 out(row)
             action = "fix the PR body with the ## Friction rows above and the PR template"
-        out(f"error: {len(errors)} problem(s); action: {action} and rerun python3 tools/repo.py {retry}")
+        retries.emit_retry(out, f"error: {len(errors)} problem(s); action: {action}", retry)
         return 1
     behaviour = load_behaviour()
     if skill_changed or changes.keys() & {behaviour.HAPPY_PATHS, behaviour.BUDGETS}:
@@ -1748,7 +1748,7 @@ def cmd_golden_diff(root, base, run=sh, out=print, full=False):
     new, old, err = golden_snapshots(root, base, run)
     if err:
         out("error: golden-diff: " + err)
-        out("error: 1 problem(s); action: run git fetch origin, or pass --base <ref> that has %s" % GOLDEN_DIR)
+        out("error: 1 problem(s); action: git fetch origin && python3 tools/repo.py golden-diff --base origin/main")
         return 1
     lines, total, groups = golden_diff_lines(new, old, full)
     for line in lines:
@@ -2233,22 +2233,18 @@ def build_parser():
 
 
 def cmd_perf(args, out=print):
-    path = os.path.join(HERE, "performance.py")
-    spec = importlib.util.spec_from_file_location("repo_performance", path)
-    performance = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(performance)
-    return performance.run(args, out)
+    return load_repo_tool("performance").run(args, out)
 
 
-def load_repo_lint():
-    spec = importlib.util.spec_from_file_location("repo_lint", os.path.join(HERE, "repo_lint.py"))
-    lint = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(lint)
-    return lint
+def load_repo_tool(name):
+    spec = importlib.util.spec_from_file_location(name, os.path.join(HERE, name + ".py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def cmd_lint(root, base=None, *, update=False, json_output=False, full=False, out=print, quiet=False):
-    return load_repo_lint().command(Path(root).resolve(), base, update, json_output, None if full else CAP, out, quiet)
+    return load_repo_tool("repo_lint").command(Path(root).resolve(), base, update, json_output, None if full else CAP, out, quiet)
 
 
 def main(argv=None):
@@ -2262,7 +2258,7 @@ def main(argv=None):
         check, kwargs = cmd_check, {}
         if a.cmd == "check-pr":
             check, kwargs = cmd_check_pr, dict(body_file=a.body_file, orch_line_warning=a.orch_line_warning)
-        return load_repo_lint().run_with_lint(a, root, cmd_lint, check, kwargs)
+        return load_repo_tool("repo_lint").run_with_lint(a, root, cmd_lint, check, kwargs)
     if a.cmd == "load":
         return cmd_load(os.path.abspath(a.root), full=a.full)
     if a.cmd == "perf":

@@ -14,16 +14,25 @@ def load_sources(root, scripts):
     return sources
 
 
+def module_assignments(statements):
+    for node in statements:
+        if isinstance(node, ast.If):
+            yield from module_assignments(node.body)
+            yield from module_assignments(node.orelse)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+            yield node
+
+
 def knob_registry(sources, scripts, name):
     definitions = []
     for source, tree in sources.items():
-        for node in tree.body:
+        for node in module_assignments(tree.body):
             if isinstance(node, ast.Assign):
                 targets = node.targets
-            elif isinstance(node, (ast.AnnAssign, ast.AugAssign)):
-                targets = [node.target]
             else:
-                continue
+                targets = [node.target]
+            if isinstance(node, ast.AugAssign) and getattr(node.target, "attr", None) == name:
+                raise ValueError(f"{source}:{node.lineno}: {name} cannot use augmented assignment")
             if not any(isinstance(target, ast.Name) and target.id == name for target in targets):
                 continue
             if isinstance(node, ast.AugAssign):

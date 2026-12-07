@@ -105,6 +105,21 @@ class TestKnobCoverage(unittest.TestCase):
                     self.assertEqual(errors, [])
 
 
+    def test_registry_rejects_module_if_and_qualified_augmentation(self):
+        root = fixture_dir(self)
+        source = "skills/agent-orchestration/scripts/commands/future.py"
+        for statement, line in (
+            ('if enabled:\n    PREFERENCE_KEYS += ("demo.limit",)', 2),
+            ('_core.PREFERENCE_KEYS += ("demo.limit",)', 1),
+            ('if enabled:\n    pass\nelse:\n    _core.PREFERENCE_KEYS += ("demo.limit",)', 4),
+        ):
+            with self.subTest(statement=statement):
+                write(root, source, statement + "\n")
+                self.assertEqual(repo.run_checks(root).errors, [
+                    f"knobs: cannot read preference or policy keys ({source}:{line}: PREFERENCE_KEYS cannot use augmented assignment)",
+                ])
+
+
 class TestBaseGuard(unittest.TestCase):
     COMPLETE_BODY = "## Generality\nAny provider.\n## Configurability\nFixed format.\n## Determinism\nCompare fragments.\n## Verification\nOffline checks passed.\n## Not verified\nNo gaps.\n"
 
@@ -296,6 +311,23 @@ class TestBaseGuard(unittest.TestCase):
         self.assertEqual(command[:3], ["python3", "tools/repo.py", "check-pr"])
         args = repo.build_parser().parse_args(command[2:])
         self.assertEqual((args.root, args.base, args.body_file), ("/repo path", "topic", "my body.md"))
+
+    def test_check_pr_retry_with_long_paths(self):
+        for root, body in (
+            ("/" + "root path/" * 40, "body.md"),
+            (repo.REPO_ROOT, "/" + "body path/" * 40 + "it's.md"),
+        ):
+            with self.subTest(root=root, body=body):
+                lines = []
+                self.assertEqual(repo.cmd_check_pr(root, "topic", body, out=lines.append,
+                                                  run=lambda *_: (1, ""), orch_line_warning=12, full=True), 1)
+                self.assertLessEqual(len(lines[-1]), 350)
+                command = shlex.split(next(line.removeprefix("rerun: ") for line in lines if line.startswith("rerun: ")))
+                self.assertEqual(command[:3], ["python3", "tools/repo.py", "check-pr"])
+                args = repo.build_parser().parse_args(command[2:])
+                self.assertEqual((args.root, args.base, args.body_file), (root, "topic", body))
+                self.assertEqual((args.orch_line_warning, args.full), (12, True))
+                self.assertEqual(any(arg.startswith("--root=") for arg in command), root != repo.REPO_ROOT)
 
     def test_behaviour_ends_with_the_stale_override_edit(self):
         behaviour = repo.load_behaviour()
