@@ -43,7 +43,7 @@ class TestCheckExtensions(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             assets = Path(tmp) / "assets.yaml"
             assets.write_text(
-                "version: 1\nproviders: invalid\nharnesses:\n  local:\n    providers: [example]\n",
+                "version: 1\nproviders: invalid\nharnesses:\n  local:\n    providers: {example: {}}\n",
                 encoding="utf-8",
             )
             result = run_cli(
