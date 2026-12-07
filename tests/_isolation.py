@@ -134,6 +134,19 @@ def run_orch(module, script, args, cwd, env):
     return rc or 0, output.getvalue()
 
 
+def bind_orch(script, workspace, *flags):
+    """Bind a fixture's workspace and options for repeated in-process CLI calls."""
+    from unittest.mock import patch
+
+    with patch.object(sys, "path", [str(script.parent), *sys.path]):
+        import orch
+
+    def invoke(*args, cwd=None):
+        return run_orch(orch, str(script), [*map(str, args), *flags], cwd or workspace, dict(os.environ))
+
+    return invoke
+
+
 if __name__ == "__main__":
     from importlib.machinery import SourceFileLoader
 

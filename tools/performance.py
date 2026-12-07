@@ -15,6 +15,21 @@ from time import perf_counter, process_time
 import unittest
 from zipfile import ZipFile
 
+try:
+    from resource import RUSAGE_CHILDREN, getrusage
+except ImportError:
+    getrusage = None
+
+
+def suite_cpu():
+    """Measure this interpreter and any reaped subprocesses where supported."""
+    cpu = process_time()
+    if getrusage is not None:
+        children = getrusage(RUSAGE_CHILDREN)
+        cpu += children.ru_utime + children.ru_stime
+    return cpu
+
+
 NOW = "2026-11-20T21:00:00Z"
 AVAILABLE = "codex:gpt-6.2-sol,claudeAgent:claude-opus-5-5"
 
@@ -190,12 +205,34 @@ def report_suite(root, budget, out, run):
     started = perf_counter()
     result = run(root)
     wall = perf_counter() - started
-    out(f"suite: {result['count']} tests, {wall:.2f} s wall, {result['parent_cpu']:.2f} s parent CPU "
-        f"({wall - result['parent_cpu']:.2f} s gap), {budget:g} s budget")
-    for elapsed, cpu, name in result["slowest"]:
-        out(f"slow: {elapsed:.2f} s wall, {cpu:.2f} s parent CPU {name}")
-    failed = wall >= budget
-    out("action: investigate the slowest tests and rerun perf --suite" if failed else "action: suite within budget")
+    cpu = result["cpu"]
+    metric = result["metric"]
+    child_cpu = metric == "suite CPU"
+    budget_metric = "CPU" if child_cpu else "wall"
+    failed = (cpu if child_cpu else wall) >= budget
+    test_cpu = result["test_cpu"]
+    outside_cpu = cpu - test_cpu
+    out(f"suite: {result['count']} tests, {wall:.2f} s wall, {cpu:.2f} s {metric} "
+        f"({wall - cpu:.2f} s wall minus CPU), {budget:g} s {budget_metric} budget")
+    out(f"CPU breakdown: {test_cpu:.2f} s in tests, {outside_cpu:.2f} s outside tests")
+    slowest = result["slow_cpu"] if failed and child_cpu else result["slow_wall"]
+    for elapsed, measured_cpu, name in slowest:
+        out(f"slow: {elapsed:.2f} s wall, {measured_cpu:.2f} s {metric} {name}")
+    if failed:
+        names = ", ".join(name for _, _, name in slowest) or "suite discovery and fixtures"
+        if child_cpu and outside_cpu >= test_cpu:
+            fixtures = result["fixtures"]
+            if sum(seconds for seconds, _ in fixtures) >= outside_cpu / 2 and fixtures:
+                names = f"{fixtures[0][1]} ({fixtures[0][0]:.2f} s CPU outside tests)"
+            else:
+                names = "suite discovery, fixtures, and runner overhead"
+        detail = "" if child_cpu else " (child CPU unavailable)"
+        out(f"action: {budget_metric} budget exceeded{detail}; investigate {names} and rerun perf --suite")
+    elif wall >= budget:
+        out("action: suite within CPU budget (wall time exceeded the threshold; wait does not fail the budget)")
+    else:
+        detail = "" if child_cpu else " (child CPU unavailable)"
+        out(f"action: suite within {budget_metric} budget{detail}")
     return int(failed)
 
 
@@ -206,11 +243,11 @@ class TimedResult(unittest.TextTestResult):
 
     def startTest(self, test):
         super().startTest(test)
-        self.started = perf_counter(), process_time()
+        self.started = perf_counter(), suite_cpu()
 
     def stopTest(self, test):
         wall, cpu = self.started
-        self.timings.append((perf_counter() - wall, process_time() - cpu, test.id()))
+        self.timings.append((perf_counter() - wall, suite_cpu() - cpu, test.id()))
         super().stopTest(test)
 
 
@@ -231,12 +268,38 @@ def test_cases(suite):
             yield test
 
 
+class ProfiledSuite(unittest.TestSuite):
+    """Time unittest's shared fixture transitions separately from individual tests."""
+
+    def __init__(self, tests):
+        super().__init__(tests)
+        self.fixtures = []
+
+    def _handleModuleFixture(self, test, result):
+        module = type(test).__module__
+        previous = self._get_previous_module(result)
+        if module == previous:
+            return
+        label = f"module setup {module}"
+        if previous:
+            label += f" and teardown {previous}"
+        started = suite_cpu()
+        super()._handleModuleFixture(test, result)
+        self.fixtures.append((suite_cpu() - started, label))
+
+    def _handleClassSetUp(self, test, result):
+        cls = type(test)
+        if cls == result._previousTestClass:
+            return
+        started = suite_cpu()
+        super()._handleClassSetUp(test, result)
+        self.fixtures.append((suite_cpu() - started, f"class setup {cls.__module__}.{cls.__qualname__}"))
+
+
 def suite_shard(suite, index, count):
-    if count == 1:
-        return suite
-    return unittest.TestSuite(
+    return ProfiledSuite(
         test for test in test_cases(suite)
-        if int.from_bytes(sha256(test.id().encode("utf-8")).digest()[:8], "big") % count == index - 1
+        if count == 1 or int.from_bytes(sha256(test.id().encode("utf-8")).digest()[:8], "big") % count == index - 1
     )
 
 
@@ -254,7 +317,7 @@ def run_suite(root, index, count, *, full=False):
 def profile_suite(index, count):
     import contextlib
 
-    cpu = process_time()
+    cpu = suite_cpu()
     stream = io.StringIO()
     with contextlib.redirect_stdout(stream):
         suite = suite_shard(unittest.defaultTestLoader.discover("tests"), index, count)
@@ -263,8 +326,13 @@ def profile_suite(index, count):
         print(stream.getvalue(), file=sys.stderr)
         return 1
     print(json.dumps({
-        "parent_cpu": process_time() - cpu,
-        "count": result.testsRun, "slowest": sorted(result.timings, reverse=True)[:5],
+        "cpu": suite_cpu() - cpu,
+        "metric": "suite CPU" if getrusage is not None else "parent CPU",
+        "count": result.testsRun,
+        "test_cpu": sum(cpu for _, cpu, _ in result.timings),
+        "fixtures": sorted(suite.fixtures, reverse=True),
+        "slow_wall": sorted(result.timings, reverse=True)[:5],
+        "slow_cpu": sorted(result.timings, key=lambda timing: timing[1], reverse=True)[:5],
     }))
     return 0
 
