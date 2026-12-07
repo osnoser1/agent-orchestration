@@ -170,14 +170,25 @@ class PerformanceGuard(unittest.TestCase):
         self.assertEqual(len(lines), 11)
         self.assertTrue(lines[-1].endswith("(baseline file)"))
 
-    def test_suite_reports_parent_cpu_gap_and_enforces_wall_budget(self):
-        result = {"count": 2, "parent_cpu": 1.0, "slowest": [(2.0, 0.6, "test_slow")]}
-        with patch.object(performance, "perf_counter", side_effect=[1.0, 4.0]):
+    def test_suite_reports_wait_without_failing_the_cpu_budget(self):
+        result = {
+            "count": 2, "cpu": 1.0, "metric": "suite CPU",
+            "slow_wall": [(3.0, 0.1, "test_waiting")],
+            "slow_cpu": [(0.9, 0.9, "test_computing")],
+        }
+        with patch.object(performance, "perf_counter", side_effect=[1.0, 5.0]):
             lines = []
-            self.assertEqual(performance.report_suite(ROOT, 3.0, lines.append, lambda _: result), 1)
-        self.assertIn("2.00 s gap", lines[0])
-        self.assertIn("test_slow", lines[1])
-        self.assertTrue(lines[-1].startswith("action:"))
+            self.assertEqual(performance.report_suite(ROOT, 3.0, lines.append, lambda _: result), 0)
+        self.assertIn("3.00 s wall minus CPU", lines[0])
+        self.assertIn("test_waiting", lines[1])
+        self.assertIn("wait does not fail", lines[-1])
+
+        with patch.object(performance, "perf_counter", side_effect=[1.0, 5.0]):
+            lines = []
+            self.assertEqual(performance.report_suite(ROOT, 1.0, lines.append, lambda _: result), 1)
+        self.assertIn("CPU budget exceeded", lines[-1])
+        self.assertIn("test_computing", lines[-1])
+        self.assertNotIn("test_waiting", lines[-1])
 
     def test_suite_shards_partition_discovery_by_test_id(self):
         def make_case(number):

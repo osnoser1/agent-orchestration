@@ -10,7 +10,7 @@ import unittest
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
-from tests._isolation import isolate_module, run_cli  # noqa: E402
+from tests._isolation import bind_orch, isolate_module, run_cli  # noqa: E402
 
 setUpModule = isolate_module
 
@@ -1040,6 +1040,7 @@ class ReviewConvergenceTests(RetroWorkspace):
         self.assertIn("require redesign", self.orch("tick", snapshot)[1])
 
     def test_design_gaps_and_regressions_still_block_at_the_cap(self):
+        self.orch = bind_orch(ORCH, self.root, "--assets", str(self.assets), "--now", NOW)
         (self.root / ".agents").mkdir()
         (self.root / ".agents/orchestration.md").write_text(
             '- Review-signal: status:cross-review\n- Review-options: {"max_rounds":1,"stop_on_regression":true}\n')
@@ -1054,9 +1055,8 @@ class ReviewConvergenceTests(RetroWorkspace):
             snapshot = self.plans / f"cap-{i}.threads.json"
             snapshot.write_text(json.dumps(dict(repo=self.root.name, threads=[
                 dict(id="worker", ref=ref, role="implementer", state="running")])))
-            finding = ("--finding-class", kind) if kind else ()
             review = ("review-round", "--ref", ref, "--run-id", "review-1", "--result", result, "--head", head,
-                      "--reviewer", "pool-b:gpt-6-2-sol@high", "--implementer", "claude-sonnet-5-5", *finding)
+                      "--reviewer", "pool-b:gpt-6-2-sol@high", "--implementer", "claude-sonnet-5-5", *(("--finding-class", kind) if kind else ()))
             land = ("land-check", "--ref", ref, "--risk", "low", "--head", head, "--attestation", signal)
             checks = ((review, 0, "action: stop-and-redesign"),
                       (("tick", snapshot), 0, "1 review rounds require redesign"),

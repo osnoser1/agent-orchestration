@@ -15,6 +15,21 @@ from time import perf_counter, process_time
 import unittest
 from zipfile import ZipFile
 
+try:
+    from resource import RUSAGE_CHILDREN, getrusage
+except ImportError:
+    getrusage = None
+
+
+def suite_cpu():
+    """Measure this interpreter and any reaped subprocesses where supported."""
+    cpu = process_time()
+    if getrusage is not None:
+        children = getrusage(RUSAGE_CHILDREN)
+        cpu += children.ru_utime + children.ru_stime
+    return cpu
+
+
 NOW = "2026-11-20T21:00:00Z"
 AVAILABLE = "codex:gpt-6.2-sol,claudeAgent:claude-opus-5-5"
 
@@ -190,12 +205,21 @@ def report_suite(root, budget, out, run):
     started = perf_counter()
     result = run(root)
     wall = perf_counter() - started
-    out(f"suite: {result['count']} tests, {wall:.2f} s wall, {result['parent_cpu']:.2f} s parent CPU "
-        f"({wall - result['parent_cpu']:.2f} s gap), {budget:g} s budget")
-    for elapsed, cpu, name in result["slowest"]:
-        out(f"slow: {elapsed:.2f} s wall, {cpu:.2f} s parent CPU {name}")
-    failed = wall >= budget
-    out("action: investigate the slowest tests and rerun perf --suite" if failed else "action: suite within budget")
+    cpu = result["cpu"]
+    metric = result["metric"]
+    failed = cpu >= budget
+    out(f"suite: {result['count']} tests, {wall:.2f} s wall, {cpu:.2f} s {metric} "
+        f"({wall - cpu:.2f} s wall minus CPU), {budget:g} s CPU budget")
+    slowest = result["slow_cpu"] if failed else result["slow_wall"]
+    for elapsed, test_cpu, name in slowest:
+        out(f"slow: {elapsed:.2f} s wall, {test_cpu:.2f} s {metric} {name}")
+    if failed:
+        names = ", ".join(name for _, _, name in slowest) or "suite discovery and fixtures"
+        out(f"action: CPU budget exceeded; investigate {names} and rerun perf --suite")
+    elif wall >= budget:
+        out("action: suite within CPU budget (wall time exceeded the threshold; wait does not fail the budget)")
+    else:
+        out("action: suite within CPU budget")
     return int(failed)
 
 
@@ -206,11 +230,11 @@ class TimedResult(unittest.TextTestResult):
 
     def startTest(self, test):
         super().startTest(test)
-        self.started = perf_counter(), process_time()
+        self.started = perf_counter(), suite_cpu()
 
     def stopTest(self, test):
         wall, cpu = self.started
-        self.timings.append((perf_counter() - wall, process_time() - cpu, test.id()))
+        self.timings.append((perf_counter() - wall, suite_cpu() - cpu, test.id()))
         super().stopTest(test)
 
 
@@ -254,7 +278,7 @@ def run_suite(root, index, count, *, full=False):
 def profile_suite(index, count):
     import contextlib
 
-    cpu = process_time()
+    cpu = suite_cpu()
     stream = io.StringIO()
     with contextlib.redirect_stdout(stream):
         suite = suite_shard(unittest.defaultTestLoader.discover("tests"), index, count)
@@ -263,8 +287,11 @@ def profile_suite(index, count):
         print(stream.getvalue(), file=sys.stderr)
         return 1
     print(json.dumps({
-        "parent_cpu": process_time() - cpu,
-        "count": result.testsRun, "slowest": sorted(result.timings, reverse=True)[:5],
+        "cpu": suite_cpu() - cpu,
+        "metric": "suite CPU" if getrusage is not None else "parent CPU",
+        "count": result.testsRun,
+        "slow_wall": sorted(result.timings, reverse=True)[:5],
+        "slow_cpu": sorted(result.timings, key=lambda timing: timing[1], reverse=True)[:5],
     }))
     return 0
 
