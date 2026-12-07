@@ -44,6 +44,10 @@ Describe the rule, script, template, or catalog adjustment that would prevent th
 
 **Required.** Name the decision or check the script will compute and the judgment the docs will retain.
 
+## Agent cost
+
+**Required for a new check or gate** (otherwise `n/a`). Name the agent calls or decisions it adds and removes, and how it meets the "New `orch.py` checks and gates" rule in `AGENTS.md`.
+
 ## Affected file(s)
 
 - e.g. `skills/agent-orchestration/references/selection.md`
