@@ -179,7 +179,7 @@ def land_check_cmd(core, a):
     )
     if isinstance(approval, int):
         return approval
-    catalog, attested, qualifying = approval
+    catalog, attested, qualifying, ready = approval
     check_followups = a.risk == "high" or (prepared is not None and required)
 
     if qualifying and "exception" in qualifying:
@@ -466,7 +466,7 @@ def _landing_review_approval(
             gate.hold("review-required")
             core._action(f"hold landing; {exc}")
             return 3
-    return catalog, attested, qualifying
+    return catalog, attested, qualifying, ready
 
 
 def _landing_followup_decision(
