@@ -1,12 +1,16 @@
 """Implementation routing and review receipts through the orchestration CLI."""
 
 import json
+import os
+from unittest import mock
 from pathlib import Path
 import tempfile
 import unittest
 
 from tests._isolation import isolate_module, run_cli
 from tests.test_behaviour import INPUTS, SKILL, behaviour
+
+from tests._orch_test_support import _Args, orch
 
 setUpModule = isolate_module
 
@@ -188,6 +192,45 @@ class LandReceipts(ReceiptFixture, unittest.TestCase):
         self.land(rc=3)
         self.cli("review-round", *review, "--run-id", "cross-delta", "--reviewer", "pool-b:engine-b@high")
         self.assertIn("run cross-delta", self.land())
+
+
+class AttestedReceipts(ReceiptFixture, unittest.TestCase):
+    def test_receipt_evidence_keeps_only_attested_reviews(self):
+        signal, ref = "status:independent", "forge.example/team/example#7"
+        self.ref = ref
+        self.policy.write_text(f"- Repo-name: example\n- Review-signal: {signal}\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "policy")
+        self.base = self.git("rev-parse", "HEAD")
+        (self.checkout / "change.txt").write_text("change\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "change")
+        self.head = self.git("rev-parse", "HEAD")
+        self.range = ["--base", self.base, "--head", self.head]
+        self.git("remote", "add", "origin", "git@forge.example:team/example.git")
+        for role, pool, model in (("implementer", "pool-a", "engine-a"), ("reviewer", "pool-b", "engine-b")):
+            effective = f"{pool}:{model}@high"
+            self.cli("log", "--event", "select", "--repo-dir", str(self.checkout), "--repo", "example",
+                     "--ref", ref, "--role", role, "--complexity", "standard", "--risk", "high",
+                     "--provider", pool, "--model", model, "--effort", "high",
+                     "--requested", effective, "--effective", effective)
+        self.review("attested", "pool-b", "engine-b")
+        self.review("unattested", "pool-b", "engine-b")
+        attestation, forge, receipt = (self.root / name for name in ("signal.json", "forge.json", "receipt.json"))
+        attestation.write_text(json.dumps(dict(
+            signal=signal, run_id="attested", author_run_id="attested", provider="pool-b",
+            model="engine-b", head=self.head, posted_by="reviewer", target=ref)))
+        forge.write_text(json.dumps(dict(repo="forge.example/team/example", target=ref,
+                                         base=self.base, base_ref="main", head=self.head)))
+        args = _Args(repo=str(self.checkout), ref=ref, target=ref, risk="low", forge_state=str(forge),
+                     attestation=str(attestation), write_receipt=str(receipt), receipt=None, operation=None,
+                     adapter=None, merge_method=None, base=None, head=None, now=None, available=None, full=False,
+                     repo_name=None, clear_followup=None, entry=None, catalog=str(self.catalog),
+                     assets=self.env["AGENT_ORCHESTRATION_ASSETS"], ledger=str(self.ledger))
+        with mock.patch.dict(os.environ, self.env), mock.patch.object(orch, "_finish_landing", return_value=0) as finish:
+            self.assertEqual(orch.land_check_cmd(args), 0)
+        selected = finish.call_args.args[4]["selected"]["reviews"]
+        self.assertEqual([row["run_id"] for row in selected], ["attested"])
 
 
 class RebaseReview(ReceiptFixture, unittest.TestCase):

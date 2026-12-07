@@ -4,10 +4,10 @@
     "skills/*/references/*.md": 400
   },
   "baseline": {
-    "skills/agent-orchestration/scripts/orch_core.py": 15804,
+    "skills/agent-orchestration/scripts/orch_core.py": 14106,
     "skills/agent-orchestration/scripts/orch_usage.py": 1031,
     "tests/test_landing_adapter.py": 1042,
-    "tests/test_orch.py": 8070,
+    "tests/test_orch.py": 7680,
     "tests/test_output_contract.py": 1030,
     "tests/test_plan_items.py": 1694,
     "tests/test_repo.py": 948,
