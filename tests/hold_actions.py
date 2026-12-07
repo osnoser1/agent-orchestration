@@ -54,7 +54,7 @@ LEGACY_HOLDS = {
 }
 
 
-# Outcomes the caller can apply immediately, plus explicit input-validation errors.
+# Outcomes the caller can apply immediately.
 NON_HOLD = {
     "select": {0: r"(?:dispatch (?:reviewer )?|launch the orchestrator on |stage: dispatch Phase 1 )\S+ @ .+",
                1: r"fix --implementer \(model is not in catalog\); pass the implementing model's catalog ID and rerun select"},
@@ -65,7 +65,6 @@ NON_HOLD = {
     "review-round": {
         0: r"review complete|diff-check the text and record the result in the PR|file \d+ follow-up issue\(s\).+"
            r"|stop self-review; request the cross-family review",
-        1: r"use --text-only by itself or record a review run with its result and evidence",
     },
     "item": {
         0: r"none(?:; dispatch (?:already )?recorded)?|dispatch with the printed request ID;.+"
@@ -76,11 +75,15 @@ NON_HOLD = {
 }
 
 
-def assert_gate_action(command, rc, output, parser):
+def assert_gate_action(command, rc, output, parser, *, input_validation=False):
     """Check managed actions and return any exercised legacy exception."""
     if command not in NON_HOLD:
         return None
     line = output.rstrip().rpartition("\n")[-1]
+    if input_validation:
+        if rc != 1 or not line.startswith("action: "):
+            raise AssertionError(f"input validation must exit 1 and end with a correction: {line}")
+        return None
     if line in LEGACY_HOLDS:
         return line
     prefix = "action: "

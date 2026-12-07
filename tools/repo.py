@@ -1258,98 +1258,86 @@ def pr_body_errors(body):
 FRICTION_ROW = re.compile(r"^- ([a-z][a-z0-9-]*): (\d+) -> (\d+)(?: \| (.+))?$")
 
 
-def pr_friction_errors(body, before, after, raised, *, gate_changed, suggestions):
-    required = {name for name in after if before.get(name) != after[name]} | raised.keys()
-    if not (gate_changed or required):
+def pr_friction_errors(body, before, after, raised, new_flags, *, suggestions):
+    retired = before.keys() - after.keys()
+    reasons_required = retired | raised.keys() | new_flags.keys()
+    required = (before.keys() ^ after.keys()) | raised.keys() | new_flags.keys()
+    if not required:
         return
 
-    def suggest(names):
-        for name in sorted(names):
-            suffix = " | <reason>" if name in raised else ""
-            suggestions[name] = f"- {name}: {before.get(name, 0)} -> {after[name]}{suffix}"
+    def suggest(name):
+        suffix = " | <reason>" if name in reasons_required else ""
+        suggestions[name] = f"- {name}: {before.get(name, 0)} -> {after.get(name, 0)}{suffix}"
 
     entries = pr_sections(body, ("Friction",))["Friction"]
     if len(entries) != 1:
-        suggest(required or after)
+        for name in sorted(required):
+            suggest(name)
         yield "expected one ## Friction section"
         return
     rows = {}
     for line in blank_code(entries[0], inline=False).splitlines():
-        if not line.strip():
+        line = line.strip()
+        if line in {"", "- none: no gate behaviour change"}:
             continue
-        row = FRICTION_ROW.fullmatch(line.strip())
+        row = FRICTION_ROW.fullmatch(line)
         if not row:
-            yield "use '- scenario: before -> after | reason if budget increased' in ## Friction"
+            yield "use '- scenario: before -> after | reason for retirement, budget increase, or added flag' in ## Friction"
             continue
         name, old, new, reason = row.groups()
-        if name not in after or name in rows:
+        if name not in before.keys() | after.keys() or name in rows:
             yield f"unknown or duplicate Friction scenario: {name}"
             continue
         rows[name] = reason
-        expected_old = before.get(name, 0)
-        if (int(old), int(new)) != (expected_old, after[name]):
-            suggest({name})
-            yield f"Friction for {name}: expected {expected_old} -> {after[name]} orch.py invocations"
-    if not rows:
-        suggest(required or after)
-        yield "report at least one scenario in ## Friction"
+        if name in required and (int(old), int(new)) != (before.get(name, 0), after.get(name, 0)):
+            suggest(name)
+            yield f"Friction for {name}: expected {before.get(name, 0)} -> {after.get(name, 0)} orch.py invocations"
     for name in sorted(required - rows.keys()):
-        suggest({name})
+        suggest(name)
         yield f"report the change to {name} in ## Friction"
-    for name, (old, new) in sorted(raised.items()):
-        reason = (rows.get(name) or "").strip()
+    for name in sorted(reasons_required & rows.keys()):
+        reason = (rows[name] or "").strip()
         if not reason or reason.casefold().strip(".") in {"tbd", "todo", "n/a", "none", "placeholder", "<reason>"}:
-            suggest({name})
-            yield f"state a reason in ## Friction for raising the {name} budget from {old} to {new}"
-
-
-def friction_gate_paths(config):
-    paths = config.get("gate_paths", sorted(ORCH_SOURCES))
-    if not isinstance(paths, list) or any(
-        not isinstance(path, str) or not path or any(part in {"", ".", ".."} for part in path.split("/"))
-        for path in paths
-    ):
-        raise ValueError("gate_paths must list repository-relative file paths")
-    return set(paths)
+            suggest(name)
+            if name in retired:
+                yield f"state a reason in ## Friction for retiring {name}"
+            if name in raised:
+                old, new = raised[name]
+                yield f"state a reason in ## Friction for raising the {name} budget from {old} to {new}"
+            if name in new_flags:
+                flags = ', '.join(f'{command} {flag}' for command, flag in sorted(new_flags[name]))
+                yield f"state a reason in ## Friction for flags added to {name}: {flags}"
 
 
 def pr_happy_path_errors(root, base, body, run, changes, suggestions):
     behaviour = load_behaviour()
-    merge_base = git_output(root, run, "merge-base", base, "HEAD").strip()
     paths = (behaviour.HAPPY_PATHS, behaviour.BUDGETS)
+    if not changes & set(paths):
+        return
+    merge_base = git_output(root, run, "merge-base", base, "HEAD").strip()
     configs = []
     for rev in (merge_base, "HEAD"):
         files = git_files(root, run, rev, *paths)
         configs.append(json.loads(git_output(root, run, "show", f"{rev}:{behaviour.BUDGETS}"))
                        if behaviour.BUDGETS in files else None)
     base_config, head_config = configs
-    gate_paths = friction_gate_paths(base_config or {}) | friction_gate_paths(head_config or {})
-    gate_changed = bool(changes & gate_paths)
-    if not gate_changed and not changes & set(paths):
-        return
 
     def read_scenarios(rev, config):
         fixtures = json.loads(git_output(root, run, "show", f"{rev}:{behaviour.HAPPY_PATHS}"))
         counts = behaviour.happy_counts(fixtures["workflows"])
-        return counts, behaviour.effective_budgets(config, counts.keys())
+        flags = behaviour.happy_flags(fixtures["workflows"])
+        return counts, behaviour.effective_budgets(config, counts.keys()), flags
 
     if head_config is None:
         yield f"restore {behaviour.BUDGETS} to check happy-path friction"
         return
-    after, new = read_scenarios("HEAD", head_config)
+    after, new, after_flags = read_scenarios("HEAD", head_config)
     if base_config is None:
-        # The first PR records today's baseline and declares the counts it introduces.
-        yield from pr_friction_errors(body, after, after, {}, gate_changed=True, suggestions=suggestions)
+        yield from pr_friction_errors(body, {}, after, {}, {}, suggestions=suggestions)
         return
-    before, old = read_scenarios(merge_base, base_config)
-    for name in sorted(before.keys() - after.keys()):
-        yield f"keep a happy-path scenario for {name}"
-    raised = {}
-    for name, budget in new.items():
-        previous = old.get(name, head_config["default"])
-        if budget > previous:
-            raised[name] = (previous, budget)
-    yield from pr_friction_errors(body, before, after, raised, gate_changed=gate_changed, suggestions=suggestions)
+    before, old, before_flags = read_scenarios(merge_base, base_config)
+    raised, new_flags = behaviour.happy_path_growth(before, after, old, new, before_flags, after_flags, head_config["default"])
+    yield from pr_friction_errors(body, before, after, raised, new_flags, suggestions=suggestions)
 
 
 def cmd_check_pr(root, base, body_file, out=print, run=sh, orch_line_warning=ORCH_LINE_WARNING, full=False):
@@ -1415,7 +1403,11 @@ def cmd_check_pr(root, base, body_file, out=print, run=sh, orch_line_warning=ORC
             action = "fix the PR body with the ## Friction rows above and the PR template"
         out(f"error: {len(errors)} problem(s); action: {action} and rerun {retry}")
         return 1
-    out("ok: PR body has all required sections")
+    behaviour = load_behaviour()
+    if skill_changed or changes.keys() & {behaviour.HAPPY_PATHS, behaviour.BUDGETS}:
+        out("ok: PR body has all required sections")
+    else:
+        out("ok: PR does not change the published skill")
     return 0
 
 
@@ -2113,7 +2105,7 @@ def cmd_behaviour(args, out=print, *, cli=None):
             failures = [f"{case}: {status}" for case, status in results if status != "pass"]
             happy_paths = []
             outcomes = behaviour.replay_happy_paths(root, cli)
-            for name, count, budget, failure in outcomes:
+            for name, count, budget, failure, _ in outcomes:
                 if failure:
                     failures.append(f"{name}: {failure}")
                 elif args.full:
@@ -2123,13 +2115,16 @@ def cmd_behaviour(args, out=print, *, cli=None):
             for line in capped(failures, args.full):
                 out(line)
             if failures:
-                if any(count > budget for _, count, budget, _ in outcomes):
-                    action = "shorten the path, or raise tools/happy-path-budgets.json and justify it under ## Friction"
-                elif any(count < budget for _, count, budget, _ in outcomes):
-                    action = "lower each unused budget to its observed count in tools/happy-path-budgets.json"
-                else:
-                    action = "restore the replay contract or update the fixtures"
-                out(f"error: {len(failures)} problem(s); action: {action}")
+                actions = []
+                if any(count > budget for _, count, budget, _, _ in outcomes):
+                    actions.append("shorten the path, or raise tools/happy-path-budgets.json and justify it under ## Friction")
+                if any(count < budget for _, count, budget, _, _ in outcomes):
+                    actions.append("lower each unused budget to its observed count in tools/happy-path-budgets.json")
+                if any(status != "pass" for _, status in results) or any(
+                    mismatch for _, _, _, _, mismatch in outcomes
+                ):
+                    actions.append("restore the replay contract or update the fixtures")
+                out(f"error: {len(failures)} problem(s); action: {'; and '.join(actions)}")
                 return 1
             out(f"ok: {len(results)} behaviour case(s) replayed without model calls; {len(outcomes)} happy-path budgets matched")
             return 0
@@ -2140,7 +2135,10 @@ def cmd_behaviour(args, out=print, *, cli=None):
             behaviour.load_cases(root), baseline, root / behaviour.SKILL_PATH, adapter, pin,
             budget=args.budget_microusd, per_run=args.per_run_microusd, timeout=args.timeout_seconds, seed=seed,
         )
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+    except ValueError as exc:
+        out(f"error: 1 problem(s); action: {exc}")
+        return 1
+    except (OSError, KeyError, TypeError, subprocess.SubprocessError):
         out("error: 1 problem(s); action: check fixture JSON and skill directory inputs")
         return 1
     for line in capped((f"{case}: baseline {old}; candidate {new}" for case, old, new in results), args.full):

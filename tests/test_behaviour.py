@@ -56,11 +56,64 @@ class ReplayTests(unittest.TestCase):
                 behaviour, "load_happy_paths", return_value=workflows
             ), patch.object(behaviour, "load_budgets", return_value={"example": budget}):
                 self.assertEqual(behaviour.replay_happy_paths(ROOT, cli),
-                                 [("example", 2, budget, expected)])
+                                 [("example", 2, budget, expected, False)])
+
+    def test_happy_path_preserves_response_mismatch_with_budget_slack(self):
+        workflows = [{"steps": {"example": [{"orch": ["check"], "response": "ok: checked"}]}}]
+
+        def cli(*args, **kwargs):
+            return subprocess.CompletedProcess(args, 1, stdout="action: fix the input\n")
+
+        with patch.object(behaviour, "load_happy_paths", return_value=workflows), patch.object(
+            behaviour, "load_budgets", return_value={"example": 2}
+        ):
+            _, _, _, failure, mismatch = behaviour.replay_happy_paths(ROOT, cli)[0]
+        self.assertTrue(mismatch)
+        self.assertIn("expected 'ok: checked', got 'action: fix the input' (exit 1)", failure)
+        self.assertIn("invocations below budget 2", failure)
 
     def test_happy_paths_stay_within_budget(self):
         results = behaviour.replay_happy_paths(ROOT, run_cli)
-        self.assertEqual({failure for _, _, _, failure in results}, {None}, results)
+        self.assertEqual({failure for _, _, _, failure, _ in results}, {None}, results)
+
+    def test_happy_flags_distinguish_commands_and_ignore_values(self):
+        workflows = [{"steps": {"example": [
+            {"orch": ["--harness", "fixture", "item", "--receipt=one", "--", "--literal"]},
+            {"orch": ["land-check", "--receipt", "two"]},
+        ]}}]
+        self.assertEqual(behaviour.happy_flags(workflows), {
+            "example": {("item", "--harness"), ("item", "--receipt"), ("land-check", "--receipt")}
+        })
+
+    def test_item_lifecycle_happy_path_reports_with_an_owner(self):
+        workflows = behaviour.load_happy_paths(ROOT)
+        workflow = next(workflow for workflow in workflows if "item-lifecycle" in workflow["steps"])
+        replay = {**workflow, "replay": workflow["steps"]["item-lifecycle"]}
+        rows = list(behaviour.replay_rows(
+            replay, SKILL, INPUTS, run_cli,
+            extra_inputs=ROOT / Path(behaviour.HAPPY_PATHS).parent / "happy-path-inputs",
+        ))
+        self.assertTrue(rows)
+        for _, actual in rows:
+            self.assertEqual(actual["rc"], 0, actual["response"])
+            self.assertEqual(behaviour.decision(actual["response"]), "action: run the listed report commands")
+
+    def test_input_validation_is_distinct_from_gate_holds(self):
+        from tests.test_output_contract import ORCH, load_module
+
+        parser = load_module("orch_validation_action", ORCH).build_parser()
+        with tempfile.TemporaryDirectory() as directory:
+            for argv, expected in (
+                (["item", "items.md"], "pass a plan and item, or use item lifecycle"),
+                (["decide", "items.md", "entry-00", ""], "pass a nonempty single-line decision"),
+            ):
+                with self.subTest(command=argv[0]):
+                    cwd = Path(directory) / argv[0]
+                    cwd.mkdir()
+                    result = run_cli(ORCH, *argv, cwd=cwd, env=behaviour.fixture_env(cwd),
+                                     capture_output=True, text=True)
+                    self.assertIn(expected, behaviour.decision(result.stdout))
+                    assert_gate_action(argv[0], result.returncode, result.stdout, parser, input_validation=True)
 
     def test_hold_requires_a_command_or_owner_decision(self):
         from tests.test_output_contract import ORCH, load_module
