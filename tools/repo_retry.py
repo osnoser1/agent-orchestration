@@ -17,6 +17,17 @@ def check_pr_command(root, default_root, base, body_file, line_warning, default_
     return shlex.join(args)
 
 
+def emit_golden_diff_retry(out, root, default_root, full):
+    fetch = shlex.join(["git", "-C", os.fspath(root), "fetch", "origin"])
+    args = ["python3", "tools/repo.py", "golden-diff", "--base", "origin/main"]
+    if os.path.realpath(root) != os.path.realpath(default_root):
+        args.append(f"--root={os.fspath(root)}")
+    if full:
+        args.append("--full")
+    emit_retry(out, "error: 1 problem(s); action: retry against origin/main",
+               f"{fetch} && {shlex.join(args)}", ", then run ")
+
+
 def emit_retry(out, prefix, command, separator=" and rerun "):
     line = f"{prefix}{separator}{command}"
     if len(line) <= 350 and "\n" not in line:

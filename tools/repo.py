@@ -1344,7 +1344,7 @@ def cmd_check_pr(root, base, body_file, out=print, run=sh, orch_line_warning=ORC
         errors += list(pr_happy_path_errors(root, base, body, run, changes.keys(), suggestions))
     except (OSError, UnicodeError):
         errors = ["cannot read --body-file"]
-        action = "make the file passed to --body-file readable"
+        action = "pass an existing UTF-8 file to --body-file (correct the path in the command)"
     except ValueError as exc:
         errors.append(f"cannot check happy-path friction: {exc}")
         action = "run git fetch origin and retry with a valid base" if str(exc).startswith("git ") else getattr(exc, "action", str(exc))
@@ -1748,7 +1748,7 @@ def cmd_golden_diff(root, base, run=sh, out=print, full=False):
     new, old, err = golden_snapshots(root, base, run)
     if err:
         out("error: golden-diff: " + err)
-        out("error: 1 problem(s); action: git fetch origin && python3 tools/repo.py golden-diff --base origin/main")
+        load_repo_tool("repo_retry").emit_golden_diff_retry(out, root, REPO_ROOT, full)
         return 1
     lines, total, groups = golden_diff_lines(new, old, full)
     for line in lines:
