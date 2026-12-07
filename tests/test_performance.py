@@ -250,14 +250,40 @@ class Profile(unittest.TestCase):
             "slow_cpu": [(1.0, 1.0, "test_fast")],
             "fixtures": [(4.0, label)],
         }
-        args = repo.build_parser().parse_args(["perf", "--suite", "--shard", "2/3", "--suite-seconds", "4.123456789"])
+        args = repo.build_parser().parse_args(
+            ["perf", "--suite", "--shard", "2/3", "--suite-seconds", "4.123456789", "--root", "/repo path"]
+        )
         lines = []
         self.assertEqual(performance.run(args, lines.append, suite=lambda _: result), 1)
         self.assertIn(f"setup: {label}", lines[-2])
         self.assertTrue(lines[-1].endswith(
-            "python3 tools/repo.py perf --suite --shard 2/3 --suite-seconds 4.123456789"
+            "python3 tools/repo.py perf --suite --shard 2/3 --suite-seconds 4.123456789 --root '/repo path'"
         ))
         self.assertLessEqual(len(lines[-1]), 350)
+
+    def test_suite_error_reruns_the_failed_shard_with_full_output(self):
+        args = repo.build_parser().parse_args(["perf", "--suite", "--shard", "2/3", "--root", "/repo path"])
+        lines = []
+        with patch.object(performance.subprocess, "run", return_value=subprocess.CompletedProcess([], 1)):
+            self.assertEqual(performance.run(args, lines.append), 1)
+        self.assertIn("error: perf: unit tests failed", lines)
+        self.assertTrue(lines[-1].endswith(
+            "python3 tools/repo.py perf --suite --shard 2/3 --suite-seconds 60 --full --root '/repo path'"
+        ))
+
+    def test_benchmark_error_and_regression_use_the_selected_inputs(self):
+        args = repo.build_parser().parse_args(
+            ["perf", "--root", "/repo path", "--baseline", "my baseline.json", "--runs", "3"]
+        )
+        for fails in (True, False):
+            with self.subTest(invalid=fails):
+                lines = []
+                with patch.object(performance, "load_baseline", side_effect=ValueError("invalid baseline") if fails else None), patch.object(
+                    performance, "compare", return_value=True
+                ):
+                    self.assertEqual(performance.run(args, lines.append, benchmark=lambda *_: ({}, None)), 1)
+                self.assertIn(" and rerun python3 tools/repo.py perf --runs 3", lines[-1])
+                self.assertTrue(lines[-1].endswith("'--baseline=my baseline.json' --root '/repo path'"))
 
     def test_suite_failure_action_fits_the_output_contract(self):
         slowest = [
@@ -345,7 +371,7 @@ class Profile(unittest.TestCase):
             ):
                 self.assertEqual(repo.cmd_check_pr(tmp, "main", body, out=lines.append, run=lambda *_: (0, diff),
                                                   orch_line_warning=7), 0)
-            self.assertIn("+308 (warning:", lines[0])
+            self.assertTrue(lines[0].startswith("scripts line delta (all Python modules): +308 (warning:"))
             self.assertTrue(lines[-1].startswith("ok:"))
 
 

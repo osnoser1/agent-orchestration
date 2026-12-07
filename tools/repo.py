@@ -59,6 +59,7 @@ import os
 import posixpath
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -1294,26 +1295,25 @@ def pr_happy_path_errors(root, base, body, run, changes, suggestions):
 
 
 def cmd_check_pr(root, base, body_file, out=print, run=sh, orch_line_warning=ORCH_LINE_WARNING, full=False):
-    retry = "check-pr --base <ref> --body-file <file>"
-    if not base or base.startswith("-"):
-        rc, diff = 1, ""
-    else:
-        rc, diff = run(["git", "diff", "--no-renames", "--numstat", "-z", base + "...HEAD"], root)
+    retry = "check-pr " + shlex.join(["--base", base, "--body-file", os.fspath(body_file)])
+    retry += " --root " + shlex.quote(os.fspath(root))
+    rc, diff = ((1, "") if not base or base.startswith("-") else
+                run(["git", "diff", "--no-renames", "--numstat", "-z", base + "...HEAD"], root))
     if rc:
         out("error: check-pr: cannot compare PR paths from %r to HEAD" % base)
-        out(f"error: 1 problem(s); action: fetch the PR base and rerun {retry}")
+        out(f"error: 1 problem(s); action: fetch the PR base and rerun python3 tools/repo.py {retry}")
         return 1
     changes = {path: (added, removed) for added, removed, path in
                (line.split("\t", 2) for line in diff.rstrip("\0").split("\0") if line)}
     delta = sum(int(added) - int(removed) for path, (added, removed) in changes.items()
                 if path.startswith(ORCH_SCRIPTS) and path.endswith(".py") and added.isdecimal() and removed.isdecimal())
     warning = f" (warning: exceeds +{orch_line_warning}; explain the growth in the PR)" if delta > orch_line_warning else ""
-    out(f"orch.py line delta (entry + implementation): {delta:+d}{warning}")
+    out(f"scripts line delta (all Python modules): {delta:+d}{warning}")
     try:
         load_deltas = pr_load_deltas(root, base, run)
     except ValueError as exc:
         out(f"error: check-pr: {exc}")
-        out(f"error: 1 problem(s); action: fix {LOAD_ROUTES} or its Markdown targets and rerun {retry}")
+        out(f"error: 1 problem(s); action: fix {LOAD_ROUTES} or its Markdown targets and rerun python3 tools/repo.py {retry}")
         return 1
     for line in capped(load_deltas, full):
         out(line)
@@ -1359,7 +1359,7 @@ def cmd_check_pr(root, base, body_file, out=print, run=sh, orch_line_warning=ORC
             for row in suggestions.values():
                 out(row)
             action = "fix the PR body with the ## Friction rows above and the PR template"
-        out(f"error: {len(errors)} problem(s); action: {action} and rerun {retry}")
+        out(f"error: {len(errors)} problem(s); action: {action} and rerun python3 tools/repo.py {retry}")
         return 1
     behaviour = load_behaviour()
     if skill_changed or changes.keys() & {behaviour.HAPPY_PATHS, behaviour.BUDGETS}:
