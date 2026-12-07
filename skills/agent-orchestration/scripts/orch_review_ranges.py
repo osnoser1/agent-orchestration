@@ -1,0 +1,364 @@
+"""Reviewed commit ranges and evidence carried across changes."""
+
+import hashlib
+import re
+import subprocess
+
+
+def _review_range(core, a, repo_dir):
+    if a.rebase_from is not None and a.delta_from is not None:
+        raise ValueError("choose --rebase-from for a changed base or --delta-from for the same base")
+    if a.base is None:
+        if a.rebase_from is not None or a.delta_from or a.evidence or a.dirty:
+            raise ValueError("pass --base SHA and --head SHA for range evidence")
+        return {}
+    if not all(core.COMMIT_SHA.fullmatch((value or "").lower()) for value in (a.base, a.head)):
+        raise ValueError("pass the full examined --base SHA and --head SHA")
+    base, head = (core._review_commit(repo_dir, revision) for revision in (a.base, a.head))
+    if not base or not head:
+        raise ValueError("pass --repo-dir with a checkout containing both reviewed commits")
+    delta = core._review_commit(repo_dir, a.delta_from) if a.delta_from else None
+    if a.delta_from and (not delta or delta == head or not core.COMMIT_SHA.fullmatch(a.delta_from.lower())):
+        raise ValueError("pass a distinct reviewed commit SHA with --delta-from")
+    pointers = list(dict.fromkeys(a.evidence))
+    if not pointers and not a.report:
+        raise ValueError("pass --evidence with a result label or URL, or link the review report")
+    if any(not core._review_pointer(p) for p in pointers):
+        raise ValueError("pass --evidence with a result label or HTTP(S) URL without credentials, query or fragment")
+    dirty = a.dirty
+    if not dirty and core._review_commit(repo_dir, "HEAD") == head:
+        rc, status = core._git(repo_dir, "status", "--porcelain=v1", "--untracked-files=no")
+        if rc != 0:
+            raise ValueError("use a readable review checkout so its dirty-tree status can be recorded")
+        dirty = bool(status.strip())
+    return {"base": base, "head": head, "dirty": dirty,
+            "evidence": pointers, **({"delta_from": delta} if delta else {})}
+
+
+def _review_patch_id(core, root, base, head):
+    if not core._review_commit(root, base) or not core._review_commit(root, head):
+        return None
+    try:
+        diff = subprocess.run(
+            ["git", "--no-replace-objects", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames",
+             "--binary", "--full-index", "--src-prefix=a/", "--dst-prefix=b/", "--unified=3",
+             "--submodule=short", "--ignore-submodules=none", base, head, "--"],
+            cwd=root, capture_output=True, check=True,
+        ).stdout
+        # Stable patch IDs normally ignore whitespace. Verbatim mode retains it.
+        out = subprocess.run(["git", "patch-id", "--verbatim"], input=diff, cwd=root,
+                             capture_output=True, check=True).stdout.split()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    if len(out) != 2:
+        return None
+    # Git omits some patch detail even in verbatim mode, such as EOF markers.
+    # Compare it too, ignoring blob IDs and hunk positions that can change on rebase.
+    normalized = re.sub(rb"(?m)^index [0-9a-f]+\.\.[0-9a-f]+(?: [0-7]+)?\n", b"", diff)
+    normalized = re.sub(rb"(?m)^@@ -[0-9]+(,[0-9]+)? \+[0-9]+(,[0-9]+)? @@", rb"@@ -0\1 +0\2 @@", normalized)
+    return out[0], hashlib.sha256(normalized).digest()
+
+
+class _RangeDiffScopeNeeded(ValueError):
+    pass
+
+
+def _range_diff_author(core, author_for, catalog, base, head, description):
+    author = author_for(base, head)
+    family = core._receipt_family(catalog, author)
+    if not family or author.get("role") not in ("implementer", "orchestrator"):
+        raise _RangeDiffScopeNeeded(
+            f"record scope --base {base} --author P:M@E --author-role ROLE --ref ITEM "
+            f"at {head} for the {description} range"
+        )
+    return author, family
+
+
+def _range_diff_catalog(core, path, assets_path):
+    try:
+        return core.load_catalog_with_local(path, assets_path)
+    except (OSError, UnicodeError) as exc:
+        raise ValueError("pass a readable --catalog for range-diff evidence") from exc
+
+
+def _range_diff_pair(core, repo_dir, old, current):
+    for base, head in (old, current):
+        rc, _ = core._git(repo_dir, "--no-replace-objects", "merge-base", "--is-ancestor", base, head)
+        if rc:
+            raise ValueError("use ranges whose bases are ancestors of their heads for range-diff review")
+    rc, _ = core._git(repo_dir, "--no-replace-objects", "merge-base", old[0], current[0])
+    if rc:
+        raise ValueError("use ranges with shared base history for range-diff review")
+    try:
+        rc, summary = core._git(repo_dir, "--no-replace-objects", "range-diff", "--no-color", "--no-notes",
+                           "--no-ext-diff", "--no-textconv", "--no-patch", "--abbrev=12",
+                           "..".join(old), "..".join(current))
+    except UnicodeError as exc:
+        raise ValueError("range-diff summary is unreadable") from exc
+    if rc:
+        raise ValueError("restore access to both Git ranges for range-diff review")
+    if not re.search(r"(?m)^ *[0-9]+: +[0-9a-f]+ [=!] +[0-9]+: +[0-9a-f]+(?: |$)", summary):
+        raise ValueError("git range-diff pairs no commits between the two ranges")
+
+
+def _range_diff_prerequisites(core, old, current, earlier, repo_dir, catalog, author_for, options):
+    if old[0] in (old[1], current[0]) or current[0] == current[1] or old[1] == current[1]:
+        raise ValueError("use two distinct, nonempty committed ranges for range-diff review")
+    if not all(core._review_commit(repo_dir, sha) for sha in (*old, *current)):
+        raise ValueError("pass --repo-dir with all four range-diff commits")
+    old_reviews = [(n, prior) for n, prior in earlier
+                   if (prior.get("base"), prior.get("head")) == old and prior.get("dirty") is False]
+    if not old_reviews:
+        raise ValueError(f"record a clean cross-family review of {old[0]}..{old[1]} before using --rebase-from")
+    old_author, old_family = _range_diff_author(core, author_for, catalog, *old, "previously reviewed")
+    old_patch = _review_patch_id(core, repo_dir, *old)
+    for n, prior in earlier:
+        examined = prior.get("base"), prior.get("head")
+        if not examined[0] or prior.get("dirty") is not False or examined == old:
+            continue
+        # Findings and their resolutions on equivalent patches also affect the old range.
+        if prior.get("result") == "clean" and not prior.get("resolves"):
+            continue
+        if old_patch and _review_patch_id(core, repo_dir, *examined) == old_patch:
+            old_reviews.append((n, prior))
+    if any(not core._review_row_shape(prior) or not isinstance(prior.get("run_id"), str)
+           for _, prior in old_reviews):
+        raise ValueError("repair the malformed review evidence on the previously reviewed range")
+    try:
+        unresolved = _landing_delta_reviews(core, earlier, old_reviews, options, {})
+    except ValueError as exc:
+        raise ValueError(f"resolve all findings on {old[0]}..{old[1]} before using --rebase-from; {exc}") from exc
+    if any(prior.get("result") != "clean" for _, prior in unresolved):
+        raise ValueError(f"resolve all findings on {old[0]}..{old[1]} before using --rebase-from")
+    clean = [prior for _, prior in unresolved if (prior["base"], prior["head"]) == old]
+    if not core._qualifying_review([prior for _, prior in earlier], clean, catalog, old_author, old_family):
+        raise ValueError(f"record a clean cross-family review of {old[0]}..{old[1]} before using --rebase-from")
+    author = _range_diff_author(core, author_for, catalog, *current, "rebased")
+    _range_diff_pair(core, repo_dir, old, current)
+    return author
+
+
+def _check_range_diff(core, row, earlier, repo_dir, catalog, author_for, options):
+    if row.get("resolves"):
+        raise ValueError("use --resolves with a full review or same-base delta that verifies the fixes")
+    if not core._review_row_shape(row) or row.get("dirty") is not False:
+        raise ValueError("record range-diff evidence on distinct committed ranges from a clean tree")
+    if row.get("result") not in core.REVIEW_RESULTS or row.get("role") != "reviewer":
+        raise ValueError("record the range-diff with the independent reviewer's result")
+    old = row["old_base"], row["old_head"]
+    current = row["base"], row["head"]
+    models = catalog()
+    author, family = _range_diff_prerequisites(core, old, current, earlier, repo_dir, models, author_for, options)
+    if row.get("implementer") != author["model"] or row.get("author_family") != family:
+        raise ValueError(f"pass --implementer {author['model']} from the rebased range's scope receipt")
+    if not core._qualifying_review([row], [row], models, author, family):
+        raise ValueError("pass --reviewer P:M@E from outside the rebase author's family and valid range-diff evidence")
+
+
+def _checked_range_diffs(core, rows, repo_dir, catalog, author_for, options):
+    verified, errors = [], {}
+    rejected_ranges, verified_ranges = set(), set()
+    for n, row in enumerate(rows, 1):
+        examined = row.get("base"), row.get("head")
+        try:
+            if core._has_range_diff(row):
+                _check_range_diff(core, row, verified, repo_dir, catalog, author_for, options)
+            elif (delta := row.get("delta_from")):
+                predecessor = examined[0], delta
+                if predecessor in rejected_ranges and predecessor not in verified_ranges:
+                    raise ValueError("repair the range-diff evidence used by this delta")
+        except ValueError as exc:
+            errors[n] = str(exc)
+            if row.get("dirty") is False and all(isinstance(sha, str) for sha in examined):
+                rejected_ranges.add(examined)
+            continue
+        verified.append((n, row))
+        if row.get("dirty") is False:
+            verified_ranges.add(examined)
+    return verified, errors
+
+
+def _rebase_review_command(core, a, repo_dir, repo, ref, old, base, head, author):
+    args = ["--repo-dir", repo_dir, "--repo", repo, "--ref", ref,
+            "--base", base, "--head", head, "--rebase-from", "..".join(old)]
+    dynamic = ' --run-id "$REVIEW_RUN_ID" --reviewer "$REVIEWER" --result "$REVIEW_RESULT" --evidence "$REVIEW_EVIDENCE"'
+    args.extend(("--implementer", author["model"]))
+    return core._orch_command(a, "review-round", *args, preserve=("assets", "catalog", "ledger")) + dynamic
+
+
+def _invalid_range_diff_findings(core, n, row, errors):
+    if n in errors and row.get("result") != "clean":
+        run = core._shown(row.get("run_id") or "unrecorded", 100)
+        raise ValueError(f"repair the malformed review round {run} with findings; {errors[n]}")
+
+
+def _inherited_range_diff_findings(core, bound, matching, rebase_errors, matches_range, options):
+    if not any(core._has_range_diff(row) for _, row in bound):
+        return []
+    pending = list(matching)
+    seen = set()
+    findings = {}
+    while pending:
+        n, row = pending.pop()
+        if n in seen:
+            continue
+        seen.add(n)
+        if row.get("scope") == "range-diff":
+            source = row["old_base"], row["old_head"]
+            source_reviews = []
+            for m, prior in bound:
+                if matches_range((prior["base"], prior.get("head")), source):
+                    _invalid_range_diff_findings(core, m, prior, rebase_errors)
+                    if m not in rebase_errors and prior.get("dirty") is False:
+                        source_reviews.append((m, prior))
+            unresolved = _landing_delta_reviews(core, bound, source_reviews, options, rebase_errors)
+            findings.update((m, prior) for m, prior in unresolved if prior.get("result") != "clean")
+            pending.extend((m, prior) for m, prior in source_reviews if m < n)
+        elif delta := row.get("delta_from"):
+            # Same-base deltas can also rely on coverage inherited through a rebase.
+            pending.extend((m, prior) for m, prior in bound
+                           if m < n and m not in rebase_errors and prior.get("dirty") is False
+                           and (prior["base"], prior.get("head")) == (row["base"], delta))
+    return [findings[n] for n in sorted(findings)]
+
+
+def _review_delta_history(earlier_rows, base, predecessor):
+    """Walk recorded edges backwards in order so a late row cannot supply earlier coverage."""
+    heads = {predecessor}
+    history = []
+    for row in reversed(earlier_rows):
+        if row.get("base") == base and row.get("head") in heads and row.get("dirty") is False:
+            history.append(row)
+            if delta := row.get("delta_from"):
+                heads.add(delta)
+    return heads, history
+
+
+def _landing_delta_reviews(core, rows, matching, options, rebase_errors):
+    eligible, pending = [], None
+    for n, row in matching:
+        delta = row.get("delta_from")
+        if not delta or core._review_outcome(row, n, options) not in ("clean", "nonblocking"):
+            eligible.append((n, row))
+            continue
+        base = row["base"]
+        earlier = [prior for i, prior in rows if i < n and i not in rebase_errors]
+        heads, history = _review_delta_history(earlier, base, delta)
+        for i, prior in rows:
+            if prior.get("base") == base and prior.get("head") in heads:
+                _invalid_range_diff_findings(core, i, prior, rebase_errors)
+        resolved = {run for prior in history if prior.get("result") == "clean" for run in prior.get("resolves", ())}
+        # Include findings from concurrent reviews recorded after this delta.
+        required = {prior["run_id"] for i, prior in rows
+                    if prior.get("base") == base and prior.get("head") in heads
+                    and prior.get("dirty") is False and prior.get("run_id")
+                    and core._review_outcome(prior, i, options) not in ("clean", "nonblocking")
+                    and prior["run_id"] not in resolved}
+        if required.difference(row.get("resolves", ())):
+            pending = delta, required
+        else:
+            eligible.append((n, row))
+    if not eligible and pending:
+        delta, runs = pending
+        flags = " ".join(f"--resolves {core.shlex.quote(run)}" for run in sorted(runs))
+        raise ValueError(f"re-review from --delta-from {delta} and record a clean round with {flags}")
+    return core._unresolved_reviews(eligible)
+
+
+def _landing_review(core, a, repo_dir, rows, options, *, allow_empty=False, local_tip=None, local_remote=None,
+                    rebase_errors, repo, ref, rebase_author):
+    bound = [(i, row) for i, row in enumerate(rows, 1) if row.get("base")]
+    base_arg = core._opt_str(a, "base")
+    head_arg = core._opt_str(a, "head")
+    if base_arg is None and not bound:
+        if len(rows) in rebase_errors:
+            raise ValueError(rebase_errors[len(rows)])
+        return [(len(rows), rows[-1])] if rows else [], (head_arg or "").lower(), []
+    base = core._review_commit(repo_dir, base_arg) if base_arg != "HEAD" else None
+    head = core._review_commit(repo_dir, head_arg or "HEAD")
+    if not base or not head:
+        hint = core._local_default_branch_hint(repo_dir) if base_arg is None and head else None
+        raise ValueError(hint or "pass the current merge-base SHA with --base and a checkout containing the head")
+    if allow_empty and not rows:
+        return [], head, []
+    patch_ids = {}
+
+    def patch_id(examined):
+        if examined not in patch_ids:
+            patch_ids[examined] = _review_patch_id(core, repo_dir, *examined)
+        return patch_ids[examined]
+
+    def matches_range(examined, target):
+        return (examined == target or
+                (all(isinstance(sha, str) for sha in examined) and
+                 (target_patch := patch_id(target)) and patch_id(examined) == target_patch))
+
+    matching, exact, equivalent_ranges = [], [], set()
+    last_range = invalid_match = None
+    for n, row in bound:
+        examined = row["base"], row.get("head")
+        if n in rebase_errors:
+            if matches_range(examined, (base, head)):
+                _invalid_range_diff_findings(core, n, row, rebase_errors)
+                invalid_match = rebase_errors[n]
+            continue
+        if examined == (base, head):
+            exact.append(row)
+        if row.get("dirty") is not False:
+            continue
+        last_range = examined
+        if examined != (base, head):
+            if not matches_range(examined, (base, head)):
+                continue
+            equivalent_ranges.add(examined)
+        matching.append((n, row))
+    return _landing_matched_review(
+        core, a, repo_dir, rows, options, local_tip, local_remote, rebase_errors, repo, ref, rebase_author,
+        bound, base, head, matches_range, matching, exact, equivalent_ranges, last_range, invalid_match,
+    )
+
+
+def _landing_matched_review(
+    core, a, repo_dir, rows, options, local_tip, local_remote, rebase_errors, repo, ref, rebase_author,
+    bound, base, head, matches_range, matching, exact, equivalent_ranges, last_range, invalid_match,
+):
+    if local_tip and not exact:
+        newer_base = last_range[0] if last_range else None
+        if newer_base and newer_base != local_tip and core._review_commit(repo_dir, newer_base):
+            rc, _ = core._git(repo_dir, "--no-replace-objects", "merge-base", "--is-ancestor", local_tip, newer_base)
+            if rc == 0:
+                raise ValueError(f"run git fetch {core.shlex.quote(local_remote)}; the recorded review base is newer than the fetched tip")
+    if exact and exact[-1].get("dirty") is not False:
+        raise ValueError(f"review the committed range {base}..{head}; current evidence is from a dirty tree")
+    if matching:
+        if any(not row.get("base") and (n not in rebase_errors or row.get("result") != "clean")
+               for n, row in enumerate(rows[matching[-1][0]:], matching[-1][0] + 1)):
+            raise ValueError("record range evidence for the latest unbound review before landing")
+        for line in core._capped([f"review evidence: equivalent patch {old_base}..{old_head}"
+                             for old_base, old_head in sorted(equivalent_ranges)]):
+            print(line)
+        inherited = _inherited_range_diff_findings(core, bound, matching, rebase_errors, matches_range, options)
+        return _landing_delta_reviews(core, bound, matching, options, rebase_errors), head, inherited
+    if invalid_match:
+        raise ValueError(f"re-review the full range {base}..{head}; {invalid_match}")
+    if not bound:
+        raise ValueError(f"record a full review of {base}..{head}; if already recorded, pass --repo-name or set Repo-name")
+    prior = next((row for n, row in reversed(bound) if n not in rebase_errors
+                  and row["base"] == base and row.get("dirty") is False and core._review_commit(repo_dir, row.get("head"))), None)
+    if prior:
+        print(f"review evidence: stale {base}..{prior['head']}")
+        raise ValueError(f"re-review the delta {prior['head']}..{head}; record with --delta-from {prior['head']}")
+    if last_range and last_range[0] != base:
+        print(f"review evidence: stale {last_range[0]}..{last_range[1]}")
+        earlier = [(n, row) for n, row in enumerate(rows, 1) if n not in rebase_errors]
+        try:
+            author = rebase_author(last_range, (base, head), earlier)
+        except _RangeDiffScopeNeeded as exc:
+            raise ValueError(f"re-review the full range {base}..{head}, or {exc} to enable a range-diff review") from exc
+        except ValueError as exc:
+            raise ValueError(f"re-review the full range {base}..{head}; {exc}") from exc
+        command = _rebase_review_command(core, a, repo_dir, repo, ref, last_range, base, head, author)
+        raise ValueError(f"re-review the changed patch with git range-diff {last_range[0]}..{last_range[1]} "
+                         f"{base}..{head}; record with {command}")
+    print("review evidence: stale for the current range")
+    raise ValueError(f"re-review the full range {base}..{head}")

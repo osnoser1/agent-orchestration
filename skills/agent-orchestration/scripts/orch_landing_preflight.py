@@ -1,0 +1,181 @@
+"""Forge preflight and execution for an approved landing."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+from importlib.util import module_from_spec, spec_from_file_location
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from orch_core import ForgeRange, LandingDecision, LandingPreflight
+
+
+DEFAULT_GITHUB_MERGE_METHOD = "squash"
+
+
+def _landing_checkout(core, root, repo):
+    if not core._checkout_has_forge_repo(root, repo):
+        raise ValueError("choose a checkout remote whose effective fetch URL matches the canonical forge repository")
+
+
+def _landing_merge_base(core, root, tip, head):
+    rc, out = core._git(root, "--no-replace-objects", "merge-base", "--all", tip, head)
+    base = out.strip()
+    return base if rc == 0 and core.COMMIT_SHA.fullmatch(base) else None
+
+
+def _local_default_branch_hint(core, root, remote="origin"):
+    if core._git(root, "remote", "get-url", "--", remote)[0] == 0:
+        remote = core.shlex.quote(remote)
+        return f"run git fetch {remote} and git remote set-head {remote} --auto, or pass --base"
+    return None
+
+
+def _local_landing_range(core, a, root):
+    """Infer only from a fetched remote default; the adapter owns live and non-default targets."""
+    item = core.ForgeItem.parse(a.ref)
+    remotes = tuple(core._checkout_forge_remotes(root, item.repo)) if item else ("origin",)
+    tips = {}
+    for remote in remotes:
+        prefix = f"refs/remotes/{remote}/"
+        rc, ref = core._git(root, "symbolic-ref", "--quiet", prefix + "HEAD")
+        if rc or not ref.strip().startswith(prefix):
+            continue
+        rc, tip = core._git(root, "--no-replace-objects", "rev-parse", "--verify", ref.strip() + "^{commit}")
+        if rc == 0 and core.COMMIT_SHA.fullmatch(tip.strip()):
+            tips.setdefault(tip.strip(), remote)
+    if len(tips) != 1:
+        if not tips and remotes and item:
+            hint = _local_default_branch_hint(core, root, remotes[0])
+            if hint:
+                raise ValueError(hint)
+        if item or tips:
+            raise ValueError("use a matching remote with a unique fetched default branch or pass --base")
+        return None, None
+    tip, remote = next(iter(tips.items()))
+    head = core._review_commit(root, core._opt_str(a, "head") or "HEAD")
+    base = _landing_merge_base(core, root, tip, head) if head else None
+    if not base:
+        raise ValueError("pass --base and a checkout containing the head and a unique merge base")
+    a.base, a.head = base, head
+    return tip, remote
+
+
+def _landing_forge_call(core, a, operation, current=None, *, attestation=None):
+    request = {"operation": operation, "target": a.target}
+    if attestation is not None:
+        request["attestation"] = attestation
+    if current is not None:
+        request.update(repo=current["repo"], expected_base=current["base"], expected_base_ref=current["base_ref"],
+                       expected_head=current["head"])
+    if a.forge_state:
+        try:
+            current = core._read_json(os.path.expanduser(a.forge_state))
+        except (OSError, ValueError):
+            raise ValueError("supply a readable --forge-state JSON file") from None
+    elif a.adapter == "github":
+        spec = spec_from_file_location("orch_landing", os.path.join(core.HERE, "orch_landing.py"))
+        module = module_from_spec(spec)
+        spec.loader.exec_module(module)
+        current = module.github_landing(request, a.merge_method or DEFAULT_GITHUB_MERGE_METHOD)
+    else:
+        try:
+            result = subprocess.run(
+                [os.path.abspath(os.path.expanduser(a.adapter))], input=json.dumps(request),
+                capture_output=True, encoding="utf-8", check=True,
+            )
+            current = json.loads(result.stdout) if operation == "read" else None
+        except (OSError, ValueError, subprocess.CalledProcessError):
+            raise ValueError(f"check the forge adapter's {operation} operation before retrying") from None
+    if operation != "read":
+        return None
+    if attestation is not None:
+        if not isinstance(current, dict) or current.pop("attestation", None) != attestation:
+            raise ValueError("verify the live review attestation for this forge item with the trusted executable adapter")
+    if (not isinstance(current, dict) or set(current) != {"repo", "target", "base", "base_ref", "head"}
+            or not all(isinstance(value, str) and value for value in current.values())
+            or current["target"] != a.target
+            or not all(re.fullmatch(r"[^\s]+", current[key]) for key in ("repo", "base_ref"))
+            or not all(core.COMMIT_SHA.fullmatch(current[key]) for key in ("base", "head"))):
+        raise ValueError("make the forge adapter return a canonical repo, matching target, base ref, and full base and head SHAs")
+    return current
+
+
+def _prepare_landing(core, a, repo_dir):
+    if a.adapter == "github" and a.operation == "queue":
+        raise ValueError("the built-in GitHub adapter supports direct merge only; use a trusted executable adapter "
+                         "or --forge-state process that checks the receipt at queue and merge")
+    if not (a.adapter or a.forge_state) or not a.target or not (a.write_receipt or a.receipt) or bool(a.receipt) != bool(a.operation):
+        raise ValueError("pass --target and --adapter or --forge-state with --write-receipt, or use --adapter with --receipt and --operation")
+    if a.forge_state and a.receipt:
+        raise ValueError("use a live --adapter for --receipt and --operation")
+    if a.adapter and a.adapter != "github":
+        adapter = os.path.realpath(os.path.expanduser(a.adapter))
+        root = os.path.realpath(repo_dir)
+        if os.path.commonpath((root, adapter)) == root:
+            raise ValueError("run a trusted executable adapter outside the candidate checkout")
+        a.adapter = adapter
+    if a.merge_method and a.adapter != "github":
+        raise ValueError("use --merge-method with the github adapter")
+    if any(core._opt_str(a, name) is not None for name in ("base", "head", "now")):
+        raise ValueError("use the adapter's live range and current time for landing")
+    saved = None
+    if a.receipt:
+        try:
+            saved = core._read_json(os.path.expanduser(a.receipt))
+        except (OSError, ValueError):
+            raise ValueError("restore a readable landing receipt or rerun land-check --write-receipt") from None
+        if (not isinstance(saved, dict) or type(saved.get("version")) is not int
+                or saved["version"] != 1 or saved.get("decision") != "land"):
+            raise ValueError("supply an approved receipt from land-check --write-receipt")
+    current: ForgeRange = _landing_forge_call(core, a, "read")
+    item = core.ForgeItem.parse(current["target"])
+    if not item or item.repo != current["repo"]:
+        raise ValueError("use a canonical target HOST/REPO-PATH#ITEM in the forge repository")
+    _landing_checkout(core, repo_dir, item.repo)
+    if a.ref != item.ref:
+        raise ValueError("use the same canonical forge item for --ref and --target")
+    coordinates = dict(repo=item.repo, target=item.ref, base_tip=current["base"],
+                       base_ref=current["base_ref"], head=current["head"], ref=item.ref, risk=a.risk)
+    if saved is not None and any(saved.get(key) != value for key, value in coordinates.items()):
+        raise ValueError("receipt does not match the forge range or item; rerun land-check --write-receipt")
+    base = _landing_merge_base(core, repo_dir, current["base"], current["head"])
+    if not base:
+        raise ValueError("fetch both forge commits and ensure they have a unique merge base")
+    a.base, a.head = base, current["head"]
+    return core.LandingPreflight(item, current, coordinates, saved)
+
+
+def _finish_landing(core, a, prepared: LandingPreflight, repo, inputs, evidence, action, adapter_attestation, gate):
+    _, current, coordinates, saved = prepared
+    decision: LandingDecision = dict(version=1, decision="land", **coordinates, base=a.base, ledger_repo=repo,
+                                     policy=core._landing_fingerprint(inputs), evidence=core._landing_fingerprint(evidence))
+    suffix = action.removeprefix("land now")
+    try:
+        if saved is None:
+            core._atomic_text(os.path.expanduser(a.write_receipt), json.dumps(decision, sort_keys=True) + "\n", mode=0o600)
+            if a.forge_state:
+                next_step = "pass the receipt to the repository's landing process"
+            else:
+                operation = "merge" if a.adapter == "github" else "queue or merge"
+                next_step = f"pass the receipt to land-check --receipt FILE --operation {operation}"
+            final_action = next_step + suffix
+        else:
+            if saved != decision:
+                raise ValueError("receipt does not match current policy or evidence; rerun land-check --write-receipt")
+            if _landing_forge_call(core, a, "read", attestation=adapter_attestation) != current:
+                raise ValueError("forge range changed before execution; rerun land-check --write-receipt")
+            _landing_forge_call(core, a, a.operation, current, attestation=adapter_attestation)
+            final_action = ("queued" if a.operation == "queue" else "merged") + suffix
+    except OSError:
+        gate.inputs = None
+        return gate.hold("receipt-unwritable", "hold landing; make the landing receipt path writable")
+    except ValueError as exc:
+        gate.inputs = None
+        return gate.hold("receipt-or-forge", f"hold landing; {exc}")
+    gate.passed()
+    core._action(final_action)
+    return 0

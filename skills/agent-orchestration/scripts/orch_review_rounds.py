@@ -1,0 +1,412 @@
+"""Review evidence, recording, and round limits."""
+
+import os
+import re
+
+
+def _review_relation(author_family, reviewer_family):
+    return "same-family" if author_family == reviewer_family else "cross-family"
+
+
+DEFAULT_REVIEW_RESULT = "findings"
+REVIEW_RESULTS = ("clean", "findings", "regression", "design-gap")
+REVIEW_BLOCKING_CLASSES = ("regression-vs-base", "security", "data-loss")
+REVIEW_NONBLOCKING_CLASSES = ("follow-up", "accepted-risk")
+REVIEW_FINDING_CLASSES = (*REVIEW_BLOCKING_CLASSES, *REVIEW_NONBLOCKING_CLASSES, "other")
+
+
+def _review_rows(core, path, repo, ref=None, *, event="review-round", aliases=None, strict=False,
+                 validate=False, legacy=False, defer_range_diff_validation=False):
+    rounds = {}
+    for pos, row in core._ledger_entries(path, strict=strict, validate=validate):
+        row_ref = core._ledger_ref_key(row.get("ref")) if legacy else row.get("ref")
+        if row.get("event") == event and core._alias_repo(row.get("repo"), aliases or {}) == repo and (ref is None or row_ref == ref):
+            validate_row = not defer_range_diff_validation if _has_range_diff(row) else validate
+            if validate_row and not _review_row_shape(core, row):
+                raise ValueError("repair the malformed review round in the review ledger")
+            key = (str(row_ref), str(row.get("run_id")) if row.get("run_id") else pos)
+            rounds[key] = row  # an evidence update preserves the round's original position
+    return list(rounds.values())
+
+
+def _review_identity(core, a, assets_path):
+    if not any((a.reviewer, a.implementer, a.report, a.head if a.base is None else None)):
+        return {}
+    head = (a.head or "").lower()
+    selection = core._parse_pme(a.reviewer, allow_slash=True)
+    load_catalog = core._range_diff_catalog if a.rebase_from is not None else core.load_catalog_with_local
+    catalog = load_catalog(core._opt_str(a, "catalog") or core.DEF_CATALOG, assets_path)
+    reviewed = core.resolve_implementer(catalog, selection[1]) if selection else None
+    implemented = core.resolve_implementer(catalog, a.implementer) if a.implementer else None
+    if not core.COMMIT_SHA.fullmatch(head) or not reviewed or not implemented:
+        raise ValueError("pass --head SHA --reviewer P:M@E --implementer MODEL to record review evidence")
+    if a.report and not _review_report(a.report):
+        raise ValueError("pass the reviewer's report link with --report URL")
+    return {"head": head, "provider": selection[0], "model": reviewed["id"], "effort": selection[2],
+            "implementer": implemented["id"], "family": reviewed["family"], "author_family": implemented["family"],
+            "relation": _review_relation(implemented["family"], reviewed["family"]),
+            **({"report": a.report} if a.report else {})}
+
+
+def _review_commit(core, root, revision):
+    if not isinstance(revision, str):
+        return None
+    value = revision if revision == "HEAD" else revision.lower()
+    if value != "HEAD" and not core.COMMIT_SHA.fullmatch(value):
+        return None
+    rc, out = core._git(root, "--no-replace-objects", "rev-parse", "--verify", "--end-of-options", value + "^{commit}")
+    commit = out.strip()
+    return commit if rc == 0 and core.COMMIT_SHA.fullmatch(commit) and value in ("HEAD", commit) else None
+
+
+def _review_pointer(value):
+    return isinstance(value, str) and bool(re.fullmatch(
+        r"(?:[A-Za-z0-9][A-Za-z0-9._:-]*|https?://[^\s/@?#]+(?:/[^\s?#]*)?)", value))
+
+
+def _review_report(value):
+    return isinstance(value, str) and bool(re.fullmatch(r"[a-z][a-z0-9+.-]*://\S+", value))
+
+
+def _has_range_diff(row):
+    return any(key in row for key in ("scope", "old_base", "old_head"))
+
+
+def _review_row_shape(core, row):
+    def sha(value):
+        return isinstance(value, str) and core.COMMIT_SHA.fullmatch(value)
+
+    resolves = row.get("resolves", [])
+    if not isinstance(resolves, list) or not all(isinstance(run, str) and core.RUN_ID.fullmatch(run) for run in resolves):
+        return False
+    if _has_range_diff(row) and not (
+        row.get("scope") == "range-diff" and sha(row.get("old_base")) and sha(row.get("old_head"))
+        and row.get("base") and row["old_base"] not in (row["base"], row["old_head"])
+        and row["old_head"] != row.get("head") and row.get("delta_from") is None
+    ):
+        return False
+    if row.get("base") is None:
+        return row.get("delta_from") is None
+    return (sha(row["base"]) and sha(row.get("head")) and isinstance(row.get("dirty"), bool)
+            and (row.get("delta_from") is None or sha(row["delta_from"])))
+
+
+def _receipt_family(core, catalog, row):
+    name = row.get("model")
+    model = core.resolve_implementer(catalog, name) if isinstance(name, str) else None
+    if (model and model["family"] == row.get("family") and isinstance(row.get("provider"), str)
+            and core.POOL_ID.fullmatch(row["provider"]) and isinstance(row.get("effort"), str)
+            and core._parse_pme(f"{row['provider']}:{name}@{row['effort']}")):
+        return model["family"]
+    return None
+
+
+def _unresolved_reviews(reviews):
+    resolved = {run for _, row in reviews if not _has_range_diff(row) for run in row.get("resolves", ())}
+    return [(n, row) for n, row in reviews if row.get("run_id") not in resolved]
+
+
+def _review_finding_counts(values):
+    counts = {}
+    message = "pass --finding-class CLASS or CLASS=COUNT (" + ", ".join(REVIEW_FINDING_CLASSES) + ")"
+    for value in values:
+        kind, sep, count = value.partition("=")
+        try:
+            n = int(count) if sep else 1
+        except ValueError:
+            raise ValueError(message) from None
+        if kind not in REVIEW_FINDING_CLASSES or n < 1:
+            raise ValueError(message)
+        counts[kind] = counts.get(kind, 0) + n
+    return counts
+
+
+def _review_report_result(path):
+    headers = {}
+    try:
+        with open(os.path.expanduser(path), encoding="utf-8") as stream:
+            for line in stream:
+                key, _, value = line.partition(":")
+                if key not in ("VERDICT", "FINDINGS"):
+                    continue
+                if key in headers:
+                    raise ValueError(f"use one {key}: line in --from-report")
+                headers[key] = value.strip()
+    except (OSError, UnicodeError):
+        raise ValueError("pass a readable UTF-8 review file with --from-report") from None
+    result = headers.get("VERDICT")
+    if result not in REVIEW_RESULTS:
+        raise ValueError("use VERDICT: " + "|".join(REVIEW_RESULTS) + " in --from-report")
+    counts = _review_finding_counts(headers.get("FINDINGS", "").split())
+    if result == "clean" and counts:
+        raise ValueError("omit FINDINGS: for VERDICT: clean")
+    if result == "findings" and not counts:
+        raise ValueError("include FINDINGS: CLASS=COUNT ... for VERDICT: findings")
+    return result, counts
+
+
+def _rebase_review_range(core, value, row, earlier):
+    old_base, sep, old_head = value.lower().partition("..")
+    if not sep:
+        old_head = old_base
+    if not core.COMMIT_SHA.fullmatch(old_head) or old_head == row["head"]:
+        raise ValueError("pass a distinct full old head SHA or OLD_BASE..OLD_HEAD with --rebase-from")
+    bases = {prior["base"] for prior in earlier if prior.get("head") == old_head
+             and prior.get("base") not in (None, row["base"])}
+    if not sep:
+        if len(bases) != 1:
+            raise ValueError("pass the earlier reviewed OLD_BASE..OLD_HEAD with --rebase-from, or use --delta-from on the same base")
+        old_base = next(iter(bases))
+    return {"scope": "range-diff", "old_base": old_base, "old_head": old_head}
+
+
+def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, rebase_from, catalog, options):
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with core._file_lock(os.path.realpath(path) + ".reviews.lock"):
+        event, run_id = record["event"], record["run_id"]
+        rows = _review_rows(core, path, record["repo"], record["ref"], event=event, aliases=aliases, strict=True)
+        n = next((i for i, row in enumerate(rows, 1) if row.get("run_id") == run_id), len(rows) + 1)
+        if event == "self-review" and (n <= len(rows) or len(rows) >= self_limit):
+            return len(rows), record
+        previous = rows[n - 1] if n <= len(rows) else {}
+        if rebase_from is not None:
+            if previous and previous.get("scope") != "range-diff":
+                raise ValueError("pass a new reviewer turn ID for the range-diff")
+            record.update(_rebase_review_range(core, rebase_from, record, rows[:n - 1]))
+        if any(previous.get(k) not in (None, val) for k, val in record.items() if k != "repo"):
+            raise ValueError("use the original result and evidence or pass a new reviewer turn ID")
+        effective = {**previous, **record}
+        if event == "review-round":
+            delta = effective.get("delta_from")
+            if delta and not any(
+                row.get("base") == effective["base"] and row.get("head") == delta and row.get("dirty") is False
+                for row in rows[:n - 1]
+            ):
+                raise ValueError(f"record the review of {delta} first with clean-tree evidence on this base, "
+                                 "or record a full review without --delta-from")
+            result = effective.get("result") or DEFAULT_REVIEW_RESULT
+            if result == "clean" and "finding_classes" in record:
+                raise ValueError("pass --finding-class for a review with findings")
+            effective["result"] = result
+            if _has_range_diff(effective):
+                def author_for(base, head):
+                    return core._implementation_receipt(path, record["repo"], record["ref"], aliases, base, head)
+
+                verified, _ = core._checked_range_diffs(rows[:n - 1], repo_dir, catalog, author_for, options)
+                core._check_range_diff(effective, verified, repo_dir, catalog, author_for, options)
+            if resolves := effective.get("resolves"):
+                ancestors, _ = core._review_delta_history(rows[:n - 1], effective.get("base"), delta) if delta else (set(), [])
+                examined = effective.get("base"), effective.get("head")
+                if result != "clean" or not examined[0] or effective.get("dirty"):
+                    raise ValueError("record --resolves with a clean result on a committed range")
+                candidates = {row.get("run_id"): row for row in rows[:n - 1]
+                              if row.get("base") and row.get("dirty") is False and row.get("result") != "clean"}
+                current_patch = None
+                for run in resolves:
+                    prior = candidates.get(run, {})
+                    previous_range = prior.get("base"), prior.get("head")
+                    if previous_range == examined or (previous_range[0] == examined[0] and previous_range[1] in ancestors):
+                        continue
+                    if prior:
+                        current_patch = current_patch or core._review_patch_id(repo_dir, *examined)
+                        if current_patch and core._review_patch_id(repo_dir, *previous_range) == current_patch:
+                            continue
+                    raise ValueError("pass an earlier findings run ID on the same or an equivalent range "
+                                     "or in the --delta-from chain on this base")
+            if result != "clean":
+                # A null map lets a later call classify this round with the same ID.
+                effective.setdefault("finding_classes", None)
+        if effective != previous:
+            effective["ts"] = previous.get("ts") or now.isoformat(timespec="seconds")
+            core._append_ledger(path, effective)
+        return n, effective
+
+
+def review_round_cmd(core, a):
+    core._begin(a)
+    review_fields = (a.result, a.head, a.reviewer, a.implementer, a.report, a.finding_class, a.base,
+                     a.delta_from, a.rebase_from is not None, a.evidence, a.dirty, a.resolves, a.from_report)
+    if a.text_only:
+        if a.run_id or a.self_review or any(review_fields):
+            core._action("use --text-only by itself or record a review run with its result and evidence")
+            return 1
+        core._action("diff-check the text and record the result in the PR")
+        return 0
+    if a.self_review and a.from_report:
+        core._action("use --from-report for an independent review round; record --self with a pass ID")
+        return 1
+    if a.self_review and any(review_fields):
+        core._action("record --self with a pass ID or record the independent review with its result and evidence")
+        return 1
+    if not a.run_id or not core.RUN_ID.fullmatch(a.run_id):
+        source = "the self-review pass" if a.self_review else "the independent reviewer run"
+        core._action(f"pass --run-id from {source}")
+        return 1
+    ap = core._opt_str(a, "assets") or core.def_assets()
+    assets = core._assets_at(ap)
+    aliases = core._repo_aliases(assets)
+    if a.repo is not None and not core._typed_process_field("Repo-name", a.repo.strip()):
+        core._action("pass a canonical name with --repo and a checkout with --repo-dir")
+        return 1
+    repo_dir = os.path.expanduser(a.repo_dir) if a.repo_dir is not None else core._default_repo_dir()
+    if a.repo_dir is not None and not os.path.isdir(repo_dir):
+        core._action("pass a readable repository directory with --repo-dir")
+        return 1
+    if a.repo_dir is not None:
+        repo_dir = core._default_repo_dir(repo_dir)
+    repo = core._log_repo(a, aliases, repo_dir)
+    if not repo:
+        core._action("pass --repo with the canonical repository name")
+        return 1
+    path = core._opt_str(a, "ledger") or core.def_ledger(ap)
+    use_local_policy = a.repo_dir is not None or a.repo is None or repo == core._log_repo(None, aliases, repo_dir)
+    policy = core._project_options(repo_dir) if use_local_policy else {}
+    options = _review_options(core, assets, policy)
+    self_limit = options["max_self_passes"]
+    now = core.get_now(core._opt_str(a, "now"))
+    gate = core._Gate(a, "review-round", a.ref, assets=assets, repo=repo, now=now)
+    try:
+        ref = core._review_checkout_ref(repo_dir, a.ref)
+        row = {"repo": repo, "ref": ref, "run_id": a.run_id}
+        if a.self_review:
+            row.update(event="self-review", role="implementer")
+        else:
+            if a.from_report and (a.result is not None or a.finding_class):
+                raise ValueError("use --from-report or --result and --finding-class")
+            result, counts = (_review_report_result(a.from_report) if a.from_report
+                              else (a.result, _review_finding_counts(a.finding_class)))
+            row.update(event="review-round", role="reviewer", **_review_identity(core, a, ap))
+            row.update(core._review_range(a, repo_dir))
+            if result is not None:
+                row["result"] = result
+            if counts:
+                row["finding_classes"] = counts
+            if a.resolves:
+                row["resolves"] = list(dict.fromkeys(a.resolves))
+        n, recorded = _record_review(
+            core, path, row, now, self_limit, aliases, repo_dir,
+            rebase_from=a.rebase_from, options=options,
+            catalog=lambda: core._range_diff_catalog(core._opt_str(a, "catalog") or core.DEF_CATALOG, ap),
+        )
+    except (OSError, UnicodeError):
+        core._action("restore ledger access before recording the review round")
+        return 1
+    except ValueError as exc:
+        core._action(str(exc))
+        return 1
+    return _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, row)
+
+
+def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, row):
+    if a.self_review:
+        print(f"self-review: {n}/{self_limit} for {ref}")
+        description = "cross-family review" if core._review_discovery(a) is None else "independent review"
+        core._action(f"stop self-review; request the {description}" if n >= self_limit
+                else f"continue self-review if needed or request the {description}")
+        return 0
+    print(f"round: {n}/{options['max_rounds']} for {ref}")
+    if recorded.get("family") and recorded.get("base"):
+        if core._review_discovery(a) is None:
+            print(f"review families: {recorded['author_family']} -> {recorded['family']}; run {a.run_id}")
+        else:
+            relation = _review_relation(recorded["author_family"], recorded["family"])
+            print(f"review relation: {relation}; run {a.run_id}")
+    if recorded.get("base"):
+        delta = recorded.get("delta_from")
+        scope = "delta" if delta else "full"
+        dirty = ", dirty tree" if recorded.get("dirty") else ""
+        if recorded.get("scope") == "range-diff":
+            print(f"evidence: {recorded['old_base']}..{recorded['old_head']} -> "
+                  f"{recorded['base']}..{recorded['head']} (range-diff)")
+        else:
+            print(f"evidence: {delta or recorded['base']}..{recorded['head']} ({scope}{dirty})")
+    outcome = _review_outcome(core, recorded, n, options)
+    gate.inputs = {"review": row, "options": options, "round": n}
+    if recorded.get("dirty") and outcome in ("clean", "nonblocking"):
+        gate.hold("dirty-range", "review the committed range from a clean tree before landing")
+        return 0
+    if outcome == "nonblocking":
+        gate.passed(manual="override" if recorded["finding_classes"].get("accepted-risk")
+                    and "accepted-risk" in options["after_cap_nonblocking"] else None)
+        counts = recorded["finding_classes"]
+        accepted = counts.get("accepted-risk", 0) if "accepted-risk" in options["after_cap_nonblocking"] else 0
+        issues = sum(counts.values()) - accepted
+        next_step = "run land-check" if options["cross_family_high_risk"] else "land"
+        core._action(f"file {issues} follow-up issue(s) and add {accepted} line(s) to Accepted risk in the PR body, then {next_step}")
+        return 0
+    actions = {
+        "clean": "review complete",
+        "classify": "classify remaining findings and rerun review-round with --finding-class and the same --run-id",
+        "redesign": "stop-and-redesign; report the finding and round evidence to the orchestrator",
+        "continue": "fix the findings and re-review the delta",
+    }
+    if outcome == "clean":
+        gate.passed()
+    else:
+        gate.hold(outcome)
+    core._action(actions[outcome])
+    return 0
+
+
+def _review_effective(core, attempt, catalog):
+    select, complete = attempt.get("select"), attempt.get("complete") or {}
+    if not select:
+        return None
+    value = core._parse_pme(complete.get("effective") or select.get("effective"), allow_slash=True)
+    if value and (model := core.resolve_implementer(catalog, value[1])):
+        return value[0], model
+    return None
+
+
+def _review_blocking_classes(value):
+    return (isinstance(value, list) and all(isinstance(kind, str) and kind in REVIEW_BLOCKING_CLASSES for kind in value)
+            and len(set(value)) == len(value))
+
+
+def _review_nonblocking_classes(value):
+    if not isinstance(value, list) or any(kind not in REVIEW_NONBLOCKING_CLASSES for kind in value):
+        return False
+    return "follow-up" in value and len(set(value)) == len(value)
+
+
+def _review_options(core, assets, policy):
+    project = core._map(policy.get("Review-options"))
+    scoped = core._map(core._map(project.get("by_harness")).get(getattr(assets, "harness", None)))
+    user_scope = getattr(assets, "scoped_review_requirement", None)
+    if user_scope is False and project.get("cross_family_high_risk") is True:
+        user_scope = None
+    requirement = scoped.get("cross_family_high_risk", user_scope)
+    global_requirement = core._process_option(project, "cross_family_high_risk",
+                                         core._preference(assets, "review.cross_family_high_risk"), False, core._BOOL)
+    return {
+        "max_rounds": core._process_option(project, "max_rounds", core._preference(assets, "review.max_rounds"), 3),
+        "stop_on_regression": core._process_option(project, "stop_on_regression", core._preference(assets, "review.stop_on_regression"), True, core._BOOL),
+        "after_cap_blocking": core._process_option(project, "after_cap_blocking", core._preference(assets, "review.after_cap_blocking"),
+                                              REVIEW_BLOCKING_CLASSES, _review_blocking_classes),
+        "after_cap_nonblocking": core._process_option(project, "after_cap_nonblocking", core._preference(assets, "review.after_cap_nonblocking"),
+                                                 REVIEW_NONBLOCKING_CLASSES, _review_nonblocking_classes),
+        "max_self_passes": core._process_option(project, "max_self_passes", core._preference(assets, "review.max_self_passes"), 2, core._RETRY_COUNT),
+        "cross_family_high_risk": global_requirement if requirement is None else requirement,
+        "scoped_cross_family_requirement": requirement,
+        "allow_authorized_exception": core._process_option(project, "allow_authorized_exception",
+                                                      core._preference(assets, "review.allow_authorized_exception"), False, core._BOOL),
+    }
+
+
+def _review_outcome(core, record, rounds, options):
+    result = record.get("result")
+    if result == "clean":
+        return "clean"
+    if result == "design-gap" or (result == "regression" and options["stop_on_regression"]):
+        return "redesign"
+    if rounds >= options["max_rounds"]:
+        if result in REVIEW_RESULTS and "finding_classes" in record:
+            counts = record["finding_classes"]
+            if counts is None or counts == {}:
+                return "classify"
+            if isinstance(counts, dict) and all(
+                kind in REVIEW_FINDING_CLASSES and core._POSITIVE_INT(count) for kind, count in counts.items()
+            ) and not any(kind in counts for kind in options["after_cap_blocking"]):
+                return "nonblocking"
+        return "redesign"
+    return "continue"
