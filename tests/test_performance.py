@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import re
 from pathlib import Path
 import shutil
 import statistics
@@ -172,7 +173,7 @@ class PerformanceGuard(unittest.TestCase):
 
     def test_suite_reports_wait_without_failing_the_cpu_budget(self):
         result = {
-            "count": 2, "cpu": 1.0, "metric": "suite CPU",
+            "count": 2, "cpu": 1.0, "metric": "suite CPU", "test_cpu": 1.0,
             "slow_wall": [(3.0, 0.1, "test_waiting")],
             "slow_cpu": [(0.9, 0.9, "test_computing")],
         }
@@ -180,7 +181,7 @@ class PerformanceGuard(unittest.TestCase):
             lines = []
             self.assertEqual(performance.report_suite(ROOT, 3.0, lines.append, lambda _: result), 0)
         self.assertIn("3.00 s wall minus CPU", lines[0])
-        self.assertIn("test_waiting", lines[1])
+        self.assertIn("test_waiting", lines[2])
         self.assertIn("wait does not fail", lines[-1])
 
         with patch.object(performance, "perf_counter", side_effect=[1.0, 5.0]):
@@ -189,6 +190,78 @@ class PerformanceGuard(unittest.TestCase):
         self.assertIn("CPU budget exceeded", lines[-1])
         self.assertIn("test_computing", lines[-1])
         self.assertNotIn("test_waiting", lines[-1])
+
+    @unittest.skipIf(performance.getrusage is None, "requires child CPU accounting")
+    def test_suite_measures_child_cpu_and_ranks_cpu_separately_from_wall(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "tests").mkdir()
+            (root / "tests/test_profile.py").write_text("""
+import subprocess
+import sys
+import time
+import unittest
+
+def burn(seconds):
+    started = time.process_time()
+    while time.process_time() - started < seconds:
+        pass
+
+class Profile(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        burn(0.1)
+
+    def test_burner(self):
+        subprocess.run([sys.executable, "-c", "import time\\n"
+                        "started = time.process_time()\\n"
+                        "while time.process_time() - started < 0.2: pass"], check=True)
+
+    def test_sleeper(self):
+        time.sleep(1.2)
+""", encoding="utf-8")
+            result = performance.run_suite(root, 1, 1)
+
+        self.assertGreaterEqual(result["cpu"], 0.28)
+        _, child_cpu, name = result["slow_cpu"][0]
+        self.assertGreaterEqual(child_cpu, 0.18)
+        self.assertEqual(name, "test_profile.Profile.test_burner")
+        self.assertEqual(result["slow_wall"][0][2], "test_profile.Profile.test_sleeper")
+        self.assertGreaterEqual(result["fixtures"][0][0], 0.09)
+        self.assertEqual(result["fixtures"][0][1], "class setup test_profile.Profile")
+
+    def test_suite_attributes_a_setup_dominated_cpu_overrun(self):
+        result = {
+            "count": 1, "cpu": 6.0, "metric": "suite CPU", "test_cpu": 1.0,
+            "slow_cpu": [(1.0, 1.0, "test_fast")],
+            "fixtures": [(4.0, "class setup example.Fixture")],
+        }
+        lines = []
+        self.assertEqual(performance.report_suite(ROOT, 5, lines.append, lambda _: result), 1)
+        self.assertIn("1.00 s in tests, 5.00 s outside tests", lines[1])
+        self.assertIn("class setup example.Fixture", lines[-1])
+        self.assertNotIn("test_fast", lines[-1])
+
+    def test_suite_uses_a_wall_budget_without_child_cpu_accounting(self):
+        with patch.object(performance, "getrusage", None), patch.object(performance, "process_time", return_value=1.0):
+            self.assertEqual(performance.suite_cpu(), 1.0)
+        result = {
+            "count": 1, "cpu": 1.0, "metric": "parent CPU", "test_cpu": 1.0,
+            "slow_wall": [(3.0, 1.0, "test_subprocess")],
+        }
+        lines = []
+        with patch.object(performance, "perf_counter", side_effect=[1.0, 5.0]):
+            self.assertEqual(performance.report_suite(ROOT, 3, lines.append, lambda _: result), 1)
+        self.assertIn("wall budget exceeded (child CPU unavailable)", lines[-1])
+        self.assertIn("test_subprocess", lines[-1])
+
+    def test_ci_unit_matrix_covers_every_shard_once(self):
+        workflow = (ROOT / ".github/workflows/validate.yml").read_text(encoding="utf-8")
+        matrices = re.findall(r"^ +shard: (\[.*\])$", workflow, re.MULTILINE)
+        self.assertEqual(len(matrices), 1, "expected one inline unit shard matrix")
+        shards = json.loads(matrices[0])
+        self.assertTrue(shards)
+        self.assertCountEqual(shards, [f"{index}/{len(shards)}" for index in range(1, len(shards) + 1)])
 
     def test_suite_shards_partition_discovery_by_test_id(self):
         def make_case(number):
