@@ -1,0 +1,385 @@
+"""Validate the catalog and assets used by the check command."""
+
+
+def _catalog_quirk_errors(core, c, errs):
+    if "quirks" in c:
+        if not isinstance(c["quirks"], dict):
+            errs.append("catalog quirks: must be a map of provider instance IDs or backends")
+        else:
+            for key, values in c["quirks"].items():
+                if not core.POOL_ID.fullmatch(key) or not isinstance(values, dict):
+                    errs.append(f"catalog quirks.{key}: expected a provider instance or backend map")
+                else:
+                    if "fast_quota_multiplier" in values and not core._valid_fast_multiplier(values["fast_quota_multiplier"]):
+                        errs.append(f"catalog quirks.{key}.fast_quota_multiplier: must be a positive finite number")
+                    if "standard_service_tiers" in values:
+                        names = values["standard_service_tiers"]
+                        if not isinstance(names, list) or not all(
+                                isinstance(name, str) and core._usage_module().TIER_ID.fullmatch(name) for name in names):
+                            errs.append(f"catalog quirks.{key}.standard_service_tiers: must be a list of tier names")
+                    if "t3_tier_option" in values:
+                        option = values["t3_tier_option"]
+                        if not isinstance(option, str) or not core._usage_module().TIER_ID.fullmatch(option):
+                            errs.append(f"catalog quirks.{key}.t3_tier_option: must be an option ID")
+    for key in ("refusal_patterns", "refusal_text_patterns"):
+        if key in c and not core._valid_refusal_patterns(c[key]):
+            errs.append(f"catalog {key}: expected a map of selectors to non-empty regex lists")
+
+
+def _catalog_model_errors(core, c, errs):
+    ids = set()
+    for m in c.get("models", []):
+        for k in ("id", "name", "family", "cost", "rating"):
+            if k not in m:
+                errs.append(f"model {m.get('id')}: missing {k}")
+        if m.get("id") in ids:
+            errs.append(f"duplicate {m['id']}")
+        ids.add(m.get("id"))
+        if m.get("cost") not in core.COST:
+            errs.append(f"{m.get('id')}: bad cost {m.get('cost')}")
+        if m.get("rating") == "rated" and not (
+            m.get("scores") and m.get("source") in (c.get("index_versions") or {})
+        ):
+            errs.append(f"{m['id']}: rated needs scores + known source")
+        if m.get("rating") == "estimated":
+            sc = m.get("scores")
+            if not isinstance(sc, dict) or not sc or any(
+                isinstance(v, bool) or not isinstance(v, (int, float)) for v in sc.values()
+            ):
+                errs.append(f"{m.get('id')}: estimated needs numeric scores (references/research-unrated.md)")
+        aliases = m.get("aliases")
+        if aliases is not None and (
+            not isinstance(aliases, list)
+            or not aliases
+            or any(not isinstance(x, str) or not x.strip() for x in aliases)
+        ):
+            errs.append(f"{m.get('id')}: aliases must be a non-empty list of strings")
+        if "context_window" in m and not core._POSITIVE_INT(m["context_window"]):
+            errs.append(f"{m.get('id')}: context_window must be a positive integer")
+        if "usage_usd_per_million" in m and not core._usage_module().valid_prices(m["usage_usd_per_million"]):
+            errs.append(f"{m.get('id')}: usage_usd_per_million must have non-negative uncached, cached, and output rates")
+        coord = m.get("coordinator")
+        if coord is not None and not isinstance(coord, bool):
+            errs.append(f"{m.get('id')}: coordinator must be true or false")
+
+
+def _harness_issues(core, loaded_assets, errs):
+    harness_errors, harness_notes = core._harness_config().configuration_issues(loaded_assets)
+    errs.extend(harness_errors)
+    if core._has_scoped_legacy_item_refs(loaded_assets):
+        errs.append(f"assets: {core._LEGACY_REFS_BASE_ONLY}")
+    if not harness_errors:
+        for harness in core._map(loaded_assets.get("harnesses")):
+            scoped = core._harness_config().effective_assets(loaded_assets, harness)
+            for path in core._invalid_preference_namespaces(scoped):
+                errs.append(f"assets harnesses.{harness}.preferences.{path}: must be a map")
+            for error in _process_preference_errors(core, scoped):
+                errs.append(error.replace("assets preferences.", f"assets harnesses.{harness}.preferences.", 1))
+    return harness_notes
+
+
+def _approval_issues(core, c, loaded_assets, errs):
+    unlisted_approvals, unknown_windows = set(), set()
+    provider_ids = {
+        p["id"] for p in loaded_assets.get("providers") or []
+        if isinstance(p, dict) and isinstance(p.get("id"), str)
+    }
+    for key, entries in core._approval_lists(loaded_assets).items():
+        for _, target, until, detail in core._approval_entries(c, key, entries):
+            if target is None:
+                errs.append(f"assets preferences.{key}: {detail}")
+                continue
+            if key == "approved_fast" or target.endswith(":*"):
+                provider = target.removesuffix(":*")
+                if provider not in provider_ids:
+                    unlisted_approvals.add(provider)
+            if isinstance(until, str) and (window := until.partition(":")[2]):
+                if not core._known_approval_window(loaded_assets, target, detail, window):
+                    unknown_windows.add(f"{key} {target} ({until})")
+    return unlisted_approvals, unknown_windows
+
+
+def _preference_errors(core, c, loaded_assets, errs):
+    uif = core._preference(loaded_assets, "ui_fallback")
+    if uif is not None and uif not in core.VALID_UI_FALLBACK:
+        errs.append(f"assets preferences.ui_fallback: bad value {uif} (expected {'|'.join(core.VALID_UI_FALLBACK)})")
+    ppu = core._preference(loaded_assets, "pay_per_use")
+    if ppu is not None and ppu not in core.VALID_PAY_PER_USE:
+        errs.append(f"assets preferences.pay_per_use: bad value {ppu} (expected {'|'.join(core.VALID_PAY_PER_USE)})")
+    bt = core._preference(loaded_assets, "below_tier")
+    if bt is not None and bt not in core.VALID_BELOW_TIER:
+        errs.append(f"assets preferences.below_tier: bad value {bt} (expected {'|'.join(core.VALID_BELOW_TIER)})")
+    nc = core._preference(loaded_assets, "new_conversations")
+    if nc is not None and nc not in core.VALID_NEW_CONVERSATIONS:
+        errs.append(
+            f"assets preferences.new_conversations: bad value {nc} (expected {'|'.join(core.VALID_NEW_CONVERSATIONS)})"
+        )
+    dc = core._preference(loaded_assets, "design_checkpoints")
+    if dc is not None and dc not in core.VALID_DESIGN_CHECKPOINTS:
+        errs.append(
+            f"assets preferences.design_checkpoints: bad value {dc} "
+            f"(expected {'|'.join(core.VALID_DESIGN_CHECKPOINTS)})"
+        )
+    family = core._preference(loaded_assets, "implementer_family")
+    if family is not None and not core._catalog_family(c, family):
+        errs.append("assets preferences.implementer_family: expected a catalog family or null")
+    ev = core._preference(loaded_assets, "evidence")
+    if ev is not None and (
+        isinstance(ev, bool)
+        or not isinstance(ev, (str, list, dict))
+        or (isinstance(ev, str) and not ev.strip())
+        or (isinstance(ev, (list, dict)) and not ev)
+    ):
+        errs.append(
+            f"assets preferences.evidence: bad value {ev} (expected non-empty string, list, or map)"
+        )
+    uct = core._preference(loaded_assets, "usage_cache_ttl_seconds")
+    if uct is not None and (isinstance(uct, bool) or not isinstance(uct, (int, float)) or uct < 0):
+        errs.append(f"assets preferences.usage_cache_ttl_seconds: bad value {uct} (expected number >= 0)")
+    lhh = core._preference(loaded_assets, "land_hold_hours")
+    if lhh is not None and (isinstance(lhh, bool) or not isinstance(lhh, (int, float)) or lhh < 0):
+        errs.append(f"assets preferences.land_hold_hours: bad value {lhh} (expected number >= 0)")
+    lt = core._preference(loaded_assets, "low_threshold")
+    if lt is not None and (isinstance(lt, bool) or not isinstance(lt, (int, float)) or not (0 < lt <= 100)):
+        errs.append(f"assets preferences.low_threshold: bad value {lt} (expected number in (0, 100])")
+    et = core._preference(loaded_assets, "exhausted_threshold")
+    if et is not None and (isinstance(et, bool) or not isinstance(et, (int, float)) or not (0 < et <= 100)):
+        errs.append(f"assets preferences.exhausted_threshold: bad value {et} (expected number in (0, 100])")
+    if (
+        isinstance(lt, (int, float))
+        and not isinstance(lt, bool)
+        and isinstance(et, (int, float))
+        and not isinstance(et, bool)
+        and lt > et
+    ):
+        errs.append(
+            f"assets preferences: low_threshold ({lt}) must not exceed exhausted_threshold ({et})"
+        )
+    for path in core._invalid_preference_namespaces(loaded_assets):
+        errs.append(f"assets preferences.{path}: must be a map")
+    errs.extend(_process_preference_errors(core, loaded_assets))
+
+
+def _orchestrator_preference_errors(core, loaded_assets, errs):
+    ot = core._preference(loaded_assets, "orchestrator.tiers")
+    ome = core._preference(loaded_assets, "orchestrator.max_effort")
+    od = core._preference(loaded_assets, "orchestrator.defaults")
+    oe = core._preference(loaded_assets, "orchestrator.max_escalations")
+    ol = core._preference(loaded_assets, "orchestrator.ladder")
+    if ot is not None and not isinstance(ot, dict):
+        errs.append("assets preferences.orchestrator.tiers: must be a map")
+    elif isinstance(ot, dict):
+        for k, v in ot.items():
+            if core._parse_orch_tier_key(k) is None:
+                errs.append(f"assets preferences.orchestrator.tiers: bad key {k} (expected 0|1|2)")
+            if not (isinstance(v, str) and v in core.FLOORS):
+                errs.append(f"assets preferences.orchestrator.tiers[{k}]: bad tier {v} (expected T1|T2|T3|T4)")
+    if ome is not None and not (isinstance(ome, str) and ome in core.ORCH_EFFORTS):
+        errs.append(f"assets preferences.orchestrator.max_effort: bad value {ome} (expected {'|'.join(core.ORCH_EFFORTS)})")
+    if od is not None and not isinstance(od, dict):
+        errs.append("assets preferences.orchestrator.defaults: must be a map")
+    elif isinstance(od, dict):
+        for k, v in od.items():
+            if not isinstance(k, str) or not k.strip():
+                errs.append(f"assets preferences.orchestrator.defaults: bad provider key {k!r}")
+            if not (isinstance(v, str) and v in core.ORCH_EFFORTS):
+                errs.append(f"assets preferences.orchestrator.defaults[{k}]: bad effort {v} (expected {'|'.join(core.ORCH_EFFORTS)})")
+    if oe is not None and (isinstance(oe, bool) or not isinstance(oe, int) or not (0 <= oe <= 3)):
+        errs.append(f"assets preferences.orchestrator.max_escalations: bad value {oe} (expected int 0..3)")
+    if ol is not None and ol != "auto":
+        if not isinstance(ol, list) or not ol:
+            errs.append(f"assets preferences.orchestrator.ladder: bad value {ol} (expected auto or list of provider:model@effort)")
+        else:
+            for idx, item in enumerate(ol):
+                if not core._parse_pme(item):
+                    errs.append(f"assets preferences.orchestrator.ladder[{idx}]: bad value {item} (expected provider:model@effort)")
+
+
+def _phase_and_escalation_errors(core, loaded_assets, errs):
+    ouf, ope = core._preference(loaded_assets, "orchestrator.unflagged_findings"), core._preference(loaded_assets, "orchestrator.phase_effort")
+    if ouf is not None and not (core._is_int(ouf) and ouf >= 1):
+        errs.append(f"assets preferences.orchestrator.unflagged_findings: bad value {ouf} (expected int >= 1)")
+    if ope is not None and ope not in ("on", "off"):
+        errs.append(f"assets preferences.orchestrator.phase_effort: bad value {ope} (expected on|off)")
+    ef, em = core._preference(loaded_assets, "escalation.findings"), core._preference(loaded_assets, "escalation.max")
+    if ef is not None and not (core._is_int(ef) and ef >= 1):
+        errs.append(f"assets preferences.escalation.findings: bad value {ef} (expected int >= 1)")
+    if em is not None and not (core._is_int(em) and 0 <= em <= 3):
+        errs.append(f"assets preferences.escalation.max: bad value {em} (expected int 0..3)")
+
+
+def _provider_errors(core, loaded_assets, now, errs):
+    for p in loaded_assets.get("providers", []) or []:
+        if "id" not in p:
+            errs.append("assets: provider without id")
+        if "manual_reset" in p and not isinstance(p["manual_reset"], bool):
+            errs.append(f"assets {p.get('id')}: manual_reset must be true or false")
+        if p.get("effort_key") is not None and (not isinstance(p.get("effort_key"), str) or not p.get("effort_key").strip()):
+            errs.append(f"assets {p.get('id')}: effort_key must be a non-empty string")
+        groups = p.get("groups")
+        if groups is not None:
+            if not isinstance(groups, list):
+                errs.append(f"assets {p.get('id')}: groups must be a list")
+            else:
+                for g in groups:
+                    if not isinstance(g, dict) or not g.get("name"):
+                        errs.append(f"assets {p.get('id')}: group missing name")
+                        continue
+                    if g.get("models") is not None and not isinstance(g.get("models"), list):
+                        errs.append(f"assets {p.get('id')} group {g.get('name')}: models must be a list")
+                    em = g.get("exhausted_models")
+                    if em is not None and (not isinstance(em, dict) or any(core.parse_time(v, now) is None for v in em.values())):
+                        errs.append(f"assets {p.get('id')} group {g.get('name')}: exhausted_models must map model ids to timestamps")
+
+
+def _followup_errors(core, c, loaded_assets, errs):
+    followups = loaded_assets.get("followups")
+    if followups is not None:
+        if not isinstance(followups, list):
+            errs.append("assets followups: must be a list")
+        else:
+            for idx, fu in enumerate(followups):
+                if not isinstance(fu, dict):
+                    errs.append(f"assets followups[{idx}]: must be a map")
+                    continue
+                for req_k in ("kind", "ref", "needs"):
+                    if not fu.get(req_k):
+                        errs.append(f"assets followups[{idx}]: missing {req_k}")
+                if fu.get("kind") and fu.get("kind") not in core.VALID_FOLLOWUP_KINDS:
+                    errs.append(
+                        f"assets followups[{idx}].kind: bad value {fu.get('kind')} "
+                        f"(expected {'|'.join(core.VALID_FOLLOWUP_KINDS)})"
+                    )
+                for stamp in ("recorded_at", "seen_at"):
+                    if stamp in fu and not core._ts({"ts": fu[stamp]}, require_offset=True):
+                        errs.append(f"assets followups[{idx}].{stamp}: expected ISO time with an offset")
+                for flag in ("on_recovery", "fail_on_low"):
+                    if flag in fu and not isinstance(fu.get(flag), bool):
+                        errs.append(f"assets followups[{idx}].{flag}: must be true or false")
+                needs_val = str(fu.get("needs") or "").strip()
+                if needs_val.lower().startswith("provider:"):
+                    parts = [p.strip() for p in needs_val[len("provider:"):].split("/") if p.strip()]
+                    if len(parts) not in (2, 3):
+                        errs.append(
+                            f"assets followups[{idx}].needs: bad value {needs_val} "
+                            "(expected provider:<id>/<tier|model> or provider:<id>/<group>/<tier>)"
+                        )
+                elif needs_val.startswith("!"):
+                    fam, _, tier = needs_val[1:].lower().partition("/")
+                    if fam not in {str(m.get("family") or "").lower() for m in c.get("models", [])} or tier.upper() not in core.FLOORS:
+                        errs.append(
+                            f"assets followups[{idx}].needs: bad value {needs_val} (expected !<family>/<tier>: a catalog family and T1-T4)"
+                        )
+
+
+def _check_assets(core, ap, c, now, errs):
+    loaded_assets = core._read_assets(ap) or {}
+    errs.extend(core._provider_choice_errors(ap, loaded_assets))
+    harness_notes, unlisted_approvals, unknown_windows = [], set(), set()
+    if isinstance(loaded_assets, dict):
+        harness_notes = _harness_issues(core, loaded_assets, errs)
+        unlisted_approvals, unknown_windows = _approval_issues(core, c, loaded_assets, errs)
+        _preference_errors(core, c, loaded_assets, errs)
+        _orchestrator_preference_errors(core, loaded_assets, errs)
+        _phase_and_escalation_errors(core, loaded_assets, errs)
+    else:
+        errs.append("assets: must be a map")
+        loaded_assets = {}
+    _provider_errors(core, loaded_assets, now, errs)
+    _followup_errors(core, c, loaded_assets, errs)
+    if "compat" in loaded_assets:
+        errs.append("assets compat: removed in 0.14.0 (legacy repo policy is no longer supported); delete the key")
+    return loaded_assets, harness_notes, unlisted_approvals, unknown_windows
+
+
+def _process_preference_errors(core, assets):
+    retro = core._PROCESS_MAPS["Retro"]
+    fields = (
+        ("dispatch.verify", core._preference(assets, "dispatch.verify"), core._DISPATCH_VERIFY.__contains__, "check or off"),
+        ("context.refresh_tokens", core._preference(assets, "context.refresh_tokens"),
+         lambda v: v == "auto" or core._POSITIVE_INT(v), "positive integer, auto, or null"),
+        ("context.refresh_percent", core._preference(assets, "context.refresh_percent"), core._CONTEXT_PERCENT, "integer from 1 to 100 or null"),
+        ("select.early_handback_limit", core._preference(assets, "select.early_handback_limit"), core._NONNEGATIVE_INT, "non-negative integer"),
+        ("select.early_handback_window_hours", core._preference(assets, "select.early_handback_window_hours"), core._POSITIVE_INT, "positive integer"),
+        ("refusal.patterns", core._preference(assets, "refusal.patterns"), core._valid_refusal_patterns, "map of selectors to non-empty regex lists"),
+        ("refusal.text_patterns", core._preference(assets, "refusal.text_patterns"), core._valid_refusal_patterns, "map of selectors to non-empty regex lists"),
+        ("followups.expire_after_days", core._preference(assets, "followups.expire_after_days"), core._NONNEGATIVE_INT, "non-negative integer"),
+        ("supervision.report_progress", core._preference(assets, "supervision.report_progress"),
+         core._PROCESS_MAPS["Supervision"]["report_progress"], "on-state-change or always"),
+        ("release.notify", core._preference(assets, "release.notify"),
+         core._PROCESS_MAPS["Release"]["notify"], "active-only, all, or none"),
+        ("ledger.repo_aliases", core._preference(assets, "ledger.repo_aliases"), core._repo_alias_map, "map of old names to canonical repo names"),
+        ("ledger.daily_min_ratio", core._preference(assets, "ledger.daily_min_ratio"), core._RATIO, "number in [0, 1]"),
+        ("ledger.daily_min_baseline_rows", core._preference(assets, "ledger.daily_min_baseline_rows"), core._POSITIVE_INT, "positive integer"),
+        ("ledger.daily_timezone", core._preference(assets, "ledger.daily_timezone"), core._timezone_valid, "local or an IANA time zone"),
+        ("ledger.friction_default_category", core._preference(assets, "ledger.friction_default_category"), core._FRICTION_CATEGORY, "friction category"),
+        ("ledger.friction_default_severity", core._preference(assets, "ledger.friction_default_severity"), core._FRICTION_SEVERITY, "P0 through P3"),
+        ("usage.flag_unapproved_fast", core._preference(assets, "usage.flag_unapproved_fast"), core._BOOL, "boolean"),
+        ("ledger.usage_enabled", core._preference(assets, "ledger.usage_enabled"), core._BOOL, "boolean"),
+        ("ledger.usage_source_bytes", core._preference(assets, "ledger.usage_source_bytes"), core._POSITIVE_INT, "positive integer"),
+        ("ledger.usage_max_rows", core._preference(assets, "ledger.usage_max_rows"), core._POSITIVE_INT, "positive integer"),
+        ("ledger.usage_live_seconds", core._preference(assets, "ledger.usage_live_seconds"), core._NONNEGATIVE_INT, "non-negative integer"),
+        ("ledger.session_export_skip_ratio", core._preference(assets, "ledger.session_export_skip_ratio"), core._RATIO, "number in [0, 1]"),
+        ("ledger.context_unknown_window_ratio", core._preference(assets, "ledger.context_unknown_window_ratio"), core._RATIO, "number in [0, 1]"),
+        ("history.quality_events", core._preference(assets, "history.quality_events"), core._BOOL, "boolean"),
+        ("history.quality_window_minutes", core._preference(assets, "history.quality_window_minutes"), core._POSITIVE_INT, "positive integer"),
+        ("history.quality_min_turns", core._preference(assets, "history.quality_min_turns"), core._POSITIVE_INT, "positive integer"),
+        ("history.quality_signals", core._preference(assets, "history.quality_signals"),
+         lambda value: core._usage_module().valid_quality_signals(value), "map of event.field.value selectors to quality signal names"),
+        ("tick.interval_minutes", core._preference(assets, "tick.interval_minutes"), core._POSITIVE_INT, "positive integer"),
+        ("tick.jitter_seconds", core._preference(assets, "tick.jitter_seconds"), core._NONNEGATIVE_INT, "non-negative integer"),
+        ("tick.stall_minutes", core._preference(assets, "tick.stall_minutes"), core._POSITIVE_INT, "positive integer"),
+        ("tick.stall_minutes_by_work_type", core._preference(assets, "tick.stall_minutes_by_work_type"), core._stall_bounds,
+         "map of work types to positive minutes"),
+        ("tick.max_quiet_ticks", core._preference(assets, "tick.max_quiet_ticks"), core._POSITIVE_INT, "positive integer"),
+        ("tick.pr_hold_hours", core._preference(assets, "tick.pr_hold_hours"), core._POSITIVE_INT, "positive integer"),
+        ("tick.signal_timeout_seconds", core._preference(assets, "tick.signal_timeout_seconds"), core._POSITIVE_INT, "positive integer"),
+        ("tick.signals", core._preference(assets, "tick.signals"), core._signal_map, "map of names to non-empty lists of strings"),
+        ("workspace.branch_prefix", core._preference(assets, "workspace.branch_prefix", "work/"),
+         lambda v: core._workspace_ref(v + "item") if isinstance(v, str) else False, "valid Git branch prefix"),
+        ("workspace.base", core._preference(assets, "workspace.base", "HEAD"), core._workspace_ref, "Git ref or HEAD"),
+        ("workspace.root", core._preference(assets, "workspace.root"), core._workspace_root, "absolute or ~/ path, or null"),
+        ("workspace.pr_commands", core._preference(assets, "workspace.pr_commands", {}),
+         core._workspace_pr_commands, "map of forge hosts to PR command argv"),
+        ("review.max_rounds", core._preference(assets, "review.max_rounds"), core._POSITIVE_INT, "positive integer"),
+        ("review.stop_on_regression", core._preference(assets, "review.stop_on_regression"), core._BOOL, "boolean"),
+        ("review.after_cap_blocking", core._preference(assets, "review.after_cap_blocking"), core._review_blocking_classes,
+         "list of distinct regression-vs-base, security, or data-loss classes"),
+        ("review.after_cap_nonblocking", core._preference(assets, "review.after_cap_nonblocking"), core._review_nonblocking_classes,
+         "list containing follow-up and optionally accepted-risk"),
+        ("review.max_self_passes", core._preference(assets, "review.max_self_passes"), core._RETRY_COUNT, "non-negative integer"),
+        ("review.cross_family_high_risk", core._preference(assets, "review.cross_family_high_risk"), core._BOOL, "boolean"),
+        ("review.allow_authorized_exception", core._preference(assets, "review.allow_authorized_exception"), core._BOOL, "boolean"),
+        ("review.authorized_exceptions", core._preference(assets, "review.authorized_exceptions"),
+         lambda values: isinstance(values, list) and all(core._authorized_review_exception(row) for row in values),
+         "list of approved repository, item, range and approval links"),
+        ("review.legacy_item_refs", core._preference(assets, "review.legacy_item_refs", {}),
+         lambda value: core._legacy_item_refs(value) is not None, "map of canonical forge items to unique legacy repository and ref pairs"),
+        ("review.signal", core._preference(assets, "review.signal", "none"), core._review_signal, "status:<context>, label:<name>, or none"),
+        ("review.attest", core._preference(assets, "review.attest"), core._PROCESS_CHOICES["Review-attest"].__contains__, "reviewer or orchestrator-with-run-id"),
+        ("relative_reset_lag_minutes", core._preference(assets, "relative_reset_lag_minutes"), core._NONNEGATIVE_INT, "non-negative integer"),
+        ("quota_reset_timezone", core._preference(assets, "quota_reset_timezone"), core._quota_reset_zone, "IANA time zone or null"),
+        ("refusal.retries", core._preference(assets, "refusal.retries"), core._RETRY_COUNT, "non-negative integer"),
+        ("refusal.reword_first", core._preference(assets, "refusal.reword_first"), core._BOOL, "boolean"),
+        ("refusal.max_families", core._preference(assets, "refusal.max_families"), core._POSITIVE_INT, "positive integer"),
+        ("rebalance", core._preference(assets, "rebalance"), core._PROCESS_CHOICES["Rebalance"].__contains__, "auto, suggest, or off"),
+        ("worker_self_review", core._preference(assets, "worker_self_review"), core._PROCESS_CHOICES["Worker-self-review"].__contains__, "none, cheap, or full"),
+        ("owner_language", core._preference(assets, "owner_language"), core._LANGUAGE, "language tag or null"),
+        ("report_acks", core._preference(assets, "report_acks"), core._BOOL, "boolean"),
+        ("prod_changes", core._preference(assets, "prod_changes"), core._PROCESS_CHOICES["Prod-changes"].__contains__, "delegate, direct-on-incident, or ask"),
+        ("prod_window_override", core._preference(assets, "prod_window_override"), core._PROCESS_CHOICES["Prod-window-override"].__contains__, "ask or allow"),
+        ("retro.max_groups_per_day", core._preference(assets, "retro.max_groups_per_day"), retro["max_groups_per_day"], "positive integer"),
+        ("retro.gate_manual_clear_ratio", core._preference(assets, "retro.gate_manual_clear_ratio"), core._RATIO, "number in [0, 1]"),
+        ("retro.gate_min_resolved", core._preference(assets, "retro.gate_min_resolved"), core._POSITIVE_INT, "positive integer"),
+        ("retro.min_gap_hours", core._preference(assets, "retro.min_gap_hours"), retro["min_gap_hours"], "non-negative integer"),
+        ("retro.bypass_severity", core._preference(assets, "retro.bypass_severity"), retro["bypass_severity"], ", ".join(core.RETRO_BYPASS)),
+    )
+    board = ((f"board.{key}", value, core._BOARD_OPTIONS[key][1], core._BOARD_OPTIONS[key][2])
+             for key, value in core._board_preferences(assets).items())
+    surface = ((f"surface.{key}", value, core._PROCESS_MAPS["Surface"][key],
+                "boolean" if isinstance(core.SURFACE_DEFAULTS[key], bool) else "positive integer")
+               for key, value in core._surface_preferences(assets).items())
+    return [f"assets preferences.{key}: expected {expected}" for key, value, valid, expected in (*fields, *board, *surface)
+            if (value is not None or key in ("review.signal", "review.legacy_item_refs",
+                                            "workspace.base", "workspace.branch_prefix", "workspace.pr_commands"))
+            and not valid(value)]

@@ -15,20 +15,28 @@ def load_sources(root, scripts):
 
 
 def knob_registry(sources, scripts, name):
-    for source, tree in sources.items():
-        node = next((n for n in tree.body if isinstance(n, ast.Assign) and any(
-            isinstance(t, ast.Name) and t.id == name for t in n.targets)), None)
-        if node is None:
-            continue
-        try:
-            keys = ast.literal_eval(node.value)
-        except (ValueError, SyntaxError) as exc:
-            raise ValueError(f"{source}:{node.lineno}: {name} must list unique literal keys") from exc
-        if (not isinstance(keys, (list, tuple)) or not keys
-                or not all(isinstance(key, str) and key for key in keys) or len(keys) != len(set(keys))):
-            raise ValueError(f"{source}:{node.lineno}: {name} must list unique literal keys")
-        return set(keys)
-    raise ValueError(f"{scripts} is missing {name}")
+    definitions = [
+        (source, node)
+        for source, tree in sources.items()
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id == name for target in node.targets)
+        and not isinstance(node.value, (ast.Name, ast.Attribute))
+    ]
+    if not definitions:
+        raise ValueError(f"{scripts} is missing {name}")
+    if len(definitions) != 1:
+        locations = ", ".join(f"{source}:{node.lineno}" for source, node in definitions)
+        raise ValueError(f"{name} must have exactly one literal definition: {locations}")
+    source, node = definitions[0]
+    try:
+        keys = ast.literal_eval(node.value)
+    except (ValueError, SyntaxError) as exc:
+        raise ValueError(f"{source}:{node.lineno}: {name} must list unique literal keys") from exc
+    if (not isinstance(keys, (list, tuple)) or not keys
+            or not all(isinstance(key, str) and key for key in keys) or len(keys) != len(set(keys))):
+        raise ValueError(f"{source}:{node.lineno}: {name} must list unique literal keys")
+    return set(keys)
 
 
 def raw_preference_owner(node):
