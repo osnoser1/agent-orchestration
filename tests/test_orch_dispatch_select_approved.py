@@ -1,0 +1,469 @@
+import contextlib
+import concurrent.futures
+import io
+import json
+import os
+import tempfile
+import threading
+import unittest
+from unittest import mock
+
+from tests._isolation import isolate_module, run_cli
+from tests._orch_test_support import CATALOG_PATH, ORCH, _write, orch
+
+setUpModule = isolate_module
+
+
+class TestManualResetAndApprovedEmergency(unittest.TestCase):
+    SOL = "codex:gpt-6-2-sol"
+    OPUS = "claudeAgent:claude-opus-5-5"
+    NOW = "2026-11-20T21:00:00Z"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.assets = os.path.join(tmp.name, "assets.yaml")
+        self.catalog = orch.load_file(CATALOG_PATH)
+        self.config = {
+            "preferences": {},
+            "providers": [
+                {"id": "codex", "status": "low", "used_percent": 93},
+                {"id": "claudeAgent", "policy": "preserve", "used_percent": 25},
+            ],
+        }
+
+    def cli(self, command, *args):
+        lines = [f"preferences: {json.dumps(self.config['preferences'])}", "providers:"]
+        for provider in self.config["providers"]:
+            lines.append(f"  - id: {provider['id']}")
+            for key, value in provider.items():
+                if key != "id":
+                    lines.append(f"    {key}: {json.dumps(value)}")
+        _write(self.assets, "\n".join(lines) + "\n")
+        proc = run_cli(
+            ORCH, command, "--assets", self.assets, "--now", self.NOW, *args,
+            capture_output=True, text=True,
+        )
+        self.assertEqual(proc.stderr, "")
+        return proc.returncode, proc.stdout
+
+    def selection(self, complexity, *args, command="select"):
+        return self.cli(command, "--role", "implementer", "--available", f"{self.SOL},{self.OPUS}",
+                        "--complexity", complexity, "--risk", "medium", *args)
+
+    def test_low_manual_reset_pool_ranks_as_normal_but_keeps_status(self):
+        rc, out = self.selection("hard")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("dispatch claudeAgent/", out)
+        self.config["providers"][0]["manual_reset"] = True
+        rc, out = self.selection("hard", "--full")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("dispatch codex/", out)
+        self.assertIn("status low", out)
+        rc, out = self.selection("hard", "--fail-on-low")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("dispatch claudeAgent/", out)
+
+    def test_manual_reset_select_names_fallback(self):
+        self.config["providers"][0].update(status="exhausted", manual_reset=True)
+        rc, out = self.selection("hard")
+        self.assertEqual(rc, 3, out)
+        self.assertIn("manual reset for codex", out)
+        self.assertIn("orch.py status codex ok", out)
+        self.assertIn("dispatch claudeAgent/", out)
+        self.assertEqual(sum(line.startswith("action:") for line in out.splitlines()), 1)
+
+    def test_select_skips_reset_if_anthropic_wins_ui_or_family_preference(self):
+        self.config["providers"][0].update(status="exhausted", manual_reset=True)
+        available = f"{self.SOL},{self.OPUS},claudeAgent:claude-sonnet-5-5"
+        for preference in (("--ui",), ("--prefer-family", "anthropic")):
+            with self.subTest(preference=preference):
+                rc, out = self.cli("select", "--role", "implementer",
+                                   "--complexity", "standard", "--risk", "medium",
+                                   "--available", available, *preference)
+                self.assertEqual(rc, 0, out)
+                self.assertIn("dispatch claudeAgent/", out)
+                self.assertNotIn("manual reset", out)
+
+    def test_select_skips_reset_if_cross_family_reviewer_wins(self):
+        self.config["providers"][0].update(status="exhausted", manual_reset=True)
+        rc, out = self.cli(
+            "select", "--role", "reviewer", "--implementer", "gpt-6-2-sol",
+            "--complexity", "standard", "--risk", "medium",
+            "--available", f"{self.SOL},{self.OPUS},claudeAgent:claude-sonnet-5-5",
+        )
+        self.assertEqual(rc, 0, out)
+        self.assertIn("dispatch reviewer claudeAgent/", out)
+        self.assertNotIn("manual reset", out)
+
+    def test_select_asks_only_if_reset_provider_has_no_usable_tier_model(self):
+        self.config["providers"][0].update(status="ok", manual_reset=True, groups=[
+            {"name": "sol", "models": ["gpt-6-2-sol"], "status": "exhausted"},
+        ])
+        rc, out = self.selection("hard")
+        self.assertEqual(rc, 3, out)
+        self.assertIn("clear the reset group's or model's exhaustion", out)
+        rc, out = self.cli("select", "--complexity", "hard", "--risk", "medium",
+                           "--available", f"{self.SOL},codex:claude-opus-5-5,{self.OPUS}")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("dispatch codex/", out)
+
+    def test_exhaust_manual_reset_names_fallback(self):
+        self.config["providers"][0]["manual_reset"] = True
+        rc, out = self.selection("hard", "codex", "limit reached", command="exhaust")
+        self.assertEqual(rc, 3, out)
+        self.assertIn("manual reset for codex", out)
+        self.assertIn("if the user declines or does not respond, dispatch claudeAgent/", out)
+        self.assertEqual(orch.load_file(self.assets)["providers"][0]["status"], "exhausted")
+        self.assertEqual(sum(line.startswith("action:") for line in out.splitlines()), 1)
+
+    def test_approved_effort_meets_t4_and_respects_caps_and_model_gate(self):
+        self.config["providers"][0]["manual_reset"] = True
+        rc, out = self.selection("frontier")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("dispatch claudeAgent/", out)
+        self.config["preferences"]["approved_emergency"] = ["gpt-6-2-sol@max", "gpt-6-2-astra@max"]
+        rc, out = self.selection("frontier")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("dispatch codex/gpt-6-2-sol @ max", out)
+        rows, _, _ = orch.candidates(self.catalog, self.config, [self.SOL, "codex:gpt-6-2-astra"],
+                                     57, orch.FLOORS, orch.get_now(self.NOW), max_effort="xhigh")
+        self.assertEqual(rows, [])
+        astra = next(m for m in self.catalog["models"] if m["id"] == "gpt-6-2-astra")
+        astra.update(rating="rated", scores={"max": 100})
+        rows, _, _ = orch.candidates(self.catalog, self.config, ["codex:gpt-6-2-astra"],
+                                     0, orch.FLOORS, orch.get_now(self.NOW))
+        self.assertEqual(rows, [])
+
+    def test_reviewer_uses_approved_tier_meeting_effort(self):
+        args = ("--role", "reviewer", "--complexity", "frontier", "--risk", "medium",
+                "--implementer", "claude-sonnet-5-5", "--available", f"{self.SOL},{self.OPUS}")
+        rc, out = self.cli("select", *args)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("dispatch reviewer claudeAgent/", out)
+        self.config["preferences"]["approved_emergency"] = ["gpt-6-2-sol@max"]
+        rc, out = self.cli("select", *args)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("dispatch reviewer codex/gpt-6-2-sol @ max", out)
+
+    def test_escalate_approved_effort_dispatches_without_asking(self):
+        args = ("--current", self.SOL + "@xhigh", "--cause", "rework", "--ref", "PR-1", "--dry-run")
+        rc, out = self.selection("frontier", *args, command="escalate")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("claudeAgent/claude-opus-5-5 @ xhigh", out)
+        self.config["preferences"]["approved_emergency"] = ["gpt-6-2-sol@max"]
+        rc, out = self.selection("frontier", *args, command="escalate")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("-> codex/gpt-6-2-sol @ max", out)
+        self.assertNotIn("ask the user once", out)
+
+    def test_check_rejects_unknown_model_and_non_emergency_effort(self):
+        self.config["preferences"]["approved_emergency"] = ["unknown@max", "gpt-6-2-sol@high"]
+        rc, out = self.cli("check")
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("unknown@max", out)
+        self.assertIn("gpt-6-2-sol@high", out)
+
+    def test_model_and_provider_approvals_unlock_rated_models_in_scope(self):
+        astra = next(m for m in self.catalog["models"] if m["id"] == "gpt-6-2-astra")
+        astra.update(rating="rated", scores={"high": 80, "max": 100})
+        self.config["providers"].append({"id": "codex-other", "family": "openai"})
+        pairs = ["codex:gpt-6-2-astra", "codex-other:gpt-6-2-astra"]
+        now = orch.get_now(self.NOW)
+        for grant, expected in (("codex:*", pairs[:1]), ("gpt-6-2-astra", pairs)):
+            self.config["preferences"]["approved_emergency"] = [grant]
+            rows, _, _ = orch.candidates(self.catalog, self.config, pairs, 90, orch.FLOORS, now)
+            self.assertEqual([row["pair"] for row in rows], expected)
+            self.assertTrue(all(row["effort"] == "max" for row in rows))
+        astra["rating"] = "unrated"
+        rows, notes, _ = orch.candidates(self.catalog, self.config, pairs, 0, orch.FLOORS, now)
+        self.assertEqual(rows, [])
+        self.assertIn("unrated -> research once", notes[0])
+
+    def test_offset_approvals_expire_at_the_boundary_and_probe_prunes_them(self):
+        self.config["providers"] = [{"id": "pool", "family": "openai"}]
+        grants = ["gpt-6-2-sol@max", {"target": "pool:*", "until": "2026-11-20T16:00:00-05:00"}]
+        self.config["preferences"].update(approved_emergency=grants, below_tier="wait")
+        rc, out = self.cli("probe")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("expired approval: approved_emergency pool:*", out)
+        prefs = orch.load_file(self.assets)["preferences"]
+        self.assertEqual(prefs, {"approved_emergency": grants[:1], "below_tier": "wait"})
+        self.assertTrue(out.splitlines()[-1].startswith("action:"))
+
+    def test_reset_approval_is_pinned_before_probe_replaces_the_sample(self):
+        self.config["providers"] = [{"id": "codex", "probe": {"kind": "codex"}}]
+        self.config["preferences"]["approved_emergency"] = [{"target": "codex:*", "until": "reset"}]
+        args = ("--complexity", "frontier", "--risk", "medium", "--available", self.SOL)
+        rc, out = self.cli("select", *args)
+        self.assertNotIn(" @ max ", out)
+        self.assertIn("note: approved_emergency codex:* (reset) is pending; run probe", out)
+        first = "2026-11-20T22:00:00+00:00"
+        second = "2026-11-21T03:00:00+00:00"
+
+        def run_probe(reset, now):
+            with mock.patch.object(orch, "probe_codex", return_value=(
+                {"used_percent": 10, "window": "5h", "resets_at": reset}, None,
+            )), contextlib.redirect_stdout(io.StringIO()) as output:
+                rc = orch.probe(orch.build_parser().parse_args(["probe", "--assets", self.assets, "--now", now]))
+            self.assertEqual(rc, 0, output.getvalue())
+            return output.getvalue()
+
+        run_probe(first, self.NOW)
+        prefs = orch.load_file(self.assets)["preferences"]
+        self.assertEqual(prefs["approved_emergency"][0]["until"], first)
+        # The CLI fixture rewrites its input between calls. Use the recorded sample for this selection.
+        self.config = orch.load_file(self.assets)
+        rc, out = self.cli("select", *args)
+        self.assertEqual(rc, 0, out)
+        self.assertIn(" @ max ", out)
+        self.assertNotIn("is pending", out)
+        self.assertIn("expired approval: approved_emergency codex:*", run_probe(second, first))
+        self.assertEqual(orch.load_file(self.assets)["preferences"]["approved_emergency"], [])
+
+    def test_group_resets_scope_model_approvals_and_provider_wildcards(self):
+        near = "2026-11-20T21:10:00+00:00"
+        far = "2026-11-20T22:00:00+00:00"
+        self.config["providers"] = [{"id": "relay", "groups": [
+            {"name": "A", "models": ["gpt-6-2-sol"], "windows": [{"resets_at": far}]},
+            {"name": "B", "models": ["claude-opus-5-5"], "resets_at": near},
+        ]}]
+        now = orch.get_now("2026-11-20T21:30:00Z")
+        for target, expected in (("gpt-6-2-sol@max", 1), ("relay:*", 0)):
+            self.config["preferences"]["approved_emergency"] = [{"target": target, "until": "reset"}]
+            rc, out = self.cli("probe")
+            self.assertEqual(rc, 0, out)
+            saved = orch.load_file(self.assets)
+            rows, _, _ = orch.candidates(self.catalog, saved, ["relay:gpt-6-2-sol"],
+                                         57, orch.FLOORS, now)
+            self.assertEqual(len(rows), expected)
+
+    def test_probe_binds_new_grants_after_replacing_stale_observations(self):
+        self.config["providers"][0].update(
+            service_tier="fast-when-approved", resets_at="2026-11-20T20:00:00Z", window="5h",
+        )
+        self.config["preferences"].update(
+            approved_emergency=[{"target": "codex:*", "until": "reset"}],
+            approved_fast=[{"target": "codex", "until": "reset:7d"}],
+        )
+        args = ("--complexity", "frontier", "--risk", "low", "--available", self.SOL)
+        rc, out = self.cli("select", *args)
+        self.assertNotIn("dispatch codex/", out)
+        soon = "2026-11-20T22:00:00+00:00"
+        later = "2026-11-21T03:00:00+00:00"
+        windows = [{"used_percent": 10, "window": label, "resets_at": deadline}
+                   for label, deadline in (("5h", soon), ("7d", later))]
+        with mock.patch.object(orch, "probe_codex", return_value=({**windows[0], "windows": windows}, None)):
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                rc = orch.probe(orch.build_parser().parse_args(["probe", "--assets", self.assets, "--now", self.NOW]))
+        self.assertEqual(rc, 0, output.getvalue())
+        self.assertNotIn("expired approval", output.getvalue())
+        self.config = orch.load_file(self.assets)
+        prefs = self.config["preferences"]
+        self.assertEqual(prefs["approved_emergency"][0]["until"], soon)
+        self.assertEqual(prefs["approved_fast"][0]["until"], later)
+        rc, out = self.cli("select", *args)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("service_tier=fast", out)
+        # The short-window expiry must not move to the still-future weekly boundary.
+        res = orch.candidates(self.catalog, self.config, [self.SOL], 57, orch.FLOORS, orch.get_now(soon))
+        self.assertEqual(res[0], [])
+
+    def test_named_reset_waits_for_its_window(self):
+        self.config["providers"] = [{"id": "pool", "window": "5h", "resets_at": "2026-11-20T22:00:00Z"}]
+        grants = [{"target": "pool:*", "until": "reset:7d"}]
+        self.config["preferences"]["approved_emergency"] = grants
+        rc, out = self.cli("probe")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(orch.load_file(self.assets)["preferences"]["approved_emergency"], grants)
+
+    def test_check_warns_about_unlisted_provider_approval_targets(self):
+        self.config["preferences"].update(approved_emergency=["missing:*", "codex:*"],
+                                         approved_fast=[{"target": "missing", "until": "reset:7d"}])
+        rc, out = self.cli("check")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("warning:", out)
+        self.assertIn("missing", out)
+        self.assertNotIn("codex", out)
+        self.assertTrue(out.splitlines()[-1].startswith("ok:"))
+
+    def test_check_warns_only_about_unknown_windows_for_the_grants_scope(self):
+        self.config["providers"] = [
+            {"id": "pool-a", "groups": [
+                {"name": "one", "models": ["gpt-6-2-sol"], "windows": [{"window": "2h"}]},
+                {"name": "two", "models": ["claude-opus-5-5"], "windows": [{"window": "3h"}]},
+            ]},
+            {"id": "pool-b", "windows": [{"window": "4h"}]},
+        ]
+        self.config["preferences"].update(
+            approved_emergency=[{"target": "gpt-6-2-sol@max", "until": until}
+                                for until in ("reset:weekly", "reset:120m", "reset:3h")],
+            approved_fast=[{"target": "pool-a", "until": until}
+                           for until in ("reset:3h", "reset:4h", "reset:7days")],
+        )
+        rc, out = self.cli("check")
+        self.assertEqual(rc, 0, out)
+        warnings = [line for line in out.splitlines() if line.startswith("warning: unknown approval reset")]
+        self.assertEqual(len(warnings), 1, out)
+        for label in ("approved_emergency gpt-6-2-sol@max (reset:3h)",
+                      "approved_fast pool-a (reset:4h)", "approved_fast pool-a (reset:7days)"):
+            self.assertIn(label, warnings[0])
+        self.assertEqual(warnings[0].count("(reset:"), 3, out)
+
+    def test_select_reports_only_pending_grants_that_change_its_decision(self):
+        catalog = os.path.join(os.path.dirname(self.assets), "catalog.yaml")
+        with open(CATALOG_PATH, encoding="utf-8") as original:
+            _write(catalog, original.read().replace("codex: {fast_quota_multiplier: 2.5, standard_service_tiers: [default, standard, flex, auto], t3_tier_option: serviceTier}",
+                                                   "pool-a: {fast_quota_multiplier: 2.5}\n  pool-b: {fast_quota_multiplier: 2.5}"))
+        self.config["providers"] = [
+            {"id": "pool-a", "service_tier": "fast-when-approved", "policy": "normal"},
+            {"id": "pool-b", "service_tier": "fast-when-approved", "policy": "preserve"},
+            {"id": "pool-c", "pay_per_use": True},
+        ]
+        self.config["preferences"].update(
+            approved_fast=[{"target": pool, "until": "reset:5h"} for pool in ("pool-a", "pool-b")],
+            approved_emergency=[{"target": "pool-c:*", "until": "reset"}],
+        )
+        rc, out = self.cli("select", "--catalog", catalog, "--complexity", "standard", "--risk", "low",
+                           "--available", "pool-a:gpt-6-2-sol,pool-b:gpt-6-2-sol,pool-c:gpt-6-2-astra")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out.count("is pending; run probe"), 1, out)
+        self.assertIn("note: approved_fast pool-a (reset:5h) is pending", out)
+        self.assertIn("dispatch pool-a/gpt-6-2-sol", out.splitlines()[-1])
+        self.assertIn("service_tier=default", out.splitlines()[-1])
+        self.assertEqual(orch.load_file(self.assets)["preferences"], self.config["preferences"])
+
+    def test_custom_pool_multiplier_is_used_by_select_and_log(self):
+        catalog = os.path.join(os.path.dirname(self.assets), "catalog.yaml")
+        with open(CATALOG_PATH, encoding="utf-8") as original:
+            _write(catalog, original.read().replace("codex: {fast_quota_multiplier: 2.5, standard_service_tiers: [default, standard, flex, auto], t3_tier_option: serviceTier}",
+                                                    "pool-a: {fast_quota_multiplier: 3.2}"))
+        self.config["providers"] = [
+            {"id": "pool-a", "family": "openai", "service_tier": "fast-when-approved",
+             "resets_at": "2026-11-20T22:00:00Z"},
+            {"id": "pool-b", "family": "openai", "service_tier": "fast-when-approved",
+             "resets_at": "2026-11-20T23:00:00Z"},
+        ]
+        self.config["preferences"]["approved_fast"] = [
+            {"target": "pool-a", "until": "reset"},
+        ]
+        rc, out = self.cli("probe", "--catalog", catalog)
+        self.assertEqual(rc, 0, out)
+        self.config = orch.load_file(self.assets)
+        for provider, tier in (("pool-a", "fast, quota_multiplier=3.2"), ("pool-b", "default")):
+            rc, out = self.cli("select", "--catalog", catalog, "--complexity", "standard", "--risk", "low",
+                               "--available", f"{provider}:gpt-6-2-sol")
+            self.assertEqual(rc, 0, out)
+            self.assertIn(f"(service_tier={tier})", out.splitlines()[-1])
+        ledger = os.path.join(os.path.dirname(self.assets), "decision.jsonl")
+        rc, out = self.cli("log", "--catalog", catalog, "--ledger", ledger, "--event", "select", "--repo", "demo",
+                           "--complexity", "standard", "--risk", "low", "--provider", "pool-b",
+                           "--model", "gpt-6-2-sol", "--effort", "low", "--effective", "pool-a:gpt-6-2-sol@low",
+                           "--service-tier", "fast")
+        self.assertEqual(rc, 0, out)
+        with open(ledger, encoding="utf-8") as fh:
+            self.assertEqual(json.load(fh)["quota_multiplier"], 3.2)
+
+    def test_probe_expires_both_grant_types_in_block_yaml_and_keeps_siblings(self):
+        deadline = "2026-11-20T16:00:00-05:00"
+        _write(self.assets, f"""version: 1
+preferences:
+  approved_emergency: # owner approvals
+  - gpt-6-2-sol@max
+  # A one-time grant.
+  - target: "pool:*"
+    until: {deadline}
+  # Keep this separator.
+  below_tier: wait # keep this setting
+  approved_fast: [{{target: pool, until: {deadline}}}]
+providers:
+  - id: pool
+    service_tier: fast-when-approved
+""")
+        p = run_cli(ORCH, "probe", "--assets", self.assets, "--now", self.NOW, capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(p.stdout.count("expired approval:"), 2)
+        self.assertEqual(orch.load_file(self.assets)["preferences"],
+                         {"approved_emergency": ["gpt-6-2-sol@max"], "below_tier": "wait", "approved_fast": []})
+        with open(self.assets, encoding="utf-8") as fh:
+            source = fh.read()
+        self.assertIn("approved_emergency: # owner approvals", source)
+        self.assertIn("  # Keep this separator.\n  below_tier: wait # keep this setting", source)
+
+    def test_expiry_write_keeps_a_concurrent_provider_update(self):
+        _write(self.assets, """preferences:
+  approved_emergency: [{target: "pool:*", until: 2026-11-20T20:00:00Z}]
+providers:
+  - id: pool
+    status: ok
+""")
+        now = orch.get_now(self.NOW)
+        writing, proceed = threading.Event(), threading.Event()
+        atomic_text = orch._atomic_text
+
+        def hold_expiry_write(path, source):
+            if "approved_emergency: []" in source and not writing.is_set():
+                writing.set()
+                if not proceed.wait(5):
+                    raise TimeoutError("test did not release the expiry write")
+            atomic_text(path, source)
+
+        with mock.patch.object(orch, "_atomic_text", side_effect=hold_expiry_write):
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+                expiry = executor.submit(orch._refresh_approvals, self.assets, self.catalog, now)
+                self.assertTrue(writing.wait(5))
+                status = executor.submit(orch.edit_provider, self.assets, "pool", {"status": "low"}, now)
+                try:
+                    status.result(timeout=0.5)
+                except concurrent.futures.TimeoutError:
+                    pass
+                finally:
+                    proceed.set()
+                status.result()
+                expiry.result()
+        config = orch.load_file(self.assets)
+        self.assertEqual(config["providers"][0]["status"], "low")
+        self.assertEqual(config["preferences"]["approved_emergency"], [])
+
+    def test_check_validates_approval_shape_deadline_and_service_tier(self):
+        self.config["providers"][0]["service_tier"] = "turbo"
+        self.config["preferences"].update(
+            approved_emergency=[{"target": "codex:*", "until": "2026-11-20T22:00:00"},
+                                {"target": "codex:*", "expiry": "reset"}, "missing:**",
+                                {"target": "codex:*", "until": "reset:"}],
+            approved_fast=[{"target": "codex", "until": None}],
+        )
+        rc, out = self.cli("check")
+        self.assertEqual(rc, 1, out)
+        for detail in ("ISO 8601", "expiry", "missing:**", "approved_fast", "service_tier"):
+            self.assertIn(detail, out)
+        self.assertTrue(out.splitlines()[-1].startswith("error:"))
+
+    def test_fast_dispatch_and_ledger_keep_effective_tier_and_multiplier(self):
+        self.config["providers"][0]["service_tier"] = "fast-when-approved"
+        self.config["preferences"]["approved_fast"] = [{"target": "codex", "until": "2026-11-20T22:00:00Z"}]
+        args = ("--complexity", "standard", "--risk", "low", "--available", self.SOL)
+        rc, out = self.cli("select", *args)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("service_tier=fast", out.splitlines()[-1])
+        self.assertIn("quota_multiplier=2.5", out.splitlines()[-1])
+
+        ledger = os.path.join(os.path.dirname(self.assets), "decision.jsonl")
+        common = ("--repo", "demo", "--ref", "work", "--ledger", ledger)
+        rc, out = self.cli("log", "--event", "select", *common, "--complexity", "standard", "--risk", "low",
+                           "--provider", "codex", "--model", "gpt-6-2-sol", "--effort", "medium", "--service-tier", "fast")
+        self.assertEqual(rc, 0, out)
+        rc, out = self.cli("log", "--event", "complete", *common, "--outcome", "ok")
+        self.assertEqual(rc, 0, out)
+        with open(ledger, encoding="utf-8") as fh:
+            rows = [json.loads(line) for line in fh]
+        self.assertEqual([(row["service_tier"], row["quota_multiplier"]) for row in rows], [("fast", 2.5)] * 2)
+
+        self.config["preferences"]["approved_fast"][0]["until"] = self.NOW
+        rc, out = self.cli("select", *args)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("service_tier=default", out.splitlines()[-1])
+        self.config["providers"][0]["service_tier"] = "fast"
+        rc, out = self.cli("select", *args)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("service_tier=fast", out.splitlines()[-1])

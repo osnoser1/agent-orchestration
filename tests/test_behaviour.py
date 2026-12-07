@@ -168,7 +168,7 @@ class ReplayTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             skill = Path(folder) / "skill"
             shutil.copytree(SKILL, skill)
-            script = skill / "scripts/orch_core.py"
+            script = skill / "scripts/orch_dispatch_select.py"
             original = script.read_text(encoding="utf-8")
             revised = original.replace("queue only this step until {when}", "hold the whole batch until {when}", 1)
             self.assertNotEqual(revised, original)

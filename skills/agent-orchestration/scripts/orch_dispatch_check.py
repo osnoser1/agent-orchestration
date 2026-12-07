@@ -1,0 +1,238 @@
+"""Dispatch observations, verification and ledger records."""
+
+import json
+import os
+import re
+import sys
+
+
+_DISPATCH_FIELDS = ("provider", "model", "effort", "service_tier")
+
+
+_DISPATCH_VERIFY = ("check", "off")
+
+
+def _dispatch_expected(core, value):
+    if value.startswith("@"):
+        try:
+            receipt = core._map(core._read_json(os.path.expanduser(value[1:])))
+        except (OSError, ValueError, RecursionError):
+            raise ValueError("pass a readable JSON select receipt with --expected @FILE") from None
+        if receipt.get("event") != "select":
+            raise ValueError("pass a select ledger row with --expected @FILE")
+        selection = receipt.get("requested")
+        if selection is None:
+            provider, model, effort = (_dispatch_value(receipt.get(key)) for key in _DISPATCH_FIELDS[:3])
+            selection = f"{provider}:{model}@{effort}" if all((provider, model, effort)) else None
+        tier = receipt.get("service_tier", "default")
+    else:
+        selection, _, tier = value.partition(",")
+        tier = tier or "default"
+    parsed = core._parse_pme(selection, allow_slash=True)
+    if not parsed or tier not in core.SERVICE_TIERS:
+        raise ValueError("pass --expected P:M@E[,default|fast] or --expected @RECEIPT")
+    return dict(zip(_DISPATCH_FIELDS, (*parsed, tier)))
+
+
+def _dispatch_flags(a):
+    return {key: getattr(a, key) for key in (*_DISPATCH_FIELDS, "executed_model") if getattr(a, key) is not None}
+
+
+def _dispatch_observed(core, a, catalog, assets, harness):
+    flags = _dispatch_flags(a)
+    if a.observed is None:
+        return flags
+    if flags:
+        raise ValueError("pass --observed FILE|- or the observed setting flags")
+    try:
+        data = json.load(sys.stdin) if a.observed == "-" else core._read_json(os.path.expanduser(a.observed))
+    except (OSError, ValueError, RecursionError):
+        raise ValueError("pass a readable JSON object with --observed FILE or --observed -") from None
+    if not isinstance(data, dict):
+        raise ValueError("pass one JSON object with the worker's observed settings")
+    adapter = getattr(assets, "adapters", {}).get("dispatch", harness)
+    return core._harness_config().dispatch_observation(
+        adapter, data, lambda provider: core._effort_option_key(assets, provider) if isinstance(provider, str) else None,
+        lambda provider: core._provider_quirk(catalog, assets, provider, "t3_tier_option") if isinstance(provider, str) else None,
+    )
+
+
+def _dispatch_value(raw):
+    if isinstance(raw, str) and raw.strip() and raw.isprintable() and raw.strip().casefold() not in ("unknown", "unverified"):
+        return raw.strip()
+    return None
+
+
+def _dispatch_model_resolver(core, catalog):
+    resolve = core._catalog_model_resolver(catalog)
+
+    def resolve_snapshot(mid, *, allow_prefixes=True):
+        model, ambiguous = resolve(mid, allow_prefixes=allow_prefixes)
+        if model or ambiguous:
+            return model, ambiguous
+        base = re.sub(r"-(?:20[0-9]{6}|20[0-9]{2}-[0-9]{2}-[0-9]{2})$", "", mid)
+        return resolve(base, allow_prefixes=allow_prefixes) if base != mid else (None, False)
+
+    return resolve_snapshot
+
+
+def _dispatch_spend(core, a, catalog, assets, now, selection, expected, resolve):
+    provider, mid, effort, tier = (selection[key] for key in _DISPATCH_FIELDS)
+    pool = core._provider_config(assets, provider)
+    if pool.get("policy") == "avoid":
+        yield "provider_policy"
+    if pool.get("pay_per_use") and not (selection == expected and a.pay_per_use_approved
+                                       and core._preference(assets, "pay_per_use", "never") == "ask"):
+        yield "pay_per_use"
+    model, _, _ = core._resolve_offer_model(resolve, mid, pool)
+    eligible, gated = core._emergency_access(catalog, assets, model, provider, now)
+    if (model is not None and not eligible) or effort in gated:
+        yield "approved_emergency"
+    if core._is_fast_tier(catalog, assets, provider, tier) and not core._fast_approved(catalog, assets, provider, now):
+        yield "approved_fast"
+
+
+def _dispatch_reconfigure(core, harness, catalog, assets, raw, target, denied):
+    if denied:
+        return "rerun select before reconfiguring the same thread; then rerun dispatch-check with fresh evidence"
+    command = "reconfigure the same thread using the harness model controls"
+    provider, model, effort, tier = (target[key] for key in _DISPATCH_FIELDS)
+    thread = raw.get("worker")
+    if harness == "t3" and isinstance(thread, str) and len(thread) <= 120 and core.RUN_ID.fullmatch(thread):
+        effort_key = core._effort_option_key(assets, provider)
+        options = core._t3_selection_options(catalog, assets, provider, effort_key, effort, tier) if effort_key else []
+        if len(options) == 2:
+            params = {"threadId": thread, "modelSelection": {"instanceId": provider, "model": model, "options": options}}
+            payload = json.dumps(params, separators=(",", ":"))
+            if len(payload) <= 240:
+                command = "call t3_thread_configure " + payload
+    return f"{command}; then rerun dispatch-check with fresh evidence"
+
+
+def _check_dispatch(core, a, ap, assets, now, harness, *, worker=None, run=None):
+    if harness and harness != core._CURRENT_HARNESS:
+        assets = core._harness_config().effective_assets(core._read_assets(ap), harness)
+    mode = core._preference(assets, "dispatch.verify", "check")
+    if mode == "off":
+        return mode, [], [], None, None
+    if mode != "check":
+        raise ValueError("set preferences.dispatch.verify to check or off")
+    expected = _dispatch_expected(core, a.expected)
+    try:
+        catalog = core.load_catalog_with_local(a.catalog or core.DEF_CATALOG, ap)
+    except (OSError, ValueError):
+        raise ValueError("restore the selection catalog before checking dispatch") from None
+    raw = _dispatch_observed(core, a, catalog, assets, harness)
+    if any(bound and reported and bound != reported for bound, reported in
+           ((worker, raw.get("worker")), (run, raw.get("run")))):
+        raise ValueError("use an observation for the recorded worker and run")
+    reported = {key: _dispatch_value(raw.get(key)) for key in _DISPATCH_FIELDS}
+    executed = _dispatch_value(raw.get("executed_model"))
+    reported["model"] = executed or reported["model"]
+    if effort := reported["effort"]:
+        reported["effort"] = "xhigh" if core.norm(effort) in ("extra-high", "x-high") else effort.casefold()
+    if tier := reported["service_tier"]:
+        provider = reported["provider"] or expected["provider"]
+        reported["service_tier"] = ("default" if not core._is_fast_tier(catalog, assets, provider, tier)
+                                    else "fast" if tier.casefold() in ("priority", "fast") else tier.casefold())
+    target = expected.copy()
+    expected["provider"] = core._pool_id(assets, expected["provider"])
+    if reported["provider"]:
+        observed_provider = reported["provider"]
+        reported["provider"] = core._pool_id(assets, observed_provider)
+        if reported["provider"] == expected["provider"]:
+            target["provider"] = observed_provider
+    resolve = _dispatch_model_resolver(core, catalog)
+    if reported["model"]:
+        for selection in (expected, reported):
+            model, _ = resolve(selection["model"], allow_prefixes=executed is not None)
+            if model:
+                selection["model"] = model["id"]
+    missing = [key for key in _DISPATCH_FIELDS if reported[key] is None]
+    effective = {**expected, **{key: value for key, value in reported.items() if value is not None}}
+    mismatches = [key for key in _DISPATCH_FIELDS if effective[key] != expected[key]]
+    denied = list(_dispatch_spend(core, a, catalog, assets, now, expected, expected, resolve))
+    if expected["service_tier"] == "fast" and "approved_fast" not in denied:
+        if core._service_tier(catalog, assets, expected["provider"], now)[0] != "fast":
+            denied.append("service_tier_policy")
+    if mismatches:
+        mismatches.extend(reason for reason in _dispatch_spend(core, a, catalog, assets, now, effective, expected, resolve)
+                          if reason not in denied)
+    mismatches.extend(denied)
+    gate_inputs = {"expected": expected, "reported": reported, "harness": harness,
+                   "spend": [core._preference(assets, "approved_fast"), core._preference(assets, "approved_emergency"),
+                             core._preference(assets, "pay_per_use")],
+                   "metered_approved": core._opt_bool(a, "pay_per_use_approved")}
+    if core._opt_bool(a, "resumed") and mismatches:
+        recovery = _dispatch_reconfigure(core, harness, catalog, assets, raw, target, denied)
+        return "mismatch", mismatches, missing, recovery, gate_inputs
+    task = raw.get("task")
+    cancel = None
+    if harness == "t3" and isinstance(task, str) and len(task) <= 120 and core.RUN_ID.fullmatch(task):
+        cancel = "call task_cancel " + json.dumps({"taskId": task}, separators=(",", ":"))
+    elif (harness == "t3" and isinstance(thread := raw.get("launch_thread"), str)
+          and len(thread) <= 120 and core.RUN_ID.fullmatch(thread)):
+        params = {"threadId": thread, "stop": True}
+        if isinstance(raw.get("run"), str) and len(raw["run"]) <= 120 and core.RUN_ID.fullmatch(raw["run"]):
+            params["runId"] = raw["run"]
+        cancel = "call t3_thread_interrupt " + json.dumps(params, separators=(",", ":"))
+    return ("mismatch" if mismatches else "unverified" if missing else "ok"), mismatches, missing, cancel, gate_inputs
+
+
+def _dispatch_result(core, a, ap, assets, now, check, ref, *, request=None, repo=None, success=None):
+    result, mismatches, missing, recovery, gate_inputs = check
+    aliases = core._repo_aliases(assets)
+    repo = core._alias_repo(core._repo_key(repo), aliases) if repo else core._log_repo(a, aliases)
+    gate = core._Gate(a, "dispatch-check", ref, assets=assets, repo=repo, now=now)
+    gate.inputs = gate_inputs
+    fields = mismatches or missing
+    print(f"dispatch-check: {result}" + (f" ({', '.join(fields)})" if fields else ""))
+    if result == "off":
+        gate.passed(manual="override")
+        return 0, success or "none; dispatch verification is off"
+    if result == "mismatch":
+        gate.hold("spend-approval" if set(mismatches) & {"approved_fast", "approved_emergency", "pay_per_use"} else "settings-mismatch")
+    elif result == "ok":
+        gate.passed()
+    row = {"event": "dispatch-check", "ts": now.isoformat(timespec="seconds"),
+           "repo": repo,
+           "ref": core._clean_ref(ref), "result": result, "mismatches": mismatches, "missing": missing}
+    if request:
+        row["request"] = request
+    retry = "restore ledger access and rerun the same check"
+    recorded = True
+    try:
+        core._append_ledger(a.ledger or core.def_ledger(ap), row, tuple(key for key in row if key != "ts") if request else ())
+    except (OSError, UnicodeError):
+        recorded = False
+    if result == "mismatch":
+        decision = recovery
+        if not core._opt_bool(a, "resumed"):
+            stop = recovery or "stop the worker using the harness cancellation control"
+            replace = ("remove the stopped assignment from the item (see supervision.md#confirm-stop-before-replacement), "
+                       "then rerun select and reserve a new dispatch step" if request else "rerun select and redispatch")
+            decision = f"{stop}; confirm it stopped, then {replace}"
+        return 3, decision if recorded else f"{decision}; {retry}"
+    if not recorded:
+        return 1, retry
+    if result == "unverified":
+        return 0, "record the unverified settings in the report"
+    return 0, success or "none; dispatch verified"
+
+
+def dispatch_check_cmd(core, a):
+    core._begin(a)
+    ap = a.assets or core.def_assets()
+    assets, now = core._assets_at(ap), core.get_now(a.now)
+    try:
+        if not a.ref.strip() or not a.ref.isprintable():
+            raise ValueError("pass a single-line item label with --ref")
+        check = _check_dispatch(core, a, ap, assets, now, core._CURRENT_HARNESS)
+    except core._harness_config().ProviderConfigurationError:
+        raise
+    except ValueError as exc:
+        core._action(str(exc))
+        return 1
+    rc, decision = _dispatch_result(core, a, ap, assets, now, check, a.ref)
+    core._action(decision)
+    return rc
