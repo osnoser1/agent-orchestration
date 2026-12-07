@@ -19,6 +19,14 @@ class TestGatePolicy(GateTelemetryFixture, unittest.TestCase):
         command = ("prod-check", "--target", "prod.example", "--landed", "--observation-until", END)
         self.assertIn("observe until", self.cli(*command, now=START, rc=3))
         self.assertIn("delegate with production scope", self.cli(*command, now=END))
+        self.assertEqual(self.gate_reasons("prod-check"), ["observation-window", "resolved-changed"])
+
+    def test_window_approval_resolves_as_override(self):
+        command = ("prod-check", "--target", "prod.example", "--landed", "--observation-until", END)
+        self.cli(*command, rc=3)
+        self.cli(*command, "--window-approved")
+
+        self.assertEqual(self.gate_reasons("prod-check"), ["observation-window", "resolved-override"])
 
     def test_change_approval_resolves_as_override(self):
         with (self.root / "AGENTS.md").open("a") as policy:
