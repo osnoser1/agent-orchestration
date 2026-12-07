@@ -53,7 +53,6 @@ Output caps lists at 10 by default. Use `--full` for every detail. `<command> --
 """
 import argparse, fnmatch, glob, hashlib, json, os, re, shutil, subprocess, sys, tempfile
 from collections import Counter
-from statistics import median
 from difflib import SequenceMatcher, get_close_matches
 import io
 import posixpath
@@ -63,12 +62,80 @@ import stat
 import uuid
 from contextlib import contextmanager, redirect_stderr, suppress
 from datetime import datetime, timedelta, timezone, date
-from functools import lru_cache
+from functools import lru_cache, partial
 from importlib.util import module_from_spec, spec_from_file_location
 from typing import Literal, NamedTuple, Optional, TypedDict
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+@lru_cache(maxsize=None)
+def _ledger_module(name):
+    spec = spec_from_file_location(name, os.path.join(HERE, name + ".py"))
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _ledger_writes():
+    return _ledger_module("orch_ledger_writes")
+
+
+_ledger = _ledger_module("orch_ledger")
+_ledger_log = _ledger_module("orch_ledger_log")
+_ledger_reports = _ledger_module("orch_ledger_reports")
+
+
+class _CoreGlobals:
+    def __getattr__(self, name):
+        try:
+            return globals()[name]
+        except KeyError:
+            raise AttributeError(name) from None
+
+
+_ledger_core = _CoreGlobals()
+VALID_ROLES = _ledger.VALID_ROLES
+QUALITY_CLAIM_EVENTS = _ledger.QUALITY_CLAIM_EVENTS
+NON_ATTEMPT_EVENTS = _ledger.NON_ATTEMPT_EVENTS
+NOTE_MAX = _ledger.NOTE_MAX
+_PROMPTISH = _ledger._PROMPTISH
+_SECRETISH = _ledger._SECRETISH
+_PATHISH = _ledger._PATHISH
+_file_lock = _ledger._file_lock
+_clean_ref = _ledger._clean_ref
+_ledger_ref_key = _ledger._ledger_ref_key
+_append_ledger = _ledger._append_ledger
+_append_usage = _ledger._append_usage
+_ledger_entries = _ledger._ledger_entries
+_entry_role = _ledger._entry_role
+_clean_note = _ledger._clean_note
+_repo_key = _ledger._repo_key
+_suspicious_repo = _ledger._suspicious_repo
+_repo_alias_map = _ledger._repo_alias_map
+_ledger_attempt = _ledger._ledger_attempt
+_shown = _ledger._shown
+_ts = _ledger._ts
+_alias_repo = _ledger._alias_repo
+read_ledger_refs = _ledger.read_ledger_refs
+_ledger_zone = _ledger._ledger_zone
+_timezone_valid = _ledger._timezone_valid
+LOG_EVENTS = _ledger.LOG_EVENTS
+_append_tier_friction = _ledger._append_tier_friction
+_append_quality_claims = _ledger._append_quality_claims
+_usage_rows = _ledger._usage_rows
+def_ledger = partial(_ledger.def_ledger, _ledger_core)
+_repo_aliases = partial(_ledger_log._repo_aliases, _ledger_core)
+_log_repo = partial(_ledger_log._log_repo, _ledger_core)
+log_cmd = partial(_ledger_log.log_cmd, _ledger_core)
+_report_ledger_gaps = partial(_ledger_reports._report_ledger_gaps, _ledger_core)
+_report_ledger_drops = partial(_ledger_reports._report_ledger_drops, _ledger_core)
+_ledger_audit_action = _ledger_reports._ledger_audit_action
+ledger_check_cmd = partial(_ledger_reports.ledger_check_cmd, _ledger_core)
+history_cmd = partial(_ledger_reports.history_cmd, _ledger_core)
+
+
 DEF_CATALOG = os.path.join(HERE, "..", "catalog.yaml")
 ANTHROPIC_USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 DEFAULT_LOW_THRESHOLD = 85
@@ -88,12 +155,10 @@ VALID_BELOW_TIER = ("stage", "wait", "proceed")
 VALID_PAY_PER_USE = ("never", "ask")
 VALID_NEW_CONVERSATIONS = ("ask", "allow")
 VALID_DESIGN_CHECKPOINTS = ("ask", "delegate")
-LOG_EVENTS = ("select", "complete", "friction", "retro")
 SERVICE_TIERS = ("default", "fast")
 SERVICE_TIER_POLICIES = (*SERVICE_TIERS, "fast-when-approved")
 VALID_OUTCOMES = ("ok", "failed", "quota", "stall", "rework", "incomplete")
 VALID_SURFACES = ("subagent", "conversation")
-VALID_ROLES = ("implementer", "reviewer", "orchestrator")
 DEFAULT_SELECT_ROLE = "implementer"
 DEFAULT_REFUSAL_ROLE = "reviewer"
 DEFAULT_GITHUB_MERGE_METHOD = "squash"
@@ -113,7 +178,6 @@ VALID_FOLLOWUP_KINDS = ("ui-review", "preferred-review", "resume")
 RESUME_MARGIN = timedelta(minutes=2)
 STALE_INSTALL_DAYS = 7
 RETRO_CATEGORIES = ("navigation", "automated-checks", "coding-standards", "agents-md", "tool-economy", "no-ops", "information-access", "refusal", "unknown")
-FRICTION_ALIASES = {"instructions": "agents-md"}
 FAILURE_CATEGORIES = {"infra": "no-ops", "tool": "tool-economy", "refusal": "refusal"}
 CONTEXT_REFRESH_PERCENT = 75
 EARLY_HANDBACK_LIMIT = 2
@@ -122,7 +186,6 @@ SEVERITIES = ("P0", "P1", "P2", "P3")
 RETRO_MIN_ROWS = 3  # minimum new friction rows when the configured severity bypass does not apply
 RETRO_DAILY_CAP = 3  # default shared filing and dispatch cap per repo
 RETRO_START_TIMEOUT = timedelta(hours=6)
-NOTE_MAX = 160
 SURFACE_DEFAULTS = {
     "delegate_high_risk": False,
     "orchestrator_min_phases": 3,
@@ -161,8 +224,6 @@ PREFERENCE_KEYS = (
     "relative_reset_lag_minutes", "quota_reset_timezone",
     "board.close_after_days", "supervision.report_progress", "release.notify", "followups.expire_after_days",
 )
-QUALITY_CLAIM_EVENTS = ("stalled-tick", "board-nudge")
-NON_ATTEMPT_EVENTS = (*QUALITY_CLAIM_EVENTS, "escalate", "friction", "retro", "dispatch", "dispatch-check", "filing", "review-round", "self-review", "report", "implementation", "usage", "gate")
 REVIEW_RESULTS = ("clean", "findings", "regression", "design-gap")
 REVIEW_BLOCKING_CLASSES = ("regression-vs-base", "security", "data-loss")
 REVIEW_NONBLOCKING_CLASSES = ("follow-up", "accepted-risk")
@@ -179,11 +240,6 @@ def def_assets():
     return os.environ.get("AGENT_ORCHESTRATION_ASSETS") or os.path.expanduser(
         "~/.config/agent-orchestration/assets.yaml"
     )
-
-
-def def_ledger(assets_path=None):
-    ap = assets_path or def_assets()
-    return os.path.join(os.path.dirname(os.path.abspath(ap)), "ledger.jsonl")
 
 
 def _opt_str(a, name, default=None):
@@ -512,14 +568,6 @@ def _usage_module():
     return module
 
 
-@lru_cache(maxsize=1)
-def _ledger_writes():
-    spec = spec_from_file_location("orch_ledger_writes", os.path.join(HERE, "orch_ledger_writes.py"))
-    module = module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 def _asset_view(raw):
     raw = _map(raw)
     providers = raw.get("providers")
@@ -558,28 +606,6 @@ def _atomic_text(path, text, *, mode=None):
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)
-
-
-@contextmanager
-def _file_lock(path):
-    # A process exit releases the OS lock, including when an atomic replace fails.
-    while True:
-        with open(path, "a+b") as lock:
-            if os.name == "nt":
-                import msvcrt
-                lock.seek(0)
-                msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(lock, fcntl.LOCK_EX)
-                # A closed tick can retire the POSIX lock while a caller is waiting on its inode.
-                try:
-                    if not os.path.samestat(os.fstat(lock.fileno()), os.stat(path)):
-                        continue
-                except FileNotFoundError:
-                    continue
-            yield
-            return
 
 
 # ---------- model data ----------
@@ -7888,29 +7914,6 @@ def land_check_cmd(a):
     return approve(f"land now; the cross-family review stays queued as a post-merge follow-up (needs {needs_str}); the next probe/followups --due shows it as due; run it then and fix forward")
 
 
-def _clean_ref(ref):
-    """Return the historical key for ledger joins, including stored canonical forge refs."""
-    label = ref.strip()
-    if re.match(r"(?:[/~\\]|\.\.?/|[A-Za-z]:)", label):  # a filesystem path: keep only its last segment
-        label = os.path.basename(label.rstrip("/\\"))
-    return re.sub(r"[^A-Za-z0-9._#:-]+", "-", label).strip("-")[:64] or "item"
-
-
-def _ledger_ref_key(ref):
-    return _clean_ref(ref) if isinstance(ref, str) and ref.strip() else None
-
-
-def _append_ledger(ledger_path, entry, dedup_keys=()):
-    os.makedirs(os.path.dirname(os.path.abspath(ledger_path)), exist_ok=True)
-    with _file_lock(os.path.realpath(ledger_path) + ".lock"):
-        if dedup_keys and any(all(row.get(k) == entry[k] for k in dedup_keys)
-                              for _, row in _ledger_entries(ledger_path, strict=True)):
-            return False
-        with open(ledger_path, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(entry, separators=(",", ":")) + "\n")
-    return True
-
-
 _GATE_RESOLUTIONS = {
     "resolved-changed": "auto",
     "resolved-followups-done": "manual",
@@ -8133,36 +8136,6 @@ def _gate_stats(path, *, since=None, repo=None, ref=None):
     return stats
 
 
-def _gate_history(a, ledger_path, assets_path):
-    since = _ts({"ts": _opt_str(a, "since")}, require_offset=True)
-    if _opt_str(a, "since") is not None and since is None:
-        _action("pass an ISO timestamp with a UTC offset to --since")
-        return 1
-    repo = _opt_str(a, "repo")
-    if repo is not None:
-        if not _typed_process_field("Repo-name", repo):
-            _action("pass a canonical repository name or alias to --repo")
-            return 1
-        repo = _alias_repo(_repo_key(repo), _repo_aliases(_assets_at(assets_path)))
-    try:
-        stats = _gate_stats(ledger_path, since=since, repo=repo, ref=_opt_str(a, "ref"))
-    except (OSError, UnicodeError):
-        _action("restore access to the ledger and rerun history --gates")
-        return 1
-    for gate, metrics in sorted(stats.items()):
-        holds, auto, manual, unclassified, waits = (metrics[k] for k in ("holds", "auto", "manual", "unclassified", "waits"))
-        wait = f"{median(waits):g}s" if waits else "n/a"
-        unchanged = f" ({metrics['unchanged']} unchanged-input)" if metrics["unchanged"] else ""
-        unknown = f", unclassified {unclassified}" if unclassified else ""
-        print(f"{gate}: holds {holds}, auto-resolved {auto}, manually cleared {manual}{unchanged}{unknown}, "
-              f"open {holds - auto - manual - unclassified}, median wait {wait}")
-    print("ok: gate history" if stats else "ok: no gate holds in this window")
-    return 0
-
-
-_QUALITY_CLAIM_WARNING = "quality claim telemetry could not be written; restore usage ledger access for future claims"
-
-
 def _quality_claim_rows(state_path, event, claims, now, day):
     module = _usage_module()
     namespace = os.path.realpath(state_path)
@@ -8173,453 +8146,6 @@ def _quality_claim_rows(state_path, event, claims, now, day):
             rows[claim] = {"event": event, "ts": now.isoformat(timespec="seconds"),
                            "thread_key": identity, "claim": claim, **fields}
     return rows
-
-
-def _append_quality_claims(path, rows):
-    if not rows:
-        return None
-    try:
-        path = os.path.realpath(path)
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with _file_lock(path + ".lock"):
-            with open(path, "a", encoding="utf-8") as handle:
-                handle.writelines(json.dumps(row, separators=(",", ":")) + "\n" for row in rows)
-    except (OSError, UnicodeError):
-        return _QUALITY_CLAIM_WARNING
-    return None
-
-
-def _append_usage(ledger, entries, limit, timestamp):
-    os.makedirs(os.path.dirname(os.path.abspath(ledger)), exist_ok=True)
-    with _file_lock(os.path.realpath(ledger) + ".lock"):
-        count, recorded = 0, set()
-        for _, row in _ledger_entries(ledger, strict=True):
-            if row.get("event") == "usage":
-                count += 1
-                if isinstance(key := row.get("run_key"), str):
-                    recorded.add(key)
-        pending, new_keys = [], set()
-        already_recorded, input_duplicates, matched, unknown, over_limit = 0, 0, 0, 0, False
-        for entry, used_mapping in entries:
-            key = entry["run_key"]
-            if key in recorded:
-                already_recorded += 1
-                continue
-            if key in new_keys:
-                input_duplicates += 1
-                continue
-            if count + len(pending) >= limit:
-                over_limit = True
-                break
-            new_keys.add(key)
-            pending.append(json.dumps({**entry, "ts": timestamp}, separators=(",", ":")) + "\n")
-            matched += used_mapping
-            unknown += entry["role"] == "unknown" and "ref" not in entry
-        if pending:
-            with open(ledger, "a", encoding="utf-8") as fh:
-                fh.writelines(pending)
-    return len(pending), already_recorded, input_duplicates, matched, unknown, over_limit
-
-
-def _ledger_archives(path):
-    prefix = path + ".archive-"
-    return sorted(p for p in glob.glob(glob.escape(prefix) + "*")
-                  if re.fullmatch(r"[0-9]{16}", p[len(prefix):]))
-
-
-def _rotate_ledger(path, limit):
-    path = os.path.realpath(path)
-    if not os.path.isfile(path):
-        return False
-    with _file_lock(path + ".lock"):
-        try:
-            if os.path.getsize(path) < limit:
-                return False
-        except FileNotFoundError:
-            return False
-        archives = _ledger_archives(path)
-        number = int(archives[-1].rsplit("-", 1)[1]) + 1 if archives else 1
-        os.replace(path, f"{path}.archive-{number:016d}")
-        return True
-
-
-def _active_ledger(path):
-    try:
-        return open(path, encoding="utf-8")
-    except FileNotFoundError:
-        return None
-
-
-def _ledger_lines(path):
-    path = os.path.realpath(path)
-    # Capture a coherent segment order without locking the append path during a scan.
-    # If rotation moved the open tail into the archive list, retry with the new tail.
-    while True:
-        active = _active_ledger(path)
-        try:
-            archives = _ledger_archives(path)
-            try:
-                current = os.stat(path)
-            except FileNotFoundError:
-                current = None
-            if active is None and current is not None:
-                continue
-            if active is not None and (current is None or not os.path.samestat(os.fstat(active.fileno()), current)):
-                continue
-            for archive in archives:
-                with open(archive, encoding="utf-8") as fh:
-                    for number, line in enumerate(fh, 1):
-                        yield archive, number, line
-            if active is not None:
-                for number, line in enumerate(active, 1):
-                    yield path, number, line
-            return
-        finally:
-            if active is not None:
-                active.close()
-
-
-def _ledger_entries(ledger_path, strict=False, validate=False):
-    """Yield object rows and their physical positions across archived and active segments."""
-    try:
-        for pos, (segment, number, line) in enumerate(_ledger_lines(ledger_path)):
-            try:
-                e = json.loads(line)
-            except ValueError:
-                e = None
-            if isinstance(e, dict):
-                yield pos, e
-            elif validate and line.strip():
-                name = _shown(os.path.basename(segment), 100)
-                raise ValueError(f"repair malformed review ledger row in {name} line {number} and rerun land-check")
-    except (OSError, UnicodeError):
-        if strict:
-            raise
-
-
-_entry_role = lambda e: e.get("role") if e.get("role") in (*VALID_ROLES, "unknown") else "implementer"  # noqa: E731
-
-
-def log_cmd(a):
-    _begin(a)
-    now = get_now(_opt_str(a, "now"))
-    ap = _opt_str(a, "assets") or def_assets()
-    ledger_path = _opt_str(a, "ledger") or def_ledger(ap)
-
-    outcome = _opt_str(a, "outcome")
-    event = _opt_str(a, "event") or ("complete" if outcome else "select")
-    if event not in ("select", "complete", "friction", "retro"):
-        print(f"error: invalid event: {event}")
-        _action("rerun log with a valid --event select|complete|friction|retro")
-        return 1
-    retro_start = _opt_str(a, "phase") == "start"
-    claim = _opt_str(a, "claim")
-    deferred = _opt_str(a, "defer_rows")
-    if (((retro_start or claim or deferred) and event != "retro") or (retro_start and claim)
-            or (_opt_bool(a, "if_due") and not retro_start) or (deferred and not claim)):
-        _action("use --phase start [--if-due] or --claim ID with log --event retro")
-        return 1
-    if _opt_list(a, "closed_issue") and not (retro_start and _opt_bool(a, "if_due")):
-        _action("use --closed-issue with log --event retro --phase start --if-due")
-        return 1
-    repo_dir = _opt_str(a, "repo_dir")
-    missing_checkout = repo_dir is not None and not os.path.isdir(os.path.expanduser(repo_dir))
-    if missing_checkout and event != "friction":
-        _action("pass an existing checkout with --repo-dir")
-        return 1
-    root = None if missing_checkout else _default_repo_dir(repo_dir)
-    if event in ("friction", "retro"):
-        return _log_retro_row(a, event, now, ledger_path, root)
-    raw_tier = _opt_str(a, "service_tier")
-    if raw_tier is not None and raw_tier not in SERVICE_TIERS:
-        _action("rerun log with --service-tier default|fast")
-        return 1
-    if outcome is not None and outcome not in VALID_OUTCOMES:
-        print(f"error: invalid outcome: {outcome}")
-        _action("rerun log with --outcome " + "|".join(VALID_OUTCOMES))
-        return 1
-    raw_surface = _opt_str(a, "surface")
-    surface_rule = _opt_str(a, "surface_rule")
-    if surface_rule:
-        decided_surface = _rule_surface(surface_rule)
-        if event != "select" or (raw_surface and raw_surface != decided_surface):
-            _action("use --surface-rule with a matching --surface on log --event select")
-            return 1
-        raw_surface = decided_surface
-    if raw_surface is not None and raw_surface not in VALID_SURFACES:
-        print(f"error: invalid surface: {raw_surface}")
-        _action("rerun log with a valid --surface subagent|conversation")
-        return 1
-
-    fclass = _opt_str(a, "failure_class")
-    if fclass and fclass not in VALID_FAILURE_CLASSES:
-        print(f"error: invalid failure class: {fclass}")
-        _action("rerun log with --failure-class " + "|".join(VALID_FAILURE_CLASSES))
-        return 1
-    specified_role = _opt_str(a, "role")
-    role = specified_role or "implementer"
-    if role not in VALID_ROLES:
-        print(f"error: invalid role: {role}")
-        _action("rerun log with --role " + "|".join(VALID_ROLES))
-        return 1
-    handback = _opt_bool(a, "handback")
-    if handback and (event != "complete" or role != "orchestrator" or not outcome or not _opt_str(a, "ref")):
-        _action("use --handback with --role orchestrator, --ref and --outcome")
-        return 1
-    rubric_raw = _opt_str(a, "rubric")
-    rubric = None
-    if rubric_raw is not None:
-        rubric = _parse_rubric(rubric_raw)
-        if rubric is None:
-            print(f"error: invalid rubric: {rubric_raw}")
-            _action("rerun log with --rubric size=N,uncertainty=N,deps=N,consequences=N,verification=N,coordination=N (N in 0..2)")
-            return 1
-
-    ref = _opt_str(a, "ref")
-    try:
-        clean_ref = _review_checkout_ref(root, ref) if ref else None
-    except ValueError as exc:
-        _action(str(exc))
-        return 1
-    assets = _assets_at(ap)
-    aliases = _repo_aliases(assets)
-    repo = _log_repo(a, aliases, root)
-    if repo is None:
-        print("error: cannot derive a repository name from this worktree")
-        _action("set Repo-name in repo policy or pass --repo <canonical name>, then rerun log")
-        return 1
-    attempt = _ledger_attempt(ledger_path, repo, clean_ref, role, aliases) if clean_ref else {}
-    if event == "complete" and clean_ref and not attempt.get("select"):
-        legacy = _clean_ref(clean_ref)
-        if legacy != clean_ref:
-            prior = _ledger_attempt(ledger_path, repo, legacy, role, aliases)
-            if prior.get("select") and _map(prior.get("complete")).get("outcome", "incomplete") == "incomplete":
-                # Keep the key of the original attempt. This completion cannot confer forge identity.
-                clean_ref, attempt = legacy, prior
-    prior_select, prior_complete = attempt.get("select"), attempt.get("complete")
-
-    managed_phase = role == "orchestrator" and re.fullmatch(r"orch-[0-9a-f]{24}", clean_ref or "")
-    core_fields = ("complexity", "risk", "provider", "model", "effort")
-    inherited = []
-    if event == "select":
-        missing = [f"--{k}" for k in core_fields if _opt_str(a, k) is None]
-        if missing:
-            print(f"error: select requires {', '.join(missing)}")
-            _action(f"rerun log with {', '.join(missing)}")
-            return 1
-        vals = {k: _opt_str(a, k) for k in core_fields}
-        surface = raw_surface or ("conversation" if managed_phase else "subagent")
-    else:
-        vals = {}
-        for k in core_fields:
-            v = _opt_str(a, k)
-            if v is not None:
-                vals[k] = v
-            elif prior_select and prior_select.get(k):
-                vals[k] = prior_select[k]
-                inherited.append(k)
-        if not clean_ref and len(vals) < len(core_fields):
-            _action("pass --ref <item> or all selection flags for an unreferenced complete")
-            return 1
-        if raw_surface is not None:
-            surface = raw_surface
-        elif prior_select and prior_select.get("surface") in VALID_SURFACES:
-            surface = prior_select["surface"]
-            inherited.append("surface")
-        else:
-            surface = "subagent"
-        if rubric is None and prior_select and isinstance(prior_select.get("rubric"), dict):
-            rubric = prior_select["rubric"]
-            inherited.append("rubric")
-
-    entry = {
-        "ts": now.isoformat(timespec="seconds"),
-        "event": event,
-        "repo": repo,
-        "surface": surface,
-        **vals,
-        "ui": bool(a.ui),
-        "reviewer": _opt_str(a, "reviewer"),
-        "outcome": outcome,
-        "findings": _opt_int(a, "findings"),
-    }
-    if handback:
-        entry["handback"] = True
-    if surface_rule:
-        entry["surface_rule"] = surface_rule
-    if _opt_bool(a, "provisional"):
-        entry["provisional"] = True
-    if _opt_int(a, "unflagged") is not None:  # orchestrator: findings exposing a gap in its brief or plan (references/escalation.md)
-        entry["unflagged"] = _opt_int(a, "unflagged")
-    if clean_ref:
-        entry["ref"] = clean_ref
-    if fclass:
-        entry["failure_class"] = fclass
-    if event == "complete" and not prior_select:
-        entry["select_missing"] = True
-        role = specified_role or "unknown"
-    entry["role"] = role
-    if rubric is not None:
-        entry["rubric"] = rubric
-    requested = _opt_str(a, "requested")
-    effective = _opt_str(a, "effective")
-    cat = None
-    prior_tier = _map(prior_select).get("service_tier", "default") if event == "complete" else "default"
-    service_tier = raw_tier or prior_tier
-    if requested is not None or effective is not None or service_tier == "fast":
-        cat_path = _opt_str(a, "catalog") or DEF_CATALOG
-        cat = load_catalog_with_local(cat_path, ap) if os.path.exists(cat_path) else {"models": []}
-    if requested is not None:
-        canon_req = _canon_pme(requested, cat)
-        if not canon_req:
-            print(f"error: invalid --requested: {requested} (expected provider:model@effort or provider/model @ effort)")
-            _action("rerun log with --requested provider:model@effort")
-            return 1
-        entry["requested"] = canon_req
-    if effective is not None:
-        canon_eff = _canon_pme(effective, cat, allow_unknown=role == "orchestrator")
-        if not canon_eff:
-            print(f"error: invalid --effective: {effective} (expected provider:model@effort or provider/model @ effort)")
-            _action("rerun log with --effective provider:model@effort")
-            return 1
-        entry["effective"] = canon_eff
-    elif event == "complete" and (role == "orchestrator" or outcome == "incomplete") and _map(prior_select).get("effective"):
-        entry["effective"] = prior_select["effective"]
-    run_id = _opt_str(a, "run_id")
-    if outcome == "incomplete":
-        if event != "complete" or role != "implementer" or fclass or not clean_ref or not RUN_ID.fullmatch(run_id or ""):
-            _action("log incomplete implementer handbacks with --event complete --role implementer --ref ITEM --run-id ID")
-            return 1
-        if "effective" not in entry:
-            _action("pass the observed implementer rung with --effective provider:model@effort")
-            return 1
-        entry["run_id"] = run_id
-    elif run_id:
-        _action("use log --run-id with --outcome incomplete")
-        return 1
-    if raw_tier is None and event == "complete" and "quota_multiplier" in _map(prior_select):
-        multiplier = prior_select["quota_multiplier"]
-    elif service_tier == "fast":
-        actual_provider = entry.get("effective", "").partition(":")[0] or vals.get("provider")
-        multiplier = _fast_multiplier(cat, assets, actual_provider, now)
-    else:
-        multiplier = 1
-    entry.update(service_tier=service_tier, quota_multiplier=multiplier)
-    warnings, notes = [], []
-    if outcome in ("quota", "failed", "stall") and not fclass:
-        if outcome == "quota":
-            entry["failure_class"] = "quota"
-            notes.append("note: inferred --failure-class quota from --outcome quota")
-        else:
-            warnings.append(f'warning: --outcome {outcome} logged without --failure-class; rerun orch.py failure "<error>" --ref {clean_ref or "<ref>"} for the flags')
-    if entry.get("select_missing") and clean_ref:
-        warnings.append(f"warning: complete for {clean_ref} ({role}) has no earlier select; run ledger-check")
-    if event == "complete" and clean_ref and prior_complete and prior_complete.get("outcome") != "incomplete":
-        warnings.append(f"warning: {clean_ref} ({role}) already has a complete for this attempt (outcome {prior_complete.get('outcome')}); "
-                        "history keeps the latest — log one complete per attempt, after the review gate")
-    if ("requested" in entry and "effective" in entry and entry["effective"] != entry["requested"]
-            and (not entry["effective"].endswith("@unknown")
-                 or entry["effective"].rpartition("@")[0] != entry["requested"].rpartition("@")[0])):
-        entry["mismatch"] = True
-        warnings.append(f"warning: effective {entry['effective']} differs from requested {entry['requested']}; check the thread settings")
-    if inherited and _FULL:
-        notes.append(f"note: inherited {', '.join(inherited)} from the select of {clean_ref} ({role})")
-
-    # Generated phase refs identify one selection and closure, including replay after a handback.
-    keys = ("event", "repo", "ref", "role")
-    dedup_keys = (*keys, "outcome", "run_id") if outcome == "incomplete" else keys if managed_phase else ()
-    if not _append_ledger(ledger_path, entry, dedup_keys):
-        if outcome == "incomplete":
-            _action("this handback is already logged; use a new --run-id for a different turn before rerunning escalate")
-        else:
-            print(f"ok: {event} already logged for {clean_ref} ({role})")
-        return 0
-    for line in (*warnings, *notes):
-        print(line)
-    print(f"logged {event} ({repo}) -> {ledger_path}")
-    return 0
-
-
-# Backstop for friction notes (references/improvement.md): the orchestrator writes a one-line summary at capture time.
-_PROMPTISH = re.compile(r"(?i)\b(?:system |user |assistant )?prompt\s*[:=].*$|\b(?:system|user|assistant)\s*:\s.*$")
-_SECRET_KV = re.compile(r"(?i)\b([\w.-]*(?:pass(?:word|wd)?|pwd|secret|token|api[_-]?key|credential|auth|cookie|session)[\w.-]*)\s*[:=]\s*(?:\"[^\"]*\"?|'[^']*'?|\S+)")  # a quoted value goes whole
-_SECRETISH = re.compile(r"\b(?:gh[pousr]_|github_pat_|sk-|xox[abpr]-|AKIA)[A-Za-z0-9_-]{8,}|\b[A-Za-z0-9+/_=-]{40,}")
-_PATHISH = re.compile(r"(?<![\w.-])(?:[A-Za-z]:[\\/]|\\\\|~[\\/]|\.\.?[\\/]|/)[^\s,;'\"()<>]*|[^\s,;'\"()<>]*\\[^\s,;'\"()<>]*")
-
-
-def _clean_note(text):
-    """A friction note as one short line: prompt text, secret values, and token-like strings redacted; paths of either
-    separator cut to their last segment. Returns (note, changed)."""
-    one = " ".join(text.split())
-    out = _PROMPTISH.sub("<prompt redacted>", one)
-    out = _SECRET_KV.sub(lambda m: m.group(1) + "=<redacted>", out)
-    out = _SECRETISH.sub("<redacted>", out)
-    out = _PATHISH.sub(lambda m: re.split(r"[\\/]", m.group(0).rstrip("/\\"))[-1] or "<path>", out)
-    if len(out) > NOTE_MAX:
-        out = out[: NOTE_MAX - 1] + "…"
-    return out, out != one
-
-
-def _repo_key(raw):
-    """A repo's ledger identity: its full basename (paths stripped), compared and stored untruncated."""
-    return re.split(r"[\\/]", os.path.normpath(raw.strip().rstrip("/\\")))[-1] or "unknown"  # either separator, on any OS
-
-
-def _suspicious_repo(repo):
-    return (not isinstance(repo, str) or repo in {"", "unknown"}
-            or bool(re.search(r"[/\\]|^\.|^t3-[a-f0-9]{6,}$|^wt(?:-|$)|-[a-f0-9]{8,}$", repo, re.I)))
-
-
-def _repo_aliases(assets):
-    mapping = _map(_preference(assets, "ledger.repo_aliases"))
-    return {_repo_key(old): _repo_key(new) for old, new in mapping.items()
-            if _valid_repo_alias(old, new)}
-
-
-def _valid_repo_alias(old, new):
-    return isinstance(old, str) and bool(old.strip()) and isinstance(new, str) and _repo_key(new) not in (".", "..", "unknown")
-
-
-def _repo_alias_map(value):
-    return isinstance(value, dict) and all(_valid_repo_alias(old, new) for old, new in value.items())
-
-
-def _log_repo(a, aliases, root=None):
-    if explicit := _opt_str(a, "repo"):
-        return _alias_repo(_repo_key(explicit), aliases)
-    root = os.path.abspath(root) if root else _default_repo_dir()
-    if named := _project_options(root).get("Repo-name"):
-        return _alias_repo(named, aliases)
-    rc, remote = _git(root, "config", "--get", "remote.origin.url")
-    if rc == 0:
-        from urllib.parse import unquote, urlsplit
-
-        raw = remote.strip()
-        try:
-            path = urlsplit(raw).path if "://" in raw else re.sub(r"^[^/\\]+?:(?![/\\])", "", raw)
-        except ValueError:
-            path = ""
-        name = _repo_key(unquote(path)).removesuffix(".git")
-        if name in aliases or not _suspicious_repo(name):
-            return aliases.get(name, name)
-    rc, common = _git(root, "rev-parse", "--git-common-dir")
-    path = os.path.realpath(os.path.join(root, common.strip())) if rc == 0 else root
-    name = _repo_key(os.path.dirname(path) if rc == 0 and os.path.basename(path).startswith(".") else path).removesuffix(".git")
-    if name in aliases or not _suspicious_repo(name):
-        return aliases.get(name, name)
-    return None
-
-
-def _ledger_attempt(path, repo, ref, role, aliases, *, strict=False):
-    current = {}
-    for _, row in _ledger_entries(path, strict=strict):
-        if (row.get("ref") != ref or _entry_role(row) != role or row.get("event") not in ("select", "complete")
-                or _alias_repo(row.get("repo"), aliases) != repo):
-            continue
-        if row["event"] == "select":
-            current.clear()
-        current[row["event"]] = row
-    return current
 
 
 def _review_rows(path, repo, ref=None, *, event="review-round", aliases=None, strict=False,
@@ -9502,79 +9028,8 @@ def _review_effective(attempt, catalog):
     return None
 
 
-def _shown(name, n=80):
-    """A name in a message; in a command an over-long name becomes a placeholder rather than a wrong, cut value."""
-    return name if len(name) <= n else name[: n - 1] + "…"
-
-
 def _cmd_repo(name):
     return name if len(name) <= 80 else "<the same --repo>"
-
-
-def _log_retro_row(a, event, now, ledger_path, root):
-    """`log --event friction|retro`: one friction row, or a retro start/finish marker."""
-    need = ("ref", "note") if event == "friction" else ("repo",)
-    missing = [f"--{k}" for k in need if not (_opt_str(a, k) or "").strip()]
-    if missing:
-        print(f"error: {event} requires {', '.join(missing)}")
-        _action(f"rerun log --event {event} with {', '.join(missing)}")
-        return 1
-    assets = _assets_at(_opt_str(a, "assets") or def_assets())
-    aliases = _repo_aliases(assets)
-    local_repo = _log_repo(None, aliases, root) if root else None
-    repo = _log_repo(a, aliases, root) if _opt_str(a, "repo") else local_repo
-    if not repo:
-        repo = "unknown"
-        print("note: set Repo-name or pass --repo with the canonical repo name for future rows")
-    entry = {"ts": now.isoformat(timespec="seconds"), "event": event, "repo": repo}
-    if event == "retro":
-        cfg = _retro_config(a, assets, repo, aliases)
-        if cfg is None:
-            return 1
-        rows = _friction_line_ids(_opt_str(a, "defer_rows"))
-        if _opt_str(a, "defer_rows") and not rows:
-            _action("pass --defer-rows as comma-separated friction line numbers")
-            return 1
-        return _log_retro_marker(ledger_path, entry, now, _opt_str(a, "phase") == "start", _opt_str(a, "claim"),
-                                 _opt_bool(a, "if_due"), cfg, rows, _closed_issues(a))
-    project = _map(_project_options(root).get("Ledger")) if repo == local_repo else {}
-    default_cat, default_sev = _friction_defaults(assets, project)
-    cat, sev = _opt_str(a, "category"), _opt_str(a, "severity")
-    defaults = []
-    if cat is not None:
-        cat = cat.casefold()
-        cat = FRICTION_ALIASES.get(cat, cat)
-    if cat is not None and cat not in RETRO_CATEGORIES:
-        print("category: " + ", ".join(RETRO_CATEGORIES))
-        match = get_close_matches(cat, (*RETRO_CATEGORIES, *FRICTION_ALIASES), n=1)
-        if match:
-            _action(f"rerun log with --category {FRICTION_ALIASES.get(match[0], match[0])}")
-        else:
-            _action("rerun log with one of the listed --category values")
-        return 1
-    if cat is None:
-        cat = default_cat
-        defaults.append(f"--category {cat}")
-    if sev not in SEVERITIES:
-        sev = default_sev
-        defaults.append(f"--severity {sev}")
-    if defaults:
-        print("note: used friction defaults for missing or invalid flags: " + ", ".join(defaults))
-    note, changed = _clean_note(_opt_str(a, "note"))
-    entry.update(ref=_clean_ref(_opt_str(a, "ref")), category=cat, severity=sev, note=note)
-    if changed:
-        print("note: --note redacted to one line without paths, secrets, or prompt text; write a one-line summary")
-    return _ledger_writes().record_friction(a, ledger_path, entry, _shown(repo), _append_ledger)
-
-
-def _ts(e, *, require_offset=False):
-    try:
-        t = datetime.fromisoformat(str(e.get("ts")).replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    if t.tzinfo:
-        return t
-    return None if require_offset else t.replace(tzinfo=timezone.utc)
 
 
 def _retro_state(ledger_path, repo):
@@ -9602,209 +9057,6 @@ def _retro_state(ledger_path, repo):
 def _live_retro_start(marker, now):
     started = _ts(marker) if marker else None
     return started if started and now - started < RETRO_START_TIMEOUT else None
-
-
-def _migrate_ledger_segment(path, aliases):
-    if not os.path.exists(path):
-        return 0
-    changed = 0
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".orch-")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="") as out:
-            with open(path, encoding="utf-8", newline="") as source:
-                for line in source:
-                    try:
-                        row = _map(json.loads(line))
-                    except ValueError:
-                        out.write(line)
-                        continue
-                    raw = row.get("repo")
-                    name = aliases.get(_repo_key(raw)) if isinstance(raw, str) else None
-                    if name and name != raw:
-                        row["repo"] = name
-                        ending = line[len(line.rstrip("\r\n")):]
-                        line = json.dumps(row, separators=(",", ":")) + ending
-                        changed += 1
-                    out.write(line)
-        if changed:
-            os.replace(tmp, path)
-    finally:
-        with suppress(FileNotFoundError):
-            os.unlink(tmp)
-    return changed
-
-
-def _migrate_ledger(path, aliases):
-    path = os.path.realpath(path)
-    if not aliases or not os.path.isdir(os.path.dirname(path)):
-        return 0
-    with _file_lock(path + ".lock"):
-        return sum(_migrate_ledger_segment(segment, aliases) for segment in [*_ledger_archives(path), path])
-
-
-def _alias_repo(raw, aliases):
-    return aliases.get(_repo_key(raw), raw) if isinstance(raw, str) else None
-
-
-def _ledger_gaps(path, pdir, repo, aliases, cutoff=(-1, None)):
-    opens, selections, findings = {}, set(), {}
-    last_row, finished_at = cutoff
-
-    def note(reason, detail):
-        findings.setdefault(reason, []).append(detail)
-
-    for pos, row in _ledger_entries(path, strict=True):
-        if row.get("event") in ("gate", "usage", *QUALITY_CLAIM_EVENTS):
-            continue
-        name = row.get("repo")
-        mapped = _alias_repo(name, aliases)
-        if pos > last_row and _suspicious_repo(name):
-            label = _shown(name, 50) if isinstance(name, str) and not _PATHISH.search(name) else "<missing or path>"
-            if not repo or mapped == repo:
-                note("row(s) with suspicious repo", f"row {pos + 1}: {label}")
-            elif _suspicious_repo(mapped):
-                note("row(s) with unaliased suspicious repo", f"row {pos + 1}: {label}")
-        if repo and mapped != repo or row.get("event") not in ("select", "complete"):
-            continue
-        ref = row.get("ref")
-        if pos > last_row and row.get("select_missing") is True and row["event"] == "complete":
-            note("complete(s) without a select", f"row {pos + 1}: {_clean_ref(ref) if isinstance(ref, str) else 'unreferenced item'} ({_entry_role(row)})")
-        if not isinstance(ref, str) or not ref.strip():
-            if pos > last_row and row["event"] == "select":
-                note("select(s) without item ref", f"row {pos + 1}")
-            continue
-        key = (mapped, _clean_ref(ref), _entry_role(row))
-        if row["event"] == "select":
-            selections.add(key)
-            if pos > last_row:
-                opens.setdefault(key, []).append(pos)
-        elif opens.get(key) and row.get("select_missing") is not True:
-            opens[key].pop()
-    active = {}
-    for plan, snap in _snapshots(pdir, repo, aliases):
-        if snap is None:
-            note("unreadable thread snapshot(s)", _shown(plan, 50))
-            continue
-        name = _alias_repo(snap["repo"], aliases)
-        for thread in snap["threads"]:
-            key = (name, _clean_ref(thread["ref"]), thread["role"])
-            if thread["state"] in _OPEN_STATES:
-                active[key] = active.get(key, 0) + 1
-            if thread["state"] == "queued":
-                continue
-            observed = _ts({"ts": thread.get("progress_at") or snap.get("updated_at")})
-            current = thread["state"] in _OPEN_STATES or last_row < 0 or (observed and finished_at and observed > finished_at)
-            if key not in selections and current:
-                note("delegation(s) without a select", f"{_shown(plan, 50)}: {key[1]} ({key[2]})")
-    for (name, ref, role), rows in opens.items():
-        orphaned = rows[:max(0, len(rows) - active.get((name, ref, role), 0))]
-        label = _shown(_repo_key(name), 50) if isinstance(name, str) else "?"
-        for pos in orphaned:
-            note("select(s) without complete", f"row {pos + 1}: {label}/{ref} ({role})")
-    return findings
-
-
-def _report_ledger_gaps(path, pdir, repo, aliases, cutoff=(-1, None)):
-    try:
-        gaps = _ledger_gaps(path, pdir, repo, aliases, cutoff)
-    except (OSError, UnicodeError):
-        print("ledger: audit unavailable for the ledger or plans folder")
-        return None
-    for reason, subjects in gaps.items():
-        print(f"ledger: {len(subjects)} {reason}")
-        for subject in _capped(subjects, limit=1):
-            print(f"  {subject}")
-    return sum(len(items) for items in gaps.values())
-
-
-def _ledger_daily(path, repo, aliases, now, assets, project):
-    ratio = _process_option(project, "daily_min_ratio", _preference(assets, "ledger.daily_min_ratio"), 0.5, _RATIO)
-    if not ratio:
-        return []
-    baseline = _process_option(project, "daily_min_baseline_rows", _preference(assets, "ledger.daily_min_baseline_rows"), 20)
-    zone_name = _process_option(project, "daily_timezone", _preference(assets, "ledger.daily_timezone"), "local", _timezone_valid)
-    zone = _ledger_zone(zone_name)
-    today = now.astimezone(zone)
-    previous = today.date() - timedelta(days=1)
-    counts = {}
-    for _, row in _ledger_entries(path, strict=True):
-        if row.get("event") in ("gate", "usage", *QUALITY_CLAIM_EVENTS):
-            continue
-        stamp = _ts(row)
-        name = _alias_repo(row.get("repo"), aliases)
-        if not stamp or stamp > now or (repo and name != repo):
-            continue
-        local = stamp.astimezone(zone)
-        if local.date() not in (previous, today.date()) or local.time() > today.time():
-            continue
-        day = int(local.date() == today.date())
-        for key in ((repo,) if repo else (None, name) if not _suspicious_repo(name) else (None,)):
-            total, friction = counts.setdefault(key, ([0, 0], [0, 0]))
-            total[day] += 1
-            if row.get("event") == "friction":
-                friction[day] += 1
-    return [
-        f"daily {kind} drop for {_shown(name or 'all repos', 80)}: {old} -> {new} at the same cutoff"
-        for name, totals in sorted(counts.items(), key=lambda item: item[0] or "")
-        for kind, (old, new) in zip(("total", "friction"), totals)
-        if old >= baseline and new < old * ratio
-    ]
-
-
-def _report_ledger_drops(path, repo, aliases, now, assets, policy):
-    try:
-        drops = _ledger_daily(path, repo, aliases, now, assets, _map(policy.get("Ledger")))
-    except (OSError, UnicodeError):
-        print("ledger: daily counts unavailable")
-        return None
-    for notice in _capped(drops):
-        print(f"ledger: {notice}")
-    return len(drops)
-
-
-def _ledger_audit_action(gaps, drops):
-    if gaps is None or drops is None:
-        return "restore access to the ledger and plans folder"
-    actions = ([f"backfill {gaps} ledger gap(s) and map suspicious names via preferences.ledger.repo_aliases"] if gaps else [])
-    if drops:
-        actions.append(f"investigate {drops} daily ledger drop(s)")
-    return "; ".join(actions)
-
-
-def ledger_check_cmd(a):
-    _begin(a)
-    ap = _opt_str(a, "assets") or def_assets()
-    path = _opt_str(a, "ledger") or def_ledger(ap)
-    assets = _assets_at(ap)
-    aliases = _repo_aliases(assets)
-    repo = _alias_repo(_repo_key(a.repo), aliases) if a.repo else None
-    if a.migrate:
-        try:
-            print(f"migrated: {_migrate_ledger(path, aliases)} row(s)")
-        except (OSError, UnicodeError):
-            print("error: 1 problem(s); action: restore ledger access before rerunning ledger-check --migrate")
-            return 1
-    rotate_bytes = _preference(assets, "ledger.rotate_bytes", 0)
-    if _is_int(rotate_bytes) and rotate_bytes > 0:
-        try:
-            if _rotate_ledger(path, rotate_bytes):
-                print("rotated: archived the active ledger")
-        except OSError:
-            print("error: 1 problem(s); action: restore ledger access before retrying rotation")
-            return 1
-    gaps = _report_ledger_gaps(path, _plans_dir(a, ap), repo, aliases)
-    root = _default_repo_dir(a.repo_dir)
-    policy = _project_options(root) if a.repo_dir or (repo and _log_repo(None, aliases, root) == repo) else {}
-    drops = _report_ledger_drops(path, repo, aliases, get_now(_opt_str(a, "now")), assets, policy)
-    action = _ledger_audit_action(gaps, drops)
-    if gaps is None or drops is None:
-        print("error: 1 problem(s); action: " + action)
-        return 1
-    if action:
-        _action(action)
-    else:
-        print("ok: no ledger gaps found")
-    return 0
 
 
 def _retro_options(assets, policy):
@@ -9870,51 +9122,6 @@ def _friction_line_ids(raw):
 
 def _closed_issues(a):
     return {_clean_ref(ref) for ref in _opt_list(a, "closed_issue")}
-
-
-def _log_retro_marker(ledger_path, entry, now, starting, claim, if_due, cfg, deferred, closed):
-    repo = entry["repo"]
-    try:
-        with _retro_lock(ledger_path):
-            marker, since, rows, _ = _retro_state(ledger_path, repo)
-            if starting:
-                if started := _live_retro_start(marker, now):
-                    _retro_running(started)
-                    return 0
-                if if_due:
-                    events, _ = _retro_filing_events(ledger_path, repo, now)
-                    occupied = _retro_linked_rows(events, closed, now)
-                    rows = [r for r in rows if r["line"] not in occupied]
-                    if not _retro_due(rows, cfg):
-                        print(f"ok: no retro remains due for {_shown(repo)}")
-                        return 0
-                    if _retro_gap(marker, since, rows, now, cfg):
-                        return 0
-                entry.update(phase="start", claim=uuid.uuid4().hex)
-            elif (marker or {}).get("claim") != claim:
-                if claim:
-                    print("ok: retro claim already closed or replaced")
-                    return 0
-                _action("rerun log --event retro with the --claim from this run's start action")
-                return 1
-            elif claim:
-                entry["claim"] = claim
-                if deferred:
-                    scope = {r["line"] for r in rows if r["line"] < marker["line"]}
-                    if not set(deferred) <= scope:
-                        _action("defer only friction rows in the claim's cutoff")
-                        return 1
-                    entry["deferred"] = deferred
-            _append_ledger(ledger_path, entry)
-    except OSError as exc:
-        print(f"error: cannot lock retro ledger ({exc.strerror or exc})")
-        print("error: 1 problem(s); action: check ledger access, then retry log --event retro")
-        return 1
-    if starting:
-        _action(f"run retro for {_shown(repo)}; finish with --claim {entry['claim']}")
-    else:
-        print(f"ok: logged retro for {_shown(repo)}")
-    return 0
 
 
 def _retro_filing_events(path, repo, now):
@@ -10122,70 +9329,6 @@ def retro_check_cmd(a):
     else:
         print(f"ok: {status}")
     return 0
-
-
-def read_ledger_refs(ledger_path, *, want=None):
-    """`(runs, unreferenced)` from the ledger: per `(ref, role)` the latest attempt and its file position.
-
-    A `select` starts a new attempt only for its own role (dropping that role's earlier completion and reviewer), so a
-    reviewer or orchestrator logged under the item's ref never hides the implementer's outcome. Entries without `role`
-    count as `implementer`.
-    """
-    runs, unreferenced = {}, 0
-    for pos, e in _ledger_entries(ledger_path):
-        if e.get("event") in NON_ATTEMPT_EVENTS:  # escalations, friction, and retros are not attempts
-            continue
-        ref = e.get("ref")
-        if not isinstance(ref, str) or not ref.strip():
-            unreferenced += 1
-            continue
-        ref = _clean_ref(ref)
-        if want and ref != want:
-            continue
-        r = runs.setdefault((ref, _entry_role(e)), {})
-        r["pos"] = pos
-        if e.get("event") == "select":  # a new attempt (retry, other model) of this role starts clean
-            r.pop("complete", None)
-            r.pop("reviewer", None)
-        if e.get("event") in ("select", "complete"):
-            r[e["event"]] = e
-        if e.get("reviewer"):
-            r["reviewer"] = e["reviewer"]
-    return runs, unreferenced
-
-
-def history_line(ref, run, followups, role="implementer", has_reviewer=False):
-    """One line per ref and role: model, reviewer, outcome, findings, provisional flag, pending follow-up kinds."""
-    sel, done = run.get("select") or {}, run.get("complete") or {}
-    who = sel or done
-    observed = _parse_pme(who.get("effective"), allow_unknown=True) if role == "orchestrator" else None
-    model_label = (f"{observed[0]}:{observed[1]} @ {observed[2]}" if observed else
-                   f"{who.get('provider', '?')}:{who.get('model', '?')} @ {who.get('effort', '?')}" if who.get("model") else
-                   "no select logged")
-    parts = [model_label]
-    rev = run.get("reviewer")
-    if not rev:
-        rev = "unlogged" if role == "implementer" and not has_reviewer and _is_int(done.get("findings")) and done["findings"] > 0 else "none"
-    parts.append(f"reviewer {rev}")
-    outcome = done.get("outcome") or "open"
-    if done.get("failure_class"):
-        outcome += f" ({done['failure_class']})"
-    if done.get("handback") is True:
-        outcome += ", handback"
-    if done.get("findings") is not None:
-        outcome += f", {done['findings']} finding(s)"
-    parts.append(outcome)
-    if sel.get("provisional"):
-        parts.append("provisional")
-    if sel.get("surface_rule") in SURFACE_RULES:
-        parts.append(f"surface {_rule_surface(sel['surface_rule'])} ({sel['surface_rule']})")
-    if followups:
-        parts.append("pending " + ", ".join(str(fu.get("kind", "review")) for fu in followups))
-    if role != "implementer":
-        parts.append(f"role {role}")
-    if sel.get("mismatch") or done.get("mismatch"):
-        parts.append("effective differs")
-    return f"{ref}: " + "; ".join(parts)
 
 
 def _usage_item_label(row):
@@ -10513,11 +9656,6 @@ def _print_tier_actions(actions, *, then=None):
         _action("apply the service-tier changes listed above" + ("; then follow the next step" if then else ""))
 
 
-def _usage_rows(ledger, role=None, ref=None):
-    return (row for _, row in _ledger_entries(ledger) if row.get("event") == "usage"
-            and (role is None or row.get("role") == role) and (ref is None or _ledger_ref_key(row.get("ref")) == ref))
-
-
 def _tier_run_actions(rows, ledger, catalog, assets, now, *, active, history=False, repo=None):
     module = _usage_module()
     observations, latest = {}, {}
@@ -10611,47 +9749,6 @@ def _tier_run_actions(rows, ledger, catalog, assets, now, *, active, history=Fal
     return list(actions.values())
 
 
-def _append_tier_friction(ledger, pending):
-    ledger = os.path.realpath(ledger)
-    os.makedirs(os.path.dirname(ledger), exist_ok=True)
-    with _file_lock(ledger + ".lock"):
-        seen = {row.get("thread_key") for _, row in _ledger_entries(ledger, strict=True)
-                if row.get("event") == "friction" and row.get("failure_class") == "unapproved-fast-tier"
-                and isinstance(row.get("thread_key"), str)}
-        new = pending.keys() - seen
-        if new:
-            with open(ledger, "a", encoding="utf-8") as fh:
-                fh.writelines(json.dumps(row, separators=(",", ":")) + "\n"
-                              for key, row in pending.items() if key in new)
-        return new
-
-
-def _history_active_threads(pdir, options):
-    active, closed = set(), set()
-    with suppress(OSError, ValueError):
-        active.update(_active_worker_ids(pdir, options))
-    for _, snapshot in _snapshots(pdir, None, {}):
-        for thread in (snapshot or {}).get("threads", ()):
-            (closed if thread["state"] in _CLOSED_STATES else active).add(thread["id"])
-    return active - closed
-
-
-def _history_tier_actions(a, assets_path, ledger, rows):
-    with suppress(OSError, ValueError, _AssetsReadError):
-        assets = _assets_at(assets_path)
-        policy = _project_options()
-        if _flag_unapproved_fast(assets, policy):
-            # Avoid loading a catalog for legacy ledgers with no tier observations.
-            tiered = [row for row in rows if "service_tier" in row]
-            if tiered:
-                catalog = load_catalog_with_local(_opt_str(a, "catalog") or DEF_CATALOG, assets_path)
-                pdir = _plans_dir(a, assets_path)
-                active = _history_active_threads(pdir, _board_options(assets, policy))
-                return _tier_run_actions(tiered, ledger, catalog, assets, get_now(_opt_str(a, "now")),
-                                         active=active, history=True)
-    return []
-
-
 def _tick_tier_actions(a, assets_path, options, now, active, repo=None):
     assets, policy = options["tier_assets"], options["tier_policy"]
     catalog = load_catalog_with_local(_opt_str(a, "catalog") or DEF_CATALOG, assets_path)
@@ -10660,276 +9757,6 @@ def _tick_tier_actions(a, assets_path, options, now, active, repo=None):
         ledger = options["ledger"]
         actions.extend(_tier_run_actions(_usage_rows(ledger), ledger, catalog, assets, now, active=active, repo=repo))
     return actions
-
-
-def _usage_history(a, ledger, role, last, assets_path):
-    if a.context and role != "orchestrator":
-        _action("use history --role orchestrator --context")
-        return 1
-    if a.by not in (None, "model") or a.context and a.by is not None or last is not None and last < 1:
-        _action("use a positive --last and use --by model only with history --usage")
-        return 1
-    ref = _clean_ref(a.ref) if a.ref is not None else None
-    event_override = getattr(a, "quality_events", None)
-    event_override = event_override if isinstance(event_override, bool) else None
-    module = _usage_module()
-    rows, ref_repos, aliases = [], {}, {}
-
-    def canonical_repo(repo):
-        canonical = _alias_repo(repo, aliases)
-        return canonical if canonical != "unknown" else None
-
-    def ledger_rows():
-        for _, row in _ledger_entries(ledger, strict=True):
-            label = _ledger_ref_key(row.get("ref"))
-            if label is not None and label != row["ref"]:
-                row = {**row, "ref": label}
-            if a.context and label and (repo := canonical_repo(row.get("repo"))):
-                ref_repos.setdefault(label, set()).add(repo)
-            if row.get("event") == "usage":
-                if (role is None or row.get("role") == role) and (ref is None or label == ref):
-                    rows.append(row)
-            else:
-                yield row
-
-    try:
-        if a.context:
-            assets = _assets_at(assets_path)
-            aliases = _repo_aliases(assets)
-            mapping = _process_option({}, "quality_signals", _preference(assets, "history.quality_signals"),
-                                      module.QUALITY_SIGNALS, module.valid_quality_signals)
-            events = list(module.quality_events(ledger_rows(), mapping))
-        else:
-            for _ in ledger_rows():
-                pass
-    except (OSError, UnicodeError, _AssetsReadError):
-        _action("restore read access to the ledger and assets and retry history")
-        return 1
-    rows = rows[-last:] if last else rows
-    if a.context and rows:
-        try:
-            ratio = _process_option({}, "context_unknown_window_ratio",
-                                    _preference(assets, "ledger.context_unknown_window_ratio"),
-                                    CONTEXT_UNKNOWN_WINDOW_RATIO, _RATIO)
-            window = _process_option({}, "quality_window_minutes", _preference(assets, "history.quality_window_minutes"),
-                                     module.QUALITY_WINDOW_MINUTES, _POSITIVE_INT)
-            minimum = _process_option({}, "quality_min_turns", _preference(assets, "history.quality_min_turns"),
-                                      module.QUALITY_MIN_TURNS, _POSITIVE_INT)
-            owners = _quality_item_owners(_plans_dir(a, assets_path), _board_options(assets, {}),
-                                           canonical_repo, ref_repos) if events else {}
-            event_view = _process_option({}, "quality_events", _preference(assets, "history.quality_events"), False, _BOOL)
-            if event_override is not None:
-                event_view = event_override
-            lines, warn, model, missing, unlinked = module.context_report(
-                rows, a.hide_amounts, _capped, _usage_model_resolver(a, assets_path), ratio,
-                events=events, now=get_now(a.now), window_minutes=window, minimum=minimum,
-                canonical_repo=canonical_repo, ref_repos=ref_repos, owners=owners, enabled=set(mapping.values()),
-                event_view=event_view)
-        except (OSError, ValueError, _AssetsReadError):
-            _action("restore access to the catalog, plans and assets, then retry history --context")
-            return 1
-        closing = lines.pop()
-        if warn and model:
-            local = os.path.join(os.path.dirname(os.path.abspath(assets_path)), "catalog.local.yaml")
-            lines.append(f"note: add context_window for {model} in {shlex.quote(local)}")
-        if warn and not model:
-            lines.append("note: cannot bucket rows without a model or stored window; recapture with the effective model")
-        if missing and unlinked == len(rows):
-            closing = "action: " + _quality_recapture(a, rows, lines)
-        elif missing:
-            names = ", ".join(missing)
-            lines.append(f"note: no eligible events for {names}; see preferences.history.quality_signals")
-            closing = (f"action: log configured events with review-round, escalate or log, or enable "
-                       f"preferences.ledger.usage_enabled for claims; capture {minimum} new eligible turns per bucket")
-        elif warn and model:
-            event_flags = () if event_override is None else ("--quality-events" if event_override else "--no-quality-events",)
-            command = _orch_command(a, "history", "--role", role, "--context",
-                                    *(("--hide-amounts",) if a.hide_amounts else ()),
-                                    *event_flags,
-                                    *(("--last", last) if last else ()),
-                                    preserve=("ledger", "assets", "catalog", "ref", "plans_dir"),
-                                    executable=("python3", os.path.join(HERE, "orch.py")))
-            lines.append("run: " + command)
-            closing = "action: update the local catalog as above, then run the report command"
-        elif warn:
-            closing = "action: recapture model-less turns with usage --model when the source omits the effective model"
-        lines.append(closing)
-    else:
-        lines = module.report(rows, a.hide_amounts, _capped, by=a.by)
-    actions = _history_tier_actions(a, assets_path, ledger, rows)
-    if actions:
-        closing = lines.pop()
-        for line in lines:
-            print(line)
-        _print_tier_actions(actions, then=closing.removeprefix("action: ") if closing.startswith("action: ") else None)
-    else:
-        for line in lines:
-            print(line)
-    return 0
-
-
-def history_cmd(a):
-    _begin(a)
-    ap = _opt_str(a, "assets") or def_assets()
-    with suppress(_AssetsReadError, ValueError):
-        errors = list(_provider_choice_errors(ap, _read_assets(ap)))
-        for error in errors:
-            print(f"warning: {error}")
-        if errors:
-            print(f"note: fix {ap} and rerun")
-    return _history_report(a, ap)
-
-
-def _history_report(a, ap):
-    ledger_path = _opt_str(a, "ledger") or def_ledger(ap)
-    want = _clean_ref(_opt_str(a, "ref")) if _opt_str(a, "ref") else None
-    last = _opt_int(a, "last")
-    want_role = _opt_str(a, "role")
-    if isinstance(getattr(a, "quality_events", None), bool) and not _opt_bool(a, "context"):
-        _action("use --quality-events or --no-quality-events with history --context")
-        return 1
-    if _opt_bool(a, "gates"):
-        if last is not None or want_role or _opt_bool(a, "hide_amounts") or _opt_str(a, "by") is not None:
-            _action("use history --gates with optional --since, --repo, or --ref")
-            return 1
-        return _gate_history(a, ledger_path, ap)
-    if _opt_str(a, "since") is not None or _opt_str(a, "repo") is not None:
-        _action("use --since and --repo with history --gates")
-        return 1
-    if _opt_bool(a, "usage") or _opt_bool(a, "context"):
-        return _usage_history(a, ledger_path, want_role, last, ap)
-    if _opt_bool(a, "hide_amounts"):
-        _action("use --hide-amounts with history --usage or --context")
-        return 1
-    if _opt_str(a, "by") is not None:
-        return history_by(a, ledger_path, ap, want_role)
-    runs, unreferenced = read_ledger_refs(ledger_path, want=want)
-    try:
-        assets = _read_assets(ap)
-    except (_AssetsReadError, OSError, ValueError):
-        assets = {}
-    pending = {}  # cleaned ref -> that ref's follow-ups still in assets
-    for fu in (assets or {}).get("followups") or []:
-        if isinstance(fu, dict) and fu.get("ref") is not None:
-            pending.setdefault(_clean_ref(str(fu["ref"])), []).append(fu)
-    keys = sorted(runs, key=lambda k: runs[k]["pos"], reverse=True)  # (ref, role), most recent first
-    if want_role:
-        keys = [k for k in keys if k[1] == want_role]
-    if last is not None:  # the N most recent refs, with every role line of each
-        keep = set(list(dict.fromkeys(ref for ref, _ in keys))[: max(last, 0)])
-        keys = [k for k in keys if k[0] in keep]
-    shown = set()  # refs whose pending follow-ups are listed (once, on the ref's most recent line)
-    reviewer_refs = {r for r, ro in runs if ro == "reviewer"}
-    lines = []
-    for ref, role in keys:
-        fus = pending.get(ref) if ref not in shown else None
-        shown.add(ref)
-        lines.append(history_line(ref, runs[(ref, role)], fus, role, has_reviewer=ref in reviewer_refs))
-    logged = {k[0] for k in runs}
-    for ref in sorted(pending):  # follow-ups whose item has no ledger entry
-        if ref not in logged and (not want or ref == want) and last is None and not want_role:
-            shown.add(ref)
-            lines.append(f"{ref}: no ledger entry; pending " + ", ".join(str(fu.get("kind", "review")) for fu in pending[ref]))
-    usage_rows = _usage_rows(ledger_path, want_role, want)
-    if want or last is not None:
-        usage_rows = list(usage_rows)
-    if last is not None:
-        usage_rows = usage_rows[-last:] if last > 0 else ()
-    actions = _history_tier_actions(a, ap, ledger_path, usage_rows)
-    if want and not (lines or usage_rows):
-        print(f"error: no ledger entry or follow-up for ref {want}")
-        print("error: 1 problem(s); action: rerun history without --ref to list the refs")
-        return 1
-    for line in _capped(lines):
-        print(line)
-    n_pending = sum(len(v) for k, v in pending.items() if k in shown)
-    tail = f"ok: {len(shown)} ref(s); {n_pending} pending follow-up(s)"  # one line per ref and role
-    if unreferenced and not want:
-        tail += f"; {unreferenced} ledger entr{'y has' if unreferenced == 1 else 'ies have'} no ref (log with --ref to track them)"
-    if actions:
-        _print_tier_actions(actions)
-    else:
-        print(tail)
-    return 0
-
-
-def history_by(a, ledger_path, ap, role):
-    """`history --role R --by model,effort`: per provider:model@effort of that role's attempts (a `select` starts one, as in
-    read_ledger_refs), the items, rework rate, findings (and unflagged) averages, escalations away from it, and cost class."""
-    if _opt_str(a, "by") != "model,effort" or not role:
-        print("error: --by takes model,effort and needs --role" if role else "error: --by needs --role")
-        print("error: 1 problem(s); action: rerun history with --role implementer|reviewer|orchestrator --by model,effort")
-        return 1
-    ignored = [f for f, on in (("--ref", bool(_opt_str(a, "ref"))), ("--last", _opt_int(a, "last") is not None)) if on]
-    if ignored:
-        print(f"note: ignored with --by: {', '.join(ignored)}")
-    catalog = load_catalog_with_local(_opt_str(a, "catalog") or DEF_CATALOG, ap)
-
-    shown = {}  # group key -> the most recent verbatim spelling
-    names = _catalog_name_map(catalog)
-
-    def combo(e, raw=None):
-        if raw is None and role == "orchestrator" and _parse_pme(e.get("effective"), allow_unknown=True):
-            raw = e["effective"]
-        raw = raw or f"{e.get('provider') or '?'}:{e.get('model') or '?'}@{e.get('effort') or '?'}"
-        k, disp = _canon_pme(raw, catalog, key=True), _canon_pme(raw, catalog)
-        if not k:
-            pair, sep, eff = raw.strip().rpartition("@")
-            prov, psep, mid = (pair if sep else raw).partition(":")
-            prov, mid = prov.strip() or "?", (mid.strip() if psep else "") or "?"
-            eff = (eff.strip().lower() if sep else "") or "?"
-            canon_mid = norm(names.get(norm(mid), mid)) if mid != "?" else "?"
-            k = f"{norm(prov) if prov != '?' else '?'}:{canon_mid}@{eff}"
-            disp = f"{prov}:{canon_mid}@{eff}"
-        shown[k] = disp
-        return k
-
-    open_by_ref, attempts, escalations = {}, [], {}
-    for _, e in _ledger_entries(ledger_path):
-        ref, ev = e.get("ref"), e.get("event")
-        if not isinstance(ref, str) or not ref.strip() or _entry_role(e) != role:
-            continue
-        if ev == "escalate" and isinstance(e.get("from"), str):
-            k = combo(e, e["from"])
-            escalations[k] = escalations.get(k, 0) + 1
-        elif ev in ("select", "complete"):
-            ref = _clean_ref(ref)
-            if ev == "select" or ref not in open_by_ref:
-                open_by_ref[ref] = {"ref": ref}
-                attempts.append(open_by_ref[ref])
-                open_by_ref[ref]["key"] = combo(e)
-            open_by_ref[ref][ev] = e
-    stats = {}
-    new = lambda: {"refs": set(), "done": 0, "rework": 0, "findings": [], "unflagged": []}  # noqa: E731
-    for at in attempts:
-        st = stats.setdefault(at["key"], new())
-        st["refs"].add(at["ref"])
-        done = at.get("complete") or {}
-        if done.get("outcome") in ("ok", "rework"):  # the rework rate compares finished work only
-            st["done"] += 1
-            st["rework"] += done["outcome"] == "rework"
-        for k in ("findings", "unflagged"):
-            if _is_int(done.get(k)):
-                st[k].append(done[k])
-    for k in escalations:
-        stats.setdefault(k, new())
-    avg = lambda xs: f"{sum(xs) / len(xs):.1f}" if xs else "n/a"  # noqa: E731
-    lines = []
-    for k in sorted(stats, key=lambda k: (-len(stats[k]["refs"]), k)):
-        st, m = stats[k], _rung_model(catalog, k.partition(":")[2].rpartition("@")[0])
-        parts = [f"{len(st['refs'])} item(s)", "rework " + (f"{round(100 * st['rework'] / st['done'])}%" if st["done"] else "n/a"),
-                 f"findings avg {avg(st['findings'])}"]
-        if role == "orchestrator":
-            parts.append(f"unflagged avg {avg(st['unflagged'])}")
-        parts += [f"escalations {escalations.get(k, 0)}", f"cost {(m or {}).get('cost') or '?'}"]
-        lines.append(f"{shown.get(k, k)}: " + "; ".join(parts))
-    for line in _capped(lines):
-        print(line)
-    if actions := _history_tier_actions(a, ap, ledger_path, _usage_rows(ledger_path, role)):
-        _print_tier_actions(actions)
-    else:
-        print(f"ok: {len(lines)} combination(s) for role {role}")
-    return 0
 
 
 # ---------- quality escalation (references/escalation.md) ----------
@@ -12377,22 +11204,6 @@ def _stall_bounds(value):
         isinstance(key, str) and _WORK_TYPE.fullmatch(key) and _POSITIVE_INT(minutes)
         for key, minutes in value.items()
     )
-
-
-def _ledger_zone(name):
-    if name == "local":
-        return None
-    return timezone.utc if name == "UTC" else ZoneInfo(name)
-
-
-def _timezone_valid(value):
-    if not isinstance(value, str):
-        return False
-    try:
-        _ledger_zone(value)
-        return True
-    except (ValueError, ZoneInfoNotFoundError):
-        return False
 
 
 _BOOL = lambda v: isinstance(v, bool)  # noqa: E731

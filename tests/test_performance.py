@@ -1,6 +1,7 @@
 """Scaling regressions on synthetic inputs and deterministic guard decisions."""
 
 import contextlib
+import importlib.util
 import io
 import json
 import re
@@ -292,6 +293,7 @@ class Profile(unittest.TestCase):
             body.write_text("## Generality\nAll users\n## Configurability\nDefaults\n## Determinism\nGit diff\n## Verification\nOffline checks passed.\n## Not verified\nNo gaps.\n")
             diff = ("30\t100\tskills/agent-orchestration/scripts/orch.py\0"
                     "78\t0\tskills/agent-orchestration/scripts/orch_core.py\0"
+                    "300\t0\tskills/agent-orchestration/scripts/commands/future.py\0"
                     "20\t0\tskills/agent-orchestration/SKILL.md")
             lines = []
             with (
@@ -300,18 +302,29 @@ class Profile(unittest.TestCase):
             ):
                 self.assertEqual(repo.cmd_check_pr(tmp, "main", body, out=lines.append, run=lambda *_: (0, diff),
                                                   orch_line_warning=7), 0)
-            self.assertIn("+8 (warning:", lines[0])
+            self.assertIn("+308 (warning:", lines[0])
             self.assertTrue(lines[-1].startswith("ok:"))
 
 
 class InstalledCache(unittest.TestCase):
+    def test_core_loads_by_path_without_registration(self):
+        core_path = (ROOT / performance.ENTRY).with_name("orch_core.py")
+        spec = importlib.util.spec_from_file_location("unregistered_orch_core", core_path)
+        core = importlib.util.module_from_spec(spec)
+        self.assertNotIn(spec.name, sys.modules)
+        spec.loader.exec_module(core)
+        with tempfile.TemporaryDirectory() as tmp:
+            assets = Path(tmp) / "assets.yaml"
+            with patch.object(core, "def_assets", return_value=str(assets)):
+                self.assertEqual(core.def_ledger(), str(assets.with_name("ledger.jsonl")))
+
     def test_entry_keeps_bytecode_out_of_project_git_status(self):
         with tempfile.TemporaryDirectory() as tmp:
             project = Path(tmp)
             scripts = project / ".agents/skills/agent-orchestration/scripts"
             scripts.mkdir(parents=True)
-            for name in ("orch.py", "orch_core.py"):
-                shutil.copyfile((ROOT / performance.ENTRY).with_name(name), scripts / name)
+            for source in (ROOT / performance.ENTRY).parent.glob("*.py"):
+                shutil.copyfile(source, scripts / source.name)
 
             def git(*args):
                 return subprocess.run(["git", *args], cwd=project, check=True, capture_output=True, text=True).stdout

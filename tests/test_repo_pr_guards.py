@@ -12,6 +12,22 @@ from tests.test_repo import fixture_dir, git, git_fixture, repo, write
 setUpModule = isolate_module
 
 
+class TestKnobCoverage(unittest.TestCase):
+    def test_check_names_preference_errors_in_new_script_modules(self):
+        root = fixture_dir(self)
+        source = "skills/agent-orchestration/scripts/commands/future.py"
+        for expression, message in (
+            ('core._preference(assets, "demo.missing")', "unregistered preference demo.missing"),
+            ('_preference(assets, "demo.missing")', "unregistered preference demo.missing"),
+            ("core._preference(assets, key)", "pass a literal key to _preference"),
+            ('core._preference_value(assets, "demo.limit")', "use the registered _preference accessor"),
+            ('assets["preferences"]', "read assets preferences through _preference"),
+        ):
+            with self.subTest(expression=expression):
+                write(root, source, f"def read(assets, core, key):\n    return {expression}\n")
+                self.assertEqual(repo.run_checks(root).errors, [f"knobs: {source}:2: {message}"])
+
+
 class TestBaseGuard(unittest.TestCase):
     COMPLETE_BODY = "## Generality\nAny provider.\n## Configurability\nFixed format.\n## Determinism\nCompare fragments.\n## Verification\nOffline checks passed.\n## Not verified\nNo gaps.\n"
 
