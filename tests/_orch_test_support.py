@@ -247,3 +247,33 @@ class _DeferExhaustFixture:
         )
         defaults.update(kw)
         return _run_orch(orch.exhaust, _Args(**defaults))
+
+
+class _RepoPolicyFixture:
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.repo = os.path.join(self.tmp.name, "repo")
+        os.makedirs(self.repo)
+        self.assets = os.path.join(self.tmp.name, "assets.yaml")
+
+    def put(self, rel, text):
+        path = os.path.join(self.repo, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        return path
+
+    def write_assets(self, text):
+        with open(self.assets, "w", encoding="utf-8") as fh:
+            fh.write(text)
+
+    def run_policy(self, check=False, full=True, assets=None):
+        args = _Args(
+            repo=self.repo,
+            check=check,
+            full=full,
+            assets=assets or self.assets,
+            catalog=CATALOG_PATH,
+        )
+        return _run_orch(orch.policy_cmd, args)
