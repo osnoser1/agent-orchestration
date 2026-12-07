@@ -221,6 +221,9 @@ def _is_launch_payload(path):
 
 def _cleanup_stale_payload(out_path):
     if out_path and os.path.isfile(out_path) and _is_launch_payload(out_path):
+        if os.path.islink(out_path):
+            print(f"warning: stale payload at {out_path} is a symlink; remove or replace it before dispatch")
+            return
         try:
             os.remove(out_path)
             print(f"note: removed stale payload {out_path}")
@@ -229,11 +232,8 @@ def _cleanup_stale_payload(out_path):
 
 
 def _cleanup_launch_assets_error(core, a):
-    if a.cmd == "launch":
-        out_path = core._opt_str(a, "out")
-        if core._opt_str(a, "run_resume") is None:
-            out_path = out_path or _default_payload_path(a.spec)
-        _cleanup_stale_payload(out_path)
+    if a.cmd == "launch" and core._opt_str(a, "run_resume") is None:
+        _cleanup_stale_payload(core._opt_str(a, "out") or _default_payload_path(a.spec))
 
 
 @contextmanager
@@ -617,7 +617,6 @@ def launch_cmd(core, a):
         try:
             core._validate_scheduled_codex_assets(ap)
         except (ValueError, OSError) as exc:
-            _cleanup_stale_payload(core._opt_str(a, "out"))
             core._action(str(exc))
             return 1
     catalog = core.load_catalog_with_local(cat_path, ap)
