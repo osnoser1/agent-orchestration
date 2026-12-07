@@ -112,7 +112,7 @@ def _decision_rows(core, pdir, options, *extra_plans):
         for row in rows:
             if not row["wide"] or len(ids[row["id"]]) != 1:
                 continue
-            for key in _decision_keys(core, row["ref"], repo, options):
+            for key in _decision_keys(core, row.get("ref", ""), repo, options):
                 index.setdefault(key, {})[plan["path"], row["line"]] = (plan, row)
     return index
 
