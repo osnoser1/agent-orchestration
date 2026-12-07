@@ -1,0 +1,212 @@
+"""Forge reconciliation for plan items."""
+
+import json
+import os
+import re
+import subprocess
+from contextlib import suppress
+from functools import partial
+
+
+_FORGE_REPO_PATTERN = r"[a-z0-9][a-z0-9-]*/[a-z0-9_.-]+"
+
+_FORGE_REF = re.compile(
+    rf"(?<![\w./-])(?:https://github\.com/(?P<url>{_FORGE_REPO_PATTERN})/(?:issues|pull)/|"
+    rf"(?:(?P<repo>{_FORGE_REPO_PATTERN})\s*)?#)"
+    r"(?P<first>[0-9]+)(?:\s*[-–—]\s*#?(?P<last>[0-9]+))?",
+    re.I,
+)
+_FORGE_MD_LINK = re.compile(
+    rf"\[[^\]\n]*\]\((https://github\.com/{_FORGE_REPO_PATTERN}/(?:issues|pull)/[0-9]+[^\s()]*)\)", re.I,
+)
+_FORGE_CACHE = ".forge-states.json"
+_FORGE_STATES = ("open", "closed", "merged")
+_WAITING_FOR_REVIEW = re.compile(r"\b(?:awaiting|wait(?:ing)? for) (?:a )?review(?=\s*(?:$|[).,;]))", re.I)
+_STATE_BLOCKER = re.compile(r"\b(?:after|awaiting|blocked|depend(?:s|ent)? on|dependency|prerequisite|requires|until|wait(?:ing)? (?:for|on))\b", re.I)
+_FORGE_NOTE = "note: forge reconciliation incomplete (unresolved refs or unavailable access)"
+
+
+def _forge_matches(text):
+    # The link target identifies the repo. Its display label may be a bare #N.
+    return _FORGE_REF.finditer(_FORGE_MD_LINK.sub(r"\1", text))
+
+
+def _forge_refs(core, text, default_repo, limit):
+    refs, complete = set(), True
+    for match in _forge_matches(text):
+        repo = core._forge_repo(match["url"] or match["repo"] or default_repo)
+        numbers = (match["first"], match["last"] or match["first"])
+        if any(len(number) > 10 for number in numbers):
+            complete = False
+            continue
+        first, last = map(int, numbers)
+        if not repo or not 0 < first <= last < 2**31 or last - first >= limit:
+            complete = False
+        else:
+            refs.update((repo, n) for n in range(first, last + 1))
+    return refs, complete
+
+
+def _github_states(core, repo, numbers, timeout):
+    """One GraphQL query per batch. Adapter returns known states, even in a partial response."""
+    owner, name = repo.split("/")
+    fields = " ".join(f"r{n}: issueOrPullRequest(number:{n}) {{ ... on Issue {{ issueState: state }} "
+                      "... on PullRequest { pullState: state } }" for n in numbers)
+    query = "query($owner:String!,$name:String!) { repository(owner:$owner,name:$name) { " + fields + " } }"
+    try:
+        res = subprocess.run(["gh", "api", "graphql", "--hostname", "github.com", "-f", "query=" + query,
+                              "-f", "owner=" + owner, "-f", "name=" + name],
+                             env={**os.environ, "GH_PROMPT_DISABLED": "1"}, timeout=timeout, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False)
+        nodes = core._map(core._map(core._map(json.loads(res.stdout)).get("data")).get("repository"))
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return {}
+    result = {}
+    for n in numbers:
+        node = core._map(nodes.get(f"r{n}"))
+        state = node.get("pullState") or node.get("issueState")
+        if state in ("OPEN", "CLOSED", "MERGED"):
+            result[n] = state.lower()
+    return result
+
+
+def _forge_lookup(core, wanted, options, cache, now, fetch=_github_states):
+    """Batch refs by repository. Fetch accepts (repo, numbers, timeout) and returns {number: state}."""
+    if fetch is _github_states:
+        fetch = partial(fetch, core)
+    ttl = options["forge_cache_ttl_seconds"]
+    states, updated = {}, dict(cache)
+    for repo, numbers in sorted(wanted.items()):
+        stored = {n: entry for n, entry in core._map(cache.get(repo)).items() if core._map(entry).get("state") in _FORGE_STATES}
+        missing, next_repo = [], {}
+        for n in sorted(numbers):
+            entry = core._map(stored.get(str(n)))
+            when = core._ts(entry, require_offset=True)
+            if when and 0 <= (now - when).total_seconds() < ttl:
+                next_repo[str(n)] = entry
+            else:
+                missing.append(n)
+        step = options["forge_batch_size"]
+        for i in range(0, len(missing), step):
+            batch = missing[i:i + step]
+            fetched = fetch(repo, batch, options["forge_timeout_seconds"])
+            next_repo.update({str(n): {"state": fetched[n], "ts": now.isoformat()} for n in batch
+                              if fetched.get(n) in _FORGE_STATES})
+        if stored or next_repo:
+            updated[repo] = {**stored, **next_repo}
+        else:
+            updated.pop(repo, None)
+        states.update({(repo, int(n)): r["state"] for n, r in next_repo.items()})
+    return states, updated
+
+
+def _forge_states(core, wanted, options, ap, now):
+    if not wanted:
+        return {}
+    if options["forge_cache_ttl_seconds"]:
+        path = os.path.join(os.path.dirname(os.path.realpath(ap)), _FORGE_CACHE)
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with core._file_lock(path + ".lock"):
+                try:
+                    cache = core._map(core._read_json(path))
+                except (OSError, ValueError):
+                    cache = {}
+                states, updated = _forge_lookup(core, wanted, options, cache, now)
+                if updated != cache:
+                    with suppress(OSError):
+                        core._atomic_text(path, json.dumps(updated) + "\n")
+                return states
+        except OSError:  # Use the forge without a cache when the local cache is unwritable.
+            pass
+    return _forge_lookup(core, wanted, options, {}, now)[0]
+
+
+def _collect_plan_refs(core, plans, options):
+    wanted = {}
+    for plan in plans:
+        default_repo = core._plan_repo(plan, options) if plan["span"] else None
+        for row in core._item_rows(plan):
+            kind = core._state_kind(row["state"], options)
+            if not row["wide"] or kind in (None, "done", "blocked") or _STATE_BLOCKER.search(
+                    _WAITING_FOR_REVIEW.sub("", row["state"])):
+                continue
+            refs, row["refs_complete"] = _forge_refs(core, row["ref"], default_repo, options["forge_batch_size"])
+            row["forge_refs"] = refs
+            for repo, n in refs:
+                wanted.setdefault(repo, set()).add(n)
+    return wanted
+
+
+def _lagging_rows(core, plan, states):
+    lagging, incomplete = [], False
+    ids = core._item_index(core._item_rows(plan))
+    for row in core._item_rows(plan):
+        refs = row.get("forge_refs", ())
+        resolved = row.get("refs_complete", True) and all(states.get(ref) is not None for ref in refs)
+        incomplete |= not resolved
+        if (refs and resolved and all(states[ref] in ("closed", "merged") for ref in refs)
+                and core._ITEM_ID.fullmatch(row["id"]) and len(ids[row["id"]]) == 1):
+            lagging.append(row)
+    return lagging, incomplete
+
+
+def _print_plan_receipt(core, plan, wanted, states, incomplete):
+    observations = [(repo, number, states.get((repo, number)))
+                    for repo, numbers in sorted(wanted.items()) for number in sorted(numbers)]
+    rows = [{key: row[key] for key in ("id", "state", "ref", "owner", "threads", "thread_harnesses")}
+            for row in core._item_rows(plan)]
+    receipt = {"plan": os.path.basename(plan["path"]), "items": rows, "observations": observations,
+               "incomplete": incomplete}
+    receipt["id"] = core._transition_key("plan", receipt)
+    print("plan receipt: " + json.dumps(receipt, ensure_ascii=False, separators=(",", ":")))
+
+
+def _sync_items(core, a, plan, options, ap, now):
+    wanted = _collect_plan_refs(core, [plan], options)
+    states = _forge_states(core, wanted, options, ap, now)
+    lagging, incomplete = _lagging_rows(core, plan, states)
+    state = options["state_prefixes"]["done"][0]
+    changed = False
+    if (a.apply and lagging) or a.receipt:
+        observed = {(r["id"], r["state"], r["ref"], frozenset(r["forge_refs"])) for r in lagging}
+        # Reconcile again under the Items lock and apply only the observations still current.
+        with core._file_lock(plan["path"] + ".items.lock"):
+            current = core._read_plan(plan["path"], strict=True)
+            if current["closed"]:
+                core._action("none; plan closed")
+                return
+            if a.receipt and current["lines"] != plan["lines"]:
+                core._action("rerun item sync for plan changes during reconciliation")
+                return
+            plan = current
+            _collect_plan_refs(core, [plan], options)
+            lagging, incomplete = _lagging_rows(core, plan, states)
+            lagging = [r for r in lagging if (r["id"], r["state"], r["ref"], frozenset(r["forge_refs"])) in observed]
+            changed = len(lagging) < len(observed)
+            if a.apply and lagging:
+                for row in lagging:
+                    row["changes"] = {"state": state}
+                core._write_items(plan, core._item_rows(plan), now)
+                core._retire_item_dispatches(plan["path"], {row["id"] for row in lagging})
+                if a.receipt:
+                    plan = core._read_plan(plan["path"], strict=True)
+                    plan["items_written"] = True
+            if a.receipt:
+                _print_plan_receipt(core, plan, wanted, states, incomplete)
+    for line in core._capped(
+        f"applied: {row['id']} -> {state}" if a.apply else core._item_action(a, None, plan["path"], row["id"], "--state", state)
+        for row in lagging
+    ):
+        print(line)
+    if incomplete:
+        print(_FORGE_NOTE)
+    if n_owner := sum(row["needs"] is True for row in lagging):
+        print(f"note: {n_owner} item(s) still need the owner")
+    if changed:
+        core._action(core._item_owner_action(a, plan, options, "rerun item sync for rows changed during reconciliation"))
+    elif lagging and not a.apply:
+        core._action(f"run the listed item commands or rerun item sync with --apply ({len(lagging)} lagging)")
+    else:
+        decision = core._item_owner_action(a, plan, options)
+        core._action(decision if decision != "none" or not lagging else f"none; updated {len(lagging)} lagging item(s)")
