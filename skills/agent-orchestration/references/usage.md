@@ -34,7 +34,7 @@ Run `python3 scripts/orch.py history --usage` for coverage and means. Use `--hid
 ## Session export adapter
 
 1. **Export.** Read the harness's local session state in read-only mode. Follow `t3_session_export` in `scripts/orch_usage.py` for validation and skipped-row accounting. Emit the shared JSON shape `{"threads":[{"threadId":"app-thread","providerThreadId":"native-session"}]}` with one entry per distinct pair. Include every native session associated with a thread using the importer's `RUN_ID` format. Test a fixture with valid links and a malformed row.
-2. **Import.** Register the source in the `export-sessions` and `usage --map-from` paths in `scripts/orch_core.py` and wire its evidence reader in `scripts/orch_usage.py`. Use the shared JSON shape and pass the harness ID for plan attribution. Extend the adapter with window evidence when the source provides worktree, model and time. Round-trip the fixture through both commands.
+2. **Import.** Wire the source into the `export-sessions` and `usage --map-from` handlers in `scripts/orch_usage_commands.py`, register its CLI options in `scripts/orch_cli_options.py`, and add its evidence reader in `scripts/orch_usage.py`. Use the shared JSON shape and pass the harness ID for plan attribution. Extend the adapter with window evidence when the source provides worktree, model and time. Round-trip the fixture through both commands.
 
 *Done when*: the fixture produces valid pairs and a skipped count, and import tests prove exact attribution and reject ambiguous matches.
 

@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from tests._isolation import isolate_module, run_cli
-from tests.test_orch import orch
+from tests._orch_test_support import orch
 
 setUpModule = isolate_module
 
