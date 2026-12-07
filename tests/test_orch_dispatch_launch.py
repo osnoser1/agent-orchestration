@@ -65,6 +65,73 @@ class TestLaunchSpec(unittest.TestCase):
                     self.assertIn("removed stale payload", result.stdout)
                     self.assertFalse(payload.exists())
 
+    def _launch_with_stale_payload(self, *options, use_default_out=False, symlink=False):
+        spec = Path(self.tmp.name, "task.launch.yaml")
+        _write(
+            spec,
+            "role: implementer\nbrief: brief.md\n"
+            "rubric: {size: 0, uncertainty: 0, deps: 0, consequences: 0, verification: 0, coordination: 0}\n"
+            "available: [codex:gpt-6-2-sol]\n",
+        )
+        payload = spec.with_name("task.payload.json" if use_default_out else "custom.json")
+        content = '{"modelSelection": {}, "clientRequestId": "previous"}'
+        target = payload.with_name("target.json") if symlink else payload
+        _write(target, content)
+        if symlink:
+            payload.symlink_to(target)
+        argv = ["launch", str(spec), "--assets", self.assets, *options]
+        if not use_default_out:
+            argv.extend(["--out", str(payload)])
+        result = run_cli(Path(orch.__file__).with_name("orch.py"), *argv,
+                         cwd=self.tmp.name, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        return payload, content, result.stdout
+
+    def test_unreadable_assets_remove_stale_payload(self):
+        Path(self.assets).write_bytes(b"\xff")
+        for discovery in ((), ("--available", "codex:gpt-6-2-sol")):
+            with self.subTest(discovery=discovery):
+                payload, _, out = self._launch_with_stale_payload("--no-probe", *discovery)
+                self.assertIn("restore read access", out)
+                self.assertIn("removed stale payload", out)
+                self.assertFalse(payload.exists())
+
+    def test_invalid_alias_removes_stale_payload(self):
+        _write(self.assets, "providers: [{id: codex, aliases: [123]}]\n")
+        for discovery in ((), ("--available", "codex:gpt-6-2-sol")):
+            with self.subTest(discovery=discovery):
+                payload, _, out = self._launch_with_stale_payload("--no-probe", *discovery)
+                self.assertIn("fix provider aliases", out)
+                self.assertIn("removed stale payload", out)
+                self.assertFalse(payload.exists())
+
+    def test_assets_error_removes_default_payload(self):
+        _write(self.assets, "providers: false\n")
+        payload, _, out = self._launch_with_stale_payload("--no-probe", use_default_out=True)
+        self.assertIn("removed stale payload", out)
+        self.assertFalse(payload.exists())
+
+    def test_run_resume_keeps_payload_on_assets_error(self):
+        resume = ("--harness", "codex", "--resume", "00000000-0000-4000-8000-000000000001", "--run-resume=Continue.")
+        for options, error in (
+            ((), "use the block-form providers list"),
+            (("--no-probe",), "fix provider aliases"),
+            (("--no-probe", "--available", "codex:gpt-6-2-sol"), "fix provider aliases"),
+        ):
+            with self.subTest(options=options):
+                _write(self.assets, "providers: [{id: codex, aliases: [123]}]\n")
+                payload, content, out = self._launch_with_stale_payload(*resume, *options)
+                self.assertIn(error, out)
+                self.assertEqual(payload.read_text(encoding="utf-8"), content)
+                self.assertNotIn("removed stale payload", out)
+
+    def test_assets_error_warns_and_keeps_symlinked_payload(self):
+        _write(self.assets, "providers: false\n")
+        payload, content, out = self._launch_with_stale_payload("--no-probe", symlink=True)
+        self.assertIn(f"warning: stale payload at {payload} is a symlink", out)
+        self.assertTrue(payload.is_symlink())
+        self.assertEqual(payload.read_text(encoding="utf-8"), content)
+
     def test_scheduled_codex_resume_with_plan_preserves_session_and_handoff(self):
         plan = Path(self.tmp.name, "work plan.md")
         _write(plan, "# Work plan\n\n## Current state\n\nReady to resume.\n")
