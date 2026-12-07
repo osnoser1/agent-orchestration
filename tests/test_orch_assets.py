@@ -34,7 +34,72 @@ class TestCheckExtensions(unittest.TestCase):
                         self.assertEqual(result.returncode, 1)
                         for diagnostic in diagnostics:
                             self.assertIn(f"{assets}: {diagnostic}", result.stdout)
-                        self.assertIn("action:", result.stdout)
+                        self.assertIn(
+                            f'action: in {assets}, write providers as a list of mappings ("- id: <provider>") and rerun',
+                            result.stdout,
+                        )
+
+    def test_provider_shape_is_validated_before_harness_offer_filtering(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            assets = Path(tmp) / "assets.yaml"
+            assets.write_text(
+                "version: 1\nproviders: invalid\nharnesses:\n  local:\n    providers: {example: {}}\n",
+                encoding="utf-8",
+            )
+            brief = Path(tmp) / "brief.md"
+            brief.write_text("GOAL: verify discovery.\n", encoding="utf-8")
+            spec = Path(tmp) / "task.launch.yaml"
+            spec.write_text(
+                "version: 1\nrole: orchestrator\ntitle: Test\nrepo: example/project\nbrief: brief.md\n"
+                "rubric: {size: 2, uncertainty: 1, deps: 2, consequences: 1, verification: 1, coordination: 2}\n"
+                "ladder: auto\nworkspace: {strategy: worktree, base: origin/main, children: shared}\n",
+                encoding="utf-8",
+            )
+            task_flags = ("--complexity", "standard", "--risk", "low")
+            for command in (
+                ("select", *task_flags),
+                ("launch", str(spec), "--no-probe"),
+                ("defer", "--ref", "demo", *task_flags),
+            ):
+                with self.subTest(command=command[0]):
+                    result = run_cli(
+                        ORCH, "--harness", "local", *command, "--assets", str(assets),
+                        "--available", "codex:gpt-6-2-sol", capture_output=True, text=True,
+                    )
+                    self.assertEqual(result.returncode, 1, result)
+                    self.assertIn(f"{assets}: providers: expected a list", result.stdout)
+
+    def test_empty_provider_mapping_is_accepted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            assets = Path(tmp) / "assets.yaml"
+            assets.write_text("version: 1\nproviders: {}\n", encoding="utf-8")
+            result = run_cli(ORCH, "check", "--assets", str(assets), capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result)
+
+    def test_failure_reports_invalid_provider_shape(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            assets = Path(tmp) / "assets.yaml"
+            assets.write_text("version: 1\nproviders: [invalid]\n", encoding="utf-8")
+            result = run_cli(
+                ORCH, "failure", "context length exceeded", "--ref", "demo",
+                "--assets", str(assets), "--provider", "codex", "--dry-run",
+                capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 1, result)
+            self.assertIn(f"{assets}: providers[0]: expected a mapping", result.stdout)
+            self.assertEqual(result.stderr, "")
+
+    def test_failure_preserves_recovery_with_invalid_provider_status(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            assets = Path(tmp) / "assets.yaml"
+            assets.write_text("version: 1\nproviders: [{id: codex, status: paused}]\n", encoding="utf-8")
+            result = run_cli(
+                ORCH, "failure", "context length exceeded", "--ref", "demo",
+                "--assets", str(assets), "--provider", "codex", "--dry-run",
+                capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 0, result)
+            self.assertIn("action: confirm the old child stopped", result.stdout)
 
     def test_check_validates_ui_fallback_new_conversations_and_followups(self):
         with tempfile.TemporaryDirectory() as tmp:
