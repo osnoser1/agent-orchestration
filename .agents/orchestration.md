@@ -3,3 +3,5 @@
 - PR: use the [PR template](../.github/pull_request_template.md), including Verification and Not verified. Squash merge.
 - Land: after checks pass, run the [landing adapter](../skills/agent-orchestration/references/repo-policy.md#landing-adapter) with `--adapter github` and follow its `action:` line.
 - High risk: .github/workflows/**; tools/pinned-rules.json; class:release publishing; class:changes to quota or selection rules
+
+- When probing `orch.py` during implementation or review, set `AGENT_ORCHESTRATION_ASSETS` to an assets file path inside a temporary directory.

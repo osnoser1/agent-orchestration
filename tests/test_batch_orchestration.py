@@ -31,7 +31,12 @@ class OrchestrationRegressionTests(RetroWorkspace):
         for provider, message in cases:
             with self.subTest(provider=provider, message=message):
                 args = ("failure", message, "--ref", message, "--provider", provider, "--known", ".*=>rerun")
+                before = self.rows() if self.ledger.exists() else []
+                rc, preview = self.orch(*args, "--run-id", "first", "--dry-run")
+                self.assertEqual(rc, 0, preview)
+                self.assertEqual(self.rows() if self.ledger.exists() else [], before)
                 rc, out = self.orch(*args, "--run-id", "first")
+                self.assertEqual(out, preview)
                 self.assertEqual(rc, 0, out)
                 self.assertIn("--failure-class refusal", out)
                 self.assertIn("retry on the same provider instance in the same thread: reword the brief", out)
