@@ -3449,11 +3449,11 @@ _local_landing_range = partial(_landing_preflight._local_landing_range, _core_gl
 _landing_forge_call = partial(_landing_preflight._landing_forge_call, _core_globals)
 _prepare_landing = partial(_landing_preflight._prepare_landing, _core_globals)
 _finish_landing = partial(_landing_preflight._finish_landing, _core_globals)
-
+_landing_followups = _sibling_module("orch_landing_followups")
 _landing_check = _sibling_module("orch_landing_check")
-_LEGACY_REFS_BASE_ONLY = _landing_check._LEGACY_REFS_BASE_ONLY
-_has_scoped_legacy_item_refs = partial(_landing_check._has_scoped_legacy_item_refs, _core_globals)
-_legacy_item_refs = partial(_landing_check._legacy_item_refs, _core_globals)
+_LEGACY_REFS_BASE_ONLY = _landing_followups._LEGACY_REFS_BASE_ONLY
+_has_scoped_legacy_item_refs = partial(_landing_followups._has_scoped_legacy_item_refs, _core_globals)
+_legacy_item_refs = partial(_landing_followups._legacy_item_refs, _core_globals)
 land_check_cmd = partial(_landing_check.land_check_cmd, _core_globals)
 _qualifying_review = partial(_landing_check._qualifying_review, _core_globals)
 _authorized_review_exception = partial(_landing_check._authorized_review_exception, _core_globals)

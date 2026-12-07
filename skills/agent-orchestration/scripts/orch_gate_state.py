@@ -156,8 +156,6 @@ class _Gate:
             return f"resolved-{manual}"
         for kind in ("exception", "association", "override"):
             value = self.grants.get(kind)
-            if value == "metered-approval" and previous.get("reason") != "spend-approval":
-                continue
             if value is not None and previous["grants"].get(kind) != value:
                 return f"resolved-{kind}"
         if (deadline := self.core._ts({"ts": previous.get("retry_after")})) and now >= deadline:
