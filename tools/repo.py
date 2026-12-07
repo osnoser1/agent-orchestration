@@ -1281,12 +1281,7 @@ def pr_happy_path_errors(root, base, body, run, changes, suggestions):
         return
     merge_base = git_output(root, run, "merge-base", base, "HEAD").strip()
     def read_json(rev, path):
-        source = path if rev == "HEAD" else f"{rev}:{path}"
-        try:
-            content = git_output(root, run, "show", f"{rev}:{path}")
-        except ValueError as exc:
-            raise ValueError(f"restore {source} to check happy-path friction") from exc
-        return behaviour.decode_json(content, source)
+        return behaviour.read_workflow_json(rev, path, lambda source: git_output(root, run, "show", source))
     head_config = read_json("HEAD", behaviour.BUDGETS)
     after, new, after_flags = behaviour.scenario_budgets(read_json("HEAD", behaviour.HAPPY_PATHS), head_config)
     if not git_files(root, run, merge_base, behaviour.BUDGETS):
@@ -1352,7 +1347,7 @@ def cmd_check_pr(root, base, body_file, out=print, run=sh, orch_line_warning=ORC
         action = f"pass a readable PR body file with --body-file (currently {body_file})"
     except ValueError as exc:
         errors.append(f"cannot check happy-path friction: {exc}")
-        action = "run git fetch origin and retry with a valid base" if str(exc).startswith("git ") else str(exc)
+        action = "run git fetch origin and retry with a valid base" if str(exc).startswith("git ") else getattr(exc, "action", str(exc))
     except (KeyError, TypeError) as exc:
         errors.append(f"cannot check happy-path friction: {exc}")
         action = "correct the workflows in tests/fixtures/happy-paths.json and budgets in tools/happy-path-budgets.json"
@@ -2245,11 +2240,15 @@ def cmd_perf(args, out=print):
     return performance.run(args, out)
 
 
-def cmd_lint(root, base=None, *, update=False, json_output=False, full=False, out=print, quiet=False):
+def load_repo_lint():
     spec = importlib.util.spec_from_file_location("repo_lint", os.path.join(HERE, "repo_lint.py"))
     lint = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(lint)
-    return lint.command(Path(root).resolve(), base, update, json_output, None if full else CAP, out, quiet)
+    return lint
+
+
+def cmd_lint(root, base=None, *, update=False, json_output=False, full=False, out=print, quiet=False):
+    return load_repo_lint().command(Path(root).resolve(), base, update, json_output, None if full else CAP, out, quiet)
 
 
 def main(argv=None):
@@ -2259,18 +2258,11 @@ def main(argv=None):
     if a.cmd in {"check", "check-pr"}:
         if a.cmd == "check" and a.self_test:
             return cmd_self_test(full=a.full)
-        lint_lines, check_lines = [], []
-        lint_rc = cmd_lint(a.root, a.base, full=a.full, quiet=True, out=lint_lines.append)
         root = os.path.abspath(a.root)
-        if a.cmd == "check":
-            check_rc = cmd_check(root, a.base, out=check_lines.append, full=a.full)
-        else:
-            check_rc = cmd_check_pr(root, a.base, a.body_file, out=check_lines.append,
-                                    orch_line_warning=a.orch_line_warning, full=a.full)
-        check_lines = check_lines[:-1] if lint_rc and not check_rc else check_lines
-        for line in (*check_lines, *lint_lines) if lint_rc and a.cmd == "check-pr" else (*lint_lines, *check_lines):
-            print(line)
-        return lint_rc | check_rc
+        check, kwargs = cmd_check, {}
+        if a.cmd == "check-pr":
+            check, kwargs = cmd_check_pr, dict(body_file=a.body_file, orch_line_warning=a.orch_line_warning)
+        return load_repo_lint().run_with_lint(a, root, cmd_lint, check, kwargs)
     if a.cmd == "load":
         return cmd_load(os.path.abspath(a.root), full=a.full)
     if a.cmd == "perf":

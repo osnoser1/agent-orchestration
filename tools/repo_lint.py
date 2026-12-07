@@ -471,3 +471,18 @@ def command(root, base, update, json_output, cap, out, quiet):
         if not findings and not quiet:
             out(decision)
     return int(bool(findings))
+
+
+def run_with_lint(args, root, lint, check, check_kwargs, out=print):
+    lint_lines, check_lines = [], []
+    lint_rc, check_rc = 0, None
+    try:
+        lint_rc = lint(root, args.base, full=args.full, quiet=True, out=lint_lines.append)
+        check_rc = check(root, args.base, out=check_lines.append, full=args.full, **check_kwargs)
+    finally:
+        if check_rc == 0 and lint_rc:
+            check_lines = check_lines[:-1]
+        lint_last = check_rc is None or (lint_rc and (check_rc == 0 or args.cmd == "check-pr"))
+        for line in (*check_lines, *lint_lines) if lint_last else (*lint_lines, *check_lines):
+            out(line)
+    return lint_rc | check_rc

@@ -29,6 +29,28 @@ def decode_json(text, source):
         raise ValueError(f"fix JSON in {source} at line {exc.lineno}, column {exc.colno}: {exc.msg}") from exc
 
 
+class BaseWorkflowError(ValueError):
+    def __init__(self, diagnostic, path):
+        super().__init__(diagnostic)
+        self.action = f"fix {path} on the base branch, then rebase"
+
+
+def read_workflow_json(rev, path, read):
+    source = f"{rev}:{path}"
+    try:
+        content = read(source)
+    except ValueError as exc:
+        if rev != "HEAD":
+            raise BaseWorkflowError(f"cannot read {source}", path) from exc
+        raise ValueError(f"restore {path} to check happy-path friction") from exc
+    try:
+        return decode_json(content, path if rev == "HEAD" else source)
+    except ValueError as exc:
+        if rev != "HEAD":
+            raise BaseWorkflowError(str(exc), path) from exc
+        raise
+
+
 def load_cases(root):
     paths = sorted((root / FIXTURES).glob("*.json"))
     if not paths:
