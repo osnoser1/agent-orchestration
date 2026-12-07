@@ -217,7 +217,7 @@ def ledger_check_cmd(core, a):
         except (OSError, UnicodeError):
             print("error: 1 problem(s); action: restore ledger access before rerunning ledger-check --migrate")
             return 1
-    rotate_bytes = core._ledger_rotation_limit(assets)
+    rotate_bytes = core._preference(assets, "ledger.rotate_bytes", 0)
     if core._is_int(rotate_bytes) and rotate_bytes > 0:
         try:
             if core._ledger._rotate_ledger(path, rotate_bytes):

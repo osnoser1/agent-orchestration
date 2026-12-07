@@ -85,7 +85,17 @@ def _ledger_writes():
 _ledger = _ledger_module("orch_ledger")
 _ledger_log = _ledger_module("orch_ledger_log")
 _ledger_reports = _ledger_module("orch_ledger_reports")
-_ledger_core = globals().get("_ORCH_IMPLEMENTATION") or sys.modules[__name__]
+
+
+class _CoreGlobals:
+    def __getattr__(self, name):
+        try:
+            return globals()[name]
+        except KeyError:
+            raise AttributeError(name) from None
+
+
+_ledger_core = _CoreGlobals()
 VALID_ROLES = _ledger.VALID_ROLES
 QUALITY_CLAIM_EVENTS = _ledger.QUALITY_CLAIM_EVENTS
 NON_ATTEMPT_EVENTS = _ledger.NON_ATTEMPT_EVENTS
@@ -11978,10 +11988,6 @@ def _project_options(repo_dir=None):
 
 def _process_option(override, key, value, default, valid=_POSITIVE_INT):
     return override.get(key, value if valid(value) else default)
-
-
-def _ledger_rotation_limit(assets):
-    return _preference(assets, "ledger.rotate_bytes", 0)
 
 
 def _friction_defaults(assets, policy):

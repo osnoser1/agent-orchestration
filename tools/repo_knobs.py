@@ -1,0 +1,66 @@
+"""Inspect how the skill's Python sources access registered preferences."""
+
+import ast
+from pathlib import Path
+
+
+def load_sources(root, scripts):
+    project = Path(root)
+    sources = {}
+    for path in sorted((project / scripts).rglob("*.py")):
+        if path.is_file():
+            relative = path.relative_to(project).as_posix()
+            sources[relative] = ast.parse(path.read_text(encoding="utf-8"), filename=relative)
+    return sources
+
+
+def knob_registry(sources, scripts, name):
+    for source, tree in sources.items():
+        node = next((n for n in tree.body if isinstance(n, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id == name for t in n.targets)), None)
+        if node is None:
+            continue
+        try:
+            keys = ast.literal_eval(node.value)
+        except (ValueError, SyntaxError) as exc:
+            raise ValueError(f"{source}:{node.lineno}: {name} must list unique literal keys") from exc
+        if (not isinstance(keys, (list, tuple)) or not keys
+                or not all(isinstance(key, str) and key for key in keys) or len(keys) != len(set(keys))):
+            raise ValueError(f"{source}:{node.lineno}: {name} must list unique literal keys")
+        return set(keys)
+    raise ValueError(f"{scripts} is missing {name}")
+
+
+def raw_preference_owner(node):
+    if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant) and node.slice.value == "preferences":
+        return node.value
+    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ("get", "setdefault", "pop")
+            and node.args and isinstance(node.args[0], ast.Constant) and node.args[0].value == "preferences"):
+        return node.func.value
+    return None
+
+
+def preference_uses(sources, scripts, report):
+    """Check bare and qualified accessor calls and remember their first source locations."""
+    uses = {}
+    for source, tree in sources.items():
+        for scope in tree.body:
+            name = getattr(scope, "name", "")
+            if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)) and name == "_preference":
+                continue
+            # HarnessAssets assembles the preference map that the accessor will read.
+            assembles_preferences = source == scripts + "orch_harness.py" and name == "HarnessAssets"
+            for node in ast.walk(scope):
+                callee = getattr(node.func, "id", getattr(node.func, "attr", "")) if isinstance(node, ast.Call) else ""
+                if callee == "_preference":
+                    key = node.args[1] if len(node.args) > 1 else None
+                    if isinstance(key, ast.Constant) and isinstance(key.value, str):
+                        uses.setdefault(key.value, f"{source}:{node.lineno}")
+                    else:
+                        report.error("knobs", f"{source}:{node.lineno}: pass a literal key to _preference")
+                elif callee == "_preference_value" and name != "_invalid_preference_namespaces":
+                    report.error("knobs", f"{source}:{node.lineno}: use the registered _preference accessor")
+                elif (owner := raw_preference_owner(node)) is not None:
+                    if not (assembles_preferences and isinstance(owner, ast.Name) and owner.id == "self"):
+                        report.error("knobs", f"{source}:{node.lineno}: read assets preferences through _preference")
+    return uses

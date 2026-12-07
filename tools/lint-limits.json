@@ -4,7 +4,7 @@
     "skills/*/references/*.md": 400
   },
   "baseline": {
-    "skills/agent-orchestration/scripts/orch_core.py": 16744,
+    "skills/agent-orchestration/scripts/orch_core.py": 16750,
     "skills/agent-orchestration/scripts/orch_usage.py": 1031,
     "tests/test_landing_adapter.py": 1042,
     "tests/test_orch.py": 8561,
@@ -13,7 +13,7 @@
     "tests/test_repo.py": 948,
     "tests/test_retro_stack.py": 1492,
     "tests/test_usage.py": 918,
-    "tools/repo.py": 2324
+    "tools/repo.py": 2288
   },
   "aggregates": {
     "tests/fixtures/happy-paths.json": "tests/fixtures/happy-paths",

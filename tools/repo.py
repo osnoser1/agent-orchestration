@@ -51,7 +51,6 @@ holds an ordered list (two or more items starting at column 0), needs a line sta
 file to its exempt section titles; an entry naming a missing section is an error.
 """
 import argparse
-import ast
 import glob
 import hashlib
 import importlib.util
@@ -116,9 +115,9 @@ CHANGELOG_BACKFILL = (
     "52dcf8b683b6d2a0f7e541e4d46dbfbf6b503da9d265dddea18e85fcad860ed1",
 )
 LOAD_ROUTES = "tools/workflow-load.json"
-ORCH_ENTRY = SKILL_PATH + "scripts/orch.py"
-ORCH_CORE = SKILL_PATH + "scripts/orch_core.py"
-ORCH_SOURCES = {ORCH_ENTRY, ORCH_CORE}
+ORCH_SCRIPTS = SKILL_PATH + "scripts/"
+ORCH_ENTRY = ORCH_SCRIPTS + "orch.py"
+ORCH_CORE = ORCH_SCRIPTS + "orch_core.py"
 CLI_SCRIPTS = (("orch", ORCH_ENTRY), ("repo", "tools/repo.py"))
 ORCH_LINE_WARNING = 250
 PR_SECTIONS = ("Generality", "Configurability", "Determinism", "Verification", "Not verified")
@@ -833,41 +832,6 @@ def check_pinned(root, report):
 
 # ---------- rule: knobs ----------
 
-def knob_registry(tree, name):
-    node = next((n.value for n in tree.body if isinstance(n, ast.Assign) and any(
-        isinstance(t, ast.Name) and t.id == name for t in n.targets)), None)
-    if node is None:
-        raise ValueError(f"orch.py is missing {name}")
-    keys = ast.literal_eval(node)
-    if (not isinstance(keys, (list, tuple)) or not keys
-            or not all(isinstance(key, str) and key for key in keys) or len(keys) != len(set(keys))):
-        raise ValueError(f"{name} must list unique literal keys")
-    return set(keys)
-
-
-def preference_uses(tree, report):
-    """Check the registry accessor convention without attempting to track Python aliases."""
-    uses = set()
-    for scope in tree.body:
-        if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)) and scope.name == "_preference":
-            continue
-        for node in ast.walk(scope):
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "_preference":
-                key = node.args[1] if len(node.args) > 1 else None
-                if not isinstance(key, ast.Constant) or not isinstance(key.value, str):
-                    report.error("knobs", f"orch.py:{node.lineno}: pass a literal key to _preference")
-                else:
-                    uses.add(key.value)
-            elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "_preference_value"
-                  and getattr(scope, "name", "") != "_invalid_preference_namespaces"):
-                report.error("knobs", f"orch.py:{node.lineno}: use the registered _preference accessor")
-            elif (isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant) and node.slice.value == "preferences"
-                  or isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ("get", "setdefault", "pop")
-                  and node.args and isinstance(node.args[0], ast.Constant) and node.args[0].value == "preferences"):
-                report.error("knobs", f"orch.py:{node.lineno}: read assets preferences through _preference")
-    return uses
-
-
 def preference_examples(text, namespaces):
     """YAML fields are defaults. Comment prose and examples are ignored by the same loader orch.py uses."""
     config = load_orch().load_yaml(text)["preferences"]
@@ -883,11 +847,13 @@ def preference_examples(text, namespaces):
 
 
 def check_knobs(root, report):
+    spec = importlib.util.spec_from_file_location("repo_knobs", os.path.join(HERE, "repo_knobs.py"))
+    knobs = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(knobs)
     try:
-        source = ORCH_CORE if os.path.isfile(os.path.join(root, ORCH_CORE)) else ORCH_ENTRY
-        tree = ast.parse(read_text(root, source))
-        preferences = knob_registry(tree, "PREFERENCE_KEYS")
-        policies = knob_registry(tree, "POLICY_KEYS")
+        sources = knobs.load_sources(root, ORCH_SCRIPTS)
+        preferences = knobs.knob_registry(sources, ORCH_SCRIPTS, "PREFERENCE_KEYS")
+        policies = knobs.knob_registry(sources, ORCH_SCRIPTS, "POLICY_KEYS")
         namespaces = {key.rsplit(".", i)[0] for key in preferences for i in range(1, key.count(".") + 1)}
         examples = preference_examples(read_text(root, SKILL_PATH + "assets/assets.example.yaml"), namespaces)
         reference = read_text(root, SKILL_PATH + "references/repo-policy.md")
@@ -896,10 +862,10 @@ def check_knobs(root, report):
         return
     for key in sorted(preferences & namespaces):
         report.error("knobs", f"preference {key} overlaps nested keys")
-    uses = preference_uses(tree, report)
-    for key in sorted(uses - preferences):
-        report.error("knobs", "unregistered preference %s" % key)
-    for key in sorted(preferences - uses):
+    uses = knobs.preference_uses(sources, ORCH_SCRIPTS, report)
+    for key in sorted(uses.keys() - preferences):
+        report.error("knobs", f"{uses[key]}: unregistered preference {key}")
+    for key in sorted(preferences - uses.keys()):
         report.error("knobs", "unused registered preference %s" % key)
     contract = next((b for h, _, b in md_sections(reference) if h == "## Contract"), "")
     fields = set(re.findall(r"(?m)^\|\s*`([^`]+)`\s*\|", contract))
@@ -1353,7 +1319,7 @@ def cmd_check_pr(root, base, body_file, out=print, run=sh, orch_line_warning=ORC
     changes = {path: (added, removed) for added, removed, path in
                (line.split("\t", 2) for line in diff.rstrip("\0").split("\0") if line)}
     delta = sum(int(added) - int(removed) for path, (added, removed) in changes.items()
-                if path in ORCH_SOURCES and added.isdecimal() and removed.isdecimal())
+                if path.startswith(ORCH_SCRIPTS) and path.endswith(".py") and added.isdecimal() and removed.isdecimal())
     warning = f" (warning: exceeds +{orch_line_warning}; explain the growth in the PR)" if delta > orch_line_warning else ""
     out(f"orch.py line delta (entry + implementation): {delta:+d}{warning}")
     try:

@@ -11,7 +11,6 @@ def _load_implementation():
     path = os.path.join(os.path.dirname(__file__), "orch_core.py")
     spec = spec_from_file_location(name, path)
     module = module_from_spec(spec)
-    module._ORCH_IMPLEMENTATION = module
     spec.loader.exec_module(module)
     if not sys.dont_write_bytecode and spec.cached and os.path.isfile(spec.cached):
         try:
