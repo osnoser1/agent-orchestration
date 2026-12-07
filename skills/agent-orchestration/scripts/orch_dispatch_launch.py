@@ -400,8 +400,8 @@ def _finish_launch_dispatch(
         flags = ["--multi-item" if parsed["multi_item"] else "--check-plan"]
         if plans_dir := core._opt_str(a, "plans_dir"):
             flags.extend(("--plans-dir", os.path.abspath(os.path.expanduser(plans_dir))))
-        resume = core._item_action(a, "handoff", plan_path, None, *flags, portable=True)
-        header_lines.append(f"resume: run {resume} and follow its action")
+        handoff = core._item_action(a, "handoff", plan_path, None, *flags, portable=True)
+        header_lines.append(f"resume: run {handoff} and follow its action")
     owner_language = core._owner_language(core._map(assets), policy, conversation)
     header_lines.append(f"OWNER_LANGUAGE: {owner_language}")
     slug = core.norm(parsed["title"])[:48].strip("-") or "task"

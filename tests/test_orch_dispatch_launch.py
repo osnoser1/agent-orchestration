@@ -44,6 +44,31 @@ class TestLaunchSpec(unittest.TestCase):
         args.spec = spec_path
         return _run(orch.launch_cmd, args)
 
+    def test_scheduled_codex_resume_with_plan_preserves_session_and_handoff(self):
+        plan = Path(self.tmp.name, "work plan.md")
+        _write(plan, "# Work plan\n\n## Current state\n\nReady to resume.\n")
+        spec = Path(self.tmp.name, "task.launch.yaml")
+        _write(
+            spec,
+            'role: orchestrator\nbrief: brief.md\nplan: "work plan.md"\n'
+            "rubric: {size: 0, uncertainty: 0, deps: 0, consequences: 0, verification: 0, coordination: 0}\n"
+            "available: [codex:gpt-6.2-sol]\n",
+        )
+        session = "00000000-0000-4000-8000-000000000001"
+        args = orch.build_parser().parse_args([
+            "launch", str(spec), "--harness", "codex", "--resume", session, "--run-resume=Continue.",
+            "--assets", self.assets, "--now", "2026-11-20T21:00:00Z", "--no-probe",
+        ])
+        with mock.patch.object(orch, "_run_scheduled_codex_resume", return_value=0) as run_resume:
+            rc, out = _run(orch.launch_cmd, args)
+
+        self.assertEqual(rc, 0, out)
+        run_resume.assert_called_once()
+        actual_session, payload = run_resume.call_args.args
+        handoff = shlex.join(["orch.py", "item", "handoff", str(plan), "--check-plan", "--assets", self.assets])
+        self.assertIn(f"resume: run {handoff} and follow its action", payload["message"].splitlines())
+        self.assertEqual(actual_session, session)
+
     def test_implementer_launch_uses_family_preference_and_preserves_the_raw_model(self):
         with open(self.assets, encoding="utf-8") as fh:
             existing = fh.read()
