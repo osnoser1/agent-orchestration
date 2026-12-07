@@ -2,6 +2,7 @@
 
 from contextlib import redirect_stdout
 from io import StringIO
+import ast
 import os
 import shlex
 from pathlib import Path
@@ -104,6 +105,22 @@ class TestKnobCoverage(unittest.TestCase):
                 else:
                     self.assertEqual(errors, [])
 
+
+    def test_registry_ignores_conditional_literal_redefinitions(self):
+        root = fixture_dir(self)
+        source = "skills/agent-orchestration/scripts/commands/future.py"
+        for target in ("PREFERENCE_KEYS", "PREFERENCE_KEYS: tuple"):
+            with self.subTest(target=target):
+                write(root, source, f'if False:\n    {target} = ("demo.limit",)\n')
+                self.assertEqual(repo.run_checks(root).errors, [])
+
+    def test_registry_requires_a_top_level_definition(self):
+        knobs = repo.load_repo_tool("repo_knobs")
+        for target in ("PREFERENCE_KEYS", "PREFERENCE_KEYS: tuple"):
+            with self.subTest(target=target):
+                tree = ast.parse(f'if False:\n    {target} = ("demo.limit",)\n')
+                with self.assertRaisesRegex(ValueError, "is missing PREFERENCE_KEYS"):
+                    knobs.knob_registry({"registry.py": tree}, repo.ORCH_SCRIPTS, "PREFERENCE_KEYS")
 
     def test_registry_rejects_module_if_and_qualified_augmentation(self):
         root = fixture_dir(self)
@@ -302,6 +319,42 @@ class TestBaseGuard(unittest.TestCase):
         self.assertEqual(rc, 1, lines)
         self.assertIn(f"cannot read {base}:{behaviour.HAPPY_PATHS}", lines[-2])
         self.assertIn(f"action: fix {behaviour.HAPPY_PATHS} on the base branch, then rebase", lines[-1])
+
+    def test_check_pr_missing_body_names_the_path_correction(self):
+        root = git_fixture(self)
+        repo._append(root, repo.SKILL_PATH + "SKILL.md", "\nSkill update.\n")
+        write(root, repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT)
+        git(root, "add", "-A")
+        git(root, "commit", "-qm", "update skill")
+        lines = []
+        self.assertEqual(repo.cmd_check_pr(root, "HEAD~1", Path(root, "missing.md"), out=lines.append), 1)
+        self.assertIn("error: check-pr: cannot read --body-file", lines)
+        self.assertIn("pass an existing UTF-8 file to --body-file (correct the path in the command)", lines[-1])
+
+    def test_retry_moves_long_action_detail_to_a_note(self):
+        retries = repo.load_repo_tool("repo_retry")
+        detail = "fix " + "long path/" * 40
+        lines = []
+        retries.emit_retry(lines.append, f"error: 1 problem(s); action: {detail}", "python3 tools/repo.py check")
+        self.assertEqual(lines, [
+            f"note: {detail}",
+            "rerun: python3 tools/repo.py check",
+            "error: 1 problem(s); action: address the details above and run the command above",
+        ])
+
+    def test_golden_diff_retry_preserves_root_and_full(self):
+        for root in (repo.REPO_ROOT, "/repo path", "/" + "long path/" * 40):
+            with self.subTest(root=root):
+                lines = []
+                self.assertEqual(repo.cmd_golden_diff(root, "bad-ref", lambda *_: (1, ""), out=lines.append, full=True), 1)
+                command = lines[-2].removeprefix("rerun: ") if len(lines) == 3 else lines[-1].split(", then run ", 1)[-1]
+                expected = ["git", "-C", root, "fetch", "origin", "&&", "python3", "tools/repo.py",
+                            "golden-diff", "--base", "origin/main"]
+                if root != repo.REPO_ROOT:
+                    expected.append(f"--root={root}")
+                self.assertEqual(shlex.split(command), expected + ["--full"])
+                self.assertLessEqual(len(lines[-1]), 350)
+                self.assertEqual(len(lines), 3 if root.startswith("/long path/") else 2)
 
     def test_check_pr_retry_keeps_quoted_arguments(self):
         lines = []

@@ -14,12 +14,12 @@ def load_sources(root, scripts):
     return sources
 
 
-def module_assignments(statements):
+def module_assignments(statements, nested=False):
     for node in statements:
         if isinstance(node, ast.If):
-            yield from module_assignments(node.body)
-            yield from module_assignments(node.orelse)
-        elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+            yield from module_assignments(node.body, nested=True)
+            yield from module_assignments(node.orelse, nested=True)
+        elif isinstance(node, ast.AugAssign) or (not nested and isinstance(node, (ast.Assign, ast.AnnAssign))):
             yield node
 
 
