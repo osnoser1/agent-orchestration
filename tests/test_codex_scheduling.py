@@ -44,9 +44,11 @@ class CodexScheduling(unittest.TestCase):
         self.codex.write_text('#!/bin/sh\nprintf "%s\\n" "$CODEX_HOME" "$@" > "$AO_CODEX_TEST_LOG"\n', encoding="utf-8")
         self.codex.chmod(0o700)
 
-    def run_orch(self, *argv, expected=0, dispatched=False):
+    def run_orch(self, *argv, expected=0, dispatched=False, home=None):
         env = {**os.environ, "PATH": str(self.bin), "CODEX_HOME": str(self.root / "another home"),
                "AO_CODEX_TEST_LOG": str(self.log)}
+        if home is not None:
+            env["HOME"] = str(home)
         proc = run_cli(ORCH, *map(str, argv), "--assets", str(self.assets), "--now", NOW, "--full",
                        cwd=self.root, env=env, capture_output=True, text=True)
         self.assertEqual(proc.returncode, expected, proc.stdout + proc.stderr)
@@ -89,17 +91,20 @@ class CodexScheduling(unittest.TestCase):
         self.assertIn("--expand-environment=no", args)
         self.assertIn("installation is authorized", decision)
 
-    def schedule_resume(self, *options):
+    def schedule_resume(self, *options, **kwargs):
         return self.run_orch("schedule-codex", "resume", "example", "--spec", self.spec,
-                             "--session", SESSION, "--at", "2026-11-21T00:02:00Z", *options)
+                             "--session", SESSION, "--at", "2026-11-21T00:02:00Z", *options, **kwargs)
 
-    def test_scheduled_resume_round_trips_with_external_managed_plan(self):
-        plans = self.root / "external plans"
+    def write_managed_plan(self, plans):
         plans.mkdir()
         (plans / "batch.md").write_text("# Batch plan\n\n## Current state\n\n")
         self.run_orch("item", "batch", "First item", "--new", "--plans-dir", plans)
         spec = self.spec.read_text().replace("role: implementer", "role: orchestrator")
-        self.spec.write_text(spec + 'plan: "external plans/batch.md"\nmulti_item: true\n')
+        self.spec.write_text(spec + f'plan: "{plans.relative_to(self.root)}/batch.md"\nmulti_item: true\n')
+
+    def test_scheduled_resume_round_trips_with_external_managed_plan(self):
+        plans = self.root / "external plans"
+        self.write_managed_plan(plans)
         sessions = self.root / "another home" / "sessions" / "2026" / "11" / "20"
         sessions.mkdir(parents=True)
         fixtures = ORCH.parents[3] / "tests/fixtures/golden/input/codex-sessions/2026/11/20"
@@ -116,9 +121,63 @@ class CodexScheduling(unittest.TestCase):
         ])
 
     def test_scheduled_resume_makes_relative_plans_dir_absolute(self):
+        (self.root / "external plans").mkdir()
         runs, *_ = self.schedule_resume("--plans-dir", "external plans", "--repo", self.repo)
         command = shlex.split(runs.removeprefix("runs: "))
         self.assertEqual(command[command.index("--plans-dir") + 1], str(self.root / "external plans"))
+
+    def test_scheduled_resume_rejects_missing_plans_dir(self):
+        lines = self.schedule_resume("--plans-dir", "missing", expected=1)
+        self.assertTrue(lines[0].startswith("error:"))
+        self.assertIn("action: pass an existing directory in --plans-dir", lines[-1])
+
+    def test_scheduled_resume_rejects_file_as_plans_dir(self):
+        lines = self.schedule_resume("--plans-dir", self.spec, expected=1)
+        self.assertTrue(lines[0].startswith("error:"))
+        self.assertIn("action: pass an existing directory in --plans-dir", lines[-1])
+
+    def test_scheduled_resume_rejects_external_managed_plan_without_plans_dir(self):
+        self.write_managed_plan(self.root / "external plans")
+        lines = self.schedule_resume(expected=1)
+        launch = self.run_orch(*self.launch_args(), "--resume", SESSION, expected=1)
+        self.assertTrue(lines[0].startswith("error:"))
+        self.assertEqual(lines[-1], launch[-1])
+        self.assertIn("top level of the board plans directory", lines[-1])
+
+    def test_scheduled_resume_rejects_managed_plan_without_items(self):
+        plans = self.root / "plans"
+        self.write_managed_plan(plans)
+        (plans / "batch.md").write_text("# Batch plan\n\n## Current state\n\n")
+        lines = self.schedule_resume(expected=1)
+        launch = self.run_orch(*self.launch_args(), "--resume", SESSION, expected=1)
+        self.assertTrue(lines[0].startswith("error:"))
+        self.assertEqual(lines[-1], launch[-1])
+        self.assertIn("add an Items table", lines[-1])
+
+    def test_scheduled_resume_resolves_parent_after_symlink(self):
+        actual_parent = self.root / "actual"
+        child = actual_parent / "child"
+        child.mkdir(parents=True)
+        (self.root / "link").symlink_to(child, target_is_directory=True)
+        (self.root / "plans").mkdir()
+        plans = actual_parent / "plans"
+        self.write_managed_plan(plans)
+        alias = "link/../plans"
+        self.run_orch(*self.launch_args(), "--resume", SESSION, "--plans-dir", alias)
+        runs, *_ = self.schedule_resume("--plans-dir", alias)
+        args = shlex.split(runs.removeprefix("runs: "))
+        self.assertEqual(args[args.index("--plans-dir") + 1], str(plans))
+
+    def test_scheduled_resume_expands_and_checks_plans_dir_under_home(self):
+        home = self.root / "custom home"
+        home.mkdir()
+        lines = self.schedule_resume("--plans-dir=~/plans", home=home, expected=1)
+        self.assertIn("action: pass an existing directory in --plans-dir", lines[-1])
+        plans = home / "plans"
+        self.write_managed_plan(plans)
+        runs, *_ = self.schedule_resume("--plans-dir=~/plans", home=home)
+        args = shlex.split(runs.removeprefix("runs: "))
+        self.assertEqual(args[args.index("--plans-dir") + 1], str(plans))
 
     def test_scheduled_resume_default_output(self):
         runs, timer, *_ = self.schedule_resume()

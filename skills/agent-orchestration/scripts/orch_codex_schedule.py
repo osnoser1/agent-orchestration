@@ -76,7 +76,10 @@ def _codex_timer_argv(command, *, unit, workdir, at=None, calendar=None, interva
 def schedule_codex_cmd(core, a):
     core._begin(a)
     try:
-        command, workdir, trigger, codex_home = _codex_schedule(core, a)
+        schedule = _codex_schedule(core, a)
+        if schedule is None:
+            return 1
+        command, workdir, trigger, codex_home = schedule
         timer = _codex_timer_argv(command, unit=a.unit, workdir=workdir, codex_home=codex_home, **trigger)
     except (ValueError, OSError) as exc:
         message = str(exc) if type(exc) is ValueError else "provide a readable launch payload and working directory"
@@ -92,6 +95,29 @@ def schedule_codex_cmd(core, a):
         print("note: cancel the timer if the same session resumes before it fires")
     core._action("review the timer command and run it only when installation is authorized")
     return 0
+
+
+def _resume_plans_dir(path):
+    if path is None:
+        return None
+    path = os.path.expanduser(path)
+    if not os.path.isdir(path):
+        raise ValueError("pass an existing directory in --plans-dir")
+    if os.pardir in path.split(os.sep):
+        return os.path.realpath(path)
+    return os.path.abspath(path)
+
+
+def _check_resume_plan(core, a, spec_path, assets):
+    spec = core.load_file(spec_path)
+    if not isinstance(spec, dict) or spec.get("multi_item") is not True:
+        return True
+    plan = spec.get("plan")
+    if not isinstance(plan, str) or not plan.strip():
+        raise ValueError("set plan to a plan file in the --spec launch spec")
+    plan_path = os.path.realpath(os.path.join(os.path.dirname(spec_path), os.path.expanduser(plan)))
+    return core._check_managed_plan(a, plan_path, assets, multi_item=True,
+                                    error_summary="managed plan failed validation for the scheduled resume")
 
 
 def _codex_schedule(core, a):
@@ -110,6 +136,9 @@ def _codex_schedule(core, a):
         if not os.path.isfile(spec):
             raise ValueError("pass a readable launch spec in --spec")
         _validate_scheduled_codex_assets(core, ap)
+        plans_dir = _resume_plans_dir(a.plans_dir)
+        if not _check_resume_plan(core, a, spec, ap):
+            return None
         prompt = a.prompt if a.prompt is not None else shlex.split(core._CONTINUE_WORK)[0]
         if not prompt.strip() or any(ord(char) < 32 for char in prompt):
             raise ValueError("pass a non-empty single-line --prompt for the scheduled continuation")
@@ -117,9 +146,10 @@ def _codex_schedule(core, a):
                    "--resume", a.session, "--assets", ap, "--run-resume=" + prompt]
         if a.codex_profile is not None:
             command.extend(("--codex-profile", a.codex_profile))
-        for option, path in (("--catalog", a.catalog), ("--plans-dir", a.plans_dir)):
-            if path:
-                command.extend((option, os.path.abspath(os.path.expanduser(path))))
+        if a.catalog:
+            command.extend(("--catalog", os.path.abspath(os.path.expanduser(a.catalog))))
+        if plans_dir is not None:
+            command.extend(("--plans-dir", plans_dir))
         return command, workdir, {"at": at}, codex_home
 
     if a.catalog:

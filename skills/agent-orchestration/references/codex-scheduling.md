@@ -10,7 +10,7 @@ Confirm the session is stopped, run `exhaust` or `select`, and follow its action
 scripts/orch.py schedule-codex resume worker-quota --at '<reset-with-offset>' --spec task.launch.yaml --session '<uuid>'
 ```
 
-For a managed plan outside the default plans directory, pass its board root with `--plans-dir DIR`. The scheduled launch uses the absolute path resolved from the directory where you render the timer.
+For a managed plan outside the default plans directory, pass its board root with `--plans-dir DIR`. Use an existing directory. The scheduler resolves relative paths from the directory where you render the timer. For `multi_item: true`, it runs the same plan check as `launch` before printing the timer command.
 
 Follow the scheduled launch output for the resolved model, effort and service tier. Read `runs:` when rendering the timer to verify its command. If the rollout is unreadable, verify the stopped session before continuing manually. Pass the original `--codex-profile` for a profiled session. Cancel the timer with `systemctl --user stop worker-quota.timer` after a manual resume.
 
