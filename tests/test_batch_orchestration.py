@@ -257,8 +257,11 @@ class OrchestrationRegressionTests(RetroWorkspace):
         out = self.orch("retro-check", "--repo", "sample")[1]
         self.assertIn("classify unknown friction when grouping evidence for filing", out)
         repo = self.rows()[0]["repo"]
-        full = self.orch("retro-check", "--repo", repo, "--full")[1]
-        self.assertIn("Dispatch or worker failure (infra) — Connection refused", full)
+        excerpt = "Dispatch or worker failure (infra) — Connection refused"
+        self.assertIn(excerpt, self.orch("retro-check", "--repo", repo, "--full")[1])
+        self.assets.write_text("preferences: {retro: {upstream_auto: [maintainers/agent-orchestration]}}\n")
+        self.assertNotIn(excerpt, self.orch("retro-check", "--repo", repo, "--full")[1])
+        self.assertIn(excerpt, self.orch("retro-check", "--repo", "agent-orchestration", "--full")[1])
 
     def test_rank_uses_distinct_recent_runs_and_exact_pool(self):
         self.assets.write_text("providers: [{id: pool-a, policy: spend-first}, {id: pool-b, policy: preserve}]\n")

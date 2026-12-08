@@ -52,7 +52,7 @@ Reach this section when a child reports obstacles, a delegation or child fails (
 
 ## Gate friction
 
-When `retro-check` reports gate friction, run `scripts/orch.py history --gates --repo <name>` with `--since` set to the retro window's start. Inspect unchanged-input passes as possible false positives.
+When `retro-check` reports gate friction, run `scripts/orch.py history --gates` with `--since` set to the retro window's start. Use `--repo <source>` to inspect one source repository. Inspect unchanged-input passes as possible false positives.
 
 ## Calibrating the default ladder
 
@@ -65,7 +65,11 @@ Apply an orchestrator change in `preferences.orchestrator.defaults` or `ladder`;
 
 ## Filing retrospective findings upstream
 
-During a consumer repo's retrospective (`retro` / `retro-dispatch`), inspect recent ledger rows for that repo, including archives when rotation is enabled and draft an upstream issue on `osnoser1/agent-orchestration` using `.github/ISSUE_TEMPLATE/retro-finding.md` (the `upstream` lane: filed only after the owner approves its tracking issue) for any of these categories:
+Assign friction to the project or skill that can fix it. Use `log --event friction --component skill:<name>` when the fix belongs in a skill and the default `project` when the fix belongs in the project. Failure and gate rows are tagged for agent-orchestration at capture. Rows stay with their source project unless the skill's GitHub repository is listed in `preferences.retro.upstream_auto`. For listed skills, the skill repository's retro collects the tagged rows across repositories.
+
+For a verified group in the `upstream` lane, reserve and link its local issue with the `retro:upstream` label. Run `orch.py retro-check --repo NAME --claim ID --upstream TRACKING_URL --target-repo OWNER/REPO --issue-body FILE`. Use the target's `.github/ISSUE_TEMPLATE/retro-finding.md` for FILE and start it with `# retro: <short summary>`. When the target is in `preferences.retro.upstream_auto` (default `[]`), the command reuses a recorded route or searches open issues by a random tracking marker or title before filing. The command saves the marker locally before posting so a retry uses the same marker. It links the upstream issue from the local tracking issue. For other targets, get approval on the tracking issue, file with the target's workflow, then pass `--upstream-issue URL` to record the GitHub link.
+
+Assess these categories when grouping upstream findings:
 
 - **Wrong model/effort choice**: tier floor, effort knee, or ranking picked an underpowered or wasteful worker.
 - **Quota surprise**: probe missed a limit, reset parsing failed, or threshold triggered too late.
@@ -74,7 +78,7 @@ During a consumer repo's retrospective (`retro` / `retro-dispatch`), inspect rec
 - **Missing harness quirk**: undocumented CLI flag, option key, or behavior in `references/harnesses.md`.
 - **Unrated model**: model missing scores or outdated benchmark data — open a PR updating `skills/agent-orchestration/catalog.yaml` with `python3 skills/agent-orchestration/scripts/orch.py check` passing.
 
-Include the relevant ledger rows as evidence, following the issue template’s privacy guidance.
+Summarize relevant ledger evidence in the draft using the issue template's privacy guidance. Keep the consumer repository name, links, paths, and raw ledger text in the local tracking issue.
 
 Answer the template's **Generality** question with the rule for other provider and subscription mixes. Use placeholders for accounts and plans.
 

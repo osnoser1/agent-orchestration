@@ -142,6 +142,7 @@ preferences:
   owner_language: null
   report_acks: false
   retro:
+    upstream_auto: []  # GitHub owner/repo targets approved for skill retro routing and direct filing
     default_lane: reviewed-pr  # direct | reviewed-pr | owner-decision
     gate_manual_clear_ratio: 0.3  # flag gates above this manual share of classified resolutions
     gate_min_resolved: 3  # minimum classified resolutions before flagging a gate

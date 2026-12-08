@@ -95,7 +95,7 @@ def _gate_state(core, path, *, create=False):
 
 def _append_gate(core, path, gate, ref, reason, now):
     core._append_ledger(path, {"event": "gate", "gate": gate, "ref": ref, "reason": reason,
-                          "ts": now.isoformat(timespec="seconds")})
+                          "ts": now.isoformat(timespec="seconds"), "component": core._ledger.SKILL_COMPONENT})
 
 
 class _Gate:
@@ -198,7 +198,13 @@ def _gate_followups_cleared(core, a, entries, now, *, reason="resolved-followups
         print(_GATE_RECORD_WARNING)
 
 
-def _gate_stats(core, path, *, since=None, repo=None, ref=None):
+def _gate_matches_retro(row, repo, prefix, routes):
+    component = row.get("component")
+    target = routes.get(component) if isinstance(component, str) else None
+    return target.casefold() == repo.casefold() if target else row["ref"].startswith(prefix)
+
+
+def _gate_stats(core, path, *, since=None, repo=None, ref=None, retro_routes=None):
     stats, pending = {}, {}
     prefix = _gate_repo_label(core, repo) + "/" if repo else None
     item_filter = _gate_label(core, ref) if ref else None
@@ -209,7 +215,7 @@ def _gate_stats(core, path, *, since=None, repo=None, ref=None):
         stamp = core._ts(row, require_offset=True)
         if not stamp or not all(isinstance(value, str) for value in (gate, item, reason)):
             continue
-        if (prefix and not item.startswith(prefix)) or (item_filter and item.partition("/")[2] != item_filter):
+        if (not retro_routes and prefix and not item.startswith(prefix)) or (item_filter and item.partition("/")[2] != item_filter):
             continue
         key = gate, item
         if outcome := _GATE_RESOLUTIONS.get(reason):
@@ -221,6 +227,8 @@ def _gate_stats(core, path, *, since=None, repo=None, ref=None):
                     metrics["unchanged"] += 1
                 metrics["waits"].append(max(0, (stamp - held).total_seconds()))
         elif key not in pending:
+            if retro_routes and not _gate_matches_retro(row, repo, prefix, retro_routes):
+                continue
             pending[key] = stamp
             if since is None or stamp >= since:
                 metrics = stats.setdefault(gate, {"holds": 0, "auto": 0, "manual": 0, "unchanged": 0,
@@ -229,10 +237,10 @@ def _gate_stats(core, path, *, since=None, repo=None, ref=None):
     return stats
 
 
-def _report_gate_friction(core, path, repo, since, cfg):
+def _report_gate_friction(core, path, repo, since, cfg, *, routes=None):
     flagged = False
     threshold = cfg["gate_manual_clear_ratio"]
-    for gate, metrics in sorted(_gate_stats(core, path, repo=repo, since=since).items()):
+    for gate, metrics in sorted(_gate_stats(core, path, repo=repo, since=since, retro_routes=routes).items()):
         manual = metrics["manual"]
         resolved = manual + metrics["auto"]
         if resolved >= cfg["gate_min_resolved"] and manual / resolved > threshold:
