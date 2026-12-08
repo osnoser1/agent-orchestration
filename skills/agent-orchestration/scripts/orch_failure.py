@@ -420,6 +420,10 @@ def failure_cmd(core, a):
         except (core._AssetsReadError, OSError, UnicodeError, ValueError):
             recorded = False  # the refusal path reports repo or ledger problems itself
     write_friction = core._ledger_writes().may_write(a)
+    if capped and role is None and cls == "rate-limit":
+        # Ambiguous or missing selection: guessing would free another conversation's slot and reset the retry budget.
+        core._action("rerun failure with --role set to the role recorded on the selection receipt")
+        return 1
     if cls == "refusal" or recorded:
         # A run ID that already has a refusal row stays on the refusal path, whatever this call's text classifies as.
         _, family, model_family = _refusal_selectors(core, catalog, assets, provider, model, now)
@@ -444,7 +448,7 @@ def failure_cmd(core, a):
 
 
 def _failure_action(core, a, assets, ledger_path, repo, ref, text, cls, hit, reset, repo_notes, *, role, capped):
-    if not capped or cls == "rate-limit":
+    if not capped:
         role = role or core.DEFAULT_SELECT_ROLE
     seen = []
     if cls == "rate-limit":
