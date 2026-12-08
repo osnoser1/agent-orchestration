@@ -1,5 +1,23 @@
 # Orchestrator changelog
 
+## 0.68.0
+
+- Require a priority for new retro filing reservations, audit severity-based cap exemptions, and list pending dispatch holds in priority order.
+- Attribute friction to the skill's retro across consumer repositories when its repository is approved in assets, and report upstream findings linked during a retro.
+- Allow retros to file and deduplicate GitHub issues for upstream skill repositories approved in assets.
+- Recognize the first assets key during edits of UTF-8 files with a BOM and preserve the BOM on write.
+- Name the assets file when invalid assets prevent release notices.
+- Hold landing for unresolved findings on predecessors of a reviewed delta, including patch-equivalent ranges and earlier links in the delta chain.
+- Keep selection, completion, and retro log events out of the default ledger when replaying with `--now`. Retro replays still check existing claims.
+- Share the core ledger module with forge reference matching and remove stale test lint exceptions.
+- Use the highest reservation priority for retro dispatches and reject invalid repository cap exemptions.
+- Bound pending hold output and summarize recent exempt dispatches.
+- Classify dispatch directories, including paths with a trailing slash, using the strictest applicable lane and the default for uncovered descendants.
+- Reject wildcard dispatch paths and reject commas, semicolons, and trailing periods in Markdown Files entries.
+- Document that retro dispatch exits 1 when the repository policy is unreadable, even without Retro lanes.
+- Check the Codex workspace before rendering a resume timer, and name any unreadable catalog passed with `--catalog`.
+- Define named repository policy validators at module scope and bind only their required dependencies.
+
 ## 0.67.0
 
 - Show the generic repair action when tier floor errors appear alongside other asset errors.
