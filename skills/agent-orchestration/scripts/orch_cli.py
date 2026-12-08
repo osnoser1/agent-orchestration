@@ -28,7 +28,7 @@ EXAMPLES = {  # one example per subcommand, shown at the end of `<command> --hel
     "scope": "scope --base origin/main --max-files 20 --expect 'src/**'",
     "land-check": "land-check --ref PR-42 --risk high --available claude:claude-opus-5-5,antigravity:gemini-4-neon",
     "policy": "policy --check",
-    "item": 'item queue.md "Check dependency" --state pending',
+    "item": 'item queue.md "Check dependency" --state pending --repo-dir .',
     "plan": 'plan close queue --note "Batch complete"',
     "plan-check": "plan-check ~/.config/agent-orchestration/plans/queue.md",
     "ledger-check": "ledger-check --repo my-app",
@@ -79,24 +79,25 @@ class _ArgumentParser(argparse.ArgumentParser):
     def add_checkout_alias(self):
         legacy = self._option_string_actions.get("--repo")
         if legacy is not None and legacy.metavar == "DIR":
-            self.add_argument("--repo-dir", dest=legacy.dest, metavar="DIR", help=argparse.SUPPRESS)
+            legacy.option_strings.append("--repo-dir")
+            self._option_string_actions["--repo-dir"] = legacy
             self._has_checkout_alias = True
 
     def _get_option_tuples(self, option_string):
         matches = super()._get_option_tuples(option_string)
         if self._has_checkout_alias:
             # Keep existing long-option abbreviations and ambiguity diagnostics.
-            return [match for match in matches if match[1] != "--repo-dir"]
+            return [match for match in matches if match[1] != "--repo-dir"] or matches
         return matches
 
     def _checkout_error(self, parsed):
         directory = getattr(parsed, "repo", None)
-        if not self._has_checkout_alias or directory is None or os.path.isdir(os.path.expanduser(directory)):
+        if not self._has_checkout_alias or directory is None:
+            return
+        expanded = os.path.expanduser(directory)
+        if os.path.isdir(expanded) or os.path.isdir(os.path.abspath(expanded)):
             return
         replacement = ["--repo-dir", "<checkout>"]
-        if hasattr(parsed, "repo_name") and parsed.repo_name is None:
-            name = [f"--repo-name={directory}"] if directory.startswith("-") else ["--repo-name", directory]
-            replacement[:0] = name
         corrected = []
         tokens = iter(self._input_args)
         for token in tokens:
@@ -118,8 +119,10 @@ class _ArgumentParser(argparse.ArgumentParser):
                 corrected.append(token)
         parent_args = self._parent_parser._input_args
         command = [*parent_args[:len(parent_args) - len(self._input_args)], *corrected]
-        self.error(f"{directory!r} is not a directory; replace <checkout> with an existing directory"
-                   "\ncorrected example: " + _command_example(command))
+        message = f"{directory!r} is not a directory; replace <checkout> with an existing directory"
+        if hasattr(parsed, "repo_name") and parsed.repo_name is None:
+            message += "\nUse --repo-name NAME separately only when you need to specify the checkout's repository identity."
+        self.error(message + "\ncorrected example: " + _command_example(command))
 
     def parse_known_args(self, args=None, namespace=None):
         self._input_args = list(sys.argv[1:] if args is None else args)
