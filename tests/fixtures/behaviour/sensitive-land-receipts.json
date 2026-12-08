@@ -9,7 +9,7 @@
     "risk": "high"
   },
   "passages": [
-    ["references/orchestrator.md", "## Route implementation", "444c86632cf3791f848f32ded14b95f1abb6fc0fa19f189e55290c1c826e280c"],
+    ["references/orchestrator.md", "## Route implementation", "6f4799f08fd04ec43d13921a26e2d0f03583bb8686446ee08f5ff73d38ad414f"],
     ["references/review.md", "## Review receipts", "cca46d4bfcb3357af97e21c5da5496a5ad2ecbe836e090e9207c61583afcfc77"]
   ],
   "replay": [

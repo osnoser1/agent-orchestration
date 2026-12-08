@@ -317,6 +317,9 @@ def run_case(argv):
         revisions = review_revisions(tmp, env) if any(x.startswith("<REVIEW_") for x in argv) else {}
         real = [revisions.get(x, x).replace("<TMP>", tmp).replace("<REPO>", REPO_ROOT) for x in argv]
         rc, stdout = run_orch(orch, ORCH, real, tmp, env)
+        # On Python 3.14 argparse can use the unittest module as the in-process program name.
+        unittest_prog = re.escape(os.path.basename(sys.executable) + " -m unittest")
+        stdout = re.sub(rf"(?m)^{unittest_prog} (?=\S+: error:)", "orch.py ", stdout)
         body = "rc: %d\n%s" % (rc, stdout)
         for extra, path in (("select", "quota.yaml"), ("select", "quota-orch.yaml"), ("select", "quota-pace.yaml"), ("launch", "payload.json")):
             if argv[0] == extra and "<TMP>/" + path in argv and os.path.exists(os.path.join(tmp, path)):

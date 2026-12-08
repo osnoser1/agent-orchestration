@@ -75,13 +75,13 @@ class GateTelemetryTests(GateTelemetryFixture, unittest.TestCase):
 
     def test_only_gate_codes_and_safe_item_refs_go_in_the_ledger(self):
         ref = "prompt: PRIVATE SOURCE sk-proj-secret_value_goes_here"
-        self.cli("land-check", "--ref", ref, "--risk", "low", "--repo", self.root / "missing", rc=3)
+        self.cli("land-check", "--ref", ref, "--risk", "low", "--entry", "orphan", rc=3)
         rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
         self.assertEqual(len(rows), 1)
         row = rows[0]
         self.assertEqual(set(row), {"event", "gate", "ref", "reason", "ts", "component"})
         self.assertEqual(row["component"], "skill:agent-orchestration")
-        self.assertEqual((row["event"], row["gate"], row["reason"]), ("gate", "land-check", "checkout-unreadable"))
+        self.assertEqual((row["event"], row["gate"], row["reason"]), ("gate", "land-check", "followup-arguments"))
         self.assertNotIn("PRIVATE", json.dumps(row))
         self.assertNotIn("secret", json.dumps(row))
 

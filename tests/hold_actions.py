@@ -44,7 +44,6 @@ LEGACY_HOLDS = {
     "action: hold the review until 2026-11-23T08:02:00+00:00; follow-up recorded: schedule its wakeup",
     "action: hold item-user as the user asked; follow-up recorded: schedule its wakeup",
     "action: hold landing until 2026-11-20T21:32:00+00:00; schedule a wakeup, run the cross-family review, then land; at the wakeup, rerun land-check",
-    "action: hold production changes; pass an existing checkout with --repo",
     "action: reconcile the printed dispatch request with the harness before sending again",
     "action: reconcile the listed dispatch requests; then run the listed report commands",
     "action: queue only this step until 2026-11-20T22:02:00+00:00 (short quota reset for pool-a-extra); schedule a retry and continue other work; evaluate the listed independent items before ending the turn",

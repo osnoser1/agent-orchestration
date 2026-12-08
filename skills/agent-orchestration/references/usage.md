@@ -25,7 +25,7 @@ python3 scripts/orch.py export-sessions --from t3 --out "$export_path" &&
 
 **Fresh-ledger replay.** Run the replay command in the final `action:` line, then use the same `--ledger` in `orch.py history`.
 
-**Single-run capture (Codex, manual, T3)**. Run `python3 scripts/orch.py usage --from SOURCE --run-id ID --role ROLE`. For your own orchestrator turns, capture the previous terminal turn when the next turn begins. Add `--ref ITEM` to set its item label. Both capture modes accept `--repo DIR` for the checkout that supplies the Ledger policy.
+**Single-run capture (Codex, manual, T3)**. Run `python3 scripts/orch.py usage --from SOURCE --run-id ID --role ROLE`. For your own orchestrator turns, capture the previous terminal turn when the next turn begins. Add `--ref ITEM` to set its item label. Both capture modes accept `--repo-dir DIR` for the checkout that supplies the Ledger policy.
 
 Choose one source per run and one bulk source per session. For a T3-hosted Claude Code or Codex session, prefer the harness transcript or rollout for its token counts. T3 run IDs cannot be matched to the request or turn IDs in those files. The first import for each source and run ID wins, including replays after ledger rotation.
 
