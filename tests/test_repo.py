@@ -487,6 +487,27 @@ class TestRelease(unittest.TestCase):
         self.assertEqual(git(remote, "tag", "--list").splitlines(), ["v1.0.0"])
         self.assertFalse(any(call[:2] == ("git", "tag") or call[:2] == ("gh", "release") for call in calls))
 
+    def test_release_skips_notices_for_non_mapping_assets(self):
+        root = Path(fixture_dir(self))
+        assets = root / "assets.yaml"
+        publish_steps = [
+            ["git", "push", "origin", "refs/tags/v1.0.1"],
+            ["gh", "release", "create", "v1.0.1"],
+        ]
+        state = {"problems": [], "notes": [], "version": "1.0.1", "steps": publish_steps, "plan": None}
+        for contents in ("- a\n", "a\n"):
+            with self.subTest(contents=contents):
+                assets.write_text(contents, encoding="utf-8")
+                lines = []
+                with patch.dict(os.environ, {"AGENT_ORCHESTRATION_ASSETS": str(assets)}), \
+                        patch.object(repo, "release_state", return_value=state), \
+                        patch.object(repo, "release_step") as release_step:
+                    rc = repo.cmd_release(root, publish=True, out=lines.append)
+                self.assertEqual(rc, 0)
+                self.assertEqual([call.args[2] for call in release_step.call_args_list], publish_steps)
+                self.assertIn("note: release recipients unavailable", lines[-2])
+                self.assertEqual(lines[-1], "ok: released v1.0.1")
+
     def test_release_lists_only_in_progress_owners_by_default(self):
         root = Path(fixture_dir(self))
         assets, plans = root / "assets.yaml", root / "plans"

@@ -15,6 +15,7 @@ def _assets_edit(core, path, now):
                 original = fh.read().splitlines()
         except FileNotFoundError:
             original = []
+        core._assets._parse_assets("\n".join(original), path)
         lines = original.copy()
         if not lines:
             lines.extend(["version: 1", f"updated: {now.isoformat(timespec='seconds')}"])

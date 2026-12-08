@@ -159,10 +159,11 @@ def _value(s):
 
 def load_yaml(text):
     lines = []
-    for raw in text.splitlines():
-        l = _strip(raw)
-        if l.strip():
-            lines.append((len(l) - len(l.lstrip(" ")), l.strip()))
+    for raw in text.removeprefix("\ufeff").splitlines():
+        line = _strip(raw)
+        content = line.strip()
+        if content and not content.startswith(("#", "%YAML ")) and content not in ("---", "..."):
+            lines.append((len(line) - len(line.lstrip(" ")), content))
 
     def block(i, ind):
         if lines[i][1].startswith("- "):
@@ -192,7 +193,12 @@ def load_yaml(text):
                 d[k] = _value(v)
         return d, i
 
-    return block(0, lines[0][0])[0] if lines else {}
+    if not lines:
+        return {}
+    indent, first = lines[0]
+    if first.startswith(("{", "[")) or (not first.startswith("- ") and _split_kv(first)[0] == first):
+        return _value(first)
+    return block(0, indent)[0]
 
 
 def load_file(path):
@@ -336,9 +342,23 @@ def _tier_floor_errors(path, assets):
                     yield _TierFloorsDiagnostic(f"{field}.{tier}: expected a number")
 
 
+def _parse_assets(text, path, validation_errors=None):
+    assets = load_yaml(text)
+    if assets is None:
+        return {}
+    if isinstance(assets, dict):
+        return assets
+    error = f"{path}: expected a top-level mapping"
+    if validation_errors is None:
+        raise _AssetsChoiceError(path, [error])
+    validation_errors.append(error)
+    return {}
+
+
 def _read_assets(path, *, validate=False, validation_errors=None):
     try:
-        assets = load_file(path)
+        with open(path, encoding="utf-8") as fh:
+            assets = _parse_assets(fh.read(), path, validation_errors)
     except FileNotFoundError:
         return {}
     except (OSError, UnicodeError) as exc:
