@@ -90,6 +90,7 @@ _core_globals = _CoreGlobals()
 _compat = _sibling_module("orch_core_compat").compat_bindings(_core_globals, _sibling_module)
 globals().update(_compat)
 
+# Assign names used in this module explicitly so Ruff can resolve them statically.
 DEFAULT_EXHAUSTED_THRESHOLD = _compat["DEFAULT_EXHAUSTED_THRESHOLD"]
 EFFORT_ORDER = _compat["EFFORT_ORDER"]
 _AssetsChoiceError = _compat["_AssetsChoiceError"]
@@ -102,6 +103,7 @@ _dispatch_launch_module = _compat["_dispatch_launch_module"]
 _expand_available = _compat["_expand_available"]
 _harness_config = _compat["_harness_config"]
 _harness_offers = _compat["_harness_offers"]
+_ledger = _compat["_ledger"]
 _print_assets_choice_errors = _compat["_print_assets_choice_errors"]
 _read_assets = _compat["_read_assets"]
 _show_entry = _compat["_show_entry"]
@@ -398,6 +400,7 @@ def _quota_status(used_percent, threshold, exhausted_threshold=DEFAULT_EXHAUSTED
 
 
 _forge = _sibling_module("orch_forge")
+_forge._ledger = _ledger
 _land_ref_key = partial(_forge._land_ref_key, _core_globals)
 _LANDING_PATH_PART = _forge._LANDING_PATH_PART
 _LANDING_PATH = _forge._LANDING_PATH

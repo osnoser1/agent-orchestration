@@ -15,6 +15,16 @@ from tests._orch_test_support import _Args, orch
 setUpModule = isolate_module
 
 
+class ForgePolicyScope(unittest.TestCase):
+    def test_policy_scope_uses_the_core_ledger(self):
+        item = orch.ForgeItem("forge.example/team/example", "7")
+        legacy_ref = "legacy ref"
+        self.assertEqual(item.policy_scope(legacy_ref), "unscoped")
+        with mock.patch.object(orch._ledger, "_ledger_ref_key", return_value="same-key") as ref_key:
+            self.assertEqual(item.policy_scope(legacy_ref), "possible")
+        self.assertEqual(ref_key.call_args_list, [mock.call(legacy_ref), mock.call(item.ref)])
+
+
 class ReceiptFixture:
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
