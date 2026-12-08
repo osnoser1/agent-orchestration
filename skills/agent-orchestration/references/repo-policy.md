@@ -53,8 +53,19 @@ Use one `- Key: value` bullet per field. Follow the [example](#example), then ru
 ### Retro policy
 
 - **Adopt**: require agent-orchestration v0.67.0 or later before adding `Retro lanes`. Older versions treat it as an unknown key, so receipt-backed `land-check` holds every PR governed by that base policy. Legacy `Retro land` requires v0.25.0 or later.
-- **Classify**: for each path, use its strictest matching rule in the order `direct`, `reviewed-pr`, `owner-decision`. Unmatched paths and pathless findings use the repository's `default`, then `preferences.retro.default_lane` (`reviewed-pr`). `High risk` globs and `source:` entries set a floor of `reviewed-pr`. Descendant rules can raise the lane of an existing checkout directory or a gitlink in the final diff. Use the strictest lane across all paths.
-- **Supply paths**: pass `--paths` or a Markdown `--issue-body` with one `Files` section and one repo-relative path per bullet. Write a plain path without spaces or wrap the path in a code span. After a code span, introduce an explanation with a spaced dash. Start multiline HTML comments on their own line. Pass an empty `--paths` for a pathless finding.
+- **Classify**: for each path, use its strictest matching rule in the order `direct`, `reviewed-pr`, `owner-decision`.
+  Unmatched paths and pathless findings use the repository's `default`, then `preferences.retro.default_lane` (`reviewed-pr`).
+  `High risk` globs and `source:` entries set a floor of `reviewed-pr`.
+  For a directory, consider descendant rules and include the default unless a rule covers every descendant.
+  For a gitlink in the final diff, take the stricter lane from classifying its entry as a path and as a directory.
+  Use the strictest lane across all paths.
+- **Supply paths**: pass literal repo-relative paths without `*` or `?` to `--paths`, or use a Markdown `--issue-body` with one `Files` section and one such path per bullet.
+  Use a trailing `/` to declare a directory even before it exists. In `--paths`, a trailing `/.` also declares a directory. Existing checkout directories also represent subtrees.
+  In `Files`, write a plain path without spaces or enclose it in a code span. Both forms reject commas, semicolons, and a final period in the path.
+  After a code span, introduce an explanation with a spaced dash. Start multiline HTML comments on their own line.
+  Pass an empty `--paths` for a pathless finding.
+- **Restore policy access** when `retro-check --dispatch` reports an unreadable policy.
+  The command exits 1 before recording the dispatch, even without `Retro lanes`. Follow its `action:` line to check the repaired policy.
 - **Verify**: with `Retro lanes`, set `Retro land` to the final-PR verification command, optionally in backticks. The landing recheck reads policy from the target base tip and classifies the diff from the merge base to the PR head. Fill verifier placeholders with the live landing inputs. With legacy lanes, the free-text directions describe how to obtain the final-SHA lane and verifier. Follow the applicable [retro landing steps](improvement.md#friction-and-the-retro-loop).
 
 ### Board settings

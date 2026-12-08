@@ -274,7 +274,10 @@ def _retro_issue_paths(issue_body):
         item = re.fullmatch(r" {0,3}(?:[-*+]|\d+[.)])[ \t]+(.+)", line)
         if not item:
             raise ValueError("ambiguous path in Files")
-        paths.append(_retro_issue_path(item[1].strip()))
+        path = _retro_issue_path(item[1].strip())
+        if "," in path or ";" in path or path.endswith("."):
+            raise ValueError("punctuated path in Files")
+        paths.append(path)
     if in_comment:
         raise ValueError("unclosed comment in issue body")
     return paths
@@ -304,19 +307,21 @@ def _retro_classify_paths(core, policy, assets, paths, subtrees):
     rank = core.RETRO_LANES.index
     globs_by_lane = [(glob.removeprefix("./"), lane) for glob, lane in rules.items() if glob != "default"]
     patterns = [(glob, core._glob_re(glob), lane) for glob, lane in globs_by_lane]
+    subtree_patterns = [pattern for glob, pattern, _ in patterns
+                        if glob.endswith(("/", "**")) or not re.search(r"[*?[]", glob)]
     globs, sources = _retro_risk_paths(policy)
     risk_patterns = [core._glob_re(glob) for glob in globs]
     overlaps = core._landing_check._gitlink_is_high_risk
     lanes = []
     for path in paths:
         matches = [lane for _, pattern, lane in patterns if pattern.fullmatch(path)]
-        lane = max(matches, key=rank, default=default)
         high_risk = path in sources or any(pattern.fullmatch(path) for pattern in risk_patterns)
         if path in subtrees:
-            lane = max((other for glob, _, other in patterns
-                        if rank(other) > rank(lane) and overlaps(core, path, (glob,), ())),
-                       key=rank, default=lane)
+            matches.extend(lane for glob, _, lane in patterns if overlaps(core, path, (glob,), ()))
+            if not any(pattern.fullmatch(path + "/") for pattern in subtree_patterns):
+                matches.append(default)
             high_risk = high_risk or overlaps(core, path, globs, sources)
+        lane = max(matches, key=rank, default=default)
         lanes.append(max((lane, "reviewed-pr"), key=rank) if high_risk else lane)
     return max(lanes, key=rank, default=default)
 
@@ -340,7 +345,13 @@ def _retro_lane(core, a, policy, assets):
             core._action(f"identify the finding's paths and rerun {command} --paths <path...> (empty for a pathless finding)")
             return None
 
-    paths = [PurePosixPath(path.replace("\\", "/")).as_posix() for path in paths]
+    raw_paths = [path.replace("\\", "/") for path in paths]
+    paths = [PurePosixPath(path).as_posix() for path in raw_paths]
+    if any("*" in path or "?" in path for path in paths):
+        print("error: dispatch paths must be literal")
+        command = _retro_dispatch_command(core, a)
+        core._action(f"rerun {command} --paths <literal-repo-relative-path...>")
+        return None
     if any(path == "." or not path.isprintable() or path.startswith(("/", "~")) or ":" in path
            or ".." in path.split("/") for path in paths):
         print("error: dispatch paths must be repository-relative")
@@ -349,8 +360,18 @@ def _retro_lane(core, a, policy, assets):
         return None
     try:
         root = Path(core._default_repo_dir(a.repo_dir))
-        subtrees = {path for path in paths if (root / path).is_dir() and not (root / path).is_symlink()}
-        return _retro_classify_paths(core, policy, assets, paths, subtrees)
+        directories = {path for path in paths if (root / path).is_dir() and not (root / path).is_symlink()}
+        declared = {path for raw, path in zip(raw_paths, paths) if raw.endswith(("/", "/."))}
+        subtrees = directories | declared
+        entries = declared - directories
+        if directories:
+            rc, tracked = core._git(root, "--literal-pathspecs", "ls-files", "--stage", "-z", "--", *sorted(directories))
+            entries |= directories if rc else directories & {row.partition("\t")[2] for row in tracked.split("\0")}
+        lane = _retro_classify_paths(core, policy, assets, paths, subtrees)
+        if entries:
+            entry_lane = _retro_classify_paths(core, policy, assets, entries, set())
+            lane = max((lane, entry_lane), key=core.RETRO_LANES.index)
+        return lane
     except ValueError as exc:
         print(f"error: {exc}")
         command = core._orch_command(a, "check", preserve=("assets",))
@@ -404,6 +425,9 @@ def _retro_landing(core, a, assets):
             raise ValueError("fetch enough history to establish a unique merge base and rerun retro-check --landing-lane")
         paths, subtrees = _retro_landing_paths(core, root, fork, head)
         final = _retro_classify_paths(core, policy, assets, paths, subtrees)
+        if subtrees:
+            entry_lane = _retro_classify_paths(core, policy, assets, subtrees, set())
+            final = max((final, entry_lane), key=core.RETRO_LANES.index)
     except UnicodeDecodeError:
         core._action("hold landing; ask the owner to review the diff with non-UTF-8 paths")
         return 3
