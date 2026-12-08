@@ -256,6 +256,24 @@ class ServiceTierTests(unittest.TestCase):
         self.assertNotIn("switch model-worker", out)
         self.assertEqual(len(self.rows("friction")), 1)
 
+    def test_t3_unknown_pool_prefers_driver_quirk_to_model_family(self):
+        (self.root / "catalog.local.yaml").write_text(
+            "quirks:\n  codex: {standard_service_tiers: [default, driver-tier]}\n"
+            "  openai: {standard_service_tiers: [default, family-tier]}\n", encoding="utf-8")
+        source = self.root / "t3.json"
+        source.write_text(json.dumps({"threads": [
+            {"threadId": thread, "recentRuns": [{
+                "runId": f"run-{thread}", "providerInstanceId": "opaque-instance", "status": "completed",
+                "completedAt": NOW, "effectiveServiceTier": tier,
+                "driverKind": "codex", "executedModel": "gpt-6.2-sol",
+            }]} for thread, tier in (("driver-worker", "driver-tier"), ("family-worker", "family-tier"))
+        ]}), encoding="utf-8")
+        self.snapshot(**{"driver-worker": "running", "family-worker": "running"})
+        self.cli("usage", "--from", "t3", "--input", str(source))
+        out = self.cli("history", "--usage")
+        self.assertIn("switch family-worker to default", out)
+        self.assertNotIn("switch driver-worker", out)
+
     def test_claude_select_and_launch_use_standing_fast_policy(self):
         self.configure("providers: [{id: claudeAgent, service_tier: fast}]\n")
         self.assertIn("service_tier=fast", self.cli("select", "--complexity", "standard", "--risk", "low",
