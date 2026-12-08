@@ -111,15 +111,17 @@ def _resume_plans_dir(path):
     return absolute
 
 
-def _check_resume_plan(core, a, spec_path, assets):
-    spec = core.load_file(spec_path)
-    if not isinstance(spec, dict) or spec.get("multi_item") is not True:
+def _check_resume_spec(core, a, spec_path, assets, catalog_path):
+    launch = core._dispatch_launch_module
+    catalog = core.load_catalog_with_local(catalog_path, assets)
+    errs, parsed = launch._validate_launch_spec(core, spec_path, None, catalog)
+    if errs:
+        launch._report_launch_spec_errors(core, errs, spec_path, "schedule-codex")
+        return False
+    if not parsed["plan"]:
         return True
-    plan = spec.get("plan")
-    if not isinstance(plan, str) or not plan.strip():
-        raise ValueError("set plan to a plan file in the --spec launch spec")
-    plan_path = os.path.realpath(os.path.join(os.path.dirname(spec_path), os.path.expanduser(plan)))
-    return core._check_managed_plan(a, plan_path, assets, multi_item=True,
+    plan_path = launch._launch_plan_path(spec_path, parsed["plan"])
+    return core._check_managed_plan(a, plan_path, assets, parsed["multi_item"],
                                     error_summary="managed plan failed validation for the scheduled resume")
 
 
@@ -140,7 +142,8 @@ def _codex_schedule(core, a):
             raise ValueError("pass a readable launch spec in --spec")
         _validate_scheduled_codex_assets(core, ap)
         plans_dir = _resume_plans_dir(a.plans_dir)
-        if not _check_resume_plan(core, a, spec, ap):
+        catalog = os.path.abspath(os.path.expanduser(a.catalog)) if a.catalog else None
+        if not _check_resume_spec(core, a, spec, ap, catalog or core.DEF_CATALOG):
             return None
         prompt = a.prompt if a.prompt is not None else shlex.split(core._CONTINUE_WORK)[0]
         if not prompt.strip() or any(ord(char) < 32 for char in prompt):
@@ -149,8 +152,8 @@ def _codex_schedule(core, a):
                    "--resume", a.session, "--assets", ap, "--run-resume=" + prompt]
         if a.codex_profile is not None:
             command.extend(("--codex-profile", a.codex_profile))
-        if a.catalog:
-            command.extend(("--catalog", os.path.abspath(os.path.expanduser(a.catalog))))
+        if catalog:
+            command.extend(("--catalog", catalog))
         if plans_dir is not None:
             command.extend(("--plans-dir", plans_dir))
         return command, workdir, {"at": at}, codex_home
