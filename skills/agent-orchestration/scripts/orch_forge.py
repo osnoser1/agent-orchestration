@@ -2,15 +2,11 @@
 
 import hashlib
 import json
-from pathlib import Path
 import re
-from importlib.util import module_from_spec, spec_from_file_location
 from typing import Literal, NamedTuple, Optional, TypedDict
 
 
-_ledger_spec = spec_from_file_location("orch_ledger", Path(__file__).with_name("orch_ledger.py"))
-_ledger = module_from_spec(_ledger_spec)
-_ledger_spec.loader.exec_module(_ledger)
+_ledger = None
 
 
 def _land_ref_key(core, ref):
