@@ -306,21 +306,23 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
     except ValueError as exc:
         return gate.hold("review-evidence", f"hold landing; {exc}")
     gate.inputs.update(rows=rows, reviewed_head=head)
-    if inherited_findings:
-        for line in core._capped([f"review findings: {core._shown(row.get('run_id') or 'unrecorded', 100)} "
-                             f"on {row['base']}..{row['head']}" for row in inherited_findings]):
-            print(line)
-        return gate.hold("review-findings", "hold landing; verify the fixes with a review on each affected range "
-                         "or its equivalent patch and record --resolves for the listed findings")
     ready, blocked = [], []
     for n, row in reviews:
         if core._review_outcome(row, n, options) in ("clean", "nonblocking"):
             ready.append(row)
         elif row.get("base"):
             blocked.append(row)
-    if blocked:
-        for line in core._capped([f"review findings: {core._shown(row.get('run_id') or 'unrecorded', 100)}" for row in blocked]):
+    if inherited_findings or blocked:
+        inherited_ids = {id(row) for row in inherited_findings}
+        lines = [f"review findings: {core._shown(row.get('run_id') or 'unrecorded', 100)} "
+                 f"on {row['base']}..{row['head']}" for row in inherited_findings]
+        lines.extend(f"review findings: {core._shown(row.get('run_id') or 'unrecorded', 100)}"
+                     for row in blocked if id(row) not in inherited_ids)
+        for line in core._capped(lines):
             print(line)
+        if inherited_findings:
+            return gate.hold("review-findings", "hold landing; verify the fixes with a review on each affected range "
+                             "or its equivalent patch and record --resolves for the listed findings")
         return gate.hold("review-findings", "hold landing; follow review-round for the findings on this range")
     return _LandingReviewEvidence(
         available=available, catalog=catalog, rebase_errors=rebase_errors, rows=rows, head=head, ready=ready,

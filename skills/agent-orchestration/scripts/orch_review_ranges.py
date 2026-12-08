@@ -192,10 +192,11 @@ def _invalid_range_diff_findings(core, n, row, errors):
         raise ValueError(f"repair the malformed review round {run} with findings; {errors[n]}")
 
 
-def _inherited_range_diff_findings(core, bound, matching, rebase_errors, matches_range, options):
+def _inherited_review_findings(core, bound, matching, rebase_errors, matches_range, options):
     if not any(core._has_range_diff(row) for _, row in bound):
-        return []
+        return _inherited_delta_findings(core, bound, [(matching, matching)], rebase_errors, matches_range, options)
     pending = list(matching)
+    delta_groups = [(matching, matching)]
     seen = set()
     findings = {}
     while pending:
@@ -213,13 +214,18 @@ def _inherited_range_diff_findings(core, bound, matching, rebase_errors, matches
                         source_reviews.append((m, prior))
             unresolved = _landing_delta_reviews(core, bound, source_reviews, options, rebase_errors)
             findings.update((m, prior) for m, prior in unresolved if prior.get("result") != "clean")
-            pending.extend((m, prior) for m, prior in source_reviews if m < n)
+            # Later source reviews can resolve findings but cannot supply coverage for the rebase.
+            earlier_source = [(m, prior) for m, prior in source_reviews if m < n]
+            pending.extend(earlier_source)
+            delta_groups.append((earlier_source, source_reviews))
         elif delta := row.get("delta_from"):
             # Same-base deltas can also rely on coverage inherited through a rebase.
             pending.extend((m, prior) for m, prior in bound
                            if m < n and m not in rebase_errors and prior.get("dirty") is False
                            and (prior["base"], prior.get("head")) == (row["base"], delta))
-    return [findings[n] for n in sorted(findings)]
+    if findings:
+        return [findings[n] for n in sorted(findings)]
+    return _inherited_delta_findings(core, bound, delta_groups, rebase_errors, matches_range, options)
 
 
 def _review_delta_history(earlier_rows, base, predecessor):
@@ -234,6 +240,82 @@ def _review_delta_history(earlier_rows, base, predecessor):
     return heads, history
 
 
+def _delta_review_requirements(core, rows, n, row, options, rebase_errors, *, historical=False):
+    base, delta = row["base"], row["delta_from"]
+    earlier = [prior for i, prior in rows if i < n and i not in rebase_errors]
+    heads, history = _review_delta_history(earlier, base, delta)
+    if not historical:
+        for i, prior in rows:
+            if prior.get("base") == base and prior.get("head") in heads:
+                _invalid_range_diff_findings(core, i, prior, rebase_errors)
+    resolved = {run for prior in history if prior.get("result") == "clean" for run in prior.get("resolves", ())}
+    return {prior["run_id"] for i, prior in rows
+            if (not historical or i < n) and prior.get("base") == base and prior.get("head") in heads
+            and prior.get("dirty") is False and prior.get("run_id")
+            and core._review_outcome(prior, i, options) not in ("clean", "nonblocking")
+            and prior["run_id"] not in resolved}
+
+
+def _delta_predecessors(core, bound, matching, by_range, options, rebase_errors):
+    pending, seen, predecessors = list(matching), set(), set()
+    while pending:
+        n, row = pending.pop()
+        if n in seen:
+            continue
+        seen.add(n)
+        delta = row.get("delta_from")
+        if not delta or delta == row.get("head") or not core._review_row_shape(row):
+            continue
+        source = row["base"], delta
+        earlier = [(m, prior) for m, prior in by_range.get(source, ()) if m < n]
+        if not earlier:
+            continue
+        # Use the findings known when the delta was recorded to decide whether it established coverage.
+        required = _delta_review_requirements(core, bound, n, row, options, rebase_errors, historical=True)
+        if required.difference(row.get("resolves", ())):
+            continue
+        predecessors.add(source)
+        pending.extend(earlier)
+    return predecessors
+
+
+def _inherited_delta_findings(core, bound, groups, rebase_errors, matches_range, options):
+    by_range = {}
+    for n, row in bound:
+        if n not in rebase_errors and row.get("dirty") is False:
+            by_range.setdefault((row["base"], row.get("head")), []).append((n, row))
+
+    related, coverage = {}, []
+    # The first group covers the landing range, including when it has no delta of its own.
+    final_full = max((n for n, row in groups[0][1] if row.get("result") == "clean" and core._review_row_shape(row)
+                      and not row.get("delta_from") and not core._has_range_diff(row)), default=0)
+    for matching, destination in groups:
+        predecessors = _delta_predecessors(core, bound, matching, by_range, options, rebase_errors)
+        if not predecessors:
+            continue
+        last_full = 0
+        for n, row in destination:
+            if row.get("result") == "clean" and core._review_row_shape(row):
+                if row.get("resolves"):
+                    related[n] = row
+                if not row.get("delta_from") and not core._has_range_diff(row):
+                    last_full = max(last_full, n)
+        coverage.extend((source, max(last_full, final_full)) for source in predecessors)
+
+    for n, row in bound:
+        if n in rebase_errors or row.get("dirty") is not False:
+            continue
+        clean = row.get("result") == "clean"
+        if clean and not row.get("resolves"):
+            continue
+        examined = row["base"], row.get("head")
+        # A full review supersedes earlier findings. Only blocking findings carry forward.
+        if any((clean or (n > last_full and core._review_outcome(row, n, options) != "nonblocking"))
+               and matches_range(examined, source) for source, last_full in coverage):
+            related[n] = row
+    return [row for _, row in core._unresolved_reviews(sorted(related.items())) if row.get("result") != "clean"]
+
+
 def _landing_delta_reviews(core, rows, matching, options, rebase_errors):
     eligible, pending = [], None
     for n, row in matching:
@@ -241,19 +323,8 @@ def _landing_delta_reviews(core, rows, matching, options, rebase_errors):
         if not delta or core._review_outcome(row, n, options) not in ("clean", "nonblocking"):
             eligible.append((n, row))
             continue
-        base = row["base"]
-        earlier = [prior for i, prior in rows if i < n and i not in rebase_errors]
-        heads, history = _review_delta_history(earlier, base, delta)
-        for i, prior in rows:
-            if prior.get("base") == base and prior.get("head") in heads:
-                _invalid_range_diff_findings(core, i, prior, rebase_errors)
-        resolved = {run for prior in history if prior.get("result") == "clean" for run in prior.get("resolves", ())}
         # Include findings from concurrent reviews recorded after this delta.
-        required = {prior["run_id"] for i, prior in rows
-                    if prior.get("base") == base and prior.get("head") in heads
-                    and prior.get("dirty") is False and prior.get("run_id")
-                    and core._review_outcome(prior, i, options) not in ("clean", "nonblocking")
-                    and prior["run_id"] not in resolved}
+        required = _delta_review_requirements(core, rows, n, row, options, rebase_errors)
         if required.difference(row.get("resolves", ())):
             pending = delta, required
         else:
@@ -337,7 +408,7 @@ def _landing_matched_review(
         for line in core._capped([f"review evidence: equivalent patch {old_base}..{old_head}"
                              for old_base, old_head in sorted(equivalent_ranges)]):
             print(line)
-        inherited = _inherited_range_diff_findings(core, bound, matching, rebase_errors, matches_range, options)
+        inherited = _inherited_review_findings(core, bound, matching, rebase_errors, matches_range, options)
         return _landing_delta_reviews(core, bound, matching, options, rebase_errors), head, inherited
     if invalid_match:
         raise ValueError(f"re-review the full range {base}..{head}; {invalid_match}")
