@@ -250,11 +250,17 @@ class _TierFloorsDiagnostic(str):
     pass
 
 
+def _only_tier_floor_errors(errors):
+    return bool(errors) and all(isinstance(error, _TierFloorsDiagnostic) for error in errors)
+
+
 def _assets_repair_action(path, errors, fallback):
+    if _only_tier_floor_errors(errors):
+        return f"fix preferences.tier_floors at the reported location in {path} to map tier names to numbers and rerun"
+    if any(isinstance(error, _TierFloorsDiagnostic) for error in errors):
+        return fallback
     if any(isinstance(error, _ProvidersShapeDiagnostic) for error in errors):
         return f'in {path}, write providers as a list of mappings ("- id: <provider>") and rerun'
-    if any(isinstance(error, _TierFloorsDiagnostic) for error in errors):
-        return f"fix preferences.tier_floors at the reported location in {path} to map tier names to numbers and rerun"
     return fallback
 
 
@@ -262,7 +268,7 @@ def _print_assets_choice_errors(path, errors):
     for error in errors:
         print(f"error: {error}")
     action = _assets_repair_action(path, errors, f"fix {path} and rerun")
-    if any(isinstance(error, _TierFloorsDiagnostic) for error in errors):
+    if _only_tier_floor_errors(errors):
         print(f"action: {action}")
     else:
         print(f"error: {len(errors)} problem(s); action: {action}")

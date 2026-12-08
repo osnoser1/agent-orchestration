@@ -297,9 +297,8 @@ def _finish_escalation(*, core, a, inputs, catalog, assets, floors, now, role, c
         try:
             core._append_ledger(ledger_path, entry)
         except OSError:
-            path = core._shown(ledger_path)
-            print(f"error: cannot record escalation in {path}")
-            core._action(f"restore write access to the ledger and its lock at {path} and rerun escalate")
+            print(f"error: cannot record escalation in {ledger_path}")
+            core._action(f"restore write access to the ledger and its lock at {ledger_path} and rerun escalate")
             return 1
     print(f"escalate: {role} {here} -> {target_ref} (cause {cause}; escalation {done + 1} of {cap}{'; approved' if approved else ''})")
     if dry_run:
