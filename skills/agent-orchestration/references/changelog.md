@@ -1,5 +1,29 @@
 # Orchestrator changelog
 
+## 0.69.0
+
+- Apply optional instance caps to selection, deferral, and quota recovery, with repo-scoped reservations and executable completion commands.
+- Readmit child retries and replacements through a fresh selection when instance caps are configured.
+- Reject unknown retro settings in repository policy and personal preferences before filing or dispatch can use a cap exemption.
+- Warn about invalid repository cap exemption values in the general check and hold filing and dispatch until the value is fixed.
+- Reject null or empty `cap_exempt_severity` preferences. A null or empty `retro` map still inherits settings.
+- Keep the dispatch entry lane as a floor for directories under symlinked parents and when Git index output contains names that cannot be decoded.
+- Carry predecessor findings through delta rounds with findings, regressions, or design gaps, preserve cross-family full-review supersession across successive range-diffs, and report malformed review range keys with a landing hold.
+- Include the repository, item reference, and worker role in every failure log hint so completion records keep their identity across checkouts.
+- Recover from per-minute token and request throttling with a bounded retry and a fresh-context resume. Optional provider `tpm_limit` can skip the same-context retry for oversized requests.
+- Format upstream retro issue URLs as inline code in local tracking comments to avoid GitHub cross-references.
+- Block automatic upstream retro filing when the title or body contains a term from the repository guard's private-terms list.
+- Normalize checkout selectors before running commands, require a traversable path that preserves checkout identity for landing, and name the supplied selector when its value is empty.
+- Let clean full reviews from any model supersede earlier predecessor findings across successive range-diffs when the review run identifies the reviewer.
+- Record explicitly approved owner-decision retro dispatches against the daily cap with `--owner-approved EVIDENCE-REF`.
+- Coalesce repeat cap holds by issue and severity within the configurable `Retro.hold_dedupe_minutes` window while retaining them in the held list.
+- Hold retro filing and dispatch when a malformed policy declaration or ambiguous assets setting could silently enable a cap exemption.
+- Validate the base and active harness lane defaults before applying a repository lane override. Report repairs at the configured source.
+- Direct policy checks to repair invalid retro settings before retrying.
+- Keep owner approval evidence on retro cap holds and show the approval retry command when a dispatch needs authorization.
+- Validate approval references and preserve valid references when a dispatch retry needs corrected paths.
+- Accept `--repo-dir DIR` on every checkout command and keep existing `--repo DIR` calls working. Invalid checkout arguments on those legacy selectors print a corrected command without writing gate telemetry.
+
 ## 0.68.0
 
 - Require a priority for new retro filing reservations, audit severity-based cap exemptions, and list pending dispatch holds in priority order.
