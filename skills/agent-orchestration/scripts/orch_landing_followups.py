@@ -192,7 +192,7 @@ def _landing_followup_decision(
     cutoff = now + timedelta(hours=hold_hours)
     for fu, stored_ref in fus:
         need, fol = str(fu.get("needs") or "").strip(), fu.get("fail_on_low") is True
-        usable = (core.find_usable_in_available(catalog, assets, now, need, available, fail_on_low=fol) if available is not None
+        usable = (core.find_usable_in_available(catalog=catalog, assets=assets, now=now, need=need, available=available, fail_on_low=fol) if available is not None
                   else core.find_usable_in_assets(catalog, assets, now, need, fail_on_low=fol))
         matched, dt = (True, None) if usable else core._earliest_need_reset(
             catalog, assets, now, need, available=available, fail_on_low=fol)

@@ -1,9 +1,16 @@
+import inspect
 import os
 import tempfile
 import unittest
 
 from tests._isolation import isolate_module
 from tests._orch_test_support import _write_anthropic_exhausted_assets, CATALOG_PATH, _Args, _run, _write, orch, _sel, _run_orch
+
+import orch_dispatch_below_tier
+import orch_dispatch_candidates
+import orch_dispatch_check
+import orch_dispatch_orchestrator
+import orch_dispatch_quota
 
 setUpModule = isolate_module
 
@@ -20,6 +27,28 @@ CLAUDE_LOW_API = (
     "  - id: claude\n    status: low\n    used_percent: 90\n    resets: 2026-11-22T00:00:00+00:00\n"
     "  - id: api\n    pay_per_use: true\n"
 )
+
+
+class TestDispatchSignatures(unittest.TestCase):
+    def test_only_core_is_positional(self):
+        helpers = (
+            orch_dispatch_below_tier._stage_below_tier,
+            orch_dispatch_below_tier._select_below_tier,
+            orch_dispatch_candidates.candidates,
+            orch_dispatch_check._check_dispatch,
+            orch_dispatch_check._dispatch_result,
+            orch_dispatch_orchestrator._eval_explicit_ladder,
+            orch_dispatch_quota._cand_reset_dt,
+            orch_dispatch_quota.find_usable_in_available,
+        )
+        for helper in helpers:
+            with self.subTest(helper=helper.__name__):
+                parameters = tuple(inspect.signature(helper).parameters.values())
+                core, *options = parameters
+                self.assertEqual(core.name, "core")
+                self.assertEqual(core.kind, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+                for option in options:
+                    self.assertEqual(option.kind, inspect.Parameter.KEYWORD_ONLY, option.name)
 
 
 class TestSelectActionLine(unittest.TestCase):
@@ -418,7 +447,7 @@ class TestSelectIdFormats(unittest.TestCase):
             catalog=self.catalog, assets=assets, available=[first, second], floor=40, floors=orch.FLOORS, now=now,
         )
         self.assertEqual([r["pair"] for r in rows], [second])
-        self.assertEqual(orch.find_usable_in_available(self.catalog, assets, now, "openai", [first, second]), ["pool-b"])
+        self.assertEqual(orch.find_usable_in_available(catalog=self.catalog, assets=assets, now=now, need="openai", available=[first, second]), ["pool-b"])
         self.assertEqual(orch.classify_unmet_preference(
             catalog=self.catalog, assets=assets, available=[first], need="openai", floor=40, now=now,
         ),
@@ -479,7 +508,7 @@ class TestSelectIdFormats(unittest.TestCase):
         self.assertEqual(rc, 2, out)
         self.assertNotIn("action: dispatch", out)
         assets, now = orch.load_file(self.assets), orch.get_now("2026-11-23T14:00:00Z")
-        self.assertEqual(orch.find_usable_in_available(self.catalog, assets, now, "openai", [unknown]), [])
+        self.assertEqual(orch.find_usable_in_available(catalog=self.catalog, assets=assets, now=now, need="openai", available=[unknown]), [])
         rc, out = self.select(unknown + ",pool-b:gpt-6-2-sol")
         self.assertEqual(rc, 0, out)
         self.assertIn("action: dispatch pool-b/gpt-6-2-sol @ ", out)

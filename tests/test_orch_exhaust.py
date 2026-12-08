@@ -54,21 +54,21 @@ class TestSupervisionAndCheckpointsExtensions(unittest.TestCase):
             # Bare provider:<id> is not accepted as a valid match
             self.assertEqual(
                 orch.find_usable_in_available(
-                    self.catalog,
-                    orch.load_file(assets_path),
-                    orch.get_now("2026-11-25T00:05:00Z"),
-                    "provider:claude-extra",
-                    ["claude-extra:claude-opus-5-5"],
+                    catalog=self.catalog,
+                    assets=orch.load_file(assets_path),
+                    now=orch.get_now("2026-11-25T00:05:00Z"),
+                    need="provider:claude-extra",
+                    available=["claude-extra:claude-opus-5-5"],
                 ),
                 [],
             )
             self.assertEqual(
                 orch.find_usable_in_available(
-                    self.catalog,
-                    orch.load_file(assets_path),
-                    orch.get_now("2026-11-25T00:05:00Z"),
-                    "claude-extra",
-                    ["claude-extra:claude-opus-5-5"],
+                    catalog=self.catalog,
+                    assets=orch.load_file(assets_path),
+                    now=orch.get_now("2026-11-25T00:05:00Z"),
+                    need="claude-extra",
+                    available=["claude-extra:claude-opus-5-5"],
                 ),
                 [],
             )
