@@ -194,42 +194,37 @@ class PerformanceGuard(unittest.TestCase):
 
     @unittest.skipIf(performance.getrusage is None, "requires child CPU accounting")
     def test_suite_measures_child_cpu_and_ranks_cpu_separately_from_wall(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "tests").mkdir()
-            (root / "tests/test_profile.py").write_text("""
-import subprocess
-import sys
-import time
-import unittest
+        class Profile(unittest.TestCase):
+            @classmethod
+            def setUpClass(cls):
+                started = process_time()
+                while process_time() - started < 0.1:
+                    pass
 
-def burn(seconds):
-    started = time.process_time()
-    while time.process_time() - started < seconds:
-        pass
+            def test_burner(self):
+                subprocess.run([sys.executable, "-c", "import time\n"
+                                "started = time.process_time()\n"
+                                "while time.process_time() - started < 0.2: pass"], check=True)
 
-class Profile(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        burn(0.1)
+            def test_idle(self):
+                pass
 
-    def test_burner(self):
-        subprocess.run([sys.executable, "-c", "import time\\n"
-                        "started = time.process_time()\\n"
-                        "while time.process_time() - started < 0.2: pass"], check=True)
-
-    def test_sleeper(self):
-        time.sleep(1.2)
-""", encoding="utf-8")
-            result = performance.run_suite(root, 1, 1)
+        suite = unittest.defaultTestLoader.loadTestsFromTestCase(Profile)
+        output = io.StringIO()
+        with (patch.object(unittest.defaultTestLoader, "discover", return_value=suite),
+              patch.object(performance, "perf_counter", side_effect=(0, 1, 1, 3)),
+              contextlib.redirect_stdout(output)):
+            self.assertEqual(performance.profile_suite(1, 1), 0)
+        result = json.loads(output.getvalue())
+        prefix = Profile.test_burner.__qualname__.rsplit(".", 1)[0]
 
         self.assertGreaterEqual(result["cpu"], 0.28)
         _, child_cpu, name = result["slow_cpu"][0]
         self.assertGreaterEqual(child_cpu, 0.18)
-        self.assertEqual(name, "test_profile.Profile.test_burner")
-        self.assertEqual(result["slow_wall"][0][2], "test_profile.Profile.test_sleeper")
+        self.assertEqual(name, f"{__name__}.{prefix}.test_burner")
+        self.assertEqual(result["slow_wall"][0][2], f"{__name__}.{prefix}.test_idle")
         self.assertGreaterEqual(result["fixtures"][0][0], 0.09)
-        self.assertEqual(result["fixtures"][0][1], "class setup test_profile.Profile")
+        self.assertEqual(result["fixtures"][0][1], f"class setup {__name__}.{prefix}")
 
     def test_suite_attributes_a_setup_dominated_cpu_overrun(self):
         result = {

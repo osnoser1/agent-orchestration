@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import shlex
+import shutil
 import tempfile
 import unittest
 
@@ -103,13 +104,96 @@ class RepoSelectorTests(unittest.TestCase):
             policy = run_cli(ORCH, "policy", "--rep", ".", cwd=root, capture_output=True, text=True)
             self.assertEqual(policy.returncode, 0, policy.stdout + policy.stderr)
 
-    def test_policy_validation_accepts_paths_that_normalize_to_a_checkout(self):
+    def test_checkout_handlers_use_the_directory_that_passed_validation(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            direct = run_cli(ORCH, "policy", "--repo", ".", cwd=root, capture_output=True)
+            env = behaviour.fixture_env(root)
+            checkout = Path(env["HOME"]) / "checkout"
+            checkout.mkdir()
+            (checkout / "AGENTS.md").write_text(
+                "## Orchestration\n\n- Repo-name: my-app\n- Prod: prod.example\n"
+                "- Owner-language: es\n- Report-acks: true\n- Known failures: /custom fault/ => rerun\n", encoding="utf-8")
+            base, _ = behaviour.fixture_checkout(checkout, env)
+            state_dir = root / "state"
+            env["AGENT_ORCHESTRATION_ASSETS"] = str(state_dir / "assets.yaml")
+            ledger = state_dir / "ledger.jsonl"
+            clock = ("--now", "2026-11-20T21:00:00Z")
+            common = ("--ledger", str(ledger), *clock)
+            scenarios = (
+                (("land-check", "--ref", "PR-42", "--risk", "high", "--entry", "1", *common),
+                 "use --entry with --clear-followup"),
+                (("land-check", "--ref", "PR-42", "--risk", "high", "--base", base, *common), "hold landing"),
+                (("prod-check", "--target", "prod.example", *clock), "wait for the carrying PR"),
+                (("report", "--event", "test-event", "--kind", "resource-release", *common), "report once in es"),
+                (("scope", "--base", base, "--expect", "src/**"), "index.txt"),
+                (("policy", "--check"), "my-app"),
+                (("failure", "custom fault", "--ref", "PR-42", "--full", *common), "known:"),
+            )
+
+            def invoke(args, selector, path):
+                if state_dir.exists():
+                    shutil.rmtree(state_dir)
+                result = run_cli(ORCH, *args, f"{selector}={path}", cwd=root, env=env, capture_output=True, text=True)
+                state = ledger.read_bytes() if ledger.exists() else b""
+                return result.returncode, result.stdout, result.stderr, state
+
+            for args, decision in scenarios:
+                with self.subTest(command=args[0], decision=decision):
+                    direct = invoke(args, "--repo", checkout)
+                    self.assertIn(decision, direct[1])
+                    self.assertNotIn(b"checkout-unreadable", direct[3])
+                    for option in ("--repo", "--repo-dir"):
+                        paths = ("~/checkout",)
+                        if args[0] != "land-check":
+                            paths += ("home/checkout/nope/..", "~/checkout/nope/..")
+                        for path in paths:
+                            with self.subTest(option=option, path=path):
+                                self.assertEqual(invoke(args, option, path), direct)
+
+            args = ("report", "--event", "test-event", "--kind", "update", *common)
+            for path in ("home/checkout", "~/checkout"):
+                with self.subTest(report_checkout=path):
+                    rc, out, err, _ = invoke(args, "--repo-dir", path)
+                    self.assertEqual(rc, 0, out + err)
+                    self.assertIn(f"--repo {shlex.quote(path)}", out)
+
+    def test_landing_rejects_untraversable_or_redirected_paths_with_a_clean_review(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            env = behaviour.fixture_env(root)
+            base, head = behaviour.fixture_checkout(root, env)
+            other = root / "elsewhere" / "nested"
+            other.mkdir(parents=True)
+            (root / "link").symlink_to(other, target_is_directory=True)
+            (root / "dangling").symlink_to(root / "absent", target_is_directory=True)
+            ledger = root / "ledger.jsonl"
+            common = ("--ref", "PR-42", "--base", base, "--ledger", str(ledger), "--now", "2026-11-20T21:00:00Z")
+
+            def cli(*args):
+                return run_cli(ORCH, *args, cwd=root, env=env, capture_output=True, text=True)
+
+            review = cli("review-round", *common, "--repo-dir", ".", "--head", head, "--run-id", "clean-review",
+                         "--result", "clean", "--evidence", "unit:passed")
+            self.assertEqual(review.returncode, 0, review.stdout + review.stderr)
+            land = ("land-check", *common, "--risk", "low", "--repo-dir")
+            direct = cli(*land, ".")
             self.assertEqual(direct.returncode, 0, direct.stdout + direct.stderr)
+            self.assertIn("action: land now", direct.stdout)
+            before = ledger.read_bytes()
+            for path in ("nope/..", "index.txt/..", "link/..", "link/nope/../..",
+                         "dangling/..", "nope/../dangling/.."):
+                with self.subTest(path=path):
+                    rejected = cli(*land, path)
+                    self.assertEqual(rejected.returncode, 2, rejected.stdout + rejected.stderr)
+                    self.assertIn("replace <checkout> with an existing directory", rejected.stderr)
+                    self.assertEqual(ledger.read_bytes(), before)
+
+    def test_empty_checkout_selectors_name_the_flag_used(self):
+        with tempfile.TemporaryDirectory() as directory:
             for flag in ("--repo", "--repo-dir"):
-                with self.subTest(flag=flag):
-                    normalized = run_cli(ORCH, "policy", flag, "nope/..", cwd=root, capture_output=True)
-                    self.assertEqual((normalized.returncode, normalized.stdout, normalized.stderr),
-                                     (direct.returncode, direct.stdout, direct.stderr))
+                for spelling in ((flag, ""), (f"{flag}= ",)):
+                    with self.subTest(spelling=spelling):
+                        result = run_cli(ORCH, "policy", *spelling, cwd=directory, capture_output=True, text=True)
+                        self.assertEqual(result.returncode, 1)
+                        self.assertIn(f"error: {flag} requires a non-empty path", result.stdout)
+                        self.assertIn(f"action: supply a non-empty path to {flag};", result.stdout)
