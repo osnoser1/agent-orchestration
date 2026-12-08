@@ -505,7 +505,7 @@ class TestRelease(unittest.TestCase):
                     rc = repo.cmd_release(root, publish=True, out=lines.append)
                 self.assertEqual(rc, 0)
                 self.assertEqual([call.args[2] for call in release_step.call_args_list], publish_steps)
-                self.assertIn("note: release recipients unavailable", lines[-2])
+                self.assertEqual(lines[-2], f"note: release recipients unavailable; fix {assets} before sending notices")
                 self.assertEqual(lines[-1], "ok: released v1.0.1")
 
     def test_release_lists_only_in_progress_owners_by_default(self):

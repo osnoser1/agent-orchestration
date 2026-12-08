@@ -12,9 +12,11 @@ def _assets_edit(core, path, now):
     with core._file_lock(path + ".lock"):
         try:
             with open(path, encoding="utf-8") as fh:
-                original = fh.read().splitlines()
+                contents = fh.read()
         except FileNotFoundError:
-            original = []
+            contents = ""
+        bom = "\ufeff" if contents.startswith("\ufeff") else ""
+        original = contents.removeprefix(bom).splitlines()
         core._assets._parse_assets("\n".join(original), path)
         lines = original.copy()
         if not lines:
@@ -23,7 +25,7 @@ def _assets_edit(core, path, now):
             lines.append("providers:")
         yield lines
         if lines != original:
-            core._atomic_text(path, "\n".join(lines).rstrip("\n") + "\n")
+            core._atomic_text(path, bom + "\n".join(lines).rstrip("\n") + "\n")
 
 
 def ensure_assets(core, path, now):
