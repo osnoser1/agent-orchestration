@@ -187,8 +187,8 @@ def _checked_range_diffs(core, rows, repo_dir, catalog, author_for, options):
     return verified, errors
 
 
-def _rebase_review_command(core, a, repo_dir, repo, ref, old, base, head, author):
-    args = ["--repo-dir", repo_dir, "--repo", repo, "--ref", ref,
+def _rebase_review_command(core, a, repo_dir, review_repo_args, ref, old, base, head, author):
+    args = ["--repo-dir", repo_dir, *review_repo_args, "--ref", ref,
             "--base", base, "--head", head, "--rebase-from", "..".join(old)]
     dynamic = ' --run-id "$REVIEW_RUN_ID" --reviewer "$REVIEWER" --result "$REVIEW_RESULT" --evidence "$REVIEW_EVIDENCE"'
     args.extend(("--implementer", author["model"]))
@@ -371,7 +371,7 @@ def _landing_delta_reviews(core, rows, matching, options, rebase_errors):
 
 
 def _landing_review(core, a, repo_dir, rows, options, *, allow_empty=False, local_tip=None, local_remote=None,
-                    rebase_errors, repo, ref, rebase_author):
+                    rebase_errors, review_repo_args, can_choose_repo, ref, rebase_author):
     for row in rows:
         _check_review_range_keys(core, row)
     bound = [(i, row) for i, row in enumerate(rows, 1) if row.get("base")]
@@ -420,13 +420,13 @@ def _landing_review(core, a, repo_dir, rows, options, *, allow_empty=False, loca
             equivalent_ranges.add(examined)
         matching.append((n, row))
     return _landing_matched_review(
-        core, a, repo_dir, rows, options, local_tip, local_remote, rebase_errors, repo, ref, rebase_author,
-        bound, base, head, matches_range, matching, exact, equivalent_ranges, last_range, invalid_match,
+        core, a, repo_dir, rows, options, local_tip, local_remote, rebase_errors, review_repo_args, can_choose_repo,
+        ref, rebase_author, bound, base, head, matches_range, matching, exact, equivalent_ranges, last_range, invalid_match,
     )
 
 
 def _landing_matched_review(
-    core, a, repo_dir, rows, options, local_tip, local_remote, rebase_errors, repo, ref, rebase_author,
+    core, a, repo_dir, rows, options, local_tip, local_remote, rebase_errors, review_repo_args, can_choose_repo, ref, rebase_author,
     bound, base, head, matches_range, matching, exact, equivalent_ranges, last_range, invalid_match,
 ):
     if local_tip and not exact:
@@ -449,7 +449,13 @@ def _landing_matched_review(
     if invalid_match:
         raise ValueError(f"re-review the full range {base}..{head}; {invalid_match}")
     if not bound:
-        raise ValueError(f"record a full review of {base}..{head}; if already recorded, pass --repo-name or set Repo-name")
+        action = f"record a full review of {base}..{head}"
+        if can_choose_repo:
+            action += "; if already recorded, pass its --repo-name"
+        elif review_repo_args:
+            action += f" with review-round {core.shlex.join(review_repo_args)}"
+            action += "; if recorded under a former name, map it in preferences.ledger.repo_aliases"
+        raise ValueError(action)
     prior = next((row for n, row in reversed(bound) if n not in rebase_errors
                   and row["base"] == base and row.get("dirty") is False and core._review_commit(repo_dir, row.get("head"))), None)
     if prior:
@@ -464,7 +470,7 @@ def _landing_matched_review(
             raise ValueError(f"re-review the full range {base}..{head}, or {exc} to enable a range-diff review") from exc
         except ValueError as exc:
             raise ValueError(f"re-review the full range {base}..{head}; {exc}") from exc
-        command = _rebase_review_command(core, a, repo_dir, repo, ref, last_range, base, head, author)
+        command = _rebase_review_command(core, a, repo_dir, review_repo_args, ref, last_range, base, head, author)
         raise ValueError(f"re-review the changed patch with git range-diff {last_range[0]}..{last_range[1]} "
                          f"{base}..{head}; record with {command}")
     print("review evidence: stale for the current range")

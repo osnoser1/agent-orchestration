@@ -34,6 +34,13 @@
       }
     },
     {
+      "steps": {
+        "land-check-with-repo-alias": [
+          {"orch": ["land-check", "--repo", "gate-repo-identity", "--repo-name", "old-app", "--ref", "EX-1", "--risk", "low", "--assets", "gate-repo-identity/pools.yaml"], "response": "action: land now"}
+        ]
+      }
+    },
+    {
       "git": true,
       "rebase": true,
       "context": {

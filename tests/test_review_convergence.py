@@ -30,6 +30,108 @@ class ReviewConvergenceTests(RetroWorkspace):
                  "-c", "core.hooksPath=/dev/null", "commit", "--date", NOW, "-m", text, cwd=checkout)
         return self.git("rev-parse", "HEAD", cwd=checkout)
 
+    def test_land_check_holds_a_repo_override_that_hides_recorded_findings(self):
+        checkout = self.review_checkout()
+        (checkout / "AGENTS.md").write_text("## Orchestration\n- Repo-name: example-app\n")
+        self.assets.write_text("preferences: {ledger: {repo_aliases: {old-app: example-app, other: other-app}}}\n")
+        base = self.review_commit(checkout, "base")
+        head = self.review_commit(checkout, "change")
+        rc, out = self.orch("review-round", "--repo-dir", checkout, "--ref", "EX-1", "--run-id", "review-1",
+                            "--result", "findings", "--finding-class", "security",
+                            "--base", base, "--head", head, "--evidence", "unit:passed")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.rows()[0]["repo"], "example-app")
+
+        for risk in ("low", "medium", "high"):
+            land = ("land-check", "--repo", checkout, "--ref", "EX-1", "--risk", risk)
+            with self.subTest(risk=risk):
+                baseline = self.orch(*land)
+                self.assertEqual(baseline[0], 3)
+                self.assertEqual(self.orch(*land, "--repo-name", "old-app"), baseline)
+                rc, out = self.orch(*land, "--repo-name", "other")
+                self.assertEqual(rc, 3, out)
+                actions = [line for line in out.splitlines() if line.startswith("action:")]
+                self.assertEqual(len(actions), 1, out)
+                self.assertIn("--repo-name other", actions[0])
+                self.assertIn("Repo-name example-app", actions[0])
+
+    def test_review_round_rejects_a_repo_override_for_the_target_checkout(self):
+        checkout = self.review_checkout()
+        (checkout / "AGENTS.md").write_text("## Orchestration\n- Repo-name: example-app\n")
+        review = ("review-round", "--repo-dir", checkout, "--ref", "EX-1", "--run-id", "review-1",
+                  "--result", "findings", "--finding-class", "security")
+        rc, out = self.orch(*review, "--repo", "other-app")
+        self.assertEqual(rc, 3, out)
+        self.assertIn("--repo other-app", out)
+        self.assertIn("use --repo example-app", out)
+        self.assertEqual(self.rows(), [])
+
+    def test_review_round_keeps_checkout_identity_when_main_adds_repo_name(self):
+        checkout = self.review_checkout()
+        base = self.review_commit(checkout, "base")
+        policy = checkout / "AGENTS.md"
+        policy.write_text("## Orchestration\n- Repo-name: new-name\n")
+        self.git("add", "AGENTS.md", cwd=checkout)
+        tip = self.review_commit(checkout, "main adds a name")
+        self.git("checkout", "--detach", base, cwd=checkout)
+        head = self.review_commit(checkout, "change")
+
+        self.git("remote", "add", "origin", "https://forge.example/team/example.git", cwd=checkout)
+        self.git("update-ref", "refs/remotes/origin/main", tip, cwd=checkout)
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main", cwd=checkout)
+        linked = self.root / "linked"
+        self.git("worktree", "add", "--detach", str(linked), head, cwd=checkout)
+
+        for variant, target, name in (("origin", checkout, "example"), ("worktree", linked, "example"),
+                                      ("fork", checkout, "fork-example")):
+            with self.subTest(variant=variant):
+                if variant == "fork":
+                    self.git("remote", "set-url", "origin", "https://forge.example/fork/fork-example.git",
+                             cwd=checkout)
+                self.ledger.write_text("")
+                review = ("review-round", "--repo-dir", target, "--ref", "EX-1", "--base", base,
+                          "--head", head, "--evidence", "unit:passed")
+                land = ("land-check", "--repo", target, "--ref", "EX-1", "--base", base, "--risk", "low")
+                rc, out = self.orch(*review, "--run-id", "approved", "--result", "clean")
+                self.assertEqual(rc, 0, out)
+                self.assertIn("action: land now", self.orch(*land)[1])
+                rc, out = self.orch(*review, "--run-id", "blocking", "--result", "findings",
+                                    "--finding-class", "security", "--repo", name)
+                self.assertEqual(rc, 0, out)
+                self.assertEqual(self.rows()[-1]["repo"], name)
+                rc, out = self.orch(*land)
+                self.assertEqual(rc, 3, out)
+                self.assertIn("review findings: blocking", out)
+
+    def test_merge_base_name_alone_does_not_bind_review_recording(self):
+        checkout = self.review_checkout()
+        policy = checkout / "AGENTS.md"
+        policy.write_text("## Orchestration\n- Repo-name: old-name\n")
+        self.git("add", "AGENTS.md", cwd=checkout)
+        base = self.review_commit(checkout, "base has a name")
+        self.git("rm", "AGENTS.md", cwd=checkout)
+        tip = self.review_commit(checkout, "main removes the name")
+        self.git("checkout", "--detach", base, cwd=checkout)
+        self.git("rm", "AGENTS.md", cwd=checkout)
+        head = self.review_commit(checkout, "change removes the name")
+        self.git("remote", "add", "origin", "https://forge.example/team/example.git", cwd=checkout)
+        self.git("update-ref", "refs/remotes/origin/main", tip, cwd=checkout)
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main", cwd=checkout)
+
+        review = ("review-round", "--ref", "EX-1", "--base", base, "--head", head, "--evidence", "unit:passed")
+        land = ("land-check", "--repo", checkout, "--ref", "EX-1", "--risk", "low")
+        rc, out = self.orch(*review, "--run-id", "approved", "--result", "clean", cwd=checkout)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("action: land now", self.orch(*land)[1])
+        for name in ("review-ledger", "example"):
+            with self.subTest(repo=name):
+                rc, out = self.orch(*review, "--run-id", name, "--repo", name, "--result", "findings",
+                                    "--finding-class", "security", cwd=checkout)
+                self.assertEqual(rc, 0, out)
+        rc, out = self.orch(*land)
+        self.assertEqual(rc, 3, out)
+        self.assertIn("review findings: example", out)
+
     def test_review_evidence_pins_range_and_names_the_tree_diff_after_an_amend(self):
         checkout = self.review_checkout()
         base = self.review_commit(checkout, "base")
@@ -76,7 +178,7 @@ class ReviewConvergenceTests(RetroWorkspace):
                      "--base", base, "--head", head, "--evidence", "unit:passed")
         self.assertEqual(self.orch(*unaliased, "--run-id", "angle-c", "--result", "clean")[0], 0)
         named_land = ("land-check", "--ref", "PR-8", "--repo", checkout, "--risk", "low", "--base", base)
-        self.assertIn("set Repo-name", self.orch(*named_land)[1])
+        self.assertIn("pass its --repo-name", self.orch(*named_land)[1])
         self.assertEqual(self.orch(*named_land, "--repo-name", "explicit-name")[0], 0)
 
         self.git("reset", "--hard", base, cwd=checkout)

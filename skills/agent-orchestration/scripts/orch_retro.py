@@ -75,6 +75,11 @@ def _retro_policy(core, a, repo, aliases, *, dispatch=False, check_settings=Fals
     if explicit is None and core._log_repo(None, aliases, root) != repo:
         return {}
     policy = core._load_repo_policy(root, check_fs=False)
+    declared_repo = policy["parsed"].get("Repo-name")
+    if dispatch and explicit is not None and declared_repo and core._alias_repo(declared_repo, aliases) != repo:
+        core._action(f"hold dispatch; --repo {_cmd_repo(a.repo)} differs from checkout Repo-name {declared_repo}; "
+                     f"use --repo {_cmd_repo(declared_repo)} or pass the target checkout with --repo-dir")
+        return None
     if check_settings and core._policy_module.report_retro_cap_config(core, a, root, policy):
         return None
     return _checked_retro_policy(core, a, root, policy, strict=dispatch, check_settings=check_settings)

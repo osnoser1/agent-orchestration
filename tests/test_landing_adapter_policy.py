@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import unittest
 
 from tests._isolation import isolate_module
@@ -155,10 +156,106 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
 
         self.set_base_policy("- Repo-name: example\n")
         result = self.prepare("--repo-name", "candidate", rc=3)
-        self.assertIn("trusted base repository identity", result)
+        self.assertIn("base-tip Repo-name example", result)
         self.prepare()
         self.assertEqual(json.loads(self.receipt.read_text())["ledger_repo"], "example")
         self.execute("merge")
+
+    def test_review_recording_after_a_candidate_renames_repo_name(self):
+        self.assert_identity_review_path("old-name")
+
+    def test_review_recording_after_a_candidate_adds_repo_name(self):
+        self.assert_identity_review_path(None)
+
+    def assert_identity_review_path(self, base_name):
+        if base_name:
+            self.policy.unlink()
+            self.base = self.set_base_policy(f"- Repo-name: {base_name}\n")
+            self.git("checkout", "--quiet", "--detach", self.base)
+            self.git("cherry-pick", self.head)
+        self.policy.write_text("- Repo-name: candidate\n")
+        self.git("add", ".agents/orchestration.md")
+        self.git("commit", "-m", "Change repository identity")
+        self.head = self.git("rev-parse", "HEAD")
+        tip = self.set_base_policy(f"- Repo-name: {base_name}\n" if base_name else "")
+        self.set_forge(head=self.head)
+        self.git("update-ref", "refs/remotes/origin/main", tip)
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+        review = ("--repo-dir", str(self.checkout), "--ref", self.ref, "--result", "findings",
+                  "--finding-class", "security", "--base", self.base, "--head", self.head,
+                  "--evidence", "checks:green")
+
+        for mode, expected in (("normal", base_name or "candidate"), ("receipt", base_name or "example")):
+            with self.subTest(mode=mode):
+                self.ledger.write_text("")
+                if mode == "normal":
+                    def land(*flags, rc=0):
+                        return self.cli("land-check", "--repo", str(self.checkout), "--ref", self.ref,
+                                        "--risk", "low", *flags, rc=rc)
+
+                    source = "base-tip Repo-name" if base_name else "checkout Repo-name"
+                    refusal = self.cli("review-round", *review, "--run-id", "blocking", "--repo", "wrong-name", rc=3)
+                    next_repo = refusal.split("use --repo ", 1)[1].split(";", 1)[0]
+                    self.assertEqual(next_repo, expected)
+                    if not base_name:
+                        self.assertIn("for a receipt whose base has no Repo-name, use --repo example", refusal)
+                    options = ["--repo", next_repo]
+                else:
+                    def land(*flags, rc=0):
+                        return self.prepare("--risk", "low", *flags, rc=rc)
+
+                    source = "base-tip Repo-name" if base_name else "forge repository name"
+                    hold = land(rc=3)
+                    suggested = hold.split("with review-round ", 1)[1].split(";", 1)[0]
+                    options = shlex.split(suggested)
+                    self.assertEqual(options, ["--repo", expected, "--base-tip", tip])
+
+                mismatch = land("--repo-name", "wrong-name", rc=3)
+                self.assertIn(f"{source} {expected}", mismatch)
+                self.assertIn("preferences.ledger.repo_aliases", mismatch)
+
+                self.cli("review-round", *review, "--run-id", "blocking", *options)
+                self.assertIn("review findings: blocking", land(rc=3))
+                self.assertIn("review findings: blocking", land("--repo-name", expected, rc=3))
+                self.assertFalse(self.receipt.exists())
+
+                assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
+                assets.write_text(f"preferences: {{ledger: {{repo_aliases: {{former-name: {expected}}}}}}}\n")
+                for name in ("candidate", "example", "former-name"):
+                    self.cli("review-round", *review, "--run-id", "accepted-" + name, "--repo", name)
+                self.assertIn("review findings: accepted-former-name", land(rc=3))
+
+    def test_receipt_range_diff_uses_the_base_tip_to_record_findings(self):
+        self.ledger.write_text("")
+        policy = self.base_policy().replace("Repo-name: example", "Repo-name: trusted-name")
+        self.policy.write_text(policy)
+        self.set_base_policy(policy)
+        self.scope()
+        self.review("approved", "pool-b", "engine-b")
+        self.rebase()
+
+        (self.checkout / "index.txt").write_text("change the reviewed patch\n")
+        self.policy.unlink()
+        (self.checkout / "AGENTS.md").write_text("## Orchestration\n- Repo-name: candidate\n")
+        self.git("add", ".")
+        self.git("commit", "-m", "Change patch and repository identity")
+        self.head = self.git("rev-parse", "HEAD")
+        self.range = ["--base", self.base, "--head", self.head]
+        self.set_forge(head=self.head)
+        self.policy.write_text(policy)
+        self.scope()
+        self.policy.unlink()
+
+        action = self.prepare(rc=3).splitlines()[-1]
+        command = shlex.split(action.split("; record with ", 1)[1])
+        self.assertEqual(command[:2], ["orch.py", "review-round"])
+        self.assertEqual(command[command.index("--repo") + 1], "trusted-name")
+        self.assertEqual(command[command.index("--base-tip") + 1], self.target["base"])
+        values = {"$REVIEW_RUN_ID": "range-blocker", "$REVIEWER": "pool-b:engine-b@high",
+                  "$REVIEW_RESULT": "findings", "$REVIEW_EVIDENCE": "range-diff:reviewed"}
+        self.cli(command[1], *(values.get(arg, arg) for arg in command[2:]), "--finding-class", "security")
+        self.assertIn("review findings: range-blocker", self.prepare(rc=3))
+        self.assertFalse(self.receipt.exists())
 
     def test_base_policy_precedence_and_cross_family_requirement_ignore_candidate(self):
         fallback = self.set_base_policy("## Orchestration\n- Repo-name: example\n"

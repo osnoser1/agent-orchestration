@@ -39,6 +39,8 @@ class _LandingPolicy(NamedTuple):
     now: datetime
     aliases: dict[str, str]
     repo: Optional[str]
+    review_repo: Optional[str]
+    fixed_repo: bool
     legacy_item: Optional[dict[str, str]]
     approval_assets: dict
     by_label: Optional[dict[str, ForgeItem]]
@@ -208,12 +210,22 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
     if explicit is not None and not core._typed_process_field("Repo-name", explicit.strip()):
         return gate.hold("repo-name", "hold landing; pass a canonical repository name or alias with --repo-name")
     requested_repo = core._alias_repo(core._repo_key(explicit), aliases) if explicit else None
-    if item is not None:
-        repo = core._alias_repo(policy.get("Repo-name") or item.repo.rsplit("/", 1)[-1], aliases)
-        if requested_repo and requested_repo != repo:
-            return gate.hold("repo-identity", "hold landing; use the trusted base repository identity for the review ledger")
-    else:
-        repo = requested_repo or core._alias_repo(policy.get("Repo-name"), aliases) or core._log_repo(None, aliases, preflight.repo_dir)
+    declared_repo = policy.get("Repo-name")
+    expected_repo = declared_repo
+    source = "base-tip Repo-name" if item is not None or preflight.local_tip is not None else "checkout Repo-name"
+    if not expected_repo and item is not None:
+        expected_repo, source = item.repo.rsplit("/", 1)[-1], "forge repository name"
+    elif not expected_repo and preflight.local_tip is not None:
+        expected_repo = core._project_options(preflight.repo_dir).get("Repo-name")
+        source = "checkout Repo-name"
+    expected_key = core._alias_repo(expected_repo, aliases)
+    if requested_repo and expected_key and requested_repo != expected_key:
+        gate.repo, gate.now = expected_key, now
+        return gate.hold("repo-identity", f"hold landing; --repo-name {explicit.strip()} differs from {source} "
+                         f"{expected_repo}; omit --repo-name or use {expected_repo}, or map a rename in "
+                         "preferences.ledger.repo_aliases")
+    repo = expected_key or requested_repo or core._log_repo(None, aliases, preflight.repo_dir)
+    review_repo = expected_repo or explicit or repo
     legacy_item = None
     approval_assets = assets
     gate.repo, gate.now = repo, now
@@ -244,7 +256,8 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
     return _LandingPolicy(
         parsed=policy, raw_assets=raw_assets, assets=assets, signal=signal, attestation=attestation,
         adapter_attestation=adapter_attestation, ref=ref, now=now, aliases=aliases, repo=repo,
-        legacy_item=legacy_item, approval_assets=approval_assets, by_label=by_label if item is not None else None,
+        review_repo=review_repo, fixed_repo=bool(expected_repo), legacy_item=legacy_item,
+        approval_assets=approval_assets, by_label=by_label if item is not None else None,
         ledger_path=path, options=options, required=required,
     )
 
@@ -288,6 +301,10 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
             raise ValueError("range-diff review needs an available reviewer outside the rebase author's family")
         return author
 
+    base_tip = prepared.state["base"] if prepared is not None else None
+    review_repo_args = ["--repo", policy.review_repo] if policy.review_repo else []
+    if base_tip and base_tip != a.base:
+        review_repo_args.extend(("--base-tip", base_tip))
     rebase_errors = {}
     try:
         rows = core._review_rows(
@@ -299,7 +316,7 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
         reviews, head, inherited_findings = core._landing_review(
             a, repo_dir, rows, options, allow_empty=(policy.required or preflight.local_tip is not None) and policy.signal == "none",
             local_tip=preflight.local_tip, local_remote=preflight.local_remote, rebase_errors=rebase_errors,
-            repo=repo, ref=ref, rebase_author=rebase_author,
+            review_repo_args=review_repo_args, can_choose_repo=not policy.fixed_repo, ref=ref, rebase_author=rebase_author,
         )
     except (OSError, UnicodeError):
         return gate.hold("review-ledger", "hold landing; restore access to the review ledger")

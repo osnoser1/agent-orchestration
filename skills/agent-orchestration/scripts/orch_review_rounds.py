@@ -222,10 +222,55 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
         return n, effective
 
 
+def _review_repo_identity(core, a, repo_dir, declared_repo, repo, aliases, gate):
+    if a.repo is None:
+        return None
+    if core._log_repo(None, aliases, repo_dir) == repo:
+        return None
+
+    item = core.ForgeItem.parse(a.ref)
+    forge_repo = item.repo.rsplit("/", 1)[-1] if item and core._checkout_has_forge_repo(repo_dir, item.repo) else None
+    try:
+        local_tip, _ = core._landing_preflight._local_landing_tip(core, repo_dir, a.ref)
+    except ValueError:
+        local_tip = None
+
+    def name_at(sha):
+        if sha and core.COMMIT_SHA.fullmatch(sha.lower()):
+            try:
+                return core._load_repo_policy(repo_dir, check_fs=False, base_tip=sha.lower())["parsed"].get("Repo-name")
+            except ValueError:
+                pass
+        return None
+
+    tip = a.base_tip or local_tip
+    tip_name = name_at(tip)
+    base_name = tip_name if a.base == tip else name_at(a.base)
+    policy_names = (declared_repo, tip_name, base_name)
+    if not (declared_repo or tip_name) and not (a.base_tip and forge_repo):
+        return None
+    if repo in {core._alias_repo(name, aliases) for name in (*policy_names, forge_repo)}:
+        return None
+    if a.base_tip:
+        expected = tip_name or forge_repo
+    elif local_tip:
+        expected = tip_name or declared_repo or core._log_repo(None, {}, repo_dir)
+    else:
+        expected = base_name or forge_repo or declared_repo
+    expected = expected or declared_repo or base_name
+    gate.repo = core._alias_repo(expected, aliases)
+    action = f"hold review recording; --repo {a.repo.strip()} disagrees with the repository identity; use --repo {expected}"
+    if forge_repo and not a.base_tip:
+        if not (tip_name or base_name) and expected != forge_repo:
+            action += f"; for a receipt whose base has no Repo-name, use --repo {forge_repo}"
+        action += "; for a different receipt base tip, pass its SHA with --base-tip"
+    return gate.hold("repo-identity", action + "; map a rename in preferences.ledger.repo_aliases")
+
+
 def review_round_cmd(core, a):
     core._begin(a)
     review_fields = (a.result, a.head, a.reviewer, a.implementer, a.report, a.finding_class, a.base,
-                     a.delta_from, a.rebase_from is not None, a.evidence, a.dirty, a.resolves, a.from_report)
+                     a.delta_from, a.rebase_from is not None, a.base_tip, a.evidence, a.dirty, a.resolves, a.from_report)
     if a.text_only:
         if a.run_id or a.self_review or any(review_fields):
             core._action("use --text-only by itself or record a review run with its result and evidence")
@@ -259,12 +304,21 @@ def review_round_cmd(core, a):
         core._action("pass --repo with the canonical repository name")
         return 1
     path = core._opt_str(a, "ledger") or core.def_ledger(ap)
-    use_local_policy = a.repo_dir is not None or a.repo is None or repo == core._log_repo(None, aliases, repo_dir)
+    bound_checkout = a.repo_dir is not None or a.base is not None or a.base_tip is not None
+    use_local_policy = bound_checkout or a.repo is None or repo == core._log_repo(None, aliases, repo_dir)
     policy = core._project_options(repo_dir) if use_local_policy else {}
-    options = _review_options(core, assets, policy)
-    self_limit = options["max_self_passes"]
     now = core.get_now(core._opt_str(a, "now"))
     gate = core._Gate(a, "review-round", a.ref, assets=assets, repo=repo, now=now)
+    if a.base_tip and (not a.base or not core.COMMIT_SHA.fullmatch(a.base_tip.lower())
+                       or not core._review_commit(repo_dir, a.base_tip)):
+        core._action("pass --base and the full landing --base-tip SHA in the review checkout")
+        return 1
+    if use_local_policy:
+        refusal = _review_repo_identity(core, a, repo_dir, policy.get("Repo-name"), repo, aliases, gate)
+        if refusal is not None:
+            return refusal
+    options = _review_options(core, assets, policy)
+    self_limit = options["max_self_passes"]
     try:
         ref = core._review_checkout_ref(repo_dir, a.ref)
         row = {"repo": repo, "ref": ref, "run_id": a.run_id}

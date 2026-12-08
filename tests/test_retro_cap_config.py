@@ -39,6 +39,19 @@ class TestRetroCapConfig(_OrchCliFixture):
             self.assertIn(fragment, actions[0])
         self.assertEqual(self.ledger.read_bytes(), before)
 
+    def test_dispatch_rejects_another_repo_in_a_checkout_at_its_daily_cap(self):
+        self.write_policy('{"max_groups_per_day": 1}')
+        self.seed_at_cap()
+        before = self.ledger.read_bytes()
+        args = ("retro-check", "--repo-dir", str(self.root), "--dispatch", "#11", "--repo")
+        self.assertIn("hold #11 for the next batch", self.cli(*args, "demo-app"))
+        at_cap = self.ledger.read_bytes()
+        self.assertNotEqual(at_cap, before)
+        out = self.cli(*args, "other-app", want=1)
+        self.assertIn("--repo other-app", out)
+        self.assertIn("Repo-name demo-app", out)
+        self.assertEqual(self.ledger.read_bytes(), at_cap)
+
     def test_unknown_key_in_either_source_blocks_all_commands(self):
         for source in ("assets", "policy"):
             with self.subTest(source=source):

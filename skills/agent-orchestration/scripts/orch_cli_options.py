@@ -401,6 +401,7 @@ def _review_command_options(core, n, p):
         p.add_argument("--self", dest="self_review", action="store_true", help="record an implementer's self-review pass")
         p.add_argument("--text-only", action="store_true", help="use a diff check for a text-only change")
         p.add_argument("--base", metavar="SHA", help="full reviewed merge-base")
+        p.add_argument("--base-tip", metavar="SHA", help=argparse.SUPPRESS)
         p.add_argument("--head", metavar="SHA", help="exact reviewed commit")
         p.add_argument("--delta-from", metavar="SHA", help="previous head with a round already recorded on this base")
         p.add_argument("--rebase-from", metavar="SHA|BASE..HEAD", help="previous reviewed range for a range-diff review")
