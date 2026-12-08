@@ -87,6 +87,13 @@ class TestLaunchSpec(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         return payload, content, result.stdout
 
+    def test_scalar_tier_floors_removes_stale_payload(self):
+        _write(self.assets, "preferences: {tier_floors: 5}\nproviders: [{id: codex}]\n")
+        payload, _, out = self._launch_with_stale_payload("--no-probe")
+        self.assertIn(f"error: {self.assets}: preferences.tier_floors: expected a mapping\n", out)
+        self.assertIn(f"action: fix preferences.tier_floors at the reported location in {self.assets} to map tier names to numbers and rerun\n", out)
+        self.assertFalse(payload.exists())
+
     def test_unreadable_assets_remove_stale_payload(self):
         Path(self.assets).write_bytes(b"\xff")
         for discovery in ((), ("--available", "codex:gpt-6-2-sol")):

@@ -1,5 +1,6 @@
 """Plan-file integrity: behaviours that keep a live plan from being corrupted."""
 from contextlib import contextmanager
+from datetime import datetime
 from hashlib import sha256
 import json
 import os
@@ -228,21 +229,26 @@ class PlanIntegrity(unittest.TestCase):
                 finally:
                     lock_held = False
 
-        original = getattr(orch, operation)
+        def under_lock(name):
+            original = getattr(orch, name)
 
-        def check_lock(*args, **kwargs):
-            self.assertTrue(lock_held, "item mutation must hold the plan's Items lock")
-            return original(*args, **kwargs)
+            def check_lock(*args, **kwargs):
+                self.assertTrue(lock_held, f"{name} must hold the plan's Items lock")
+                return original(*args, **kwargs)
+
+            return check_lock
 
         argv = ["orch.py", "item", str(self.plan), "a", *args, "--assets", str(self.assets), "--now", NOW]
         with (
             patch.object(orch, "_file_lock", track_lock),
-            patch.object(orch, operation, side_effect=check_lock) as mutate,
+            patch.object(orch, "_read_plan", side_effect=under_lock("_read_plan")) as read,
+            patch.object(orch, operation, side_effect=under_lock(operation)) as mutate,
             patch.object(orch, "_CURRENT_HARNESS", None),
             patch.object(sys, "argv", argv),
             patch("sys.stdout"),
         ):
             self.assertEqual(orch.main(), 0)
+            read.assert_called_once()
             mutate.assert_called_once()
 
     def test_item_update_writes_under_the_items_lock(self):
@@ -272,10 +278,12 @@ class PlanIntegrity(unittest.TestCase):
 
     def test_a_later_nudge_claim_keeps_earlier_claims(self):
         text = "## Current state\n- Owner thread: o\n\n" + FULL + ROW_A.replace("pending", "running")
-        (self.plans / "first.md").write_text(text)
-        self.cli("board", "--nudge", now="2030-01-01T00:00:00Z")
-        (self.plans / "second.md").write_text(text)
-        self.cli("board", "--nudge", now="2030-01-01T01:00:00Z")
+        modified = datetime.fromisoformat("2029-12-30T00:00:00Z").timestamp()
+        for name, now in (("first", "2030-01-01T00:00:00Z"), ("second", "2030-01-01T01:00:00Z")):
+            path = self.plans / f"{name}.md"
+            path.write_text(text)
+            os.utime(path, (modified, modified))
+            self.cli("board", "--nudge", now=now)
         days = json.loads((self.plans / ".board-nudges.json").read_text())["days"]
         self.assertEqual(set(days), {"first", "second"})
 

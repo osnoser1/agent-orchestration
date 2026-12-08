@@ -234,6 +234,20 @@ def _decide_action(core, a, plan, row, text, *, reuse=None):
     return core._orch_command(a, "decide", *target, *flags, preserve=preserve)
 
 
+def _reject_advice(core, a, ap, plan, row, options):
+    if not core._needs_decision(row, options):
+        raise ValueError("reject advice on an item with an open owner question")
+    index = _decision_rows(core, core._plans_dir(a, ap), options, plan)
+    matches = _decision_matches(core, index, plan, row, options)
+    keys = {entry[1] for entry in _decision_candidates(core, plan, row, matches)}
+    if keys:
+        keys.update(_rejected_decisions(row))
+        row["changes"] = {"rejected_decisions": json.dumps(sorted(keys))}
+        core._write_items(plan, core._item_rows(plan), core.get_now(a.now))
+    core._action("continue with the open owner question")
+    return 0
+
+
 def decide_cmd(core, a):
     core._begin(a)
     ap = core._opt_str(a, "assets") or core.def_assets()
@@ -264,23 +278,18 @@ def decide_cmd(core, a):
         os.stat(path)
         with core._file_lock(path + ".items.lock"):
             plan = core._read_plan(path, strict=True)
+            if not plan["span"]:
+                name = core._shown(os.path.basename(path))
+                print(f"error: plan {name} has no Current state section")
+                core._action(f"add a ## Current state section with the Items table to {name} and rerun decide")
+                return 1
             owner = core._plan_owner(plan, limit)
             gate.repo = core._plan_repo(plan, options)
             if plan["closed"]:
                 raise ValueError("use an open plan to record the decision")
             row = target(plan)
             if a.reject:
-                if not core._needs_decision(row, options):
-                    raise ValueError("reject advice on an item with an open owner question")
-                index = _decision_rows(core, core._plans_dir(a, ap), options, plan)
-                matches = _decision_matches(core, index, plan, row, options)
-                keys = {entry[1] for entry in _decision_candidates(core, plan, row, matches)}
-                if keys:
-                    keys.update(_rejected_decisions(row))
-                    row["changes"] = {"rejected_decisions": json.dumps(sorted(keys))}
-                    core._write_items(plan, core._item_rows(plan), core.get_now(a.now))
-                core._action("continue with the open owner question")
-                return 0
+                return _reject_advice(core, a, ap, plan, row, options)
             if a.reuse:
                 index = _decision_rows(core, core._plans_dir(a, ap), options, plan)
                 answer, _ = _known_answer(core, plan, row, _decision_matches(core, index, plan, row, options))

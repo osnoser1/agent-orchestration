@@ -529,7 +529,7 @@ def tick_cmd(core, a):
 def rebalance_cmd(core, a):
     core._begin(a)
     ap = core._opt_str(a, "assets") or core.def_assets()
-    assets = core._assets_at(ap, validate=True)
+    assets = core._assets_at(ap, validate="providers")
     policy = core._project_options(core._opt_str(a, "repo"))
     mode = core._process_choice(policy, "Rebalance", core._preference(assets, "rebalance"), "suggest")
     if mode == "off":
