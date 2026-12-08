@@ -7,6 +7,8 @@ from unittest import mock
 from tests._isolation import isolate_module, run_cli
 from tests._orch_test_support import CLI_NOW, ORCH, REPO_ROOT, _OrchCliFixture, orch
 
+from tests.test_orch_retro import filing
+
 setUpModule = isolate_module
 
 
@@ -432,6 +434,61 @@ class TestRetroDispatchLanes(_OrchCliFixture):
         out = self.cli(*args, "--paths", "tools/pinned-rules.json", "--paths", "docs/a.md")
         self.assertIn("action: hold #21 (1/3 for demo-app in 24 h); lane owner-decision", out)
         self.assertIn("obtain the owner's decision before dispatch", out)
+
+    def test_owner_approval_records_a_counted_dispatch_once(self):
+        args = self.policy({"default": "owner-decision"})
+        self.seed(filing("critical", hours=30, issue="#21", severity="P0"))
+        before = self.ledger.read_bytes()
+        out = self.cli(*args)
+        self.assertIn("action: hold #21; lane owner-decision; obtain the owner's decision", out)
+        self.assertEqual(self.ledger.read_bytes(), before)
+
+        approved = (*args, "--owner-approved", " https://example.invalid/decisions/7 ")
+        out = self.cli(*approved)
+        self.assertIn("action: dispatch #21 (1/3 for demo-app in 24 h); lane owner-decision", out)
+        self.assertIn("run `make verify-retro`", out)
+        self.assertEqual(self.rows()[-1], {
+            "ts": "2026-11-20T21:00:00+00:00", "event": "dispatch", "repo": "demo-app",
+            "ref": "#21", "owner_approved": "https://example.invalid/decisions/7",
+        })
+        recorded = self.ledger.read_bytes()
+        self.assertIn("action: continue #21: already counted", self.cli(*approved))
+        self.assertEqual(self.ledger.read_bytes(), recorded)
+        self.assertIn("groups: 1 retro group(s)", self.cli(*args))
+
+    def test_approval_obeys_cap_and_is_preserved_in_retry(self):
+        self.write_assets("  retro: {max_groups_per_day: 1}\n")
+        args = self.policy({"default": "owner-decision"})
+        self.seed(filing("critical", hours=30, issue="#21", severity="P0"), filing("other"))
+        args = (*args, "--owner-approved", "decision #7")
+        out = self.cli(*args)
+        self.assertIn("action: hold #21 (lane owner-decision) for the next batch", out)
+        self.assertIn("--owner-approved 'decision #7'", out)
+        self.assertEqual(self.rows()[-1]["event"], "dispatch-hold")
+        flags = ("--assets", str(self.assets), "--ledger", str(self.ledger),
+                 "--now", "2026-11-21T21:00:00Z")
+        self.assertIn("action: dispatch #21 (1/1", self.cli(*args, flags=flags))
+        self.assertEqual(self.rows()[-1]["owner_approved"], "decision #7")
+
+    def test_unapproved_owner_p0_is_held_with_the_exemption_disabled(self):
+        self.write_assets("  retro: {cap_exempt_severity: off}\n")
+        args = self.policy({"default": "owner-decision"})
+        self.seed(filing("critical", hours=30, issue="#21", severity="P0"))
+        before = self.ledger.read_bytes()
+        self.assertIn("action: hold #21; lane owner-decision", self.cli(*args))
+        self.assertEqual(self.ledger.read_bytes(), before)
+
+    def test_explicit_owner_approval_rejects_empty_evidence_and_other_modes_or_lanes(self):
+        args = self.policy({"default": "owner-decision"})
+        for evidence in ("", "  ", "decision\nsecond line"):
+            with self.subTest(evidence=evidence):
+                self.assertIn("pass a non-empty evidence reference",
+                              self.rejected_dispatch(*args, "--owner-approved", evidence))
+        self.assertIn("use --owner-approved with --dispatch",
+                      self.rejected_dispatch("retro-check", "--repo", "demo-app", "--owner-approved", "decision"))
+        args = self.policy({"default": "direct"})
+        self.assertIn("use --owner-approved only for the owner-decision lane",
+                      self.rejected_dispatch(*args, "--owner-approved", "decision"))
 
     def test_rejects_parent_and_absolute_paths(self):
         args = self.policy({"default": "direct"})

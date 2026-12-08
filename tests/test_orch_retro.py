@@ -303,6 +303,10 @@ class TestRetroCheckCli(_OrchCliFixture):
 
     def test_held_list_keeps_retried_issues_across_the_cap_window(self):
         self.write_assets("  retro: {max_groups_per_day: 1}\n")
+        (self.root / "AGENTS.md").write_text(
+            '## Orchestration\n- Repo-name: demo-app\n- Retro: {"hold_dedupe_minutes": 1440}\n',
+            encoding="utf-8",
+        )
         for initial_at, retry_at in (("08:55", "09:30"), ("09:00", "08:00")):
             with self.subTest(initial_at=initial_at, retry_at=retry_at):
                 self.ledger.unlink(missing_ok=True)
@@ -318,6 +322,7 @@ class TestRetroCheckCli(_OrchCliFixture):
                     out = self.check("--dispatch", ref, flags=flags)
                     self.assertIn(expected, out)
                 self.assertTrue(out.splitlines()[-1].endswith("cap holds in priority order: #A (P3), #B (P3)"), out)
+                self.assertEqual([row["ref"] for row in self.rows() if row["event"] == "dispatch-hold"], ["#A", "#B"])
 
     def test_cap_hold_retry_records_a_severity_change(self):
         self.fill_cap()

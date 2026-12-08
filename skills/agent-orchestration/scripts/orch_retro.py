@@ -10,6 +10,7 @@ RETRO_MIN_ROWS = 3  # minimum new friction rows when the configured severity byp
 
 
 RETRO_DAILY_CAP = 3  # default shared filing and dispatch cap per repo
+RETRO_HOLD_DEDUPE_MINUTES = 60
 
 
 RETRO_START_TIMEOUT = timedelta(hours=6)
@@ -62,6 +63,7 @@ def _retro_options(core, assets, policy):
         "gate_manual_clear_ratio": core._process_option(project, "gate_manual_clear_ratio",
                                                     core._preference(assets, "retro.gate_manual_clear_ratio"), 0.3, core._RATIO),
         "cap": core._process_option(project, "max_groups_per_day", core._preference(assets, "retro.max_groups_per_day"), RETRO_DAILY_CAP),
+        "hold_dedupe_minutes": project.get("hold_dedupe_minutes", RETRO_HOLD_DEDUPE_MINUTES),
         "gap": core._process_option(project, "min_gap_hours", core._preference(assets, "retro.min_gap_hours"), 6, valid["min_gap_hours"]),
         "cap_exempt": core._process_option(project, "cap_exempt_severity", core._preference(assets, "retro.cap_exempt_severity"),
                                            "critical", valid["cap_exempt_severity"]),
@@ -181,15 +183,42 @@ def _retro_cap_exempt(core, cfg, severity):
     return severity in core.SEVERITIES[:RETRO_BYPASS[cfg["cap_exempt"]]]
 
 
-def _recent_retro_dispatches(core, events, now):
-    cutoff = now - timedelta(days=1)
-    return (row for row in events if row["event"] in RETRO_DISPATCH_EVENTS
-            and (stamp := core._ts(row)) and cutoff < stamp <= now)
+def _hold_dedupe_window(core, row):
+    minutes = row.get("hold_dedupe_minutes")
+    valid = core._PROCESS_MAPS["Retro"]["hold_dedupe_minutes"]
+    return timedelta(minutes=minutes) if valid(minutes) else timedelta()
+
+
+def _recent_retro_dispatches(core, events, now, *, include_retained_holds=False):
+    for row in events:
+        if row["event"] not in RETRO_DISPATCH_EVENTS or not (stamp := core._ts(row)):
+            continue
+        # Only holds gain time. Extending a backdated dispatch could hide a retry.
+        window = timedelta(days=1)
+        if include_retained_holds and row["event"] == "dispatch-hold":
+            window += _hold_dedupe_window(core, row)
+        if stamp <= now and now - stamp < window:
+            yield row
+
+
+def _record_retro_hold(core, ledger_path, events, hold, now, minutes):
+    prior = next((row for row in reversed(events) if row["ref"] == hold["ref"]
+                  and row["event"] in RETRO_DISPATCH_EVENTS), {})
+    if prior.get("event") == "dispatch-hold" and prior.get("severity") == hold["severity"]:
+        if prior.get("ts") == hold["ts"]:
+            return
+        stamp = core._ts(prior)
+        window = min(_hold_dedupe_window(core, prior), timedelta(minutes=minutes))
+        if stamp and stamp <= now and now - stamp < window:
+            return
+    hold = {**hold, "hold_dedupe_minutes": minutes}
+    core._append_ledger(ledger_path, hold)
+    events.append(hold)
 
 
 def _retro_held_groups(core, a, events, recent, now):
     closed = _closed_issues(core, a)
-    latest = {row["ref"]: row for row in _recent_retro_dispatches(core, events, now)}
+    latest = {row["ref"]: row for row in _recent_retro_dispatches(core, events, now, include_retained_holds=True)}
     held = [(_retro_priority(core, [row]), ref) for ref, row in latest.items()
             if row["event"] == "dispatch-hold" and ref not in recent and ref not in closed]
     return ", ".join(core._capped(f"{ref} ({severity})" for severity, ref in sorted(held))) if len(held) > 1 else ""
@@ -402,13 +431,15 @@ def _retro_lane(core, a, policy, assets):
         return None
 
 
-def _retro_lane_action(core, a, policy, lane):
+def _retro_lane_action(core, a, policy, lane, approval):
     if verify := policy.get("Retro land"):
         verify = f"run `{verify}` on the final revision before landing"
     else:
         command = core._orch_command(a, "policy", "--check", "--repo", core._default_repo_dir(a.repo_dir))
         verify = f"add Retro land to the repo policy and run {command} before landing"
     if lane == "owner-decision":
+        if approval:
+            return f"lane {lane}; follow the owner's authorization; {verify}"
         return f"lane {lane}; obtain the owner's decision before dispatch; if landing is authorized, {verify}"
     review = "; obtain a clean cross-family review" if lane == "reviewed-pr" else ""
     return f"lane {lane}{review}; {verify}"
@@ -469,46 +500,55 @@ def _retro_landing(core, a, assets):
 
 def _retro_dispatch(core, a, repo, ledger_path, now, cfg, events, recent, policy, assets):
     lane = lane_action = None
+    approval = (core._opt_str(a, "owner_approved") or "").strip()
     if "Retro lanes" in policy:
         lane = _retro_lane(core, a, policy, assets)
         if lane is None:
             return 1
-        lane_action = _retro_lane_action(core, a, policy, lane)
+        lane_action = _retro_lane_action(core, a, policy, lane, approval)
+    if approval and lane != "owner-decision":
+        core._action("use --owner-approved only for the owner-decision lane")
+        return 1
     ref, cap = core._clean_ref(a.dispatch), cfg["cap"]
     name = core._shown(repo)
     prior = next((e for e in reversed(events) if e["event"] in ("dispatch", "dispatch-exempt") and e["ref"] == ref
+                  and (not approval or e.get("owner_approved"))
                   and (stamp := core._ts(e)) and now - timedelta(days=1) < stamp <= now), None)
     print(f"groups: {len(recent)} retro group(s) filed or dispatched for {name} in the last 24 h (cap {cap})")
-    verb = "hold" if lane == "owner-decision" else "dispatch"
+    needs_owner = lane == "owner-decision" and not approval
+    verb = "hold" if needs_owner else "dispatch"
     if prior:
         next_step = lane_action or "take it through Steps 2-5 with its lane (references/improvement.md)"
-        resume = "hold" if lane == "owner-decision" else "continue"
+        resume = "hold" if needs_owner else "continue"
         status = "already dispatched outside the daily cap" if prior["event"] == "dispatch-exempt" else "already counted"
         core._action(f"{resume} {ref}: {status} on {prior.get('ts')}; {next_step}")
         return 0
     severity = _retro_dispatch_priority(core, ledger_path, repo, ref, events)
     entry = {"ts": now.isoformat(timespec="seconds"), "event": "dispatch", "repo": repo, "ref": ref}
     next_step = f"; {lane_action}" if lane_action else " through Steps 2-5 with its lane (references/improvement.md)"
-    if _retro_cap_exempt(core, cfg, severity):
-        if lane == "owner-decision":
-            core._action(f"hold {ref}{next_step}")
-            return 0
+    exempt = _retro_cap_exempt(core, cfg, severity)
+    if needs_owner and (severity == "P0" or exempt):
+        core._action(f"hold {ref}{next_step}")
+        return 0
+    if exempt and not approval:
         core._append_ledger(ledger_path, {**entry, "event": "dispatch-exempt", "severity": severity})
         core._action(f"dispatch {ref} ({severity}, exempt from the daily cap){next_step}")
         return 0
     if ref not in recent and len(recent) >= cap:
         hold = {**entry, "event": "dispatch-hold", "severity": severity}
-        core._append_ledger(ledger_path, hold, dedup_keys=tuple(hold))
-        held = _retro_held_groups(core, a, [*events, hold], recent, now)
+        _record_retro_hold(core, ledger_path, events, hold, now, cfg["hold_dedupe_minutes"])
+        held = _retro_held_groups(core, a, events, recent, now)
         tail = f"; cap holds in priority order: {held}" if held else ""
         until = _retro_cap_until(recent, cap)
         if lane:
             paths = ("--paths", *a.paths) if a.paths is not None else ()
-            command = _retro_dispatch_command(core, a, *paths, preserve=("issue_body",))
+            command = _retro_dispatch_command(core, a, *paths, preserve=("issue_body", "owner_approved"))
             core._action(f"hold {ref} (lane {lane}) for the next batch; rerun {command} after {until}{tail}")
         else:
             core._action(f"hold {ref} for the next batch; rerun retro-check --repo {_cmd_repo(repo)} --dispatch {ref} after {until}{tail}")
         return 0
+    if approval:
+        entry["owner_approved"] = approval
     core._append_ledger(ledger_path, entry)
     core._action(f"{verb} {ref} ({len(recent) + (ref not in recent)}/{cap} for {name} in 24 h){next_step}")
     return 0
@@ -582,6 +622,13 @@ def _retro_file(core, a, repo, path, now, cfg, events, recent, routes):
 
 
 def _retro_mode_valid(core, a, *, dispatch, issue):
+    if (approval := core._opt_str(a, "owner_approved")) is not None:
+        if not dispatch or not dispatch.strip():
+            core._action("use --owner-approved with --dispatch ITEM")
+            return False
+        if not approval.strip() or not approval.isprintable():
+            core._action("pass a non-empty evidence reference on one line with --owner-approved")
+            return False
     if issue is not None and not issue.strip():
         core._action("pass an issue reference with --issue")
         return False
