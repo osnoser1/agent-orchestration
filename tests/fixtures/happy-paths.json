@@ -72,6 +72,9 @@
     },
     {
       "steps": {
+        "retro-upstream-approval": [
+          {"orch": ["retro-check", "--repo", "example-retro", "--ledger", "retro-upstream.jsonl", "--now", "2026-11-20T21:00:00Z", "--claim", "claim-r", "--upstream", "https://github.com/example/example-retro/issues/12", "--target-repo", "maintainers/sample-skill"], "response": "action: obtain owner approval on https://github.com/example/example-retro/issues/12 before filing to maintainers/sample-skill; then rerun with --upstream-issue URL"}
+        ],
         "retro-critical-filing-dispatch": [
           {"orch": ["retro-check", "--repo", "example-retro", "--ledger", "retro-cap.jsonl", "--now", "2026-11-20T21:00:00Z", "--file", "critical-group", "--claim", "claim-r", "--rows", "1", "--severity", "P0"], "response": "action: file critical-group (P0, exempt from the daily cap), then record the issue with --file critical-group --claim <claim> --issue <ref>"},
           {"orch": ["retro-check", "--repo", "example-retro", "--ledger", "retro-cap.jsonl", "--now", "2026-11-20T21:00:00Z", "--file", "critical-group", "--claim", "claim-r", "--issue", "#10"], "response": "ok: linked critical-group to #10"},

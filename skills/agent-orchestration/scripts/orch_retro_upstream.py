@@ -76,7 +76,22 @@ def _upstream_draft(target, file):
     return title, body.strip()
 
 
-def _find_or_create(target, title, body, marker):
+def _check_private_terms(core, title, body):
+    matcher = core._sibling_module("orch_private_terms")
+    try:
+        terms = matcher.load_terms()
+    except FileNotFoundError:
+        return
+    except (OSError, UnicodeError):
+        raise ValueError("restore read access to the private-terms list (AO_PRIVATE_TERMS), "
+                         "then retry the same retro-check command") from None
+    for field, value in (("title", title), ("body", body)):
+        if matcher.contains_term(value, terms):
+            raise ValueError(f"remove the private term from the upstream issue {field} in --issue-body, "
+                             "then retry the same retro-check command")
+
+
+def _find_or_create(core, target, title, body, marker):
     source = f"<!-- retro-tracking: {marker} -->"
     resource = f"repos/{target}/issues"
     candidate = None
@@ -90,13 +105,15 @@ def _find_or_create(target, title, body, marker):
     if candidate is not None:
         return candidate
     content = f"{body}\n\n{source}"
+    _check_private_terms(core, title, content)
     return _upstream_github("-X", "POST", resource, body={"title": title, "body": content, "labels": ["retro-finding"]})["number"]
 
 
 def _link_tracking(tracking, number, upstream_url):
     path = f"repos/{tracking}/issues/{number}/comments"
-    comment = f"Upstream retro finding: {upstream_url}"
-    if not any(row.get("body") == comment for row in _pages(path + "?per_page=100")):
+    legacy = f"Upstream retro finding: {upstream_url}"
+    comment = f"Upstream retro finding: `{upstream_url}`"
+    if not any(row.get("body") in (comment, legacy) for row in _pages(path + "?per_page=100")):
         _upstream_github("-X", "POST", path, body={"body": comment})
 
 
@@ -171,7 +188,7 @@ def route(core, a, repo, path, now, approved, aliases, events, marker):
                 raise ValueError("pass an upstream issue URL in --target-repo")
         else:
             title, body = _upstream_draft(target, a.issue_body)
-            issue_number = _find_or_create(target, title, body, _tracking_marker(core, path, row, target))
+            issue_number = _find_or_create(core, target, title, body, _tracking_marker(core, path, row, target))
         upstream_url = _issue_url(target, issue_number)
         _link_tracking(tracking, number, upstream_url)
         core._append_ledger(path, {**row, "issue": upstream_url}, dedup_keys=("event", "repo", "claim", "ref", "issue"))
