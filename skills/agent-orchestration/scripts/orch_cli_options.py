@@ -460,7 +460,7 @@ def _ledger_and_policy_options(core, n, p):
         p.add_argument("--closed-issue", metavar="REF", action="append", default=[], help="verified closed issue (repeatable)")
     if n in ("ledger-check", "retro-check"):
         p.add_argument("--plans-dir", metavar="DIR", help="thread snapshots (default: plans/ next to assets.yaml)")
-        p.add_argument("--ledger")
+        p.add_argument("--ledger", help=argparse.SUPPRESS if n == "retro-check" else None)
     if n == "policy":
         p.add_argument("--repo", metavar="DIR", help="repository directory (default: the current directory)")
         mode = p.add_mutually_exclusive_group()
