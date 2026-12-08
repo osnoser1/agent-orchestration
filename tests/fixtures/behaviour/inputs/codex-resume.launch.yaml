@@ -1,0 +1,5 @@
+role: orchestrator
+brief: codex-resume.md
+rubric: {size: 0, uncertainty: 0, deps: 0, consequences: 0, verification: 0, coordination: 0}
+available: [codex:gpt-6.2-sol]
+plan: codex-plans/example.md

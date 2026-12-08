@@ -75,6 +75,7 @@ class CodexScheduling(unittest.TestCase):
         self.assertEqual(payload["argv"][-3:-1], ["--", SESSION])
         self.assertIn('service_tier="fast"', payload["argv"])
         prompt = "It's 100% ready. Continue with $literal."
+        (self.root / "custom-catalog.yaml").write_bytes((ORCH.parents[1] / "catalog.yaml").read_bytes())
         runs, timer, _, decision = self.run_orch(
             "schedule-codex", "resume", "example", "--spec", self.spec, "--session", SESSION,
             "--at", "2026-11-21T08:15:00-05:00", "--prompt", prompt, "--catalog", "custom-catalog.yaml",
@@ -153,6 +154,44 @@ class CodexScheduling(unittest.TestCase):
         self.assertTrue(lines[0].startswith("error:"))
         self.assertEqual(lines[-1], launch[-1])
         self.assertIn("add an Items table", lines[-1])
+
+    def assert_resume_refused(self, diagnostic, *options):
+        launch = self.run_orch(*self.launch_args(), "--resume", SESSION, *options, expected=1)
+        self.assertTrue(any(diagnostic in line for line in launch), launch)
+
+        schedule = self.schedule_resume(*options, expected=1)
+        self.assertTrue(any(diagnostic in line for line in schedule), schedule)
+        self.assertTrue(schedule[0].startswith("error:"), schedule)
+        self.assertIn("action:", schedule[-1])
+        self.assertFalse(any(line.startswith(("runs:", "timer:")) for line in schedule), schedule)
+
+    def write_plan_spec(self, *, orchestrator=True):
+        spec = self.spec.read_text()
+        if orchestrator:
+            spec = spec.replace("role: implementer", "role: orchestrator")
+        self.spec.write_text(spec + "plan: plan.md\n")
+        return self.root / "plan.md"
+
+    def test_scheduled_resume_rejects_missing_plan(self):
+        self.write_plan_spec()
+        self.assert_resume_refused("is not readable")
+
+    def test_scheduled_resume_rejects_plan_without_current_state(self):
+        plan = self.write_plan_spec()
+        plan.write_text("# Example plan\n")
+        self.assert_resume_refused('add a "## Current state" section')
+
+    def test_scheduled_resume_rejects_oversized_plan(self):
+        plan = self.write_plan_spec()
+        plan.write_text("# Example plan\n\n## Current state\nReady.\n\n## Notes\n" + "x" * (41 * 1024))
+        self.assert_resume_refused("bring the file under 40 KB")
+
+    def test_scheduled_resume_rejects_multi_item_for_implementer(self):
+        plan = self.write_plan_spec(orchestrator=False)
+        plan.write_text("# Example plan\n\n## Current state\n")
+        self.run_orch("item", "plan", "First item", "--new", "--plans-dir", self.root)
+        self.spec.write_text(self.spec.read_text() + "multi_item: true\n")
+        self.assert_resume_refused("plan: give a plan file for role orchestrator", "--plans-dir", self.root)
 
     def test_scheduled_resume_resolves_parent_after_symlink(self):
         actual_parent = self.root / "actual"

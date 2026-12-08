@@ -209,6 +209,17 @@ def _validate_launch_spec(core, spec_path, cli_available, catalog):
     }
 
 
+def _report_launch_spec_errors(core, errs, spec_path, command, *, stale_payload=None):
+    for line in core._capped(["error: " + e for e in errs]):
+        print(line)
+    _cleanup_stale_payload(stale_payload)
+    print(f"error: {len(errs)} problem(s); action: fix {spec_path} and rerun {command}")
+
+
+def _launch_plan_path(spec_path, plan):
+    return os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(spec_path)), os.path.expanduser(plan)))
+
+
 def _is_launch_payload(path):
     """True only for a JSON payload an earlier `launch` wrote (so a mistyped --out never deletes a spec or brief)."""
     try:
@@ -622,17 +633,13 @@ def launch_cmd(core, a):
     catalog = core.load_catalog_with_local(cat_path, ap)
     errs, parsed = _validate_launch_spec(core, a.spec, core._opt_str(a, "available"), catalog)
     if errs:
-        for line in core._capped(["error: " + e for e in errs]):
-            print(line)
-        _cleanup_stale_payload(out_path)
-        print(f"error: {len(errs)} problem(s); action: fix {a.spec} and rerun launch")
+        _report_launch_spec_errors(core, errs, a.spec, "launch", stale_payload=out_path)
         return 1
 
     role = parsed["role"]
     plan_path = None
     if parsed["plan"]:
-        plan_path = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(a.spec)),
-                                                os.path.expanduser(parsed["plan"])))
+        plan_path = _launch_plan_path(a.spec, parsed["plan"])
         if not core._check_managed_plan(a, plan_path, ap, parsed["multi_item"], stale_payload=out_path):
             return 1
     if repo_dir := parsed["repo"]:
