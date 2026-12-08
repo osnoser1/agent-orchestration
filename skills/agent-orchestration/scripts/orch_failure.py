@@ -405,7 +405,7 @@ def failure_cmd(core, a):
     evidence = _failure_evidence(core, message, text)
     recorded = False
     limits = core._sibling_module("orch_instance_limits")
-    capped = cls != "rate-limit" and bool(limits.configured_caps(core, assets))
+    capped = bool(limits.configured_caps(core, assets))
     aliases = core._repo_aliases(assets)
     role = core._opt_str(a, "role")
     repo = "unknown"
@@ -444,7 +444,7 @@ def failure_cmd(core, a):
 
 
 def _failure_action(core, a, assets, ledger_path, repo, ref, text, cls, hit, reset, repo_notes, *, role, capped):
-    if not capped:
+    if not capped or cls == "rate-limit":
         role = role or core.DEFAULT_SELECT_ROLE
     seen = []
     if cls == "rate-limit":

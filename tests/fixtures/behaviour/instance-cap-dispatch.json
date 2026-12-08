@@ -14,7 +14,7 @@
     [
       "references/supervision.md",
       "Set `providers[].max_concurrent` in assets to apply one cap across the instance's quota groups.",
-      "4fb1e63ffbdce2287e253356dbbfcd6af0fd5be49d52652a89d071ac16312eb9"
+      "15d6368916521648c24b2c77fbf917efa2b868ca298533cc62230f50640c81c7"
     ]
   ],
   "replay": [

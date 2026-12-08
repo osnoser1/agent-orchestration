@@ -102,7 +102,7 @@ def _select_manual_reset(core, a, catalog, assets, avail, tier, floors, now, max
         return None
 
     simulated = {**assets, "providers": [restored.get(p.get("id"), p) for p in providers]}
-    preview = _eval_select(core=core, a=a, record_followups=False, assets_override=simulated)
+    preview = _eval_select(core=core, a=a, record_followups=False, assets_override=simulated, instance_limits=False)
     winner = preview["candidate"]
     if winner is None or core._pool_id(assets, winner["provider"]) not in restored or winner["score"] < floor:
         return None

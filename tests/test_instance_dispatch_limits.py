@@ -55,6 +55,23 @@ class InstanceDispatchLimits(unittest.TestCase):
             self.assertEqual(rc, expected, output)
             self.assertIn("dispatch pool-a/", output)
 
+    def test_manual_reset_is_offered_at_capacity(self):
+        config = self.assets.read_text(encoding="utf-8")
+        exhausted = config.replace("    max_concurrent: 1", "    max_concurrent: 1\n    manual_reset: true\n"
+                                   "    status: exhausted\n    exhausted_until: 2026-11-25T21:00:00Z")
+        self.assets.write_text(exhausted, encoding="utf-8")
+        self.receipt("select")
+
+        rc, output = self.select("select")
+        self.assertEqual(rc, 3, output)
+        self.assertIn("action: ask the user once to apply the manual reset for pool-a", output)
+
+        rc, output = self.command("status", "pool-a", "ok")
+        self.assertEqual(rc, 0, output)
+        rc, output = self.select("select")
+        self.assertEqual(rc, 0, output)
+        self.assertIn("queue next for the next batch (instance pool-a at cap 1/1)", output)
+
     def test_equivalent_alternative_respects_pool_caps(self):
         self.receipt("select")
         available = "pool-a:gpt-6-2-sol,pool-b:gpt-6-2-sol"
@@ -330,7 +347,7 @@ class InstanceDispatchLimits(unittest.TestCase):
         checkout.mkdir()
         self.log_select(repo=app, role="reviewer")
         failure_args = ("failure", "Too many requests: 40 requests per minute", "--ref", "next",
-                        "--role", "reviewer", "--provider", "pool-a", "--repo", str(checkout), "--dry-run", "--full")
+                        "--provider", "pool-a", "--repo", str(checkout), "--dry-run", "--full")
         rc, output = self.command(*failure_args)
         self.assertEqual(rc, 0, output)
         self.assertIn("class: rate-limit", output)
@@ -357,10 +374,18 @@ class InstanceDispatchLimits(unittest.TestCase):
             self.assertIn("instance pool-a at cap 1/1", output)
             self.assertIn("--ref competing", output)
 
-        rc, output = self.command(*failure_args)
-        self.assertEqual(rc, 0, output)
-        self.assertIn("retries: 1/2", output)
-        self.assertIn("fresh context with a progress summary", output)
+        self.receipt("complete", ref="competing", repo=coordinator, outcome="ok")
+        for retries, action in ((1, "fresh context with a progress summary"), (2, "stop retrying next")):
+            with self.subTest(retries=retries):
+                self.log_select(repo=app, role="reviewer")
+                rc, output = self.command(*failure_args)
+                self.assertEqual(rc, 0, output)
+                self.assertIn(f"retries: {retries}/2", output)
+                self.assertIn(action, output)
+                hint = next(line.removeprefix("log: ") for line in output.splitlines() if line.startswith("log: "))
+                rc, output = self.command("log", *shlex.split(hint))
+                self.assertEqual(rc, 0, output)
+                self.assertNotIn("has no earlier select", output)
 
     def test_capped_failure_history_ignores_another_repos_same_item_and_role(self):
         self.log_select()
