@@ -1,0 +1,99 @@
+"""Shared CLI output contract fixtures and assertions."""
+
+import importlib.util
+import os
+import re
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO_ROOT = os.path.dirname(HERE)
+
+from tests._isolation import run_cli, run_orch  # noqa: E402
+
+MORE = "more (rerun with --full)"
+ESC = "\x1b"
+
+ORCH_FINAL = re.compile(r"^action: \S")
+CHECK_FINAL = re.compile(r"^(ok: \S.*|error: \d+ problem\(s\); action: \S.*)$")
+LINE_CHARS = 350  # no compact line longer than this (a list crammed into one line is still a list)
+HELP_LINES = 25  # per-subcommand --help
+TOP_HELP_LINES = 60
+
+
+def load_module(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return sys.modules[name]
+
+
+class Case:
+    """One command on a large fixture.
+
+    final: regex the last line must match, and the only line that may match it (the decision line).
+    last: text that `--full` shows but the compact output must not (proves the cap); None when nothing is capped.
+    """
+
+    def __init__(self, argv, budget, final, rc=0, last=None, cwd=None, env=None, shows=(), runner=None, hides=(), input_validation=False):
+        self.argv, self.budget, self.final, self.rc = argv, budget, final, rc
+        self.last, self.cwd, self.env, self.shows, self.runner = last, cwd, env or {}, shows, runner
+        self.hides, self.input_validation = hides, input_validation
+
+
+def run(script, case, *, module=None):
+    """Run a case twice (compact, --full); return ((rc, lines), (rc, lines))."""
+    results = []
+    for extra in ([], ["--full"]):
+        if case.runner:
+            results.append(case.runner(extra))
+            continue
+        env = {**os.environ, **case.env}
+        argv = case.argv() if callable(case.argv) else case.argv  # a callable builds a fresh fixture per run
+        if module is not None:
+            rc, output = run_orch(module, script, [*argv, *extra], case.cwd or os.getcwd(), env)
+        else:
+            p = run_cli(script, *argv, *extra, cwd=case.cwd, env=env, stdout=subprocess.PIPE,
+                        stderr=subprocess.STDOUT, universal_newlines=True)
+            rc, output = p.returncode, p.stdout
+        results.append((rc, output.removesuffix("\n").split("\n")))
+    return results[0], results[1]
+
+def assert_contract(tc, case, rc, lines, rc_full, full):
+    text = "\n".join(lines)
+    tc.assertEqual(rc, case.rc, text)
+    tc.assertEqual(rc_full, case.rc, "--full must not change the exit code")
+    tc.assertLessEqual(len(lines), case.budget, "compact output over budget:\n" + text)
+    tc.assertNotIn(ESC, text + "\n".join(full))
+    tc.assertLessEqual(max(len(l) for l in lines), LINE_CHARS, "a compact line is too long:\n" + text)
+    tc.assertTrue(case.final.match(lines[-1]), "last line is not the decision:\n" + text)
+    tc.assertEqual(len([l for l in lines if case.final.match(l)]), 1, "exactly one decision line:\n" + text)
+    tc.assertTrue(case.final.match(full[-1]), "--full must end with the same decision line:\n" + "\n".join(full))
+    for item in case.shows:
+        tc.assertIn(item, text)
+    for item in case.hides:
+        tc.assertNotIn(item, text)
+        tc.assertIn(item, "\n".join(full), "--full must still show %r" % item)
+    if case.last:
+        tc.assertIn(MORE, text)
+        tc.assertNotIn(case.last, text, "compact output must cap the list")
+        tc.assertIn(case.last, "\n".join(full), "--full must show everything")
+        tc.assertNotIn(MORE, "\n".join(full))
+        tc.assertGreater(len(full), len(lines))
+
+
+def assert_help(tc, script, subcommands, label):
+    env = dict(os.environ, COLUMNS="80")
+    top = run_cli(script, "--help", stdout=subprocess.PIPE, universal_newlines=True, env=env).stdout
+    tc.assertLessEqual(len(top.splitlines()), TOP_HELP_LINES, label)
+    # A wrapped usage line takes 2 lines on Python 3.14 and 3 on 3.12 (CI): keep it on one line so the count holds everywhere.
+    tc.assertEqual(top.splitlines()[1:2], [""], "%s --help usage must fit on one line" % label)
+    tc.assertRegex(top, r"(?i)exit codes?", "%s --help must list the exit codes" % label)
+    w60 = run_cli(script, "--help", stdout=subprocess.PIPE, universal_newlines=True, env=dict(os.environ, COLUMNS="60")).stdout
+    w200 = run_cli(script, "--help", stdout=subprocess.PIPE, universal_newlines=True, env=dict(os.environ, COLUMNS="200")).stdout
+    tc.assertEqual(w60, w200, "%s --help must be invariant to COLUMNS" % label)
+    for name in subcommands:
+        out = run_cli(script, name, "--help", stdout=subprocess.PIPE, universal_newlines=True, env=env).stdout
+        tc.assertLessEqual(len(out.splitlines()), HELP_LINES, "%s %s --help is too long" % (label, name))
+        tc.assertRegex(out, r"(?m)^example: python3 \S+ %s\b" % re.escape(name), "%s %s --help needs one example" % (label, name))

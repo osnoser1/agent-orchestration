@@ -1,0 +1,296 @@
+"""Broken repository fixtures and the maintainer self-test."""
+
+import json
+import os
+import shutil
+import tempfile
+from .repo_checks import run_checks
+from .repo_common import CHANGELOG_PATH, SKILL_PATH, capped, sh
+from .repo_markdown import AGENTS_MAX_LINES, SKILL_WORD_BUDGET
+from .repo_pr import cmd_check_pr
+
+
+# ---------- self-test ----------
+FIX_SKILL = """---
+name: agent-orchestration
+description: Demo skill.
+metadata:
+  version: "1.0.0"
+---
+
+# Demo
+
+See [the matrix](references/harnesses.md#harnesses) and [self](#demo).
+Uses claude-sonnet-9. Pinned phrase stays here.
+"""
+FIX_TABLE = "## Harnesses\n\n| Harness | Notes |\n|---|---|\n| Alpha | a |\n| Beta | b |\n"
+FIX_ORCH = """import argparse
+
+
+POLICY_KEYS = ("Demo",)
+PREFERENCE_KEYS = ("demo.limit",)
+
+
+def read_config(assets):
+    return _preference(assets, "demo.limit", 3)
+
+
+def build_parser():
+    ap = argparse.ArgumentParser()
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for name in ("check", "select"):
+        sub.add_parser(name).add_argument("--full")
+    return ap
+"""
+FIX_REPO = FIX_ORCH.replace('("check", "select")', '("check",)')
+FIX_TERMS_PATH = "private-terms-fixture.txt"
+FIX_FRAGMENT_PATH = "changes/fixture.md"
+FIX_FRAGMENT = "---\nbump: patch\n---\n\n- No orchestrator-facing changes.\n"
+FIX_FILES = {
+    "ruff.toml": "[lint]\nselect = []\n",
+    "tools/lint-limits.json": '{"limits": {"*.py": 800}, "baseline": {}, "aggregates": {}}\n',
+    "README.md": "# Readme\n\nRun `orch.py check`, `orch.py select --full` and `repo.py check`.\n\n| Harness | Path |\n|---|---|\n| Alpha | a |\n| Beta | b |\n| Others via `skills` | x |\n",
+    "AGENTS.md": "# AGENTS.md\n\n- Be brief.\n",
+    ".gitignore": "__pycache__/\n",
+    ".claude-plugin/plugin.json": '{\n  "name": "demo",\n  "version": "1.0.0"\n}\n',
+    "skills/agent-orchestration/SKILL.md": FIX_SKILL,
+    CHANGELOG_PATH: "# Orchestrator changelog\n\n## 1.0.0\n\n- First release.\n",
+    "skills/agent-orchestration/references/harnesses.md": "# Harnesses\n\n" + FIX_TABLE,
+    "skills/agent-orchestration/references/repo-policy.md": "## Contract\n\n| `Demo` | Example field |\n",
+    "skills/agent-orchestration/assets/assets.example.yaml": "preferences:\n  demo:\n    limit: 3\nproviders: []\n",
+    "skills/agent-orchestration/catalog.yaml": "version: 1\nmodels:\n  - id: claude-sonnet-9\n    name: Sonnet\n    family: anthropic\n",
+    "skills/agent-orchestration/scripts/orch.py": FIX_ORCH,
+    "tools/repo.py": FIX_REPO,
+    "tools/harnesses.json": '["Alpha", "Beta"]\n',
+    "tools/model-id-allowlist.json": "[]\n",
+    "tools/versions.json": json.dumps({
+        "files": [
+            {"file": ".claude-plugin/plugin.json", "pattern": '"version":\\s*"([^"]+)"'},
+            {"file": "skills/agent-orchestration/SKILL.md", "pattern": '^  version:\\s*"([^"]+)"\\s*$'},
+        ],
+        "guarded_paths": ["skills/agent-orchestration/", ".claude-plugin/"],
+    }),
+    "tools/pinned-rules.json": json.dumps([{"file": "skills/agent-orchestration/SKILL.md", "phrase": "Pinned phrase   stays here.", "source": "#0 v0"}]),
+}
+
+
+def write_fixture(root):
+    for rel, text in FIX_FILES.items():
+        path = os.path.join(root, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8", newline="") as fh:
+            fh.write(text)
+
+
+def _edit(root, rel, old, new):
+    path = os.path.join(root, rel)
+    with open(path, encoding="utf-8", newline="") as fh:
+        text = fh.read()
+    assert old in text, "fixture edit %r not found in %s" % (old, rel)
+    with open(path, "w", encoding="utf-8", newline="") as fh:
+        fh.write(text.replace(old, new, 1))
+
+
+def _write(root, rel, text):
+    os.makedirs(os.path.dirname(os.path.join(root, rel)), exist_ok=True)
+    with open(os.path.join(root, rel), "w", encoding="utf-8", newline="") as fh:
+        fh.write(text)
+
+
+def _append(root, rel, extra):
+    with open(os.path.join(root, rel), "a", encoding="utf-8", newline="") as fh:
+        fh.write(extra)
+
+
+GIT_FIXTURE_CFG = [  # keep the fixture repo independent of the caller's git config and hooks
+    "-c", "user.name=fixture", "-c", "user.email=fixture@example.com",
+    "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
+]
+
+
+def _git_repo(root, init_args=()):
+    for argv in (["git", "init", "-q"] + list(init_args), ["git", "add", "-A"], ["git"] + GIT_FIXTURE_CFG + ["commit", "-q", "-m", "base"]):
+        rc, out = sh(argv, root)
+        assert rc == 0, "git fixture setup failed: %s" % out
+
+
+def self_test_cases():
+    """(name, expected rule or None for 'must pass', mutation, base-ref)."""
+    words = "word " * (SKILL_WORD_BUDGET + 1)
+    return [
+        ("baseline fixture passes", None, lambda r: None, None),
+        ("version files disagree", "version", lambda r: _edit(r, ".claude-plugin/plugin.json", "1.0.0", "1.0.1"), None),
+        ("--base without git history", "version-git", lambda r: None, "origin/main"),
+        ("version not X.Y.Z", "version", lambda r: _edit(r, ".claude-plugin/plugin.json", "1.0.0", "v1"), None),
+        ("guarded file changed without a fragment", "fragment",
+         lambda r: (_git_repo(r), _append(r, SKILL_PATH + "SKILL.md", "More text.\n")), "HEAD"),
+        ("guarded file changed with a fragment", None,
+         lambda r: (_git_repo(r), _append(r, SKILL_PATH + "SKILL.md", "More text.\n"),
+                    _write(r, FIX_FRAGMENT_PATH, FIX_FRAGMENT)), "HEAD"),
+        ("guarded file changed with an invalid fragment", "fragment",
+         lambda r: (_git_repo(r), _append(r, SKILL_PATH + "SKILL.md", "More text.\n"),
+                    _write(r, FIX_FRAGMENT_PATH, FIX_FRAGMENT.replace("patch", "fix"))), "HEAD"),
+        ("ordinary PR changes a version", "fragment",
+         lambda r: (_git_repo(r), _edit(r, ".claude-plugin/plugin.json", "1.0.0", "1.0.1"),
+                    _edit(r, SKILL_PATH + "SKILL.md", '"1.0.0"', '"1.0.1"'),
+                    _write(r, FIX_FRAGMENT_PATH, FIX_FRAGMENT)), "HEAD"),
+        ("shipped file renamed away (--base)", "fragment",
+         lambda r: (_git_repo(r), sh(["git", "mv", SKILL_PATH + "references/harnesses.md", "moved.md"], r)), "HEAD"),
+        ("unshipped file changed (--base)", None, lambda r: (_git_repo(r), _append(r, "README.md", "\nMore.\n")), "HEAD"),
+        ("harness registry unsorted", "harness", lambda r: _edit(r, "tools/harnesses.json", '["Alpha", "Beta"]', '["Beta", "Alpha"]'), None),
+        ("README table drops a harness", "harness", lambda r: _edit(r, "README.md", "| Beta | b |\n", ""), None),
+        ("README table out of order", "harness",
+         lambda r: _edit(r, "README.md", "| Alpha | a |\n| Beta | b |", "| Beta | b |\n| Alpha | a |"), None),
+        ("matrix has an extra harness", "harness",
+         lambda r: _edit(r, "skills/agent-orchestration/references/harnesses.md", "| Beta | b |\n", "| Beta | b |\n| Gamma | g |\n"), None),
+        ("broken relative link", "links", lambda r: _append(r, "README.md", "\n[x](docs/missing.md)\n"), None),
+        ("broken anchor", "links", lambda r: _append(r, "README.md", "\n[x](skills/agent-orchestration/SKILL.md#nope)\n"), None),
+        ("dangling section pointer", "pointers",
+         lambda r: _append(r, "README.md", "\n(`references/harnesses.md`, **No Such Section**)\n"), None),
+        ("dangling anchor pointer", "pointers", lambda r: _append(r, "AGENTS.md", "\nSee references/harnesses.md#nope.\n"), None),
+        ("section pointers that resolve pass", None,
+         lambda r: _append(r, "skills/agent-orchestration/SKILL.md",
+                           "\n(`references/harnesses.md`, **`harnesses`**, step 1) and `references/harnesses.md#harnesses`.\n"), None),
+        ("link inside code is ignored", None, lambda r: _append(r, "README.md", "\n`[x](docs/missing.md)`\n"), None),
+        ("SKILL.md over word budget", "budget", lambda r: _append(r, "skills/agent-orchestration/SKILL.md", words), None),
+        ("AGENTS.md over line limit", "budget", lambda r: _append(r, "AGENTS.md", "- line\n" * AGENTS_MAX_LINES), None),
+        ("absolute home path", "leak", lambda r: _append(r, "README.md", "\nSee /home/alice/notes.\n"), None),
+        ("macOS home path", "leak", lambda r: _append(r, "README.md", "\nSee /Users/alice/notes.\n"), None),
+        ("email address", "leak", lambda r: _append(r, "README.md", "\nMail alice@corp.com.\n"), None),
+        ("private term in a tracked file", "private-terms",
+         lambda r: (_git_repo(r), _append(r, "README.md", "\nexample-private.account\n"),
+                    _write(r, FIX_TERMS_PATH, "example-private.account\n")), None),
+        ("noreply and example emails pass", None,
+         lambda r: _append(r, "README.md", "\nnoreply@anthropic.com bob@example.com\n"), None),
+        ("unknown model id", "model", lambda r: _append(r, "README.md", "\nUse claude-opus-9-9.\n"), None),
+        ("allowlisted model id passes", None,
+         lambda r: (_append(r, "README.md", "\nUse claude-opus-9-9.\n"),
+                    _edit(r, "tools/model-id-allowlist.json", "[]", '["claude-opus-9-9"]')), None),
+        ("pinned phrase removed", "pinned", lambda r: _edit(r, "skills/agent-orchestration/SKILL.md", "Pinned phrase stays here.", "Gone."), None),
+        ("pinned file missing", "pinned", lambda r: os.remove(os.path.join(r, "skills/agent-orchestration/SKILL.md")), None),
+        ("doc names an unknown subcommand", "cli", lambda r: _append(r, "AGENTS.md", "\nRun `orch.py nope`.\n"), None),
+        ("doc names an unknown flag", "cli", lambda r: _append(r, "AGENTS.md", "\nRun `orch.py check --bogus`.\n"), None),
+        ("fenced command with an unknown flag", "cli",
+         lambda r: _append(r, "AGENTS.md", "\n```bash\npython3 tools/repo.py check \\\n  --bogus\n```\n"), None),
+        ("flags are checked per mention", None,
+         lambda r: _append(r, "AGENTS.md", "\nRun `orch.py check --full`, then `orch.py select --full`; `--bogus` outside a mention is ignored.\n"), None),
+        ("subcommand missing from README", "cli",
+         lambda r: _edit(r, "README.md", ", `orch.py select --full`", ""), None),
+        ("unregistered preference", "knobs",
+         lambda r: _append(r, SKILL_PATH + "scripts/orch.py", '\ndef lookup(a):\n    return _preference(a, "demo.missing", 3)\n'), None),
+        ("undocumented preference", "knobs",
+         lambda r: _edit(r, SKILL_PATH + "assets/assets.example.yaml", "    limit: 3\n", ""), None),
+        ("preference overlaps nested keys", "knobs",
+         lambda r: (_edit(r, SKILL_PATH + "scripts/orch.py", 'PREFERENCE_KEYS = ("demo.limit",)', 'PREFERENCE_KEYS = ("demo", "demo.limit")'),
+                    _append(r, SKILL_PATH + "scripts/orch.py", '\ndef lookup(a):\n    return _preference(a, "demo", {})\n')), None),
+        ("raw access bypasses preference registry", "knobs",
+         lambda r: _append(r, "skills/agent-orchestration/scripts/orch.py", '\ndef defaults(data):\n    return data["preferences"]\n'), None),
+        ("dynamic preference key bypasses source check", "knobs",
+         lambda r: _append(r, "skills/agent-orchestration/scripts/orch.py", '\ndef lookup(data, key):\n    return _preference(data, key)\n'), None),
+        ("unchecked preference path access", "knobs",
+         lambda r: _append(r, "skills/agent-orchestration/scripts/orch.py", '\ndef lookup(data):\n    return _preference_value(data, "demo.anything")\n'), None),
+        ("registered preference is unused", "knobs",
+         lambda r: (_edit(r, SKILL_PATH + "scripts/orch.py", 'PREFERENCE_KEYS = ("demo.limit",)', 'PREFERENCE_KEYS = ("demo.limit", "demo.unused")'),
+                    _edit(r, SKILL_PATH + "assets/assets.example.yaml", "    limit: 3", "    limit: 3\n    unused: false")), None),
+        ("unused documented preference", "knobs",
+         lambda r: _edit(r, "skills/agent-orchestration/assets/assets.example.yaml", "    limit: 3", "    limit: 3\n    unused: false"), None),
+        ("preference example ignores prose comments", None,
+         lambda r: _edit(r, "skills/agent-orchestration/assets/assets.example.yaml", "    limit: 3", "    limit: 3\n  # note: prose"), None),
+        ("policy reference ignores fenced tables", None,
+         lambda r: _append(r, "skills/agent-orchestration/references/repo-policy.md", "```md\n| `Unused` | Code sample |\n```\n"), None),
+        ("undocumented policy field", "knobs",
+         lambda r: _edit(r, "skills/agent-orchestration/scripts/orch.py", 'POLICY_KEYS = ("Demo",)', 'POLICY_KEYS = ("Demo", "Missing")'), None),
+        ("unused documented policy field", "knobs",
+         lambda r: _append(r, "skills/agent-orchestration/references/repo-policy.md", "| `Unused` | Example field |\n"), None),
+        ("step without a Done when", "done-when",
+         lambda r: _append(r, "skills/agent-orchestration/SKILL.md", "\n## 1. Step\nDo it.\n"), None),
+        ("step with a Done when", None,
+         lambda r: _append(r, "skills/agent-orchestration/SKILL.md", "\n## 1. Step\nDo it.\n\n*Done when*: done.\n"), None),
+        ("reference procedure without a Done when", "done-when",
+         lambda r: _append(r, "skills/agent-orchestration/references/harnesses.md", "\n## Steps\n1. One.\n2. Two.\n"), None),
+        ("reference procedure with a Done when", None,
+         lambda r: _append(r, "skills/agent-orchestration/references/harnesses.md", "\n## Steps\n1. One.\n2. Two.\n\n*Done when*: done.\n"), None),
+        ("exempt lookup list passes", None,
+         lambda r: (_append(r, "skills/agent-orchestration/references/harnesses.md", "\n## Ranking\n1. One.\n2. Two.\n"),
+                    _write(r, "tools/done-when-exempt.json", '{"skills/agent-orchestration/references/harnesses.md": ["Ranking"]}')), None),
+        ("stale done-when exemption", "done-when",
+         lambda r: _write(r, "tools/done-when-exempt.json", '{"skills/agent-orchestration/references/harnesses.md": ["Gone"]}'), None),
+        ("no skills at all", "skills", lambda r: os.remove(os.path.join(r, "skills/agent-orchestration/SKILL.md")), None),
+    ]
+
+
+def pr_self_test_cases():
+    complete = "## Generality\nAny provider.\n## Configurability\n`limit` defaults to 3.\n## Determinism\n`orch.py` counts rows.\n## Verification\nOffline checks passed.\n## Not verified\nNo gaps."
+    return [
+        ("PR outside published skill", "", "", 0),
+        ("PR body is complete", complete, "orch.py", 0),
+        ("PR body can quote an HTML comment delimiter", "## Summary\nQuote `<!--` literally.\n" + complete, "orch.py", 0),
+        ("PR body can show a delimiter in fenced code", "## Summary\n```html\n<!--\n```\n" + complete, "orch.py", 0),
+        ("unclosed PR comment does not erase later sections", "## Summary\n<!-- draft\n" + complete + "\n<!-- note -->", "orch.py", 0),
+        ("PR ignores headings in HTML comments", "<!--\n" + complete + "\n-->", "orch.py", 1),
+        ("PR section ends at a level-one heading", complete.replace("`orch.py` counts rows.", "# Verification\nAll checks pass."), "orch.py", 1),
+        ("PR section is missing", complete.replace("## Generality", "## Other"), "orch.py", 1),
+        ("PR section is empty", complete.replace("Any provider.", ""), "orch.py", 1),
+        ("PR section has template comment", complete.replace("Any provider.", "<!-- Describe generality. -->"), "orch.py", 1),
+        ("PR section has placeholder", complete.replace("Any provider.", "- TBD"), "orch.py", 1),
+        ("PR section has empty code block", complete.replace("Any provider.", "```yaml\n```"), "orch.py", 1),
+        ("PR section documents defaults in YAML", complete.replace("`limit` defaults to 3.", "```yaml\nlimit: 3\n```"), "orch.py", 0),
+        ("PR section is only a code example", "```md\n" + complete + "\n```", "orch.py", 1),
+    ]
+
+
+def cmd_self_test(out=print, full=False):
+    failures, cases, failed = 0, 0, []
+    for name, rule, mutate, base in self_test_cases():
+        tmp = tempfile.mkdtemp(prefix="repo-selftest-")
+        try:
+            write_fixture(tmp)
+            mutate(tmp)
+            errors = run_checks(tmp, base, terms_file=os.path.join(tmp, FIX_TERMS_PATH)).errors
+            fired = sorted({e.split(":", 1)[0] for e in errors})
+            if rule is None:
+                good = not errors
+                want = "no errors"
+            elif rule == "knobs":
+                good = sum(error.startswith("knobs:") for error in errors) == 1
+                want = "exactly one knobs error"
+            else:
+                good = rule in fired
+                want = "error rule %r" % rule
+            cases += 1
+            if good:
+                if full:
+                    out("self-test ok: %s -> %s" % (name, "pass" if rule is None else "%s fired" % rule))
+            else:
+                failures += 1
+                failed.append("error: self-test: %s expected %s, got %s" % (name, want, errors or "no errors"))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    with tempfile.TemporaryDirectory(prefix="repo-pr-selftest-") as tmp:
+        write_fixture(tmp)
+        _git_repo(tmp)
+        _append(tmp, SKILL_PATH + "SKILL.md", "\nSkill update.\n")
+        _write(tmp, FIX_FRAGMENT_PATH, FIX_FRAGMENT)
+        rc, detail = sh(["git", "add", "-A"], tmp)
+        assert rc == 0, detail
+        rc, detail = sh(["git"] + GIT_FIXTURE_CFG + ["commit", "-qm", "update skill"], tmp)
+        assert rc == 0, detail
+        for name, body, changes, want in pr_self_test_cases():
+            _write(tmp, "body.md", body)
+            lines = []
+            base = "HEAD~1" if changes else "HEAD"
+            rc = cmd_check_pr(tmp, base, os.path.join(tmp, "body.md"), out=lines.append)
+            cases += 1
+            if rc == want:
+                if full:
+                    out("self-test ok: %s -> %s" % (name, "pass" if not want else "check-pr fired"))
+            else:
+                failures += 1
+                failed.append("error: self-test: %s expected exit %d, got %d: %s" % (name, want, rc, lines[-1]))
+    for line in capped(failed, full):
+        out(line)
+    if failures:
+        out("error: %d problem(s); action: fix the rule or its fixture in tools/repo.py, then rerun check --self-test" % failures)
+        return 1
+    out("ok: self-test: %d cases, every rule fires" % cases)
+    return 0

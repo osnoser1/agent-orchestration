@@ -366,8 +366,8 @@ class Profile(unittest.TestCase):
                     "20\t0\tskills/agent-orchestration/SKILL.md")
             lines = []
             with (
-                patch.object(repo, "check_base", return_value=False),
-                patch.object(repo, "pr_happy_path_errors", return_value=[]),
+                patch.object(repo.repo_pr, "check_base", return_value=False),
+                patch.object(repo.repo_pr, "pr_happy_path_errors", return_value=[]),
             ):
                 self.assertEqual(repo.cmd_check_pr(tmp, "main", body, out=lines.append, run=lambda *_: (0, diff),
                                                   orch_line_warning=7), 0)

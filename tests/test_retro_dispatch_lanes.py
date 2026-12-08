@@ -361,12 +361,29 @@ class TestRetroDispatchLanes(_OrchCliFixture):
 
     def test_repository_routes_sensitive_modules_to_owner_decision(self):
         args = ("retro-check", "--repo", "agent-orchestration", "--repo-dir", REPO_ROOT, "--dispatch", "#21")
-        for path in ("scripts/orch_core.py", "scripts/orch_failure.py", "scripts/orch_landing_check.py",
-                     "scripts/orch_landing_preflight.py", "references/harnesses.md"):
+        for path in (
+            "skills/agent-orchestration/scripts/orch_core.py",
+            "skills/agent-orchestration/scripts/orch_failure.py",
+            "skills/agent-orchestration/scripts/orch_landing_check.py",
+            "skills/agent-orchestration/scripts/orch_landing_preflight.py",
+            "skills/agent-orchestration/references/harnesses.md",
+            "tools/repo.py",
+            "tools/repo_checks.py",
+            "tools/repo_common.py",
+            "tools/repo_golden.py",
+            "tools/repo_markdown.py",
+            "tools/repo_pr.py",
+            "tools/repo_release.py",
+            "tools/repo_self_test.py",
+            "tools/repo_versions.py",
+        ):
             with self.subTest(path=path):
-                out = self.cli(*args, "--paths", f"skills/agent-orchestration/{path}")
+                out = self.cli(*args, "--paths", path)
                 self.assertIn("action: hold #21", out)
                 self.assertIn("lane owner-decision", out)
+        for path in ("tools/repo_knobs.py", "tools/repo_lint.py", "tools/repo_retry.py"):
+            with self.subTest(path=path):
+                self.assertIn("lane reviewed-pr", self.cli(*args, "--paths", path))
 
     def test_repeated_paths_accumulate_and_first_owner_dispatch_holds(self):
         args = self.policy({"default": "direct", "tools/pinned-rules.json": "owner-decision"})
