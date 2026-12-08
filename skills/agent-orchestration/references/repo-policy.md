@@ -59,6 +59,8 @@ Shared retro ledgers require v0.68.0 or later on every reader so `dispatch-exemp
   Unmatched paths and pathless findings use the repository's `default`, then `preferences.retro.default_lane` (`reviewed-pr`).
   `High risk` globs and `source:` entries set a floor of `reviewed-pr`.
   For a directory, consider descendant rules and include the default unless a rule covers every descendant.
+  Dispatch keeps the entry lane as a floor for gitlinks, absent paths declared with a trailing `/` or `/.`, and directories under symlinked parents.
+  It also keeps that floor when reading or decoding Git index output fails.
   For a gitlink in the final diff, take the stricter lane from classifying its entry as a path and as a directory.
   Use the strictest lane across all paths.
 - **Supply paths**: pass literal repo-relative paths without `*` or `?` to `--paths`, or use a Markdown `--issue-body` with one `Files` section and one such path per bullet.

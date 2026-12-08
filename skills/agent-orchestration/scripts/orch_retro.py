@@ -338,6 +338,16 @@ def _retro_classify_paths(core, policy, assets, paths, subtrees):
     return max(lanes, key=rank, default=default)
 
 
+def _retro_index_entries(core, root, directories):
+    if not directories:
+        return set()
+    try:
+        rc, tracked = core._git(root, "--literal-pathspecs", "ls-files", "--stage", "-z", "--", *sorted(directories))
+    except UnicodeDecodeError:
+        return directories
+    return directories if rc else directories & {row.partition("\t")[2] for row in tracked.split("\0")}
+
+
 def _retro_lane(core, a, policy, assets):
     paths = a.paths
     if paths is None:
@@ -370,15 +380,14 @@ def _retro_lane(core, a, policy, assets):
         command = _retro_dispatch_command(core, a)
         core._action(f"rerun {command} --paths <repo-relative-path...>")
         return None
+    root = Path(core._default_repo_dir(a.repo_dir))
+    directories = {path for path in paths if (root / path).is_dir() and not (root / path).is_symlink()}
+    real_directories = {path for path in directories
+                        if not any((root / parent).is_symlink() for parent in PurePosixPath(path).parents if parent.parts)}
+    declared = {path for raw, path in zip(raw_paths, paths) if raw.endswith(("/", "/."))}
+    subtrees = directories | declared
+    entries = (subtrees - real_directories) | _retro_index_entries(core, root, real_directories)
     try:
-        root = Path(core._default_repo_dir(a.repo_dir))
-        directories = {path for path in paths if (root / path).is_dir() and not (root / path).is_symlink()}
-        declared = {path for raw, path in zip(raw_paths, paths) if raw.endswith(("/", "/."))}
-        subtrees = directories | declared
-        entries = declared - directories
-        if directories:
-            rc, tracked = core._git(root, "--literal-pathspecs", "ls-files", "--stage", "-z", "--", *sorted(directories))
-            entries |= directories if rc else directories & {row.partition("\t")[2] for row in tracked.split("\0")}
         lane = _retro_classify_paths(core, policy, assets, paths, subtrees)
         if entries:
             entry_lane = _retro_classify_paths(core, policy, assets, entries, set())
