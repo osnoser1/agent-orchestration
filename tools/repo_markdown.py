@@ -277,11 +277,9 @@ def check_leaks(report, md_files, texts):
 
 
 def check_private_terms(root, report, run, terms_file=None):
-    if terms_file is None:
-        terms_file = os.path.expanduser(os.environ.get("AO_PRIVATE_TERMS") or "~/.config/agent-orchestration/private-terms.txt")
+    matcher = load_orch()._sibling_module("orch_private_terms")
     try:
-        with open(terms_file, encoding="utf-8-sig") as fh:
-            terms = {line.casefold() for line in map(str.strip, fh) if line and not line.startswith("#")}
+        terms = matcher.load_terms(terms_file)
     except FileNotFoundError:
         report.note("private-terms: scan skipped; configure AO_PRIVATE_TERMS or "
                     "~/.config/agent-orchestration/private-terms.txt (file missing)", compact=True)
@@ -308,8 +306,7 @@ def check_private_terms(root, report, run, terms_file=None):
                 with open(path, encoding="utf-8", errors="replace") as fh:
                     lines = fh.readlines()
             for number, line in enumerate(lines, 1):
-                folded = line.casefold()
-                if any(term in folded for term in terms):
+                if matcher.contains_term(line, terms):
                     report.error("private-terms", "%s:%d: private term" % (rel, number))
         except FileNotFoundError:
             continue

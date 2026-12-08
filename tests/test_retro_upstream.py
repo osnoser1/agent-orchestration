@@ -164,9 +164,14 @@ class RetroUpstreamTests(_OrchCliFixture):
         self.assertIn("obtain owner approval", self.route("--issue-body", self.body))
         self.forge.assert_not_called()
         self.write_assets()
-        self.assertIn(UPSTREAM, self.route("--upstream-issue", UPSTREAM))
+        terms = self.root / "private-terms.txt"
+        terms.write_bytes(b"\xff")
+        with patch.dict("os.environ", AO_PRIVATE_TERMS=str(terms)):
+            self.assertIn("obtain owner approval", self.route("--issue-body", self.body))
+            self.forge.assert_not_called()
+            self.assertIn(UPSTREAM, self.route("--upstream-issue", UPSTREAM))
         self.assertEqual(self.issues, [])
-        self.assertEqual(self.comments, [{"body": f"Upstream retro finding: {UPSTREAM}"}])
+        self.assertEqual(self.comments, [{"body": f"Upstream retro finding: `{UPSTREAM}`"}])
         self.assertIn(f"routed upstream: {UPSTREAM}\n",
                       self.cli("log", "--event", "retro", "--repo", "demo-app", "--claim", "c1"))
 
@@ -182,6 +187,7 @@ class RetroUpstreamTests(_OrchCliFixture):
         self.fail_comment = False
         self.route("--issue-body", self.body)
         self.assertEqual((len(self.issues), len(self.comments), len(self.rows())), (1, 1, 4))
+        self.assertEqual(self.comments, [{"body": f"Upstream retro finding: `{UPSTREAM}`"}])
         self.assertEqual(self.rows()[-2], pending)
         self.issues.clear()
         self.forge.reset_mock()
@@ -191,6 +197,44 @@ class RetroUpstreamTests(_OrchCliFixture):
         rc, out = self.invoke("log", "--event", "retro", "--repo", "demo-app", "--claim", "c1")
         self.assertEqual(rc, 0, out)
         self.assertIn(f"routed upstream: {UPSTREAM}\n", out)
+
+    def test_auto_filing_blocks_private_terms_in_each_field(self):
+        self.write_assets(f"  retro: {{upstream_auto: [{TARGET}]}}\n")
+        terms = self.root / "private-terms.txt"
+        terms.write_text("\ufeff# Fix routing\n\n  example-strasse-token  \n", encoding="utf-8")
+        for field, title, body in (
+            ("title", "Fix pre-Example-Straße-Token-post", "Routing goes to the source repo."),
+            ("body", "Fix routing", "Routing includes pre-Example-Straße-Token-post."),
+        ):
+            with self.subTest(field=field), patch.dict("os.environ", AO_PRIVATE_TERMS=str(terms)):
+                self.body.write_text(f"# retro: {title}\n\n## Observed problem\n\n{body}\n", encoding="utf-8")
+                out = self.route("--issue-body", self.body, want=1)
+                self.assertEqual([line for line in out.splitlines() if line.startswith("action:")],
+                                 [f"action: remove the private term from the upstream issue {field} in --issue-body, "
+                                  "then retry the same retro-check command"])
+                self.assertNotIn("example-strasse-token", out.casefold())
+                self.assertFalse(any(call.args[:2] == ("-X", "POST") for call in self.forge.call_args_list))
+        self.body.write_text("# retro: Fix routing\n\n## Observed problem\n\nRouting goes to the source repo.\n",
+                             encoding="utf-8")
+        with patch.dict("os.environ", AO_PRIVATE_TERMS=str(terms)):
+            self.assertIn(UPSTREAM, self.route("--issue-body", self.body))
+        self.assertEqual(len(self.issues), 1)
+
+    def test_auto_filing_refuses_an_unreadable_private_terms_list(self):
+        self.write_assets(f"  retro: {{upstream_auto: [{TARGET}]}}\n")
+        terms = self.root / "private-terms.txt"
+        terms.write_bytes(b"\xff")
+        with patch.dict("os.environ", AO_PRIVATE_TERMS=str(terms)):
+            out = self.route("--issue-body", self.body, want=1)
+        self.assertEqual([line for line in out.splitlines() if line.startswith("action:")],
+                         ["action: restore read access to the private-terms list (AO_PRIVATE_TERMS), "
+                          "then retry the same retro-check command"])
+        self.assertFalse(any(call.args[:2] == ("-X", "POST") for call in self.forge.call_args_list))
+
+    def test_recording_manually_filed_issue_does_not_duplicate_legacy_comment(self):
+        self.comments.append({"body": f"Upstream retro finding: {UPSTREAM}"})
+        self.assertIn(UPSTREAM, self.route("--upstream-issue", UPSTREAM))
+        self.assertEqual(self.comments, [{"body": f"Upstream retro finding: {UPSTREAM}"}])
 
     def test_auto_filing_uses_an_independent_marker_in_each_ledger(self):
         self.write_assets(f"  retro: {{upstream_auto: [{TARGET}]}}\n")
