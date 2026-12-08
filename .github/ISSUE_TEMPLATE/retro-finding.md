@@ -48,8 +48,8 @@ Describe the rule, script, template, or catalog adjustment that would prevent th
 
 **Required for a new check or gate** (otherwise `n/a`). Name the agent calls or decisions it adds and removes, and how it meets the "New `orch.py` checks and gates" rule in `AGENTS.md`.
 
-## Affected file(s)
+## Files
 
-- e.g. `skills/agent-orchestration/references/selection.md`
-- e.g. `skills/agent-orchestration/scripts/orch.py`
-- e.g. `skills/agent-orchestration/catalog.yaml`
+<!-- List one repo-relative path per bullet. For example:
+- `skills/agent-orchestration/catalog.yaml` — update the benchmark evidence
+-->

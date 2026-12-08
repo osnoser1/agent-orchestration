@@ -285,7 +285,7 @@ def build_parser(core):
         options._failure_and_item_options(core, n, p)
         options._plan_and_snapshot_options(core, n, p)
         options._review_command_options(core, n, p)
-        options._ledger_and_policy_options(n, p)
+        options._ledger_and_policy_options(core, n, p)
         options._exhaust_and_status_options(core, n, p)
         for act in p._actions:
             if act.option_strings and (act.metavar in ("DIR", "FILE", "PATH", "PATH_OR_HOST", "GLOB", ("HARNESS", "FILE"))

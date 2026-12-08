@@ -429,7 +429,7 @@ def _review_command_options(core, n, p):
         p.add_argument("--state", help="new state to record for the item")
 
 
-def _ledger_and_policy_options(n, p):
+def _ledger_and_policy_options(core, n, p):
     if n == "ledger-check":
         p.add_argument("--repo", metavar="NAME", help="limit the audit to one canonical repo")
         p.add_argument("--repo-dir", metavar="DIR", help="repository policy for daily thresholds")
@@ -438,8 +438,14 @@ def _ledger_and_policy_options(n, p):
         p.add_argument("--repo", required=True, help="repository name, as logged with --repo")
         p.add_argument("--repo-dir", metavar="DIR", help="checkout containing the retro policy")
         modes = p.add_mutually_exclusive_group()
-        modes.add_argument("--dispatch", metavar="ITEM", help="check the shared daily cap before dispatch")
+        modes.add_argument("--dispatch", metavar="ITEM", help="check the daily cap and classify paths with the Retro lanes policy")
         modes.add_argument("--file", metavar="GROUP", help="reserve a group or associate its filed issue")
+        modes.add_argument("--landing-lane", choices=core.RETRO_LANES, metavar="LANE",
+                           help="recheck the lane before landing")
+        p.add_argument("--base", help="full SHA of the fetched target base for --landing-lane")
+        p.add_argument("--head", help="full SHA of the final PR head for --landing-lane")
+        p.add_argument("--paths", action="extend", nargs="*", metavar="PATH", help="repo-relative finding paths for --dispatch (empty for pathless findings)")
+        p.add_argument("--issue-body", metavar="FILE", help="read the issue's Markdown Files section when --paths is omitted")
         p.add_argument("--claim", metavar="ID", help="active session's retro claim")
         filing = p.add_mutually_exclusive_group()
         filing.add_argument("--rows", metavar="N,...", help="ledger line numbers to reserve for a filing group")

@@ -175,14 +175,15 @@ def replay_rows(case, skill, inputs, cli=call_orch, *, extra_inputs=None):
             shutil.copytree(extra_inputs, cwd, dirs_exist_ok=True)
         env = fixture_env(cwd)
         if case.get("git"):
-            base, head = fixture_checkout(cwd / "checkout", env)
+            checkout_dir = cwd / case.get("checkout_dir", "checkout")
+            base, head = fixture_checkout(checkout_dir, env)
             if (base, head) != (case["context"]["base"], case["context"]["head"]):
                 raise ValueError("fixture commit IDs do not match")
             if remote := case.get("checkout_remote"):
-                subprocess.run(["git", "-C", str(cwd / "checkout"), "remote", "add", "origin", remote],
+                subprocess.run(["git", "-C", str(checkout_dir), "remote", "add", "origin", remote],
                                env=env, check=True, timeout=GIT_COMMAND_TIMEOUT)
             if case.get("checkout_default_branch"):
-                checkout = ["git", "-C", str(cwd / "checkout")]
+                checkout = ["git", "-C", str(checkout_dir)]
                 remote_main = "refs/remotes/origin/main"
                 for args in (["update-ref", remote_main, base], ["symbolic-ref", "refs/remotes/origin/HEAD", remote_main]):
                     subprocess.run([*checkout, *args], env=env, check=True, timeout=GIT_COMMAND_TIMEOUT)

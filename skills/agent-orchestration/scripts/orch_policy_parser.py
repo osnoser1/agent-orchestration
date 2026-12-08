@@ -4,6 +4,10 @@ import json, os, re, subprocess
 import stat
 
 
+_RETRO_DECLARATION = re.compile(r"^\s*[*_`]*Retro lanes[*_`]*\s*:", re.I)
+_HIGH_RISK_DECLARATION = re.compile(r"^\s*[*_`]*High risk[*_`]*\s*:", re.I)
+
+
 def _default_repo_dir(core, directory=None):
     cwd = os.path.abspath(os.path.expanduser(directory)) if directory is not None else os.getcwd()
     rc, out = core._git(cwd, "rev-parse", "--show-toplevel")
@@ -142,31 +146,44 @@ def _strip_key_markup(raw_key):
     return k
 
 
+def _policy_text_lines(lines):
+    fence = None
+    for line in lines:
+        if fence:
+            closing = re.match(r"^\s{0,3}(`{3,}|~{3,})\s*$", line)
+            if closing and closing[1][0] == fence[0] and len(closing[1]) >= len(fence):
+                fence = None
+            continue
+        opening = re.match(r"^\s{0,3}(`{3,}|~{3,})", line)
+        if opening:
+            fence = opening[1]
+            yield ""
+        else:
+            yield line
+
+
 def _parse_policy_bullets(core, lines):
     """Extract fields, diagnostics, and recognized gate keys affected by structural errors."""
     fields = {}
     warnings = []
     errors = []
     invalid_fields = set()
-    fence = None
     last_key = None
     seen_bullet = False
+    risk_diagnostics = []
 
     def reject(line, message):
         errors.append(message)
+        candidate = re.sub(r"^\s*(?:[-*+|]\s*)?", "", line).partition(":")[0]
+        key = core.POLICY_KEY_MAP.get(_strip_key_markup(candidate).lower())
+        if key in core.RETRO_POLICY_FIELDS:
+            invalid_fields.add(key)
+        elif key == "High risk":
+            risk_diagnostics.append(None)
         invalid_fields.update(core.POLICY_KEY_MAP[f"review-{match[1].lower()}"] for match in core._POLICY_GATE_MENTION.finditer(line))
 
-    for line in lines:
-        if fence:
-            m = re.match(r"^\s{0,3}(`{3,}|~{3,})\s*$", line)
-            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence):
-                fence = None
-            continue
-        fm = re.match(r"^\s{0,3}(`{3,}|~{3,})", line)
-        if fm:
-            fence = fm.group(1)
-            last_key = None
-            continue
+    legacy_keys = [key for key in core.POLICY_KEYS if key != "Retro lanes"]
+    for line in _policy_text_lines(lines):
         if not line.strip():
             last_key = None
             continue
@@ -182,10 +199,12 @@ def _parse_policy_bullets(core, lines):
             reject(line, f"unsupported '+' bullet (use '- Key: value'): {line.strip()}")
             continue
         if re.match(r"^[ \t]+\S", line):
-            if last_key is None or core._POLICY_GATE_DECLARATION.match(line):
+            if last_key is None or core._POLICY_GATE_DECLARATION.match(line) or _RETRO_DECLARATION.match(line):
                 reject(line, f"unexpected indented line in policy: {line.strip()}")
                 last_key = None
             else:
+                if _HIGH_RISK_DECLARATION.match(line):
+                    risk_diagnostics.append(f"unexpected indented line in policy: {line.strip()}")
                 fields[last_key] = fields[last_key] + " " + line.strip()
             continue
         if re.match(r"^[-*]\s+", line):
@@ -199,7 +218,7 @@ def _parse_policy_bullets(core, lines):
             val = m.group(2).strip()
             key = core.POLICY_KEY_MAP.get(raw_key.lower())
             if not key:
-                reject(line, f"unknown policy key {raw_key!r} (expected one of: {', '.join(core._capped(core.POLICY_KEYS))})")
+                reject(line, f"unknown policy key {raw_key!r} (expected one of: {', '.join(core._capped(legacy_keys))})")
                 continue
             if key in fields:
                 errors.append(f"duplicate policy key {key!r}")
@@ -213,9 +232,15 @@ def _parse_policy_bullets(core, lines):
             last_key = key
             continue
         last_key = None
-        if not seen_bullet and not core._POLICY_GATE_DECLARATION.match(line):
+        message = f"non-bullet line in policy section (expected '- Key: value'): {line.strip()}"
+        if not seen_bullet and not (core._POLICY_GATE_DECLARATION.match(line) or _RETRO_DECLARATION.match(line)):
+            if _HIGH_RISK_DECLARATION.match(line):
+                risk_diagnostics.append(message)
             continue
-        reject(line, f"non-bullet line in policy section (expected '- Key: value'): {line.strip()}")
+        reject(line, message)
+    if risk_diagnostics and ("Retro lanes" in fields or "Retro lanes" in invalid_fields):
+        invalid_fields.add("High risk")
+        errors.extend(message for message in risk_diagnostics if message is not None)
     return fields, warnings, errors, invalid_fields
 
 

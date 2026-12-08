@@ -19,7 +19,19 @@ Reach this section when a child reports obstacles, a delegation or child fails (
 1. **Log friction**: use `scripts/orch.py failure "<error>" --ref <item>` for tool and worker failures, including failed dispatches. Use `scripts/orch.py log --event friction --ref <item> --note "<one line>"` for each other obstacle or owner correction. Pass `--repo <name>` outside its checkout, `--category <slug>`, and `--severity P0|P1|P2|P3` when known. Defaults are `preferences.ledger.friction_default_category: unknown` and `friction_default_severity: P3`, with same-repo `Ledger` overrides.
 2. **Check at batch close**: run `scripts/orch.py retro-check --repo <name>` and follow its `action:` line. Use the reported `unknown` share when grouping evidence for filing. Pass `--repo-dir DIR` for policy in another checkout.
 3. **Run the retro**: use [the current retro prompt](../assets/retro-prompt.md) in a fresh session for each scheduled run where supported (T3 Code uses `freshSession: true` and `bindToCurrentThread: false`). The prompt applies the start and claim guard in every harness. File one issue per verified group with evidence, fix, and `retro` and `retro:<lane>` labels. An `upstream` tracking issue needs owner approval before upstream filing.
-4. **Dispatch the issues**: run `python3 scripts/orch.py retro-check --repo <name> --dispatch <issue>` right before each start, after any required lane approval. Follow its `action:` line and include the publish lane in the brief. Filing and dispatch share a rolling cap of 3 groups (`preferences.retro.max_groups_per_day`). Use the same issue ref at filing and dispatch so the group counts once. Then use the lane's landing authority:
+4. **Dispatch the issues**: run `python3 scripts/orch.py retro-check --repo <name> --dispatch <issue>` with the repo-relative paths from the finding or a Markdown file containing its `Files` section (see `retro-check --help`). If the issue omits paths, identify the files the fix could touch. Use the same issue ref at filing and dispatch, follow the `action:` line, and include the publish lane in the brief. Apply owner decisions to the scope they authorize.
+
+   **Path-based lanes**: label the issue and its PR with the applicable lane. Use the repository's `PR` and `Land` workflow for publication and landing.
+
+   | Lane | Label | Authorization |
+   |---|---|---|
+   | `direct` | `retro:direct` | Implement and publish through the ordinary PR workflow. Land through the repo's `Land` process after verification. |
+   | `reviewed-pr` | `retro:reviewed-pr` | Implement and publish a PR. Obtain a clean cross-family review before landing. |
+   | `owner-decision` | `retro:owner-decision` | Ask the owner before dispatch. Implement, publish, and land only within the owner's authorization. |
+
+   **Final-revision check**: before queueing or merging a path-based retro PR, fetch the target base and the PR head. Run `orch.py retro-check --repo NAME --landing-lane DISPATCH_LANE --base BASE_SHA --head HEAD_SHA` from the checkout and follow its `action:` line. Pass the lane recorded at dispatch and repeat the check if the base or head changes. It reclassifies the committed diff with the trusted base policy, keeps the stricter lane, and leaves the daily cap untouched. Apply the resulting label and review requirement, and run the printed verifier on the same head. For an owner hold, get authorization for that exact range before applying the verifier and the repository's landing process.
+
+   **Legacy repositories**: when the dispatch action points back to these steps, apply the issue's legacy label before dispatch. To adopt path-based dispatch, add [`Retro lanes`](repo-policy.md#retro-policy).
 
    | Lane | Publish and land |
    |---|---|
@@ -30,11 +42,11 @@ Reach this section when a child reports obstacles, a delegation or child fails (
 
    A `hold` PR merges only on its own owner authorization; the dispatch approval covers the work, and the merge needs a separate one.
 
-   **Lane re-check**: before queueing or merging an `auto-land` or `review-land` PR, run the repo's `Retro land` command (`references/repo-policy.md`) with the label's lane on the exact SHA you will queue or merge. Queue or merge only on a valid result for that SHA: it names one of the five lanes and the verifier to apply, and you apply both. The stricter lane wins (`auto-land` < `review-land` < `pr-only` < `confirm` < `upstream`), and a result stricter than the label holds the PR for the owner. Any other outcome (the command fails, the lane is missing or unknown, the verifier is missing, or the SHA changes after it ran) blocks queueing and merge: label the PR `hold` and re-run the check on the final SHA. In a repo without a `Retro land` line, treat these PRs as `pr-only`. The re-check is one more gate beside the pre-landing checklist and `orch.py land-check`.
+   **Legacy lane re-check**: before queueing or merging an `auto-land` or `review-land` PR, run the repo's `Retro land` command (`references/repo-policy.md`) with the label's lane on the exact SHA you will queue or merge. Queue or merge only on a valid result for that SHA: it names one of the five lanes and the verifier to apply, and you apply both. The stricter lane wins (`auto-land` < `review-land` < `pr-only` < `confirm` < `upstream`), and a result stricter than the label holds the PR for the owner. Any other outcome (the command fails, the lane is missing or unknown, the verifier is missing, or the SHA changes after it ran) blocks queueing and merge: label the PR `hold` and re-run the check on the final SHA. In a repo without a `Retro land` line, treat these PRs as `pr-only`. The re-check is one more gate beside the pre-landing checklist and `orch.py land-check`.
 
    Triage the out-of-scope issues children filed (`references/brief-template.md`) into the next batch.
 
-*Done when*: friction is logged, each batch close passed `retro-check`, and each retro has a claim with linked issues and retained deferred rows. Each dispatch passed `retro-check --dispatch`. Lands passed the lane re-check on their final SHA. `pr-only` and `confirm` PRs stopped ready with `hold`, and out-of-scope issues sit in the next batch.
+*Done when*: friction is logged, each batch close passed `retro-check`, and each retro has a claim with linked issues and retained deferred rows. Each dispatch passed `retro-check --dispatch`. Lands passed the final-revision check and verifier for their lane. `pr-only` and `confirm` PRs stopped ready with `hold`, and out-of-scope issues sit in the next batch.
 
 ## Gate friction
 
