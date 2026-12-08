@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import sys
 import tempfile
 import unittest
 
@@ -87,6 +88,53 @@ class CodexScheduling(unittest.TestCase):
         self.assertIn("--setenv=CODEX_HOME=" + payload["codexHome"], args)
         self.assertIn("--expand-environment=no", args)
         self.assertIn("installation is authorized", decision)
+
+    def schedule_resume(self, *options):
+        return self.run_orch("schedule-codex", "resume", "example", "--spec", self.spec,
+                             "--session", SESSION, "--at", "2026-11-21T00:02:00Z", *options)
+
+    def test_scheduled_resume_round_trips_with_external_managed_plan(self):
+        plans = self.root / "external plans"
+        plans.mkdir()
+        (plans / "batch.md").write_text("# Batch plan\n\n## Current state\n\n")
+        self.run_orch("item", "batch", "First item", "--new", "--plans-dir", plans)
+        spec = self.spec.read_text().replace("role: implementer", "role: orchestrator")
+        self.spec.write_text(spec + 'plan: "external plans/batch.md"\nmulti_item: true\n')
+        sessions = self.root / "another home" / "sessions" / "2026" / "11" / "20"
+        sessions.mkdir(parents=True)
+        fixtures = ORCH.parents[3] / "tests/fixtures/golden/input/codex-sessions/2026/11/20"
+        rollout = next(fixtures.glob(f"*{SESSION}.jsonl"))
+        (sessions / rollout.name).write_bytes(rollout.read_bytes())
+
+        runs, timer, *_ = self.schedule_resume("--plans-dir", plans)
+        command = shlex.split(runs.removeprefix("runs: "))
+        timer_args = shlex.split(timer.removeprefix("timer: "))
+        self.assertEqual(timer_args[timer_args.index("--") + 1:], command)
+        self.run_orch(*command[2:], dispatched=True)
+        self.assertEqual(self.log.read_text().splitlines()[-2:], [
+            SESSION, "Continue the assigned work and report the outcome.",
+        ])
+
+    def test_scheduled_resume_makes_relative_plans_dir_absolute(self):
+        runs, *_ = self.schedule_resume("--plans-dir", "external plans", "--repo", self.repo)
+        command = shlex.split(runs.removeprefix("runs: "))
+        self.assertEqual(command[command.index("--plans-dir") + 1], str(self.root / "external plans"))
+
+    def test_scheduled_resume_default_output(self):
+        runs, timer, *_ = self.schedule_resume()
+        command = shlex.join([
+            sys.executable, str(ORCH), "launch", str(self.spec), "--harness", "codex",
+            "--resume", SESSION, "--assets", str(self.assets),
+            "--run-resume=Continue the assigned work and report the outcome.",
+        ])
+        timer_prefix = shlex.join([
+            "systemd-run", "--user", "--expand-environment=no", "--service-type=exec",
+            "--unit=example", f"--working-directory={self.root}", "--on-calendar=2026-11-21 00:02:00 UTC",
+            "--timer-property=RemainAfterElapse=no", f"--setenv=CODEX_HOME={self.root / 'another home'}",
+            "--setenv=PATH", "--",
+        ])
+        self.assertEqual(runs, "runs: " + command)
+        self.assertEqual(timer, f"timer: {timer_prefix} {command}")
 
     def test_resume_schedule_can_render_on_exhaustion_and_checks_state_at_execution(self):
         self.assets.write_text(

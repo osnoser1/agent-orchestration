@@ -101,7 +101,7 @@ def _codex_schedule(core, a):
     if not os.path.isdir(workdir):
         raise ValueError("pass an existing working directory in --repo")
     if a.job == "resume":
-        if not a.spec or not a.at or not core._codex_session_id(a.session or "") or any((a.calendar, a.sessions, a.mine, a.plans_dir, a.publish)):
+        if not a.spec or not a.at or not core._codex_session_id(a.session or "") or any((a.calendar, a.sessions, a.mine, a.publish)):
             raise ValueError("pass --at, --spec, and the original UUID in --session for a one-shot resume")
         at = core._ts({"ts": a.at}, require_offset=True)
         if at is None or at <= core.get_now(a.now):
@@ -117,8 +117,9 @@ def _codex_schedule(core, a):
                    "--resume", a.session, "--assets", ap, "--run-resume=" + prompt]
         if a.codex_profile is not None:
             command.extend(("--codex-profile", a.codex_profile))
-        if a.catalog:
-            command.extend(("--catalog", os.path.abspath(os.path.expanduser(a.catalog))))
+        for option, path in (("--catalog", a.catalog), ("--plans-dir", a.plans_dir)):
+            if path:
+                command.extend((option, os.path.abspath(os.path.expanduser(path))))
         return command, workdir, {"at": at}, codex_home
 
     if a.catalog:
