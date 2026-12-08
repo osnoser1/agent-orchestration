@@ -244,11 +244,11 @@ class AttestedReceipts(ReceiptFixture, unittest.TestCase):
 
 
 class DeltaReview(ReceiptFixture, unittest.TestCase):
-    def record(self, run, head, *options, base=None, result="clean"):
+    def record(self, run, head, *options, base=None, result="clean", reviewer="pool-b:engine-b@high"):
         return self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
                         "--run-id", run, "--result", result, "--evidence", "checks:green",
-                        "--implementer", "engine-a", "--reviewer", "pool-b:engine-b@high",
-                        "--base", base or self.base, "--head", head, *options)
+                        "--base", base or self.base, "--head", head, *options,
+                        *(("--implementer", "engine-a", "--reviewer", reviewer) if reviewer else ()))
 
     def advance(self, description):
         (self.checkout / "index.txt").write_text(description + "\n", encoding="utf-8")
@@ -289,6 +289,97 @@ class DeltaReview(ReceiptFixture, unittest.TestCase):
         self.record("later", previous, "--finding-class", "security", result="findings")
         self.assertIn(f"later on {self.base}..{previous}", self.land(rc=3))
 
+    def test_delta_with_findings_links_later_delta_to_earlier_predecessor(self):
+        original = self.head
+        self.record("original-findings", original, "--finding-class", "security", result="findings")
+        middle = self.advance("First update")
+        current = self.advance("Second update")
+        initial = self.ledger.read_bytes()
+        for result in ("findings", "regression", "design-gap"):
+            with self.subTest(result=result):
+                self.ledger.write_bytes(initial)
+                self.record("middle-findings", middle, "--delta-from", original, "--finding-class", "security",
+                            result=result)
+                self.record("resolved", current, "--delta-from", middle,
+                            "--resolves", "original-findings", "--resolves", "middle-findings")
+                self.record("full-current", current)
+                self.assertIn("action: land now", self.land())
+                self.record("late", original, "--finding-class", "security", result="findings")
+                self.assertIn(f"review findings: late on {self.base}..{original}", self.land(rc=3))
+
+    def test_new_delta_edge_cannot_clear_a_finding_on_existing_coverage(self):
+        original = self.head
+        self.record("original", original)
+        first = self.advance("First update")
+        self.record("first", first, "--delta-from", original)
+        second = self.advance("Second update")
+        current = self.advance("Third update")
+        self.record("direct", current, "--delta-from", original)
+        self.record("full-current", current)
+        self.record("late", original, "--finding-class", "security", result="findings")
+        self.record("indirect-resolution", first, "--delta-from", original, "--resolves", "late")
+        self.record("first-findings", first, "--finding-class", "security", result="findings")
+        self.record("second-regression", second, "--delta-from", first, "--finding-class", "security",
+                    result="regression")
+        self.record("current-delta", current, "--delta-from", second,
+                    "--resolves", "first-findings", "--resolves", "second-regression")
+        self.assertIn(f"review findings: late on {self.base}..{original}", self.land(rc=3))
+        self.record("direct-resolution", current, "--delta-from", original, "--resolves", "late")
+        self.assertIn("action: land now", self.land())
+
+    def test_full_review_with_follow_ups_past_cap_supersedes_predecessor_findings(self):
+        original = self.head
+        self.record("original", original)
+        current = self.advance("Update the index")
+        self.record("delta", current, "--delta-from", original)
+        self.record("late", original, "--finding-class", "security", result="findings")
+        self.record("full-current", current, "--finding-class", "follow-up", result="findings")
+        self.assertIn("action: land now", self.land())
+        self.record("later", original, "--finding-class", "security", result="findings")
+        self.assertIn(f"review findings: later on {self.base}..{original}", self.land(rc=3))
+
+    def test_full_follow_up_review_requires_cross_family_to_supersede(self):
+        original = self.head
+        self.record("original", original)
+        current = self.advance("Update the index")
+        self.record("delta", current, "--delta-from", original)
+        self.record("full-current", current)
+        self.record("late", original, "--finding-class", "security", result="findings")
+        hold = f"review findings: late on {self.base}..{original}"
+        self.assertIn(hold, self.land(rc=3))
+        initial = self.ledger.read_bytes()
+        for reviewer in ("pool-a:engine-a@high", None):
+            with self.subTest(reviewer=reviewer):
+                self.ledger.write_bytes(initial)
+                self.record("full-follow-up", current, "--finding-class", "follow-up",
+                            result="findings", reviewer=reviewer)
+                self.assertIn(hold, self.land(rc=3))
+
+    def test_follow_ups_can_hold_through_inheritance_before_the_cap(self):
+        self.policy.write_text('- Repo-name: example\n- Review-options: {"max_rounds": 10}\n')
+        original = self.head
+        self.record("original", original)
+        current = self.advance("Update the index")
+        self.record("delta", current, "--delta-from", original)
+        self.record("full-current", current)
+        self.record("late-follow-up", original, "--finding-class", "follow-up", result="findings")
+        self.assertIn(f"review findings: late-follow-up on {self.base}..{original}", self.land(risk="low", rc=3))
+
+    def test_corrupted_range_key_refuses_landing(self):
+        original = self.head
+        self.record("original", original)
+        current = self.advance("Update the index")
+        self.record("delta", current, "--delta-from", original)
+        rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
+        review = next(row for row in rows if row.get("run_id") == "original")
+        self.policy.write_text("- Repo-name: example\n")
+        for key in ("base", "head", "delta_from"):
+            with self.subTest(key=key):
+                self.ledger.write_text("".join(json.dumps({**row, key: [original]} if row is review else row) + "\n"
+                                               for row in rows))
+                self.assertIn(f"repair the malformed review round original; {key} must be a commit SHA",
+                              self.land(risk="low", rc=3))
+
     def test_invalid_delta_does_not_block_a_later_full_review(self):
         previous = self.head
         self.record("f1", previous, "--finding-class", "security", result="findings")
@@ -326,6 +417,49 @@ class DeltaReview(ReceiptFixture, unittest.TestCase):
         self.assertIn(f"--delta-from {previous} and record a clean round with --resolves late", self.land(rc=3))
         self.record("fixed", current, "--delta-from", previous, "--resolves", "late")
         self.assertIn("action: land now", self.land())
+
+    def test_intermediate_full_review_keeps_supersession_after_second_range_diff(self):
+        original = self.head
+        self.record("original", original)
+        current = self.advance("Update the index")
+        self.record("delta", current, "--delta-from", original)
+        self.record("full-source", current)
+        middle_base, middle = behaviour.fixture_rebase(self.checkout, self.env, self.base, current)
+        self.range = ["--base", middle_base, "--head", middle]
+        self.cli("scope", "--repo", str(self.checkout), "--base", middle_base,
+                 "--ref", self.ref, "--author", "pool-a:engine-a@high", "--author-role", "orchestrator")
+        self.record("first-rebase", middle, "--rebase-from", f"{self.base}..{current}", base=middle_base)
+        self.record("late", original, "--finding-class", "security", result="findings")
+        final_base, final = behaviour.fixture_rebase(self.checkout, self.env, middle_base, middle, suffix="-again")
+        self.range = ["--base", final_base, "--head", final]
+        self.cli("scope", "--repo", str(self.checkout), "--base", final_base,
+                 "--ref", self.ref, "--author", "pool-a:engine-a@high", "--author-role", "orchestrator")
+        initial = self.ledger.read_bytes()
+        for reviewer in ("pool-b:engine-b@high", "pool-a:engine-a@high", None):
+            with self.subTest(reviewer=reviewer):
+                self.ledger.write_bytes(initial)
+                self.record("full-middle", middle, base=middle_base, reviewer=reviewer)
+                self.record("second-rebase", final, "--rebase-from", f"{middle_base}..{middle}", base=final_base)
+                if reviewer == "pool-b:engine-b@high":
+                    self.assertIn("action: land now", self.land())
+                else:
+                    self.assertIn(f"review findings: late on {self.base}..{original}", self.land(rc=3))
+
+    def test_open_range_diff_source_finding_does_not_hide_delta_findings(self):
+        original = self.head
+        self.record("original", original)
+        current = self.advance("Update the index")
+        self.record("delta", current, "--delta-from", original)
+        rebased_base, rebased = behaviour.fixture_rebase(self.checkout, self.env, self.base, current)
+        self.range = ["--base", rebased_base, "--head", rebased]
+        self.cli("scope", "--repo", str(self.checkout), "--base", rebased_base,
+                 "--ref", self.ref, "--author", "pool-a:engine-a@high", "--author-role", "orchestrator")
+        self.record("rebase", rebased, "--rebase-from", f"{self.base}..{current}", base=rebased_base)
+        self.record("late-source", current, "--finding-class", "security", result="findings")
+        self.record("late-predecessor", original, "--finding-class", "security", result="findings")
+        hold = self.land(rc=3)
+        self.assertIn(f"review findings: late-source on {self.base}..{current}", hold)
+        self.assertIn(f"review findings: late-predecessor on {self.base}..{original}", hold)
 
     def test_full_review_after_range_diff_supersedes_equivalent_predecessor_findings(self):
         previous = self.head
@@ -376,6 +510,22 @@ class DeltaReview(ReceiptFixture, unittest.TestCase):
         self.assertIn(f"late on {self.base}..{original}", self.land(rc=3))
         self.record("fixed", current, "--delta-from", middle, "--resolves", "late")
         self.assertIn("action: land now", self.land())
+
+
+    def test_predecessor_walk_terminates_on_long_chain_with_cycle(self):
+        from orch_review_ranges import _inherited_review_findings
+
+        heads = [f"{n:040x}" for n in range(1100)]
+        rows = [dict(base=self.base, head=head, dirty=False, result="clean", run_id=f"round-{n}",
+                     **({"delta_from": heads[n - 1]} if n else {}))
+                for n, head in enumerate(heads)]
+        rows.insert(2, dict(rows[0], run_id="cycle", delta_from=heads[1]))
+        late = dict(rows[0], run_id="late", result="findings", finding_classes={"security": 1})
+        bound = list(enumerate([*rows, late], 1))
+        options = {"max_rounds": 2, "after_cap_blocking": ["security"], "stop_on_regression": True}
+        self.assertEqual(_inherited_review_findings(
+            orch, bound, [bound[-2]], {}, lambda examined, target: examined == target, options,
+        ), [late])
 
 
 class RebaseReview(ReceiptFixture, unittest.TestCase):

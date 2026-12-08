@@ -155,10 +155,19 @@ def _check_range_diff(core, row, earlier, repo_dir, catalog, author_for, options
         raise ValueError("pass --reviewer P:M@E from outside the rebase author's family and valid range-diff evidence")
 
 
+def _check_review_range_keys(core, row):
+    for key in ("base", "head", "delta_from"):
+        value = row.get(key)
+        if value is not None and not isinstance(value, str):
+            run = core._shown(row.get("run_id") or "unrecorded", 100)
+            raise ValueError(f"repair the malformed review round {run}; {key} must be a commit SHA")
+
+
 def _checked_range_diffs(core, rows, repo_dir, catalog, author_for, options):
     verified, errors = [], {}
     rejected_ranges, verified_ranges = set(), set()
     for n, row in enumerate(rows, 1):
+        _check_review_range_keys(core, row)
         examined = row.get("base"), row.get("head")
         try:
             if core._has_range_diff(row):
@@ -192,18 +201,35 @@ def _invalid_range_diff_findings(core, n, row, errors):
         raise ValueError(f"repair the malformed review round {run} with findings; {errors[n]}")
 
 
+def _last_full_review(core, reviews, options, *, cross_family_only=False):
+    return max((n for n, row in reviews
+                if not row.get("delta_from") and not core._has_range_diff(row) and core._review_row_shape(row)
+                and (not cross_family_only or row.get("relation") == "cross-family")
+                and (row.get("result") == "clean" or
+                     (row.get("relation") == "cross-family" and row.get("result") == "findings"
+                      and core._review_outcome(row, n, options) == "nonblocking"
+                      and set(row["finding_classes"]) == {"follow-up"}))), default=0)
+
+
 def _inherited_review_findings(core, bound, matching, rebase_errors, matches_range, options):
-    if not any(core._has_range_diff(row) for _, row in bound):
-        return _inherited_delta_findings(core, bound, [(matching, matching)], rebase_errors, matches_range, options)
-    pending = list(matching)
-    delta_groups = [(matching, matching)]
-    seen = set()
+    cutoff = _last_full_review(core, matching, options)
+    delta_groups = [(matching, matching, cutoff)]
     findings = {}
-    while pending:
-        n, row = pending.pop()
-        if n in seen:
+    if any(core._has_range_diff(row) for _, row in bound):
+        delta_groups.extend(_rebase_predecessor_groups(
+            core, bound, matching, rebase_errors, matches_range, options, cutoff, findings,
+        ))
+    findings.update(_inherited_delta_findings(core, bound, delta_groups, rebase_errors, matches_range, options))
+    return [findings[n] for n in sorted(findings)]
+
+
+def _rebase_predecessor_groups(core, bound, matching, rebase_errors, matches_range, options, cutoff, findings):
+    cutoffs = dict.fromkeys((n for n, _ in matching), cutoff)
+    # Edges only point to earlier rows. Visit each row after collecting coverage from later rows.
+    for n, row in reversed(bound):
+        if n not in cutoffs:
             continue
-        seen.add(n)
+        cutoff = cutoffs[n]
         if row.get("scope") == "range-diff":
             source = row["old_base"], row["old_head"]
             source_reviews = []
@@ -216,16 +242,16 @@ def _inherited_review_findings(core, bound, matching, rebase_errors, matches_ran
             findings.update((m, prior) for m, prior in unresolved if prior.get("result") != "clean")
             # Later source reviews can resolve findings but cannot supply coverage for the rebase.
             earlier_source = [(m, prior) for m, prior in source_reviews if m < n]
-            pending.extend(earlier_source)
-            delta_groups.append((earlier_source, source_reviews))
+            earlier_cutoff = max(cutoff, _last_full_review(core, earlier_source, options, cross_family_only=True))
+            for m, _ in earlier_source:
+                cutoffs[m] = max(cutoffs.get(m, 0), earlier_cutoff)
+            yield earlier_source, source_reviews, max(cutoff, _last_full_review(core, source_reviews, options))
         elif delta := row.get("delta_from"):
             # Same-base deltas can also rely on coverage inherited through a rebase.
-            pending.extend((m, prior) for m, prior in bound
-                           if m < n and m not in rebase_errors and prior.get("dirty") is False
-                           and (prior["base"], prior.get("head")) == (row["base"], delta))
-    if findings:
-        return [findings[n] for n in sorted(findings)]
-    return _inherited_delta_findings(core, bound, delta_groups, rebase_errors, matches_range, options)
+            for m, prior in bound:
+                if (m < n and m not in rebase_errors and prior.get("dirty") is False
+                        and (prior["base"], prior.get("head")) == (row["base"], delta)):
+                    cutoffs[m] = max(cutoffs.get(m, 0), cutoff)
 
 
 def _review_delta_history(earlier_rows, base, predecessor):
@@ -257,12 +283,13 @@ def _delta_review_requirements(core, rows, n, row, options, rebase_errors, *, hi
 
 
 def _delta_predecessors(core, bound, matching, by_range, options, rebase_errors):
-    pending, seen, predecessors = list(matching), set(), set()
+    pending = [(n, row, True) for n, row in matching]
+    seen, predecessors = set(), {}
     while pending:
-        n, row = pending.pop()
-        if n in seen:
+        n, row, established = pending.pop()
+        if (n, established) in seen:
             continue
-        seen.add(n)
+        seen.add((n, established))
         delta = row.get("delta_from")
         if not delta or delta == row.get("head") or not core._review_row_shape(row):
             continue
@@ -270,12 +297,16 @@ def _delta_predecessors(core, bound, matching, by_range, options, rebase_errors)
         earlier = [(m, prior) for m, prior in by_range.get(source, ()) if m < n]
         if not earlier:
             continue
-        # Use the findings known when the delta was recorded to decide whether it established coverage.
-        required = _delta_review_requirements(core, bound, n, row, options, rebase_errors, historical=True)
-        if required.difference(row.get("resolves", ())):
-            continue
-        predecessors.add(source)
-        pending.extend(earlier)
+        # A round with findings can expose predecessors even when it leaves work for a later delta.
+        has_findings = row.get("result") in ("findings", "regression", "design-gap")
+        if established or not has_findings:
+            required = _delta_review_requirements(core, bound, n, row, options, rebase_errors, historical=True)
+            if required.difference(row.get("resolves", ())):
+                if not has_findings:
+                    continue
+                established = False
+        predecessors[source] = predecessors.get(source, False) or established
+        pending.extend((m, prior, established) for m, prior in earlier)
     return predecessors
 
 
@@ -285,22 +316,18 @@ def _inherited_delta_findings(core, bound, groups, rebase_errors, matches_range,
         if n not in rebase_errors and row.get("dirty") is False:
             by_range.setdefault((row["base"], row.get("head")), []).append((n, row))
 
-    related, coverage = {}, []
-    # The first group covers the landing range, including when it has no delta of its own.
-    final_full = max((n for n, row in groups[0][1] if row.get("result") == "clean" and core._review_row_shape(row)
-                      and not row.get("delta_from") and not core._has_range_diff(row)), default=0)
-    for matching, destination in groups:
+    related, established_related, coverage = {}, {}, []
+    for matching, destination, cutoff in groups:
         predecessors = _delta_predecessors(core, bound, matching, by_range, options, rebase_errors)
         if not predecessors:
             continue
-        last_full = 0
+        has_established_coverage = any(predecessors.values())
         for n, row in destination:
-            if row.get("result") == "clean" and core._review_row_shape(row):
-                if row.get("resolves"):
-                    related[n] = row
-                if not row.get("delta_from") and not core._has_range_diff(row):
-                    last_full = max(last_full, n)
-        coverage.extend((source, max(last_full, final_full)) for source in predecessors)
+            if row.get("result") == "clean" and row.get("resolves") and core._review_row_shape(row):
+                related[n] = row
+                if has_established_coverage:
+                    established_related[n] = row
+        coverage.extend((source, cutoff, established) for source, established in predecessors.items())
 
     for n, row in bound:
         if n in rebase_errors or row.get("dirty") is not False:
@@ -309,11 +336,18 @@ def _inherited_delta_findings(core, bound, groups, rebase_errors, matches_range,
         if clean and not row.get("resolves"):
             continue
         examined = row["base"], row.get("head")
+        outcome = "clean" if clean else core._review_outcome(row, n, options)
         # A full review supersedes earlier findings. Only blocking findings carry forward.
-        if any((clean or (n > last_full and core._review_outcome(row, n, options) != "nonblocking"))
-               and matches_range(examined, source) for source, last_full in coverage):
-            related[n] = row
-    return [row for _, row in core._unresolved_reviews(sorted(related.items())) if row.get("result") != "clean"]
+        for source, cutoff, established in coverage:
+            if (clean or (n > cutoff and outcome != "nonblocking")) and matches_range(examined, source):
+                related[n] = row
+                if established:
+                    established_related[n] = row
+                    break
+    # Evidence reached only through rounds with unresolved findings cannot clear established holds.
+    unresolved = dict(core._unresolved_reviews(sorted(established_related.items())))
+    unresolved.update(core._unresolved_reviews(sorted(related.items())))
+    return [(n, row) for n, row in sorted(unresolved.items()) if row.get("result") != "clean"]
 
 
 def _landing_delta_reviews(core, rows, matching, options, rebase_errors):
@@ -338,6 +372,8 @@ def _landing_delta_reviews(core, rows, matching, options, rebase_errors):
 
 def _landing_review(core, a, repo_dir, rows, options, *, allow_empty=False, local_tip=None, local_remote=None,
                     rebase_errors, repo, ref, rebase_author):
+    for row in rows:
+        _check_review_range_keys(core, row)
     bound = [(i, row) for i, row in enumerate(rows, 1) if row.get("base")]
     base_arg = core._opt_str(a, "base")
     head_arg = core._opt_str(a, "head")
