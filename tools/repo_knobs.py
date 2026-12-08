@@ -75,6 +75,7 @@ def preference_uses(sources, scripts, report):
             checks_namespace = source == scripts + "orch_assets.py" and name in (
                 "_invalid_preference_namespaces", "_preference_namespace_keys",
             )
+            owns_container = source == scripts + "orch_assets.py" and name == "_preference_container"
             # HarnessAssets assembles the preference map that the accessor will read.
             assembles_preferences = source == scripts + "orch_harness.py" and name == "HarnessAssets"
             initializer_nodes = {
@@ -94,6 +95,6 @@ def preference_uses(sources, scripts, report):
                 elif callee == "_preference_value" and not checks_namespace:
                     report.error("knobs", f"{source}:{node.lineno}: use the registered _preference accessor")
                 elif (owner := raw_preference_owner(node)) is not None:
-                    if not (node in initializer_nodes and isinstance(owner, ast.Name) and owner.id == "self"):
+                    if not (owns_container or (node in initializer_nodes and isinstance(owner, ast.Name) and owner.id == "self")):
                         report.error("knobs", f"{source}:{node.lineno}: read assets preferences through _preference")
     return uses

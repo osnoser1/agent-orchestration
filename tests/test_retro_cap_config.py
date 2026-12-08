@@ -142,3 +142,78 @@ class TestRetroCapConfig(_OrchCliFixture):
                 self.assertIn("Retro", self.cli(*args, flags=flags, want=1))
                 for args, flags in self.commands()[2:]:
                     self.assert_rejected(args, flags, "fix the retro policy")
+
+    def test_misspelled_cap_declarations_hold_without_writing(self):
+        for line in ("- Retro", "- Retro =", "- Retros:", "1. Retro:", "> Retro:", "• Retro:"):
+            with self.subTest(line=line):
+                (self.root / "AGENTS.md").write_text(
+                    f'## Orchestration\n{line} {{"cap_exempt_severity": "off"}}\n- Repo-name: demo-app\n',
+                    encoding="utf-8",
+                )
+                for args, flags in self.commands()[1:]:
+                    self.assert_rejected(args, flags, "fix the retro policy", "policy --check")
+
+    def test_invalid_retro_policy_check_requires_repair(self):
+        for value in ("[]", '{"cap_exempt_severity":"off","cap_exempt_severity":"critical"}'):
+            with self.subTest(value=value):
+                self.write_policy(value)
+                for args, flags in self.commands()[1:]:
+                    self.assert_rejected(args, flags, "fix the retro policy", "policy --check")
+
+    def test_misplaced_assets_settings_and_ambiguous_structure_hold(self):
+        for content, field in (
+            ("retro: {cap_exempt_severity: off}", "retro"),
+            ("preferences: {retros: {cap_exempt_severity: off}}", "preferences.retros"),
+            ("preferences: []", "preferences"),
+            ("preferences: {retro: {cap_exempt_severity: off, cap_exempt_severity: critical}}",
+             "preferences.retro.cap_exempt_severity"),
+            ("preferences: {retro: {cap_exempt_severity: off}}\npreferences: {}", "preferences"),
+            ("preferences:\n  retro: {cap_exempt_severity: critical}\n    cap_exempt_severity: off",
+             "preferences.retro.cap_exempt_severity"),
+            ("preferences:\n  retro:\n    cap_exempt_severity: off\n    cap_exempt_severity: critical",
+             "preferences.retro.cap_exempt_severity"),
+            ("harnesses: {demo: {preference: {retro: {cap_exempt_severity: off}}}}",
+             "harnesses.demo.preference"),
+            ("harnesses: {demo: {preferences: []}}", "harnesses.demo.preferences"),
+            ("harnesses: {demo: {preferences: {retro: {cap_exempt_severity: off}}}, demo: {}}",
+             "harnesses.demo"),
+            ("harnesses:\n  demo:\n    preferences:\n      retro: {}\n        cap_exempt_severity: off",
+             "harnesses.demo.preferences.retro.cap_exempt_severity"),
+        ):
+            with self.subTest(content=content):
+                self.assets.write_text(f"version: 1\n{content}\n", encoding="utf-8")
+                for args, flags in self.commands():
+                    self.assert_rejected(("--harness", "demo", *args), flags, field, "check --assets")
+
+    def test_invalid_default_lane_holds_even_with_a_valid_policy_default(self):
+        (self.root / "AGENTS.md").write_text(
+            '## Orchestration\n- Repo-name: demo-app\n- Retro lanes: {"default":"direct"}\n',
+            encoding="utf-8",
+        )
+        for content, field in (
+            ("preferences: {retro: {default_lane: invalid}}", "preferences.retro.default_lane"),
+            ("harnesses: {demo: {preferences: {retro: {default_lane: null}}}}",
+             "harnesses.demo.preferences.retro.default_lane"),
+        ):
+            with self.subTest(scope=field):
+                self.assets.write_text(f"version: 1\n{content}\n", encoding="utf-8")
+                for args, flags in self.commands()[1:]:
+                    self.assert_rejected(("--harness", "demo", *args), flags, f"fix {field}", "check --assets")
+
+    def test_inactive_overlay_errors_do_not_change_policy_or_retro(self):
+        for content in (
+            "preferences: {retro: {default_lane: invalid, cap_exempt_severty: off}}",
+            "preference: {retro: {cap_exempt_severity: off}}",
+            "preferences: {retro: {cap_exempt_severity: off, cap_exempt_severity: critical}}",
+            "preferences:\n      retro: {}\n        cap_exempt_severity: off",
+        ):
+            with self.subTest(content=content):
+                self.assets.write_text(f"version: 1\nharnesses:\n  inactive:\n    {content}\n", encoding="utf-8")
+                for args, flags in self.commands()[1:]:
+                    self.seed_at_cap()
+                    out = self.cli("--harness", "demo", *args, flags=flags)
+                    self.assertNotIn("inactive", out)
+                    if "--dispatch" in args:
+                        self.assertEqual(self.rows()[-1]["event"], "dispatch-exempt")
+                    elif "--file" in args:
+                        self.assertEqual(self.rows()[-1]["event"], "filing")

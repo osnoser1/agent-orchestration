@@ -147,17 +147,16 @@ class TestRetroDispatchLanes(_OrchCliFixture):
         args = self.policy({"default": "direct"}, verifier=None)
         self.assertIn("lane direct; add Retro land to the repo policy and run orch.py policy --check", self.cli(*args))
 
-    def test_malformed_preference_requires_edit_unless_policy_overrides(self):
+    def test_malformed_preference_requires_edit_even_when_policy_overrides(self):
         for invalid in ("[direct]", "null"):
             with self.subTest(invalid=invalid):
                 self.write_assets(f"  retro: {{default_lane: {invalid}}}\n")
-                out = self.rejected_dispatch(*self.policy({}))
-                self.assertIn("error: invalid preferences.retro.default_lane", out)
-                self.assertIn("action: fix preferences.retro.default_lane and run orch.py check", out)
-                self.assertIn("preferences.retro.default_lane: expected",
+                for lanes in ({}, {"default": "reviewed-pr"}):
+                    out = self.rejected_dispatch(*self.policy(lanes))
+                    self.assertIn("action: fix preferences.retro.default_lane in", out)
+                    self.assertIn("and run orch.py check", out)
+                self.assertIn("fix preferences.retro.default_lane in",
                               self.cli("check", want=1, flags=("--assets", str(self.assets), "--now", CLI_NOW)))
-                self.assertIn("lane reviewed-pr", self.cli(*self.policy({"default": "reviewed-pr"}, ref=f"retro-{invalid}")))
-                self.ledger.unlink()
 
     def test_malformed_retro_preference_namespace(self):
         self.write_assets("  retro: []\n")

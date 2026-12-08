@@ -274,10 +274,11 @@ def policy_cmd(core, a):
     if core._opt_int(a, "context_window") is not None or core._opt_str(a, "context_model"):
         core._action("use --context-window or --context-model with --context-tokens")
         return 1
-    if core._opt_bool(a, "check") and core._assets_check.report_retro_cap_preferences(
-        core, a, ap, core._read_assets(ap), active_only=True,
-    ):
-        return 1
+    if core._opt_bool(a, "check"):
+        diagnostics = []
+        assets = core._read_assets(ap, diagnostics=diagnostics)
+        if core._assets_check.report_retro_cap_preferences(core, a, ap, assets, diagnostics, active_only=True):
+            return 1
     cat_path = core._opt_str(a, "catalog") or core.DEF_CATALOG
     catalog = core.load_catalog_with_local(cat_path, ap) if os.path.exists(cat_path) else {"models": []}
     res = _load_repo_policy(
@@ -339,6 +340,10 @@ def _report_policy_result(core, a, repo_dir, res):
     for line in core._capped([f"error: {e}" for e in errs]):
         print(line)
     if report_retro_cap_config(core, a, repo_dir, res, show_error=False):
+        return 1
+    if "Retro" in res["invalid_fields"]:
+        command = core._orch_command(a, "policy", "--check", "--repo", repo_dir)
+        core._action(f"fix the retro policy in {res['source_rel']} and run {command}")
         return 1
     if errs:
         print(

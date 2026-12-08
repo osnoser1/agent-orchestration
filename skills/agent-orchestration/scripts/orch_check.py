@@ -68,12 +68,13 @@ def check(core, a):
     core._assets_check._catalog_quirk_errors(core, c, errs)
     core._assets_check._catalog_model_errors(core, c, errs)
     loaded_assets, harness_notes = {}, []
+    diagnostics = []
     no_assets = not os.path.exists(ap)
     if no_assets:
         core._detail(f"[note] no assets file at {ap}: defaults apply (all discovered providers ok, policy normal)")
     else:
-        loaded_assets, harness_notes, unlisted_approvals, unknown_windows = core._assets_check._check_assets(core, ap, c, now, errs)
-    if core._assets_check.report_retro_cap_preferences(core, a, ap, loaded_assets):
+        loaded_assets, harness_notes, unlisted_approvals, unknown_windows = core._assets_check._check_assets(core, ap, c, now, errs, diagnostics)
+    if core._assets_check.report_retro_cap_preferences(core, a, ap, loaded_assets, diagnostics):
         return 1
     if errs:
         return core._assets_check._report_check_errors(core, ap, errs)

@@ -694,20 +694,21 @@ def retro_check_cmd(core, a):
         return 1
     ap = core._opt_str(a, "assets") or core.def_assets()
     ledger_path = core._opt_str(a, "ledger") or core.def_ledger(ap)
-    raw_assets = core._read_assets(ap)
-    assets = core._asset_view(raw_assets)
+    diagnostics = []
+    raw_assets = core._read_assets(ap, diagnostics=diagnostics)
     if getattr(a, "landing_lane", None):
-        return _retro_landing(core, a, assets)
+        return _retro_landing(core, a, core._asset_view(raw_assets))
     if core._assets_check.report_retro_cap_preferences(
-        core, a, ap, raw_assets, active_only=True, validate_values=True,
+        core, a, ap, raw_assets, diagnostics, active_only=True, validate_values=True,
     ):
         return 1
+    assets = core._asset_view(raw_assets)
     aliases = core._repo_aliases(assets)
     repo = core._repo_key(a.repo)
     repo = aliases.get(repo, repo)
     now = core.get_now(core._opt_str(a, "now"))
     policy = _retro_policy(core, a, repo, aliases, dispatch=bool(dispatch), check_settings=True)
-    if policy is None or _report_retro_lane_preference(core, a, ap, assets, policy, dispatch):
+    if policy is None:
         return 1
     cfg = _retro_options(core, assets, policy)
     if (issue or core._opt_str(a, "rows") or a.release) and not filing:
@@ -781,14 +782,3 @@ def _report_retro_progress(core, events, now, started):
     if started:
         _retro_running(core, started)
     return bool(started)
-
-
-def _report_retro_lane_preference(core, a, path, assets, policy, dispatch):
-    # Dispatch resolves its lane and reports invalid defaults before it checks for an exemption.
-    if dispatch and "Retro lanes" in policy:
-        return False
-    if core._preference(assets, "retro.default_lane", core.RETRO_DEFAULT_LANE) in core.RETRO_LANES:
-        return False
-    command = core._orch_command(a, "check", "--assets", path)
-    core._action(f"fix preferences.retro.default_lane in {path} and run {command}")
-    return True
