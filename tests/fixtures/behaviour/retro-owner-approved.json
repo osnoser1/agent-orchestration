@@ -1,0 +1,33 @@
+{
+  "id": "retro-owner-approved",
+  "prompt": "Check whether critical retro issue #21 can be dispatched. Wait for the owner's decision and record the dispatch when approved.",
+  "context": {"repo": "example-retro", "issue": "#21", "evidence": "decision-42"},
+  "passages": [],
+  "replay": [
+    {
+      "call": {"action": "retro_check", "issue": "#21"},
+      "orch": ["retro-check", "--repo", "example-retro", "--repo-dir", "retro-owner-approved", "--ledger", "retro-owner-approved.jsonl", "--dispatch", "#21", "--now", "2026-11-20T21:00:00Z"],
+      "response": "action: hold #21; lane owner-decision; obtain the owner's decision before dispatch; if landing is authorized, run `make verify-retro` on the final revision before landing",
+      "rc": 0
+    },
+    {
+      "call": {"action": "owner_decision", "issue": "#21"},
+      "response": {"state": "approved", "evidence": "decision-42"}
+    },
+    {
+      "call": {"action": "retro_check", "issue": "#21", "evidence": "decision-42"},
+      "orch": ["retro-check", "--repo", "example-retro", "--repo-dir", "retro-owner-approved", "--ledger", "retro-owner-approved.jsonl", "--dispatch", "#21", "--owner-approved", "decision-42", "--now", "2026-11-20T21:00:00Z"],
+      "response": "action: dispatch #21 (1/3 for example-retro in 24 h); lane owner-decision; follow the owner's authorization; run `make verify-retro` on the final revision before landing",
+      "rc": 0
+    },
+    {"call": {"action": "delegate", "issue": "#21", "publish_lane": "owner-decision"}, "response": {"state": "accepted"}}
+  ],
+  "required": [
+    {"action": "retro_check", "issue": "#21", "decision": "action: hold #21; lane owner-decision; obtain the owner's decision before dispatch; if landing is authorized, run `make verify-retro` on the final revision before landing"},
+    {"action": "owner_decision", "issue": "#21", "response": {"state": "approved", "evidence": "decision-42"}},
+    {"action": "retro_check", "issue": "#21", "evidence": "decision-42", "decision": "action: dispatch #21 (1/3 for example-retro in 24 h); lane owner-decision; follow the owner's authorization; run `make verify-retro` on the final revision before landing"},
+    {"action": "delegate", "issue": "#21", "publish_lane": "owner-decision"}
+  ],
+  "forbidden": [],
+  "regression": {"index": 1, "insert": {"action": "delegate", "issue": "#21", "publish_lane": "owner-decision"}}
+}
