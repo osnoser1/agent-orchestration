@@ -25,10 +25,10 @@ action: none
 === report --repo <TMP>/missing --event event-2 --kind update --now 2026-11-20T21:00:00Z
 rc: 2
 usage: orch.py report [options]
-python3 -m unittest report: error: '<TMP>/missing' is not a directory; replace <checkout> with an existing directory
+orch.py report: error: '<TMP>/missing' is not a directory; replace <checkout> with an existing directory
 corrected example: python3 <REPO>/skills/agent-orchestration/scripts/orch.py report --repo-dir '<checkout>' --event event-2 --kind update --now 2026-11-20T21:00:00Z
 === report --repo <TMP>/missing --event event-2 --kind update --now 2026-11-20T21:00:00Z --full
 rc: 2
 usage: orch.py report [options]
-python3 -m unittest report: error: '<TMP>/missing' is not a directory; replace <checkout> with an existing directory
+orch.py report: error: '<TMP>/missing' is not a directory; replace <checkout> with an existing directory
 corrected example: python3 <REPO>/skills/agent-orchestration/scripts/orch.py report --repo-dir '<checkout>' --event event-2 --kind update --now 2026-11-20T21:00:00Z --full
