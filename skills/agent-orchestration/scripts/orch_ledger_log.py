@@ -3,6 +3,7 @@
 import os
 import re
 import uuid
+from contextlib import nullcontext
 from difflib import get_close_matches
 
 
@@ -262,6 +263,9 @@ def log_cmd(core, a):
     # Generated phase refs identify one selection and closure, including replay after a handback.
     keys = ("event", "repo", "ref", "role")
     dedup_keys = (*keys, "outcome", "run_id") if outcome == "incomplete" else keys if managed_phase else ()
+    if not core._ledger_writes().may_write(a):
+        print(f"ok: skipped {event} write")
+        return 0
     if not core._append_ledger(ledger_path, entry, dedup_keys):
         if outcome == "incomplete":
             core._action("this handback is already logged; use a new --run-id for a different turn before rerunning escalate")
@@ -331,7 +335,8 @@ def _log_retro_row(core, a, event, now, ledger_path, root):
             core._action("pass --defer-rows as comma-separated friction line numbers")
             return 1
         return _log_retro_marker(core, ledger_path, entry, now, core._opt_str(a, "phase") == "start", core._opt_str(a, "claim"),
-                                 core._opt_bool(a, "if_due"), cfg, rows, core._closed_issues(a))
+                                 core._opt_bool(a, "if_due"), cfg, rows, core._closed_issues(a),
+                                 write=core._ledger_writes().may_write(a))
     project = core._map(core._project_options(root).get("Ledger")) if repo == local_repo else {}
     default_cat, default_sev = core._friction_defaults(assets, project)
     cat, sev = core._opt_str(a, "category"), core._opt_str(a, "severity")
@@ -362,10 +367,10 @@ def _log_retro_row(core, a, event, now, ledger_path, root):
     return core._ledger_writes().record_friction(a, ledger_path, entry, core._shown(repo), core._append_ledger)
 
 
-def _log_retro_marker(core, ledger_path, entry, now, starting, claim, if_due, cfg, deferred, closed):
+def _log_retro_marker(core, ledger_path, entry, now, starting, claim, if_due, cfg, deferred, closed, *, write):
     repo = entry["repo"]
     try:
-        with core._retro_lock(ledger_path):
+        with core._retro_lock(ledger_path) if write else nullcontext():
             marker, since, rows, _ = core._retro_state(ledger_path, repo)
             if starting:
                 if started := core._live_retro_start(marker, now):
@@ -380,7 +385,6 @@ def _log_retro_marker(core, ledger_path, entry, now, starting, claim, if_due, cf
                         return 0
                     if core._retro_gap(marker, since, rows, now, cfg):
                         return 0
-                entry.update(phase="start", claim=uuid.uuid4().hex)
             elif (marker or {}).get("claim") != claim:
                 if claim:
                     print("ok: retro claim already closed or replaced")
@@ -395,6 +399,11 @@ def _log_retro_marker(core, ledger_path, entry, now, starting, claim, if_due, cf
                         core._action("defer only friction rows in the claim's cutoff")
                         return 1
                     entry["deferred"] = deferred
+            if not write:
+                print("ok: skipped retro write")
+                return 0
+            if starting:
+                entry.update(phase="start", claim=uuid.uuid4().hex)
             core._append_ledger(ledger_path, entry)
     except OSError as exc:
         print(f"error: cannot lock retro ledger ({exc.strerror or exc})")

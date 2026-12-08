@@ -2,6 +2,7 @@
 
 import json
 import os
+from datetime import datetime
 from pathlib import Path
 import tempfile
 import unittest
@@ -17,6 +18,9 @@ NOW = ("--now", "2026-11-20T21:00:00Z")
 SKIP_NOTE = ("note: ledger write skipped with --now and no explicit ledger location; "
              "to record it, rerun with --ledger <ledger.jsonl>")
 FAILURE = ("failure", "AssertionError: expected 3 got 4", "--ref", "X")
+SELECT = ("log", "--event", "select", "--ref", "X", "--complexity", "standard",
+          "--risk", "low", "--provider", "claudeAgent", "--model", "sonnet", "--effort", "medium")
+RETRO = ("log", "--event", "retro", "--repo", "demo/app")
 
 
 class TestLedgerWrites(unittest.TestCase):
@@ -26,6 +30,7 @@ class TestLedgerWrites(unittest.TestCase):
         self.scratch = Path(scratch.name)
         self.assets = self.scratch / "assets.yaml"
         self.ledger = self.scratch / "ledger.jsonl"
+        self.default_ledger = self.scratch / ".config/agent-orchestration/ledger.jsonl"
 
     def cli(self, *args, assets=""):
         env = dict(os.environ, HOME=str(self.scratch), AGENT_ORCHESTRATION_ASSETS=str(assets))
@@ -75,3 +80,53 @@ class TestLedgerWrites(unittest.TestCase):
                 self.assertNotIn(SKIP_NOTE, actual)
                 row = json.loads(self.ledger.read_text(encoding="utf-8").splitlines()[-1])
                 self.assertEqual(row["event"], event)
+
+    def test_failure_dry_run_repeats_next_refusal_with_history(self):
+        refusal = ("failure", "stop_reason: refusal", "--provider", "claudeAgent", "--ref", "X", "--role", "implementer", "--full")
+        next_attempt = (*refusal, "--run-id", "next", "--dry-run", *NOW)
+        self.cli(*refusal, "--run-id", "first", *NOW, "--ledger", str(self.default_ledger))
+        before = self.default_ledger.read_bytes()
+        preview = self.cli(*next_attempt)
+        self.assertIn("earlier refusals on this instance: 1/", preview)
+
+        # A successful completion at the replay clock would reset the refusal history if recorded.
+        self.cli("log", "--event", "complete", "--ref", "X", "--role", "implementer", "--outcome", "ok", *NOW)
+        self.assertEqual(self.cli(*next_attempt), preview)
+        self.assertEqual(self.default_ledger.read_bytes(), before)
+
+    def test_replay_report_keeps_stale_plan_hint_until_written(self):
+        plan = self.scratch / "plan.md"
+        plan.write_text("# Sample plan\n\n## Current state\n", encoding="utf-8")
+        stamp = datetime.fromisoformat("2026-11-18T20:00:00+00:00").timestamp()
+        os.utime(plan, (stamp, stamp))
+        report = ("report", "--kind", "update", "--plan", str(plan), "--event", "plan-update", *NOW)
+        self.cli("report", "--kind", "ack", "--event", "earlier", *NOW, "--ledger", str(self.default_ledger))
+        before = self.default_ledger.read_bytes()
+        preview = self.cli(*report)
+        self.assertIn(SKIP_NOTE, preview)
+        self.assertIn("record the current state", preview)
+
+        self.cli(*SELECT, *NOW)
+        self.assertEqual(self.cli(*report), preview)
+        self.assertEqual(self.default_ledger.read_bytes(), before)
+
+        actual = self.cli(*report, "--ledger", str(self.default_ledger))
+        self.assertEqual(actual, preview.removeprefix(SKIP_NOTE + "\n"))
+        self.assertEqual(self.cli(*report, "--ledger", str(self.default_ledger)), "action: none\n")
+
+    def test_replay_retro_checks_claims_without_writing(self):
+        start = (*RETRO, "--phase", "start", *NOW)
+        preview = self.cli(*start)
+        self.assertIn(SKIP_NOTE, preview)
+        self.assertNotIn("--claim", preview)
+        self.assertFalse(self.default_ledger.parent.exists())
+
+        explicit = ("--ledger", str(self.default_ledger))
+        claim = self.cli(*start, *explicit).split("--claim ")[-1].strip()
+        before = self.default_ledger.read_bytes()
+        self.assertIn("retro already running", self.cli(*start))
+        self.assertIn("retro claim already closed or replaced", self.cli(*RETRO, "--claim", "other", *NOW))
+        finish = (*RETRO, "--claim", claim, *NOW)
+        self.assertIn(SKIP_NOTE, self.cli(*finish))
+        self.assertEqual(self.default_ledger.read_bytes(), before)
+        self.assertIn("ok: logged retro", self.cli(*finish, *explicit))
