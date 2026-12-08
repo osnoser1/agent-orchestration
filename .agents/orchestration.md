@@ -5,6 +5,10 @@
 - PR: use the [PR template](../.github/pull_request_template.md), including Verification and Not verified. Squash merge.
 - Land: after checks pass, run the [landing adapter](../skills/agent-orchestration/references/repo-policy.md#landing-adapter) with `--adapter github` and follow its `action:` line.
 - Retro lanes: {"default": "reviewed-pr", ".github/workflows/**": "owner-decision", "tools/pinned-rules.json": "owner-decision", "tools/repo.py": "owner-decision", "skills/agent-orchestration/catalog.yaml": "owner-decision", "skills/agent-orchestration/scripts/orch_dispatch_*.py": "owner-decision", ".agents/orchestration.md": "owner-decision",
+  "skills/agent-orchestration/scripts/orch_core.py": "owner-decision",
+  "skills/agent-orchestration/scripts/orch_failure.py": "owner-decision",
+  "skills/agent-orchestration/scripts/orch_landing_check.py": "owner-decision",
+  "skills/agent-orchestration/scripts/orch_landing_preflight.py": "owner-decision",
   "skills/agent-orchestration/scripts/orch_exhaust.py": "owner-decision",
   "skills/agent-orchestration/scripts/orch_approvals.py": "owner-decision",
   "skills/agent-orchestration/scripts/orch_quota_probes.py": "owner-decision",
@@ -15,6 +19,7 @@
   "skills/agent-orchestration/scripts/orch_tick.py": "owner-decision",
   "skills/agent-orchestration/scripts/orch_retro.py": "owner-decision",
   "skills/agent-orchestration/scripts/orch_policy*.py": "owner-decision",
+  "skills/agent-orchestration/references/harnesses.md": "owner-decision",
   "skills/agent-orchestration/references/selection.md": "owner-decision",
   "skills/agent-orchestration/references/fallbacks.md": "owner-decision",
   "skills/agent-orchestration/references/quota-errors.md": "owner-decision"}

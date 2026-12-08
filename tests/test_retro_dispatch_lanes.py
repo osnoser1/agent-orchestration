@@ -3,7 +3,7 @@ import subprocess
 from unittest import mock
 
 from tests._isolation import isolate_module, run_cli
-from tests._orch_test_support import CLI_NOW, ORCH, _OrchCliFixture, orch
+from tests._orch_test_support import CLI_NOW, ORCH, REPO_ROOT, _OrchCliFixture, orch
 
 setUpModule = isolate_module
 
@@ -275,6 +275,99 @@ class TestRetroDispatchLanes(_OrchCliFixture):
             with self.subTest(path=path):
                 self.assertIn(f"lane {lane}", self.cli(*args, "--paths", path))
 
+    def test_directory_retains_default_for_uncovered_descendants(self):
+        (self.root / "src").mkdir()
+        args = self.policy({"default": "owner-decision", "*": "direct"})
+        self.assertIn("lane owner-decision", self.cli(*args, "--paths", "src"))
+
+    def test_directory_retains_default_with_a_single_level_glob(self):
+        args = self.policy({"default": "owner-decision", "src/*": "direct"})
+        self.assertIn("lane owner-decision", self.cli(*args, "--paths", "src/"))
+
+    def test_fully_covered_directory_can_use_a_laxer_rule(self):
+        self.git("init", "-q")
+        (self.root / "src/nested").mkdir(parents=True)
+        for glob in ("src", "src/", "src/**", "*/**", "**"):
+            with self.subTest(glob=glob):
+                args = self.policy({"default": "owner-decision", glob: "direct"})
+                self.assertIn("lane direct", self.cli(*args, "--paths", "src/nested/"))
+
+    def test_gitlink_dispatch_preserves_the_entry_lane(self):
+        args = self.policy({"default": "owner-decision", "vendor/**": "direct"})
+        self.git("init", "-q")
+        base = self.commit_policy()
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{base},vendor")
+        (self.root / "vendor").mkdir()
+        for path in ("vendor", "vendor/"):
+            with self.subTest(path=path):
+                out = self.cli(*args, "--paths", path)
+                self.assertIn("action: hold #21", out)
+                self.assertIn("lane owner-decision", out)
+
+    def test_trailing_slash_preserves_the_entry_lane_for_non_directories(self):
+        args = self.policy({"default": "owner-decision", "vendor*/**": "direct"})
+        (self.root / "target").mkdir()
+        (self.root / "vendor-link").symlink_to("target", target_is_directory=True)
+        (self.root / "vendor-file").touch()
+        for path in ("vendor-link/", "vendor-file/", "vendor-absent/"):
+            with self.subTest(path=path):
+                out = self.cli(*args, "--paths", path)
+                self.assertIn("action: hold #21", out)
+                self.assertIn("lane owner-decision", out)
+
+    def test_trailing_directory_syntax_marks_an_absent_directory(self):
+        args = self.policy({"default": "direct", "db/migrations/**": "owner-decision"})
+        for path in ("db/migrations/", "db/migrations/.", "db\\migrations\\", r"db\migrations\."):
+            with self.subTest(path=path):
+                self.assertIn("lane owner-decision", self.cli(*args, "--paths", path))
+
+    def test_dispatch_rejects_wildcard_paths(self):
+        args = self.policy({"default": "direct", "src/auth/**": "owner-decision"})
+        for path in ("src/**", "src/?.py"):
+            with self.subTest(path=path):
+                out = self.rejected_dispatch(*args, "--paths", path)
+                self.assertIn("error: dispatch paths must be literal", out)
+                self.assertIn("action: rerun", out)
+
+    def test_files_rejects_patterns_and_punctuation(self):
+        args = self.policy({"default": "direct", "secret/k.py": "owner-decision"})
+        body = self.root / "issue.md"
+        for path in ("docs/a.md,secret/k.py", "secret/k.py,", "docs/a.md;secret/k.py",
+                     "secret/k.py.", "src/**", "src/?.py"):
+            for entry in (path, f"`{path}`"):
+                with self.subTest(entry=entry):
+                    body.write_text(f"## Files\n- {entry}\n", encoding="utf-8")
+                    out = self.rejected_dispatch(*args, "--issue-body", str(body))
+                    self.assertIn("error:", out)
+                    self.assertIn("action:", out)
+                    self.assertIn("--paths <", out)
+
+    def test_dispatch_fails_closed_when_policy_cannot_be_read(self):
+        args = ("retro-check", "--repo", "demo-app", "--repo-dir", str(self.root), "--dispatch", "#21")
+        policy = self.root / "AGENTS.md"
+        policy.unlink()
+        policy.mkdir()
+        out = self.rejected_dispatch(*args)
+        self.assertIn("error: invalid retro policy in AGENTS.md (unreadable)", out)
+        self.assertIn("policy --check", out)
+        policy.rmdir()
+        for target in ("missing.md", "AGENTS.md"):
+            with self.subTest(target=target):
+                policy.symlink_to(target)
+                out = self.rejected_dispatch(*args)
+                self.assertIn("error: invalid retro policy in AGENTS.md (unreadable)", out)
+                self.assertIn("policy --check", out)
+                policy.unlink()
+
+    def test_repository_routes_sensitive_modules_to_owner_decision(self):
+        args = ("retro-check", "--repo", "agent-orchestration", "--repo-dir", REPO_ROOT, "--dispatch", "#21")
+        for path in ("scripts/orch_core.py", "scripts/orch_failure.py", "scripts/orch_landing_check.py",
+                     "scripts/orch_landing_preflight.py", "references/harnesses.md"):
+            with self.subTest(path=path):
+                out = self.cli(*args, "--paths", f"skills/agent-orchestration/{path}")
+                self.assertIn("action: hold #21", out)
+                self.assertIn("lane owner-decision", out)
+
     def test_repeated_paths_accumulate_and_first_owner_dispatch_holds(self):
         args = self.policy({"default": "direct", "tools/pinned-rules.json": "owner-decision"})
         out = self.cli(*args, "--paths", "tools/pinned-rules.json", "--paths", "docs/a.md")
@@ -390,6 +483,29 @@ class TestRetroDispatchLanes(_OrchCliFixture):
         self.git("update-index", "--add", "--cacheinfo", f"160000,{base},vendor")
         self.git("commit", "-qm", "Gitlink")
         self.assertIn("lane owner-decision", self.final_lane(base, want=3))
+
+    def test_landing_keeps_the_default_for_an_unmatched_gitlink_entry(self):
+        self.policy({"default": "owner-decision", "vendor/**": "direct"})
+        self.git("init", "-q")
+        empty = self.commit_policy()
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{empty},vendor")
+        self.git("commit", "-qm", "Add gitlink")
+        linked = self.git("rev-parse", "HEAD")
+        with self.subTest(change="add"):
+            self.assertIn("lane owner-decision", self.final_lane(empty, want=3))
+
+        for change in ("update", "remove", "replace with executable"):
+            with self.subTest(change=change):
+                self.git("reset", "--hard", linked)
+                if change == "update":
+                    self.git("update-index", "--cacheinfo", f"160000,{linked},vendor")
+                else:
+                    self.git("update-index", "--force-remove", "vendor")
+                if change == "replace with executable":
+                    blob = self.git("rev-parse", f"{empty}:AGENTS.md")
+                    self.git("update-index", "--add", "--cacheinfo", f"100755,{blob},vendor")
+                self.git("commit", "-qm", change)
+                self.assertIn("lane owner-decision", self.final_lane(linked, want=3))
 
     def test_landing_diffs_from_merge_base_but_uses_current_base_policy(self):
         self.policy({"default": "direct"})
