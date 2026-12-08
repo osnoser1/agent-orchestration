@@ -1,5 +1,6 @@
 import json
 import os
+import shlex
 import subprocess
 import unittest
 from unittest import mock
@@ -454,21 +455,72 @@ class TestRetroDispatchLanes(_OrchCliFixture):
         recorded = self.ledger.read_bytes()
         self.assertIn("action: continue #21: already counted", self.cli(*approved))
         self.assertEqual(self.ledger.read_bytes(), recorded)
+        retry = self.cli(*args)
+        self.assertIn("groups: 1 retro group(s)", retry)
+        self.assertIn("action: hold #21: already counted", retry)
+        self.assertIn("--owner-approved <evidence>", retry)
+        self.assertEqual(self.ledger.read_bytes(), recorded)
+
+    def test_owner_hold_suggests_a_retry_only_after_authorization(self):
+        args = self.policy({"default": "direct", "security/**": "owner-decision"})
+        flags = ("--repo-dir", str(self.root), "--paths", "security/rules.json", "--paths", "docs/a.md")
+        out = self.cli(*args, *flags)
+        retry = out.split("only after the owner authorizes dispatch, rerun ", 1)[1].split(";", 1)[0]
+        self.assertEqual(shlex.split(retry), [
+            "orch.py", *args, "--paths", "security/rules.json", "docs/a.md",
+            "--repo-dir", str(self.root), "--assets", str(self.assets), "--ledger", str(self.ledger),
+            "--owner-approved", "<evidence>",
+        ])
+
+    def test_unapproved_owner_p1_is_held_when_exempt(self):
+        self.write_assets("  retro: {cap_exempt_severity: high}\n")
+        args = self.policy({"default": "owner-decision"})
+        self.seed(filing("high", hours=30, issue="#21", severity="P1"))
+        before = self.ledger.read_bytes()
+        out = self.cli(*args)
+        self.assertIn("action: hold #21; lane owner-decision", out)
+        self.assertIn("--owner-approved <evidence>", out)
+        self.assertEqual(self.ledger.read_bytes(), before)
+
+    def test_approval_updates_an_already_counted_dispatch_without_a_second_slot(self):
+        self.write_assets("  retro: {max_groups_per_day: 1}\n")
+        args = self.policy({"default": "owner-decision"})
+        self.assertIn("action: hold #21 (1/1", self.cli(*args))
+        self.assertIn("action: dispatch #21 (1/1", self.cli(*args, "--owner-approved", "decision-7"))
+        self.assertEqual([row.get("owner_approved") for row in self.rows()], [None, "decision-7"])
         self.assertIn("groups: 1 retro group(s)", self.cli(*args))
+        self.assertEqual(len(self.rows()), 2)
 
     def test_approval_obeys_cap_and_is_preserved_in_retry(self):
         self.write_assets("  retro: {max_groups_per_day: 1}\n")
         args = self.policy({"default": "owner-decision"})
         self.seed(filing("critical", hours=30, issue="#21", severity="P0"), filing("other"))
-        args = (*args, "--owner-approved", "decision #7")
+        args = (*args, "--owner-approved", "decision-7")
         out = self.cli(*args)
         self.assertIn("action: hold #21 (lane owner-decision) for the next batch", out)
-        self.assertIn("--owner-approved 'decision #7'", out)
+        self.assertIn("--owner-approved decision-7", out)
         self.assertEqual(self.rows()[-1]["event"], "dispatch-hold")
+        self.assertEqual(self.rows()[-1]["owner_approved"], "decision-7")
         flags = ("--assets", str(self.assets), "--ledger", str(self.ledger),
                  "--now", "2026-11-21T21:00:00Z")
         self.assertIn("action: dispatch #21 (1/1", self.cli(*args, flags=flags))
-        self.assertEqual(self.rows()[-1]["owner_approved"], "decision #7")
+        self.assertEqual(self.rows()[-1]["owner_approved"], "decision-7")
+
+    def test_approval_replaces_a_deduped_cap_hold_at_the_same_time(self):
+        self.write_assets("  retro: {max_groups_per_day: 1}\n")
+        args = self.policy({"default": "owner-decision"})
+        self.seed(filing("other"))
+        out = self.cli(*args)
+        self.assertIn("only after the owner authorizes dispatch", out)
+        self.assertIn("--owner-approved <evidence>", out)
+        approved = (*args, "--owner-approved", "decision-7")
+        self.cli(*approved)
+        recorded = self.ledger.read_bytes()
+        self.cli(*approved)
+        self.cli(*args)
+        self.assertEqual(self.ledger.read_bytes(), recorded)
+        self.assertEqual([row.get("owner_approved") for row in self.rows() if row["event"] == "dispatch-hold"],
+                         [None, "decision-7"])
 
     def test_unapproved_owner_p0_is_held_with_the_exemption_disabled(self):
         self.write_assets("  retro: {cap_exempt_severity: off}\n")
@@ -480,15 +532,28 @@ class TestRetroDispatchLanes(_OrchCliFixture):
 
     def test_explicit_owner_approval_rejects_empty_evidence_and_other_modes_or_lanes(self):
         args = self.policy({"default": "owner-decision"})
-        for evidence in ("", "  ", "decision\nsecond line"):
+        for evidence in ("", "  ", "decision\nsecond line", "-decision", "x" * 257, "/tmp/evidence", "docs/decision.md",
+                         "https://user:password@example.invalid/decision", "https://example.invalid/?token=x",
+                         "https://example.invalid/#token", "https://example.invalid/decision\x1b"):
             with self.subTest(evidence=evidence):
-                self.assertIn("pass a non-empty evidence reference",
-                              self.rejected_dispatch(*args, "--owner-approved", evidence))
+                self.assertIn("pass --owner-approved with a result label",
+                              self.rejected_dispatch(*args, f"--owner-approved={evidence}"))
         self.assertIn("use --owner-approved with --dispatch",
                       self.rejected_dispatch("retro-check", "--repo", "demo-app", "--owner-approved", "decision"))
         args = self.policy({"default": "direct"})
         self.assertIn("use --owner-approved only for the owner-decision lane",
                       self.rejected_dispatch(*args, "--owner-approved", "decision"))
+
+    def test_paths_error_retries_keep_owner_approval(self):
+        args = self.policy({"default": "owner-decision"})
+        approved = (*args, "--owner-approved", "decision-7")
+        for path in ("src/**", "../other.md"):
+            with self.subTest(path=path):
+                out = self.rejected_dispatch(*approved, "--paths", path)
+                retry = out.split("action: rerun ", 1)[1].split(" --paths <", 1)[0]
+                self.assertIn("--owner-approved decision-7", retry)
+                self.assertIn("action: dispatch #21", self.cli(*shlex.split(retry)[1:], "--paths", "src/a.py"))
+                self.ledger.unlink()
 
     def test_rejects_parent_and_absolute_paths(self):
         args = self.policy({"default": "direct"})

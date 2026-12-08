@@ -5,16 +5,11 @@ import re
 from datetime import timedelta
 from pathlib import Path, PurePosixPath
 
-
 RETRO_MIN_ROWS = 3  # minimum new friction rows when the configured severity bypass does not apply
-
-
 RETRO_DAILY_CAP = 3  # default shared filing and dispatch cap per repo
 RETRO_HOLD_DEDUPE_MINUTES = 60
-
-
+OWNER_APPROVAL_REF_LIMIT = 256
 RETRO_START_TIMEOUT = timedelta(hours=6)
-
 
 RETRO_BYPASS = {"off": 0, "critical": 1, "high": 2, "medium": 3, "low": 4}
 RETRO_CAP_EXEMPT = ("off", "critical", "high")
@@ -204,12 +199,12 @@ def _recent_retro_dispatches(core, events, now, *, include_retained_holds=False)
 def _record_retro_hold(core, ledger_path, events, hold, now, minutes):
     prior = next((row for row in reversed(events) if row["ref"] == hold["ref"]
                   and row["event"] in RETRO_DISPATCH_EVENTS), {})
-    if prior.get("event") == "dispatch-hold" and prior.get("severity") == hold["severity"]:
-        if prior.get("ts") == hold["ts"]:
-            return
+    approval = hold.get("owner_approved")
+    if (prior.get("event") == "dispatch-hold" and prior.get("severity") == hold["severity"]
+            and (not approval or prior.get("owner_approved") == approval)):
         stamp = core._ts(prior)
         window = min(_hold_dedupe_window(core, prior), timedelta(minutes=minutes))
-        if stamp and stamp <= now and now - stamp < window:
+        if prior.get("ts") == hold["ts"] or (stamp and stamp <= now and now - stamp < window):
             return
     hold = {**hold, "hold_dedupe_minutes": minutes}
     core._append_ledger(ledger_path, hold)
@@ -328,7 +323,14 @@ def _retro_issue_paths(issue_body):
 
 def _retro_dispatch_command(core, a, *args, preserve=()):
     return core._orch_command(a, "retro-check", "--repo", a.repo, "--dispatch", a.dispatch, *args,
-                              preserve=("repo_dir", "assets", "ledger", *preserve))
+                              preserve=("repo_dir", "assets", "ledger", *preserve, "owner_approved"))
+
+
+def _retro_dispatch_retry(core, a, *, needs_owner):
+    paths = ("--paths", *a.paths) if a.paths is not None else ()
+    command = _retro_dispatch_command(core, a, *paths, preserve=("issue_body",))
+    return (f"only after the owner authorizes dispatch, rerun {command} --owner-approved <evidence>"
+            if needs_owner else f"rerun {command}")
 
 
 def _retro_risk_paths(policy):
@@ -381,14 +383,14 @@ def _retro_index_entries(core, root, directories):
 
 def _retro_lane(core, a, policy, assets):
     paths = a.paths
+    command = _retro_dispatch_command(core, a)
     if paths is None:
-        command = _retro_dispatch_command(core, a)
         try:
             paths = _retro_issue_paths(a.issue_body) if a.issue_body else []
         except (OSError, UnicodeError):
             print("error: cannot read the Markdown issue body")
-            command = _retro_dispatch_command(core, a, preserve=("issue_body",))
-            core._action(f"restore the Markdown file and rerun {command}")
+            retry = _retro_dispatch_command(core, a, preserve=("issue_body",))
+            core._action(f"restore the Markdown file and rerun {retry}")
             return None
         except ValueError:
             print("error: ambiguous Files section in the Markdown issue body")
@@ -402,13 +404,11 @@ def _retro_lane(core, a, policy, assets):
     paths = [PurePosixPath(path).as_posix() for path in raw_paths]
     if any("*" in path or "?" in path for path in paths):
         print("error: dispatch paths must be literal")
-        command = _retro_dispatch_command(core, a)
         core._action(f"rerun {command} --paths <literal-repo-relative-path...>")
         return None
     if any(path == "." or not path.isprintable() or path.startswith(("/", "~")) or ":" in path
            or ".." in path.split("/") for path in paths):
         print("error: dispatch paths must be repository-relative")
-        command = _retro_dispatch_command(core, a)
         core._action(f"rerun {command} --paths <repo-relative-path...>")
         return None
     root = Path(core._default_repo_dir(a.repo_dir))
@@ -440,7 +440,8 @@ def _retro_lane_action(core, a, policy, lane, approval):
     if lane == "owner-decision":
         if approval:
             return f"lane {lane}; follow the owner's authorization; {verify}"
-        return f"lane {lane}; obtain the owner's decision before dispatch; if landing is authorized, {verify}"
+        retry = _retro_dispatch_retry(core, a, needs_owner=True)
+        return f"lane {lane}; obtain the owner's decision before dispatch; {retry}; if landing is authorized, {verify}"
     review = "; obtain a clean cross-family review" if lane == "reviewed-pr" else ""
     return f"lane {lane}{review}; {verify}"
 
@@ -525,6 +526,8 @@ def _retro_dispatch(core, a, repo, ledger_path, now, cfg, events, recent, policy
         return 0
     severity = _retro_dispatch_priority(core, ledger_path, repo, ref, events)
     entry = {"ts": now.isoformat(timespec="seconds"), "event": "dispatch", "repo": repo, "ref": ref}
+    if approval:
+        entry["owner_approved"] = approval
     next_step = f"; {lane_action}" if lane_action else " through Steps 2-5 with its lane (references/improvement.md)"
     exempt = _retro_cap_exempt(core, cfg, severity)
     if needs_owner and (severity == "P0" or exempt):
@@ -541,14 +544,11 @@ def _retro_dispatch(core, a, repo, ledger_path, now, cfg, events, recent, policy
         tail = f"; cap holds in priority order: {held}" if held else ""
         until = _retro_cap_until(recent, cap)
         if lane:
-            paths = ("--paths", *a.paths) if a.paths is not None else ()
-            command = _retro_dispatch_command(core, a, *paths, preserve=("issue_body", "owner_approved"))
-            core._action(f"hold {ref} (lane {lane}) for the next batch; rerun {command} after {until}{tail}")
+            retry = _retro_dispatch_retry(core, a, needs_owner=needs_owner)
+            core._action(f"hold {ref} (lane {lane}) for the next batch; {retry} after {until}{tail}")
         else:
             core._action(f"hold {ref} for the next batch; rerun retro-check --repo {_cmd_repo(repo)} --dispatch {ref} after {until}{tail}")
         return 0
-    if approval:
-        entry["owner_approved"] = approval
     core._append_ledger(ledger_path, entry)
     core._action(f"{verb} {ref} ({len(recent) + (ref not in recent)}/{cap} for {name} in 24 h){next_step}")
     return 0
@@ -626,8 +626,9 @@ def _retro_mode_valid(core, a, *, dispatch, issue):
         if not dispatch or not dispatch.strip():
             core._action("use --owner-approved with --dispatch ITEM")
             return False
-        if not approval.strip() or not approval.isprintable():
-            core._action("pass a non-empty evidence reference on one line with --owner-approved")
+        if len(approval) > OWNER_APPROVAL_REF_LIMIT or not approval.isprintable() or not core._review_pointer(approval.strip()):
+            core._action("pass --owner-approved with a result label or HTTP(S) URL without credentials, query or fragment "
+                         f"(at most {OWNER_APPROVAL_REF_LIMIT} characters)")
             return False
     if issue is not None and not issue.strip():
         core._action("pass an issue reference with --issue")
