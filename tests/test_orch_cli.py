@@ -3,7 +3,9 @@ import os
 import re
 import shlex
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if REPO_ROOT not in sys.path:
@@ -121,6 +123,45 @@ class ActionableArgumentsTests(unittest.TestCase):
                     self.assertIn(expected, " ".join(subparser.format_help().split()))
                     for choice in action.choices:
                         subparser._check_value(action, choice)
+
+
+class AssetsDocumentTests(unittest.TestCase):
+    def test_accept_empty_and_mapping_assets_with_yaml_headers(self):
+        cases = (
+            ("\ufeff# comment\nproviders: []\n", {"providers": []}),
+            ("\ufeff\nproviders: []\n", {"providers": []}),
+            ("\ufeff", {}),
+            ("\t# comment\nproviders: []\n", {"providers": []}),
+            ("%YAML 1.2\n---\nproviders: []\n", {"providers": []}),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            assets = Path(directory) / "assets.yaml"
+            for contents, expected in cases:
+                with self.subTest(contents=contents):
+                    assets.write_text(contents, encoding="utf-8")
+                    self.assertEqual(orch._assets_at(assets), expected)
+                    self.assertEqual(assets.read_bytes(), contents.encode("utf-8"))
+
+    def test_reject_non_mapping_assets_with_repair_action(self):
+        cases = (
+            ("defer", "--user-hold", "--ref", "item", "--needs", "provider:codex/T3"),
+            ("followups", "--add", "--kind", "resume", "--ref", "item", "--needs", "provider:codex/T3"),
+            ("history", "--last", "5"),
+            ("status", "codex", "low"),
+            ("exhaust", "codex", "usage limit reached"),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            assets = Path(directory) / "assets.yaml"
+            for contents in ("- unexpected\n", "[unexpected]\n", "unexpected\n"):
+                for args in cases:
+                    with self.subTest(contents=contents, command=args[0]):
+                        assets.write_text(contents, encoding="utf-8")
+                        result = run_cli(ORCH, *args, "--assets", str(assets), text=True, capture_output=True)
+                        self.assertEqual(result.returncode, 1)
+                        self.assertEqual(result.stderr, "", result.stderr)
+                        self.assertIn(f"error: {assets}: expected a top-level mapping", result.stdout)
+                        self.assertIn(f"action: fix {assets} and rerun", result.stdout)
+                        self.assertEqual(assets.read_text(encoding="utf-8"), contents)
 
 
 if __name__ == "__main__":

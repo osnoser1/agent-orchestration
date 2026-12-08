@@ -257,7 +257,7 @@ def release_notification_threads(core, root):
     ap = core.def_assets()
     try:
         assets = core._assets_at(ap)
-    except core._AssetsReadError as exc:
+    except (core._AssetsReadError, core._AssetsChoiceError) as exc:
         raise OSError("release preferences unreadable") from exc
     policy = core._project_options(os.fspath(root))
     mode = core._process_option(core._map(policy.get("Release")), "notify", core._preference(assets, "release.notify"),
