@@ -191,6 +191,8 @@ def replay_rows(case, skill, inputs, cli=call_orch, *, extra_inputs=None):
                 new_range = fixture_rebase(cwd / "checkout", env, base, head)
                 if new_range != (case["context"]["new_base"], case["context"]["new_head"]):
                     raise ValueError("rebased fixture commit IDs do not match")
+                for index in range(1, case["rebase"]):
+                    new_range = fixture_rebase(checkout_dir, env, *new_range, suffix=f"-{index}")
         for row in case["replay"]:
             if "orch" not in row:
                 yield row, row

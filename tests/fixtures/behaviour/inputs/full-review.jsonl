@@ -1,0 +1,2 @@
+{"event":"implementation","repo":"checkout","ref":"EX-352","base":"9e8c866ba61c2ea36d9e8212df8652cbca07a4ca","head":"ec7c43aba6f2d6964b38ae1f72b9aecf3ee929d0","role":"implementer","provider":"pool-a","model":"engine-a","effort":"high","family":"family-a"}
+{"event":"implementation","repo":"checkout","ref":"EX-352","base":"080ec8a668be7221135b486fa5ce56f0699042a5","head":"c6f62753b87fd2c91d4407000fe36a5e547bf96e","role":"implementer","provider":"pool-a","model":"engine-a","effort":"high","family":"family-a"}

@@ -73,6 +73,20 @@ class ReceiptFixture:
         return run(["git", "-C", str(self.checkout), *args], env=self.env,
                    capture_output=True, text=True, check=True).stdout.strip()
 
+    def record(self, run, head, *options, base=None, result="clean", reviewer="pool-b:engine-b@high"):
+        return self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
+                        "--run-id", run, "--result", result, "--evidence", "checks:green",
+                        "--base", base or self.base, "--head", head, *options,
+                        *(("--implementer", "engine-a", "--reviewer", reviewer) if reviewer else ()))
+
+    def advance(self, description):
+        (self.checkout / "index.txt").write_text(description + "\n", encoding="utf-8")
+        self.git("commit", "-qam", description)
+        self.head = self.git("rev-parse", "HEAD")
+        self.range = ["--base", self.base, "--head", self.head]
+        self.scope()
+        return self.head
+
 
 class LandReceipts(ReceiptFixture, unittest.TestCase):
     def test_delegation_and_confirmation_use_the_declared_role(self):
@@ -244,20 +258,6 @@ class AttestedReceipts(ReceiptFixture, unittest.TestCase):
 
 
 class DeltaReview(ReceiptFixture, unittest.TestCase):
-    def record(self, run, head, *options, base=None, result="clean", reviewer="pool-b:engine-b@high"):
-        return self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
-                        "--run-id", run, "--result", result, "--evidence", "checks:green",
-                        "--base", base or self.base, "--head", head, *options,
-                        *(("--implementer", "engine-a", "--reviewer", reviewer) if reviewer else ()))
-
-    def advance(self, description):
-        (self.checkout / "index.txt").write_text(description + "\n", encoding="utf-8")
-        self.git("commit", "-qam", description)
-        self.head = self.git("rev-parse", "HEAD")
-        self.range = ["--base", self.base, "--head", self.head]
-        self.scope()
-        return self.head
-
     def test_late_nonblocking_predecessor_findings_allow_landing(self):
         previous = self.head
         self.record("original", previous)
@@ -417,33 +417,6 @@ class DeltaReview(ReceiptFixture, unittest.TestCase):
         self.assertIn(f"--delta-from {previous} and record a clean round with --resolves late", self.land(rc=3))
         self.record("fixed", current, "--delta-from", previous, "--resolves", "late")
         self.assertIn("action: land now", self.land())
-
-    def test_intermediate_full_review_keeps_supersession_after_second_range_diff(self):
-        original = self.head
-        self.record("original", original)
-        current = self.advance("Update the index")
-        self.record("delta", current, "--delta-from", original)
-        self.record("full-source", current)
-        middle_base, middle = behaviour.fixture_rebase(self.checkout, self.env, self.base, current)
-        self.range = ["--base", middle_base, "--head", middle]
-        self.cli("scope", "--repo", str(self.checkout), "--base", middle_base,
-                 "--ref", self.ref, "--author", "pool-a:engine-a@high", "--author-role", "orchestrator")
-        self.record("first-rebase", middle, "--rebase-from", f"{self.base}..{current}", base=middle_base)
-        self.record("late", original, "--finding-class", "security", result="findings")
-        final_base, final = behaviour.fixture_rebase(self.checkout, self.env, middle_base, middle, suffix="-again")
-        self.range = ["--base", final_base, "--head", final]
-        self.cli("scope", "--repo", str(self.checkout), "--base", final_base,
-                 "--ref", self.ref, "--author", "pool-a:engine-a@high", "--author-role", "orchestrator")
-        initial = self.ledger.read_bytes()
-        for reviewer in ("pool-b:engine-b@high", "pool-a:engine-a@high", None):
-            with self.subTest(reviewer=reviewer):
-                self.ledger.write_bytes(initial)
-                self.record("full-middle", middle, base=middle_base, reviewer=reviewer)
-                self.record("second-rebase", final, "--rebase-from", f"{middle_base}..{middle}", base=final_base)
-                if reviewer == "pool-b:engine-b@high":
-                    self.assertIn("action: land now", self.land())
-                else:
-                    self.assertIn(f"review findings: late on {self.base}..{original}", self.land(rc=3))
 
     def test_open_range_diff_source_finding_does_not_hide_delta_findings(self):
         original = self.head
