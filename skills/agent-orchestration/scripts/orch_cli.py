@@ -1,6 +1,7 @@
 """Command-line grammar and actionable parser diagnostics."""
 
 import argparse, json, sys
+import os
 from difflib import SequenceMatcher, get_close_matches
 import shlex
 
@@ -73,6 +74,52 @@ class _ArgumentHelp(argparse.RawDescriptionHelpFormatter):
 
 class _ArgumentParser(argparse.ArgumentParser):
     _validating_example = False
+    _has_checkout_alias = False
+
+    def add_checkout_alias(self):
+        legacy = self._option_string_actions.get("--repo")
+        if legacy is not None and legacy.metavar == "DIR":
+            self.add_argument("--repo-dir", dest=legacy.dest, metavar="DIR", help=argparse.SUPPRESS)
+            self._has_checkout_alias = True
+
+    def _get_option_tuples(self, option_string):
+        matches = super()._get_option_tuples(option_string)
+        if self._has_checkout_alias:
+            # Keep existing long-option abbreviations and ambiguity diagnostics.
+            return [match for match in matches if match[1] != "--repo-dir"]
+        return matches
+
+    def _checkout_error(self, parsed):
+        directory = getattr(parsed, "repo", None)
+        if not self._has_checkout_alias or directory is None or os.path.isdir(os.path.expanduser(directory)):
+            return
+        replacement = ["--repo-dir", "<checkout>"]
+        if hasattr(parsed, "repo_name") and parsed.repo_name is None:
+            name = [f"--repo-name={directory}"] if directory.startswith("-") else ["--repo-name", directory]
+            replacement[:0] = name
+        corrected = []
+        tokens = iter(self._input_args)
+        for token in tokens:
+            if token == "--":
+                corrected.extend((token, *tokens))
+                break
+            flag, equals, _ = token.partition("=")
+            action = self._option_string_actions.get(flag)
+            if action is None and flag.startswith("--"):
+                matches = self._get_option_tuples(flag)
+                if len(matches) == 1:
+                    action = matches[0][0]
+            if action is not None and action.dest == "repo":
+                if not equals:
+                    next(tokens)
+                corrected.extend(replacement)
+                replacement = []
+            else:
+                corrected.append(token)
+        parent_args = self._parent_parser._input_args
+        command = [*parent_args[:len(parent_args) - len(self._input_args)], *corrected]
+        self.error(f"{directory!r} is not a directory; replace <checkout> with an existing directory"
+                   "\ncorrected example: " + _command_example(command))
 
     def parse_known_args(self, args=None, namespace=None):
         self._input_args = list(sys.argv[1:] if args is None else args)
@@ -131,6 +178,8 @@ class _ArgumentParser(argparse.ArgumentParser):
     def parse_args(self, args=None, namespace=None):
         parsed, extras = self.parse_known_args(args, namespace)
         if not extras:
+            if parsed.cmd:
+                self._command_parsers[parsed.cmd]._checkout_error(parsed)
             return parsed
         command = getattr(parsed, "cmd", None)
         message = "unrecognized arguments: " + " ".join(extras)
@@ -287,6 +336,7 @@ def build_parser(core):
         options._review_command_options(core, n, p)
         options._ledger_and_policy_options(core, n, p)
         options._exhaust_and_status_options(core, n, p)
+        p.add_checkout_alias()
         for act in p._actions:
             if act.option_strings and (act.metavar in ("DIR", "FILE", "PATH", "PATH_OR_HOST", "GLOB", ("HARNESS", "FILE"))
                                        or act.dest in ("assets", "catalog", "ledger", "lockfile")):

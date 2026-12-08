@@ -45,7 +45,7 @@ class ProductionReportingRetroTests(RetroWorkspace):
                 self.assertIn("wait for the carrying PR", out)
         self.set_policy("- Prod: production.example.invalid.\n- Prod-changes: direct-on-incident\n")
         cmd = ("prod-check", "--target", "production.example.invalid")
-        self.assertEqual(self.orch(*cmd, "--repo", self.root / "missing")[0], 3)
+        self.assertEqual(self.orch(*cmd, "--repo", self.root / "missing")[0], 2)
         self.assertEqual(self.orch(*cmd, "--active-incident", "   ")[0], 1)
         local_now = "2026-11-20T22:00:00-05:00"
         self.assertEqual(self.orch(*cmd, "--landed", "--observation-until", "2026-11-20T23:00:00", now=local_now)[0], 1)
@@ -77,7 +77,7 @@ class ProductionReportingRetroTests(RetroWorkspace):
         self.assertIn("action: report once in en", self.orch("report", "--event", "ready-2", "--kind", "update", "--conversation-language", "es")[1])
         self.set_policy("- Report-acks: true\n")
         args = ("report", "--event", "ready-3", "--kind", "update", "--conversation-language", "es")
-        self.assertEqual(self.orch(*args, "--repo", self.root / "missing")[0], 1)
+        self.assertEqual(self.orch(*args, "--repo", self.root / "missing")[0], 2)
         self.assertIn("action: report once in es", self.orch(*args)[1])
 
     def test_launch_validates_conversation_language_and_resolves_target_policy(self):

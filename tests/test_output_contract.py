@@ -288,15 +288,11 @@ class OrchContract(unittest.TestCase):
         ]
         cases["prod-check"] = [
             Case(["prod-check", "--target", "non-production", *w.common()], 1, ORCH_FINAL, env=env, cwd=w.dir),
-            Case(["prod-check", "--target", "production.example.invalid", "--repo", os.path.join(w.dir, "missing"),
-                  *w.common()], 1, ORCH_FINAL, rc=3, env=env, cwd=w.dir),
         ]
         report_paths = iter((w.write("", "report-compact.jsonl"), w.write("", "report-full.jsonl")))
         cases["report"] = [
             Case(lambda: ["report", "--event", "owner-1", "--kind", "resource-release", "--ledger", next(report_paths), *w.common()],
                  1, ORCH_FINAL, env=env, cwd=w.dir, shows=("action: none",)),
-            Case(["report", "--event", "owner-2", "--kind", "update", "--repo", os.path.join(w.dir, "missing"),
-                  *w.common()], 1, ORCH_FINAL, rc=1, env=env, cwd=w.dir),
         ]
         retro_ledger = os.path.join(w.dir, "retro-ledger.jsonl")
         with open(retro_ledger, "w", encoding="utf-8") as fh:  # a hand-edited ledger: more categories than the cap
