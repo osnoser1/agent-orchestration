@@ -73,11 +73,13 @@ def check(core, a):
         core._detail(f"[note] no assets file at {ap}: defaults apply (all discovered providers ok, policy normal)")
     else:
         loaded_assets, harness_notes, unlisted_approvals, unknown_windows = core._assets_check._check_assets(core, ap, c, now, errs)
+    if core._assets_check.report_retro_cap_preferences(core, a, ap, loaded_assets):
+        return 1
     if errs:
         return core._assets_check._report_check_errors(core, ap, errs)
     root = core._default_repo_dir()
     policy = core._load_repo_policy(root, check_fs=False)
-    if core._policy_module.report_retro_cap_exemption(core, a, root, policy):
+    if core._policy_module.report_retro_cap_config(core, a, root, policy, warn_exemption=True):
         return 1
     items = []
     avail_str = core._opt_str(a, "available")

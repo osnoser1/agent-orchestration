@@ -5,6 +5,7 @@ import stat
 
 
 _RETRO_DECLARATION = re.compile(r"^\s*[*_`]*Retro lanes[*_`]*\s*:", re.I)
+_RETRO_SETTINGS_DECLARATION = re.compile(r"^\s*\ufeff?\s*(?:[-*+|]\s*)?[*_`]*Retro[*_`]*\s*[:|]", re.I)
 _HIGH_RISK_DECLARATION = re.compile(r"^\s*[*_`]*High risk[*_`]*\s*:", re.I)
 
 
@@ -162,6 +163,17 @@ def _policy_text_lines(lines):
             yield line
 
 
+def _retro_declaration(line):
+    return _RETRO_DECLARATION.match(line) or _RETRO_SETTINGS_DECLARATION.match(line)
+
+
+def _rejected_policy_key(core, line):
+    if _RETRO_SETTINGS_DECLARATION.match(line):
+        return "Retro"
+    candidate = re.sub(r"^\s*(?:[-*+|]\s*)?", "", line).partition(":")[0]
+    return core.POLICY_KEY_MAP.get(_strip_key_markup(candidate).lower())
+
+
 def _parse_policy_bullets(core, lines):
     """Extract fields, diagnostics, and recognized gate keys affected by structural errors."""
     fields = {}
@@ -174,9 +186,8 @@ def _parse_policy_bullets(core, lines):
 
     def reject(line, message):
         errors.append(message)
-        candidate = re.sub(r"^\s*(?:[-*+|]\s*)?", "", line).partition(":")[0]
-        key = core.POLICY_KEY_MAP.get(_strip_key_markup(candidate).lower())
-        if key in core.RETRO_POLICY_FIELDS:
+        key = _rejected_policy_key(core, line)
+        if key in (*core.RETRO_POLICY_FIELDS, "Retro"):
             invalid_fields.add(key)
         elif key == "High risk":
             risk_diagnostics.append(None)
@@ -199,7 +210,7 @@ def _parse_policy_bullets(core, lines):
             reject(line, f"unsupported '+' bullet (use '- Key: value'): {line.strip()}")
             continue
         if re.match(r"^[ \t]+\S", line):
-            if last_key is None or core._POLICY_GATE_DECLARATION.match(line) or _RETRO_DECLARATION.match(line):
+            if last_key is None or core._POLICY_GATE_DECLARATION.match(line) or _retro_declaration(line):
                 reject(line, f"unexpected indented line in policy: {line.strip()}")
                 last_key = None
             else:
@@ -233,7 +244,7 @@ def _parse_policy_bullets(core, lines):
             continue
         last_key = None
         message = f"non-bullet line in policy section (expected '- Key: value'): {line.strip()}"
-        if not seen_bullet and not (core._POLICY_GATE_DECLARATION.match(line) or _RETRO_DECLARATION.match(line)):
+        if not seen_bullet and not (core._POLICY_GATE_DECLARATION.match(line) or _retro_declaration(line)):
             if _HIGH_RISK_DECLARATION.match(line):
                 risk_diagnostics.append(message)
             continue

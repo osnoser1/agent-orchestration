@@ -72,6 +72,9 @@ def preference_uses(sources, scripts, report):
             name = getattr(scope, "name", "")
             if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)) and name == "_preference":
                 continue
+            checks_namespace = source == scripts + "orch_assets.py" and name in (
+                "_invalid_preference_namespaces", "_preference_namespace_keys",
+            )
             # HarnessAssets assembles the preference map that the accessor will read.
             assembles_preferences = source == scripts + "orch_harness.py" and name == "HarnessAssets"
             initializer_nodes = {
@@ -88,7 +91,7 @@ def preference_uses(sources, scripts, report):
                         uses.setdefault(key.value, f"{source}:{node.lineno}")
                     else:
                         report.error("knobs", f"{source}:{node.lineno}: pass a literal key to _preference")
-                elif callee == "_preference_value" and name != "_invalid_preference_namespaces":
+                elif callee == "_preference_value" and not checks_namespace:
                     report.error("knobs", f"{source}:{node.lineno}: use the registered _preference accessor")
                 elif (owner := raw_preference_owner(node)) is not None:
                     if not (node in initializer_nodes and isinstance(owner, ast.Name) and owner.id == "self"):

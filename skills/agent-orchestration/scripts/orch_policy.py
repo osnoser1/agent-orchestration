@@ -12,13 +12,23 @@ def _retro_cap_exemption_error(core):
     return f"{RETRO_CAP_EXEMPT_FIELD}: expected {', '.join(choices)}, or {last}"
 
 
-def report_retro_cap_exemption(core, a, root, policy, *, show_error=True):
+def report_retro_cap_config(core, a, root, policy, *, warn_exemption=False, show_error=True):
+    command = core._orch_command(a, "policy", "--check", "--repo", root)
+    if options := policy.get("retro_unknown_options"):
+        unknown = ", ".join(repr(key) for key in sorted(options))
+        valid = ", ".join(sorted(core._PROCESS_MAPS["Retro"]))
+        core._action(f"remove or correct unknown keys {unknown} in Retro in {policy['source_rel']} "
+                     f"(valid keys: {valid}) and run {command}")
+        return True
     if RETRO_CAP_EXEMPT_FIELD not in policy["invalid_fields"]:
+        return False
+    repair = f"fix {RETRO_CAP_EXEMPT_FIELD} in {policy['source_rel']} and run {command}"
+    if warn_exemption:
+        print(f"warning: {_retro_cap_exemption_error(core)}. {repair}")
         return False
     if show_error:
         print(f"error: {_retro_cap_exemption_error(core)}")
-    command = core._orch_command(a, "policy", "--check", "--repo", root)
-    core._action(f"fix {RETRO_CAP_EXEMPT_FIELD} in {policy['source_rel']} and run {command}")
+    core._action(repair)
     return True
 
 
@@ -66,17 +76,19 @@ def _review_availability(core, a, available, policy=None):
     return [pair for pair in available if pair.partition(":")[0] not in excludes]
 
 
-def _parse_typed_policy(core, key, raw, errors, invalid_fields):
+def _parse_typed_policy(core, key, raw, errors, invalid_fields, retro_unknown_options):
     invalid_options = set()
     value = core._typed_process_field(key, raw, invalid_options=invalid_options)
     if value is not None:
         return value
     invalid_fields.add(key)
-    if key == "Retro" and "cap_exempt_severity" in invalid_options:
-        invalid_fields.add(RETRO_CAP_EXEMPT_FIELD)
-        errors.append(_retro_cap_exemption_error(core))
-    else:
-        errors.append(f"{key}: invalid value (see references/repo-policy.md)")
+    if key == "Retro":
+        retro_unknown_options.update(invalid_options - core._PROCESS_MAPS["Retro"].keys())
+        if "cap_exempt_severity" in invalid_options:
+            invalid_fields.add(RETRO_CAP_EXEMPT_FIELD)
+            errors.append(_retro_cap_exemption_error(core))
+            return None
+    errors.append(f"{key}: invalid value (see references/repo-policy.md)")
     return None
 
 
@@ -101,6 +113,7 @@ def _load_repo_policy(core, repo_dir, catalog=None, check_links=False, check_fs=
     fields, bullet_warns, errors, invalid_fields = core._parse_policy_bullets(sec_lines)
     families = {str(m.get("family")).lower() for m in (catalog or {}).get("models", []) if m.get("family")}
     parsed, warnings = {}, list(loc_warnings) + bullet_warns
+    retro_unknown_options = set()
 
     for key, val in fields.items():
         if key == "Models":
@@ -137,7 +150,7 @@ def _load_repo_policy(core, repo_dir, catalog=None, check_links=False, check_fs=
                 errors.append(f"{key}: invalid value (see references/repo-policy.md)")
                 invalid_fields.add(key)
         elif key in ("Repo-name", "Review-signal", "Review-skip", "Prod", "Owner-language", "Report-acks") or key in core._PROCESS_MAPS or key in core._PROCESS_CHOICES:
-            parsed[key] = _parse_typed_policy(core, key, val, errors, invalid_fields)
+            parsed[key] = _parse_typed_policy(core, key, val, errors, invalid_fields, retro_unknown_options)
         else:
             parsed[key] = val
             if check_links:
@@ -152,6 +165,7 @@ def _load_repo_policy(core, repo_dir, catalog=None, check_links=False, check_fs=
         "warnings": warnings,
         "errors": errors,
         "invalid_fields": invalid_fields,
+        "retro_unknown_options": retro_unknown_options,
     }
 
 
@@ -260,6 +274,10 @@ def policy_cmd(core, a):
     if core._opt_int(a, "context_window") is not None or core._opt_str(a, "context_model"):
         core._action("use --context-window or --context-model with --context-tokens")
         return 1
+    if core._opt_bool(a, "check") and core._assets_check.report_retro_cap_preferences(
+        core, a, ap, core._read_assets(ap), active_only=True,
+    ):
+        return 1
     cat_path = core._opt_str(a, "catalog") or core.DEF_CATALOG
     catalog = core.load_catalog_with_local(cat_path, ap) if os.path.exists(cat_path) else {"models": []}
     res = _load_repo_policy(
@@ -311,12 +329,16 @@ def policy_cmd(core, a):
                 txt = txt[:200].rstrip() + " … (rerun with --full)"
             print(f"{key}: {txt}")
 
+    return _report_policy_result(core, a, repo_dir, res)
+
+
+def _report_policy_result(core, a, repo_dir, res):
     for line in core._capped([f"warn: {w}" for w in res["warnings"]]):
         print(line)
     errs = res["errors"]
     for line in core._capped([f"error: {e}" for e in errs]):
         print(line)
-    if report_retro_cap_exemption(core, a, repo_dir, res, show_error=False):
+    if report_retro_cap_config(core, a, repo_dir, res, show_error=False):
         return 1
     if errs:
         print(
@@ -324,6 +346,6 @@ def policy_cmd(core, a):
             "and tell the user once (converting is their call; references/repo-policy.md)"
         )
         return 1
-    n = len(fields)
+    n = len(res["fields"])
     print(f"ok: policy valid ({n} field{'s' if n != 1 else ''})")
     return 0

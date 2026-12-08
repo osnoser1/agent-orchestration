@@ -221,16 +221,22 @@ class TestRetroCheckCli(_OrchCliFixture):
             with self.subTest(ref=ref):
                 self.assertIn(f"hold {ref} for the next batch", self.check("--dispatch", ref))
 
-    def test_invalid_repo_exemption_requires_repair_in_every_cap_command(self):
+    def test_invalid_repo_exemption_warns_in_check_and_blocks_cap_commands(self):
         self.fill_cap()
         before = self.ledger.read_bytes()
         policy = self.root / "AGENTS.md"
         for value in ('"Off"', '"none"', 'null', 'false'):
             policy.write_text(f'## Orchestration\n- Repo-name: demo-app\n- Retro: {{"cap_exempt_severity":{value}}}\n',
                               encoding="utf-8")
+            with self.subTest(value=value, args=("check",)):
+                out = self.cli("check", flags=("--assets", str(self.assets), "--now", CLI_NOW))
+                self.assertIn("warning: Retro.cap_exempt_severity: expected off, critical, or high", out)
+                self.assertIn("fix Retro.cap_exempt_severity in AGENTS.md and run orch.py policy --check", out)
+                self.assertEqual(out.splitlines()[-1], "ok: catalog and assets valid")
             for args, flags in (
-                (("check",), ("--assets", str(self.assets), "--now", CLI_NOW)),
                 (("policy", "--check"), ("--assets", str(self.assets))),
+                (("retro-check", "--repo", "demo-app", "--file", "g1", "--claim", "c1",
+                  "--rows", "1", "--severity", "P0"), None),
                 (("retro-check", "--repo", "demo-app"), None),
                 (("retro-check", "--repo", "demo-app", "--dispatch", "#10"), None),
             ):

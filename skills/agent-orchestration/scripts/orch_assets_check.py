@@ -99,6 +99,57 @@ def _approval_issues(core, c, loaded_assets, errs):
     return unlisted_approvals, unknown_windows
 
 
+def report_retro_cap_preferences(core, a, path, assets, *, active_only=False, validate_values=False):
+    if _report_retro_preferences(core, a, path, assets, "preferences.retro", validate_values=validate_values):
+        return True
+    overlays = core._map(assets.get("harnesses"))
+    harnesses = (core._CURRENT_HARNESS,) if active_only else overlays
+    return any(
+        _report_retro_preferences(
+            core, a, path, core._map(overlays[harness]), f"harnesses.{harness}.preferences.retro",
+            validate_values=validate_values,
+        )
+        for harness in harnesses if harness in overlays
+    )
+
+
+def _invalid_retro_values(core, assets):
+    values = {
+        "bypass_severity": core._preference(assets, "retro.bypass_severity"),
+        "gate_manual_clear_ratio": core._preference(assets, "retro.gate_manual_clear_ratio"),
+        "gate_min_resolved": core._preference(assets, "retro.gate_min_resolved"),
+        "max_groups_per_day": core._preference(assets, "retro.max_groups_per_day"),
+        "min_gap_hours": core._preference(assets, "retro.min_gap_hours"),
+    }
+    validators = core._PROCESS_MAPS["Retro"]
+    invalid = [key for key, value in values.items() if value is not None and not validators[key](value)]
+    if core._sibling_module("orch_retro_upstream").configured_repos(core, assets) is None:
+        invalid.append("upstream_auto")
+    return sorted(invalid)
+
+
+def _report_retro_preferences(core, a, path, assets, namespace, *, validate_values):
+    unknown, valid_keys = core._assets._preference_namespace_keys(assets, "retro")
+    if unknown is None:
+        repair = f"write {namespace} as a map"
+    elif unknown:
+        keys = ", ".join(sorted(repr(key) for key in unknown))
+        repair = f"remove or correct unknown keys {keys} in {namespace} (valid keys: {', '.join(sorted(valid_keys))})"
+    elif core._preference(assets, "retro.cap_exempt_severity", "critical") not in core.RETRO_CAP_EXEMPT:
+        field = f"{namespace}.cap_exempt_severity"
+        choices = ", ".join(core.RETRO_CAP_EXEMPT)
+        print(f"error: {field}: expected {choices}")
+        repair = f"set {field} to one of {choices}"
+    elif validate_values and (invalid := _invalid_retro_values(core, assets)):
+        fields = ", ".join(f"{namespace}.{key}" for key in invalid)
+        repair = f"fix {fields}"
+    else:
+        return False
+    command = core._orch_command(a, "check", "--assets", path)
+    core._action(f"{repair} in {path} and run {command}")
+    return True
+
+
 def _preference_errors(core, c, loaded_assets, errs):
     uif = core._preference(loaded_assets, "ui_fallback")
     if uif is not None and uif not in core.VALID_UI_FALLBACK:

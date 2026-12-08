@@ -232,6 +232,17 @@ def _invalid_preference_namespaces(assets):
     return [path for path in sorted(paths) if (v := _preference_value(assets, path)) is not None and not isinstance(v, dict)]
 
 
+def _preference_namespace_keys(assets, path):
+    """Compare the keys of a closed preference namespace to its registered keys."""
+    prefix = path + "."
+    valid = {key.removeprefix(prefix).partition(".")[0] for key in PREFERENCE_KEYS if key.startswith(prefix)}
+    if not valid:
+        raise KeyError(f"unregistered preference namespace {path!r}")
+    value = _preference_value(assets, path)
+    value = {} if value is None else value
+    return (value.keys() - valid if isinstance(value, dict) else None), valid
+
+
 def _map(value):
     return value if isinstance(value, dict) else {}
 

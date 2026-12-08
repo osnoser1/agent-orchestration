@@ -69,7 +69,7 @@ def _retro_options(core, assets, policy):
     }
 
 
-def _retro_policy(core, a, repo, aliases, *, dispatch=False, check_exemption=False):
+def _retro_policy(core, a, repo, aliases, *, dispatch=False, check_settings=False):
     explicit = core._opt_str(a, "repo_dir")
     if explicit is not None and not os.path.isdir(os.path.expanduser(explicit)):
         core._action("pass an existing checkout with --repo-dir")
@@ -78,18 +78,20 @@ def _retro_policy(core, a, repo, aliases, *, dispatch=False, check_exemption=Fal
     if explicit is None and core._log_repo(None, aliases, root) != repo:
         return {}
     policy = core._load_repo_policy(root, check_fs=False)
-    if check_exemption and core._policy_module.report_retro_cap_exemption(core, a, root, policy):
+    if check_settings and core._policy_module.report_retro_cap_config(core, a, root, policy):
         return None
-    return _checked_retro_policy(core, a, root, policy, strict=dispatch)
+    return _checked_retro_policy(core, a, root, policy, strict=dispatch, check_settings=check_settings)
 
 
-def _checked_retro_policy(core, a, root, policy, *, strict):
+def _checked_retro_policy(core, a, root, policy, *, strict, check_settings=False):
     invalid = policy["invalid_fields"].intersection(core.RETRO_POLICY_FIELDS)
+    if check_settings and "Retro" in policy["invalid_fields"]:
+        invalid.add("Retro")
     if "Retro lanes" not in policy["fields"]:
         invalid.discard("Retro land")
     elif "High risk" in policy["invalid_fields"]:
         invalid.add("High risk")
-    if strict and (invalid or policy.get("read_error")):
+    if "Retro" in invalid or (strict and (invalid or policy.get("read_error"))):
         print(f"error: invalid retro policy in {policy['source_rel']} ({', '.join(sorted(invalid)) or 'unreadable'})")
         command = core._orch_command(a, "policy", "--check", "--repo", root)
         core._action(f"fix the retro policy and run {command}")
@@ -644,15 +646,20 @@ def retro_check_cmd(core, a):
         return 1
     ap = core._opt_str(a, "assets") or core.def_assets()
     ledger_path = core._opt_str(a, "ledger") or core.def_ledger(ap)
-    assets = core._assets_at(ap)
+    raw_assets = core._read_assets(ap)
+    assets = core._asset_view(raw_assets)
     if getattr(a, "landing_lane", None):
         return _retro_landing(core, a, assets)
+    if core._assets_check.report_retro_cap_preferences(
+        core, a, ap, raw_assets, active_only=True, validate_values=True,
+    ):
+        return 1
     aliases = core._repo_aliases(assets)
     repo = core._repo_key(a.repo)
     repo = aliases.get(repo, repo)
     now = core.get_now(core._opt_str(a, "now"))
-    policy = _retro_policy(core, a, repo, aliases, dispatch=bool(dispatch), check_exemption=True)
-    if policy is None:
+    policy = _retro_policy(core, a, repo, aliases, dispatch=bool(dispatch), check_settings=True)
+    if policy is None or _report_retro_lane_preference(core, a, ap, assets, policy, dispatch):
         return 1
     cfg = _retro_options(core, assets, policy)
     if (issue or core._opt_str(a, "rows") or a.release) and not filing:
@@ -685,12 +692,7 @@ def retro_check_cmd(core, a):
     if claim and (not started or marker.get("claim") != claim):
         core._action("pass the active retro's --claim or start a fresh retro")
         return 1
-    if not claim:
-        exempt = {row["ref"] for row in _recent_retro_dispatches(core, events, now) if row["event"] == "dispatch-exempt"}
-        if exempt:
-            print(f"exempt dispatches: {len(exempt)} in the last 24 h")
-    if started and not claim:
-        _retro_running(core, started)
+    if not claim and _report_retro_progress(core, events, now, started):
         return 0
     gaps = core._report_ledger_gaps(ledger_path, core._plans_dir(a, ap), repo, aliases, cutoff)
     drops = core._report_ledger_drops(ledger_path, repo, aliases, now, assets, policy)
@@ -722,3 +724,23 @@ def retro_check_cmd(core, a):
     else:
         print(f"ok: {status}")
     return 0
+
+
+def _report_retro_progress(core, events, now, started):
+    exempt = {row["ref"] for row in _recent_retro_dispatches(core, events, now) if row["event"] == "dispatch-exempt"}
+    if exempt:
+        print(f"exempt dispatches: {len(exempt)} in the last 24 h")
+    if started:
+        _retro_running(core, started)
+    return bool(started)
+
+
+def _report_retro_lane_preference(core, a, path, assets, policy, dispatch):
+    # Dispatch resolves its lane and reports invalid defaults before it checks for an exemption.
+    if dispatch and "Retro lanes" in policy:
+        return False
+    if core._preference(assets, "retro.default_lane", core.RETRO_DEFAULT_LANE) in core.RETRO_LANES:
+        return False
+    command = core._orch_command(a, "check", "--assets", path)
+    core._action(f"fix preferences.retro.default_lane in {path} and run {command}")
+    return True
