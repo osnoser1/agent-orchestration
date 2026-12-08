@@ -1,5 +1,7 @@
 import json
+import os
 import subprocess
+import unittest
 from unittest import mock
 
 from tests._isolation import isolate_module, run_cli
@@ -314,6 +316,46 @@ class TestRetroDispatchLanes(_OrchCliFixture):
                 out = self.cli(*args, "--paths", path)
                 self.assertIn("action: hold #21", out)
                 self.assertIn("lane owner-decision", out)
+
+    def test_directory_below_a_symlink_preserves_the_entry_lane(self):
+        self.git("init", "-q")
+        (self.root / "real" / "nested" / "inner").mkdir(parents=True)
+        (self.root / "alias").symlink_to("real", target_is_directory=True)
+        args = self.policy({"default": "owner-decision", "alias/nested/inner/**": "direct"})
+        for path in ("alias/nested/inner", "alias/nested/inner/", "alias/nested/inner/."):
+            with self.subTest(path=path):
+                self.assertIn("; lane owner-decision;", self.cli(*args, "--paths", path))
+
+        args = self.policy({"default": "direct", "alias/nested/inner/**": "owner-decision"})
+        self.assertIn("; lane owner-decision;", self.cli(*args, "--paths", "alias/nested/inner"))
+
+    def stage_raw_path(self, path):
+        blob = self.git("hash-object", "-w", "AGENTS.md").encode("ascii")
+        subprocess.run(["git", "update-index", "-z", "--index-info"], cwd=self.root,
+                       input=b"100644 " + blob + b"\t" + path + b"\0", capture_output=True, check=True, timeout=10)
+
+    @unittest.skipUnless(os.name == "posix", "requires UTF-8 Git output decoding")
+    def test_directory_with_a_non_utf8_index_name_preserves_the_entry_lane(self):
+        args = self.policy({"default": "owner-decision", "src/**": "direct"})
+        self.git("init", "-q")
+        (self.root / "src").mkdir()
+        self.stage_raw_path(b"src/\xff")
+        self.assertIn("; lane owner-decision;", self.cli(*args, "--paths", "src"))
+
+    @unittest.skipUnless(os.name == "posix", "requires UTF-8 Git output decoding")
+    def test_directory_pathspec_with_brackets_is_literal(self):
+        args = self.policy({"default": "owner-decision", "src*/**": "direct"})
+        self.git("init", "-q")
+        (self.root / "src[!a]").mkdir()
+        self.stage_raw_path(b"src\xff")
+        self.assertIn("; lane direct;", self.cli(*args, "--paths", "src[!a]"))
+
+    def test_directory_with_an_unreadable_index_preserves_the_entry_lane(self):
+        args = self.policy({"default": "owner-decision", "src/**": "direct"})
+        self.git("init", "-q")
+        (self.root / "src").mkdir()
+        (self.root / ".git" / "index").write_bytes(b"invalid index")
+        self.assertIn("; lane owner-decision;", self.cli(*args, "--paths", "src"))
 
     def test_trailing_directory_syntax_marks_an_absent_directory(self):
         args = self.policy({"default": "direct", "db/migrations/**": "owner-decision"})
