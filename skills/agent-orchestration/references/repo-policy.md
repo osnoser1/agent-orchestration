@@ -1,6 +1,6 @@
 # Repository orchestration policy
 
-Run `python3 scripts/orch.py policy --check` (add `--repo <dir>` outside the repo) to validate the policy and follow its final `ok:` or `error:` line.
+Run `python3 scripts/orch.py policy --check` (add `--repo <dir>` outside the repo) to validate the policy and follow its final line.
 
 ## Contract
 
@@ -49,6 +49,8 @@ Use one `- Key: value` bullet per field. Follow the [example](#example), then ru
 | `Conversations` | Use `ask` or `allow` for top-level launches. Apply the [authorization gate](../SKILL.md#7-decide-ask-report). |
 | `Evidence` | Verification evidence expected by change type (`references/verification.md`), scaled by `preferences.evidence` in `assets.yaml` (Precedence 2). |
 | `Checkpoints` | User-visible surfaces or taste choices that trigger a design checkpoint (`references/verification.md`). |
+
+Shared retro ledgers require v0.68.0 or later on every reader so `dispatch-exempt` and `dispatch-hold` stay out of implementer attempts.
 
 ### Retro policy
 
@@ -139,7 +141,7 @@ checks also accept historical ledger labels.
 
 ## Invalid policy
 
-Only the typed format is accepted; free-text `Models`, `High risk`, and `Known failures` values are errors. Run `orch.py policy --check` and follow its final line. Use defaults for invalid fields and tell the user once. The owner decides whether to convert existing policy.
+Only the typed format is accepted; free-text `Models`, `High risk`, and `Known failures` values are errors. Repair a reported `Retro.cap_exempt_severity` error before retrying the retro. When policy validation directs you to use defaults, tell the user once. The owner decides whether to convert existing policy.
 
 ## Precedence
 
