@@ -103,9 +103,12 @@ def _resume_plans_dir(path):
     path = os.path.expanduser(path)
     if not os.path.isdir(path):
         raise ValueError("pass an existing directory in --plans-dir")
+    absolute = os.path.abspath(path)
     if os.pardir in path.split(os.sep):
-        return os.path.realpath(path)
-    return os.path.abspath(path)
+        resolved = os.path.realpath(path)
+        if resolved != os.path.realpath(absolute):
+            return resolved
+    return absolute
 
 
 def _check_resume_plan(core, a, spec_path, assets):

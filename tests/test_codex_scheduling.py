@@ -168,6 +168,12 @@ class CodexScheduling(unittest.TestCase):
         args = shlex.split(runs.removeprefix("runs: "))
         self.assertEqual(args[args.index("--plans-dir") + 1], str(plans))
 
+        equivalent = self.root / "plans alias"
+        equivalent.symlink_to(plans, target_is_directory=True)
+        runs, *_ = self.schedule_resume("--plans-dir", "actual/../plans alias")
+        args = shlex.split(runs.removeprefix("runs: "))
+        self.assertEqual(args[args.index("--plans-dir") + 1], str(equivalent))
+
     def test_scheduled_resume_expands_and_checks_plans_dir_under_home(self):
         home = self.root / "custom home"
         home.mkdir()
