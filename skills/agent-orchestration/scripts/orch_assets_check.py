@@ -407,6 +407,7 @@ def _process_preference_errors(core, assets):
         ("retro.gate_manual_clear_ratio", core._preference(assets, "retro.gate_manual_clear_ratio"), core._RATIO, "number in [0, 1]"),
         ("retro.gate_min_resolved", core._preference(assets, "retro.gate_min_resolved"), core._POSITIVE_INT, "positive integer"),
         ("retro.min_gap_hours", core._preference(assets, "retro.min_gap_hours"), retro["min_gap_hours"], "non-negative integer"),
+        ("retro.cap_exempt_severity", core._preference(assets, "retro.cap_exempt_severity"), retro["cap_exempt_severity"], ", ".join(core.RETRO_CAP_EXEMPT)),
         ("retro.bypass_severity", core._preference(assets, "retro.bypass_severity"), retro["bypass_severity"], ", ".join(core.RETRO_BYPASS)),
     )
     board = ((f"board.{key}", value, core._BOARD_OPTIONS[key][1], core._BOARD_OPTIONS[key][2])

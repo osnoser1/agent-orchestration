@@ -297,7 +297,7 @@ class TestRetroDispatchLanes(_OrchCliFixture):
         out = self.cli(*args, "--paths", ".github/workflows", "--paths", "docs/a.md")
         self.assertIn("action: hold #24 (lane owner-decision) for the next batch", out)
         self.assertIn("--dispatch '#24' --paths .github/workflows docs/a.md", out)
-        self.assertEqual(len(self.rows()), 3)
+        self.assertEqual([row["event"] for row in self.rows()], ["dispatch"] * 3 + ["dispatch-hold"])
 
     def git(self, *args):
         return subprocess.run(

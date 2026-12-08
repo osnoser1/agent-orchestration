@@ -61,7 +61,7 @@ class TestRetroCheckCli(_OrchCliFixture):
 
     def test_rows_after_the_claim_cannot_be_filed(self):
         self.seed(friction(), start(), friction())
-        self.assertIn("from this claim's cutoff", self.file_("--rows", "3", want=1))
+        self.assertIn("from this claim's cutoff", self.file_("--rows", "3", "--severity", "P3", want=1))
 
     def test_claim_view_hides_later_rows(self):
         self.seed(friction(), start(), friction())
@@ -88,7 +88,7 @@ class TestRetroCheckCli(_OrchCliFixture):
 
     def test_row_ids_are_sorted_and_unique(self):
         self.seed(friction(), friction(), start())
-        self.file_("--rows", "2,1,2")
+        self.file_("--rows", "2,1,2", "--severity", "P3")
         self.assertEqual(self.rows()[-1]["rows"], [1, 2])
 
     def test_gate_friction_is_named_in_the_claim_action(self):
@@ -114,3 +114,73 @@ class TestRetroCheckCli(_OrchCliFixture):
         self.ledger.symlink_to(target)
         self.check("--dispatch", "a")
         self.assertTrue(Path(str(target) + ".retro.lock").exists())
+
+
+    def fill_cap(self):
+        self.write_assets("  retro: {max_groups_per_day: 1}\n")
+        self.check("--dispatch", "ordinary")
+
+    def test_critical_filing_and_dispatch_bypass_the_cap_once(self):
+        self.seed(friction(), start())
+        self.fill_cap()
+        self.assertIn("exempt from the daily cap", self.file_("--rows", "1", "--severity", "P0"))
+        self.file_("--issue", "#10")
+        self.assertIn("exempt from the daily cap", self.check("--dispatch", "#10"))
+        self.assertIn("already dispatched", self.check("--dispatch", "#10"))
+        events = [r for r in self.rows() if r["event"] == "dispatch-exempt"]
+        self.assertEqual([(r["ref"], r["severity"]) for r in events], [("#10", "P0")])
+        self.assertIn("groups: 1 retro group(s)", self.check("--dispatch", "#11"))
+
+    def test_owner_decision_takes_precedence_over_exemption(self):
+        self.seed(friction(), filing(issue="#10", severity="P0"))
+        self.fill_cap()
+        (self.root / "AGENTS.md").write_text('## Orchestration\n- Repo-name: demo-app\n- Retro lanes: {"default":"owner-decision"}\n', encoding="utf-8")
+        before = self.rows()
+        out = self.check("--dispatch", "#10", "--repo-dir", str(self.root))
+        self.assertIn("action: hold #10", out)
+        self.assertIn("obtain the owner's decision before dispatch", out)
+        self.assertEqual(self.rows(), before)
+
+    def test_missing_severity_holds_with_a_complete_retry_command(self):
+        self.seed(friction(severity="P1"), start())
+        out = self.file_("--rows", "1", want=1)
+        self.assertIn("orch.py retro-check --repo demo-app --file g1 --claim c1 --rows 1 --severity P1", out)
+        self.assertIn(f"--ledger {self.ledger}", out)
+        self.assertEqual(len(self.rows()), 2)
+
+    def test_cap_holds_are_listed_in_severity_order(self):
+        self.seed(filing("low", hours=30, issue="#1", severity="P3"),
+                  filing("high", hours=30, issue="#3", severity="P1"),
+                  filing("medium", hours=30, issue="#2", severity="P2"))
+        self.fill_cap()
+        for ref in ("#1", "#3", "#2"):
+            out = self.check("--dispatch", ref)
+        self.assertIn("cap holds in priority order: #3 (P1), #2 (P2), #1 (P3)", out.splitlines()[-1])
+
+    def test_legacy_filing_uses_highest_linked_severity(self):
+        self.seed(friction(severity="P2"), friction(severity="P0"),
+                  {**filing(hours=30, issue="#10"), "rows": [1, 2]})
+        self.fill_cap()
+        self.assertIn("exempt from the daily cap", self.check("--dispatch", "#10"))
+
+    def test_legacy_filing_without_priority_or_severity_is_p3(self):
+        row = friction()
+        del row["severity"]
+        self.seed(row, start(), filing(issue="#10"))
+        self.assertIn("already linked", self.file_())
+        self.write_assets("  retro: {max_groups_per_day: 1}\n")
+        self.assertIn("hold #11 for the next batch", self.check("--dispatch", "#11"))
+        action = self.check("--dispatch", "#12").splitlines()[-1]
+        self.assertIn("#11 (P3), #12 (P3)", action)
+        self.assertIn("action: dispatch #10", self.check("--dispatch", "#10"))
+
+    def test_repo_can_override_personal_exemption_threshold(self):
+        self.seed(filing("high", hours=30, issue="#10", severity="P1"),
+                  filing("critical", hours=30, issue="#11", severity="P0"))
+        self.fill_cap()
+        self.write_assets("  retro: {max_groups_per_day: 1, cap_exempt_severity: off}\n")
+        policy = self.root / "AGENTS.md"
+        policy.write_text('## Orchestration\n- Repo-name: demo-app\n- Retro: {"cap_exempt_severity":"high"}\n', encoding="utf-8")
+        self.assertIn("exempt from the daily cap", self.check("--repo-dir", str(self.root), "--dispatch", "#10"))
+        policy.write_text('## Orchestration\n- Repo-name: demo-app\n- Retro: {"cap_exempt_severity":"off"}\n', encoding="utf-8")
+        self.assertIn("hold #11", self.check("--repo-dir", str(self.root), "--dispatch", "#11"))

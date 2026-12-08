@@ -103,10 +103,10 @@ severity: P1 1
 category: tool-economy 1
   row 21: 2026-11-20T20:00:00+00:00 P1 tool-economy task-1: duplicate retro
 action: inspect this claim's unlinked friction and reserve each verified group before filing
-=== retro-check --repo running --claim fixture-claim --ledger <TMP>/ledger.jsonl --now 2026-11-20T21:00:00Z --file group-1 --rows 21
+=== retro-check --repo running --claim fixture-claim --ledger <TMP>/ledger.jsonl --now 2026-11-20T21:00:00Z --file group-1 --rows 21 --severity P3
 rc: 0
 action: file group-1, then record the issue with --file group-1 --claim <claim> --issue <ref>
-=== retro-check --repo running --claim fixture-claim --ledger <TMP>/ledger.jsonl --now 2026-11-20T21:00:00Z --file group-1 --rows 21 --full
+=== retro-check --repo running --claim fixture-claim --ledger <TMP>/ledger.jsonl --now 2026-11-20T21:00:00Z --file group-1 --rows 21 --severity P3 --full
 rc: 0
 action: file group-1, then record the issue with --file group-1 --claim <claim> --issue <ref>
 === retro-check --repo example --ledger <TMP>/ledger-daily.jsonl --assets <TMP>/ledger-daily.yaml --now 2026-11-20T21:00:00Z

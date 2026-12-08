@@ -153,7 +153,7 @@ def matrix():
     retro_check += [["retro-check", "--repo", "running", "--ledger", "<TMP>/ledger.jsonl", "--now", when]
                     for when in (NOW, "2026-11-21T02:30:00Z")]
     retro_check += [["retro-check", "--repo", "running", "--claim", "fixture-claim", "--ledger", "<TMP>/ledger.jsonl", "--now", NOW, *flags]
-                    for flags in ([], ["--file", "group-1", "--rows", "21"])]
+                    for flags in ([], ["--file", "group-1", "--rows", "21", "--severity", "P3"])]
     retro_check.append(["retro-check", "--repo", "example", "--ledger", "<TMP>/ledger-daily.jsonl",
                         "--assets", "<TMP>/ledger-daily.yaml", "--now", NOW])
     tick = [["tick", "<TMP>/worker.threads.json", "--now", when] for when in (NOW, "2026-11-21T02:30:00Z")]
