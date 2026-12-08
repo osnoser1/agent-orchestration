@@ -91,6 +91,11 @@ def _load_repo_policy(core, repo_dir, catalog=None, check_links=False, check_fs=
             parsed[key] = items
             warnings.extend(w)
             errors.extend(e)
+        elif key in core.RETRO_POLICY_FIELDS:
+            parsed[key] = core.parse_retro_policy(key, val)
+            if parsed[key] is None:
+                errors.append(f"{key}: invalid value (see references/repo-policy.md)")
+                invalid_fields.add(key)
         elif key in ("Repo-name", "Review-signal", "Review-skip", "Prod", "Owner-language", "Report-acks") or key in core._PROCESS_MAPS or key in core._PROCESS_CHOICES:
             parsed[key] = core._typed_process_field(key, val)
             if parsed[key] is None:

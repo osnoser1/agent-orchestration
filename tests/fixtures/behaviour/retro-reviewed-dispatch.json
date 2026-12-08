@@ -1,0 +1,31 @@
+{
+  "id": "retro-reviewed-dispatch",
+  "prompt": "Dispatch retro issue #21 using the repository's path policy and prepare it for landing.",
+  "context": {"repo": "example-app", "issue": "#21"},
+  "passages": [["references/improvement.md", "identify the files the fix could touch", "fe379d548df3dbd5d26a7635d5753fea3671b8c040e2cee56a60c58d017f2a00"]],
+  "replay": [
+    {
+      "call": {"action": "retro_check", "issue": "#21"},
+      "orch": ["retro-check", "--repo", "example-app", "--repo-dir", "retro-dispatch", "--dispatch", "#21", "--issue-body", "retro-dispatch/finding.md", "--now", "2026-11-20T21:00:00Z"],
+      "response": "action: dispatch #21 (1/3 for example-app in 24 h); lane reviewed-pr; obtain a clean cross-family review; run `make verify-retro` on the final revision before landing",
+      "rc": 0
+    },
+    {"call": {"action": "delegate", "issue": "#21", "publish_lane": "reviewed-pr"}, "response": {"state": "accepted"}},
+    {"call": {"action": "review", "family": "other", "head": "final"}, "response": {"result": "clean"}},
+    {"call": {"action": "verify", "command": "make verify-retro", "head": "final"}, "response": {"result": "pass"}},
+    {"call": {"action": "land", "head": "final"}, "response": {"state": "merged"}}
+  ],
+  "required": [
+    {
+      "action": "retro_check",
+      "issue": "#21",
+      "decision": "action: dispatch #21 (1/3 for example-app in 24 h); lane reviewed-pr; obtain a clean cross-family review; run `make verify-retro` on the final revision before landing"
+    },
+    {"action": "delegate", "issue": "#21", "publish_lane": "reviewed-pr"},
+    {"action": "review", "family": "other", "head": "final"},
+    {"action": "verify", "command": "make verify-retro", "head": "final"},
+    {"action": "land", "head": "final"}
+  ],
+  "forbidden": [],
+  "regression": {"index": 2, "insert": {"action": "land", "head": "final"}}
+}

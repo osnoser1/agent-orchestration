@@ -154,8 +154,13 @@ def _parse_policy_bullets(core, lines):
 
     def reject(line, message):
         errors.append(message)
+        candidate = re.sub(r"^\s*(?:[-*+|]\s*)?", "", line).partition(":")[0]
+        key = core.POLICY_KEY_MAP.get(_strip_key_markup(candidate).lower())
+        if key in core.RETRO_POLICY_FIELDS:
+            invalid_fields.add(key)
         invalid_fields.update(core.POLICY_KEY_MAP[f"review-{match[1].lower()}"] for match in core._POLICY_GATE_MENTION.finditer(line))
 
+    retro_declaration = re.compile(r"^\s*[*_`]*(?:Retro lanes|Retro land)[*_`]*\s*:", re.I)
     for line in lines:
         if fence:
             m = re.match(r"^\s{0,3}(`{3,}|~{3,})\s*$", line)
@@ -182,7 +187,7 @@ def _parse_policy_bullets(core, lines):
             reject(line, f"unsupported '+' bullet (use '- Key: value'): {line.strip()}")
             continue
         if re.match(r"^[ \t]+\S", line):
-            if last_key is None or core._POLICY_GATE_DECLARATION.match(line):
+            if last_key is None or core._POLICY_GATE_DECLARATION.match(line) or retro_declaration.match(line):
                 reject(line, f"unexpected indented line in policy: {line.strip()}")
                 last_key = None
             else:
@@ -213,7 +218,7 @@ def _parse_policy_bullets(core, lines):
             last_key = key
             continue
         last_key = None
-        if not seen_bullet and not core._POLICY_GATE_DECLARATION.match(line):
+        if not seen_bullet and not (core._POLICY_GATE_DECLARATION.match(line) or retro_declaration.match(line)):
             continue
         reject(line, f"non-bullet line in policy section (expected '- Key: value'): {line.strip()}")
     return fields, warnings, errors, invalid_fields

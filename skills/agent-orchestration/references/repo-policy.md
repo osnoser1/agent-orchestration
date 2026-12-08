@@ -34,6 +34,8 @@ Use one `- Key: value` bullet per field. Follow the [example](#example), then ru
 | `Prod-window-override` | `ask` or `allow` | Set policy for shortening a production observation window. |
 | `Owner-language` | language tag, e.g. `es` | Set the repo’s reporting language. |
 | `Report-acks` | `true` or `false` | See the skill’s reporting procedure. |
+| `Retro lanes` | JSON object mapping repo-relative globs and optional `default` to `direct`, `reviewed-pr`, or `owner-decision` | Run [retro dispatch](improvement.md#friction-and-the-retro-loop). The default falls back to `preferences.retro.default_lane` (`reviewed-pr`). |
+| `Retro land` | Verification command, optionally in backticks | Verify the final PR revision. Use trusted policy and fill any command placeholders with the live landing inputs. |
 | `Retro` | JSON object with `max_groups_per_day` (positive integer), `min_gap_hours` (nonnegative integer), `bypass_severity` (`critical`, `high`, `medium`, `low`, `off`), `gate_manual_clear_ratio` (0–1), and `gate_min_resolved` (positive integer), all optional | Configure the [retro loop](improvement.md#friction-and-the-retro-loop) and [gate friction](improvement.md#gate-friction). |
 
 ### Descriptive fields
@@ -47,9 +49,6 @@ Use one `- Key: value` bullet per field. Follow the [example](#example), then ru
 | `Conversations` | Use `ask` or `allow` for top-level launches. Apply the [authorization gate](../SKILL.md#7-decide-ask-report). |
 | `Evidence` | Verification evidence expected by change type (`references/verification.md`), scaled by `preferences.evidence` in `assets.yaml` (Precedence 2). |
 | `Checkpoints` | User-visible surfaces or taste choices that trigger a design checkpoint (`references/verification.md`). |
-| `Retro land` | Command that re-checks a `retro` issue's PR against its label's `<lane>` on the SHA to be queued or merged and returns the lane and verifier to apply (`references/improvement.md`). |
-
-Add the `Retro land` line only after the repo's agents and CI run agent-orchestration v0.25.0 or later: earlier `orch.py policy --check` rejects it as an unknown key.
 
 ### Board settings
 
@@ -160,5 +159,6 @@ Repository policy for the agent-orchestration skill; it overrides the skill's de
 - Evidence: UI changes → screenshots; API changes → red→green integration tests
 - Checkpoints: new screens and public CLI flags
 - Known failures: /forge (?:502|503)|lost runner/ => rerun; /lockfile corrupt/ => `rm -rf node_modules && npm ci`
-- Retro land: `make retro-verify LANE=<lane>` on the PR's final HEAD
+- Retro lanes: {"default": "reviewed-pr", "db/migrations/**": "owner-decision"}
+- Retro land: `make retro-verify`
 ```

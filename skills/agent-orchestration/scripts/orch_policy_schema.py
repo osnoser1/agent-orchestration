@@ -1,6 +1,8 @@
 """Repository policy fields, defaults, and validators."""
 
+import json
 import re
+import shlex
 
 
 POLICY_KEYS = (
@@ -16,6 +18,7 @@ POLICY_KEYS = (
     "Checkpoints",
     "Known failures",
     "Retro land",
+    "Retro lanes",
     "Repo-name",
     "Ledger",
     "Usage",
@@ -49,6 +52,44 @@ _POLICY_GATE_MENTION = re.compile(_POLICY_GATE_NAME, re.I)
 _POLICY_GATE_DECLARATION = re.compile(r"^\s*(?:\|\s*)?[*_`]*" + _POLICY_GATE_NAME + r"[*_`]*\s*[:|]", re.I)
 POLICY_LINK_RE = re.compile(r"!?\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
 POLICY_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
+
+
+RETRO_LANES = ("direct", "reviewed-pr", "owner-decision")
+RETRO_DEFAULT_LANE = "reviewed-pr"
+RETRO_POLICY_FIELDS = ("Retro lanes", "Retro land")
+
+
+def parse_retro_policy(core, key, raw):
+    if key == "Retro land":
+        # Existing policies may follow the code span with directions for the verifier.
+        match = re.fullmatch(r"`([^`]+)`(?: +[^`]+)?", raw)
+        command = match[1].strip() if match else raw
+        try:
+            argv = shlex.split(command)
+        except ValueError:
+            return None
+        return command if command.isprintable() and "`" not in command and argv and argv[0] else None
+
+    def unique_rules(pairs):
+        rules = dict(pairs)
+        if len(rules) != len(pairs):
+            raise ValueError("duplicate retro lane glob")
+        return rules
+
+    try:
+        rules = json.loads(raw, object_pairs_hook=unique_rules)
+        if not isinstance(rules, dict) or any(lane not in RETRO_LANES for lane in rules.values()):
+            return None
+        for glob in rules.keys() - {"default"}:
+            if not glob or "\\" in glob or not glob.isprintable():
+                return None
+            matches, _, errors = core._parse_high_risk_field(glob, None, check_fs=False)
+            if errors or matches != [{"kind": "glob", "value": glob}]:
+                return None
+            core._glob_re(glob.removeprefix("./"))
+    except (ValueError, re.error, RecursionError):
+        return None
+    return rules
 
 
 def policy_bindings(core):
@@ -175,6 +216,10 @@ def policy_bindings(core):
 
     return {
         "POLICY_KEYS": POLICY_KEYS,
+        "RETRO_POLICY_FIELDS": RETRO_POLICY_FIELDS,
+        "RETRO_DEFAULT_LANE": RETRO_DEFAULT_LANE,
+        "RETRO_LANES": RETRO_LANES,
+        "parse_retro_policy": lambda key, raw: parse_retro_policy(core, key, raw),
         "POLICY_KEY_MAP": POLICY_KEY_MAP,
         "REVIEW_GATE_FIELDS": REVIEW_GATE_FIELDS,
         "_POLICY_GATE_NAME": _POLICY_GATE_NAME,
