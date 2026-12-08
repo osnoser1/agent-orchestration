@@ -1,5 +1,15 @@
 # Orchestrator changelog
 
+## 0.67.0
+
+- Show the generic repair action when tier floor errors appear alongside other asset errors.
+- Print the full ledger path when an escalation cannot be recorded.
+- Report a repair action for non-mapping assets files instead of crashing while reading or updating them.
+- Validate the launch spec and any referenced plan before rendering a scheduled Codex resume.
+- Classify retro dispatches by repository paths and recheck the final PR diff before applying the required review, owner decision, or landing verifier.
+- Restore Codex quota reset detection when expired windows contain a usage value, even if it is unreadable.
+- Skip malformed quota observations from Codex, Claude, and Antigravity, and report invalid configured group names, percentages, and model lists in `check` and `probe`.
+
 ## 0.66.1
 
 - Report a missing Current state section, malformed tier floor overrides, and escalation ledger write failures with the repair to make before retrying.
