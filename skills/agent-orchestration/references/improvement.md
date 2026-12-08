@@ -21,7 +21,17 @@ Reach this section when a child reports obstacles, a delegation or child fails (
 3. **Run the retro**: use [the current retro prompt](../assets/retro-prompt.md) in a fresh session for each scheduled run where supported (T3 Code uses `freshSession: true` and `bindToCurrentThread: false`). The prompt applies the start and claim guard in every harness. File one issue per verified group with evidence, fix, and `retro` and `retro:<lane>` labels. An `upstream` tracking issue needs owner approval before upstream filing.
 4. **Dispatch the issues**: run `python3 scripts/orch.py retro-check --repo <name> --dispatch <issue>` with the repo-relative paths from the finding or a Markdown file containing its `Files` section (see `retro-check --help`). If the issue omits paths, identify the files the fix could touch. Use the same issue ref at filing and dispatch, follow the `action:` line, and include the publish lane in the brief. Apply owner decisions to the scope they authorize.
 
-   **Legacy repositories**: when the action points back to these steps, apply the issue's legacy label before dispatch. To adopt path-based dispatch, add [`Retro lanes`](repo-policy.md#typed-fields).
+   **Path-based lanes**: label the issue and its PR with the applicable lane. Use the repository's `PR` and `Land` workflow for publication and landing.
+
+   | Lane | Label | Authorization |
+   |---|---|---|
+   | `direct` | `retro:direct` | Implement and publish through the ordinary PR workflow. Land through the repo's `Land` process after verification. |
+   | `reviewed-pr` | `retro:reviewed-pr` | Implement and publish a PR. Obtain a clean cross-family review before landing. |
+   | `owner-decision` | `retro:owner-decision` | Ask the owner before dispatch. Implement, publish, and land only within the owner's authorization. |
+
+   **Final-revision check**: before queueing or merging a path-based retro PR, fetch the target base and the PR head. Run `orch.py retro-check --repo NAME --landing-lane DISPATCH_LANE --base BASE_SHA --head HEAD_SHA` from the checkout and follow its `action:` line. Pass the lane recorded at dispatch and repeat the check if the base or head changes. It reclassifies the committed diff with the trusted base policy, keeps the stricter lane, and leaves the daily cap untouched. Apply the resulting label and review requirement, and run the printed verifier on the same head. For an owner hold, get authorization for that exact range before applying the verifier and the repository's landing process.
+
+   **Legacy repositories**: when the dispatch action points back to these steps, apply the issue's legacy label before dispatch. To adopt path-based dispatch, add [`Retro lanes`](repo-policy.md#retro-policy).
 
    | Lane | Publish and land |
    |---|---|
@@ -36,7 +46,7 @@ Reach this section when a child reports obstacles, a delegation or child fails (
 
    Triage the out-of-scope issues children filed (`references/brief-template.md`) into the next batch.
 
-*Done when*: friction is logged, each batch close passed `retro-check`, and each retro has a claim with linked issues and retained deferred rows. Each dispatch passed `retro-check --dispatch`. Lands passed the applicable verifier on their final SHA. `pr-only` and `confirm` PRs stopped ready with `hold`, and out-of-scope issues sit in the next batch.
+*Done when*: friction is logged, each batch close passed `retro-check`, and each retro has a claim with linked issues and retained deferred rows. Each dispatch passed `retro-check --dispatch`. Lands passed the final-revision check and verifier for their lane. `pr-only` and `confirm` PRs stopped ready with `hold`, and out-of-scope issues sit in the next batch.
 
 ## Gate friction
 

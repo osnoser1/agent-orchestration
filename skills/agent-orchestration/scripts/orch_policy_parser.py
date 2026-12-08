@@ -156,11 +156,11 @@ def _parse_policy_bullets(core, lines):
         errors.append(message)
         candidate = re.sub(r"^\s*(?:[-*+|]\s*)?", "", line).partition(":")[0]
         key = core.POLICY_KEY_MAP.get(_strip_key_markup(candidate).lower())
-        if key in core.RETRO_POLICY_FIELDS:
+        if key in (*core.RETRO_POLICY_FIELDS, "High risk"):
             invalid_fields.add(key)
         invalid_fields.update(core.POLICY_KEY_MAP[f"review-{match[1].lower()}"] for match in core._POLICY_GATE_MENTION.finditer(line))
 
-    retro_declaration = re.compile(r"^\s*[*_`]*(?:Retro lanes|Retro land)[*_`]*\s*:", re.I)
+    retro_declaration = re.compile(r"^\s*[*_`]*Retro lanes[*_`]*\s*:", re.I)
     for line in lines:
         if fence:
             m = re.match(r"^\s{0,3}(`{3,}|~{3,})\s*$", line)

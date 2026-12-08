@@ -34,8 +34,7 @@ Use one `- Key: value` bullet per field. Follow the [example](#example), then ru
 | `Prod-window-override` | `ask` or `allow` | Set policy for shortening a production observation window. |
 | `Owner-language` | language tag, e.g. `es` | Set the repo’s reporting language. |
 | `Report-acks` | `true` or `false` | See the skill’s reporting procedure. |
-| `Retro lanes` | JSON object mapping repo-relative globs and optional `default` to `direct`, `reviewed-pr`, or `owner-decision` | Run [retro dispatch](improvement.md#friction-and-the-retro-loop). The default falls back to `preferences.retro.default_lane` (`reviewed-pr`). |
-| `Retro land` | Verification command, optionally in backticks | Verify the final PR revision. Use trusted policy and fill any command placeholders with the live landing inputs. |
+| `Retro lanes` | JSON object mapping repo-relative globs and optional `default` to `direct`, `reviewed-pr`, or `owner-decision` | See [retro policy](#retro-policy) for the minimum version, matching, and defaults. |
 | `Retro` | JSON object with `max_groups_per_day` (positive integer), `min_gap_hours` (nonnegative integer), `bypass_severity` (`critical`, `high`, `medium`, `low`, `off`), `gate_manual_clear_ratio` (0–1), and `gate_min_resolved` (positive integer), all optional | Configure the [retro loop](improvement.md#friction-and-the-retro-loop) and [gate friction](improvement.md#gate-friction). |
 
 ### Descriptive fields
@@ -46,9 +45,17 @@ Use one `- Key: value` bullet per field. Follow the [example](#example), then ru
 | `Review` | Review skills or checklists the reviewer must apply (named explicitly in review briefs). |
 | `PR` | Skill or workflow used to open or update pull requests (named explicitly in PR briefs). |
 | `Land` | Adapter or documented process that consumes the [landing receipt](#landing-adapter) to queue or merge. |
+| `Retro land` | Free-text directions for legacy verification, or a verification command when `Retro lanes` is declared. See [retro policy](#retro-policy). |
 | `Conversations` | Use `ask` or `allow` for top-level launches. Apply the [authorization gate](../SKILL.md#7-decide-ask-report). |
 | `Evidence` | Verification evidence expected by change type (`references/verification.md`), scaled by `preferences.evidence` in `assets.yaml` (Precedence 2). |
 | `Checkpoints` | User-visible surfaces or taste choices that trigger a design checkpoint (`references/verification.md`). |
+
+### Retro policy
+
+- **Adopt**: require agent-orchestration v0.67.0 or later before adding `Retro lanes`. Older versions treat it as an unknown key, so receipt-backed `land-check` holds every PR governed by that base policy. Legacy `Retro land` requires v0.25.0 or later.
+- **Classify**: the strictest matching path rule wins in the order `direct`, `reviewed-pr`, `owner-decision`. Files or directories matching a `High risk` glob or `source:` entry have a floor of `reviewed-pr`. The fallback is the repository's `default` lane, then `preferences.retro.default_lane` (`reviewed-pr`).
+- **Supply paths**: pass `--paths` or a Markdown `--issue-body` with one repo-relative path per bullet under `Files`. Write a plain path without spaces or wrap the path in a code span. After a code span, introduce an explanation with a spaced dash. Pass an empty `--paths` for a pathless finding.
+- **Verify**: with `Retro lanes`, set `Retro land` to the final-PR verification command, optionally in backticks. Use trusted policy and fill placeholders with the live landing inputs. With legacy lanes, the free-text directions describe how to obtain the final-SHA lane and verifier. Follow the applicable [retro landing steps](improvement.md#friction-and-the-retro-loop).
 
 ### Board settings
 

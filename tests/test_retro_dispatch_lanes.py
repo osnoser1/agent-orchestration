@@ -1,4 +1,5 @@
 import json
+import subprocess
 
 from tests._isolation import isolate_module, run_cli
 from tests._orch_test_support import CLI_NOW, ORCH, _OrchCliFixture
@@ -71,9 +72,13 @@ class TestRetroDispatchLanes(_OrchCliFixture):
         for rules, verifier, invalid_key in (
             ({"src/**": ["direct"]}, "make verify", "Retro lanes"),
             ({"[z-a]": "direct"}, "make verify", "Retro lanes"),
+            ({"../other/**": "direct"}, "make verify", "Retro lanes"),
+            ({"/etc/**": "direct"}, "make verify", "Retro lanes"),
             ('{"**": "owner-decision", "**": "direct"}', "make verify", "Retro lanes"),
             ({"default": "unreviewed"}, "make verify", "Retro lanes"),
             ({}, "`make 'unterminated`", "Retro land"),
+            ({}, "Run `make verify` on the PR head", "Retro land"),
+            ({}, "`make verify` on the PR head", "Retro land"),
         ):
             with self.subTest(rules=rules, verifier=verifier):
                 args = self.policy(rules, verifier)
@@ -95,7 +100,6 @@ class TestRetroDispatchLanes(_OrchCliFixture):
         args = self.policy({"deploy/**": "owner-decision", "docs/**": "direct"})
         body = self.root / "issue.md"
         body.write_text("# Finding\n## Files\n- `docs/setup guide.md` — update instructions\n"
-                        "```markdown\n- deploy/example.yml\n```\n"
                         "## Evidence\n- deploy/production.yml\n", encoding="utf-8")
         self.assertIn("lane direct", self.cli(*args, "--issue-body", str(body)))
         self.assertIn("lane owner-decision", self.cli(*args, "--issue-body", str(body), "--paths", "deploy/prod.yml"))
@@ -129,3 +133,162 @@ class TestRetroDispatchLanes(_OrchCliFixture):
         out = self.rejected_dispatch(*self.policy({}))
         self.assertIn("error: invalid preferences.retro.default_lane", out)
         self.assertIn("action: fix preferences.retro.default_lane and run orch.py check", out)
+
+    def test_legacy_verifier_text_and_layout_remain_valid(self):
+        policy = self.root / "AGENTS.md"
+        policy.write_text(
+            "## Orchestration\nRetro land: see the legacy instructions\n"
+            "- Repo-name: demo-app\n- Retro land: Run `make retro-verify` on the PR head\n"
+            "  Retro land: include the resulting lane in the report\n", encoding="utf-8",
+        )
+        self.assertIn("Run `make retro-verify` on the PR head Retro land:", self.cli(
+            "policy", "--check", "--full", flags=("--assets", str(self.assets)),
+        ))
+        self.assertIn("Steps 2-5", self.cli("retro-check", "--repo", "demo-app", "--dispatch", "#21"))
+        self.assertIn("apply the repository workflow", self.cli(
+            "prod-check", "--target", "local/demo", flags=("--assets", str(self.assets), "--now", CLI_NOW),
+        ))
+        self.git("init", "-q")
+        base = self.commit_policy()
+        self.git("update-ref", "refs/remotes/origin/main", base)
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+        self.assertIn("action: land now", self.cli("land-check", "--ref", "PR-21", "--risk", "low"))
+
+    def test_high_risk_paths_raise_the_lane_floor(self):
+        args = self.policy({"default": "direct", ".github/**": "direct"})
+        with (self.root / "AGENTS.md").open("a", encoding="utf-8") as policy:
+            policy.write("- High risk: migrations/**; .github/workflows/**; source:scripts/auth.ts\n")
+        for path in ("migrations/001.sql", ".github/workflows/ci.yml", "scripts/auth.ts", "scripts"):
+            with self.subTest(path=path):
+                self.assertIn("lane reviewed-pr", self.cli(*args, "--paths", path))
+        self.assertIn("lane direct", self.cli(*args, "--paths", "src/orders.py"))
+
+    def test_invalid_high_risk_policy_refuses_dispatch(self):
+        for declaration in ("- High risk: /absolute/**", "- High risk: [z-a]", "+ High risk: migrations/**"):
+            with self.subTest(declaration=declaration):
+                args = self.policy({"default": "direct"})
+                with (self.root / "AGENTS.md").open("a", encoding="utf-8") as policy:
+                    policy.write(declaration + "\n")
+                out = self.rejected_dispatch(*args, "--paths", "src/orders.py")
+                self.assertIn("error: invalid retro policy in AGENTS.md (High risk)", out)
+
+    def test_ambiguous_files_require_explicit_paths_without_counting(self):
+        args = self.policy({"default": "direct", "tools/pinned-rules.json": "owner-decision"})
+        body = self.root / "issue.md"
+        for malformed in (
+            "- tools/pinned-rules.json — relax a rule",
+            "- `docs/a.md`, `.github/workflows/ci.yml`",
+            "- Update `tools/pinned-rules.json`",
+            "- **tools/pinned-rules.json**",
+            "- __tools/pinned-rules.json__",
+            "- [rules](tools/pinned-rules.json)",
+            "```text\ntools/pinned-rules.json\n```",
+            "    tools/pinned-rules.json",
+        ):
+            with self.subTest(malformed=malformed):
+                body.write_text(f"## Files\n- docs/a.md\n{malformed}\n", encoding="utf-8")
+                out = self.rejected_dispatch(*args, "--issue-body", str(body))
+                self.assertIn("error: ambiguous Files", out)
+                self.assertIn("--paths <path...>", out)
+
+    def test_html_comments_do_not_shadow_files(self):
+        args = self.policy({"default": "direct", "tools/pinned-rules.json": "owner-decision"})
+        body = self.root / "issue.md"
+        body.write_text("<!--\n## Files\n- docs/a.md\n-->\n## Summary\n"
+                        "## Files ##\n<!-- Describe files. -->\n- tools/pinned-rules.json\n", encoding="utf-8")
+        self.assertIn("lane owner-decision", self.cli(*args, "--issue-body", str(body)))
+
+    def test_long_whitespace_in_headings_respects_a_time_bound(self):
+        args = self.policy({"default": "direct", "tools/pinned-rules.json": "owner-decision"})
+        body = self.root / "issue.md"
+        body.write_text("## Summary" + " " * 4096 + "x\n## Files\n- tools/pinned-rules.json\n", encoding="utf-8")
+        result = run_cli(ORCH, *args, "--issue-body", str(body), "--assets", str(self.assets),
+                         "--ledger", str(self.ledger), "--now", CLI_NOW,
+                         cwd=self.root, capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("lane owner-decision", result.stdout)
+
+    def test_directory_paths_cover_descendant_rules(self):
+        args = self.policy({"default": "direct", ".github/workflows/**": "owner-decision",
+                            "tools/pinned-rules.json": "reviewed-pr"})
+        for path, lane in ((".github/workflows", "owner-decision"), (".github/workflows/", "owner-decision"),
+                           ("tools/", "reviewed-pr"), ("tools", "reviewed-pr")):
+            with self.subTest(path=path):
+                self.assertIn(f"lane {lane}", self.cli(*args, "--paths", path))
+
+    def test_repeated_paths_accumulate_and_first_owner_dispatch_holds(self):
+        args = self.policy({"default": "direct", "tools/pinned-rules.json": "owner-decision"})
+        out = self.cli(*args, "--paths", "tools/pinned-rules.json", "--paths", "docs/a.md")
+        self.assertIn("action: hold #21 (1/3 for demo-app in 24 h); lane owner-decision", out)
+        self.assertIn("obtain the owner's decision before dispatch", out)
+
+    def test_rejects_parent_and_absolute_paths(self):
+        args = self.policy({"default": "direct"})
+        for path in ("../other.md", "tools/../rules.json", "/tmp/rules.json", r"C:\rules.json"):
+            with self.subTest(path=path):
+                out = self.rejected_dispatch(*args, "--paths", path)
+                self.assertIn("error: dispatch paths must be repository-relative", out)
+                self.assertIn("--paths <repo-relative-path...>", out)
+
+    def test_cap_hold_keeps_the_lane_and_all_retry_paths(self):
+        args = self.policy({"default": "direct", ".github/workflows/**": "owner-decision"}, ref="#24")
+        for ref in ("#21", "#22", "#23"):
+            self.cli("retro-check", "--repo", "demo-app", "--dispatch", ref, "--paths", "docs/a.md")
+        out = self.cli(*args, "--paths", ".github/workflows", "--paths", "docs/a.md")
+        self.assertIn("action: hold #24 (lane owner-decision) for the next batch", out)
+        self.assertIn("--dispatch '#24' --paths .github/workflows docs/a.md", out)
+        self.assertEqual(len(self.rows()), 3)
+
+    def git(self, *args):
+        return subprocess.run(
+            ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", *args],
+            cwd=self.root, capture_output=True, text=True, check=True, timeout=10,
+        ).stdout.strip()
+
+    def commit_policy(self):
+        self.git("add", "AGENTS.md")
+        self.git("commit", "-qm", "Base")
+        return self.git("rev-parse", "HEAD")
+
+    def test_landing_reclassifies_final_git_diff_with_base_policy_without_counting(self):
+        args = self.policy({"default": "direct", ".github/workflows/**": "owner-decision"})
+        self.git("init", "-q")
+        base = self.commit_policy()
+        self.assertIn("lane direct", self.cli(*args, "--paths", "docs/a.md"))
+        original = self.ledger.read_bytes()
+        self.policy({"default": "direct"}, verifier="make untrusted")
+        path = self.root / ".github/workflows/ci.yml"
+        path.parent.mkdir(parents=True)
+        path.write_text("name: CI\n", encoding="utf-8")
+        self.git("add", "AGENTS.md", ".github/workflows/ci.yml")
+        self.git("commit", "-qm", "Unexpected policy and workflow changes")
+        head = self.git("rev-parse", "HEAD")
+        out = self.cli("retro-check", "--repo", "demo-app", "--landing-lane", "direct",
+                       "--base", base, "--head", head, want=3)
+        self.assertIn(f"hold landing; lane owner-decision for {base}..{head}", out)
+        self.assertIn("run `make verify-retro` on this final revision", out)
+        self.assertEqual(self.ledger.read_bytes(), original)
+
+    def test_landing_keeps_a_stricter_dispatch_lane_even_with_a_full_cap(self):
+        self.policy({"default": "direct"})
+        self.git("init", "-q")
+        base = self.commit_policy()
+        self.git("commit", "--allow-empty", "-qm", "Final")
+        head = self.git("rev-parse", "HEAD")
+        self.seed(*({"event": "dispatch", "repo": "demo-app", "ts": CLI_NOW, "ref": f"#{n}"} for n in range(3)))
+        original = self.ledger.read_bytes()
+        out = self.cli("retro-check", "--repo", "demo-app", "--landing-lane", "reviewed-pr",
+                       "--base", base, "--head", head)
+        self.assertIn(f"lane reviewed-pr for {base}..{head}; obtain a clean cross-family review", out)
+        self.assertEqual(self.ledger.read_bytes(), original)
+
+    def test_landing_holds_without_a_trusted_verifier_or_exact_range(self):
+        self.policy({"default": "direct"}, verifier=None)
+        self.git("init", "-q")
+        base = self.commit_policy()
+        args = ("retro-check", "--repo", "demo-app", "--landing-lane", "direct", "--base", base)
+        out = self.cli(*args, "--head", base, want=3)
+        self.assertIn("configure Retro lanes and Retro land in the trusted base", out)
+        out = self.cli(*args, "--head", "HEAD", want=3)
+        self.assertIn("pass fetched commit SHAs", out)
+        self.assertFalse(self.ledger.exists())

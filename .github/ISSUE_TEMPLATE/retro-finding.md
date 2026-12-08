@@ -50,5 +50,6 @@ Describe the rule, script, template, or catalog adjustment that would prevent th
 
 ## Files
 
-<!-- List repo-relative paths as bullets. Use a code span for a path followed by an explanation. -->
-- e.g. `skills/agent-orchestration/catalog.yaml`
+<!-- List one repo-relative path per bullet. For example:
+- `skills/agent-orchestration/catalog.yaml` — update the benchmark evidence
+-->

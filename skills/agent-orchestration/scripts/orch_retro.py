@@ -71,8 +71,16 @@ def _retro_policy(core, a, repo, aliases, *, dispatch=False):
     if explicit is None and core._log_repo(None, aliases, root) != repo:
         return {}
     policy = core._load_repo_policy(root, check_fs=False)
+    return _checked_retro_policy(core, a, root, policy, strict=dispatch)
+
+
+def _checked_retro_policy(core, a, root, policy, *, strict):
     invalid = policy["invalid_fields"].intersection(core.RETRO_POLICY_FIELDS)
-    if dispatch and (invalid or policy.get("read_error")):
+    if "Retro lanes" not in policy["fields"]:
+        invalid.discard("Retro land")
+    elif "High risk" in policy["invalid_fields"]:
+        invalid.add("High risk")
+    if strict and (invalid or policy.get("read_error")):
         print(f"error: invalid retro policy in {policy['source_rel']} ({', '.join(sorted(invalid)) or 'unreadable'})")
         command = core._orch_command(a, "policy", "--check", "--repo", root)
         core._action(f"fix the retro policy and run {command}")
@@ -157,25 +165,40 @@ def _retro_cap_until(recent, cap):
 def _retro_issue_paths(issue_body):
     level = fence = None
     paths = []
-    for line in Path(issue_body).read_text(encoding="utf-8-sig").splitlines():
+    body = Path(issue_body).read_text(encoding="utf-8-sig")
+    for line in re.sub(r"<!--.*?(?:-->|\Z)", "", body, flags=re.S).splitlines():
         if fence:
-            closing = re.fullmatch(r" {0,3}(`{3,}|~{3,})[ 	]*", line)
+            closing = re.fullmatch(r" {0,3}(`{3,}|~{3,})[ \t]*", line)
             if closing and closing[1][0] == fence[0] and len(closing[1]) >= len(fence):
                 fence = None
             continue
         if opening := re.match(r" {0,3}(`{3,}|~{3,})", line):
+            if level is not None:
+                raise ValueError("code fence in Files")
             fence = opening[1]
             continue
-        if heading := re.fullmatch(r" {0,3}(#{1,6}) +(.+?) *#* *", line):
+        heading = re.match(r" {0,3}(#{1,6})[ \t]+", line)
+        if heading:
             depth = len(heading[1])
             if level is not None and depth <= level:
                 break
-            if level is None and heading[2].casefold() == "files":
+            title = line[heading.end():].rstrip().rstrip("#").rstrip()
+            if level is None and title.casefold() == "files":
                 level = depth
-        elif level is not None and (item := re.match(r"^\s*(?:[-*+]|\d+[.)]) +(.+)", line)):
-            text = item[1].strip()
-            code = re.match(r"^`([^`]+)`(?:\s|$)", text)
-            paths.append(code[1] if code else text)
+                continue
+        if level is None or not line.strip():
+            continue
+        item = re.fullmatch(r" {0,3}(?:[-*+]|\d+[.)])[ \t]+(.+)", line)
+        if item:
+            value = item[1].strip()
+            code = re.fullmatch(r"`([^`]+)`(?: +(?:—|–|-) +[^`]+)?", value)
+            if code:
+                paths.append(code[1])
+                continue
+            if re.fullmatch(r"[^\s`*\[\]<>|]+", value) and not (value.startswith("_") and value.endswith("_")):
+                paths.append(value)
+                continue
+        raise ValueError("ambiguous path in Files")
     return paths
 
 
@@ -184,7 +207,20 @@ def _retro_dispatch_command(core, a, *args, preserve=()):
                               preserve=("repo_dir", "assets", "ledger", *preserve))
 
 
-def _retro_lane(core, a, policy, assets):
+def _retro_risk_paths(policy):
+    rules = policy.get("High risk", [])
+    return ([rule["value"].removeprefix("./") for rule in rules if rule["kind"] == "glob"],
+            {rule["value"].removeprefix("./") for rule in rules if rule["kind"] == "source"})
+
+
+def _retro_path_matches(core, paths, globs, sources=()):
+    patterns = [core._glob_re(glob) for glob in globs]
+    return any(path in sources or any(pattern.fullmatch(path) for pattern in patterns)
+               or core._landing_check._gitlink_is_high_risk(core, path, globs, sources)
+               for path in paths)
+
+
+def _retro_classify_paths(core, policy, assets, paths):
     rules = policy["Retro lanes"]
     default = rules.get("default")
     if default is None:
@@ -192,13 +228,19 @@ def _retro_lane(core, a, policy, assets):
         if "retro" in core._invalid_preference_namespaces(assets):
             default = None
     if default not in core.RETRO_LANES:
-        print("error: invalid preferences.retro.default_lane in assets")
-        command = core._orch_command(a, "check", preserve=("assets",))
-        core._action(f"fix preferences.retro.default_lane and run {command}")
-        return None
+        raise ValueError("invalid preferences.retro.default_lane in assets")
 
+    matches = [lane for glob, lane in rules.items() if glob != "default"
+               and _retro_path_matches(core, paths, [glob.removeprefix("./")])]
+    high_risk = _retro_path_matches(core, paths, *_retro_risk_paths(policy))
+    lane = max(matches, key=core.RETRO_LANES.index, default=default)
+    return max((lane, "reviewed-pr"), key=core.RETRO_LANES.index) if high_risk else lane
+
+
+def _retro_lane(core, a, policy, assets):
     paths = a.paths
     if paths is None:
+        command = _retro_dispatch_command(core, a)
         try:
             paths = _retro_issue_paths(a.issue_body) if a.issue_body else []
         except (OSError, UnicodeError):
@@ -206,8 +248,11 @@ def _retro_lane(core, a, policy, assets):
             command = _retro_dispatch_command(core, a, preserve=("issue_body",))
             core._action(f"restore the Markdown file and rerun {command}")
             return None
-        if not paths and rules.keys() - {"default"}:
-            command = _retro_dispatch_command(core, a)
+        except ValueError:
+            print("error: ambiguous Files section in the Markdown issue body")
+            core._action(f"identify the finding's paths and rerun {command} --paths <path...>")
+            return None
+        if not paths and (policy["Retro lanes"].keys() - {"default"} or any(_retro_risk_paths(policy))):
             core._action(f"identify the finding's paths and rerun {command} --paths <path...> (empty for a pathless finding)")
             return None
 
@@ -218,13 +263,13 @@ def _retro_lane(core, a, policy, assets):
         command = _retro_dispatch_command(core, a)
         core._action(f"rerun {command} --paths <repo-relative-path...>")
         return None
-    matches = []
-    for glob, lane in rules.items():
-        if glob != "default":
-            pattern = core._glob_re(glob.removeprefix("./"))
-            if any(pattern.fullmatch(path) for path in paths):
-                matches.append(lane)
-    return max(matches, key=core.RETRO_LANES.index, default=default)
+    try:
+        return _retro_classify_paths(core, policy, assets, paths)
+    except ValueError as exc:
+        print(f"error: {exc}")
+        command = core._orch_command(a, "check", preserve=("assets",))
+        core._action(f"fix preferences.retro.default_lane and run {command}")
+        return None
 
 
 def _retro_lane_action(core, a, policy, lane):
@@ -237,6 +282,44 @@ def _retro_lane_action(core, a, policy, lane):
         return f"lane {lane}; obtain the owner's decision before dispatch; if landing is authorized, {verify}"
     review = "; obtain a clean cross-family review" if lane == "reviewed-pr" else ""
     return f"lane {lane}{review}; {verify}"
+
+
+def _retro_landing(core, a, assets):
+    root = core._default_repo_dir(a.repo_dir)
+    base = core._review_commit(root, a.base)
+    head = core._review_commit(root, a.head)
+    if not base or not head or "HEAD" in (a.base, a.head):
+        core._action("hold landing; pass fetched commit SHAs with --base and --head")
+        return 3
+    loaded = core._load_repo_policy(root, check_fs=False, decode_errors="strict", base_tip=base)
+    policy = _checked_retro_policy(core, a, root, loaded, strict=True)
+    if policy is None:
+        return 3
+    if "Retro lanes" not in policy or not policy.get("Retro land"):
+        core._action("hold landing; configure Retro lanes and Retro land in the trusted base, then rerun retro-check --landing-lane")
+        return 3
+    try:
+        rc, output = core._git(root, "--no-replace-objects", "diff", "--name-only", "--no-renames",
+                               "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", "-z", f"{base}..{head}", "--")
+        if rc:
+            raise ValueError("restore access to the committed diff")
+        paths = output.split("\0")[:-1]
+        if any(not path.isprintable() for path in paths):
+            raise ValueError("ask the owner to review the diff with non-printable paths")
+        final = _retro_classify_paths(core, policy, assets, paths)
+    except UnicodeDecodeError:
+        core._action("hold landing; ask the owner to review the diff with non-UTF-8 paths")
+        return 3
+    except ValueError as exc:
+        core._action(f"hold landing; {exc}")
+        return 3
+    lane = max((a.landing_lane, final), key=core.RETRO_LANES.index)
+    owner = "obtain the owner's decision on this exact range; " if lane == "owner-decision" else ""
+    review = "obtain a clean cross-family review on this exact range; " if lane == "reviewed-pr" else ""
+    disposition = "hold landing; " if owner else ""
+    core._action(f"{disposition}lane {lane} for {base}..{head}; "
+                 f"{owner}{review}run `{policy['Retro land']}` on this final revision before landing")
+    return 3 if owner else 0
 
 
 def _retro_dispatch(core, a, repo, ledger_path, now, cfg, events, recent, policy, assets):
@@ -327,6 +410,12 @@ def _retro_file(core, a, repo, path, now, cfg, events, recent):
 
 
 def _retro_mode_valid(core, a, *, dispatch, filing, issue):
+    if issue is not None and not issue.strip():
+        core._action("pass an issue reference with --issue")
+        return False
+    if not getattr(a, "landing_lane", None) and (getattr(a, "base", None) is not None or getattr(a, "head", None) is not None):
+        core._action("use --landing-lane for --base and --head")
+        return False
     if not dispatch and (getattr(a, "paths", None) is not None or getattr(a, "issue_body", None)):
         core._action("use --dispatch ITEM for --paths or --issue-body")
         return False
@@ -340,23 +429,22 @@ def retro_check_cmd(core, a):
     """Check eligibility, or atomically count and link a filing or dispatch for the repo."""
     core._begin(a)
     issue = core._opt_str(a, "issue")
-    if issue is not None and not issue.strip():
-        core._action("pass an issue reference with --issue")
+    dispatch, filing, claim = core._opt_str(a, "dispatch"), core._opt_str(a, "file"), core._opt_str(a, "claim")
+    if not _retro_mode_valid(core, a, dispatch=dispatch, filing=filing, issue=issue):
         return 1
     ap = core._opt_str(a, "assets") or core.def_assets()
     ledger_path = core._opt_str(a, "ledger") or core.def_ledger(ap)
     assets = core._assets_at(ap)
+    if getattr(a, "landing_lane", None):
+        return _retro_landing(core, a, assets)
     aliases = core._repo_aliases(assets)
     repo = core._repo_key(a.repo)
     repo = aliases.get(repo, repo)
     now = core.get_now(core._opt_str(a, "now"))
-    dispatch, filing, claim = core._opt_str(a, "dispatch"), core._opt_str(a, "file"), core._opt_str(a, "claim")
     policy = _retro_policy(core, a, repo, aliases, dispatch=bool(dispatch))
     if policy is None:
         return 1
     cfg = _retro_options(core, assets, policy)
-    if not _retro_mode_valid(core, a, dispatch=dispatch, filing=filing, issue=issue):
-        return 1
     try:
         if dispatch or filing:
             with _retro_lock(core, ledger_path):

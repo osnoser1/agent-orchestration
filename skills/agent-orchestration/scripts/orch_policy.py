@@ -1,6 +1,7 @@
 """Effective repository policy and reporting."""
 
 import os
+import re
 
 
 def _board_options(core, assets, policy):
@@ -81,6 +82,13 @@ def _load_repo_policy(core, repo_dir, catalog=None, check_links=False, check_fs=
                         errors.extend(core._check_policy_links(key, it["note"], source_path, repo_dir))
         elif key == "High risk":
             items, w, e = core._parse_high_risk_field(val, repo_dir, check_fs=check_fs)
+            if "Retro lanes" in fields:
+                for item in items:
+                    if item["kind"] == "glob":
+                        try:
+                            core._glob_re(item["value"].removeprefix("./"))
+                        except re.error:
+                            e.append(f"High risk: invalid glob {item['value']!r} (see references/repo-policy.md)")
             parsed[key] = items
             warnings.extend(w)
             errors.extend(e)
@@ -91,7 +99,7 @@ def _load_repo_policy(core, repo_dir, catalog=None, check_links=False, check_fs=
             parsed[key] = items
             warnings.extend(w)
             errors.extend(e)
-        elif key in core.RETRO_POLICY_FIELDS:
+        elif key == "Retro lanes" or (key == "Retro land" and "Retro lanes" in fields):
             parsed[key] = core.parse_retro_policy(key, val)
             if parsed[key] is None:
                 errors.append(f"{key}: invalid value (see references/repo-policy.md)")

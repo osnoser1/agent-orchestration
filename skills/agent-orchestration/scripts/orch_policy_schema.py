@@ -61,8 +61,7 @@ RETRO_POLICY_FIELDS = ("Retro lanes", "Retro land")
 
 def parse_retro_policy(core, key, raw):
     if key == "Retro land":
-        # Existing policies may follow the code span with directions for the verifier.
-        match = re.fullmatch(r"`([^`]+)`(?: +[^`]+)?", raw)
+        match = re.fullmatch(r"`([^`]+)`", raw)
         command = match[1].strip() if match else raw
         try:
             argv = shlex.split(command)
