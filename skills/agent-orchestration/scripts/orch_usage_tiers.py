@@ -260,6 +260,7 @@ def _tier_run_actions(core, rows, ledger, catalog, assets, now, *, active, histo
                 actions[key] = f"switch {shlex.quote(thread)} to default; check the provider's default config"
         entry = {"event": "friction", "ts": now.isoformat(timespec="seconds"),
                  "category": "tool-economy", "severity": "P2", "failure_class": "unapproved-fast-tier",
+                 "component": core._ledger.SKILL_COMPONENT,
                  "thread_key": key, "note": "Observed fast service tier without a matching active approval."}
         if label := (row.get("repo") or repo):
             entry["repo"] = label

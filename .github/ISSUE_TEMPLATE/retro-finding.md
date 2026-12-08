@@ -1,6 +1,6 @@
 ---
 name: Retro finding
-about: Report an orchestration issue discovered during a retrospective with ledger evidence
+about: Report an orchestration issue discovered during a retrospective with a redacted evidence summary
 title: "retro: <short summary>"
 labels: ["retro-finding"]
 ---
@@ -22,11 +22,7 @@ Describe what happened and how it diverged from expected orchestration behaviour
 
 ## Evidence
 
-Paste relevant lines from `~/.config/agent-orchestration/ledger.jsonl` (keep prompts, code, secrets, and private details out):
-
-```jsonl
-
-```
+Summarize the relevant ledger evidence in your own words. Exclude consumer repository names, links, refs, paths, raw ledger lines, prompts, code, secrets, and other private details.
 
 ## Proposed change
 

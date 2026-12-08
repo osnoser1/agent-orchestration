@@ -175,7 +175,7 @@ def _followup_and_log_options(core, n, p):
         p.add_argument("--rubric", metavar="K=N,...")
         p.add_argument("--requested", metavar="P:M@E")
         p.add_argument("--effective", metavar="P:M@E")
-        for k in ("category", "severity", "note"):  # friction only: listed in the usage line (references/improvement.md)
+        for k in ("category", "severity", "note", "component"):  # friction only: listed in the usage line (references/improvement.md)
             p.add_argument(f"--{k}", help=argparse.SUPPRESS)
 
 
@@ -442,10 +442,13 @@ def _ledger_and_policy_options(core, n, p):
         modes.add_argument("--file", metavar="GROUP", help="reserve a group or associate its filed issue")
         modes.add_argument("--landing-lane", choices=core.RETRO_LANES, metavar="LANE",
                            help="recheck the lane before landing")
+        modes.add_argument("--upstream", metavar="TRACKING-ISSUE", help=argparse.SUPPRESS)
+        p.add_argument("--target-repo", metavar="OWNER/REPO", help=argparse.SUPPRESS)
+        p.add_argument("--upstream-issue", metavar="URL", help=argparse.SUPPRESS)
         p.add_argument("--base", help="full SHA of the fetched target base for --landing-lane")
         p.add_argument("--head", help="full SHA of the final PR head for --landing-lane")
         p.add_argument("--paths", action="extend", nargs="*", metavar="PATH", help="repo-relative finding paths for --dispatch (empty for pathless findings)")
-        p.add_argument("--issue-body", metavar="FILE", help="read the issue's Markdown Files section when --paths is omitted")
+        p.add_argument("--issue-body", metavar="FILE", help="Markdown for --dispatch or --upstream (see references/improvement.md)")
         p.add_argument("--claim", metavar="ID", help="active session's retro claim")
         p.add_argument("--severity", choices=core.SEVERITIES, help="priority for a new --file reservation")
         filing = p.add_mutually_exclusive_group()

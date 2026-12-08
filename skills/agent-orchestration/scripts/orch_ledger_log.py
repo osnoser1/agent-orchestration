@@ -208,6 +208,9 @@ def log_cmd(core, a):
         print(f"error: invalid event: {event}")
         core._action("rerun log with a valid --event select|complete|friction|retro")
         return 1
+    if event != "friction" and core._opt_str(a, "component") is not None:
+        core._action("use --component with log --event friction")
+        return 1
     retro_start = core._opt_str(a, "phase") == "start"
     claim = core._opt_str(a, "claim")
     deferred = core._opt_str(a, "defer_rows")
@@ -334,9 +337,19 @@ def _log_retro_row(core, a, event, now, ledger_path, root):
         if core._opt_str(a, "defer_rows") and not rows:
             core._action("pass --defer-rows as comma-separated friction line numbers")
             return 1
+        upstream = core._sibling_module("orch_retro_upstream")
+        approved = upstream.configured_repos(core, assets)
+        routes = upstream.component_routes(core, approved, aliases)
         return _log_retro_marker(core, ledger_path, entry, now, core._opt_str(a, "phase") == "start", core._opt_str(a, "claim"),
                                  core._opt_bool(a, "if_due"), cfg, rows, core._closed_issues(a),
-                                 write=core._ledger_writes().may_write(a))
+                                 write=core._ledger_writes().may_write(a), routes=routes, approved=approved)
+    component = core._opt_str(a, "component")
+    if component is None:
+        component = "project"
+    if not re.fullmatch(r"project|skill:[a-z0-9][a-z0-9._-]{0,79}", component):
+        core._action("rerun log with --component project or --component skill:<lowercase-skill-name>")
+        return 1
+    entry["component"] = component
     project = core._map(core._project_options(root).get("Ledger")) if repo == local_repo else {}
     default_cat, default_sev = core._friction_defaults(assets, project)
     cat, sev = core._opt_str(a, "category"), core._opt_str(a, "severity")
@@ -367,11 +380,11 @@ def _log_retro_row(core, a, event, now, ledger_path, root):
     return core._ledger_writes().record_friction(a, ledger_path, entry, core._shown(repo), core._append_ledger)
 
 
-def _log_retro_marker(core, ledger_path, entry, now, starting, claim, if_due, cfg, deferred, closed, *, write):
+def _log_retro_marker(core, ledger_path, entry, now, starting, claim, if_due, cfg, deferred, closed, *, write, routes, approved):
     repo = entry["repo"]
     try:
         with core._retro_lock(ledger_path) if write else nullcontext():
-            marker, since, rows, _ = core._retro_state(ledger_path, repo)
+            marker, since, rows, _ = core._retro_state(ledger_path, repo, routes)
             if starting:
                 if started := core._live_retro_start(marker, now):
                     core._retro_running(started)
@@ -404,13 +417,17 @@ def _log_retro_marker(core, ledger_path, entry, now, starting, claim, if_due, cf
                 return 0
             if starting:
                 entry.update(phase="start", claim=uuid.uuid4().hex)
+            routed = (core._sibling_module("orch_retro_upstream").routed_issues(core, ledger_path, repo, claim)
+                      if not starting else [])
             core._append_ledger(ledger_path, entry)
-    except OSError as exc:
-        print(f"error: cannot lock retro ledger ({exc.strerror or exc})")
+    except (OSError, UnicodeError) as exc:
+        print(f"error: cannot lock retro ledger ({getattr(exc, 'strerror', None) or exc})")
         print("error: 1 problem(s); action: check ledger access, then retry log --event retro")
         return 1
     if starting:
         core._action(f"run retro for {core._shown(repo)}; finish with --claim {entry['claim']}")
     else:
+        if routed or approved:
+            print("routed upstream: " + (", ".join(routed) or "none"))
         print(f"ok: logged retro for {core._shown(repo)}")
     return 0

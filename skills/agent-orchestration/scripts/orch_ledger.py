@@ -9,6 +9,8 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
+SKILL_COMPONENT = "skill:agent-orchestration"
+
 LOG_EVENTS = ("select", "complete", "friction", "retro")
 
 
@@ -18,7 +20,7 @@ VALID_ROLES = ("implementer", "reviewer", "orchestrator")
 QUALITY_CLAIM_EVENTS = ("stalled-tick", "board-nudge")
 
 
-NON_ATTEMPT_EVENTS = (*QUALITY_CLAIM_EVENTS, "escalate", "friction", "retro", "dispatch", "dispatch-check", "dispatch-exempt", "dispatch-hold", "filing", "review-round", "self-review", "report", "implementation", "usage", "gate")
+NON_ATTEMPT_EVENTS = (*QUALITY_CLAIM_EVENTS, "escalate", "friction", "retro", "retro-upstream", "dispatch", "dispatch-check", "dispatch-exempt", "dispatch-hold", "filing", "review-round", "self-review", "report", "implementation", "usage", "gate")
 
 
 NOTE_MAX = 160

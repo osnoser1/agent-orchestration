@@ -403,6 +403,9 @@ def _process_preference_errors(core, assets):
         ("prod_changes", core._preference(assets, "prod_changes"), core._PROCESS_CHOICES["Prod-changes"].__contains__, "delegate, direct-on-incident, or ask"),
         ("prod_window_override", core._preference(assets, "prod_window_override"), core._PROCESS_CHOICES["Prod-window-override"].__contains__, "ask or allow"),
         ("retro.default_lane", core._preference(assets, "retro.default_lane", core.RETRO_DEFAULT_LANE), core.RETRO_LANES.__contains__, ", ".join(core.RETRO_LANES)),
+        ("retro.upstream_auto", core._preference(assets, "retro.upstream_auto", []),
+         lambda value: core._sibling_module("orch_retro_upstream").approved_repos(core, value) is not None,
+         "list of owner/repo names"),
         ("retro.max_groups_per_day", core._preference(assets, "retro.max_groups_per_day"), retro["max_groups_per_day"], "positive integer"),
         ("retro.gate_manual_clear_ratio", core._preference(assets, "retro.gate_manual_clear_ratio"), core._RATIO, "number in [0, 1]"),
         ("retro.gate_min_resolved", core._preference(assets, "retro.gate_min_resolved"), core._POSITIVE_INT, "positive integer"),
@@ -417,5 +420,5 @@ def _process_preference_errors(core, assets):
                for key, value in core._surface_preferences(assets).items())
     return [f"assets preferences.{key}: expected {expected}" for key, value, valid, expected in (*fields, *board, *surface)
             if (value is not None or key in ("review.signal", "review.legacy_item_refs",
-                                            "workspace.base", "workspace.branch_prefix", "workspace.pr_commands", "retro.default_lane"))
+                                            "workspace.base", "workspace.branch_prefix", "workspace.pr_commands", "retro.default_lane", "retro.upstream_auto"))
             and not valid(value)]

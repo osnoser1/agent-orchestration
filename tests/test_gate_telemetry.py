@@ -63,10 +63,15 @@ class GateTelemetryTests(GateTelemetryFixture, unittest.TestCase):
         self.assertIn("ISO timestamp", self.cli("history", "--gates", "--since", "2026-11-20", rc=1))
         self.assertNotIn("gate friction:", self.cli("retro-check", "--repo", "example", now=END))
         self.assets.write_text("preferences: {retro: {gate_min_resolved: 1}}\n")
-        retro = self.cli("retro-check", "--repo", "example", now=END)
-        self.assertIn("gate friction: land-check manual clears 1/1 (100% > 30%)", retro)
-        self.assets.write_text("preferences: {retro: {gate_min_resolved: 1, gate_manual_clear_ratio: 1}}\n")
+        self.assertIn("gate friction: land-check manual clears 1/1 (100% > 30%)",
+                      self.cli("retro-check", "--repo", "example", now=END))
+        self.assertNotIn("gate friction:", self.cli("retro-check", "--repo", "agent-orchestration", now=END))
+        self.assets.write_text("preferences: {retro: {gate_min_resolved: 1, upstream_auto: [maintainers/agent-orchestration]}}\n")
         self.assertNotIn("gate friction:", self.cli("retro-check", "--repo", "example", now=END))
+        retro = self.cli("retro-check", "--repo", "agent-orchestration", now=END)
+        self.assertIn("gate friction: land-check manual clears 1/1 (100% > 30%)", retro)
+        self.assets.write_text("preferences: {retro: {gate_min_resolved: 1, gate_manual_clear_ratio: 1, upstream_auto: [maintainers/agent-orchestration]}}\n")
+        self.assertNotIn("gate friction:", self.cli("retro-check", "--repo", "agent-orchestration", now=END))
 
     def test_only_gate_codes_and_safe_item_refs_go_in_the_ledger(self):
         ref = "prompt: PRIVATE SOURCE sk-proj-secret_value_goes_here"
@@ -74,7 +79,8 @@ class GateTelemetryTests(GateTelemetryFixture, unittest.TestCase):
         rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
         self.assertEqual(len(rows), 1)
         row = rows[0]
-        self.assertEqual(set(row), {"event", "gate", "ref", "reason", "ts"})
+        self.assertEqual(set(row), {"event", "gate", "ref", "reason", "ts", "component"})
+        self.assertEqual(row["component"], "skill:agent-orchestration")
         self.assertEqual((row["event"], row["gate"], row["reason"]), ("gate", "land-check", "checkout-unreadable"))
         self.assertNotIn("PRIVATE", json.dumps(row))
         self.assertNotIn("secret", json.dumps(row))
@@ -137,8 +143,12 @@ class GateTelemetryTests(GateTelemetryFixture, unittest.TestCase):
         args = ("prod-check", "--target", "prod.example")
         self.cli(*args, rc=3)
         self.cli(*args, "--plan-exception", now=END)
-        with (self.root / "AGENTS.md").open("a") as policy:
-            policy.write('- Retro: {"gate_min_resolved": 1, "gate_manual_clear_ratio": 1}\n')
+        policy = self.root / "AGENTS.md"
+        original = policy.read_text()
+        policy.write_text(original + '- Retro: {"gate_min_resolved": 1}\n')
+        self.assertIn("gate friction: prod-check manual clears 1/1 (100% > 30%)",
+                      self.cli("retro-check", "--repo", "example", now=END))
+        policy.write_text(original + '- Retro: {"gate_min_resolved": 1, "gate_manual_clear_ratio": 1}\n')
         self.assertNotIn("gate friction:", self.cli("retro-check", "--repo", "example", now=END))
 
     def test_retries_keep_the_first_episode_timestamp(self):
@@ -212,8 +222,7 @@ class GateTelemetryTests(GateTelemetryFixture, unittest.TestCase):
                 gate.passed(manual="exception")
         out = self.cli("retro-check", "--repo", "example", now=END)
         self.assertIn("gate friction: land-check manual clears 3/3 (100% > 30%)", out)
-        with (self.root / "AGENTS.md").open("a") as policy:
-            policy.write('- Retro: {"gate_min_resolved": 4}\n')
+        self.assets.write_text("preferences: {retro: {gate_min_resolved: 4}}\n")
         self.assertNotIn("gate friction:", self.cli("retro-check", "--repo", "example", now=END))
 
     def test_gate_repo_falls_back_to_checkout_basename(self):

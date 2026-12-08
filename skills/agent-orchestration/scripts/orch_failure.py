@@ -255,7 +255,7 @@ def _refusal_failure(core, a, path, repo_dir, assets, now, ref, evidence, family
                 row = {"event": "friction", "ts": now.isoformat(timespec="seconds"), "repo": repo, "ref": ref,
                        "category": "refusal", "severity": "P2", "role": role, "provider": provider,
                        "provider_given": provider is not None, "run_id": run,
-                       "note": f"provider refused the task; next: {step}", "failure_class": "refusal", **evidence}
+                       "component": core._ledger.SKILL_COMPONENT, "note": f"provider refused the task; next: {step}", "failure_class": "refusal", **evidence}
                 core._append_ledger(path, {**row, **({"model": model} if model else {}), **({"family": family} if family else {})})
     except (OSError, UnicodeError):
         core._action("restore ledger access and rerun failure to determine whether a retry remains")
@@ -347,7 +347,7 @@ def failure_cmd(core, a):
         repo = core._log_repo(None, core._repo_aliases(assets), repo_dir) or "unknown"
         cat, sev = core._friction_defaults(assets, core._map(core._project_options(repo_dir).get("Ledger")))
         row = {"ts": now.isoformat(timespec="seconds"), "event": "friction", "repo": repo, "ref": ref,
-               "category": FAILURE_CATEGORIES.get(cls, cat), "severity": sev,
+               "category": FAILURE_CATEGORIES.get(cls, cat), "severity": sev, "component": core._ledger.SKILL_COMPONENT,
                "note": f"Dispatch or worker failure ({cls})", "failure_class": cls, **evidence}
         if write_friction:
             core._append_ledger(ledger_path, row, dedup_keys=("event", "repo", "ref", "error_hash"))

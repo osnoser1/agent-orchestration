@@ -24,14 +24,13 @@ def _cmd_repo(name):
     return name if len(name) <= 80 else "<the same --repo>"
 
 
-def _retro_state(core, ledger_path, repo):
+def _retro_state(core, ledger_path, repo, routes=None):
+    routes = routes or {}
     marker, since, friction = None, None, []
     rows_at_start = 0
     cutoff = (-1, None)
     for pos, e in core._ledger_entries(ledger_path):
-        if e.get("repo") != repo:
-            continue
-        if e.get("event") == "retro":
+        if e.get("event") == "retro" and e.get("repo") == repo:
             if e.get("phase") == "start":
                 marker = {**e, "line": pos + 1}
                 rows_at_start = len(friction)
@@ -42,7 +41,11 @@ def _retro_state(core, ledger_path, repo):
                 friction = ([r for r in friction[:rows_at_start] if r["line"] in retained] + friction[rows_at_start:]) if marker else []
                 marker = None
         elif e.get("event") == "friction":
-            friction.append({**e, "line": pos + 1})
+            component = e.get("component")
+            target = routes.get(component) if isinstance(component, str) else None
+            matches = target.casefold() == repo.casefold() if target else e.get("repo") == repo
+            if matches:
+                friction.append({**e, "line": pos + 1})
     return marker, since, friction, cutoff
 
 
@@ -500,8 +503,8 @@ def _retro_dispatch(core, a, repo, ledger_path, now, cfg, events, recent, policy
     return 0
 
 
-def _retro_file(core, a, repo, path, now, cfg, events, recent):
-    marker, _, candidates, _ = _retro_state(core, path, repo)
+def _retro_file(core, a, repo, path, now, cfg, events, recent, routes):
+    marker, _, candidates, _ = _retro_state(core, path, repo, routes)
     if not a.claim or not _live_retro_start(core, marker, now) or marker.get("claim") != a.claim:
         core._action("start a fresh retro and pass its active --claim before filing")
         return 1
@@ -577,7 +580,15 @@ def _retro_mode_valid(core, a, *, dispatch, issue):
     if not getattr(a, "landing_lane", None) and (getattr(a, "base", None) is not None or getattr(a, "head", None) is not None):
         core._action("use --landing-lane for --base and --head")
         return False
-    if not dispatch and (getattr(a, "paths", None) is not None or getattr(a, "issue_body", None)):
+    upstream = core._opt_str(a, "upstream")
+    if upstream is not None:
+        if a.paths is not None or issue is not None or a.rows is not None or a.release or not a.claim:
+            core._action("use --upstream TRACKING-ISSUE with --target-repo OWNER/REPO and the active --claim")
+            return False
+    elif core._opt_str(a, "target_repo") is not None or core._opt_str(a, "upstream_issue") is not None:
+        core._action("use --target-repo and --upstream-issue with --upstream TRACKING-ISSUE")
+        return False
+    if not (dispatch or upstream) and (getattr(a, "paths", None) is not None or getattr(a, "issue_body", None)):
         core._action("use --dispatch ITEM for --paths or --issue-body")
         return False
     return True
@@ -599,6 +610,20 @@ def _retro_print_friction(core, rows, name, since):
             excerpt = f" — {r['error_excerpt']}" if r.get("error_excerpt") else ""
             print(f"  row {r['line']}: {r.get('ts')} {r.get('severity')} {r.get('category')} {r.get('ref')}: {r.get('note')}{excerpt}")
     return unknown
+
+
+def _retro_route(core, a, repo, path, now, approved, aliases):
+    try:
+        with _retro_lock(core, path):
+            marker, _, _, _ = _retro_state(core, path, repo)
+            if not _live_retro_start(core, marker, now) or marker.get("claim") != a.claim:
+                core._action("pass the active retro's --claim before routing upstream")
+                return 1
+            events, _ = _retro_filing_events(core, path, repo, now)
+            return core._sibling_module("orch_retro_upstream").route(core, a, repo, path, now, approved, aliases, events, marker)
+    except (OSError, UnicodeError):
+        core._action("restore access to the retro ledger and rerun retro-check")
+        return 1
 
 
 def retro_check_cmd(core, a):
@@ -624,21 +649,26 @@ def retro_check_cmd(core, a):
     if (issue or core._opt_str(a, "rows") or a.release) and not filing:
         core._action("use --file GROUP for --rows, --issue, or --release")
         return 1
+    upstream = core._sibling_module("orch_retro_upstream")
+    approved = upstream.configured_repos(core, assets)
+    if core._opt_str(a, "upstream") is not None:
+        return _retro_route(core, a, repo, ledger_path, now, approved, aliases)
+    routes = upstream.component_routes(core, approved, aliases)
     try:
         if dispatch or filing:
             with _retro_lock(core, ledger_path):
                 events, recent = _retro_filing_events(core, ledger_path, repo, now)
                 if dispatch:
                     return _retro_dispatch(core, a, repo, ledger_path, now, cfg, events, recent, policy, assets)
-                return _retro_file(core, a, repo, ledger_path, now, cfg, events, recent)
+                return _retro_file(core, a, repo, ledger_path, now, cfg, events, recent, routes)
         events, _ = _retro_filing_events(core, ledger_path, repo, now)
     except (OSError, UnicodeError):
         core._action("restore access to the retro ledger and rerun retro-check")
         return 1
     name = core._shown(repo)
-    marker, since, rows, cutoff = _retro_state(core, ledger_path, repo)
+    marker, since, rows, cutoff = _retro_state(core, ledger_path, repo, routes)
     try:
-        gate_friction = core._report_gate_friction(ledger_path, repo, core._ts({"ts": since}), cfg)
+        gate_friction = core._report_gate_friction(ledger_path, repo, core._ts({"ts": since}), cfg, routes=routes)
     except (OSError, UnicodeError):
         core._action("restore access to the gate ledger and rerun retro-check")
         return 1
