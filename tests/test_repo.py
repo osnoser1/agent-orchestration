@@ -296,7 +296,7 @@ class TestRelease(unittest.TestCase):
                 before_branch_push()
             return repo.sh(argv, cwd)
 
-        with patch.object(repo, "release_notice_lines", return_value=[]):
+        with patch.object(repo.repo_release, "release_notice_lines", return_value=[]):
             rc = repo.cmd_release(root, publish, run, check_fn, out=lines.append)
         return rc, lines, calls
 
@@ -500,8 +500,8 @@ class TestRelease(unittest.TestCase):
                 assets.write_text(contents, encoding="utf-8")
                 lines = []
                 with patch.dict(os.environ, {"AGENT_ORCHESTRATION_ASSETS": str(assets)}), \
-                        patch.object(repo, "release_state", return_value=state), \
-                        patch.object(repo, "release_step") as release_step:
+                        patch.object(repo.repo_release, "release_state", return_value=state), \
+                        patch.object(repo.repo_release, "release_step") as release_step:
                     rc = repo.cmd_release(root, publish=True, out=lines.append)
                 self.assertEqual(rc, 0)
                 self.assertEqual([call.args[2] for call in release_step.call_args_list], publish_steps)
@@ -520,7 +520,7 @@ class TestRelease(unittest.TestCase):
         for mode, expected in (("active-only", {"active"}), ("all", {"active", "idle", "finished"}), ("none", set())):
             assets.write_text("preferences:\n  release: {notify: " + mode + "}\nproviders: []\n")
             with patch.dict(os.environ, {"AGENT_ORCHESTRATION_ASSETS": str(assets)}):
-                lines = repo.release_notice_lines(root, False)
+                lines = repo.repo_release.release_notice_lines(root, False)
             self.assertEqual({line.removeprefix("release notice: ") for line in lines}, expected)
 
 
@@ -581,7 +581,9 @@ class TestPrivateTerms(unittest.TestCase):
                  "tests/test_guard.py", "tools/test_rule.py")
         for rel in extra:
             write(root, rel, f"{term}\n")
-        rc, out = repo.sh(["git", "add", "skills/agent-orchestration/assets.txt", "tools/data.txt", *extra], root)
+        write(root, "tools/repo_markdown.py", f"# {term}\n")
+        rc, out = repo.sh(["git", "add", "skills/agent-orchestration/assets.txt", "tools/data.txt",
+                           "tools/repo_markdown.py", *extra], root)
         self.assertEqual(rc, 0, out)
         repo._append(root, "tools/repo.py", f"\n# {term}\n")
         write(root, "skills/agent-orchestration/untracked.txt", term)

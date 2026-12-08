@@ -1,0 +1,511 @@
+"""Usage capture and replay across harnesses."""
+
+from datetime import datetime
+from hashlib import sha256
+import json
+import os
+import shlex
+from pathlib import Path
+import unittest
+from subprocess import PIPE
+from unittest.mock import patch
+
+from tests._isolation import isolate_module, run_cli
+from tests._usage_fixture import UsageTestsFixture, END, NOW, ORCH, START
+
+setUpModule = isolate_module
+
+
+class UsageTests(UsageTestsFixture, unittest.TestCase):
+    def test_codex_cumulative_totals_and_last_request(self):
+        path = self.root / "rollout.jsonl"
+
+        def record(kind, stamp=START, **values):
+            return dict(type="event_msg", timestamp=stamp, payload=dict(type=kind, **values))
+
+        def tokens(total, last):
+            def counters(values):
+                return dict(zip(("input_tokens", "cached_input_tokens", "output_tokens"), values))
+            return record("token_count", info={"total_token_usage": counters(total),
+                                                "last_token_usage": counters(last), "model_context_window": 800})
+
+        events = [
+            record("task_started", turn_id="turn-before"),
+            tokens((300, 100, 12), (300, 100, 12)),
+            record("task_complete", turn_id="turn-before", stamp=END),
+            record("task_started", turn_id="turn-a"),
+            {"type": "turn_context", "payload": {"turn_id": "turn-a", "model": "engine-a", "cwd": "/private/example"}},
+            tokens((300, 100, 12), (300, 100, 12)),
+            tokens((700, 300, 22), (400, 200, 10)),
+            tokens((1200, 600, 37), (500, 300, 15)),
+            tokens((1200, 600, 37), (500, 300, 15)),
+            record("task_complete", turn_id="turn-a", stamp=END, last_agent_message="PRIVATE-CONTENT"),
+            record("task_started", turn_id="turn-after"),
+            tokens((2200, 1000, 50), (1000, 400, 13)),
+        ]
+        path.write_text("".join(json.dumps(row) + "\n" for row in events), encoding="utf-8")
+        rc, out = self.capture("codex", "turn-a", "--input", str(path), "--estimate", "duration_ms=61000")
+        self.assertEqual(rc, 0, out)
+        usage = self.rows()[0]["usage"]
+        expected = {"input_tokens": 900, "cached_input_tokens": 500, "output_tokens": 25,
+                    "context_input_tokens": 500, "duration_ms": 60000}
+        for name, value in expected.items():
+            self.assertEqual(usage[name], {"value": value, "provenance": "observed"})
+        self.assertEqual(usage["context_window"], {"value": 800, "provenance": "observed", "source": "harness"})
+        self.assertEqual(usage["usd"], {"value": 0.0575, "provenance": "estimated"})
+        raw = self.ledger.read_text(encoding="utf-8")
+        for private in ("PRIVATE-CONTENT", "/private/example", str(path), "turn-a"):
+            self.assertNotIn(private, raw + out)
+        self.assertEqual(self.capture("codex", "turn-a", "--input", str(path))[0], 0)
+        self.assertEqual(len(self.rows()), 1)
+        self.assertEqual(self.capture("codex", "turn-after", "--input", str(path))[0], 1)
+
+    def test_t3_matching_missing_counts_and_refresh_quality(self):
+        path = self.root / "read.json"
+        runs = [
+            {"runId": "before", "status": "completed", "executedModel": "engine-a", "providerInstanceId": "pool-a",
+             "startedAt": START, "completedAt": END,
+             "usage": {"inputTokens": 900, "cachedInputTokens": 700, "outputTokens": 10, "contextInputTokens": 800}},
+            {"runId": "after", "status": "completed", "executedModel": "engine-a", "providerInstanceId": "pool-b",
+             "startedAt": START, "completedAt": END,
+             "usage": {"inputTokens": 400, "cachedInputTokens": 50, "outputTokens": 10, "contextInputTokens": 200}},
+            {"runId": "unrelated", "status": "failed", "model": "engine-a", "providerInstanceId": "pool-a",
+             "startedAt": START, "completedAt": END},
+        ]
+        path.write_text(json.dumps({"recentRuns": runs, "items": [{"text": "PRIVATE-CONTENT"}]}), encoding="utf-8")
+        for run, extra in (
+            ("after", ["--refresh-from", "t3:before", "--quality", "rework=0"]),
+            ("unrelated", ["--estimate", "output_tokens=15", "--quality", "stall=1"]),
+            ("before", ["--quality", "rework=1", "--quality", "missed_notice=2"]),
+        ):
+            rc, out = self.capture("t3", run, "--input", str(path), *extra)
+            self.assertEqual(rc, 0, out)
+        requested_only = self.rows()[1]
+        self.assertEqual(requested_only["requested_model"], "engine-a")
+        self.assertNotIn("model", requested_only)
+        missing = requested_only["usage"]
+        self.assertEqual(missing["context_window"], {"provenance": "unknown"})
+        self.assertEqual(missing["duration_ms"], {"value": 60000, "provenance": "observed"})
+        self.assertEqual(missing["input_tokens"], {"provenance": "unknown"})
+        self.assertEqual(missing["output_tokens"], {"value": 15, "provenance": "estimated"})
+        rc, out = self.run_cli("history", "--role", "orchestrator", "--context")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("refreshes: 1; matched pairs: 1", out)
+        self.assertIn("uncached input: 200 -> 350", out)
+        self.assertIn("cached input: 700 -> 50", out)
+        self.assertIn("estimated USD: 0.032 -> 0.0405", out)
+        self.assertIn("75–<100%", out)
+        self.assertIn("missed notice observed 1/1", out)
+        self.assertIn("unknown context", out)
+        before = self.ledger.read_bytes()
+        rc, hidden = self.run_cli("history", "--role", "orchestrator", "--context", "--hide-amounts")
+        self.assertEqual(rc, 0, hidden)
+        self.assertNotIn("0.032", hidden)
+        self.assertNotIn("200 -> 350", hidden)
+        self.assertEqual(self.ledger.read_bytes(), before)
+
+    def test_bulk_codex_dates_attribution_and_replay(self):
+        sessions = self.root / "sessions"
+        day = sessions / "2026" / "11" / "20"
+        day.mkdir(parents=True)
+        plans = self.root / "plans"
+        plans.mkdir()
+        (plans / "work.threads.json").write_text(json.dumps({
+            "repo": "example", "threads": [
+                {"id": "session-a", "ref": "PR-7", "state": "closed", "role": "reviewer"},
+            ],
+        }), encoding="utf-8")
+
+        def rollout(session, turns):
+            rows = [{"type": "session_meta", "payload": {"id": session}}]
+            for turn, end in turns:
+                rows.extend([
+                    {"type": "event_msg", "timestamp": START, "payload": {"type": "task_started", "turn_id": turn}},
+                    {"type": "turn_context", "payload": {"turn_id": turn, "model": "engine-a"}},
+                ])
+                if end:
+                    rows.append({"type": "event_msg", "timestamp": end,
+                                 "payload": {"type": "task_complete", "turn_id": turn}})
+            (day / f"rollout-{session}.jsonl").write_text(
+                "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+
+        rollout("session-a", [("old", "2026-11-20T20:00:59Z"), ("a", END), ("active", None)])
+        rollout("session-b", [("b", END)])
+        args = ("--from", "codex", "--sessions", str(sessions), "--since", "2026-11-20T15:01:00-05:00")
+        rc, out = self.run_cli("usage", *args)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(len(out.splitlines()), 2)
+        self.assertIn("2 recorded", out)
+        a, b = self.rows()
+        self.assertEqual((a["ref"], a["role"], a["model"]), ("PR-7", "reviewer", "engine-a"))
+        self.assertEqual(a["usage"]["context_window"]["source"], "catalog")
+        self.assertEqual(b["role"], "unknown")
+        self.assertNotIn("ref", b)
+        self.ledger.rename(str(self.ledger) + ".archive-0000000000000001")
+        rc, out = self.run_cli("usage", *args)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("2 already recorded", out)
+        self.assertFalse(self.ledger.exists())
+
+    def test_bulk_claude_request_keys_attribution_and_replay(self):
+        config = self.root / "claude-config"
+        sessions = config / "projects" / "example"
+        sessions.mkdir(parents=True)
+        sidechains = sessions / "session-a" / "subagents"
+        sidechains.mkdir(parents=True)
+        plans = self.root / "plans"
+        plans.mkdir()
+        (plans / "work.threads.json").write_text(json.dumps({
+            "repo": "example", "threads": [
+                {"id": "session-a", "ref": "PR-7", "state": "closed", "role": "orchestrator", "harness": "claude"},
+                {"id": "agent-a", "ref": "PR-8", "state": "closed", "role": "reviewer", "harness": "claude"},
+                {"id": "session-b", "ref": "PR-9", "state": "closed", "role": "reviewer", "harness": "t3"},
+            ],
+        }), encoding="utf-8")
+        (plans / "work.md").write_text(
+            "## Current state\n\n### Items\n"
+            "| ID | Item | State | PR / issue | Needs owner | Threads | Thread harnesses |\n"
+            "|---|---|---|---|---|---|---|\n"
+            '| work | Capture | done | #42 | no | session-b | {"session-b":"claude"} |\n',
+            encoding="utf-8",
+        )
+        self.catalog.write_text(self.catalog.read_text(encoding="utf-8").replace("output_tokens: 500",
+                                "output_tokens: 500, cache_write_input_tokens: 20"), encoding="utf-8")
+
+        usage = {"input_tokens": 3, "cache_read_input_tokens": 20, "cache_creation_input_tokens": 7, "output_tokens": 5}
+
+        def record(session, request, stamp=END, model="engine-a", **extra):
+            return {"type": "assistant", "sessionId": session, "requestId": request, "timestamp": stamp,
+                    "message": {"id": "msg-fallback", "model": model, "usage": usage}, **extra}
+
+        def write(path, *records):
+            path.write_text("".join(json.dumps(row) + "\n" for row in records), encoding="utf-8")
+
+        a = record("session-a", "request-shared")
+        write(sessions / "session-a.jsonl", record("session-a", "request-old", START), a,
+              record("session-a", "request-old", END), record("session-a", "no-stamp", None))
+        write(sessions / "session-a-copy.jsonl", a)
+        b = {**a, "sessionId": "session-b"}
+        path_model = record("session-b", "path-model", model="provider/PRIVATE-PATH")
+        fallback = record("session-b", None)
+        fallback["message"]["usage"] = {"input_tokens": 4, "output_tokens": 0}
+        invalid = record("session-b", "invalid/path")
+        write(sessions / "session-b.jsonl", b, path_model, fallback, fallback, invalid)
+        write(sessions / "session-c.jsonl", {**fallback, "sessionId": "session-c"})
+        write(sidechains / "agent-a.jsonl",
+              record("session-a", "sidechain-id", isSidechain=True, agentId="agent-a"),
+              record("session-a", "sidechain-unknown", isSidechain=True))
+
+        args = ("--from", "claude", "--since", "2026-11-20T15:01:00-05:00")
+        for pools in (("pool-a",), ("pool-a", "pool-b")):
+            with self.subTest(pools=pools), patch.dict(os.environ, CLAUDE_CONFIG_DIR=str(config)):
+                self.configure()
+                with self.assets.open("a", encoding="utf-8") as stream:
+                    stream.write("providers:\n" + "".join(f"  - id: {pool}\n" for pool in pools))
+                rc, out = self.run_cli("usage", *args)
+                self.assertEqual(rc, 0, out)
+                self.assertIn("5 recorded", out)
+                self.assertIn("3 already recorded", out)
+                self.assertIn("1 invalid ID(s)", out)
+                self.assertIn("1 without a response timestamp", out)
+                rows = self.rows()
+                self.assertEqual(len({row["run_key"] for row in rows}), 5)
+                self.assertCountEqual([(row.get("ref"), row["role"]) for row in rows],
+                                      [("PR-7", "orchestrator"), ("PR-8", "reviewer"), (None, "unknown"),
+                                       ("#42", "unknown"), ("#42", "unknown")])
+                parent = next(row for row in rows if row["role"] == "orchestrator")
+                self.assertEqual(parent["usage"]["usd"], {"provenance": "estimated", "value": 0.00384})
+                missing = next(row["usage"] for row in rows if row["usage"]["output_tokens"].get("value") == 0)
+                self.assertEqual(missing["input_tokens"], {"provenance": "unknown"})
+                raw = self.ledger.read_text(encoding="utf-8")
+                for private in ("PRIVATE-PATH", "request-shared", "msg-fallback", "session-b", "agent-a", str(config)):
+                    self.assertNotIn(private, raw + out)
+                archive = self.ledger.with_suffix(".jsonl.archive-0000000000000001")
+                self.ledger.rename(archive)
+                rc, out = self.run_cli("usage", *args, "--sessions", str(sessions))
+                self.assertEqual(rc, 0, out)
+                self.assertIn("8 already recorded", out)
+                self.assertFalse(self.ledger.exists())
+                archive.unlink()
+
+    def test_bulk_directory_skips_oversized_files(self):
+        claude = {"type": "assistant", "sessionId": "session-a", "requestId": "request-a", "timestamp": END,
+                  "message": {"model": "engine-a", "usage": {"output_tokens": 2}}}
+        codex = [{"type": "event_msg", "timestamp": END, "payload": {"type": kind, "turn_id": "turn-a"}}
+                 for kind in ("task_started", "task_complete")]
+        for source, rows in (("claude", [claude]), ("codex", codex)):
+            with self.subTest(source=source):
+                sessions = self.root / source
+                sessions.mkdir()
+                transcript = "".join(json.dumps(row) + "\n" for row in rows)
+                limit = len(transcript.encode("utf-8"))
+                self.configure(usage_source_bytes=limit)
+                (sessions / "rollout-a.jsonl").write_text(transcript, encoding="utf-8")
+                (sessions / "rollout-PRIVATE-OVERSIZE.jsonl").write_text(transcript + "\n", encoding="utf-8")
+                args = ("--from", source, "--sessions", str(sessions))
+                rc, out = self.run_cli("usage", *args)
+                self.assertEqual(rc, 0, out)
+                self.assertIn("1 recorded, 0 already recorded, 1 oversized file(s) skipped", out)
+                self.assertIn("action: raise preferences.ledger.usage_source_bytes", out)
+                self.assertNotIn("PRIVATE-OVERSIZE", out)
+                (sessions / "rollout-bad.jsonl").write_text("{", encoding="utf-8")
+                rc, out = self.run_cli("usage", *args)
+                self.assertEqual(rc, 1, out)
+                self.assertIn("1 incomplete file(s), 1 oversized file(s) skipped", out)
+                self.assertTrue(out.splitlines()[-1].startswith("action: restore readable"), out)
+                self.assertIn("raise preferences.ledger.usage_source_bytes", out)
+                self.assertEqual(self.rows()[-1]["source"], source)
+
+    def test_bulk_claude_partial_file_and_invalid_arguments(self):
+        sessions = self.root / "projects"
+        sessions.mkdir()
+        transcript = sessions / "example.jsonl"
+        a = {"type": "assistant", "sessionId": "session-a", "requestId": "request-a", "timestamp": END,
+             "message": {"model": "engine-a", "usage": {"output_tokens": 2}}}
+        b = {**a, "requestId": "request-b"}
+        first = json.dumps(a) + "\n"
+        transcript.write_text(first + '{"PRIVATE-PARTIAL"', encoding="utf-8")
+        os.utime(transcript, (0, 0))
+        args = ("--from", "claude", "--sessions", str(sessions))
+        rc, out = self.run_cli("usage", *args)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("1 recorded, 0 already recorded, 1 incomplete file(s)", out)
+        self.assertIn("action: restore readable Claude session JSONL", out)
+        self.assertNotIn("PRIVATE-PARTIAL", out + self.ledger.read_text(encoding="utf-8"))
+        transcript.write_text(first + json.dumps(b) + "\n", encoding="utf-8")
+        rc, out = self.run_cli("usage", *args)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("1 recorded, 1 already recorded", out)
+        for flag in (("--since", "2026-11-20"), ("--input", str(transcript)), ("--run-id", "request-a")):
+            with self.subTest(flag=flag):
+                rc, out = self.run_cli("usage", *args, *flag)
+                self.assertEqual(rc, 1, out)
+                self.assertTrue(out.startswith("action:"), out)
+        self.assertEqual(len(self.rows()), 2)
+
+    def test_bulk_t3_list_and_read_overlap(self):
+        source = self.root / "t3.json"
+        run = {"runId": "terminal-a", "status": "completed", "model": "requested-a",
+               "executedModel": "engine-a", "startedAt": START, "completedAt": END,
+               "usage": {"contextWindow": 900}}
+        plans = self.root / "plans"
+        plans.mkdir()
+        (plans / "capture.md").write_text(
+            "## Current state\n\n### Items\n"
+            "| ID | Item | State | PR / issue | Needs owner | Threads | Thread harnesses |\n"
+            "|---|---|---|---|---|---|---|\n"
+            '| work | Capture | done | #24 | no | worker-a | {"worker-a":"t3"} |\n',
+            encoding="utf-8",
+        )
+        source.write_text(json.dumps({"structuredContent": {"threads": [
+            {"threadId": "worker-a", "recentRuns": [run, {"runId": "active", "status": "running"}]},
+            {"threadId": "summary", "latestRunId": "summary-only", "status": "completed"},
+        ]}}), encoding="utf-8")
+        rc, out = self.run_cli("usage", "--from", "t3", "--input", str(source))
+        self.assertEqual(rc, 0, out)
+        entry, = self.rows()
+        self.assertEqual((entry["role"], entry["ref"], entry["model"]), ("unknown", "#24", "engine-a"))
+        self.assertEqual(entry["requested_model"], "requested-a")
+        self.assertEqual(entry["usage"]["context_window"]["source"], "harness")
+
+        source.write_text(json.dumps({"thread": {"threadId": "worker-a"}, "recentRuns": [run]}), encoding="utf-8")
+        rc, out = self.capture("t3", "terminal-a", "--input", str(source))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("already recorded", out)
+        rc, out = self.run_cli("history", "--usage", "--ref", "#24", "--role", "unknown", "--by", "model")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("engine-a: 1 run(s)", out)
+
+    def test_mapping_preserves_exact_ids_on_incomplete_input_and_leaves_sidechains_native(self):
+        sessions = self.root / "sessions"
+        sessions.mkdir()
+        plans = self.root / "plans"
+        plans.mkdir()
+        for i, role in enumerate(("orchestrator", "reviewer", "implementer")):
+            (plans / f"plan-{i}.threads.json").write_text(json.dumps({
+                "repo": "example", "threads": [
+                    {"id": f"thread-{i}", "ref": f"PR-{i}", "state": "closed", "role": role, "harness": "t3"},
+                ],
+            }), encoding="utf-8")
+        evidence = self.root / "thread.json"
+        evidence.write_text(json.dumps({"threads": [
+            {"threadId": "thread-0", "providerThreadId": "session-a"},
+            {"threadId": "thread-1", "providerThreadId": "session-b"},
+            {"threadId": "thread-2", "worktreePath": "/example/work", "model": "engine-a",
+             "createdAt": START, "updatedAt": END},
+        ]}), encoding="utf-8")
+
+        def request(session, request_id, **extra):
+            return dict(type="assistant", sessionId=session, requestId=request_id, timestamp=END, cwd="/example/work",
+                        message={"model": "engine-a", "usage": {"output_tokens": 1}}, **extra)
+
+        rows = [request("session-a", "request-a"),
+                request("session-a", "request-side", agentId="session-b", isSidechain=True),
+                request("session-c", "request-c")]
+        (sessions / "transcript.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows) + "{\n",
+                                                 encoding="utf-8")
+        args = ("--from", "claude", "--sessions", str(sessions), "--map-from", "t3", str(evidence))
+        rc, out = self.run_cli("usage", *args)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("1 matched to plan threads, 2 unknown, 1 incomplete file(s)", out)
+        self.assertIn('re-import into a fresh ledger with usage_ledger=$(mktemp)', out)
+        self.assertEqual([(entry["role"], entry.get("ref")) for entry in self.rows()],
+                         [("orchestrator", "PR-0"), ("unknown", None), ("unknown", None)])
+
+        transcript = sessions / "transcript.jsonl"
+        content = transcript.read_text(encoding="utf-8").removesuffix("{\n")
+        transcript.write_text(content, encoding="utf-8")
+        limit = max(transcript.stat().st_size, evidence.stat().st_size)
+        self.configure(usage_source_bytes=limit)
+        (sessions / "oversized.jsonl").write_text(" " * (limit + 1), encoding="utf-8")
+        with patch.object(self, "ledger", self.root / "fresh.jsonl"):
+            rc, out = self.run_cli("usage", *args)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("1 matched to plan threads, 2 unknown, 1 oversized file(s) skipped", out)
+        self.assertIn("action: raise preferences.ledger.usage_source_bytes and any lower repo Ledger limit", out)
+        self.assertIn('--ledger "$usage_ledger"', out)
+
+    def test_live_transcript_preserves_inference_and_corrupt_replay_keeps_ambiguity_evidence(self):
+        sessions = self.root / "sessions"
+        sessions.mkdir()
+        (self.root / "plan.threads.json").write_text(json.dumps({
+            "repo": "example", "threads": [
+                {"id": "thread-a", "ref": "PR-1", "state": "closed", "role": "orchestrator", "harness": "t3"},
+            ],
+        }), encoding="utf-8")
+        evidence = self.root / "thread.json"
+        evidence.write_text(json.dumps({"threads": [
+            {"threadId": "thread-a", "worktreePath": "/example/work", "model": "engine-a",
+             "createdAt": START, "updatedAt": END},
+        ]}), encoding="utf-8")
+        clock = datetime.fromisoformat(NOW.replace("Z", "+00:00")).timestamp()
+
+        def request(session, cwd):
+            return json.dumps(dict(type="assistant", sessionId=session, requestId=session,
+                                   timestamp=END, cwd=cwd,
+                                   message={"model": "engine-a", "usage": {"output_tokens": 1}}))
+
+        live = sessions / "live.jsonl"
+        live.write_text(request("session-a", "/example/work") + '\n{"type":', encoding="utf-8")
+        os.utime(live, (clock - 60, clock - 60))
+        (sessions / "complete.jsonl").write_text(request("session-b", "/elsewhere"), encoding="utf-8")
+        args = ("--from", "claude", "--sessions", str(sessions), "--plans-dir", str(self.root),
+                "--map-from", "t3", str(evidence))
+        rc, out = self.run_cli("usage", *args)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("1 matched to plan threads, 1 unknown, 1 live file(s)", out)
+        self.assertTrue(out.endswith("action: none\n"), out)
+        self.assertEqual([row["role"] for row in self.rows()], ["unknown", "orchestrator"])
+
+        broken = sessions / "broken.jsonl"
+        broken.write_text(request("session-c", "/elsewhere") + "\n{\n" +
+                          request("session-d", "/example/work") + "\n", encoding="utf-8")
+        os.utime(broken, (clock - 60, clock - 60))
+        with patch.object(self, "ledger", self.root / "corrupt.jsonl"):
+            rc, out = self.run_cli("usage", *args)
+            self.assertEqual(rc, 1, out)
+            self.assertIn("0 matched to plan threads, 3 unknown", out)
+            self.assertIn("1 incomplete file(s)", out)
+            self.assertIn("--skip-incomplete", out.splitlines()[-1])
+        command = out.splitlines()[-1].split(" && ", 1)[1]
+        executable, script, *argv = shlex.split(command)
+        self.assertEqual((executable, Path(script)), ("python3", ORCH))
+        self.assertEqual(argv[-2:], ["--ledger", "$usage_ledger"])
+        with patch.object(self, "ledger", self.root / "replay.jsonl"):
+            replay = run_cli(ORCH, *argv[:-1], str(self.ledger), cwd=self.root, stdout=PIPE, stderr=PIPE, text=True)
+            self.assertEqual(replay.returncode, 0, replay.stdout + replay.stderr)
+            self.assertIn("0 matched to plan threads, 2 unknown", replay.stdout)
+            self.assertIn("1 incomplete file(s) skipped", replay.stdout)
+            self.assertIn("skipped files may hide ambiguous matches", replay.stdout)
+            self.assertEqual([row["role"] for row in self.rows()], ["unknown", "unknown"])
+
+        broken.write_text("{\n" + request("session-d", "/elsewhere") + "\n", encoding="utf-8")
+        os.utime(broken, (clock - 60, clock - 60))
+        with patch.object(self, "ledger", self.root / "unambiguous.jsonl"):
+            rc, out = self.run_cli("usage", *args, "--skip-incomplete")
+            self.assertEqual(rc, 0, out)
+            self.assertIn("1 matched to plan threads, 1 unknown", out)
+            owner = self.rows()[1]
+            self.assertEqual(owner["thread_key"], sha256(b"thread-a").hexdigest())
+            self.assertEqual(owner["repo"], "example")
+
+        self.configure(usage_live_seconds=30)
+        with patch.object(self, "ledger", self.root / "outside-window.jsonl"):
+            rc, out = self.run_cli("usage", *args, "--skip-incomplete")
+            self.assertEqual(rc, 0, out)
+            self.assertIn("2 incomplete file(s) skipped", out)
+            self.assertNotIn("live file(s)", out)
+
+    def test_damaged_codex_rollout_supplies_ambiguity_but_no_usage(self):
+        sessions = self.root / "sessions"
+        sessions.mkdir()
+        (self.root / "plan.threads.json").write_text(json.dumps({
+            "repo": "example", "threads": [
+                {"id": "thread-a", "ref": "PR-1", "state": "closed", "role": "orchestrator", "harness": "t3"},
+            ],
+        }), encoding="utf-8")
+        evidence = self.root / "thread.json"
+        evidence.write_text(json.dumps({"threads": [
+            {"threadId": "thread-a", "worktreePath": "/example/work", "model": "engine-a",
+             "createdAt": START, "updatedAt": END},
+        ]}), encoding="utf-8")
+
+        def rollout(session, cwd, damaged=False):
+            def row(kind, **payload):
+                return json.dumps({"type": kind, "timestamp": START, "payload": payload}) + "\n"
+
+            return (row("session_meta", id=session, cwd=cwd) + ("{\n" if damaged else "")
+                    + row("event_msg", type="thread_settings_applied",
+                          thread_settings={"service_tier": "ultrafast"})
+                    + row("event_msg", type="task_started", turn_id=session)
+                    + row("turn_context", turn_id=session, model="engine-a")
+                    + row("event_msg", type="task_complete", turn_id=session))
+
+        (sessions / "rollout-usable.jsonl").write_text(rollout("session-a", "/example/work"), encoding="utf-8")
+        broken = sessions / "rollout-damaged.jsonl"
+        broken.write_text(rollout("session-b", "/example/work", damaged=True), encoding="utf-8")
+        args = ("usage", "--from", "codex", "--sessions", str(sessions), "--plans-dir", str(self.root),
+                "--map-from", "t3", str(evidence), "--skip-incomplete")
+        rc, out = self.run_cli(*args)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("1 recorded, 0 already recorded, 0 matched to plan threads, 1 unknown", out)
+        self.assertEqual([(row["role"], row["service_tier"]) for row in self.rows()], [("unknown", "ultrafast")])
+
+        broken.write_text(rollout("session-b", "/elsewhere", damaged=True), encoding="utf-8")
+        with patch.object(self, "ledger", self.root / "unambiguous-codex.jsonl"):
+            rc, out = self.run_cli(*args)
+            self.assertEqual(rc, 0, out)
+            self.assertIn("1 recorded, 0 already recorded, 1 matched to plan threads, 0 unknown", out)
+            self.assertEqual([row["role"] for row in self.rows()], ["orchestrator"])
+
+    def test_bulk_capacity_and_partial_rollout_retry(self):
+        sessions = self.root / "sessions"
+        sessions.mkdir()
+        args = ("--from", "codex", "--sessions", str(sessions))
+        event = lambda kind, run: json.dumps({"type": "event_msg", "payload": {"type": kind, "turn_id": run}}) + "\n"
+        a = event("task_started", "a") + event("turn_aborted", "a")
+        b = event("task_started", "b") + event("task_complete", "b")
+        path = sessions / "rollout-partial.jsonl"
+        path.write_text(a + '{"type":', encoding="utf-8")
+        clock = datetime.fromisoformat(NOW.replace("Z", "+00:00")).timestamp()
+        os.utime(path, (clock - 1, clock - 1))
+        with patch.object(self, "ledger", self.root / "live-codex.jsonl"):
+            rc, out = self.run_cli("usage", *args)
+            self.assertEqual(rc, 0, out)
+            self.assertIn("1 recorded, 0 already recorded, 1 live file(s)", out)
+            self.assertTrue(out.endswith("action: none\n"), out)
+        os.utime(path, (0, 0))
+        self.configure(usage_max_rows=1)
+        rc, out = self.run_cli("usage", *args)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("1 recorded", out)
+        self.assertIn("1 incomplete file", out)
+        path.write_text(a + b, encoding="utf-8")
+        rc, out = self.run_cli("usage", *args)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("1 already recorded", out)
+        self.assertIn("usage row limit reached", out)
+        self.configure(usage_max_rows=2)
+        rc, out = self.run_cli("usage", *args)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(len(self.rows()), 2)

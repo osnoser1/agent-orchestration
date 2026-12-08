@@ -10,7 +10,6 @@ truncated by harnesses. Each command, run on a LARGE fixture, must:
 A new subcommand without a case below fails `test_every_subcommand_has_a_contract_case`.
 A `--json` flag (board) is for programs: it prints one JSON document whose `decision` field holds the decision line.
 """
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -24,9 +23,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(HERE)
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
-from tests._isolation import isolate_module, run_cli, run_orch  # noqa: E402
+from tests._isolation import isolate_module, run_cli  # noqa: E402
 from tests.harness_fixture_evidence import t3_projection  # noqa: E402
 from tests.hold_actions import LEGACY_HOLDS, assert_gate_action  # noqa: E402
+from tests._output_contract import (  # noqa: E402
+    CHECK_FINAL, MORE, ORCH_FINAL, Case, assert_contract, assert_help, load_module as load_module, run,
+)
 
 setUpModule = isolate_module
 
@@ -35,55 +37,6 @@ REPO = os.path.join(REPO_ROOT, "tools", "repo.py")
 AGY_SAMPLE = os.path.join(HERE, "fixtures", "agy-usage-sample.json")
 PACE_FIXTURE = os.path.join(HERE, "fixtures", "golden", "input", "quota-pace.yaml")
 NOW = "2026-11-20T21:00:00Z"
-MORE = "more (rerun with --full)"
-ESC = "\x1b"
-
-ORCH_FINAL = re.compile(r"^action: \S")
-CHECK_FINAL = re.compile(r"^(ok: \S.*|error: \d+ problem\(s\); action: \S.*)$")
-LINE_CHARS = 350  # no compact line longer than this (a list crammed into one line is still a list)
-HELP_LINES = 25  # per-subcommand --help
-TOP_HELP_LINES = 60
-
-
-def load_module(name, path):
-    spec = importlib.util.spec_from_file_location(name, path)
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[name] = mod
-    spec.loader.exec_module(mod)
-    return sys.modules[name]
-
-
-class Case:
-    """One command on a large fixture.
-
-    final: regex the last line must match, and the only line that may match it (the decision line).
-    last: text that `--full` shows but the compact output must not (proves the cap); None when nothing is capped.
-    """
-
-    def __init__(self, argv, budget, final, rc=0, last=None, cwd=None, env=None, shows=(), runner=None, hides=(), input_validation=False):
-        self.argv, self.budget, self.final, self.rc = argv, budget, final, rc
-        self.last, self.cwd, self.env, self.shows, self.runner = last, cwd, env or {}, shows, runner
-        self.hides, self.input_validation = hides, input_validation
-
-
-def run(script, case, *, module=None):
-    """Run a case twice (compact, --full); return ((rc, lines), (rc, lines))."""
-    results = []
-    for extra in ([], ["--full"]):
-        if case.runner:
-            results.append(case.runner(extra))
-            continue
-        env = {**os.environ, **case.env}
-        argv = case.argv() if callable(case.argv) else case.argv  # a callable builds a fresh fixture per run
-        if module is not None:
-            rc, output = run_orch(module, script, [*argv, *extra], case.cwd or os.getcwd(), env)
-        else:
-            p = run_cli(script, *argv, *extra, cwd=case.cwd, env=env, stdout=subprocess.PIPE,
-                        stderr=subprocess.STDOUT, universal_newlines=True)
-            rc, output = p.returncode, p.stdout
-        results.append((rc, output.removesuffix("\n").split("\n")))
-    return results[0], results[1]
-
 
 # ---------- large fixtures for orch.py ----------
 class OrchWorld:
@@ -305,6 +258,68 @@ class OrchContract(unittest.TestCase):
             Case(["surface", "--owner-steers", "--no-conversations", *w.common()], 4, ORCH_FINAL, env=env, cwd=w.dir,
                  shows=("surface: subagent", "rule: harness")),
         ]
+        self.add_plan_cases(cases, w, env)
+        review_paths = iter((w.write("", "round-compact.jsonl"), w.write("", "round-full.jsonl")))
+        cap_assets = w.write("preferences: {review: {max_rounds: 1, max_self_passes: 1}}\n", "review-caps.yaml")
+        cap_ledger = w.write("", "review-caps.jsonl")
+        cap_round = ["review-round", "--repo", "app", "--ref", "PR-8", "--run-id", "round-1",
+                     "--ledger", cap_ledger, *w.common(cap_assets)]
+        cases["review-round"] = [
+            Case(lambda: ["review-round", "--repo", "app", "--ref", "PR-7", "--run-id", "review-1", "--result", "regression",
+                          "--ledger", next(review_paths), *w.common()], 2, ORCH_FINAL, env=env, cwd=w.dir,
+                 shows=("action: stop-and-redesign",)),
+            Case(["review-round", "--ref", "PR-7", "--text-only", *w.common()], 1, ORCH_FINAL, env=env, cwd=w.dir),
+            Case(["review-round", "--ref", "PR-7", "--text-only", "--result", "findings", *w.common()],
+                 1, ORCH_FINAL, rc=1, env=env, cwd=w.dir, input_validation=True),
+            Case([*cap_round, "--finding-class", "follow-up=2", "--finding-class", "accepted-risk"], 2, ORCH_FINAL,
+                 env=env, cwd=w.dir, shows=("action: file 2 follow-up issue(s) and add 1 line(s) to Accepted risk",)),
+            Case([*cap_round, "--self"], 2, ORCH_FINAL, env=env, cwd=w.dir,
+                 shows=("action: stop self-review; request the cross-family review",)),
+        ]
+        pool_assets = w.write("providers:\n  - id: reserve\n    policy: preserve\n  - id: first\n    policy: spend-first\n", "pools.yaml")
+        workers = w.write(json.dumps({"repo": "app", "threads": [
+            {"id": f"worker-{i:02}", "ref": f"PR-{i}", "role": "implementer", "state": "running",
+             "current": "reserve:claude-sonnet-5-5@high"}
+            for i in range(30)]}), "rebalance.json")
+        cases["rebalance"] = [
+            Case(["rebalance", workers, "--available", "reserve:claude-sonnet-5-5,first:claude-sonnet-5-5", *w.common(pool_assets)],
+                 12, ORCH_FINAL, last="worker-29", env=env, cwd=w.dir),
+            Case(["rebalance", workers, "--available", "invalid-pair", *w.common(pool_assets)], 1, CHECK_FINAL, rc=1, env=env, cwd=w.dir),
+        ]
+        cases["prod-check"] = [
+            Case(["prod-check", "--target", "non-production", *w.common()], 1, ORCH_FINAL, env=env, cwd=w.dir),
+            Case(["prod-check", "--target", "production.example.invalid", "--repo", os.path.join(w.dir, "missing"),
+                  *w.common()], 1, ORCH_FINAL, rc=3, env=env, cwd=w.dir),
+        ]
+        report_paths = iter((w.write("", "report-compact.jsonl"), w.write("", "report-full.jsonl")))
+        cases["report"] = [
+            Case(lambda: ["report", "--event", "owner-1", "--kind", "resource-release", "--ledger", next(report_paths), *w.common()],
+                 1, ORCH_FINAL, env=env, cwd=w.dir, shows=("action: none",)),
+            Case(["report", "--event", "owner-2", "--kind", "update", "--repo", os.path.join(w.dir, "missing"),
+                  *w.common()], 1, ORCH_FINAL, rc=1, env=env, cwd=w.dir),
+        ]
+        retro_ledger = os.path.join(w.dir, "retro-ledger.jsonl")
+        with open(retro_ledger, "w", encoding="utf-8") as fh:  # a hand-edited ledger: more categories than the cap
+            for i in range(500):
+                fh.write(json.dumps({"event": "friction", "repo": "big", "ref": "PR-%d" % i, "category": "cat-%02d" % (i % 15),
+                                     "severity": "P%d" % (i % 4), "note": "note-%d" % i}) + "\n")
+                fh.write(json.dumps({"event": "dispatch", "repo": "big", "ref": "retro-%d" % i, "ts": "2026-11-20T20:00:00+00:00"}) + "\n")
+        retro_final = re.compile(r"^(action|ok): \S")
+        started = w.write('{"event":"retro","phase":"start","repo":"running","ts":"2026-11-20T20:00:00+00:00"}\n', "active-retro.jsonl")
+        cases["retro-check"] = [
+            Case(["retro-check", "--repo", "big", "--ledger", retro_ledger], 4, retro_final, last="cat-14", hides=("note-499",),
+                 env=env, cwd=w.dir, shows=("action: run retro for big (500 new friction row(s), 250 P0/P1)",)),
+            Case(["retro-check", "--repo", "big", "--dispatch", "retro-new", "--ledger", retro_ledger, "--now", NOW], 2, retro_final,
+                 env=env, cwd=w.dir, shows=("groups: 500 retro group(s) filed or dispatched", "action: hold retro-new")),
+            Case(["retro-check", "--repo", "x" * 300, "--ledger", retro_ledger], 2, retro_final, env=env, cwd=w.dir),
+            Case(["retro-check", "--repo", "y" * 300, "--dispatch", "z" * 300, "--ledger", retro_ledger, "--now", NOW], 2, retro_final,
+                 env=env, cwd=w.dir, shows=("action: dispatch",)),
+            Case(["retro-check", "--repo", "running", "--ledger", started, "--now", NOW], 1, ORCH_FINAL,
+                 env=env, cwd=w.dir, shows=("action: retro already running (started 2026-11-20T20:00:00+00:00)",)),
+        ]
+        return cases
+
+    def add_plan_cases(self, cases, w, env):
         big_plan = w.write("# Queue\n" + "".join("- 2026-11-%02d: appended note %d\n" % (i % 28 + 1, i) for i in range(5000)), "queue.md")
         ok_plan = w.write("# Queue\n## Current state\n- PR 12 open\n## Remaining batches\n- b2\n", "ok.md")
         cases["plan-check"] = [
@@ -433,65 +448,6 @@ class OrchContract(unittest.TestCase):
                                    "--assets", long_assets, "--repo", long_repo, "--now", NOW],
                                   21, ORCH_FINAL, env=env, cwd=w.dir,
                                   shows=(f"Worker ID: {worker}", "'--replace-thread=<worker-id>'", long_repo)))
-        review_paths = iter((w.write("", "round-compact.jsonl"), w.write("", "round-full.jsonl")))
-        cap_assets = w.write("preferences: {review: {max_rounds: 1, max_self_passes: 1}}\n", "review-caps.yaml")
-        cap_ledger = w.write("", "review-caps.jsonl")
-        cap_round = ["review-round", "--repo", "app", "--ref", "PR-8", "--run-id", "round-1",
-                     "--ledger", cap_ledger, *w.common(cap_assets)]
-        cases["review-round"] = [
-            Case(lambda: ["review-round", "--repo", "app", "--ref", "PR-7", "--run-id", "review-1", "--result", "regression",
-                          "--ledger", next(review_paths), *w.common()], 2, ORCH_FINAL, env=env, cwd=w.dir,
-                 shows=("action: stop-and-redesign",)),
-            Case(["review-round", "--ref", "PR-7", "--text-only", *w.common()], 1, ORCH_FINAL, env=env, cwd=w.dir),
-            Case(["review-round", "--ref", "PR-7", "--text-only", "--result", "findings", *w.common()],
-                 1, ORCH_FINAL, rc=1, env=env, cwd=w.dir, input_validation=True),
-            Case([*cap_round, "--finding-class", "follow-up=2", "--finding-class", "accepted-risk"], 2, ORCH_FINAL,
-                 env=env, cwd=w.dir, shows=("action: file 2 follow-up issue(s) and add 1 line(s) to Accepted risk",)),
-            Case([*cap_round, "--self"], 2, ORCH_FINAL, env=env, cwd=w.dir,
-                 shows=("action: stop self-review; request the cross-family review",)),
-        ]
-        pool_assets = w.write("providers:\n  - id: reserve\n    policy: preserve\n  - id: first\n    policy: spend-first\n", "pools.yaml")
-        workers = w.write(json.dumps({"repo": "app", "threads": [
-            {"id": f"worker-{i:02}", "ref": f"PR-{i}", "role": "implementer", "state": "running",
-             "current": "reserve:claude-sonnet-5-5@high"}
-            for i in range(30)]}), "rebalance.json")
-        cases["rebalance"] = [
-            Case(["rebalance", workers, "--available", "reserve:claude-sonnet-5-5,first:claude-sonnet-5-5", *w.common(pool_assets)],
-                 12, ORCH_FINAL, last="worker-29", env=env, cwd=w.dir),
-            Case(["rebalance", workers, "--available", "invalid-pair", *w.common(pool_assets)], 1, CHECK_FINAL, rc=1, env=env, cwd=w.dir),
-        ]
-        cases["prod-check"] = [
-            Case(["prod-check", "--target", "non-production", *w.common()], 1, ORCH_FINAL, env=env, cwd=w.dir),
-            Case(["prod-check", "--target", "production.example.invalid", "--repo", os.path.join(w.dir, "missing"),
-                  *w.common()], 1, ORCH_FINAL, rc=3, env=env, cwd=w.dir),
-        ]
-        report_paths = iter((w.write("", "report-compact.jsonl"), w.write("", "report-full.jsonl")))
-        cases["report"] = [
-            Case(lambda: ["report", "--event", "owner-1", "--kind", "resource-release", "--ledger", next(report_paths), *w.common()],
-                 1, ORCH_FINAL, env=env, cwd=w.dir, shows=("action: none",)),
-            Case(["report", "--event", "owner-2", "--kind", "update", "--repo", os.path.join(w.dir, "missing"),
-                  *w.common()], 1, ORCH_FINAL, rc=1, env=env, cwd=w.dir),
-        ]
-        retro_ledger = os.path.join(w.dir, "retro-ledger.jsonl")
-        with open(retro_ledger, "w", encoding="utf-8") as fh:  # a hand-edited ledger: more categories than the cap
-            for i in range(500):
-                fh.write(json.dumps({"event": "friction", "repo": "big", "ref": "PR-%d" % i, "category": "cat-%02d" % (i % 15),
-                                     "severity": "P%d" % (i % 4), "note": "note-%d" % i}) + "\n")
-                fh.write(json.dumps({"event": "dispatch", "repo": "big", "ref": "retro-%d" % i, "ts": "2026-11-20T20:00:00+00:00"}) + "\n")
-        retro_final = re.compile(r"^(action|ok): \S")
-        started = w.write('{"event":"retro","phase":"start","repo":"running","ts":"2026-11-20T20:00:00+00:00"}\n', "active-retro.jsonl")
-        cases["retro-check"] = [
-            Case(["retro-check", "--repo", "big", "--ledger", retro_ledger], 4, retro_final, last="cat-14", hides=("note-499",),
-                 env=env, cwd=w.dir, shows=("action: run retro for big (500 new friction row(s), 250 P0/P1)",)),
-            Case(["retro-check", "--repo", "big", "--dispatch", "retro-new", "--ledger", retro_ledger, "--now", NOW], 2, retro_final,
-                 env=env, cwd=w.dir, shows=("groups: 500 retro group(s) filed or dispatched", "action: hold retro-new")),
-            Case(["retro-check", "--repo", "x" * 300, "--ledger", retro_ledger], 2, retro_final, env=env, cwd=w.dir),
-            Case(["retro-check", "--repo", "y" * 300, "--dispatch", "z" * 300, "--ledger", retro_ledger, "--now", NOW], 2, retro_final,
-                 env=env, cwd=w.dir, shows=("action: dispatch",)),
-            Case(["retro-check", "--repo", "running", "--ledger", started, "--now", NOW], 1, ORCH_FINAL,
-                 env=env, cwd=w.dir, shows=("action: retro already running (started 2026-11-20T20:00:00+00:00)",)),
-        ]
-        return cases
 
     def land_check_cases(self, w):
         lines = [
@@ -828,46 +784,5 @@ class OrchContract(unittest.TestCase):
         sub = next(a for a in orch.build_parser()._actions if a.dest == "cmd")
         assert_help(self, ORCH, sub.choices, "orch.py")
 
-
-def assert_contract(tc, case, rc, lines, rc_full, full):
-    text = "\n".join(lines)
-    tc.assertEqual(rc, case.rc, text)
-    tc.assertEqual(rc_full, case.rc, "--full must not change the exit code")
-    tc.assertLessEqual(len(lines), case.budget, "compact output over budget:\n" + text)
-    tc.assertNotIn(ESC, text + "\n".join(full))
-    tc.assertLessEqual(max(len(l) for l in lines), LINE_CHARS, "a compact line is too long:\n" + text)
-    tc.assertTrue(case.final.match(lines[-1]), "last line is not the decision:\n" + text)
-    tc.assertEqual(len([l for l in lines if case.final.match(l)]), 1, "exactly one decision line:\n" + text)
-    tc.assertTrue(case.final.match(full[-1]), "--full must end with the same decision line:\n" + "\n".join(full))
-    for item in case.shows:
-        tc.assertIn(item, text)
-    for item in case.hides:
-        tc.assertNotIn(item, text)
-        tc.assertIn(item, "\n".join(full), "--full must still show %r" % item)
-    if case.last:
-        tc.assertIn(MORE, text)
-        tc.assertNotIn(case.last, text, "compact output must cap the list")
-        tc.assertIn(case.last, "\n".join(full), "--full must show everything")
-        tc.assertNotIn(MORE, "\n".join(full))
-        tc.assertGreater(len(full), len(lines))
-
-
-def assert_help(tc, script, subcommands, label):
-    env = dict(os.environ, COLUMNS="80")
-    top = run_cli(script, "--help", stdout=subprocess.PIPE, universal_newlines=True, env=env).stdout
-    tc.assertLessEqual(len(top.splitlines()), TOP_HELP_LINES, label)
-    # A wrapped usage line takes 2 lines on Python 3.14 and 3 on 3.12 (CI): keep it on one line so the count holds everywhere.
-    tc.assertEqual(top.splitlines()[1:2], [""], "%s --help usage must fit on one line" % label)
-    tc.assertRegex(top, r"(?i)exit codes?", "%s --help must list the exit codes" % label)
-    w60 = run_cli(script, "--help", stdout=subprocess.PIPE, universal_newlines=True, env=dict(os.environ, COLUMNS="60")).stdout
-    w200 = run_cli(script, "--help", stdout=subprocess.PIPE, universal_newlines=True, env=dict(os.environ, COLUMNS="200")).stdout
-    tc.assertEqual(w60, w200, "%s --help must be invariant to COLUMNS" % label)
-    for name in subcommands:
-        out = run_cli(script, name, "--help", stdout=subprocess.PIPE, universal_newlines=True, env=env).stdout
-        tc.assertLessEqual(len(out.splitlines()), HELP_LINES, "%s %s --help is too long" % (label, name))
-        tc.assertRegex(out, r"(?m)^example: python3 \S+ %s\b" % re.escape(name), "%s %s --help needs one example" % (label, name))
-
-
-# ---------- large fixtures for tools/repo.py ----------
 if __name__ == "__main__":
     unittest.main()

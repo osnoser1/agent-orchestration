@@ -13,5 +13,4 @@ max-statements = 75
 # Existing violations. Remove entries as the corresponding code is split or fixed.
 [lint.per-file-ignores]
 "tests/test_golden.py" = ["B023", "C901", "PLR0915"]
-"tests/test_output_contract.py" = ["PLR0915"]
 "tools/repo.py" = ["C901"]
