@@ -94,7 +94,7 @@ def _launch_and_defer_options(core, n, p):
         p.add_argument("--calendar", metavar="EXPR", help="systemd calendar for board or tick")
         p.add_argument("--sessions", metavar="DIR", help="Codex sessions directory for tick")
         p.add_argument("--mine", metavar="ID", help="limit board or tick to an owner conversation")
-        p.add_argument("--plans-dir", metavar="DIR", help="plan directory for board or tick")
+        p.add_argument("--plans-dir", metavar="DIR", help="plan directory for resume, board, or tick")
         p.add_argument("--publish", metavar="FILE", help="write board JSON to a file")
         p.add_argument("--repo", metavar="DIR", help="working directory and repo policy for board or tick")
     if n in ("select", "launch"):
