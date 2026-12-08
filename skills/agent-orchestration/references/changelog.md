@@ -1,5 +1,32 @@
 # Orchestrator changelog
 
+## 0.66.1
+
+- Report a missing Current state section, malformed tier floor overrides, and escalation ledger write failures with the repair to make before retrying.
+- Clear a stale launch payload when tier floor validation fails.
+- Require keyword arguments for availability matching and test the dispatch helper signatures.
+- Default retained Antigravity quota groups without a status to `ok`.
+- Skip Codex quota windows with invalid numbers or reset timestamps outside the UTC date range.
+- Keep grouped quota probes usable when a retained group has no usage data.
+- Skip Codex quota windows with out-of-range reset timestamps.
+- Forward the absolute plan directory when scheduling a Codex resume with `--plans-dir`.
+- Validate managed plans and their directories before rendering a scheduled Codex resume.
+- Remove a duplicate Counter import flagged by the repository lint check.
+- Use `orch.py failure --dry-run` to preview the retry decision without writing friction. Replays with `--now` require an explicit ledger location to record friction.
+- Apply the same replay safeguard to reporting events and explicit friction logs.
+- Report malformed `providers` entries in assets files with repair instructions in `orch.py check` and `select`.
+- Fix scheduled Codex resumes for launches that include a plan.
+- Refactor dispatch offer handling to use named fields and keyword arguments.
+- Add regressions for landing receipt policy, gate decisions, and gate telemetry, and give landing follow-ups their own module.
+- Report malformed assets `providers` with an explicit repair action in `check`, `select`, `failure`, `launch`, `escalate`, `defer`, and `rebalance`. Validate before filtering harness offers and accept an empty mapping as an empty provider list.
+- Clear stale launch payloads when assets validation or access fails, and report an invalid `providers` shape during `defer --user-hold`.
+- Report invalid provider status or policy even when harness filtering would remove every offer. In this case `select` and `escalate` exit 1 instead of 2, and `launch` and `defer` report the invalid value instead of asking for offers.
+- Preserve existing launch payload files during `launch --run-resume`, and warn when a stale launch payload is a symlink without removing it.
+- Clarify that `defer --user-hold` rejects any malformed `providers` value, including booleans, numbers, strings, mappings, and lists with non-mapping entries.
+- Make dispatch helper arguments keyword-only and move below-tier fallback into its own module.
+- Fix decision routing when creating a plan item with a ref and state.
+- Add regression coverage for plan rendering, lifecycle updates, locking, sync, and redaction.
+
 ## 0.66.0
 
 - Infer the decision-only landing range from the fetched default branch and record clean delta reviews that resolve earlier findings in one call.
