@@ -374,7 +374,24 @@ class TestEscalationCli(_OrchCliFixture):
                 ])
         self.assertFalse(self.ledger.exists())
 
+    def test_mixed_assets_errors_use_the_generic_action(self):
+        self.write_assets("  tier_floors: 5\n", "providers: [{id: codex, status: bogus}]\n")
+        commands = (
+            ("escalate", f"fix {self.assets} and rerun"),
+            ("check", "fix the entries above in catalog.yaml or assets.yaml and rerun check"),
+        )
+        for command, action in commands:
+            with self.subTest(command=command):
+                if command == "escalate":
+                    out = self.esc("codex:gpt-6-2-sol@medium", "codex:gpt-6-2-sol", want=1)
+                else:
+                    out = self.cli("check", flags=("--assets", str(self.assets)), want=1)
+                self.assertIn("preferences.tier_floors: expected a mapping", out)
+                self.assertIn("providers[codex].status: 'bogus' not in ok|low|exhausted", out)
+                self.assertEqual(out.splitlines()[-1], f"error: 2 problem(s); action: {action}")
+
     def test_unwritable_ledger_names_the_obstruction_before_switching(self):
+        self.ledger = self.root / ("long-ledger-name-" * 6 + ".jsonl")
         for path in (self.ledger.with_suffix(".jsonl.lock"), self.ledger):
             with self.subTest(path=path):
                 path.mkdir()
