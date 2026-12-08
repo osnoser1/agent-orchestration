@@ -260,7 +260,7 @@ def _refusal_failure(core, a, path, repo_dir, assets, now, ref, evidence, family
     except (OSError, UnicodeError):
         core._action("restore ledger access and rerun failure to determine whether a retry remains")
         return 1
-    _failure_log_hint("failed", "refusal", f" --ref {ref} --role {role}")
+    _failure_log_hint("failed", "refusal", repo, ref, role)
     core._detail(f"class: refusal; earlier refusals on this instance: {attempts}/{limit}; families refused: {count}/{max_families}"
             + (f"; unattributed refusals: {unattributed}" if unattributed else ""))
     if step == "stop":
@@ -343,6 +343,7 @@ def failure_cmd(core, a):
         # A run ID that already has a refusal row stays on the refusal path, whatever this call's text classifies as.
         _, family, model_family = _refusal_selectors(core, catalog, assets, provider, model, now)
         return _refusal_failure(core, a, ledger_path, repo_dir, assets, now, ref, evidence, model_family or family, write_friction)
+    repo = "unknown"
     try:
         repo = core._log_repo(None, core._repo_aliases(assets), repo_dir) or "unknown"
         cat, sev = core._friction_defaults(assets, core._map(core._project_options(repo_dir).get("Ledger")))
@@ -359,14 +360,14 @@ def failure_cmd(core, a):
     core._detail(f"retries: {n}/{MAX_RETRIES}")
     for note in core._capped(repo_notes):
         print(f"note: {note}")
-    tag = f" --ref {ref}"
+    role = core._opt_str(a, "role") or core.DEFAULT_SELECT_ROLE
     if hit:
         core._detail(f"known: {hit[1]}")
-        _failure_log_hint("<ok|failed>", cls, tag)
+        _failure_log_hint("<ok|failed>", cls, repo, ref, role)
         print(f"action: {hit[2]}")
     elif cls == "quota":
         core._detail("resets: " + (reset.isoformat(timespec="seconds") if reset else "unknown"))
-        _failure_log_hint("quota", cls, tag)
+        _failure_log_hint("quota", cls, repo, ref, role)
         print(
             f"action: quota (resets {reset.isoformat(timespec='seconds') if reset else 'unknown'}): "
             "if the limit is the model provider's, run orch.py exhaust <provider> \"<error text>\" "
@@ -374,10 +375,10 @@ def failure_cmd(core, a):
             "otherwise treat it as infra: rerun once"
         )
     elif cls == "infra":
-        _failure_log_hint("<ok|failed>", cls, tag)
+        _failure_log_hint("<ok|failed>", cls, repo, ref, role)
         print("action: rerun the failed job or command once (references/verification.md); if it fails again, diagnose it as a real failure")
     else:
-        _failure_log_hint("failed", cls, tag)
+        _failure_log_hint("failed", cls, repo, ref, role)
         if n >= MAX_RETRIES:
             print(f"action: stop retrying {ref} and report it to the user with the evidence (error text, last messages, ledger lines)")
         elif cls == "context-cap":
@@ -394,5 +395,6 @@ def failure_cmd(core, a):
     return 0
 
 
-def _failure_log_hint(outcome, cls, tag):
-    print(f"log: --event complete --outcome {outcome} --failure-class {cls}{tag}")
+def _failure_log_hint(outcome, cls, repo, ref, role):
+    identity = shlex.join(["--ref", ref, "--role", role, "--repo", repo])
+    print(f"log: --event complete --outcome {outcome} --failure-class {cls} {identity}")

@@ -1,27 +1,27 @@
 === failure stop_reason: refusal --repo <TMP> --ref sample --provider claudeAgent --role implementer --run-id run-example --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-log: --event complete --outcome failed --failure-class refusal --ref sample --role implementer
+log: --event complete --outcome failed --failure-class refusal --ref sample --role implementer --repo <TMP>
 action: retry on the same provider instance in the same thread: reword the brief to state the task's real, legitimate purpose plainly, describing the same work accurately without hiding or changing it; use the new attempt's --run-id if it refuses
 === failure stop_reason: refusal --repo <TMP> --ref sample --provider claudeAgent --role implementer --run-id run-example --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
-log: --event complete --outcome failed --failure-class refusal --ref sample --role implementer
+log: --event complete --outcome failed --failure-class refusal --ref sample --role implementer --repo <TMP>
 class: refusal; earlier refusals on this instance: 0/1; families refused: 1/2
 action: retry on the same provider instance in the same thread: reword the brief to state the task's real, legitimate purpose plainly, describing the same work accurately without hiding or changing it; use the new attempt's --run-id if it refuses
 === failure finish_reason: content_filter --repo <TMP> --ref sample --provider codex --role implementer --run-id run-example --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-log: --event complete --outcome failed --failure-class refusal --ref sample --role implementer
+log: --event complete --outcome failed --failure-class refusal --ref sample --role implementer --repo <TMP>
 action: retry on the same provider instance in the same thread: reword the brief to state the task's real, legitimate purpose plainly, describing the same work accurately without hiding or changing it; use the new attempt's --run-id if it refuses
 === failure finish_reason: content_filter --repo <TMP> --ref sample --provider codex --role implementer --run-id run-example --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
-log: --event complete --outcome failed --failure-class refusal --ref sample --role implementer
+log: --event complete --outcome failed --failure-class refusal --ref sample --role implementer --repo <TMP>
 class: refusal; earlier refusals on this instance: 0/1; families refused: 1/2
 action: retry on the same provider instance in the same thread: reword the brief to state the task's real, legitimate purpose plainly, describing the same work accurately without hiding or changing it; use the new attempt's --run-id if it refuses
 === failure Potentially unintended activity --repo <TMP> --ref sample --provider codex --role implementer --run-id run-example --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-log: --event complete --outcome failed --failure-class refusal --ref sample --role implementer
+log: --event complete --outcome failed --failure-class refusal --ref sample --role implementer --repo <TMP>
 action: retry on the same provider instance in the same thread: reword the brief to state the task's real, legitimate purpose plainly, describing the same work accurately without hiding or changing it; use the new attempt's --run-id if it refuses
 === failure Potentially unintended activity --repo <TMP> --ref sample --provider codex --role implementer --run-id run-example --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
-log: --event complete --outcome failed --failure-class refusal --ref sample --role implementer
+log: --event complete --outcome failed --failure-class refusal --ref sample --role implementer --repo <TMP>
 class: refusal; earlier refusals on this instance: 0/1; families refused: 1/2
 action: retry on the same provider instance in the same thread: reword the brief to state the task's real, legitimate purpose plainly, describing the same work accurately without hiding or changing it; use the new attempt's --run-id if it refuses
