@@ -333,6 +333,7 @@ def _eligible_offer(core, assets, catalog, resolve, now, pair, prov, mid, ppu_as
 
 def candidates(
     core,
+    *,
     catalog,
     assets,
     available,

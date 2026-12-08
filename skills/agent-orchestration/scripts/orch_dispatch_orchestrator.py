@@ -51,7 +51,7 @@ def classify_cmd(core, a):
     return 0
 
 
-def _eval_explicit_ladder(core, ladder_items, catalog, assets, avail, tier, floor, floors, max_effort, now, fail_on_low=False):
+def _eval_explicit_ladder(core, *, ladder_items, catalog, assets, avail, tier, floor, floors, max_effort, now, fail_on_low=False):
     """Filter explicit `provider:model@effort` ladder entries via `candidates()` plus effort/floor checks."""
     resolve = core._catalog_model_resolver(catalog)
 

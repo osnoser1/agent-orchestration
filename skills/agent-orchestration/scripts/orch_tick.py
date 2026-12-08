@@ -565,7 +565,10 @@ def rebalance_cmd(core, a):
         return 1
     floors = {**core.FLOORS, **overrides}
     pairs = sorted(offered | {pair for _, pair, _ in current})
-    eligible, _, _ = core.candidates(catalog, assets, pairs, 0, floors, core.get_now(core._opt_str(a, "now")), task_floor=floors["T3"])
+    eligible, _, _ = core.candidates(
+        catalog=catalog, assets=assets, available=pairs, floor=0, floors=floors,
+        now=core.get_now(core._opt_str(a, "now")), task_floor=floors["T3"],
+    )
     ranks = {c["pair"]: c["key"] for c in eligible}
     by_model = {}
     for candidate in sorted(eligible, key=lambda c: (c["key"], c["provider"])):
