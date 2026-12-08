@@ -324,6 +324,14 @@ class TestRetroCheckCli(_OrchCliFixture):
                 self.assertTrue(out.splitlines()[-1].endswith("cap holds in priority order: #A (P3), #B (P3)"), out)
                 self.assertEqual([row["ref"] for row in self.rows() if row["event"] == "dispatch-hold"], ["#A", "#B"])
 
+    def test_future_hold_does_not_suppress_a_backdated_hold(self):
+        self.fill_cap()
+        for stamp, ref in (("21:15", "#21"), ("21:00", "#21"), ("21:05", "#22")):
+            flags = ("--assets", str(self.assets), "--ledger", str(self.ledger),
+                     "--now", f"2026-11-20T{stamp}:00Z")
+            out = self.check("--dispatch", ref, flags=flags)
+        self.assertIn("cap holds in priority order: #21 (P3), #22 (P3)", out)
+
     def test_cap_hold_retry_records_a_severity_change(self):
         self.fill_cap()
         self.check("--dispatch", "#21")
