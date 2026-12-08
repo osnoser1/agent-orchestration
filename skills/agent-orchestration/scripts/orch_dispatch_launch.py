@@ -220,6 +220,11 @@ def _launch_plan_path(spec_path, plan):
     return os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(spec_path)), os.path.expanduser(plan)))
 
 
+def _launch_repo_dir(spec_path, repo):
+    spec_dir = os.path.dirname(os.path.abspath(spec_path))
+    return os.path.normpath(os.path.join(spec_dir, os.path.expanduser(repo))) if repo else None
+
+
 def _is_launch_payload(path):
     """True only for a JSON payload an earlier `launch` wrote (so a mistyped --out never deletes a spec or brief)."""
     try:
@@ -290,24 +295,28 @@ def _build_launch_header(core, role, cand, same_rungs, switch_rung, max_esc, cap
     return lines
 
 
-def _codex_launch(core, a, payload, cand, assets, now, repo_dir):
-    ws = payload["workspaceStrategy"]
-    provider, _, _ = core.provider_state(assets, cand["provider"], now)
-    probe_config = core._map(core._infer_probe(provider or {"id": cand["provider"]}))
+def _codex_workdir(workspace, repo_dir):
+    if workspace["strategy"] == "worktree":
+        raise ValueError("create the requested Git worktree and set workspace.strategy to existing_worktree before launching Codex")
+    if workspace["strategy"] == "existing_worktree":
+        repo_dir = os.path.join(repo_dir, os.path.expanduser(workspace["worktree_path"]))
+    workdir = os.path.abspath(repo_dir)
+    if not os.path.isdir(workdir):
+        raise ValueError("pass an existing repository or worktree directory in the launch spec")
+    return workdir
+
+
+def _codex_launch(core, a, payload, cand, assets, now, repo_dir, workspace):
+    provider = cand["provider"]
+    pool, _, _ = core.provider_state(assets, provider, now)
+    probe_config = core._map(core._infer_probe(pool or {"id": provider}))
     profile = a.codex_profile
     if cand["model"].get("family") != "openai" and probe_config.get("kind") != "codex":
         raise ValueError("rerun launch with Codex discovery and dispatch through this harness")
     configured_home = probe_config.get("codex_home") if probe_config.get("kind") == "codex" else None
-    if cand["provider"] != "codex" and not (profile or configured_home):
+    if provider != "codex" and not (profile or configured_home):
         raise ValueError("pass --codex-profile for the selected Codex instance, or rerun with the active instance's offers")
-    if ws["type"] == "worktree":
-        raise ValueError("create the requested Git worktree and set workspace.strategy to existing_worktree before launching Codex")
-    workdir = repo_dir or os.getcwd()
-    if ws["type"] == "existing_worktree":
-        workdir = os.path.join(workdir, os.path.expanduser(ws["worktreePath"]))
-    workdir = os.path.abspath(workdir)
-    if not os.path.isdir(workdir):
-        raise ValueError("pass an existing repository or worktree directory in the launch spec")
+    workdir = _codex_workdir(workspace, repo_dir or os.getcwd())
     argv = ["codex", "exec"]
     if profile:
         argv.extend(("--profile", profile))
@@ -485,7 +494,7 @@ def _finish_launch_dispatch(
     }
     if is_codex:
         try:
-            _codex_launch(core=core, a=a, payload=payload, cand=cand, assets=assets, now=now, repo_dir=repo_dir)
+            _codex_launch(core=core, a=a, payload=payload, cand=cand, assets=assets, now=now, repo_dir=repo_dir, workspace=ws)
         except ValueError as exc:
             _cleanup_stale_payload(out_path)
             core._action(str(exc))
@@ -642,9 +651,7 @@ def launch_cmd(core, a):
         plan_path = _launch_plan_path(a.spec, parsed["plan"])
         if not core._check_managed_plan(a, plan_path, ap, parsed["multi_item"], stale_payload=out_path):
             return 1
-    if repo_dir := parsed["repo"]:
-        spec_dir = os.path.dirname(os.path.abspath(a.spec))
-        repo_dir = os.path.normpath(os.path.join(spec_dir, os.path.expanduser(repo_dir)))
+    repo_dir = _launch_repo_dir(a.spec, parsed["repo"])
     policy = core._project_options(repo_dir)
     gate = core._Gate(
         a=a, gate="launch", ref="spec-" + core._gate_digest(os.path.realpath(a.spec))[:20], root=repo_dir, now=now,

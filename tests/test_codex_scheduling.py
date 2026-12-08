@@ -44,9 +44,11 @@ class CodexScheduling(unittest.TestCase):
         self.codex.write_text('#!/bin/sh\nprintf "%s\\n" "$CODEX_HOME" "$@" > "$AO_CODEX_TEST_LOG"\n', encoding="utf-8")
         self.codex.chmod(0o700)
 
-    def run_orch(self, *argv, expected=0, dispatched=False, home=None):
+    def run_orch(self, *argv, expected=0, dispatched=False, home=None, harness=None):
         env = {**os.environ, "PATH": str(self.bin), "CODEX_HOME": str(self.root / "another home"),
                "AO_CODEX_TEST_LOG": str(self.log)}
+        if harness is not None:
+            env["AGENT_ORCHESTRATION_HARNESS"] = harness
         if home is not None:
             env["HOME"] = str(home)
         proc = run_cli(ORCH, *map(str, argv), "--assets", str(self.assets), "--now", NOW, "--full",
@@ -192,6 +194,52 @@ class CodexScheduling(unittest.TestCase):
         self.run_orch("item", "plan", "First item", "--new", "--plans-dir", self.root)
         self.spec.write_text(self.spec.read_text() + "multi_item: true\n")
         self.assert_resume_refused("plan: give a plan file for role orchestrator", "--plans-dir", self.root)
+
+    def test_scheduled_resume_rejects_worktree_creation(self):
+        spec = self.spec.read_text().replace("strategy: root", "strategy: worktree, base: main")
+        self.spec.write_text(spec)
+        self.assert_resume_refused("set workspace.strategy to existing_worktree")
+
+    def test_scheduled_resume_rejects_missing_spec_repo(self):
+        spec = self.spec.read_text().replace(repr(str(self.repo)), "missing-repo")
+        self.spec.write_text(spec)
+        self.assert_resume_refused("pass an existing repository or worktree directory in the launch spec")
+
+    def test_scheduled_resume_rejects_missing_existing_worktree(self):
+        spec = self.spec.read_text().replace("strategy: root", "strategy: existing_worktree, worktree_path: missing")
+        self.spec.write_text(spec)
+        self.assert_resume_refused("pass an existing repository or worktree directory in the launch spec")
+
+    def test_scheduled_resume_accepts_ambiguous_alias_with_codex_offer(self):
+        self.assets.write_text(self.assets.read_text() +
+                               "  - {id: first, aliases: [shared]}\n"
+                               "  - {id: second, aliases: [shared]}\n")
+        self.spec.write_text(self.spec.read_text().replace(
+            "[codex:gpt-6.2-sol]", "[shared:gpt-6.2-sol, codex:gpt-6.2-sol]",
+        ))
+        _, timer, *_ = self.schedule_resume()
+        self.assertTrue(timer.startswith("timer: "))
+
+    def test_scheduled_resume_from_t3_accepts_codex_scoped_alias(self):
+        self.assets.write_text(self.assets.read_text() +
+                               "  - id: local\n"
+                               "    aliases: {codex: [codex-only]}\n"
+                               "    probe: {kind: codex, codex_home: ~/local-codex}\n")
+        self.spec.write_text(self.spec.read_text().replace("codex:gpt-6.2-sol", "codex-only:claude-opus-5-5"))
+        _, timer, *_ = self.schedule_resume(harness="t3")
+        self.assertTrue(timer.startswith("timer: "))
+
+    def test_scheduled_resume_names_unreadable_catalog(self):
+        catalog = self.root / "custom-catalog.yaml"
+        for reason in ("missing", "invalid encoding"):
+            with self.subTest(reason=reason):
+                if reason == "invalid encoding":
+                    catalog.write_bytes(b"\xff")
+                lines = self.schedule_resume("--catalog", catalog.name, expected=1)
+                self.assertTrue(lines[0].startswith("error:"), lines)
+                self.assertIn(str(catalog), "\n".join(lines))
+                self.assertIn("action:", lines[-1])
+                self.assertFalse(any(line.startswith(("runs:", "timer:")) for line in lines), lines)
 
     def test_scheduled_resume_resolves_parent_after_symlink(self):
         actual_parent = self.root / "actual"

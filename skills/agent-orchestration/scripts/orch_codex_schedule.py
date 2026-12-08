@@ -111,18 +111,25 @@ def _resume_plans_dir(path):
     return absolute
 
 
-def _check_resume_spec(core, a, spec_path, assets, catalog_path):
+def _check_resume_spec(core, a, spec_path, assets, catalog_path, workdir):
     launch = core._dispatch_launch_module
-    catalog = core.load_catalog_with_local(catalog_path, assets)
+    try:
+        catalog = core.load_catalog_with_local(catalog_path, assets)
+    except (OSError, UnicodeError) as exc:
+        unreadable = getattr(exc, "filename", None) or catalog_path
+        raise ValueError(f"pass a readable catalog in --catalog ({core._show_entry(unreadable)} is unreadable)") from exc
     errs, parsed = launch._validate_launch_spec(core, spec_path, None, catalog)
     if errs:
         launch._report_launch_spec_errors(core, errs, spec_path, "schedule-codex")
         return False
-    if not parsed["plan"]:
-        return True
-    plan_path = launch._launch_plan_path(spec_path, parsed["plan"])
-    return core._check_managed_plan(a, plan_path, assets, parsed["multi_item"],
-                                    error_summary="managed plan failed validation for the scheduled resume")
+    if parsed["plan"]:
+        plan_path = launch._launch_plan_path(spec_path, parsed["plan"])
+        if not core._check_managed_plan(a, plan_path, assets, parsed["multi_item"],
+                                        error_summary="managed plan failed validation for the scheduled resume"):
+            return False
+    repo_dir = launch._launch_repo_dir(spec_path, parsed["repo"])
+    launch._codex_workdir(parsed["workspace"], repo_dir or workdir)
+    return True
 
 
 def _codex_schedule(core, a):
@@ -143,7 +150,7 @@ def _codex_schedule(core, a):
         _validate_scheduled_codex_assets(core, ap)
         plans_dir = _resume_plans_dir(a.plans_dir)
         catalog = os.path.abspath(os.path.expanduser(a.catalog)) if a.catalog else None
-        if not _check_resume_spec(core, a, spec, ap, catalog or core.DEF_CATALOG):
+        if not _check_resume_spec(core, a, spec, ap, catalog or core.DEF_CATALOG, workdir):
             return None
         prompt = a.prompt if a.prompt is not None else shlex.split(core._CONTINUE_WORK)[0]
         if not prompt.strip() or any(ord(char) < 32 for char in prompt):
