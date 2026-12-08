@@ -10,9 +10,15 @@ Confirm the session is stopped, run `exhaust` or `select`, and follow its action
 scripts/orch.py schedule-codex resume worker-quota --at '<reset-with-offset>' --spec task.launch.yaml --session '<uuid>'
 ```
 
-Before printing the timer command, the scheduler validates the launch spec and any plan it names using the same checks as `launch`. Follow the `action:` line to fix validation errors. For a managed plan outside the default plans directory, pass its existing board root with `--plans-dir DIR`. The scheduler resolves relative `--plans-dir` paths from the directory where you render the timer.
+Before printing the timer command, the scheduler checks:
 
-Follow the scheduled launch output for the resolved model, effort and service tier. Read `runs:` when rendering the timer to verify its command. If the rollout is unreadable, verify the stopped session before continuing manually. Pass the original `--codex-profile` for a profiled session. Cancel the timer with `systemctl --user stop worker-quota.timer` after a manual resume.
+- Timer inputs: a valid unit name, the original session UUID, a future timestamp with UTC offset, a non-empty single-line continuation, and an existing `--repo` directory (default: the current directory). Use the one-shot resume options and reserve `--calendar`, `--sessions`, `--mine`, and `--publish` for board or tick timers.
+- Launch inputs: a readable catalog, block form for any non-empty assets provider list, an existing `--plans-dir` when supplied, and `launch`'s checks for the spec, its brief and any referenced plan.
+- Codex workspace: a `root` or `existing_worktree` strategy and an existing resolved directory. Relative spec `repo` paths start at the spec's directory. Relative `worktree_path` values start at the resolved repo or, when the spec omits `repo`, the timer's working directory.
+
+Follow the `action:` line to fix validation errors. For a managed plan outside the default plans directory, pass its existing board root with `--plans-dir DIR`. The scheduler resolves relative `--plans-dir` paths from the directory where you render the timer.
+
+Read `runs:` when rendering the timer to verify its command. When the timer fires, `launch` resolves offer and model compatibility in the timer environment. It also attempts the quota probe, resolves effort and service tier, checks the selected account configuration and confirms the session is still idle after a quota stop. If the rollout is unreadable, verify the stopped session before continuing manually. Pass the original `--codex-profile` for a profiled session. Cancel the timer with `systemctl --user stop worker-quota.timer` after a manual resume.
 
 ## Refresh board and supervise workers
 

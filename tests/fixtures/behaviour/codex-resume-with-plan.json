@@ -8,8 +8,8 @@
   "passages": [
     [
       "references/codex-scheduling.md",
-      "Before printing the timer command, the scheduler validates the launch spec",
-      "a0dddb747c7817e7ead1f6c08c84b302fda80d45fb885652e1cd243fad2a7b69"
+      "Before printing the timer command, the scheduler checks:",
+      "3d59353a83f033e028924e8db4e2e02169300c150a7073ee13bf869f2e66bf69"
     ]
   ],
   "replay": [
