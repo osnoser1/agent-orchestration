@@ -317,7 +317,7 @@ def _cand_reset_dt(core, *, p, prov_st, g, mid, m, now, fail_on_low=False, allow
     return max(dts) if dts else None
 
 
-def find_usable_in_available(core, catalog, assets, now, need, available, fail_on_low=False):
+def find_usable_in_available(core, *, catalog, assets, now, need, available, fail_on_low=False):
     if not need or not available:
         return []
     resolve = core._catalog_model_resolver(catalog)

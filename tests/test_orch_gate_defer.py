@@ -451,10 +451,10 @@ class TestDeferGate(_DeferExhaustFixture, unittest.TestCase):
         loaded = orch.load_file(ap)
         after_reset = orch.get_now("2026-11-23T08:05:00Z")
         self.assertTrue(
-            orch.find_usable_in_available(cat, loaded, after_reset, by_ref["user-grp"]["needs"], ["antigravity:gemini-4-neon"])
+            orch.find_usable_in_available(catalog=cat, assets=loaded, now=after_reset, need=by_ref["user-grp"]["needs"], available=["antigravity:gemini-4-neon"])
         )
         self.assertTrue(
-            orch.find_usable_in_available(cat, loaded, after_reset, by_ref["user-alias"]["needs"], ["codex:gpt-6-2-sol"])
+            orch.find_usable_in_available(catalog=cat, assets=loaded, now=after_reset, need=by_ref["user-alias"]["needs"], available=["codex:gpt-6-2-sol"])
         )
 
         # Model id used as a group name must be rejected rather than stored as a group.

@@ -44,7 +44,7 @@ def due_followups(core, catalog, assets, now, available=None):
         if not isinstance(fu, dict) or _expired_followup(core, fu, assets, now) or _resume_not_yet(core, fu, now):
             continue
         usable = core.find_usable_in_available(
-            catalog, assets, now, fu.get("needs"), available, fail_on_low=fu.get("fail_on_low") is True
+            catalog=catalog, assets=assets, now=now, need=fu.get("needs"), available=available, fail_on_low=fu.get("fail_on_low") is True
         )
         if usable:
             due.append((fu, usable))
