@@ -4,6 +4,24 @@ import os
 import re
 
 
+RETRO_CAP_EXEMPT_FIELD = "Retro.cap_exempt_severity"
+
+
+def _retro_cap_exemption_error(core):
+    *choices, last = core.RETRO_CAP_EXEMPT
+    return f"{RETRO_CAP_EXEMPT_FIELD}: expected {', '.join(choices)}, or {last}"
+
+
+def report_retro_cap_exemption(core, a, root, policy, *, show_error=True):
+    if RETRO_CAP_EXEMPT_FIELD not in policy["invalid_fields"]:
+        return False
+    if show_error:
+        print(f"error: {_retro_cap_exemption_error(core)}")
+    command = core._orch_command(a, "policy", "--check", "--repo", root)
+    core._action(f"fix {RETRO_CAP_EXEMPT_FIELD} in {policy['source_rel']} and run {command}")
+    return True
+
+
 def _board_options(core, assets, policy):
     local, project = core._board_preferences(assets), core._map(policy.get("Board"))
     options = {key: core._process_option(project, key, local[key], default, valid)
@@ -46,6 +64,20 @@ def _review_availability(core, a, available, policy=None):
             if any(pattern.fullmatch(path) for path in paths):
                 excludes.add(provider)
     return [pair for pair in available if pair.partition(":")[0] not in excludes]
+
+
+def _parse_typed_policy(core, key, raw, errors, invalid_fields):
+    invalid_options = set()
+    value = core._typed_process_field(key, raw, invalid_options=invalid_options)
+    if value is not None:
+        return value
+    invalid_fields.add(key)
+    if key == "Retro" and "cap_exempt_severity" in invalid_options:
+        invalid_fields.add(RETRO_CAP_EXEMPT_FIELD)
+        errors.append(_retro_cap_exemption_error(core))
+    else:
+        errors.append(f"{key}: invalid value (see references/repo-policy.md)")
+    return None
 
 
 def _load_repo_policy(core, repo_dir, catalog=None, check_links=False, check_fs=True, decode_errors="replace", *, base_tip=None):
@@ -105,10 +137,7 @@ def _load_repo_policy(core, repo_dir, catalog=None, check_links=False, check_fs=
                 errors.append(f"{key}: invalid value (see references/repo-policy.md)")
                 invalid_fields.add(key)
         elif key in ("Repo-name", "Review-signal", "Review-skip", "Prod", "Owner-language", "Report-acks") or key in core._PROCESS_MAPS or key in core._PROCESS_CHOICES:
-            parsed[key] = core._typed_process_field(key, val)
-            if parsed[key] is None:
-                errors.append(f"{key}: invalid value (see references/repo-policy.md)")
-                invalid_fields.add(key)
+            parsed[key] = _parse_typed_policy(core, key, val, errors, invalid_fields)
         else:
             parsed[key] = val
             if check_links:
@@ -287,6 +316,8 @@ def policy_cmd(core, a):
     errs = res["errors"]
     for line in core._capped([f"error: {e}" for e in errs]):
         print(line)
+    if report_retro_cap_exemption(core, a, repo_dir, res, show_error=False):
+        return 1
     if errs:
         print(
             f"error: {len(errs)} problem(s); action: proceed with skill defaults for the invalid field(s) "

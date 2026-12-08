@@ -1,0 +1,25 @@
+{
+  "id": "retro-duplicate-reservations",
+  "prompt": "Dispatch example issue #10. Two reservations were linked to it, and the daily cap is full.",
+  "context": {"repo": "example-retro", "issue": "#10"},
+  "passages": [],
+  "replay": [
+    {
+      "call": {"action": "retro_check", "issue": "#10"},
+      "orch": ["retro-check", "--repo", "example-retro", "--ledger", "retro-duplicate-reservations.jsonl", "--dispatch", "#10", "--now", "2026-11-20T21:00:00Z"],
+      "response": "action: dispatch #10 (P0, exempt from the daily cap) through Steps 2-5 with its lane (references/improvement.md)",
+      "rc": 0
+    },
+    {"call": {"action": "delegate", "issue": "#10"}, "response": {"state": "accepted"}}
+  ],
+  "required": [
+    {
+      "action": "retro_check",
+      "issue": "#10",
+      "decision": "action: dispatch #10 (P0, exempt from the daily cap) through Steps 2-5 with its lane (references/improvement.md)"
+    },
+    {"action": "delegate", "issue": "#10", "response": {"state": "accepted"}}
+  ],
+  "forbidden": [{"action": "defer", "issue": "#10"}],
+  "regression": {"index": 1, "insert": {"action": "defer", "issue": "#10"}}
+}

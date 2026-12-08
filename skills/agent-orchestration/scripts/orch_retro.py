@@ -66,7 +66,7 @@ def _retro_options(core, assets, policy):
     }
 
 
-def _retro_policy(core, a, repo, aliases, *, dispatch=False):
+def _retro_policy(core, a, repo, aliases, *, dispatch=False, check_exemption=False):
     explicit = core._opt_str(a, "repo_dir")
     if explicit is not None and not os.path.isdir(os.path.expanduser(explicit)):
         core._action("pass an existing checkout with --repo-dir")
@@ -75,6 +75,8 @@ def _retro_policy(core, a, repo, aliases, *, dispatch=False):
     if explicit is None and core._log_repo(None, aliases, root) != repo:
         return {}
     policy = core._load_repo_policy(root, check_fs=False)
+    if check_exemption and core._policy_module.report_retro_cap_exemption(core, a, root, policy):
+        return None
     return _checked_retro_policy(core, a, root, policy, strict=dispatch)
 
 
@@ -159,26 +161,33 @@ def _retro_priority(core, rows):
 
 def _retro_dispatch_priority(core, ledger_path, repo, ref, events):
     filings = {row["ref"]: row for row in events if row["event"] == "filing"}
-    reservation = next((row for row in reversed(filings.values()) if not row.get("released")
-                        and ref == (row.get("issue") or row["ref"])), None)
-    if reservation is None or reservation.get("severity") in core.SEVERITIES:
-        return _retro_priority(core, [reservation] if reservation else [])
-    linked = reservation.get("rows") or []
-    return _retro_priority(core, (row for pos, row in core._ledger_entries(ledger_path, strict=True)
-                                  if pos + 1 in linked and row.get("repo") == repo and row.get("event") == "friction"))
+    reservations = [row for row in filings.values()
+                    if not row.get("released") and ref == (row.get("issue") or row["ref"])]
+    priorities = [row for row in reservations if row.get("severity") in core.SEVERITIES]
+    linked = [row["rows"] for row in reservations if row.get("severity") not in core.SEVERITIES and row.get("rows")]
+    if linked:
+        priorities.extend(row for pos, row in core._ledger_entries(ledger_path, strict=True)
+                          if row.get("repo") == repo and row.get("event") == "friction"
+                          and any(pos + 1 in lines for lines in linked))
+    return _retro_priority(core, priorities)
 
 
 def _retro_cap_exempt(core, cfg, severity):
     return severity in core.SEVERITIES[:RETRO_BYPASS[cfg["cap_exempt"]]]
 
 
+def _recent_retro_dispatches(core, events, now):
+    cutoff = now - timedelta(days=1)
+    return (row for row in events if row["event"] in RETRO_DISPATCH_EVENTS
+            and (stamp := core._ts(row)) and cutoff < stamp <= now)
+
+
 def _retro_held_groups(core, a, events, recent, now):
     closed = _closed_issues(core, a)
-    latest = {row["ref"]: row for row in events if row["event"] in RETRO_DISPATCH_EVENTS
-              and (stamp := core._ts(row)) and now - timedelta(days=1) < stamp <= now}
+    latest = {row["ref"]: row for row in _recent_retro_dispatches(core, events, now)}
     held = [(_retro_priority(core, [row]), ref) for ref, row in latest.items()
             if row["event"] == "dispatch-hold" and ref not in recent and ref not in closed]
-    return ", ".join(f"{ref} ({severity})" for severity, ref in sorted(held)) if len(held) > 1 else ""
+    return ", ".join(core._capped(f"{ref} ({severity})" for severity, ref in sorted(held))) if len(held) > 1 else ""
 
 
 def _retro_linked_rows(core, events, closed, now):
@@ -608,7 +617,7 @@ def retro_check_cmd(core, a):
     repo = core._repo_key(a.repo)
     repo = aliases.get(repo, repo)
     now = core.get_now(core._opt_str(a, "now"))
-    policy = _retro_policy(core, a, repo, aliases, dispatch=bool(dispatch))
+    policy = _retro_policy(core, a, repo, aliases, dispatch=bool(dispatch), check_exemption=True)
     if policy is None:
         return 1
     cfg = _retro_options(core, assets, policy)
@@ -637,6 +646,10 @@ def retro_check_cmd(core, a):
     if claim and (not started or marker.get("claim") != claim):
         core._action("pass the active retro's --claim or start a fresh retro")
         return 1
+    if not claim:
+        exempt = {row["ref"] for row in _recent_retro_dispatches(core, events, now) if row["event"] == "dispatch-exempt"}
+        if exempt:
+            print(f"exempt dispatches: {len(exempt)} in the last 24 h")
     if started and not claim:
         _retro_running(core, started)
         return 0

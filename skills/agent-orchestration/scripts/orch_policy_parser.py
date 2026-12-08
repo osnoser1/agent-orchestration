@@ -532,7 +532,7 @@ def _check_policy_links(core, key, text, policy_path, repo_dir):
     return errs
 
 
-def _typed_process_field(core, key, raw):
+def _typed_process_field(core, key, raw, *, invalid_options=None):
     if key == "Repo-name":
         return raw if re.fullmatch(r"[\w.-]+", raw) and raw not in (".", "..") else None
     if key == "Review-signal":
@@ -559,5 +559,10 @@ def _typed_process_field(core, key, raw):
         values = json.loads(raw)
     except ValueError:
         return None
+    if not isinstance(values, dict):
+        return None
     spec = core._PROCESS_MAPS[key]
-    return values if isinstance(values, dict) and all(k in spec and spec[k](v) for k, v in values.items()) else None
+    invalid = {k for k, v in values.items() if k not in spec or not spec[k](v)}
+    if invalid_options is not None:
+        invalid_options.update(invalid)
+    return None if invalid else values

@@ -1,0 +1,5 @@
+{"event":"dispatch","repo":"example-retro","ref":"#1","ts":"2026-11-20T19:00:00Z"}
+{"event":"dispatch","repo":"example-retro","ref":"#2","ts":"2026-11-20T19:00:00Z"}
+{"event":"dispatch","repo":"example-retro","ref":"#3","ts":"2026-11-20T19:00:00Z"}
+{"event":"filing","repo":"example-retro","ref":"urgent-group","issue":"#10","severity":"P0","ts":"2026-11-19T19:00:00Z","rows":[1]}
+{"event":"filing","repo":"example-retro","ref":"ordinary-group","issue":"#10","severity":"P3","ts":"2026-11-19T20:00:00Z","rows":[2]}
