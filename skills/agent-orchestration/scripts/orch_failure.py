@@ -22,11 +22,35 @@ MAX_RETRIES = 2
 FAILURE_CATEGORIES = {"infra": "no-ops", "tool": "tool-economy", "refusal": "refusal"}
 
 
-QUOTA_RE = re.compile(
+ACCOUNT_QUOTA = (
     r"hit your (?:weekly|usage|daily|monthly|session)\b|(?:weekly|usage|daily|monthly|session) limit"
-    r"|quota (?:reached|exceeded|limit)|rate[ _-]?limit|too many requests|try again (?:at|in)|resource[_ ]exhausted",
+    r"|quota (?:reached|exceeded|limit)"
+)
+ACCOUNT_QUOTA_RE = re.compile(ACCOUNT_QUOTA, _I)
+QUOTA_RE = re.compile(
+    ACCOUNT_QUOTA + r"|rate[ _-]?limit|too many requests|try again (?:at|in)|resource[_ ]exhausted",
     _I,
 )
+
+
+TOKEN_RATE = r"tokens?[ -]*(?:per|/)[ -]*min(?:ute)?s?|per[ -]minute[ -]tokens?"
+REQUEST_RATE = r"requests?[ -]*(?:per|/)[ -]*min(?:ute)?s?|per[ -]minute[ -]requests?"
+TPM_RE = re.compile(rf"(?<![.\w])(?:tpm|{TOKEN_RATE})\b", _I)
+RATE_SIGNAL = r"\b(?:rate[ _-]?limits?|throttl\w*|too many requests|429\b)"
+# Keep the rate evidence in the same clause. Bare RPM/TPM next to generic limits
+# can refer to packaging, validation, or unrelated metrics.
+_RATE_GAP = r"[^.!?;]{0,64}?"
+_RATE_UNIT = rf"(?<![.\w])(?:rpm|tpm|{TOKEN_RATE}|{REQUEST_RATE})\b"
+_RATE_PHRASE = rf"\b(?:{TOKEN_RATE}|{REQUEST_RATE})\b"
+MINUTE_THROTTLE_RE = re.compile(
+    rf"{RATE_SIGNAL}{_RATE_GAP}{_RATE_UNIT}|{_RATE_UNIT}{_RATE_GAP}{RATE_SIGNAL}"
+    rf"|\b(?:limit(?:s|ed)?|exceeded)\b{_RATE_GAP}{_RATE_PHRASE}"
+    rf"|{_RATE_PHRASE}{_RATE_GAP}\b(?:limit(?:s|ed)?|exceeded)\b",
+    _I,
+)
+AUTH_RE = re.compile(r"\b(?:401|403|unauthori[sz]ed|forbidden|authentication failed|invalid api key)\b", _I)
+RATE_DELAY_RE = re.compile(r"\b(?:try again in|retry[ -]after[:=]?)\s+(\d{1,9}(?:\.\d{1,9})?)\s*(?:s(?:ec(?:ond)?s?)?\b|$)", _I)
+REQUESTED_TOKENS_RE = re.compile(r"\brequested[:=]?\s+(\d{1,18}(?:,\d{3})*)\b", _I)
 
 
 INFRA_RE = re.compile(
@@ -95,9 +119,16 @@ def classify_failure(core, message, now, known=(), refusals=(), *, refusal_text=
         reset = core.parse_reset(text, now, time_zone=time_zone)
         if reset is None and time_zone and message != text:
             reset = core.parse_reset(message, now, time_zone=time_zone)
-        if quota or reset:
-            return "quota", None, reset
-    for cls, rx in (("context-cap", CONTEXT_RE), ("infra", INFRA_RE), ("tool", TOOL_RE)):
+    else:
+        reset = None
+    other_classes = (("context-cap", CONTEXT_RE), ("infra", INFRA_RE), ("tool", TOOL_RE))
+    if (not ACCOUNT_QUOTA_RE.search(text) and not AUTH_RE.search(text)
+            and not any(pattern.search(text) for _, pattern in other_classes)
+            and MINUTE_THROTTLE_RE.search(text)):
+        return "rate-limit", None, None
+    if quota or reset:
+        return "quota", None, reset
+    for cls, rx in other_classes:
         if rx.search(text):
             return cls, None, None
     return "unknown", None, None
@@ -298,6 +329,39 @@ def _refusal_run_recorded(core, path, repo, ref, role, run):
         return False
 
 
+def _prior_rate_limits(core, path, assets, repo, ref, role):
+    aliases = core._repo_aliases(assets)
+    count = 0
+    for _, row in core._ledger_entries(path):
+        if (row.get("event") != "complete" or core._alias_repo(row.get("repo"), aliases) != repo
+                or core._ledger_ref_key(row.get("ref")) != ref or core._entry_role(row) != role):
+            continue
+        if row.get("outcome") == "ok":
+            count = 0
+        elif row.get("failure_class") == "rate-limit":
+            count += 1
+    return count
+
+
+def _rate_limit_action(core, a, assets, ref, role, text, retries):
+    _failure_log_hint("failed", "rate-limit", f" --ref {ref} --role {role}")
+    if retries >= MAX_RETRIES:
+        _stop_retrying(ref)
+        return
+    pool = core._provider_config(assets, core._opt_str(a, "provider"))
+    cap = pool.get("tpm_limit")
+    requested = REQUESTED_TOKENS_RE.search(text) if core._POSITIVE_INT(cap) and TPM_RE.search(text) else None
+    oversized = requested and int(requested[1].replace(",", "")) > cap
+    delay = RATE_DELAY_RE.search(text)
+    wait = delay[1] if delay else "60"
+    reserve = "rerun orch.py select and log its new selection with orch.py log --event select before dispatch"
+    if oversized or retries:
+        core._action("confirm the old child stopped, then resume in a fresh context with a progress summary "
+                     f"after {wait}s; {reserve} (references/supervision.md#failure-mode-retries)")
+    else:
+        core._action(f"retry once after {wait}s; {reserve}; if the rate limit recurs, rerun failure with the new error")
+
+
 def failure_cmd(core, a):
     core._begin(a)
     now = core.get_now(core._opt_str(a, "now"))
@@ -343,6 +407,7 @@ def failure_cmd(core, a):
         # A run ID that already has a refusal row stays on the refusal path, whatever this call's text classifies as.
         _, family, model_family = _refusal_selectors(core, catalog, assets, provider, model, now)
         return _refusal_failure(core, a, ledger_path, repo_dir, assets, now, ref, evidence, model_family or family, write_friction)
+    repo = "unknown"
     try:
         repo = core._log_repo(None, core._repo_aliases(assets), repo_dir) or "unknown"
         cat, sev = core._friction_defaults(assets, core._map(core._project_options(repo_dir).get("Ledger")))
@@ -353,8 +418,13 @@ def failure_cmd(core, a):
             core._append_ledger(ledger_path, row, dedup_keys=("event", "repo", "ref", "error_hash"))
     except (core._AssetsReadError, OSError, UnicodeError):
         print("note: failure friction could not be logged; restore read access to assets and write access to the ledger")
-    seen = prior_failures(core, ledger_path, ref)
-    n = len(seen)
+    return _failure_action(core, a, assets, ledger_path, repo, ref, text, cls, hit, reset, repo_notes)
+
+
+def _failure_action(core, a, assets, ledger_path, repo, ref, text, cls, hit, reset, repo_notes):
+    role = core._opt_str(a, "role") or core.DEFAULT_SELECT_ROLE
+    seen = prior_failures(core, ledger_path, ref) if cls != "rate-limit" else []
+    n = _prior_rate_limits(core, ledger_path, assets, repo, ref, role) if cls == "rate-limit" else len(seen)
     core._detail(f"class: {cls}")
     core._detail(f"retries: {n}/{MAX_RETRIES}")
     for note in core._capped(repo_notes):
@@ -373,13 +443,15 @@ def failure_cmd(core, a):
             "(add --model or --group per references/quota-errors.md) and follow the quota order in references/harnesses.md; "
             "otherwise treat it as infra: rerun once"
         )
+    elif cls == "rate-limit":
+        _rate_limit_action(core, a, assets, ref, role, text, n)
     elif cls == "infra":
         _failure_log_hint("<ok|failed>", cls, tag)
         print("action: rerun the failed job or command once (references/verification.md); if it fails again, diagnose it as a real failure")
     else:
         _failure_log_hint("failed", cls, tag)
         if n >= MAX_RETRIES:
-            print(f"action: stop retrying {ref} and report it to the user with the evidence (error text, last messages, ledger lines)")
+            _stop_retrying(ref)
         elif cls == "context-cap":
             print(
                 "action: confirm the old child stopped (references/supervision.md), then start a replacement with the partial "
@@ -392,6 +464,10 @@ def failure_cmd(core, a):
         else:
             print("action: retry once")
     return 0
+
+
+def _stop_retrying(ref):
+    print(f"action: stop retrying {ref} and report it to the user with the evidence (error text, last messages, ledger lines)")
 
 
 def _failure_log_hint(outcome, cls, tag):

@@ -317,6 +317,10 @@ def _provider_choice_errors(path, assets):
                     if status not in choices:
                         yield f"{path}: providers[{key}].groups[{group['name']}].status: {status!r} not in {'|'.join(choices)}"
 
+        limit = provider.get("tpm_limit")
+        if limit is not None and (type(limit) is not int or limit < 1):
+            yield f"{path}: providers[{key}].tpm_limit: expected a positive integer or null"
+
 
 def _validated_providers(path, assets, errors):
     providers = _map(assets).get("providers")

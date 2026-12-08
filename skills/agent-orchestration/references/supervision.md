@@ -146,6 +146,8 @@ Use supervision for orchestrator quota recovery and children without automatic w
 
 Run `python3 scripts/orch.py failure "<error text>" --ref <item>` and follow its `action:` line. A provider refusal takes precedence over an overlapping known infrastructure signature. Log the outcome with `orch.py log --event complete` and the printed `log:` flags. Use a short item label for `--ref`.
 
+**Rate limit**. Follow `failure` for explicit tokens-per-minute or requests-per-minute errors. Log the failed attempt with the printed flags. After the delay, rerun `select`, follow its action, and log the new selection before dispatching a retry or resuming the work. On a fresh-context resume, carry the checkout, commit, completed steps, evidence, remaining scope, and verification still due. Pass the worker’s `--role` for retry history and `--provider` to apply its optional `tpm_limit` when the error reports requested tokens.
+
 **Provider refusal**. Pass `--provider`, `--model`, `--role`, and the effective turn’s `--run-id` to `failure` and follow its `action:` line. Add `--select "<original select arguments>"` for a replacement decision and `--long-running` for a long-running thread. Use the new turn’s provider and run ID for a new refusal.
 
 A reworded brief states the task's real, legitimate purpose plainly, such as a defensive review, an authorized deploy, or the owner's product decision. It describes the same work accurately and never hides or changes what the task does. A long-running thread resumes in a fresh child with a short brief instead of repeating in the blocked thread.
