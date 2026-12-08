@@ -162,43 +162,86 @@ def _retro_cap_until(recent, cap):
     return (sorted(recent.values())[-cap] + timedelta(days=1)).isoformat(timespec="minutes")
 
 
+def _retro_uncomment(line, in_comment):
+    if not in_comment and "<!--" not in line:
+        return line, False
+    tokens = list(re.finditer(r"`+|<!--|-->", line))
+    closing_ticks = {}
+    for token in reversed(tokens):
+        if token[0].startswith("`"):
+            closing_ticks.setdefault(len(token[0]), []).append(token.start())
+    parts, start, code_end = [], 0, -1
+    for token in tokens:
+        position = token.start()
+        if token[0].startswith("`"):
+            closes = closing_ticks[len(token[0])]
+            closes.pop()
+            if not in_comment and position > code_end and closes:
+                code_end = closes[-1]
+        elif in_comment and token[0] == "-->":
+            in_comment, start = False, token.end()
+        elif not in_comment and position > code_end and token[0] == "<!--":
+            parts.append(line[start:position])
+            in_comment = True
+    if not in_comment:
+        parts.append(line[start:])
+    content = "".join(parts)
+    if in_comment and (content.strip() or len(content.expandtabs(4)) > 3):
+        raise ValueError("multiline comment after inline content")
+    return content, in_comment
+
+
+def _retro_issue_path(value):
+    if value.startswith("`"):
+        path, closing, suffix = value[1:].partition("`")
+        explanation = suffix.lstrip(" ")
+        if path and closing and (not suffix or (
+                suffix.startswith(" ") and explanation[:2] in ("— ", "– ", "- ") and "`" not in explanation)):
+            return path
+        raise ValueError("ambiguous code span in Files")
+    wrapped = any(value.startswith(left) and value.endswith(right)
+                  for left, right in (("_", "_"), ('"', '"'), ("'", "'"), ("(", ")")))
+    if not wrapped and re.fullmatch(r"[^\s`*\[\]<>|]+", value):
+        return value
+    raise ValueError("ambiguous path in Files")
+
+
 def _retro_issue_paths(issue_body):
     level = fence = None
+    seen_files = in_comment = False
     paths = []
     body = Path(issue_body).read_text(encoding="utf-8-sig")
-    for line in re.sub(r"<!--.*?(?:-->|\Z)", "", body, flags=re.S).splitlines():
+    for line in body.splitlines():
         if fence:
             closing = re.fullmatch(r" {0,3}(`{3,}|~{3,})[ \t]*", line)
             if closing and closing[1][0] == fence[0] and len(closing[1]) >= len(fence):
                 fence = None
             continue
-        if opening := re.match(r" {0,3}(`{3,}|~{3,})", line):
+        if not in_comment and (opening := re.match(r" {0,3}(`{3,})(?!`)[^`]*$| {0,3}(~{3,})", line)):
             if level is not None:
                 raise ValueError("code fence in Files")
-            fence = opening[1]
+            fence = opening[1] or opening[2]
             continue
+        line, in_comment = _retro_uncomment(line, in_comment)
         heading = re.match(r" {0,3}(#{1,6})[ \t]+", line)
         if heading:
             depth = len(heading[1])
-            if level is not None and depth <= level:
-                break
             title = line[heading.end():].rstrip().rstrip("#").rstrip()
-            if level is None and title.casefold() == "files":
-                level = depth
+            if title.casefold() == "files":
+                if seen_files:
+                    raise ValueError("multiple Files sections")
+                seen_files, level = True, depth
                 continue
+            if level is not None and depth <= level:
+                level = None
         if level is None or not line.strip():
             continue
         item = re.fullmatch(r" {0,3}(?:[-*+]|\d+[.)])[ \t]+(.+)", line)
-        if item:
-            value = item[1].strip()
-            code = re.fullmatch(r"`([^`]+)`(?: +(?:—|–|-) +[^`]+)?", value)
-            if code:
-                paths.append(code[1])
-                continue
-            if re.fullmatch(r"[^\s`*\[\]<>|]+", value) and not (value.startswith("_") and value.endswith("_")):
-                paths.append(value)
-                continue
-        raise ValueError("ambiguous path in Files")
+        if not item:
+            raise ValueError("ambiguous path in Files")
+        paths.append(_retro_issue_path(item[1].strip()))
+    if in_comment:
+        raise ValueError("unclosed comment in issue body")
     return paths
 
 
@@ -213,14 +256,7 @@ def _retro_risk_paths(policy):
             {rule["value"].removeprefix("./") for rule in rules if rule["kind"] == "source"})
 
 
-def _retro_path_matches(core, paths, globs, sources=()):
-    patterns = [core._glob_re(glob) for glob in globs]
-    return any(path in sources or any(pattern.fullmatch(path) for pattern in patterns)
-               or core._landing_check._gitlink_is_high_risk(core, path, globs, sources)
-               for path in paths)
-
-
-def _retro_classify_paths(core, policy, assets, paths):
+def _retro_classify_paths(core, policy, assets, paths, subtrees):
     rules = policy["Retro lanes"]
     default = rules.get("default")
     if default is None:
@@ -230,11 +266,24 @@ def _retro_classify_paths(core, policy, assets, paths):
     if default not in core.RETRO_LANES:
         raise ValueError("invalid preferences.retro.default_lane in assets")
 
-    matches = [lane for glob, lane in rules.items() if glob != "default"
-               and _retro_path_matches(core, paths, [glob.removeprefix("./")])]
-    high_risk = _retro_path_matches(core, paths, *_retro_risk_paths(policy))
-    lane = max(matches, key=core.RETRO_LANES.index, default=default)
-    return max((lane, "reviewed-pr"), key=core.RETRO_LANES.index) if high_risk else lane
+    rank = core.RETRO_LANES.index
+    globs_by_lane = [(glob.removeprefix("./"), lane) for glob, lane in rules.items() if glob != "default"]
+    patterns = [(glob, core._glob_re(glob), lane) for glob, lane in globs_by_lane]
+    globs, sources = _retro_risk_paths(policy)
+    risk_patterns = [core._glob_re(glob) for glob in globs]
+    overlaps = core._landing_check._gitlink_is_high_risk
+    lanes = []
+    for path in paths:
+        matches = [lane for _, pattern, lane in patterns if pattern.fullmatch(path)]
+        lane = max(matches, key=rank, default=default)
+        high_risk = path in sources or any(pattern.fullmatch(path) for pattern in risk_patterns)
+        if path in subtrees:
+            lane = max((other for glob, _, other in patterns
+                        if rank(other) > rank(lane) and overlaps(core, path, (glob,), ())),
+                       key=rank, default=lane)
+            high_risk = high_risk or overlaps(core, path, globs, sources)
+        lanes.append(max((lane, "reviewed-pr"), key=rank) if high_risk else lane)
+    return max(lanes, key=rank, default=default)
 
 
 def _retro_lane(core, a, policy, assets):
@@ -264,7 +313,9 @@ def _retro_lane(core, a, policy, assets):
         core._action(f"rerun {command} --paths <repo-relative-path...>")
         return None
     try:
-        return _retro_classify_paths(core, policy, assets, paths)
+        root = Path(core._default_repo_dir(a.repo_dir))
+        subtrees = {path for path in paths if (root / path).is_dir() and not (root / path).is_symlink()}
+        return _retro_classify_paths(core, policy, assets, paths, subtrees)
     except ValueError as exc:
         print(f"error: {exc}")
         command = core._orch_command(a, "check", preserve=("assets",))
@@ -284,6 +335,20 @@ def _retro_lane_action(core, a, policy, lane):
     return f"lane {lane}{review}; {verify}"
 
 
+def _retro_landing_paths(core, root, fork, head):
+    rc, output = core._git(root, "--no-replace-objects", "diff", "--raw", "--no-renames",
+                           "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", "-z", fork, head, "--")
+    parts = output.split("\0")[:-1]
+    if rc or len(parts) % 2:
+        raise ValueError("restore access to the committed diff and rerun retro-check --landing-lane")
+    paths = parts[1::2]
+    if any(not path.isprintable() for path in paths):
+        raise ValueError("ask the owner to review the diff with non-printable paths")
+    subtrees = {path for metadata, path in zip(parts[::2], paths)
+                if "160000" in metadata.removeprefix(":").split()[:2]}
+    return paths, subtrees
+
+
 def _retro_landing(core, a, assets):
     root = core._default_repo_dir(a.repo_dir)
     base = core._review_commit(root, a.base)
@@ -291,26 +356,24 @@ def _retro_landing(core, a, assets):
     if not base or not head or "HEAD" in (a.base, a.head):
         core._action("hold landing; pass fetched commit SHAs with --base and --head")
         return 3
-    loaded = core._load_repo_policy(root, check_fs=False, decode_errors="strict", base_tip=base)
-    policy = _checked_retro_policy(core, a, root, loaded, strict=True)
-    if policy is None:
-        return 3
-    if "Retro lanes" not in policy or not policy.get("Retro land"):
-        core._action("hold landing; configure Retro lanes and Retro land in the trusted base, then rerun retro-check --landing-lane")
-        return 3
     try:
-        rc, output = core._git(root, "--no-replace-objects", "diff", "--name-only", "--no-renames",
-                               "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", "-z", f"{base}..{head}", "--")
-        if rc:
-            raise ValueError("restore access to the committed diff")
-        paths = output.split("\0")[:-1]
-        if any(not path.isprintable() for path in paths):
-            raise ValueError("ask the owner to review the diff with non-printable paths")
-        final = _retro_classify_paths(core, policy, assets, paths)
+        loaded = core._load_repo_policy(root, check_fs=False, decode_errors="strict", base_tip=base)
+        policy = _checked_retro_policy(core, a, root, loaded, strict=True)
+        if policy is None:
+            return 3
+        if "Retro lanes" not in policy or not policy.get("Retro land"):
+            core._action("hold landing; configure Retro lanes and Retro land in the trusted base, then rerun retro-check --landing-lane")
+            return 3
+        fork = core._landing_preflight._landing_merge_base(core, root, base, head)
+        if fork is None:
+            raise ValueError("fetch enough history to establish a unique merge base and rerun retro-check --landing-lane")
+        paths, subtrees = _retro_landing_paths(core, root, fork, head)
+        final = _retro_classify_paths(core, policy, assets, paths, subtrees)
     except UnicodeDecodeError:
         core._action("hold landing; ask the owner to review the diff with non-UTF-8 paths")
         return 3
     except ValueError as exc:
+        print(f"error: cannot verify the final retro lane ({exc})")
         core._action(f"hold landing; {exc}")
         return 3
     lane = max((a.landing_lane, final), key=core.RETRO_LANES.index)
@@ -409,7 +472,7 @@ def _retro_file(core, a, repo, path, now, cfg, events, recent):
     return 0
 
 
-def _retro_mode_valid(core, a, *, dispatch, filing, issue):
+def _retro_mode_valid(core, a, *, dispatch, issue):
     if issue is not None and not issue.strip():
         core._action("pass an issue reference with --issue")
         return False
@@ -419,10 +482,25 @@ def _retro_mode_valid(core, a, *, dispatch, filing, issue):
     if not dispatch and (getattr(a, "paths", None) is not None or getattr(a, "issue_body", None)):
         core._action("use --dispatch ITEM for --paths or --issue-body")
         return False
-    if (issue or core._opt_str(a, "rows") or a.release) and not filing:
-        core._action("use --file GROUP for --rows, --issue, or --release")
-        return False
     return True
+
+
+def _retro_print_friction(core, rows, name, since):
+    print(f"friction: {len(rows)} new row(s) for {name} since " + (f"the retro of {since}" if since else "the first row (no retro logged)"))
+    sev = {s: sum(1 for r in rows if r.get("severity") == s) for s in core.SEVERITIES}
+    cats = {}
+    for r in rows:
+        cats[str(r.get("category"))] = cats.get(str(r.get("category")), 0) + 1
+    if rows:
+        print("severity: " + ", ".join(f"{s} {n}" for s, n in sev.items() if n))
+        print("category: " + ", ".join(core._capped(f"{c} {n}" for c, n in sorted(cats.items(), key=lambda kv: (-kv[1], kv[0])))))
+    if unknown := cats.get("unknown", 0):
+        print(f"unknown: {unknown}/{len(rows)} ({unknown / len(rows):.0%})")
+    if core._FULL:
+        for r in rows:
+            excerpt = f" — {r['error_excerpt']}" if r.get("error_excerpt") else ""
+            print(f"  row {r['line']}: {r.get('ts')} {r.get('severity')} {r.get('category')} {r.get('ref')}: {r.get('note')}{excerpt}")
+    return unknown
 
 
 def retro_check_cmd(core, a):
@@ -430,7 +508,7 @@ def retro_check_cmd(core, a):
     core._begin(a)
     issue = core._opt_str(a, "issue")
     dispatch, filing, claim = core._opt_str(a, "dispatch"), core._opt_str(a, "file"), core._opt_str(a, "claim")
-    if not _retro_mode_valid(core, a, dispatch=dispatch, filing=filing, issue=issue):
+    if not _retro_mode_valid(core, a, dispatch=dispatch, issue=issue):
         return 1
     ap = core._opt_str(a, "assets") or core.def_assets()
     ledger_path = core._opt_str(a, "ledger") or core.def_ledger(ap)
@@ -445,6 +523,9 @@ def retro_check_cmd(core, a):
     if policy is None:
         return 1
     cfg = _retro_options(core, assets, policy)
+    if (issue or core._opt_str(a, "rows") or a.release) and not filing:
+        core._action("use --file GROUP for --rows, --issue, or --release")
+        return 1
     try:
         if dispatch or filing:
             with _retro_lock(core, ledger_path):
@@ -476,21 +557,8 @@ def retro_check_cmd(core, a):
     tail = "; follow ledger-check for the reported audit findings" if audit else ""
     occupied = _retro_linked_rows(core, events, _closed_issues(core, a), now)
     rows = [r for r in rows if r["line"] not in occupied and (not claim or r["line"] < marker["line"])]
-    print(f"friction: {len(rows)} new row(s) for {name} since " + (f"the retro of {since}" if since else "the first row (no retro logged)"))
-    sev = {s: sum(1 for r in rows if r.get("severity") == s) for s in core.SEVERITIES}
-    cats = {}
-    for r in rows:
-        cats[str(r.get("category"))] = cats.get(str(r.get("category")), 0) + 1
-    if rows:
-        print("severity: " + ", ".join(f"{s} {n}" for s, n in sev.items() if n))
-        print("category: " + ", ".join(core._capped(f"{c} {n}" for c, n in sorted(cats.items(), key=lambda kv: (-kv[1], kv[0])))))
-    if unknown := cats.get("unknown", 0):
-        print(f"unknown: {unknown}/{len(rows)} ({unknown / len(rows):.0%})")
+    if _retro_print_friction(core, rows, name, since):
         tail += "; classify unknown friction when grouping evidence for filing"
-    if core._FULL:
-        for r in rows:
-            excerpt = f" — {r['error_excerpt']}" if r.get("error_excerpt") else ""
-            print(f"  row {r['line']}: {r.get('ts')} {r.get('severity')} {r.get('category')} {r.get('ref')}: {r.get('note')}{excerpt}")
     if gate_friction:
         tail += "; review gate clears in the next retro (history --gates)"
     if claim:

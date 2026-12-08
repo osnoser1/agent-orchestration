@@ -1,8 +1,9 @@
 import json
 import subprocess
+from unittest import mock
 
 from tests._isolation import isolate_module, run_cli
-from tests._orch_test_support import CLI_NOW, ORCH, _OrchCliFixture
+from tests._orch_test_support import CLI_NOW, ORCH, _OrchCliFixture, orch
 
 setUpModule = isolate_module
 
@@ -46,6 +47,31 @@ class TestRetroDispatchLanes(_OrchCliFixture):
                 held = self.cli(*args, "--paths", *paths)
                 self.assertIn("action: hold #21", held)
                 self.assertIn("lane owner-decision; obtain the owner's decision", held)
+
+    def test_unmatched_path_keeps_its_default_in_a_mixed_dispatch(self):
+        args = self.policy({"default": "owner-decision", "docs/**": "direct"})
+        self.assertIn("lane direct", self.cli(*args, "--paths", "docs/a.md"))
+        self.assertIn("lane owner-decision", self.cli(*args, "--paths", "src/auth/token.py"))
+        self.assertIn("lane owner-decision", self.cli(*args, "--paths", "docs/a.md", "src/auth/token.py"))
+
+    def test_regular_files_do_not_match_descendant_globs(self):
+        for path, glob, rule, default in (
+            ("scripts/deploy.sh", "**/*.md", "direct", "owner-decision"),
+            ("src/auth/token.py", "src/**/*.md", "direct", "owner-decision"),
+            ("deploy.sh", "*/README.md", "direct", "owner-decision"),
+            ("README.md", "**/*.sql", "owner-decision", "direct"),
+        ):
+            with self.subTest(path=path, glob=glob):
+                file = self.root / path
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.touch()
+                args = self.policy({"default": default, glob: rule})
+                self.assertIn(f"lane {default}", self.cli(*args, "--paths", path))
+
+    def test_directory_expansion_only_raises_its_lane(self):
+        (self.root / "src").mkdir()
+        args = self.policy({"default": "owner-decision", "src/**/*.md": "direct"})
+        self.assertIn("lane owner-decision", self.cli(*args, "--paths", "src"))
 
     def test_builtin_default_lane(self):
         self.assertIn("lane reviewed-pr", self.cli(*self.policy({})))
@@ -158,13 +184,15 @@ class TestRetroDispatchLanes(_OrchCliFixture):
         args = self.policy({"default": "direct", ".github/**": "direct"})
         with (self.root / "AGENTS.md").open("a", encoding="utf-8") as policy:
             policy.write("- High risk: migrations/**; .github/workflows/**; source:scripts/auth.ts\n")
+        (self.root / "scripts").mkdir()
         for path in ("migrations/001.sql", ".github/workflows/ci.yml", "scripts/auth.ts", "scripts"):
             with self.subTest(path=path):
                 self.assertIn("lane reviewed-pr", self.cli(*args, "--paths", path))
         self.assertIn("lane direct", self.cli(*args, "--paths", "src/orders.py"))
 
     def test_invalid_high_risk_policy_refuses_dispatch(self):
-        for declaration in ("- High risk: /absolute/**", "- High risk: [z-a]", "+ High risk: migrations/**"):
+        for declaration in ("- High risk: /absolute/**", "- High risk: [z-a]", "+ High risk: migrations/**",
+                            "  High risk: migrations/**", "  - High risk: migrations/**", "High risk: migrations/**"):
             with self.subTest(declaration=declaration):
                 args = self.policy({"default": "direct"})
                 with (self.root / "AGENTS.md").open("a", encoding="utf-8") as policy:
@@ -179,6 +207,9 @@ class TestRetroDispatchLanes(_OrchCliFixture):
             "- tools/pinned-rules.json — relax a rule",
             "- `docs/a.md`, `.github/workflows/ci.yml`",
             "- Update `tools/pinned-rules.json`",
+            '- "tools/pinned-rules.json"',
+            "- (tools/pinned-rules.json)",
+            "## Evidence\n- logs\n## Files\n- tools/pinned-rules.json",
             "- **tools/pinned-rules.json**",
             "- __tools/pinned-rules.json__",
             "- [rules](tools/pinned-rules.json)",
@@ -198,6 +229,32 @@ class TestRetroDispatchLanes(_OrchCliFixture):
                         "## Files ##\n<!-- Describe files. -->\n- tools/pinned-rules.json\n", encoding="utf-8")
         self.assertIn("lane owner-decision", self.cli(*args, "--issue-body", str(body)))
 
+    def test_comment_marker_in_inline_code_preserves_following_bullets(self):
+        args = self.policy({"default": "direct", "tools/pinned-rules.json": "owner-decision"})
+        body = self.root / "issue.md"
+        for sample in ("Keep `<!--` literal.\n", "```<!--```\n", "```text\n<!--\n```\n"):
+            with self.subTest(sample=sample):
+                body.write_text(f"## Summary\n{sample}## Files\n- docs/a.md\n"
+                                "- tools/pinned-rules.json\n", encoding="utf-8")
+                self.assertIn("lane owner-decision", self.cli(*args, "--issue-body", str(body)))
+
+    def test_multiline_inline_comment_cannot_consume_following_bullets(self):
+        args = self.policy({"default": "direct", "tools/pinned-rules.json": "owner-decision"})
+        body = self.root / "issue.md"
+        body.write_text("## Files\n- `docs/a.md` — sample <!--\n- tools/pinned-rules.json\n-->\n",
+                        encoding="utf-8")
+        self.assertIn("error: ambiguous Files", self.rejected_dispatch(*args, "--issue-body", str(body)))
+
+    def test_long_whitespace_in_code_bullet_respects_a_time_bound(self):
+        args = self.policy({"default": "direct"})
+        body = self.root / "issue.md"
+        body.write_text("## Files\n- `docs/a.md` —" + " " * 65_536 + "extra `code`\n", encoding="utf-8")
+        result = run_cli(ORCH, *args, "--issue-body", str(body), "--assets", str(self.assets),
+                         "--ledger", str(self.ledger), "--now", CLI_NOW,
+                         cwd=self.root, capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("error: ambiguous Files", result.stdout)
+
     def test_long_whitespace_in_headings_respects_a_time_bound(self):
         args = self.policy({"default": "direct", "tools/pinned-rules.json": "owner-decision"})
         body = self.root / "issue.md"
@@ -211,6 +268,8 @@ class TestRetroDispatchLanes(_OrchCliFixture):
     def test_directory_paths_cover_descendant_rules(self):
         args = self.policy({"default": "direct", ".github/workflows/**": "owner-decision",
                             "tools/pinned-rules.json": "reviewed-pr"})
+        (self.root / ".github/workflows").mkdir(parents=True)
+        (self.root / "tools").mkdir()
         for path, lane in ((".github/workflows", "owner-decision"), (".github/workflows/", "owner-decision"),
                            ("tools/", "reviewed-pr"), ("tools", "reviewed-pr")):
             with self.subTest(path=path):
@@ -232,6 +291,7 @@ class TestRetroDispatchLanes(_OrchCliFixture):
 
     def test_cap_hold_keeps_the_lane_and_all_retry_paths(self):
         args = self.policy({"default": "direct", ".github/workflows/**": "owner-decision"}, ref="#24")
+        (self.root / ".github/workflows").mkdir(parents=True)
         for ref in ("#21", "#22", "#23"):
             self.cli("retro-check", "--repo", "demo-app", "--dispatch", ref, "--paths", "docs/a.md")
         out = self.cli(*args, "--paths", ".github/workflows", "--paths", "docs/a.md")
@@ -292,3 +352,88 @@ class TestRetroDispatchLanes(_OrchCliFixture):
         out = self.cli(*args, "--head", "HEAD", want=3)
         self.assertIn("pass fetched commit SHAs", out)
         self.assertFalse(self.ledger.exists())
+
+    def final_lane(self, base, *, want=0):
+        return self.cli("retro-check", "--repo", "demo-app", "--landing-lane", "direct",
+                        "--base", base, "--head", self.git("rev-parse", "HEAD"), want=want)
+
+    def test_legacy_land_check_ignores_malformed_high_risk_declarations(self):
+        self.write_assets("  review: {cross_family_high_risk: true}\n")
+        for declaration in ("+ High risk: private/**", "  - High risk: private/**",
+                            "  High risk: private/**", "High risk: private/**"):
+            with self.subTest(declaration=declaration):
+                (self.root / "AGENTS.md").write_text(
+                    f"## Orchestration\n- Repo-name: demo-app\n\n{declaration}\n", encoding="utf-8",
+                )
+                self.assertIn("action: land now", self.cli("land-check", "--ref", "PR-21", "--risk", "low"))
+
+    def test_landing_keeps_default_for_unmatched_paths_in_a_mixed_diff(self):
+        self.policy({"default": "owner-decision", "docs/**": "direct"})
+        self.git("init", "-q")
+        base = self.commit_policy()
+        for name in ("docs/a.md", "src/auth/token.py"):
+            path = self.root / name
+            path.parent.mkdir(parents=True)
+            path.touch()
+        self.git("add", "docs", "src")
+        self.git("commit", "-qm", "Mixed change")
+        self.assertIn("lane owner-decision", self.final_lane(base, want=3))
+
+    def test_landing_applies_descendant_rules_only_to_gitlinks(self):
+        self.policy({"default": "direct", "**/*.sql": "owner-decision"})
+        self.git("init", "-q")
+        base = self.commit_policy()
+        (self.root / "README.md").touch()
+        self.git("add", "README.md")
+        self.git("commit", "-qm", "Ordinary file")
+        self.assertIn("lane direct", self.final_lane(base))
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{base},vendor")
+        self.git("commit", "-qm", "Gitlink")
+        self.assertIn("lane owner-decision", self.final_lane(base, want=3))
+
+    def test_landing_diffs_from_merge_base_but_uses_current_base_policy(self):
+        self.policy({"default": "direct"})
+        self.git("init", "-q")
+        fork = self.commit_policy()
+        self.policy({"default": "direct", "tools/repo.py": "owner-decision"}, verifier="make current")
+        (self.root / "tools").mkdir()
+        (self.root / "tools/repo.py").touch()
+        self.git("add", "tools")
+        base = self.commit_policy()
+        self.git("checkout", "--detach", fork)
+        (self.root / "README.md").touch()
+        self.git("add", "README.md")
+        self.git("commit", "-qm", "Docs only")
+        out = self.final_lane(base)
+        self.assertIn("lane direct", out)
+        self.assertIn("run `make current`", out)
+
+    def test_landing_checks_both_sides_of_renames_and_deleted_files(self):
+        self.policy({"default": "direct", "sensitive/**": "owner-decision"})
+        self.git("init", "-q")
+        (self.root / "sensitive").mkdir()
+        for name in ("sensitive/out.txt", "sensitive/delete.txt", "in.txt"):
+            (self.root / name).write_text(name, encoding="utf-8")
+        self.git("add", "sensitive", "in.txt")
+        base = self.commit_policy()
+        for change in (("mv", "sensitive/out.txt", "out.txt"),
+                       ("mv", "in.txt", "sensitive/in.txt"),
+                       ("rm", "sensitive/delete.txt")):
+            with self.subTest(change=change):
+                self.git("reset", "--hard", base)
+                self.git(*change)
+                self.git("commit", "-qm", "Move or delete")
+                self.assertIn("lane owner-decision", self.final_lane(base, want=3))
+
+    def test_landing_reports_missing_base_tree(self):
+        with mock.patch.object(orch, "_load_repo_policy", side_effect=ValueError("fetch the exact live base commit and its tree")):
+            self.policy({"default": "direct"})
+            self.git("init", "-q")
+            base = self.commit_policy()
+            with mock.patch("sys.argv", [ORCH, "retro-check", "--repo", "demo-app", "--landing-lane", "direct",
+                                         "--repo-dir", str(self.root), "--assets", str(self.assets),
+                                         "--base", base, "--head", base]), mock.patch("builtins.print") as emit:
+                self.assertEqual(orch.main(), 3)
+            output = "\n".join(call.args[0] for call in emit.call_args_list)
+            self.assertIn("error:", output)
+            self.assertIn("action: hold landing; fetch the exact live base commit and its tree", output)
