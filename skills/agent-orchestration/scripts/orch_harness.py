@@ -132,6 +132,8 @@ def _provider_overrides(scope, provider_ids, path, issues):
 
 def _preferences(scope, path, issues):
     preferences = dict(_section(scope, "preferences", path, issues))
+    if preferences.get("retro") is None:
+        preferences.pop("retro", None)
     for key in _SHARED_APPROVALS:
         if key in preferences:
             issues.append(f"{path}.preferences.{key}: put shared approvals in base preferences")

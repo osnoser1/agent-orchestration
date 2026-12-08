@@ -157,8 +157,8 @@ class TestRetroDispatchLanes(_OrchCliFixture):
     def test_malformed_retro_preference_namespace(self):
         self.write_assets("  retro: []\n")
         out = self.rejected_dispatch(*self.policy({}))
-        self.assertIn("error: invalid preferences.retro.default_lane", out)
-        self.assertIn("action: fix preferences.retro.default_lane and run orch.py check", out)
+        self.assertIn("action: write preferences.retro as a map", out)
+        self.assertIn("and run orch.py check", out)
 
     def test_legacy_verifier_text_and_layout_remain_valid(self):
         policy = self.root / "AGENTS.md"
