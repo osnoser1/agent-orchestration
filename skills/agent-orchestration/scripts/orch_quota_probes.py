@@ -2,6 +2,7 @@
 
 import glob, hashlib, json, os, re, shutil, subprocess, tempfile
 from datetime import timedelta, timezone
+from math import isfinite
 
 
 ANTHROPIC_USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
@@ -33,26 +34,24 @@ def _codex_active_windows(core, rl, now, now_ts, expired):
         if not isinstance(w, dict) or w.get("used_percent") is None:
             continue
         r_at = w.get("resets_at")
-        if isinstance(r_at, (int, float)):
-            try:
+        try:
+            pct = float(w["used_percent"])
+            if not isfinite(pct):
+                continue
+            window = _fmt_window_minutes(w.get("window_minutes"))
+            if isinstance(r_at, (int, float)):
                 r_dt = core.datetime.fromtimestamp(r_at, timezone.utc)
-            except (OSError, OverflowError, ValueError):
-                continue
-            if r_at <= now_ts:
-                expired.append(True)
-                continue
-        else:
-            r_dt = core.parse_time(r_at, now)
-            if r_dt and r_dt.timestamp() <= now_ts:
-                expired.append(True)
-                continue
-        active.append(
-            {
-                "used_percent": float(w["used_percent"]),
-                "window": _fmt_window_minutes(w.get("window_minutes")),
-                "resets_at": r_dt.astimezone(timezone.utc).isoformat(timespec="seconds") if r_dt else None,
-            }
-        )
+                reset_ts = r_at
+            else:
+                r_dt = core.parse_time(r_at, now)
+                reset_ts = r_dt.timestamp() if r_dt else None
+            reset = r_dt.astimezone(timezone.utc).isoformat(timespec="seconds") if r_dt else None
+        except (OSError, OverflowError, TypeError, ValueError):
+            continue
+        if reset_ts is not None and reset_ts <= now_ts:
+            expired.append(True)
+            continue
+        active.append({"used_percent": pct, "window": window, "resets_at": reset})
     return active
 
 

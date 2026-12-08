@@ -54,7 +54,7 @@ class TestProbeMergeAndExhaustedThreshold(unittest.TestCase):
         self.assertEqual(pool["status"], "ok")
 
     def test_codex_ignores_out_of_range_reset_and_keeps_expired_window(self):
-        for reset in (1e12, 1e30):
+        for reset in (1e12, 1e30, 1800000000000000000):
             with self.subTest(reset=reset):
                 output, pool = self._probe_codex_windows(
                     primary={"used_percent": 90, "resets_at": 1000},
@@ -70,12 +70,82 @@ class TestProbeMergeAndExhaustedThreshold(unittest.TestCase):
                 self.assertIn("codex: ok (12% of 5h", output)
                 self.assertEqual((pool["used_percent"], pool["window"]), (12, "5h"))
 
+    def test_codex_ignores_reset_string_outside_utc_range(self):
+        output, pool = self._probe_codex_windows(
+            primary={"used_percent": 100, "resets_at": "9999-12-31T23:59:59-12:00"},
+            secondary={"used_percent": 12, "window_minutes": 300},
+        )
+        self.assertIn("codex: ok (12% of 5h)", output)
+        self.assertEqual((pool["used_percent"], pool["window"]), (12, "5h"))
+
+    def test_codex_ignores_invalid_window_numbers(self):
+        for fields in ({"window_minutes": float("inf")}, {"window_minutes": "invalid"},
+                       {"used_percent": "invalid"}, {"used_percent": float("nan")}):
+            with self.subTest(fields=fields):
+                output, pool = self._probe_codex_windows(
+                    primary={"used_percent": 100, **fields},
+                    secondary={"used_percent": 12, "window_minutes": 300},
+                )
+                self.assertIn("codex: ok (12% of 5h)", output)
+                self.assertEqual((pool["used_percent"], pool["window"]), (12, "5h"))
+
     def test_codex_probe_reports_expired_window_as_reset(self):
         output, pool = self._probe_codex_windows(
             primary={"used_percent": 100, "window_minutes": 300, "resets_at": 1000},
         )
         self.assertIn("codex: ok (0% of reset)", output)
         self.assertEqual((pool["status"], pool["used_percent"], pool["window"]), ("ok", 0, "reset"))
+
+    def test_antigravity_probe_defaults_kept_group_status(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            assets = os.path.join(tmp, "assets.yaml")
+            _write(assets, """providers:
+  - id: antigravity
+    probe: {kind: antigravity, group: Sampled}
+    groups:
+      - name: Unobserved
+        models: [gemini-4-argon]
+""")
+            output, pool = self._probe_antigravity_group(assets, 100, expected_rc=0)
+            self.assertIn("antigravity: ok (1/2 groups usable)", output)
+            self.assertIn("group Unobserved: ok [gemini-4-argon]", output)
+            self.assertEqual(pool["status"], "ok")
+            self.assertEqual(pool["groups"][1]["status"], "ok")
+
+    def _probe_antigravity_group(self, assets, used_percent, *, expected_rc):
+        sample = {"groups": [{
+            "name": "Sampled", "models": ["gemini-4-neon"], "used_percent": used_percent, "window": "5h",
+        }]}
+        args = _probe(assets, provider="antigravity")
+        args.full = True
+        with mock.patch.object(orch, "probe_antigravity", return_value=(sample, None)):
+            rc, output = _run(orch.probe, args)
+        self.assertEqual(rc, expected_rc, output)
+        return output, orch.load_file(assets)["providers"][0]
+
+    def test_antigravity_probe_retains_provider_lock_with_unobserved_groups(self):
+        cases = (("zero sample", 0, False, "ok"),
+                 ("unobserved exhausted group", 20, False, "exhausted"),
+                 ("manual reset", 100, True, "ok"))
+        until = "2026-11-21T00:00:00+00:00"
+        for case, pct, manual_reset, unobserved_status in cases:
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                assets = os.path.join(tmp, "assets.yaml")
+                _write(assets, f"""providers:
+  - id: antigravity
+    status: exhausted
+    exhausted_until: {until}
+    manual_reset: {str(manual_reset).lower()}
+    probe: {{kind: antigravity, group: Sampled}}
+    groups:
+      - name: Sampled
+        status: {'exhausted' if manual_reset else 'ok'}
+      - name: Unobserved
+        status: {unobserved_status}
+""")
+                _, pool = self._probe_antigravity_group(assets, pct, expected_rc=4)
+                self.assertEqual((pool["status"], pool["exhausted_until"]), ("exhausted", until))
+                self.assertNotIn("used_percent", pool["groups"][1])
 
     def test_antigravity_probe_keeps_selected_group_without_usage(self):
         with tempfile.TemporaryDirectory() as tmp:
