@@ -319,6 +319,7 @@ def _merge_group_sample(core, p, result, *, cfg, ap, pid, now, threshold, exhaus
     if cfg.get("group"):
         for eg in existing_groups:
             if id(eg) not in matched_ids:
+                eg.setdefault("status", "ok")
                 persisted_groups.append(eg)
     # Individual-quota model locks outlive the probe until they expire: each moves to the pool that lists its model,
     # else to a one-model carrier entry that the provider summary ignores.
