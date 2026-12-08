@@ -1417,7 +1417,7 @@ class ProductionReportingRetroTests(RetroWorkspace):
         start = ("log", "--event", "retro", "--repo", "app", "--phase", "start")
         claim = self.orch(*start, now=first)[1].strip().split("--claim ")[-1]
         args = ("retro-check", "--repo", "app")
-        self.assertIn("action: file", self.orch(*args, "--claim", claim, "--file", "group-one", "--rows", "1", now=first)[1])
+        self.assertIn("action: file", self.orch(*args, "--claim", claim, "--file", "group-one", "--rows", "1", "--severity", "P3", now=first)[1])
         self.assertIn("action: dispatch #10", self.orch(*args, "--dispatch", "#10", now=later)[1])
         claim = self.orch(*start, now=later)[1].strip().split("--claim ")[-1]
         filing = (*args, "--claim", claim, "--file", "group-one")
@@ -1433,9 +1433,9 @@ class ProductionReportingRetroTests(RetroWorkspace):
         claim = self.orch(*start)[1].strip().split("--claim ")[-1]
         check = ("retro-check", "--repo", "app")
         group = (*check, "--claim", claim, "--file")
-        self.assertIn("action: file", self.orch(*group, "abandoned", "--rows", "1")[1])
+        self.assertIn("action: file", self.orch(*group, "abandoned", "--rows", "1", "--severity", "P3")[1])
         self.assertIn("ok: released", self.orch(*group, "abandoned", "--release")[1])
-        self.assertIn("action: file", self.orch(*group, "new-group", "--rows", "1")[1])
+        self.assertIn("action: file", self.orch(*group, "new-group", "--rows", "1", "--severity", "P3")[1])
         self.assertIn("ok: linked", self.orch(*group, "new-group", "--issue", "#11")[1])
         later = "2026-11-21T05:00:00Z"
         self.assertIn("ok: no retro", self.orch(*check, now=later)[1])
@@ -1473,7 +1473,7 @@ class ProductionReportingRetroTests(RetroWorkspace):
         self.friction(ref="PR-2")
         claim = self.orch("log", "--event", "retro", "--repo", "app", "--phase", "start")[1].strip().split("--claim ")[-1]
         base = ("retro-check", "--repo", "app", "--claim", claim)
-        self.assertIn("action: file group-one", self.orch(*base, "--file", "group-one", "--rows", "1")[1])
+        self.assertIn("action: file group-one", self.orch(*base, "--file", "group-one", "--rows", "1", "--severity", "P3")[1])
         reservation = self.ledger.read_bytes()
         for issue in ("", "   "):
             with self.subTest(issue=issue):
@@ -1481,8 +1481,8 @@ class ProductionReportingRetroTests(RetroWorkspace):
                 self.assertEqual(rc, 1, out)
                 self.assertEqual(self.ledger.read_bytes(), reservation)
         self.assertIn("ok: linked", self.orch(*base, "--file", "group-one", "--issue", "#11")[1])
-        self.assertIn("already linked", self.orch(*base, "--file", "group-two", "--rows", "1")[1])
-        self.assertIn("action: hold", self.orch(*base, "--file", "group-two", "--rows", "2")[1])
+        self.assertIn("already linked", self.orch(*base, "--file", "group-two", "--rows", "1", "--severity", "P3")[1])
+        self.assertIn("action: hold", self.orch(*base, "--file", "group-two", "--rows", "2", "--severity", "P3")[1])
         self.assertIn("action: dispatch #11", self.orch("retro-check", "--repo", "app", "--dispatch", "#11")[1])
         self.assertIn("action: hold", self.orch("retro-check", "--repo", "app", "--dispatch", "#12")[1])
         self.assertEqual(self.orch("log", "--event", "retro", "--repo", "app", "--claim", claim, "--defer-rows", "2")[0], 0)

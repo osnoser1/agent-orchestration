@@ -271,7 +271,7 @@ def build_parser(core):
         )
         if n not in ("policy", "classify", "plan-check", "export-sessions"):
             p.add_argument("--assets", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust", "item", "review-round") else None)
-            p.add_argument("--now", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust", "review-round", "select", "item", "scope", "usage") else None)
+            p.add_argument("--now", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust", "review-round", "select", "item", "scope", "usage", "retro-check") else None)
         elif n in ("policy", "classify", "export-sessions"):
             p.add_argument("--assets")
         if n not in ("log", "surface", "classify", "plan-check", "export-sessions", "ledger-check", "retro-check", "tick", "snapshot", "board", "item", "decide", "plan", "prod-check", "report"):

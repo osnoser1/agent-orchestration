@@ -447,6 +447,7 @@ def _ledger_and_policy_options(core, n, p):
         p.add_argument("--paths", action="extend", nargs="*", metavar="PATH", help="repo-relative finding paths for --dispatch (empty for pathless findings)")
         p.add_argument("--issue-body", metavar="FILE", help="read the issue's Markdown Files section when --paths is omitted")
         p.add_argument("--claim", metavar="ID", help="active session's retro claim")
+        p.add_argument("--severity", choices=core.SEVERITIES, help="priority for a new --file reservation")
         filing = p.add_mutually_exclusive_group()
         filing.add_argument("--rows", metavar="N,...", help="ledger line numbers to reserve for a filing group")
         filing.add_argument("--issue", metavar="REF", help="issue actually filed for this reserved group")

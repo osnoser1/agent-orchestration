@@ -348,6 +348,7 @@ _EXPORTS = (
     )),
     ("_retro_module", "orch_retro", (
         'RETRO_BYPASS',
+        'RETRO_CAP_EXEMPT',
         '_friction_line_ids',
     ), (
         '_retro_config',

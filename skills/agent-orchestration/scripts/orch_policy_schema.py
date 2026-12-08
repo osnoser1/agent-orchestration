@@ -250,7 +250,8 @@ def policy_bindings(core):
                            "cross_family_high_risk": _bool, "allow_authorized_exception": _bool, "by_harness": _review_harness_scopes},
         "Refusal": {"retries": _RETRY_COUNT, "reword_first": _bool, "max_families": _POSITIVE_INT},
         "Retro": {"gate_manual_clear_ratio": _RATIO, "gate_min_resolved": _POSITIVE_INT, "max_groups_per_day": _POSITIVE_INT, "min_gap_hours": lambda v: _RETRY_COUNT(v) and v <= 2**31 - 1,
-                  "bypass_severity": lambda v: isinstance(v, str) and v in core.RETRO_BYPASS},
+                  "bypass_severity": lambda v: isinstance(v, str) and v in core.RETRO_BYPASS,
+                  "cap_exempt_severity": core.RETRO_CAP_EXEMPT.__contains__},
     }
 
     def _process_option(override, key, value, default, valid=_POSITIVE_INT):

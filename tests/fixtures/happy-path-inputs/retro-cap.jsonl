@@ -1,0 +1,5 @@
+{"event":"friction","repo":"example-retro","ts":"2026-11-20T18:00:00Z","ref":"outage","severity":"P0","category":"tooling"}
+{"event":"retro","repo":"example-retro","ts":"2026-11-20T19:00:00Z","phase":"start","claim":"claim-r"}
+{"event":"dispatch","repo":"example-retro","ts":"2026-11-20T19:01:00Z","ref":"#1"}
+{"event":"dispatch","repo":"example-retro","ts":"2026-11-20T19:02:00Z","ref":"#2"}
+{"event":"dispatch","repo":"example-retro","ts":"2026-11-20T19:03:00Z","ref":"#3"}

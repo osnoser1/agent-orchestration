@@ -52,6 +52,15 @@
           {"orch": ["prod-check", "--target", "prod.example", "--landed", "--repo", "gate-telemetry", "--assets", "gate-telemetry/pools.yaml"], "response": "action: delegate with production scope, rollback, and required evidence"}
         ]
       }
+    },
+    {
+      "steps": {
+        "retro-critical-filing-dispatch": [
+          {"orch": ["retro-check", "--repo", "example-retro", "--ledger", "retro-cap.jsonl", "--now", "2026-11-20T21:00:00Z", "--file", "critical-group", "--claim", "claim-r", "--rows", "1", "--severity", "P0"], "response": "action: file critical-group (P0, exempt from the daily cap), then record the issue with --file critical-group --claim <claim> --issue <ref>"},
+          {"orch": ["retro-check", "--repo", "example-retro", "--ledger", "retro-cap.jsonl", "--now", "2026-11-20T21:00:00Z", "--file", "critical-group", "--claim", "claim-r", "--issue", "#10"], "response": "ok: linked critical-group to #10"},
+          {"orch": ["retro-check", "--repo", "example-retro", "--ledger", "retro-cap.jsonl", "--now", "2026-11-20T21:00:00Z", "--dispatch", "#10"], "response": "action: dispatch #10 (P0, exempt from the daily cap) through Steps 2-5 with its lane (references/improvement.md)"}
+        ]
+      }
     }
   ]
 }
