@@ -16,6 +16,7 @@ Run `scripts/orch.py select` and follow its `action:` line for stage, hold, or d
   - For an unverified pair, send nothing now and let the scheduled resume start Phase 2.
   - A harness that cannot switch in place defers the new Phase 2 child (brief plus Phase 1 results, `references/harnesses.md` step 3) until `earliest_reset + 2m`.
   - Use the [scheduled resume procedure](harnesses.md#quota-recovery-switch-in-place-new-child-or-scheduled-resume).
+- **Per-minute throttling**: run `failure` and use its [rate-limit recovery](supervision.md#failure-mode-retries).
 - **Quota stop mid-task**: when quota recovery gets a `STAGE` plan, a child whose remaining work is Phase 1 preparation switches to the below-tier model; a child already in the risky change, destructive steps, or review (staged or not) keeps its tier-meeting model and waits for renewal (`references/harnesses.md` step 4). At the `earliest_reset + 2m` wakeup, re-run `select` and switch in place to whichever tier-meeting model renewed first.
 
 **Provisional dispatch**: mark the work `[provisional]` in the report and ledger (`orch.py log --provisional`). Apply the [high-risk reviewer gate](review.md#reviewer-selection) when applicable.

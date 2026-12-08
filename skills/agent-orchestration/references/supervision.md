@@ -144,7 +144,9 @@ Use supervision for orchestrator quota recovery and children without automatic w
 
 ## Failure-mode retries
 
-Run `python3 scripts/orch.py failure "<error text>" --ref <item>` and follow its `action:` line. A provider refusal takes precedence over an overlapping known infrastructure signature. Log the outcome with `orch.py log --event complete` and the printed `log:` flags. Use a short item label for `--ref`.
+Run `python3 scripts/orch.py failure "<error text>" --ref <item>` and follow its `action:` line. A provider refusal takes precedence over an overlapping known infrastructure signature. Run `orch.py log` with the printed `log:` flags to keep the completion tied to the same repo, item, and role. Use a short item label for `--ref`.
+
+**Rate limit**. For per-minute token or request errors, pass the worker’s `--role` for retry history and `--provider` to use its optional `tpm_limit` when the error reports requested tokens. Follow the recovery steps in `action:`. For a fresh-context resume, carry the checkout, commit, completed steps, evidence, remaining scope, and verification still due.
 
 **Provider refusal**. Pass `--provider`, `--model`, `--role`, and the effective turn’s `--run-id` to `failure` and follow its `action:` line. Add `--select "<original select arguments>"` for a replacement decision and `--long-running` for a long-running thread. Use the new turn’s provider and run ID for a new refusal.
 

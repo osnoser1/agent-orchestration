@@ -158,6 +158,7 @@ providers:
     status: ok
     probe: {kind: claude, config_dir: ~/.claude}
     resets: weekly
+    # tpm_limit: 1000000  # skip a same-context retry when explicit TPM errors report a larger request
   - id: subscription-b
     policy: normal
     status: ok

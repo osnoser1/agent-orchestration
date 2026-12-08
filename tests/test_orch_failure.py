@@ -1,11 +1,13 @@
 import json
 import os
+import shlex
 import tempfile
 import unittest
 from pathlib import Path
 
-from tests._isolation import isolate_module
+from tests._isolation import isolate_module, run_orch
 from tests._orch_test_support import (
+    ORCH,
     _Args,
     _hours_ago,
     _OrchCliFixture,
@@ -35,6 +37,11 @@ def _log_failure(ledger, ref, fclass, outcome="failed"):
 class TestFailureCommand(unittest.TestCase):
     """`orch.py failure` maps a child's error text to class, retries and one action (references/supervision.md)."""
 
+    def log_hint(self, outcome, cls):
+        repo = orch._log_repo(None, {}) or "unknown"
+        return (f"--event complete --outcome {outcome} --failure-class {cls} --ref item-1 "
+                f"--role implementer --repo {shlex.quote(repo)}")
+
     def run_failure(self, args):
         rc, out = _run(orch.failure_cmd, args)
         lines = out.rstrip("\n").split("\n")
@@ -53,7 +60,7 @@ class TestFailureCommand(unittest.TestCase):
         self.assertEqual(f["class"], "quota")
         self.assertEqual(f["resets"], "2026-11-23T03:00:00-05:00")
         self.assertEqual(f["retries"], "0/2")
-        self.assertEqual(f["log"], "--event complete --outcome quota --failure-class quota --ref item-1")
+        self.assertEqual(f["log"], self.log_hint("quota", "quota"))
         self.assertEqual(
             f["action"],
             "quota (resets 2026-11-23T03:00:00-05:00): if the limit is the model provider's, run orch.py exhaust <provider> \"<error text>\" "
@@ -66,7 +73,7 @@ class TestFailureCommand(unittest.TestCase):
         lines = out.rstrip("\n").split("\n")
         self.assertEqual(rc, 0)
         self.assertEqual(len(lines), 2, out)
-        self.assertEqual(lines[0], "log: --event complete --outcome quota --failure-class quota --ref item-1")
+        self.assertEqual(lines[0], "log: " + self.log_hint("quota", "quota"))
         self.assertTrue(lines[1].startswith("action: quota (resets 2026-11-23T03:00:00-05:00): "), out)
 
     def test_quota_failure_and_exhaust_share_the_configured_zone(self):
@@ -111,7 +118,7 @@ class TestFailureCommand(unittest.TestCase):
         for text in ("prompt is too long: 250001 tokens", "context length exceeded", "Reached maximum context", "stopped: max turns reached"):
             _, f, _ = self.run_failure(_fail(text))
             self.assertEqual(f["class"], "context-cap", text)
-        self.assertEqual(f["log"], "--event complete --outcome failed --failure-class context-cap --ref item-1")
+        self.assertEqual(f["log"], self.log_hint("failed", "context-cap"))
         self.assertEqual(
             f["action"],
             "confirm the old child stopped (references/supervision.md), then start a replacement with the partial "
@@ -133,7 +140,7 @@ class TestFailureCommand(unittest.TestCase):
     def test_unknown_retries_once(self):
         _, f, _ = self.run_failure(_fail("something odd happened"))
         self.assertEqual((f["class"], f["retries"], f["action"]), ("unknown", "0/2", "retry once"))
-        self.assertEqual(f["log"], "--event complete --outcome failed --failure-class unknown --ref item-1")
+        self.assertEqual(f["log"], self.log_hint("failed", "unknown"))
 
     def test_two_failed_retries_stop_and_report(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -214,7 +221,7 @@ class TestFailureCommand(unittest.TestCase):
 
     def test_known_hit_logs_ok_or_failed_like_generic_infra(self):
         _, f, _ = self.run_failure(_fail("eslint exploded", known=["eslint exploded=>run npm ci"]))
-        self.assertEqual(f["log"], "--event complete --outcome <ok|failed> --failure-class infra --ref item-1")
+        self.assertEqual(f["log"], self.log_hint("<ok|failed>", "infra"))
 
     def test_ref_is_required(self):
         rc, out = _run(orch.failure_cmd, _fail("x", ref=None))
@@ -246,6 +253,43 @@ class TestFailureCommand(unittest.TestCase):
             rc, out = _run(orch.log_cmd, _log_failure(led, "x", "bogus"))
             self.assertEqual(rc, 1)
             self.assertIn("invalid failure class", out)
+
+
+class TestFailureLogIdentity(_OrchCliFixture):
+    def test_replaying_log_in_another_checkout_keeps_identity_and_stops(self):
+        app = self.root / "app"
+        coord = self.root / "coord"
+        for checkout in (app, coord):
+            checkout.mkdir()
+            (checkout / "AGENTS.md").write_text(
+                f"## Orchestration\n- Repo-name: {checkout.name}\n", encoding="utf-8"
+            )
+
+        for failure_cwd, repo_flag, log_cwd in (
+            (coord, ["--repo", str(app)], coord),
+            (coord, [], app),
+            (app, [], coord),
+        ):
+            with self.subTest(failure_cwd=failure_cwd.name, explicit=bool(repo_flag), log_cwd=log_cwd.name):
+                self.ledger.unlink(missing_ok=True)
+                common = ["--assets", str(self.assets), "--ledger", str(self.ledger)]
+                expected_repo = "app" if repo_flag else failure_cwd.name
+                for retries in range(3):
+                    rc, output = run_orch(
+                        orch, ORCH, ["failure", "unexpected exit", "--ref", "#42", "--role", "reviewer",
+                                     "--full", *repo_flag, *common], failure_cwd, dict(os.environ)
+                    )
+                    self.assertEqual(rc, 0, output)
+                    self.assertIn(f"retries: {retries}/2", output)
+                    if retries == 2:
+                        self.assertIn("action: stop retrying #42", output)
+                        break
+                    self.assertIn("action: retry once", output)
+                    hint = next(line.removeprefix("log: ") for line in output.splitlines() if line.startswith("log: "))
+                    rc, output = run_orch(orch, ORCH, ["log", *shlex.split(hint), *common], log_cwd, dict(os.environ))
+                    self.assertEqual(rc, 0, output)
+                    row = self.rows()[-1]
+                    self.assertEqual((row["repo"], row["ref"], row.get("role")), (expected_repo, "#42", "reviewer"))
 
 
 class TestFailureRepoPolicy(_RepoPolicyFixture, unittest.TestCase):

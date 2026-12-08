@@ -150,7 +150,7 @@ del _compat
 VALID_OUTCOMES = ("ok", "failed", "quota", "stall", "rework", "incomplete")
 VALID_SURFACES = ("subagent", "conversation")
 VALID_PHASES = ("plan", "review", "supervise")  # orchestrator per-phase effort (references/orchestrator.md)
-VALID_FAILURE_CLASSES = ("quota", "infra", "refusal", "context-cap", "tool", "unknown")
+VALID_FAILURE_CLASSES = ("quota", "rate-limit", "infra", "refusal", "context-cap", "tool", "unknown")
 RESUME_MARGIN = timedelta(minutes=2)
 RETRO_CATEGORIES = ("navigation", "automated-checks", "coding-standards", "agents-md", "tool-economy", "no-ops", "information-access", "refusal", "unknown")
 CONTEXT_REFRESH_PERCENT = 75
