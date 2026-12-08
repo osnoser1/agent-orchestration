@@ -1,0 +1,185 @@
+"""Forge item identity, legacy references, and checkout matching."""
+
+import hashlib
+import json
+from pathlib import Path
+import re
+from importlib.util import module_from_spec, spec_from_file_location
+from typing import Literal, NamedTuple, Optional, TypedDict
+
+
+_ledger_spec = spec_from_file_location("orch_ledger", Path(__file__).with_name("orch_ledger.py"))
+_ledger = module_from_spec(_ledger_spec)
+_ledger_spec.loader.exec_module(_ledger)
+
+
+def _land_ref_key(core, ref):
+    s = str(ref or "").strip()
+    return re.sub(r"[^a-z0-9]+", "-", core._clean_ref(s).lower()).strip("-") if s else ""
+
+
+_LANDING_PATH_PART = r"[A-Za-z0-9_.~-]+"
+_LANDING_PATH = rf"{_LANDING_PATH_PART}(?:/{_LANDING_PATH_PART})*"
+_LANDING_REPO = rf"[a-z0-9][a-z0-9.-]*(?::[0-9]+)?/{_LANDING_PATH}"
+_LANDING_ID = r"[A-Za-z0-9][A-Za-z0-9_.:-]*"
+_LANDING_ITEM = re.compile(rf"(?P<repo>{_LANDING_REPO})#(?P<item>{_LANDING_ID})")
+_LEGACY_QUALIFIED_REF = re.compile(rf"(?P<path>{_LANDING_PATH_PART}/{_LANDING_PATH})#(?P<item>{_LANDING_ID})")
+_LEGACY_PR_URL = re.compile(
+    rf"(?P<scheme>https?)://(?P<repo>{_LANDING_REPO})/pull/(?P<item>[1-9][0-9]*)"
+    r"(?:/(?:files|commits|checks|conversation|changes))?/?(?:[?#]\S*)?", re.I)
+
+
+def _forge_repo_identity(repo):
+    return repo.lower() if repo.startswith("github.com/") else repo
+
+
+def _policy_forge_repo(repo, default_port=None):
+    host, _, path = repo.partition("/")
+    name, separator, port = host.lower().partition(":")
+    if default_port and port.lstrip("0") == default_port:
+        separator, port = "", ""
+    return _forge_repo_identity(f"{name}{separator}{port}/{path.removesuffix('.git')}")
+
+
+def _legacy_pr_url_key(ref):
+    if url := _LEGACY_PR_URL.fullmatch(ref):
+        default_port = "443" if url["scheme"].lower() == "https" else "80"
+        return _policy_forge_repo(url["repo"], default_port), url["item"]
+    return None
+
+
+class ForgeItem(NamedTuple):
+    repo: str
+    item_id: str
+
+    @classmethod
+    def parse(cls, ref: str) -> Optional["ForgeItem"]:
+        match = _LANDING_ITEM.fullmatch(ref)
+        return cls(match["repo"], match["item"]) if match else None
+
+    @property
+    def ref(self) -> str:
+        return f"{self.repo}#{self.item_id}"
+
+    @property
+    def policy_key(self) -> tuple[str, str]:
+        return _policy_forge_repo(self.repo, "443"), self.item_id
+
+    def policy_scope(self, ref: str) -> Literal["canonical", "possible", "unrelated", "unscoped"]:
+        def possible(key):
+            return "possible" if tuple(part.casefold() for part in key) == folded else "unrelated"
+
+        folded = tuple(part.casefold() for part in self.policy_key)
+        if ref == self.ref:
+            return "canonical"
+        if url_key := _legacy_pr_url_key(ref):
+            return possible(url_key)
+        first, _, rest = ref.partition("/")
+        host = self.repo.partition("/")[0]
+        if first.casefold() == host.casefold() and (hosted := self.parse(f"{host}/{rest}")):
+            return possible(hosted.policy_key)
+        if qualified := _LEGACY_QUALIFIED_REF.fullmatch(ref):
+            # A path without a host can still refer to this forge, but needs an owner association.
+            repo = _policy_forge_repo(f"{host}/{qualified['path']}", "443")
+            return possible((repo, qualified["item"]))
+        if canonical := self.parse(ref):
+            return possible(canonical.policy_key)
+        short = re.fullmatch(r"(?:#|pr[-_ #]+)([1-9][0-9]*)", ref, re.I)
+        if short:
+            return "unrelated" if self.item_id.isdecimal() and short[1] != self.item_id else "possible"
+        if ref and _ledger._ledger_ref_key(ref) == _ledger._ledger_ref_key(self.ref):
+            return "possible"
+        return "unscoped"
+
+
+def _landing_remote_repo(url):
+    from urllib.parse import urlsplit
+
+    try:
+        if "://" in url:
+            parsed = urlsplit(url)
+            ports = {"http": 80, "https": 443, "git": 9418, "ssh": 22, "git+ssh": 22, "ssh+git": 22}
+            if parsed.scheme not in ports or parsed.query or parsed.fragment:
+                return None
+            host = parsed.hostname or ""
+            if host == "ssh.github.com" and parsed.scheme in ("ssh", "git+ssh", "ssh+git") and parsed.port == 443:
+                host = "github.com"
+            elif parsed.port and parsed.port != ports[parsed.scheme]:
+                host += f":{parsed.port}"
+            path = parsed.path.strip("/")
+        else:
+            match = re.fullmatch(r"(?:[^@/]+@)?([^:/]+):/?(.+)", url)
+            if not match:
+                return None
+            host, path = match.groups()
+        return f"{host.lower()}/{path.rstrip('/').removesuffix('.git')}"
+    except ValueError:
+        return None
+
+
+def _checkout_forge_remotes(core, root, repo):
+    # Git resolves insteadOf and selects the first fetch URL. A matching upstream is enough for a fork.
+    rc, names = core._git(root, "remote")
+    if rc == 0:
+        for name in names.splitlines():
+            status, url = core._git(root, "remote", "get-url", "--", name)
+            if status:
+                continue
+            actual = _landing_remote_repo(url.strip())
+            if actual and (repo is None or _forge_repo_identity(actual) == _forge_repo_identity(repo)):
+                yield name
+
+
+def _checkout_has_forge_repo(core, root, repo):
+    return next(core._checkout_forge_remotes(root, repo), None) is not None
+
+
+def _review_checkout_ref(core, root, ref):
+    label = ref.strip()
+    if (item := ForgeItem.parse(label)) and core._checkout_has_forge_repo(root, item.repo):
+        return label
+    # A dotted first segment can be a historical namespace. Only retain forge refs verified by Git.
+    return core._clean_ref(label)
+
+
+class ForgeRange(TypedDict):
+    repo: str
+    target: str
+    base: str
+    base_ref: str
+    head: str
+
+
+class LandingDecision(TypedDict):
+    version: Literal[1]
+    decision: Literal["land"]
+    repo: str
+    target: str
+    base_tip: str
+    base_ref: str
+    base: str
+    head: str
+    ledger_repo: str
+    ref: str
+    risk: Literal["low", "medium", "high"]
+    policy: str
+    evidence: str
+
+
+class LandingPreflight(NamedTuple):
+    item: ForgeItem
+    state: ForgeRange
+    coordinates: dict[str, str]
+    saved: Optional[LandingDecision]
+
+
+def _is_qualified_policy_ref(ref):
+    return bool(_LEGACY_QUALIFIED_REF.fullmatch(ref) or _LEGACY_PR_URL.fullmatch(ref))
+
+
+def _valid_policy_ref(core, ref):
+    return ref == core._clean_ref(ref) or core._is_qualified_policy_ref(ref) or ForgeItem.parse(ref) is not None
+
+
+def _landing_fingerprint(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
