@@ -630,10 +630,12 @@ def _plan_check(core, path, root, *, multi_item=False, max_lines=PLAN_MAX_LINES,
     return output, f'ok; keep rewriting "Current state" in place and append history to {log_name}', 0
 
 
-def _check_managed_plan(core, a, path, ap, multi_item, *, stale_payload=None):
+def _check_managed_plan(core, a, path, ap, multi_item, *, stale_payload=None, error_summary=None):
     lines, decision, result = _plan_check(core, path, _plans_dir(core, a, ap), multi_item=multi_item)
     if result:
         core._cleanup_stale_payload(stale_payload)
+        if error_summary and not any(line.startswith("error:") for line in lines):
+            print("error: " + error_summary)
         for line in lines:
             print(line)
         core._action(decision)
