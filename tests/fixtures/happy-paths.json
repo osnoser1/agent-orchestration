@@ -7,6 +7,9 @@
           {"orch": ["item", "happy-path-plan.md", "api", "--dispatch", "implementation"], "response": "action: dispatch with the printed request ID; fill the selection and returned values (omit unavailable run or observation), then run orch.py item <cwd>/happy-path-plan.md api --dispatch implementation '--thread=<child-id>' '--thread-harness=<harness>' '--worker-run=<run-id>' '--expected=<P:M@E,tier>' '--observed=<file>'"},
           {"orch": ["item", "happy-path-plan.md", "api", "--dispatch", "implementation", "--thread", "worker-api", "--thread-harness", "t3", "--worker-run", "run-api", "--expected", "pool-b:engine-b@high,default", "--observed", "dispatch-observation.json", "--catalog", "catalog.yaml"], "response": "action: none; dispatch recorded and verified"}
         ],
+        "instance-cap-dispatch": [
+          {"orch": ["select", "--ref", "EX-21", "--complexity", "hard", "--risk", "medium", "--assets", "instance-cap.yaml", "--ledger", "instance-cap.jsonl", "--catalog", "catalog.yaml", "--now", "2026-11-20T21:00:00Z", "--available", "pool-a:engine-a,pool-b:engine-a"], "response": "action: dispatch pool-b/engine-a @ high (service_tier=default) now; choose the reviewer when its step starts"}
+        ],
         "item-lifecycle": [
           {"orch": ["item", "lifecycle", "shopping-example.md", "--event-file", "search-milestone.json", "--now", "2026-11-20T21:00:00Z"], "response": "action: run the listed report commands"}
         ],

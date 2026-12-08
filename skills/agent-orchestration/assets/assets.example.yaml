@@ -154,6 +154,7 @@ providers:
   # id is the canonical pool ID. policy: ending | spend-first | normal | preserve | avoid.
   # status: ok | low | exhausted. A probe can supply observed windows and reset times.
   - id: provider-a
+    # max_concurrent: 1  # active selection receipts across quota groups
     policy: preserve
     status: ok
     probe: {kind: claude, config_dir: ~/.claude}

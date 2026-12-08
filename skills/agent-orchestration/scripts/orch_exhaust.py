@@ -60,6 +60,7 @@ def _exhaust_next_action(core, a, ap, scoped=False):
             implementer=None,
             catalog=core._opt_str(a, "catalog"),
             assets=ap,
+            repo=core._opt_str(a, "repo"),
             now=core._opt_str(a, "now"),
             full=core._FULL,
         )
@@ -107,6 +108,7 @@ def _exhaust_next_action(core, a, ap, scoped=False):
             implementer=impl if eff_role == "reviewer" else None,
             catalog=core._opt_str(a, "catalog"),
             assets=ap,
+            repo=core._opt_str(a, "repo"),
             now=core._opt_str(a, "now"),
             full=core._FULL,
         )

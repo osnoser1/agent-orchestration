@@ -1,0 +1,5 @@
+providers:
+  - id: pool-a
+    policy: spend-first
+    max_concurrent: 1
+  - id: pool-b

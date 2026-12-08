@@ -308,6 +308,9 @@ def _provider_choice_errors(path, assets):
             value = provider.get(field, default)
             if value not in choices:
                 yield f"{path}: providers[{key}].{field}: {value!r} not in {'|'.join(choices)}"
+        limit = provider.get("max_concurrent")
+        if limit is not None and (type(limit) is not int or limit < 1):
+            yield f"{path}: providers[{key}].max_concurrent: expected a positive integer or null"
         groups = provider.get("groups")
         if isinstance(groups, list):
             for group in groups:

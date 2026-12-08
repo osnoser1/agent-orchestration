@@ -313,6 +313,7 @@ def _eval_select_orchestrator(core, a, catalog, assets, avail, floors, now, ap=N
     return {
         "rc": 0,
         "kind": "dispatch_orchestrator",
+        "in_place": phase_act is not None,
         "lines": lines,
         "action": act,
         "candidate": same_rungs[0],

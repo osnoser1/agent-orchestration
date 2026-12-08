@@ -70,6 +70,10 @@ def _log_attempt_inputs(core, a, event, outcome, root, ap, ledger_path):
         core._action("set Repo-name in repo policy or pass --repo <canonical name>, then rerun log")
         return None
     attempt = core._ledger_attempt(ledger_path, repo, clean_ref, role, aliases) if clean_ref else {}
+    if event == "complete" and clean_ref and ref.strip() != clean_ref and core._opt_str(a, "repo"):
+        exact = core._ledger_attempt(ledger_path, repo, ref.strip(), role, aliases)
+        if exact.get("select"):
+            clean_ref, attempt = ref.strip(), exact
     if event == "complete" and clean_ref and not attempt.get("select"):
         legacy = core._clean_ref(clean_ref)
         if legacy != clean_ref:
@@ -150,6 +154,8 @@ def _log_attempt_entry(core, a, event, outcome, now, repo, clean_ref, role, spec
 
 
 def _log_attempt_rungs(core, a, entry, role, event, outcome, prior_select, raw_tier, ap, assets, now, fclass, clean_ref, vals):
+    if event == "select":
+        core._sibling_module("orch_instance_limits").canonicalize_receipt(core, assets, entry)
     requested = core._opt_str(a, "requested")
     effective = core._opt_str(a, "effective")
     cat = None

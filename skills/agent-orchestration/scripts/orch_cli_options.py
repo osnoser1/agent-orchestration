@@ -52,6 +52,7 @@ def _selection_options(core, n, p):
         p.add_argument("--resumed", action="store_true", help="resolve a mismatch in the existing thread")
         _dispatch_arguments(core, p, standalone=True)
     if n == "select":
+        p.add_argument("--repo", metavar="NAME", help=argparse.SUPPRESS)
         p.add_argument("--plan", metavar="FILE", help=argparse.SUPPRESS)
         p.add_argument("--plans-dir", metavar="DIR", help=argparse.SUPPRESS)
         p.add_argument("--ledger", help=argparse.SUPPRESS)
@@ -64,7 +65,7 @@ def _selection_options(core, n, p):
         p.add_argument("--prefer-family")
         p.add_argument("--fallback", choices=list(core.VALID_UI_FALLBACK))
         p.add_argument("--below-tier", choices=list(core.VALID_BELOW_TIER))
-        p.add_argument("--ref")
+        p.add_argument("--ref", help="item label; use --repo NAME for the selection ledger")
         p.add_argument("--fail-on-low", action="store_true")
         p.add_argument("--implementer")
         p.add_argument("--phase", choices=list(core.VALID_PHASES), help="orchestrator: effort for this phase (with --current)")
@@ -101,7 +102,9 @@ def _launch_and_defer_options(core, n, p):
         p.add_argument("--paths", action="extend", nargs="+", metavar="PATH", help="changed paths for Review-skip rules")
         p.add_argument("--exclude-provider", action="append", metavar="P", help=argparse.SUPPRESS if n == "select" else "exclude this provider instance")
     if n == "defer":
+        p.add_argument("--repo", metavar="NAME", help="repository name or alias used in the selection ledger")
         p.add_argument("--plan", metavar="FILE", help=argparse.SUPPRESS)
+        p.add_argument("--ledger", help=argparse.SUPPRESS)
         p.add_argument("--ref", required=True, help="item or batch label")
         p.add_argument("--role", choices=list(core.VALID_ROLES))
         p.add_argument("--complexity", choices=list(core.TIER))
@@ -477,6 +480,7 @@ def _exhaust_and_status_options(core, n, p):
     if n in ("exhaust", "status"):
         p.add_argument("provider")
     if n == "exhaust":
+        p.add_argument("--repo", metavar="NAME", help="repository name or alias used in the selection ledger")
         p.add_argument("message")
         p.add_argument("--group")
         p.add_argument("--model")

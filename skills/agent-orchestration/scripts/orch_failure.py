@@ -17,6 +17,7 @@ RETRY_CLASSES = ("context-cap", "tool", "unknown")  # the only classes that coun
 
 
 MAX_RETRIES = 2
+RESERVE_BEFORE_RETRY = "rerun orch.py select and log its new selection with orch.py log --event select before dispatch"
 
 
 FAILURE_CATEGORIES = {"infra": "no-ops", "tool": "tool-economy", "refusal": "refusal"}
@@ -137,7 +138,7 @@ def classify_failure(core, message, now, known=(), refusals=(), *, refusal_text=
     return "unknown", None, None
 
 
-def prior_failures(core, ledger_path, ref):
+def prior_failures(core, ledger_path, ref, *, repo=None, role=None, aliases=None):
     """Retry-counting failure classes logged for `ref`, oldest first (references/supervision.md).
 
     A completion with `outcome: ok` and no `failure_class` ends the item's cycle and restarts the count.
@@ -145,6 +146,10 @@ def prior_failures(core, ledger_path, ref):
     seen = []
     for _, e in core._ledger_entries(ledger_path):
         if core._ledger_ref_key(e.get("ref")) != ref or e.get("event") == "friction":
+            continue
+        if repo is not None and core._alias_repo(e.get("repo"), aliases) != repo:
+            continue
+        if role is not None and core._entry_role(e) != role:
             continue
         if e.get("failure_class") in RETRY_CLASSES:
             seen.append(e["failure_class"])
@@ -230,9 +235,9 @@ def _refusal_row_provider(row):
     return value if given is True or (given is None and value != "unknown") else None
 
 
-def _refusal_failure(core, a, path, repo_dir, assets, now, ref, evidence, family, write_friction):
+def _refusal_failure(core, a, path, repo_dir, assets, now, ref, evidence, family, write_friction, *, role, capped):
     repo = core._log_repo(None, core._repo_aliases(assets), root=repo_dir)
-    role = core._opt_str(a, "role") or DEFAULT_REFUSAL_ROLE
+    role = role or DEFAULT_REFUSAL_ROLE
     provider, run = core._opt_str(a, "provider"), core._opt_str(a, "run_id")
     if not repo or (provider is not None and not core.RUN_ID.fullmatch(provider)) or (run and not core.RUN_ID.fullmatch(run)):
         core._action("rerun failure with the target --repo, provider instance, and valid --run-id")
@@ -305,7 +310,8 @@ def _refusal_failure(core, a, path, repo_dir, assets, now, ref, evidence, family
                  else "in the same thread")
         brief = ("reword the brief to state the task's real, legitimate purpose plainly, describing the same work "
                  "accurately without hiding or changing it" if reword else "repeat the same brief")
-        core._action(f"retry on the same provider instance {where}: {brief}; use the new attempt's --run-id if it refuses")
+        reserve = f"; {RESERVE_BEFORE_RETRY}" if capped else ""
+        core._action(f"retry on the same provider instance {where}: {brief}; use the new attempt's --run-id if it refuses" + reserve)
     else:
         excludes = "".join(" " + shlex.join(["--exclude-provider", p]) for p in sorted(refused))
         rerun = (f"run orch.py {shlex.join(['select', *original, '--role', role])}{excludes}" if original is not None
@@ -315,7 +321,8 @@ def _refusal_failure(core, a, path, repo_dir, assets, now, ref, evidence, family
             rerun = ("rerun this failure call with the same --run-id and --full to print the select command excluding "
                      + ", ".join(names[:3]) + (f" {core._more(len(names) - 3)}" if len(names) > 3 else ""))
         fresh = " in a fresh child with a short brief" if getattr(a, "long_running", False) else ""
-        core._action(f"{rerun}, then follow its action line to dispatch the candidate{fresh} with the same accurate brief; "
+        receipt = " and log its new selection with orch.py log --event select" if capped else ""
+        core._action(f"{rerun}{receipt}, then follow its action line to dispatch the candidate{fresh} with the same accurate brief; "
                 "use the new attempt's --provider and --run-id if it refuses")
     return 0
 
@@ -356,12 +363,11 @@ def _rate_limit_action(core, a, assets, ref, text, retries):
     oversized = requested and int(requested[1].replace(",", "")) > cap
     delay = RATE_DELAY_RE.search(text)
     wait = delay[1] if delay else "60"
-    reserve = "rerun orch.py select and log its new selection with orch.py log --event select before dispatch"
     if oversized or retries:
         core._action("confirm the old child stopped, then resume in a fresh context with a progress summary "
-                     f"after {wait}s; {reserve} (references/supervision.md#failure-mode-retries)")
+                     f"after {wait}s; {RESERVE_BEFORE_RETRY} (references/supervision.md#failure-mode-retries)")
     else:
-        core._action(f"retry once after {wait}s; {reserve}; if the rate limit recurs, rerun failure with the new error")
+        core._action(f"retry once after {wait}s; {RESERVE_BEFORE_RETRY}; if the rate limit recurs, rerun failure with the new error")
 
 
 def failure_cmd(core, a):
@@ -398,20 +404,33 @@ def failure_cmd(core, a):
                                        time_zone=core._preference(assets, "quota_reset_timezone"))
     evidence = _failure_evidence(core, message, text)
     recorded = False
+    limits = core._sibling_module("orch_instance_limits")
+    capped = cls != "rate-limit" and bool(limits.configured_caps(core, assets))
+    aliases = core._repo_aliases(assets)
+    role = core._opt_str(a, "role")
+    repo = "unknown"
+    if capped:
+        repo = core._log_repo(None, aliases, repo_dir) or "unknown"
+        if role is None:
+            role = limits.active_role(core, ledger_path, assets, now, repo, ref)
     if core._opt_str(a, "run_id"):
         try:
-            recorded = _refusal_run_recorded(core, ledger_path, core._log_repo(None, core._repo_aliases(assets), root=repo_dir), ref,
-                                             core._opt_str(a, "role") or DEFAULT_REFUSAL_ROLE, core._opt_str(a, "run_id"))
+            recorded = _refusal_run_recorded(core, ledger_path, core._log_repo(None, aliases, root=repo_dir), ref,
+                                             role or DEFAULT_REFUSAL_ROLE, core._opt_str(a, "run_id"))
         except (core._AssetsReadError, OSError, UnicodeError, ValueError):
             recorded = False  # the refusal path reports repo or ledger problems itself
     write_friction = core._ledger_writes().may_write(a)
     if cls == "refusal" or recorded:
         # A run ID that already has a refusal row stays on the refusal path, whatever this call's text classifies as.
         _, family, model_family = _refusal_selectors(core, catalog, assets, provider, model, now)
-        return _refusal_failure(core, a, ledger_path, repo_dir, assets, now, ref, evidence, model_family or family, write_friction)
-    repo = "unknown"
+        if capped and role is None:
+            core._action("rerun failure with --role set to the role recorded on the selection receipt")
+            return 1
+        return _refusal_failure(core, a, ledger_path, repo_dir, assets, now, ref, evidence, model_family or family,
+                                write_friction, role=role, capped=capped)
     try:
-        repo = core._log_repo(None, core._repo_aliases(assets), repo_dir) or "unknown"
+        if not capped:
+            repo = core._log_repo(None, aliases, repo_dir) or "unknown"
         cat, sev = core._friction_defaults(assets, core._map(core._project_options(repo_dir).get("Ledger")))
         row = {"ts": now.isoformat(timespec="seconds"), "event": "friction", "repo": repo, "ref": ref,
                "category": FAILURE_CATEGORIES.get(cls, cat), "severity": sev, "component": core._ledger.SKILL_COMPONENT,
@@ -420,13 +439,25 @@ def failure_cmd(core, a):
             core._append_ledger(ledger_path, row, dedup_keys=("event", "repo", "ref", "error_hash"))
     except (core._AssetsReadError, OSError, UnicodeError):
         print("note: failure friction could not be logged; restore read access to assets and write access to the ledger")
-    return _failure_action(core, a, assets, ledger_path, repo, ref, text, cls, hit, reset, repo_notes)
+    return _failure_action(core, a, assets, ledger_path, repo, ref, text, cls, hit, reset, repo_notes,
+                           role=role, capped=capped)
 
 
-def _failure_action(core, a, assets, ledger_path, repo, ref, text, cls, hit, reset, repo_notes):
-    role = core._opt_str(a, "role") or core.DEFAULT_SELECT_ROLE
-    seen = prior_failures(core, ledger_path, ref) if cls != "rate-limit" else []
-    n = _prior_rate_limits(core, ledger_path, assets, repo, ref, role) if cls == "rate-limit" else len(seen)
+def _failure_action(core, a, assets, ledger_path, repo, ref, text, cls, hit, reset, repo_notes, *, role, capped):
+    if not capped:
+        role = role or core.DEFAULT_SELECT_ROLE
+    seen = []
+    if cls == "rate-limit":
+        n = _prior_rate_limits(core, ledger_path, assets, repo, ref, role)
+    elif not capped:
+        seen = prior_failures(core, ledger_path, ref)
+        n = len(seen)
+    else:
+        if role:
+            seen = prior_failures(core, ledger_path, ref, repo=repo, role=role, aliases=core._repo_aliases(assets))
+        n = len(seen)
+    reserve = f"; {RESERVE_BEFORE_RETRY}" if capped else ""
+    child_retry = f"; for any child retry, {RESERVE_BEFORE_RETRY}" if capped else ""
     core._detail(f"class: {cls}")
     core._detail(f"retries: {n}/{MAX_RETRIES}")
     for note in core._capped(repo_notes):
@@ -434,7 +465,7 @@ def _failure_action(core, a, assets, ledger_path, repo, ref, text, cls, hit, res
     if hit:
         core._detail(f"known: {hit[1]}")
         _failure_log_hint("<ok|failed>", cls, repo, ref, role)
-        print(f"action: {hit[2]}")
+        print(f"action: {hit[2]}" + child_retry)
     elif cls == "quota":
         core._detail("resets: " + (reset.isoformat(timespec="seconds") if reset else "unknown"))
         _failure_log_hint("quota", cls, repo, ref, role)
@@ -442,14 +473,15 @@ def _failure_action(core, a, assets, ledger_path, repo, ref, text, cls, hit, res
             f"action: quota (resets {reset.isoformat(timespec='seconds') if reset else 'unknown'}): "
             "if the limit is the model provider's, run orch.py exhaust <provider> \"<error text>\" "
             "(add --model or --group per references/quota-errors.md) and follow the quota order in references/harnesses.md; "
-            "otherwise treat it as infra: rerun once"
+            "otherwise treat it as infra: rerun once" + reserve
         )
     elif cls == "rate-limit":
         _failure_log_hint("failed", cls, repo, ref, role)
         _rate_limit_action(core, a, assets, ref, text, n)
     elif cls == "infra":
         _failure_log_hint("<ok|failed>", cls, repo, ref, role)
-        print("action: rerun the failed job or command once (references/verification.md); if it fails again, diagnose it as a real failure")
+        print("action: rerun the failed job or command once (references/verification.md); "
+              "if it fails again, diagnose it as a real failure" + child_retry)
     else:
         _failure_log_hint("failed", cls, repo, ref, role)
         if n >= MAX_RETRIES:
@@ -457,14 +489,18 @@ def _failure_action(core, a, assets, ledger_path, repo, ref, text, cls, hit, res
         elif cls == "context-cap":
             print(
                 "action: confirm the old child stopped (references/supervision.md), then start a replacement with the partial "
-                "results (branch, commit, last completed step) and a narrower scope covering only the remaining work"
+                "results (branch, commit, last completed step) and a narrower scope covering only the remaining work" + reserve
             )
         elif cls == "tool" and seen[-1:] == ["tool"]:
-            print("action: rerun select with the failing model removed from --available and dispatch its candidate")
+            if capped:
+                print("action: rerun select with the failing model removed from --available and log its new selection "
+                      "with orch.py log --event select before dispatch")
+            else:
+                print("action: rerun select with the failing model removed from --available and dispatch its candidate")
         elif cls == "tool":
-            print("action: retry once on the same model")
+            print("action: retry once on the same model" + reserve)
         else:
-            print("action: retry once")
+            print("action: retry once" + reserve)
     return 0
 
 
@@ -473,5 +509,6 @@ def _stop_retrying(ref):
 
 
 def _failure_log_hint(outcome, cls, repo, ref, role):
-    identity = shlex.join(["--ref", ref, "--role", role, "--repo", repo])
+    role_label = shlex.quote(role) if role else "<role-from-selection>"
+    identity = f"--ref {shlex.quote(ref)} --role {role_label} --repo {shlex.quote(repo)}"
     print(f"log: --event complete --outcome {outcome} --failure-class {cls} {identity}")
