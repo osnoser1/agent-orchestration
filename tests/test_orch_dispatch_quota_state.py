@@ -97,6 +97,21 @@ class TestAntigravityGroupQuota(unittest.TestCase):
             self.assertEqual(g["window"], "reset")
             self.assertIsNone(g["resets_at"])
 
+    def test_skips_buckets_with_unrepresentable_numbers_or_dates(self):
+        for bucket in (
+            {"remaining_fraction": 0, "reset_time": "9999-12-31T23:59:59-12:00"},
+            {"remaining_fraction": 10**400},
+        ):
+            with self.subTest(bucket=bucket):
+                data = {"groups": [{"name": "Sampled", "buckets": [
+                    {"remaining_fraction": 0.8, "window": "5h"}, bucket,
+                ]}]}
+                result, err = orch.parse_antigravity_usage(data, self.now, catalog=self.catalog)
+                self.assertIsNone(err)
+                group, = result["groups"]
+                self.assertEqual((group["used_percent"], group["window"]), (20, "5h"))
+                self.assertEqual(len(group["windows"]), 1)
+
     def test_probe_persists_groups_and_best_provider_status(self):
         with tempfile.TemporaryDirectory() as tmp:
             assets_path = os.path.join(tmp, "assets.yaml")

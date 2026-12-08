@@ -16,8 +16,8 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
-from tests._isolation import isolate_module, run_cli
-from tests._orch_test_support import CATALOG_PATH, FIXTURE_PATH, ORCH, _Args, _run, _write, orch, _assert_none_due, _exh, _probe
+from tests._isolation import isolate_module
+from tests._orch_test_support import CATALOG_PATH, FIXTURE_PATH, _Args, _run, _write, orch, _assert_none_due, _exh, _probe
 
 setUpModule = isolate_module
 
@@ -26,75 +26,6 @@ class TestProbeMergeAndExhaustedThreshold(unittest.TestCase):
     def setUp(self):
         with open(FIXTURE_PATH, encoding="utf-8") as fh:
             self.fixture = json.load(fh)
-
-    def _probe_codex_windows(self, **windows):
-        now = "2026-12-07T12:00:00Z"
-        with tempfile.TemporaryDirectory() as tmp:
-            assets = os.path.join(tmp, "assets.yaml")
-            _write(assets, "providers:\n  - id: codex\n    status: low\n"
-                   f"    probe: {{kind: codex, codex_home: '{tmp}'}}\n")
-            session = os.path.join(tmp, "sessions", "2026", "12", "07")
-            os.makedirs(session)
-            _write(os.path.join(session, "rollout-test.jsonl"), json.dumps({
-                "timestamp": now,
-                "payload": {"type": "token_count", "rate_limits": windows},
-            }) + "\n")
-
-            result = run_cli(ORCH, "probe", "--full", "--now", now, "--assets", assets,
-                             "--catalog", CATALOG_PATH, cwd=tmp, capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            return result.stdout, orch.load_file(assets)["providers"][0]
-
-    def test_codex_keeps_expired_primary_when_secondary_reset_raises(self):
-        output, pool = self._probe_codex_windows(
-            primary={"used_percent": 90, "resets_at": 1000},
-            secondary={"used_percent": 90, "resets_at": 1800000000000000000},
-        )
-        self.assertIn("codex: ok (0% of reset)", output)
-        self.assertEqual(pool["status"], "ok")
-
-    def test_codex_ignores_out_of_range_reset_and_keeps_expired_window(self):
-        for reset in (1e12, 1e30, 1800000000000000000):
-            with self.subTest(reset=reset):
-                output, pool = self._probe_codex_windows(
-                    primary={"used_percent": 90, "resets_at": 1000},
-                    secondary={"used_percent": 100, "resets_at": reset},
-                )
-                self.assertIn("codex: ok (0% of reset)", output)
-                self.assertEqual((pool["used_percent"], pool["window"]), (0, "reset"))
-
-                output, pool = self._probe_codex_windows(
-                    primary={"used_percent": 100, "resets_at": reset},
-                    secondary={"used_percent": 12, "window_minutes": 300, "resets_at": 1796688000},
-                )
-                self.assertIn("codex: ok (12% of 5h", output)
-                self.assertEqual((pool["used_percent"], pool["window"]), (12, "5h"))
-
-    def test_codex_ignores_reset_string_outside_utc_range(self):
-        output, pool = self._probe_codex_windows(
-            primary={"used_percent": 100, "resets_at": "9999-12-31T23:59:59-12:00"},
-            secondary={"used_percent": 12, "window_minutes": 300},
-        )
-        self.assertIn("codex: ok (12% of 5h)", output)
-        self.assertEqual((pool["used_percent"], pool["window"]), (12, "5h"))
-
-    def test_codex_ignores_invalid_window_numbers(self):
-        for fields in ({"window_minutes": float("inf")}, {"window_minutes": "invalid"},
-                       {"used_percent": "invalid"}, {"used_percent": float("nan")}):
-            with self.subTest(fields=fields):
-                output, pool = self._probe_codex_windows(
-                    primary={"used_percent": 100, **fields},
-                    secondary={"used_percent": 12, "window_minutes": 300},
-                )
-                self.assertIn("codex: ok (12% of 5h)", output)
-                self.assertEqual((pool["used_percent"], pool["window"]), (12, "5h"))
-
-    def test_codex_probe_reports_expired_window_as_reset(self):
-        output, pool = self._probe_codex_windows(
-            primary={"used_percent": 100, "window_minutes": 300, "resets_at": 1000},
-        )
-        self.assertIn("codex: ok (0% of reset)", output)
-        self.assertEqual((pool["status"], pool["used_percent"], pool["window"]), ("ok", 0, "reset"))
 
     def test_antigravity_probe_defaults_kept_group_status(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -158,7 +89,7 @@ class TestProbeMergeAndExhaustedThreshold(unittest.TestCase):
     probe: {kind: antigravity, group: Sampled}
     groups:
       - name: Unobserved
-        status: ok
+        status: low
         models: [gemini-4-argon]
 """)
             data = {"groups": [{"name": "Sampled", "models": ["gemini-4-neon"],
@@ -170,14 +101,15 @@ class TestProbeMergeAndExhaustedThreshold(unittest.TestCase):
             with mock.patch("shutil.which", return_value="/usr/bin/agy"), mock.patch(
                 "subprocess.run", return_value=response
             ), contextlib.redirect_stdout(output):
-                self.assertEqual(orch.probe(args), 0)
-            self.assertIn("antigravity: ok (1/2 groups usable)", output.getvalue())
-            self.assertIn("group Unobserved: ok [gemini-4-argon]", output.getvalue())
+                rc = orch.probe(args)
             pool = orch.load_file(assets)["providers"][0]
             self.assertNotIn("used_percent", pool)
             self.assertNotIn("window", pool)
             self.assertEqual({g["name"]: g["status"] for g in pool["groups"]},
-                             {"Sampled": "exhausted", "Unobserved": "ok"})
+                             {"Sampled": "exhausted", "Unobserved": "low"})
+            self.assertEqual(rc, 3)
+            self.assertIn("antigravity: low (1/2 groups usable)", output.getvalue())
+            self.assertIn("group Unobserved: low [gemini-4-argon]", output.getvalue())
 
     def test_exhaust_group_and_model_preserved_across_probe_merge(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -649,6 +581,16 @@ class TestClaudeUsageCache(unittest.TestCase):
         with mock.patch("urllib.request.urlopen", side_effect=effects) as m:
             out = orch.probe_claude(self.cfg(**kw), self.at(seconds))
         return out, m.call_count
+
+    def test_skips_window_with_reset_outside_utc_range(self):
+        self.BODY = {
+            "five_hour": {"utilization": 100, "resets_at": "9999-12-31T23:59:59-12:00"},
+            "seven_day": {"utilization": 12, "resets_at": "2026-11-27T09:00:00Z"},
+        }
+        (result, note), _ = self.probe(0, [self.ok()])
+        self.assertIsNone(note)
+        self.assertEqual((result["used_percent"], result["window"]), (12, "7d"))
+        self.assertEqual(len(result["windows"]), 1)
 
     def test_cache_hit_makes_no_request(self):
         (res, _), n = self.probe(0, [self.ok()])

@@ -35,10 +35,6 @@ def _codex_active_windows(core, rl, now, now_ts, expired):
             continue
         r_at = w.get("resets_at")
         try:
-            pct = float(w["used_percent"])
-            if not isfinite(pct):
-                continue
-            window = _fmt_window_minutes(w.get("window_minutes"))
             if isinstance(r_at, (int, float)):
                 r_dt = core.datetime.fromtimestamp(r_at, timezone.utc)
                 reset_ts = r_at
@@ -50,6 +46,13 @@ def _codex_active_windows(core, rl, now, now_ts, expired):
             continue
         if reset_ts is not None and reset_ts <= now_ts:
             expired.append(True)
+            continue
+        try:
+            pct = float(w.get("used_percent"))
+            if not isfinite(pct):
+                continue
+            window = _fmt_window_minutes(w.get("window_minutes"))
+        except (OverflowError, TypeError, ValueError):
             continue
         active.append({"used_percent": pct, "window": window, "resets_at": reset})
     return active
@@ -77,6 +80,7 @@ def probe_codex(core, cfg, now):
 
     now_ts = now.timestamp()
     best_ev_ts = None
+    observed_at = None
     best_windows = None
     expired = []
 
@@ -90,6 +94,8 @@ def probe_codex(core, cfg, now):
                         ev = json.loads(line)
                     except ValueError:
                         continue
+                    if not isinstance(ev, dict):
+                        continue
                     payload = ev.get("payload")
                     if not isinstance(payload, dict) or payload.get("type") != "token_count":
                         continue
@@ -99,11 +105,16 @@ def probe_codex(core, cfg, now):
                     ev_dt = core.parse_time(ev.get("timestamp"), now)
                     if not ev_dt:
                         continue
-                    ev_ts = ev_dt.timestamp()
+                    try:
+                        ev_ts = ev_dt.timestamp()
+                        ev_utc = core.datetime.fromtimestamp(ev_ts, timezone.utc)
+                    except (OSError, OverflowError, ValueError):
+                        continue
                     active = _codex_active_windows(core, rl, now, now_ts, expired)
                     if active and (best_ev_ts is None or ev_ts > best_ev_ts):
                         best_ev_ts = ev_ts
                         best_windows = active
+                        observed_at = ev_utc.isoformat(timespec="seconds")
         except OSError:
             continue
 
@@ -112,7 +123,6 @@ def probe_codex(core, cfg, now):
             return {"used_percent": 0, "window": "reset", "resets_at": None}, None
         return None, "unverified (no active rate-limit window in today/yesterday logs)"
 
-    observed_at = core.datetime.fromtimestamp(best_ev_ts, timezone.utc).isoformat(timespec="seconds")
     return _usage_sample(best_windows, observed_at), None
 
 
@@ -260,14 +270,17 @@ def probe_claude(core, cfg, now):
         w = body.get(wkey)
         if not isinstance(w, dict) or w.get("utilization") is None:
             continue
-        r_dt = core.parse_time(w.get("resets_at"), now)
+        try:
+            r_dt = _utc_reset(core, w.get("resets_at"), now)
+        except OverflowError:
+            continue
         if r_dt and r_dt.timestamp() <= now_ts:
             continue
         active.append(
             {
                 "used_percent": float(w["utilization"]),
                 "window": win_name,
-                "resets_at": r_dt.astimezone(timezone.utc).isoformat(timespec="seconds") if r_dt else None,
+                "resets_at": r_dt.isoformat(timespec="seconds") if r_dt else None,
             }
         )
 
@@ -278,6 +291,11 @@ def probe_claude(core, cfg, now):
     if cpath:
         _usage_cache_write(cpath, {"result": result, "fetched_at": ts, "backoff_until": 0})
     return result, None
+
+
+def _utc_reset(core, value, now):
+    reset = core.parse_time(value, now)
+    return reset.astimezone(timezone.utc) if reset else None
 
 
 def _extract_group_models(core, group, name_map):
@@ -347,18 +365,22 @@ def parse_antigravity_usage(core, data, now, catalog=None, group_filter=""):
             rem = b.get("remaining_fraction")
             if isinstance(rem, bool) or not isinstance(rem, (int, float)):
                 continue
-            r_dt = core.parse_time(b.get("reset_time") or b.get("resets_at"), now)
+            try:
+                r_dt = _utc_reset(core, b.get("reset_time") or b.get("resets_at"), now)
+                rem = float(rem)
+            except OverflowError:
+                continue
             if r_dt and r_dt.timestamp() <= now_ts:
                 saw_expired = True
                 continue
             raw_win = str(b.get("window") or "unknown").strip().lower()
             win = core._WINDOW_ALIAS.get(raw_win, raw_win)
-            used_pct = max(0.0, min(100.0, 100.0 - float(rem) * 100.0))
+            used_pct = max(0.0, min(100.0, 100.0 - rem * 100.0))
             active.append(
                 {
                     "used_percent": used_pct,
                     "window": win,
-                    "resets_at": r_dt.astimezone(timezone.utc).isoformat(timespec="seconds") if r_dt else None,
+                    "resets_at": r_dt.isoformat(timespec="seconds") if r_dt else None,
                 }
             )
 

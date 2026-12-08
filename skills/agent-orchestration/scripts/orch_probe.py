@@ -107,6 +107,13 @@ def _probe(core, a, ap, cache_home=None, unsaved=False):
     elif core._CURRENT_HARNESS == "codex":
         providers = [p for p in providers if core._map(core._infer_probe(p)).get("kind") == "codex"]
 
+    errors = [error for p in providers for error in core._assets_check._provider_group_value_errors(p)]
+    if errors:
+        for error in errors:
+            print(f"error: {error}")
+        core._action(f"correct the listed provider group fields in {ap}, then rerun probe")
+        return 1
+
     low_arg = core._opt_num(a, "low_threshold")
     threshold = low_arg if low_arg is not None else core._preference(assets, "low_threshold", core.DEFAULT_LOW_THRESHOLD)
     ex_arg = core._opt_num(a, "exhausted_threshold")
