@@ -99,7 +99,64 @@ def _approval_issues(core, c, loaded_assets, errs):
     return unlisted_approvals, unknown_windows
 
 
-def report_retro_cap_preferences(core, a, path, assets, *, active_only=False, validate_values=False):
+def _retro_setting_key(key):
+    return isinstance(key, str) and (key in ("retro", "retros", "cap_exempt_severity") or key.startswith("retro."))
+
+
+def _retro_asset_path(path):
+    if path == ("harnesses",):
+        return True
+    if path[0] == "harnesses":
+        path = path[2:]
+        if not path:
+            return True
+    if path[0] == "preferences":
+        return len(path) == 1 or any(_retro_setting_key(key) for key in path[1:])
+    return path[0] == "preference" or _retro_setting_key(path[0])
+
+
+def _misplaced_retro_setting(mapping, prefix, *, preferences=False):
+    target = prefix if preferences else f"{prefix}preferences."
+    for key in mapping:
+        if not _retro_setting_key(key) or (key == "retro" and preferences):
+            continue
+        if key.startswith("retro."):
+            return f"move the dotted key {prefix}{key!r} into nested mappings under {target}retro"
+        setting = "retro" if key in ("retros", "retro") else f"retro.{key}"
+        return f"move or rename {prefix}{key} to {target}{setting}"
+    return None
+
+
+def _retro_asset_structure(core, assets, diagnostics, *, active_only):
+    for issue, path in diagnostics:
+        if active_only and path[0] == "harnesses" and len(path) > 1 and path[1] != core._CURRENT_HARNESS:
+            continue
+        if _retro_asset_path(path):
+            field = ".".join(map(str, path))
+            return f"fix {issue} at {field}"
+    if (harnesses := assets.get("harnesses")) is not None and not isinstance(harnesses, dict):
+        return "write harnesses as a map"
+    scopes = [("", assets)]
+    scopes.extend((f"harnesses.{name}.", overlay) for name, overlay in core._map(harnesses).items()
+                  if not active_only or name == core._CURRENT_HARNESS)
+    for prefix, scope in scopes:
+        if not isinstance(scope, dict):
+            return f"write {prefix.rstrip('.')} as a map"
+        if (preferences := core._assets._preference_container(scope)) is not None and not isinstance(preferences, dict):
+            return f"write {prefix}preferences as a map"
+        if "preference" in scope:
+            return f"rename {prefix}preference to {prefix}preferences"
+        if repair := (_misplaced_retro_setting(scope, prefix)
+                      or _misplaced_retro_setting(core._map(preferences), f"{prefix}preferences.", preferences=True)):
+            return repair
+    return None
+
+
+def report_retro_cap_preferences(core, a, path, assets, diagnostics, *, active_only=False, validate_values=False):
+    if repair := _retro_asset_structure(core, assets, diagnostics, active_only=active_only):
+        command = core._orch_command(a, "check", "--assets", path)
+        core._action(f"{repair} in {path} and run {command}")
+        return True
     if _report_retro_preferences(core, a, path, assets, "preferences.retro", validate_values=validate_values):
         return True
     overlays = core._map(assets.get("harnesses"))
@@ -140,6 +197,8 @@ def _report_retro_preferences(core, a, path, assets, namespace, *, validate_valu
         choices = ", ".join(core.RETRO_CAP_EXEMPT)
         print(f"error: {field}: expected {choices}")
         repair = f"set {field} to one of {choices}"
+    elif core._preference(assets, "retro.default_lane", core.RETRO_DEFAULT_LANE) not in core.RETRO_LANES:
+        repair = f"fix {namespace}.default_lane"
     elif validate_values and (invalid := _invalid_retro_values(core, assets)):
         fields = ", ".join(f"{namespace}.{key}" for key in invalid)
         repair = f"fix {fields}"
@@ -358,8 +417,8 @@ def _report_check_errors(core, path, errors):
     return 1
 
 
-def _check_assets(core, ap, c, now, errs):
-    loaded_assets = core._read_assets(ap, validation_errors=errs) or {}
+def _check_assets(core, ap, c, now, errs, diagnostics):
+    loaded_assets = core._read_assets(ap, validation_errors=errs, diagnostics=diagnostics) or {}
     harness_notes, unlisted_approvals, unknown_windows = [], set(), set()
     if isinstance(loaded_assets, dict):
         harness_notes = _harness_issues(core, loaded_assets, errs)

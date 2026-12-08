@@ -156,7 +156,12 @@ checks also accept historical ledger labels.
 
 ## Invalid policy
 
-Only the typed format is accepted; free-text `Models`, `High risk`, and `Known failures` values are errors. Repair a reported `Retro.cap_exempt_severity` error before retrying the retro. When policy validation directs you to use defaults, tell the user once. The owner decides whether to convert existing policy.
+Only the typed format is accepted; free-text `Models`, `High risk`, and `Known failures` values are errors. When policy validation directs you to use defaults, tell the user once. The owner decides whether to convert existing policy.
+
+Follow the reported repair before retrying retro filing or dispatch. `orch.py policy --check`
+checks repository policy and validates retro cap settings and the default lane in base assets
+and the active harness overlay. Use `orch.py check` to inspect every overlay. Repair an invalid
+`preferences.retro.default_lane` in the reported scope even when the repository sets `Retro lanes.default`.
 
 ## Precedence
 

@@ -70,135 +70,19 @@ EFFORT_ORDER = {"none": 0, "low": 1, "medium": 2, "high": 3, "xhigh": 4, "max": 
 _is_int = lambda v: isinstance(v, int) and not isinstance(v, bool)  # noqa: E731
 
 
-# ---------- mini YAML: block maps, '- ' lists of maps, one-line {..} / [..], # comments ----------
-def _strip(line):
-    out, q = [], None
-    for i, c in enumerate(line):
-        if q:
-            if c == q:
-                q = None
-        elif c in "\"'" and (i == 0 or line[i - 1] in " [{,:"):
-            q = c
-        elif c == "#" and (i == 0 or line[i - 1] == " "):
-            break
-        out.append(c)
-    return "".join(out).rstrip()
+def _load_assets_yaml():
+    spec = spec_from_file_location("orch_assets_yaml", os.path.join(HERE, "orch_assets_yaml.py"))
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
-def _scalar(s):
-    s = s.strip()
-    if s == "" or s in ("null", "~"):
-        return None
-    if s[0] in "\"'" and s[-1] == s[0] and len(s) > 1:
-        return s[1:-1]
-    if s in ("true", "false"):
-        return s == "true"
-    if re.fullmatch(r"-?\d+", s):
-        return int(s)
-    if re.fullmatch(r"-?\d+\.\d+", s):
-        return float(s)
-    return s
-
-
-def _split(s):
-    parts, depth, cur, q = [], 0, "", None
-    for c in s:
-        if q:
-            cur += c
-            if c == q:
-                q = None
-        elif c in "\"'":
-            q = c
-            cur += c
-        elif c in "[{":
-            depth += 1
-            cur += c
-        elif c in "]}":
-            depth -= 1
-            cur += c
-        elif c == "," and depth == 0:
-            parts.append(cur)
-            cur = ""
-        else:
-            cur += c
-    if cur.strip():
-        parts.append(cur)
-    return parts
-
-
-def _split_kv(p):
-    q = None
-    for i, c in enumerate(p):
-        if q:
-            if c == q:
-                q = None
-        elif c in "\"'":
-            q = c
-        elif c == ":":
-            return p[:i], p[i + 1 :]
-    return p, ""
-
-
-def _unquote_key(k):
-    k = k.strip()
-    return k[1:-1] if len(k) > 1 and k[0] in "\"'" and k[-1] == k[0] else k
-
-
-def _value(s):
-    s = s.strip()
-    if s.startswith("{") and s.endswith("}"):
-        d = {}
-        for p in _split(s[1:-1]):
-            k, v = _split_kv(p)
-            d[_unquote_key(k)] = _value(v)
-        return d
-    if s.startswith("[") and s.endswith("]"):
-        return [_value(p) for p in _split(s[1:-1])]
-    return _scalar(s)
-
-
-def load_yaml(text):
-    lines = []
-    for raw in text.removeprefix("\ufeff").splitlines():
-        line = _strip(raw)
-        content = line.strip()
-        if content and not content.startswith(("#", "%YAML ")) and content not in ("---", "..."):
-            lines.append((len(line) - len(line.lstrip(" ")), content))
-
-    def block(i, ind):
-        if lines[i][1].startswith("- "):
-            res = []
-            while i < len(lines) and lines[i][0] == ind and lines[i][1].startswith("- "):
-                body = lines[i][1][2:]
-                lines[i] = (ind + 2, body)
-                if re.match(r"^[^\s\"'{\[][^:]*:(\s|$)", body):
-                    v, i = block(i, ind + 2)
-                else:
-                    v, i = _value(body), i + 1
-                res.append(v)
-            return res, i
-        d = {}
-        while i < len(lines) and lines[i][0] == ind and not lines[i][1].startswith("- "):
-            k, v = _split_kv(lines[i][1])
-            k, v = _unquote_key(k), v.strip()
-            i += 1
-            if v == "":
-                if i < len(lines) and lines[i][0] > ind:
-                    d[k], i = block(i, lines[i][0])
-                elif i < len(lines) and lines[i][0] == ind and lines[i][1].startswith("- "):
-                    d[k], i = block(i, ind)
-                else:
-                    d[k] = None
-            else:
-                d[k] = _value(v)
-        return d, i
-
-    if not lines:
-        return {}
-    indent, first = lines[0]
-    if first.startswith(("{", "[")) or (not first.startswith("- ") and _split_kv(first)[0] == first):
-        return _value(first)
-    return block(0, indent)[0]
+_yaml = _load_assets_yaml()
+load_yaml = _yaml.parse_assets_yaml
+_strip = _yaml._strip
+_split = _yaml._split
+_split_kv = _yaml._split_kv
+_unquote_key = _yaml._unquote_key
 
 
 def load_file(path):
@@ -218,9 +102,13 @@ def _preference(assets, key, default=None):
     return _preference_value(assets, key, default)
 
 
+def _preference_container(assets):
+    return _map(assets).get("preferences")
+
+
 def _preference_value(assets, key, default=None):
-    value = assets
-    for part in ("preferences", *key.split(".")):
+    value = _preference_container(assets)
+    for part in key.split("."):
         if not isinstance(value, dict) or part not in value:
             return default
         value = value[part]
@@ -357,8 +245,8 @@ def _tier_floor_errors(path, assets):
                     yield _TierFloorsDiagnostic(f"{field}.{tier}: expected a number")
 
 
-def _parse_assets(text, path, validation_errors=None):
-    assets = load_yaml(text)
+def _parse_assets(text, path, validation_errors=None, *, diagnostics=None):
+    assets = load_yaml(text, diagnostics=diagnostics)
     if assets is None:
         return {}
     if isinstance(assets, dict):
@@ -370,10 +258,10 @@ def _parse_assets(text, path, validation_errors=None):
     return {}
 
 
-def _read_assets(path, *, validate=False, validation_errors=None):
+def _read_assets(path, *, validate=False, validation_errors=None, diagnostics=None):
     try:
         with open(path, encoding="utf-8") as fh:
-            assets = _parse_assets(fh.read(), path, validation_errors)
+            assets = _parse_assets(fh.read(), path, validation_errors, diagnostics=diagnostics)
     except FileNotFoundError:
         return {}
     except (OSError, UnicodeError) as exc:

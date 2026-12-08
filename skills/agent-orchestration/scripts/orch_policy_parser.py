@@ -6,6 +6,10 @@ import stat
 
 _RETRO_DECLARATION = re.compile(r"^\s*[*_`]*Retro lanes[*_`]*\s*:", re.I)
 _RETRO_SETTINGS_DECLARATION = re.compile(r"^\s*\ufeff?\s*(?:[-*+|]\s*)?[*_`]*Retro[*_`]*\s*[:|]", re.I)
+_RETRO_CAP_MENTION = re.compile(r"\bcap_exempt_severity\b", re.I)
+_MALFORMED_RETRO_DECLARATION = re.compile(
+    r"^\s*\ufeff?\s*(?:(?:[-*+|>•]|\d+[.)])\s*)?[*_`]*Retros?[*_`]*\s*(?:[:={|]|$)", re.I,
+)
 _HIGH_RISK_DECLARATION = re.compile(r"^\s*[*_`]*High risk[*_`]*\s*:", re.I)
 
 
@@ -167,11 +171,25 @@ def _retro_declaration(line):
     return _RETRO_DECLARATION.match(line) or _RETRO_SETTINGS_DECLARATION.match(line)
 
 
+def _policy_preamble_ends(core, line):
+    return (core._POLICY_GATE_DECLARATION.match(line) or _retro_declaration(line)
+            or (_MALFORMED_RETRO_DECLARATION.match(line) and _RETRO_CAP_MENTION.search(line)))
+
+
 def _rejected_policy_key(core, line):
     if _RETRO_SETTINGS_DECLARATION.match(line):
         return "Retro"
     candidate = re.sub(r"^\s*(?:[-*+|]\s*)?", "", line).partition(":")[0]
     return core.POLICY_KEY_MAP.get(_strip_key_markup(candidate).lower())
+
+
+def _rejected_gate_keys(core, line, key):
+    invalid = {core.POLICY_KEY_MAP[f"review-{match[1].lower()}"] for match in core._POLICY_GATE_MENTION.finditer(line)}
+    if key in (*core.RETRO_POLICY_FIELDS, "Retro"):
+        invalid.add(key)
+    if _RETRO_CAP_MENTION.search(line):
+        invalid.add("Retro")
+    return invalid
 
 
 def _parse_policy_bullets(core, lines):
@@ -187,11 +205,9 @@ def _parse_policy_bullets(core, lines):
     def reject(line, message):
         errors.append(message)
         key = _rejected_policy_key(core, line)
-        if key in (*core.RETRO_POLICY_FIELDS, "Retro"):
-            invalid_fields.add(key)
-        elif key == "High risk":
+        if key == "High risk":
             risk_diagnostics.append(None)
-        invalid_fields.update(core.POLICY_KEY_MAP[f"review-{match[1].lower()}"] for match in core._POLICY_GATE_MENTION.finditer(line))
+        invalid_fields.update(_rejected_gate_keys(core, line, key))
 
     legacy_keys = [key for key in core.POLICY_KEYS if key != "Retro lanes"]
     for line in _policy_text_lines(lines):
@@ -244,7 +260,7 @@ def _parse_policy_bullets(core, lines):
             continue
         last_key = None
         message = f"non-bullet line in policy section (expected '- Key: value'): {line.strip()}"
-        if not seen_bullet and not (core._POLICY_GATE_DECLARATION.match(line) or _retro_declaration(line)):
+        if not seen_bullet and not _policy_preamble_ends(core, line):
             if _HIGH_RISK_DECLARATION.match(line):
                 risk_diagnostics.append(message)
             continue
@@ -543,6 +559,13 @@ def _check_policy_links(core, key, text, policy_path, repo_dir):
     return errs
 
 
+def _unique_retro_options(pairs):
+    options = dict(pairs)
+    if len(options) != len(pairs):
+        raise ValueError("duplicate Retro setting")
+    return options
+
+
 def _typed_process_field(core, key, raw, *, invalid_options=None):
     if key == "Repo-name":
         return raw if re.fullmatch(r"[\w.-]+", raw) and raw not in (".", "..") else None
@@ -567,7 +590,7 @@ def _typed_process_field(core, key, raw, *, invalid_options=None):
                 return None
         return entries or None
     try:
-        values = json.loads(raw)
+        values = json.loads(raw, object_pairs_hook=_unique_retro_options if key == "Retro" else None)
     except ValueError:
         return None
     if not isinstance(values, dict):
