@@ -289,7 +289,7 @@ def _concrete_reset(core, now, *vals):
     return min(dts) if dts else None
 
 
-def _cand_reset_dt(core, p, prov_st, g, mid, m, now, fail_on_low=False, allow_cadence=False):
+def _cand_reset_dt(core, *, p, prov_st, g, mid, m, now, fail_on_low=False, allow_cadence=False):
     """When every binding limit on a candidate clears, or None when a reset is unknown."""
     gst = group_state(core, g, now)[0] if g is not None else "ok"
     dts = [u] if (u := _locked(core, g, mid, m, now)) else []

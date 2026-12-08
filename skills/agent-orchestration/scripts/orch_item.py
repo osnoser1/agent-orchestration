@@ -85,8 +85,10 @@ def _dispatch_item_update(core, a, path, *, changes, options, now, assets, ap):
             or (a.thread is not None and (len(a.thread) != 1 or not changes["threads"]))
             or (a.state is not None and core._state_kind(a.state, options) != "in-progress")):
         raise ValueError("use --dispatch STEP with an optional single --thread and in-progress --state")
-    check = (core._check_dispatch(a, ap, assets, now, a.thread_harness or core._CURRENT_HARNESS,
-                             worker=a.thread[0], run=a.worker_run) if a.expected is not None else None)
+    check = (core._check_dispatch(
+        a=a, ap=ap, assets=assets, now=now, harness=a.thread_harness or core._CURRENT_HARNESS,
+        worker=a.thread[0], run=a.worker_run,
+    ) if a.expected is not None else None)
     os.stat(path)
     with core._file_lock(path + ".items.lock"):
         plan = core._read_plan(path, strict=True)
@@ -101,9 +103,10 @@ def _dispatch_item_update(core, a, path, *, changes, options, now, assets, ap):
         decision = core._item_dispatch(a, plan, row, changes, options, now, gate, assets, ap)
     if check is not None:
         success = decision + " and verified" if check[0] == "ok" else decision
-        rc, decision = core._dispatch_result(a, ap, assets, now, check, row["id"],
-                                        request=core._dispatch_key(plan, row, a.dispatch),
-                                        repo=core._plan_repo(plan, options), success=success)
+        rc, decision = core._dispatch_result(
+            a=a, ap=ap, assets=assets, now=now, check=check, ref=row["id"],
+            request=core._dispatch_key(plan, row, a.dispatch), repo=core._plan_repo(plan, options), success=success,
+        )
         core._action(decision if rc else _item_owner_action(core, a, plan, options, decision))
         return rc
     if a.thread and core._preference(assets, "dispatch.verify", "check") != "off":

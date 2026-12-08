@@ -338,7 +338,7 @@ def _earliest_need_reset(core, catalog, assets, now, need, available=None, fail_
                                    provider_id=core._pool_id(assets, pid), group_name=gname):
             return
         matched = True
-        dt = core._cand_reset_dt(p, prov_st, g, mid, m, now, fail_on_low=fail_on_low)
+        dt = core._cand_reset_dt(p=p, prov_st=prov_st, g=g, mid=mid, m=m, now=now, fail_on_low=fail_on_low)
         if dt and dt > now:
             dts.append(dt)
 

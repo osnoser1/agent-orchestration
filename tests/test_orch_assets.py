@@ -549,7 +549,7 @@ class TestCatalogLookup(unittest.TestCase):
             with self.subTest(raw=raw):
                 pair = f"pool-a:{raw}"
                 self.assertIsNone(orch.resolve_implementer(self.catalog, raw))
-                rows, notes, _ = orch.candidates(self.catalog, {}, [pair], 40, orch.FLOORS, now)
+                rows, notes, _ = orch.candidates(catalog=self.catalog, assets={}, available=[pair], floor=40, floors=orch.FLOORS, now=now)
                 self.assertEqual(rows, [])
                 self.assertEqual(notes, [f"{pair}: ambiguous catalog model; use an unambiguous catalog id or alias"])
         self.assertEqual(orch.resolve_implementer(self.catalog, "gpt-6-2-sol")["id"], "gpt-6-2-sol")

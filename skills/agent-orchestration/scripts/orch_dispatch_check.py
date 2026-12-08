@@ -115,7 +115,7 @@ def _dispatch_reconfigure(core, harness, catalog, assets, raw, target, denied):
     return f"{command}; then rerun dispatch-check with fresh evidence"
 
 
-def _check_dispatch(core, a, ap, assets, now, harness, *, worker=None, run=None):
+def _check_dispatch(core, *, a, ap, assets, now, harness, worker=None, run=None):
     if harness and harness != core._CURRENT_HARNESS:
         assets = core._harness_config().effective_assets(core._read_assets(ap), harness)
     mode = core._preference(assets, "dispatch.verify", "check")
@@ -195,7 +195,7 @@ def _check_dispatch(core, a, ap, assets, now, harness, *, worker=None, run=None)
     return ("mismatch" if mismatches else "unverified" if missing else "ok"), mismatches, missing, cancel, gate_inputs
 
 
-def _dispatch_result(core, a, ap, assets, now, check, ref, *, request=None, repo=None, success=None):
+def _dispatch_result(core, *, a, ap, assets, now, check, ref, request=None, repo=None, success=None):
     result, mismatches, missing, recovery, gate_inputs = check
     aliases = core._repo_aliases(assets)
     repo = core._alias_repo(core._repo_key(repo), aliases) if repo else core._log_repo(a, aliases)

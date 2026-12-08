@@ -37,7 +37,10 @@ def escalation_target(core, catalog, assets, avail, floors, tier, now, current, 
     if not m_cur:
         return None
     cur_sc, floor = _rung_score(m_cur, current[2]), floors[tier]
-    usable, _, _ = core.candidates(catalog, assets, avail, 0, floors, now, pick_top=True, task_floor=floor)
+    usable, _, _ = core.candidates(
+        catalog=catalog, assets=assets, available=avail, floor=0, floors=floors, now=now,
+        pick_top=True, task_floor=floor,
+    )
     can_step = not (exclude_model and m_cur["id"] == exclude_model["id"])
     if can_step:
         step = _effort_step(core, usable, current, m_cur, cur_sc, floor=floor)
@@ -45,7 +48,10 @@ def escalation_target(core, catalog, assets, avail, floors, tier, now, current, 
             return step
     keep = lambda c: not (core.norm(c["provider"]) == core.norm(current[0]) and c["model"]["id"] == m_cur["id"]) and not (
         exclude_model and c["model"]["id"] == exclude_model["id"])
-    meet = [c for c in sorted(core.candidates(catalog, assets, avail, floor, floors, now)[0], key=lambda c: c["key"]) if keep(c)]
+    ranked, _, _ = core.candidates(
+        catalog=catalog, assets=assets, available=avail, floor=floor, floors=floors, now=now,
+    )
+    meet = [c for c in sorted(ranked, key=lambda c: c["key"]) if keep(c)]
     if cur_sc is None:
         if exclude_model and can_step and not meet:
             return _effort_step(core, usable, current, m_cur, None, floor=0)
@@ -104,10 +110,16 @@ def _orchestrator_escalation(core, catalog, assets, avail, floors, coord, now, c
     tier, max_effort = oprefs["tiers"][coord], oprefs["max_effort"]
     floor, prov = floors[tier], current[0]
     if cur_sc is None:
-        usable, notes, _ = core.candidates(catalog, assets, avail, 0, floors, now, pick_top=True, max_effort=max_effort, exclude_coordinator=True)
+        usable, notes, _ = core.candidates(
+            catalog=catalog, assets=assets, available=avail, floor=0, floors=floors, now=now,
+            pick_top=True, max_effort=max_effort, exclude_coordinator=True,
+        )
         return _effort_step(core, usable, current, m_cur, None, max_effort=max_effort, floor=floor), False, notes
     if oprefs["ladder"] != "auto":
-        surviving, exp_notes = core._eval_explicit_ladder(oprefs["ladder"], catalog, assets, avail, tier, floor, floors, max_effort, now)
+        surviving, exp_notes = core._eval_explicit_ladder(
+            ladder_items=oprefs["ladder"], catalog=catalog, assets=assets, avail=avail,
+            tier=tier, floor=floor, floors=floors, max_effort=max_effort, now=now,
+        )
         if surviving:
             same_ok = lambda r: not (r["model"]["id"] == m_cur["id"] and core.EFFORT_ORDER.get(r["effort"], 99) <= core.EFFORT_ORDER.get(current[2], 99))
             hit = next((r for r in surviving if core.norm(r["provider"]) == core.norm(prov) and r["score"] > cur_sc and same_ok(r)), None)
@@ -115,11 +127,17 @@ def _orchestrator_escalation(core, catalog, assets, avail, floors, coord, now, c
                 return hit, False, []
             hit = next((r for r in surviving if core.norm(r["provider"]) != core.norm(prov) and r["score"] > cur_sc), None)
             return hit, True, exp_notes
-    usable, _, _ = core.candidates(catalog, assets, avail, 0, floors, now, pick_top=True, max_effort=max_effort, exclude_coordinator=True)
+    usable, _, _ = core.candidates(
+        catalog=catalog, assets=assets, available=avail, floor=0, floors=floors, now=now,
+        pick_top=True, max_effort=max_effort, exclude_coordinator=True,
+    )
     step = _effort_step(core, usable, current, m_cur, cur_sc, max_effort=max_effort, floor=floor)
     if step:
         return step, False, []
-    cands, notes, _ = core.candidates(catalog, assets, avail, floor, floors, now, max_effort=max_effort, exclude_coordinator=True)
+    cands, notes, _ = core.candidates(
+        catalog=catalog, assets=assets, available=avail, floor=floor, floors=floors, now=now,
+        max_effort=max_effort, exclude_coordinator=True,
+    )
     cands.sort(key=lambda c: c["key"])
 
     def up(c):
@@ -241,7 +259,9 @@ def _finish_escalation(*, core, a, inputs, catalog, assets, floors, now, role, c
             ask = None
         else:
             target, cross = escalation_target(core, catalog, assets, avail, floors, tier, now, cur, exclude_model=impl), False
-            notes = [] if target else core.candidates(catalog, assets, avail, floors[tier], floors, now)[1]
+            notes = [] if target else core.candidates(
+                catalog=catalog, assets=assets, available=avail, floor=floors[tier], floors=floors, now=now,
+            )[1]
             ask = None if target or cur_sc is None else _emergency_higher(core, catalog, assets, avail, now, cur_sc, exclude_model=impl)
         if target:
             target_ref = core._cand_ref(target)
