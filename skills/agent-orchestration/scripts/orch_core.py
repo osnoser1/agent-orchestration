@@ -347,7 +347,10 @@ def _orch_command(a, command, *args, preserve=(), executable=("orch.py",)):
             and any(value == "--done" or value.startswith("--done=") for value in values)):
         preserve = (*preserve, "ledger")
     for name in preserve:
-        if (value := _opt_str(a, name)) is not None:
+        value = _opt_str(a, name)
+        if name == "repo":
+            value = _opt_str(a, "_repo_spelling", value)
+        if value is not None:
             values.extend(("--" + name.replace("_", "-"), value))
     harness = ["--harness", current] if (current := _opt_str(a, "current_harness")) else []
     return shlex.join([*executable, *harness, command, *values])

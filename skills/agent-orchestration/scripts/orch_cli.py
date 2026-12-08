@@ -3,7 +3,9 @@
 import argparse, json, sys
 import os
 from difflib import SequenceMatcher, get_close_matches
+from pathlib import Path
 import shlex
+import stat
 
 
 EXAMPLES = {  # one example per subcommand, shown at the end of `<command> --help`
@@ -72,6 +74,46 @@ class _ArgumentHelp(argparse.RawDescriptionHelpFormatter):
         return super()._split_lines(text, width)
 
 
+def _recover_checkout(expanded, normalized):
+    """Cancel missing directory components while respecting existing links and their parents."""
+    if not os.path.isdir(normalized):
+        return None
+    absolute = Path.cwd() / expanded
+    resolved = Path(absolute.anchor)
+    try:
+        for part in absolute.parts[1:]:
+            if part == "..":
+                resolved = resolved.parent
+                continue
+            resolved /= part
+            try:
+                resolved.lstat()
+            except FileNotFoundError:
+                continue
+            resolved = resolved.resolve(strict=True)
+            if not resolved.is_dir():
+                return None
+        return normalized if resolved == Path(normalized).resolve(strict=True) else None
+    except (OSError, RuntimeError):
+        return None
+
+
+def _checkout_directory(directory, *, for_landing=False):
+    expanded = os.path.expanduser(directory)
+    normalized = os.path.abspath(expanded)
+    try:
+        if not stat.S_ISDIR(os.stat(expanded).st_mode):
+            return None
+    except FileNotFoundError:
+        return None if for_landing else _recover_checkout(expanded, normalized)
+    except OSError:
+        return None
+    if ".." in expanded.split(os.sep) and os.path.realpath(expanded) != os.path.realpath(normalized):
+        # Landing resolves the repository root with abspath, which would redirect this checkout.
+        return None if for_landing else expanded
+    return normalized
+
+
 class _ArgumentParser(argparse.ArgumentParser):
     _validating_example = False
     _has_checkout_alias = False
@@ -80,7 +122,8 @@ class _ArgumentParser(argparse.ArgumentParser):
         legacy = self._option_string_actions.get("--repo")
         if legacy is not None and legacy.metavar == "DIR":
             legacy.option_strings.append("--repo-dir")
-            self._option_string_actions["--repo-dir"] = legacy
+            self.add_argument("--repo-dir", dest=legacy.dest, metavar=legacy.metavar,
+                              default=argparse.SUPPRESS, help=argparse.SUPPRESS)
             self._has_checkout_alias = True
 
     def _get_option_tuples(self, option_string):
@@ -90,12 +133,14 @@ class _ArgumentParser(argparse.ArgumentParser):
             return [match for match in matches if match[1] != "--repo-dir"] or matches
         return matches
 
-    def _checkout_error(self, parsed):
+    def _normalize_checkout(self, parsed):
         directory = getattr(parsed, "repo", None)
         if not self._has_checkout_alias or directory is None:
             return
-        expanded = os.path.expanduser(directory)
-        if os.path.isdir(expanded) or os.path.isdir(os.path.abspath(expanded)):
+        for_landing = parsed.cmd == "land-check"
+        if normalized := _checkout_directory(directory, for_landing=for_landing):
+            parsed.repo = normalized
+            parsed._repo_spelling = directory
             return
         replacement = ["--repo-dir", "<checkout>"]
         corrected = []
@@ -120,6 +165,8 @@ class _ArgumentParser(argparse.ArgumentParser):
         parent_args = self._parent_parser._input_args
         command = [*parent_args[:len(parent_args) - len(self._input_args)], *corrected]
         message = f"{directory!r} is not a directory; replace <checkout> with an existing directory"
+        if for_landing:
+            message = f"{directory!r} is not a usable landing checkout path; replace <checkout> with an existing directory using its direct path"
         if hasattr(parsed, "repo_name") and parsed.repo_name is None:
             message += "\nUse --repo-name NAME separately only when you need to specify the checkout's repository identity."
         self.error(message + "\ncorrected example: " + _command_example(command))
@@ -182,7 +229,7 @@ class _ArgumentParser(argparse.ArgumentParser):
         parsed, extras = self.parse_known_args(args, namespace)
         if not extras:
             if parsed.cmd:
-                self._command_parsers[parsed.cmd]._checkout_error(parsed)
+                self._command_parsers[parsed.cmd]._normalize_checkout(parsed)
             return parsed
         command = getattr(parsed, "cmd", None)
         message = "unrecognized arguments: " + " ".join(extras)

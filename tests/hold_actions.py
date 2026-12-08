@@ -35,6 +35,7 @@ def assert_hold_action(output, parser):
 
 # Exact legacy outputs tracked by #201. Changed hold text must pass the assertion.
 LEGACY_HOLDS = {
+    "action: hold production changes; pass an existing checkout with --repo",
     "action: stop-and-redesign; report the finding and round evidence to the orchestrator",
     "action: queue item-cap for the next batch (pool claude at cap 2/2); treat as a batch cap, not a quota wait",
     "action: queue only this step until 2026-11-20T22:02:00+00:00 (short quota reset for subscription-b); schedule a retry and continue other work",

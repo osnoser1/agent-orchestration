@@ -10,6 +10,8 @@ truncated by harnesses. Each command, run on a LARGE fixture, must:
 A new subcommand without a case below fails `test_every_subcommand_has_a_contract_case`.
 A `--json` flag (board) is for programs: it prints one JSON document whose `decision` field holds the decision line.
 """
+from contextlib import redirect_stdout
+import io
 import json
 import os
 from pathlib import Path
@@ -773,6 +775,17 @@ class OrchContract(unittest.TestCase):
                 for recorded, actual in behaviour.replay_rows(case_named(name), SKILL, INPUTS, run_cli):
                     if args := recorded.get("orch"):
                         check_gate(args[0], actual["rc"], actual["response"])
+        w = OrchWorld(self)
+        checkout = Path(w.dir, "removable")
+        checkout.mkdir()
+        arguments = parser.parse_args(["prod-check", "--target", "prod.example", "--repo-dir", str(checkout),
+                                       *w.common()])
+        checkout.rmdir()
+        output = io.StringIO()
+        with redirect_stdout(output):
+            rc = orch.prod_check_cmd(arguments)
+        self.assertEqual(rc, 3, output.getvalue())
+        check_gate("prod-check", rc, output.getvalue())
         self.assertEqual(LEGACY_HOLDS - legacy, set(), "Remove unused legacy hold exceptions")
 
     def test_help_is_short_and_has_an_example(self):
