@@ -142,6 +142,35 @@ class AssetsDocumentTests(unittest.TestCase):
                     self.assertEqual(orch._assets_at(assets), expected)
                     self.assertEqual(assets.read_bytes(), contents.encode("utf-8"))
 
+    def test_followups_done_removes_entry_from_bom_prefixed_assets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            assets = Path(directory) / "assets.yaml"
+            assets.write_text(
+                "\ufefffollowups:\n  - kind: resume\n    ref: old\n    needs: T3\nversion: 1\nproviders: []\n",
+                encoding="utf-8",
+            )
+            result = run_cli(ORCH, "followups", "--done", "old", "--assets", str(assets),
+                             text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result)
+            self.assertIn("cleared 1", result.stdout)
+            self.assertEqual(orch._assets_at(assets).get("followups", []), [])
+            self.assertTrue(assets.read_bytes().startswith(b"\xef\xbb\xbf"))
+
+    def test_status_updates_existing_provider_in_bom_prefixed_assets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            assets = Path(directory) / "assets.yaml"
+            assets.write_text(
+                "\ufeffproviders:\n  - id: codex\n    status: ok\n  - id: other\n    status: ok\n",
+                encoding="utf-8",
+            )
+            result = run_cli(ORCH, "status", "codex", "low", "--assets", str(assets),
+                             text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result)
+            self.assertEqual(assets.read_text(encoding="utf-8-sig").count("providers:"), 1)
+            self.assertEqual(orch._assets_at(assets)["providers"],
+                             [{"id": "codex", "status": "low"}, {"id": "other", "status": "ok"}])
+            self.assertTrue(assets.read_bytes().startswith(b"\xef\xbb\xbf"))
+
     def test_reject_non_mapping_assets_with_repair_action(self):
         cases = (
             ("defer", "--user-hold", "--ref", "item", "--needs", "provider:codex/T3"),

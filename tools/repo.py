@@ -1965,15 +1965,16 @@ def open_release_pr(root, run, state):
     args = ["gh", "pr", "list", "--repo", repo, "--head", target, "--state", "open",
             "--json", "url", "--jq", ".[0].url // empty"]
     existing = release_step(root, run, args)
-    if existing:
-        return existing
-    return release_step(root, run, ["gh", "pr", "create", "--repo", repo, "--head", target, "--base", state["branch"],
+    return existing or release_step(root, run, ["gh", "pr", "create", "--repo", repo, "--head", target, "--base", state["branch"],
                                     "--title", "Release " + tag, "--body", "Mechanical release from pending change fragments."])
 
 
 def release_notice_lines(root, full):
+    orch = load_orch()
     try:
-        threads = load_orch().release_notification_threads(root)
+        threads = orch.release_notification_threads(root)
+    except (orch._AssetsReadError, orch._AssetsChoiceError) as exc:
+        return [f"note: release recipients unavailable; fix {exc.args[0]} before sending notices"]
     except (OSError, ValueError):
         return ["note: release recipients unavailable; restore access to the local plans before sending notices"]
     return capped([f"release notice: {thread}" for thread in threads], full)
@@ -1999,9 +2000,8 @@ def cmd_release(root, publish, run=sh, check_fn=run_checks, out=print, full=Fals
     for argv in steps:
         out("  " + " ".join(argv))
     if not publish:
-        if steps:
-            for line in release_notice_lines(root, full):
-                out(line)
+        for line in release_notice_lines(root, full) if steps else ():
+            out(line)
         out(f"ok: dry run v{version}; action: show the steps above to the user, then rerun with --publish only under "
             "the owner's request or a recorded standing authorization that names releases")
         return 0

@@ -255,10 +255,7 @@ def _board_model_labels(core, a, ap, assets):
 
 def release_notification_threads(core, root):
     ap = core.def_assets()
-    try:
-        assets = core._assets_at(ap)
-    except (core._AssetsReadError, core._AssetsChoiceError) as exc:
-        raise OSError("release preferences unreadable") from exc
+    assets = core._assets_at(ap)
     policy = core._project_options(os.fspath(root))
     mode = core._process_option(core._map(policy.get("Release")), "notify", core._preference(assets, "release.notify"),
                            "active-only", core._PROCESS_MAPS["Release"]["notify"])
