@@ -201,11 +201,20 @@ def _invalid_range_diff_findings(core, n, row, errors):
         raise ValueError(f"repair the malformed review round {run} with findings; {errors[n]}")
 
 
-def _last_full_review(core, reviews, options, *, cross_family_only=False):
+def _identified_review_run(core, row):
+    run = row.get("run_id")
+    reviewer = row.get("provider"), row.get("model"), row.get("effort")
+    return (isinstance(run, str) and core.RUN_ID.fullmatch(run) and row.get("role") == "reviewer"
+            and all(isinstance(value, str) for value in reviewer)
+            and core._parse_pme("{}:{}@{}".format(*reviewer)) is not None)
+
+
+def _last_full_review(core, reviews, options, *, require_identified_run=False):
     return max((n for n, row in reviews
                 if not row.get("delta_from") and not core._has_range_diff(row) and core._review_row_shape(row)
-                and (not cross_family_only or row.get("relation") == "cross-family")
-                and (row.get("result") == "clean" or
+                and ((row.get("result") == "clean"
+                      and not row.get("_implementer_run")
+                      and (not require_identified_run or _identified_review_run(core, row))) or
                      (row.get("relation") == "cross-family" and row.get("result") == "findings"
                       and core._review_outcome(row, n, options) == "nonblocking"
                       and set(row["finding_classes"]) == {"follow-up"}))), default=0)
@@ -242,7 +251,7 @@ def _rebase_predecessor_groups(core, bound, matching, rebase_errors, matches_ran
             findings.update((m, prior) for m, prior in unresolved if prior.get("result") != "clean")
             # Later source reviews can resolve findings but cannot supply coverage for the rebase.
             earlier_source = [(m, prior) for m, prior in source_reviews if m < n]
-            earlier_cutoff = max(cutoff, _last_full_review(core, earlier_source, options, cross_family_only=True))
+            earlier_cutoff = max(cutoff, _last_full_review(core, earlier_source, options, require_identified_run=True))
             for m, _ in earlier_source:
                 cutoffs[m] = max(cutoffs.get(m, 0), earlier_cutoff)
             yield earlier_source, source_reviews, max(cutoff, _last_full_review(core, source_reviews, options))

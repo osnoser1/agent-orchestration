@@ -249,6 +249,19 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
     )
 
 
+def _landing_implementer_runs(core, policy, strict):
+    ref_key = core._ledger_ref_key(policy.ref)
+    return {
+        run for _, row in core._ledger_entries(policy.ledger_path, strict=strict)
+        if isinstance(run := row.get("run_id"), str)
+        and (row.get("event") == "self-review" or (
+            row.get("event") in ("complete", "select") and core._entry_role(row) == "implementer"
+        ))
+        and core._ledger_ref_key(row.get("ref")) == ref_key
+        and core._alias_repo(row.get("repo"), policy.aliases) == policy.repo
+    }
+
+
 def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _LandingPolicy) -> _LandingReviewEvidence | int:
     gate, prepared, repo_dir = preflight.gate, preflight.prepared, preflight.repo_dir
     repo, ref, options = policy.repo, policy.ref, policy.options
@@ -296,8 +309,13 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
         ) if repo else []
         if any(core._has_range_diff(row) for row in rows):
             _, rebase_errors = core._checked_range_diffs(rows, repo_dir, model_catalog, author_for, options)
+        implementer_runs = _landing_implementer_runs(core, policy, strict) if rows else set()
+        classified = [
+            {**row, "_implementer_run": isinstance(run := row.get("run_id"), str) and run in implementer_runs}
+            for row in rows
+        ]
         reviews, head, inherited_findings = core._landing_review(
-            a, repo_dir, rows, options, allow_empty=(policy.required or preflight.local_tip is not None) and policy.signal == "none",
+            a, repo_dir, classified, options, allow_empty=(policy.required or preflight.local_tip is not None) and policy.signal == "none",
             local_tip=preflight.local_tip, local_remote=preflight.local_remote, rebase_errors=rebase_errors,
             repo=repo, ref=ref, rebase_author=rebase_author,
         )
@@ -309,7 +327,7 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
     ready, blocked = [], []
     for n, row in reviews:
         if core._review_outcome(row, n, options) in ("clean", "nonblocking"):
-            ready.append(row)
+            ready.append(rows[n - 1])
         elif row.get("base"):
             blocked.append(row)
     if inherited_findings or blocked:
