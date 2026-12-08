@@ -358,6 +358,34 @@ class TestEscalationCli(_OrchCliFixture):
         return self.cli("escalate", "--role", role, "--ref", "x", "--cause", cause, "--current", current,
                         "--available", available, *extra, *args, want=want)
 
+    def test_invalid_tier_floors_names_the_assets_edit(self):
+        for settings, key, problem in (
+            ("preferences: {tier_floors: 5}", "preferences.tier_floors", "expected a mapping"),
+            ("preferences: {tier_floors: {T2: high}}", "preferences.tier_floors.T2", "expected a number"),
+            ("harnesses: {codex: {preferences: {tier_floors: {T2: false}}}}",
+             "harnesses.codex.preferences.tier_floors.T2", "expected a number"),
+        ):
+            with self.subTest(settings=settings):
+                self.assets.write_text(settings + "\n" + "providers: [{id: codex}]\n", encoding="utf-8")
+                out = self.esc("codex:gpt-6-2-sol@medium", "codex:gpt-6-2-sol", want=1)
+                self.assertEqual(out.splitlines(), [
+                    f"error: {self.assets}: {key}: {problem}",
+                    f"action: fix preferences.tier_floors at the reported location in {self.assets} to map tier names to numbers and rerun",
+                ])
+        self.assertFalse(self.ledger.exists())
+
+    def test_unwritable_ledger_names_the_obstruction_before_switching(self):
+        for path in (self.ledger.with_suffix(".jsonl.lock"), self.ledger):
+            with self.subTest(path=path):
+                path.mkdir()
+                out = self.esc("codex:gpt-6-2-sol@medium", "codex:gpt-6-2-sol", want=1)
+                self.assertEqual(out.splitlines(), [
+                    f"error: cannot record escalation in {self.ledger}",
+                    f"action: restore write access to the ledger and its lock at {self.ledger} and rerun escalate",
+                ])
+                path.rmdir()
+        self.assertFalse(self.ledger.exists())
+
     def test_reviewer_below_tier_takes_the_best_scored_candidate(self):
         out = self.esc("claude:claude-haiku-5-5@xhigh", "codex:gpt-6-1-terra,codex:gpt-6-2-sol,claude:claude-haiku-5-5",
                        "--implementer", "claude:claude-haiku-5-5", role="reviewer", complexity="frontier", risk="high")

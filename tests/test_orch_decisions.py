@@ -89,13 +89,28 @@ class TestDecisionCli(_OrchCliFixture):
         argv = shlex.split(line)
         return argv[argv.index("--reuse") + 1]
 
+    def test_missing_current_state_names_the_required_plan_edit(self):
+        path = self.plan("sample", self.row())
+        before = path.read_text(encoding="utf-8").replace("## Current state", "## Background")
+        path.write_text(before, encoding="utf-8")
+        for decision in ("Yes", "--reject"):
+            with self.subTest(decision=decision):
+                out = self.decide("sample", "task", decision, want=1)
+                self.assertEqual(out.splitlines(), [
+                    "error: plan sample.md has no Current state section",
+                    "action: add a ## Current state section with the Items table to sample.md and rerun decide",
+                ])
+        self.assertEqual(path.read_text(encoding="utf-8"), before)
+
     def test_reuse_requires_the_suggested_key(self):
         self.suggested()
-        self.board_cli("decide", "sample", "task", "Tomorrow", "--reuse", "0" * 64, want=1)
+        out = self.decide("sample", "task", "Tomorrow", "--reuse", "0" * 64, want=1)
+        self.assertEqual(out.splitlines()[-1], "action: review the current owner question; the suggested answer is no longer current")
 
     def test_reuse_requires_the_suggested_text(self):
         key = self.suggested()
-        self.board_cli("decide", "sample", "task", "Never", "--reuse", key, want=1)
+        out = self.decide("sample", "task", "Never", "--reuse", key, want=1)
+        self.assertEqual(out.splitlines()[-1], "action: review the current owner question; the suggested answer is no longer current")
 
     def decide(self, *args, **kw):
         return self.board_cli("decide", *args, **kw)

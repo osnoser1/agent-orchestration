@@ -37,7 +37,8 @@ class TestRetroCheckCli(_OrchCliFixture):
 
     def test_linked_reservation_cannot_be_released(self):
         self.seed(friction(), start(), filing(issue="o/r#1"))
-        self.file_("--release", want=1)
+        out = self.file_("--release", want=1)
+        self.assertEqual(out.splitlines()[-1], "action: release a reservation only after confirming it has no filed issue")
 
     def test_release_is_written_once(self):
         self.seed(friction(), start(), filing())
@@ -68,7 +69,8 @@ class TestRetroCheckCli(_OrchCliFixture):
 
     def test_unknown_claim_is_refused(self):
         self.seed(friction(), start())
-        self.check("--claim", "zz", want=1)
+        out = self.check("--claim", "zz", want=1)
+        self.assertEqual(out.splitlines()[-1], "action: pass the active retro's --claim or start a fresh retro")
 
     def test_filing_needs_the_live_claim(self):
         self.seed(friction(), start())
@@ -98,7 +100,7 @@ class TestRetroCheckCli(_OrchCliFixture):
 
     def test_future_dispatches_do_not_use_the_cap(self):
         self.write_assets("  retro: {max_groups_per_day: 1}\n")
-        self.seed({"event": "dispatch", "ref": "later", "repo": "demo-app", "ts": "2026-11-21T01:00:00+00:00"})
+        self.seed({"event": "dispatch", "ref": "later", "repo": "demo-app", "ts": _hours_ago(-4)})
         self.assertIn("action: dispatch now", self.check("--dispatch", "now"))
 
     def test_filing_flags_need_a_group(self):

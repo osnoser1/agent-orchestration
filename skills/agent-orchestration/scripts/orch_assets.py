@@ -246,9 +246,15 @@ class _ProvidersShapeDiagnostic(str):
     pass
 
 
+class _TierFloorsDiagnostic(str):
+    pass
+
+
 def _assets_repair_action(path, errors, fallback):
     if any(isinstance(error, _ProvidersShapeDiagnostic) for error in errors):
         return f'in {path}, write providers as a list of mappings ("- id: <provider>") and rerun'
+    if any(isinstance(error, _TierFloorsDiagnostic) for error in errors):
+        return f"fix preferences.tier_floors at the reported location in {path} to map tier names to numbers and rerun"
     return fallback
 
 
@@ -256,7 +262,10 @@ def _print_assets_choice_errors(path, errors):
     for error in errors:
         print(f"error: {error}")
     action = _assets_repair_action(path, errors, f"fix {path} and rerun")
-    print(f"error: {len(errors)} problem(s); action: {action}")
+    if any(isinstance(error, _TierFloorsDiagnostic) for error in errors):
+        print(f"action: {action}")
+    else:
+        print(f"error: {len(errors)} problem(s); action: {action}")
 
 
 def _provider_choice_errors(path, assets):
@@ -305,6 +314,22 @@ def _validated_providers(path, assets, errors):
     return {**assets, "providers": valid} if len(valid) != len(providers) else assets
 
 
+def _tier_floor_errors(path, assets):
+    scopes = [("", assets)]
+    scopes.extend((f"harnesses.{name}.", scope) for name, scope in _map(_map(assets).get("harnesses")).items())
+    for prefix, scope in scopes:
+        floors = _preference(scope, "tier_floors")
+        field = f"{path}: {prefix}preferences.tier_floors"
+        if floors is None:
+            continue
+        if not isinstance(floors, dict):
+            yield _TierFloorsDiagnostic(f"{field}: expected a mapping")
+        else:
+            for tier, floor in floors.items():
+                if type(floor) not in (int, float):
+                    yield _TierFloorsDiagnostic(f"{field}.{tier}: expected a number")
+
+
 def _read_assets(path, *, validate=False, validation_errors=None):
     try:
         assets = load_file(path)
@@ -315,7 +340,10 @@ def _read_assets(path, *, validate=False, validation_errors=None):
     if validate or validation_errors is not None:
         errors = []
         assets = _validated_providers(path, assets, errors)
-        errors.extend(() if validate == "shape" else _provider_choice_errors(path, assets))
+        if validate != "shape":
+            errors.extend(_provider_choice_errors(path, assets))
+        if validate not in ("shape", "providers"):
+            errors.extend(_tier_floor_errors(path, assets))
         if validation_errors is not None:
             validation_errors.extend(errors)
         elif errors:

@@ -287,17 +287,24 @@ def _finish_escalation(*, core, a, inputs, catalog, assets, floors, now, role, c
     if not dry_run and not repo:
         core._action("set Repo-name in repo policy or rerun escalate from the target checkout")
         return 1
-    print(f"escalate: {role} {here} -> {target_ref} (cause {cause}; escalation {done + 1} of {cap}{'; approved' if approved else ''})")
-    if dry_run:
-        print("note: dry run: nothing logged")
-    else:
+    if not dry_run:
         entry = {"ts": now.isoformat(timespec="seconds"), "event": "escalate", "repo": repo, "role": role, "ref": ref,
                  "from": core._canon_pme(f"{cur_offer}@{cur[2]}", catalog), "to": target_canon, "cause": cause}
         if findings is not None:
             entry["findings"] = findings
         if approved:
             entry["approved"] = True
-        core._append_ledger(ledger_path, entry)
+        try:
+            core._append_ledger(ledger_path, entry)
+        except OSError:
+            path = core._shown(ledger_path)
+            print(f"error: cannot record escalation in {path}")
+            core._action(f"restore write access to the ledger and its lock at {path} and rerun escalate")
+            return 1
+    print(f"escalate: {role} {here} -> {target_ref} (cause {cause}; escalation {done + 1} of {cap}{'; approved' if approved else ''})")
+    if dry_run:
+        print("note: dry run: nothing logged")
+    else:
         core._detail(f"logged escalate ({repo}) -> {ledger_path}")
     core._action(("at this phase boundary " if cross else "") + f"switch the {role} in place to {target_ref} "
             "(references/harnesses.md, Switch model in place) and continue; re-review after the change")
