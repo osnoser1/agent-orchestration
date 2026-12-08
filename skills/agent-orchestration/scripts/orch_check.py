@@ -1,0 +1,96 @@
+"""Catalog and assets check command and installed skill age."""
+
+import json, os
+from datetime import timedelta, timezone
+
+
+STALE_INSTALL_DAYS = 7
+
+
+def check_install_staleness(core, now, lockfile_override=None):
+    notes = []
+    if lockfile_override is not None:
+        candidates_locks = [(lockfile_override, "global", "-g")]
+    else:
+        candidates_locks = [
+            (os.path.expanduser("~/.agents/.skill-lock.json"), "global", "-g"),
+            (os.path.join(os.getcwd(), "skills-lock.json"), "project", "-p"),
+        ]
+
+    for path, scope_name, flag in candidates_locks:
+        if not os.path.isfile(path):
+            continue
+        try:
+            with open(path, encoding="utf-8") as fh:
+                data = json.load(fh)
+        except Exception:
+            continue
+        skill = ((data.get("skills") or {}) if isinstance(data, dict) else {}).get("agent-orchestration")
+        if not isinstance(skill, dict):
+            continue
+        ts = core.parse_time(skill.get("updatedAt") or skill.get("installedAt"), now)
+        if ts is None:
+            try:
+                ts = core.datetime.fromtimestamp(os.path.getmtime(path), timezone.utc)
+            except OSError:
+                continue
+        if (now - ts) > timedelta(days=STALE_INSTALL_DAYS):
+            text = (
+                f"[note] installed agent-orchestration ({scope_name}) last updated {ts.date().isoformat()} "
+                f"(>{STALE_INSTALL_DAYS}d ago); run: npx skills check {flag} && npx skills update agent-orchestration {flag}"
+            )
+            notes.append((text, "", text))
+    return notes
+
+
+def _check_note_lines(core, items):
+    """Lines for check's `(reason, item, text)` notes: grouped by reason (compact) or the original text (--full)."""
+    if core._FULL:
+        return [text for _, _, text in items]
+    groups = {}
+    for reason, item, text in items:
+        groups.setdefault(reason, []).append(item)
+    lines = []
+    for reason, members in groups.items():
+        if members == [""]:  # a note that carries its own advice: keep its text
+            lines.append(next(t for r, _, t in items if r == reason))
+        else:
+            lines.append(f"note: {reason}: " + ", ".join(core._capped(members)))
+    return core._capped(lines)
+
+
+def check(core, a):
+    core._begin(a)
+    now = core.get_now(core._opt_str(a, "now"))
+    errs, unlisted_approvals, unknown_windows = [], set(), set()
+    ap = core._opt_str(a, "assets") or core.def_assets()
+    c = core.load_catalog_with_local(core._opt_str(a, "catalog") or core.DEF_CATALOG, ap)
+    core._assets_check._catalog_quirk_errors(core, c, errs)
+    core._assets_check._catalog_model_errors(core, c, errs)
+    loaded_assets, harness_notes = {}, []
+    no_assets = not os.path.exists(ap)
+    if no_assets:
+        core._detail(f"[note] no assets file at {ap}: defaults apply (all discovered providers ok, policy normal)")
+    else:
+        loaded_assets, harness_notes, unlisted_approvals, unknown_windows = core._assets_check._check_assets(core, ap, c, now, errs)
+    if errs:
+        return core._assets_check._report_check_errors(core, ap, errs)
+    items = []
+    avail_str = core._opt_str(a, "available")
+    if avail_str:
+        items += core.check_available_notes(c, ap, loaded_assets, avail_str)
+    items += check_install_staleness(core, now, lockfile_override=core._opt_str(a, "lockfile"))
+    for line in _check_note_lines(core, items):
+        print(line)
+    for note in core._capped(harness_notes):
+        print("warning: " + note)
+    if unlisted_approvals:
+        print("warning: approvals reference providers absent from assets: " + ", ".join(core._capped(sorted(unlisted_approvals))))
+    if unknown_windows:
+        label = "warning: unknown approval reset windows"
+        print(f"{label}: " + ", ".join(sorted(unknown_windows)) if core._FULL else core._cap_inline_list(label, sorted(unknown_windows)))
+    if fast_defaults := core._fast_default_actions(c, core._asset_view(loaded_assets), now):
+        core._print_tier_actions(fast_defaults)
+    else:
+        print("ok: catalog and assets valid" + (" (no assets file: defaults apply)" if no_assets else ""))
+    return 0

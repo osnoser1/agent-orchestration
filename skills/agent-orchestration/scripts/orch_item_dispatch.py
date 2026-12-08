@@ -369,3 +369,33 @@ def _advance_items(core, plan, options, receipts, skip=(), *, a=None, completed=
         decisions.append("reconcile the listed milestone conflicts and replay those events")
     decision = "; then ".join(decisions) or "none"
     core._action(core._item_owner_action(a, plan, options, decision))
+
+
+def _selection_plan(core, a):
+    if not (value := core._opt_str(a, "plan")):
+        return None
+    ap = core._opt_str(a, "assets") or core.def_assets()
+    plan = core._read_plan(core._item_path(a, value, ap), strict=True)
+    item = core._opt_str(a, "ref")
+    if plan["closed"]:
+        raise ValueError("select an item in an open plan")
+    if not item or not (row := core._item_target(plan, item)) or row["id"] != item:
+        raise ValueError("pass the current plan item's stable ID with --ref")
+    return plan, core._dispatch_receipts(plan["path"])
+
+
+def _selection_action(core, a, plan, decision):
+    if plan is not None:
+        ap = core._opt_str(a, "assets") or core.def_assets()
+        options = core._board_options(core._assets_at(ap), core._project_options(None))
+        source, receipts = plan
+        rows = core._ready_items(source, options, receipts, [a.ref])
+        for row in core._capped(rows):
+            print(f"independent: {core._shown(row['id'], 60)} {core._handoff_text(row['title'])}")
+        if rows:
+            suffix = "; evaluate the listed independent items before ending the turn"
+            if len("action: " + decision + suffix) <= core.PLAN_LINE_MAX:
+                decision += suffix
+            else:
+                print("batch: evaluate the listed independent items before ending the turn")
+    core._action(decision)

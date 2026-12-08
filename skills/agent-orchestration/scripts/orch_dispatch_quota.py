@@ -315,3 +315,113 @@ def _cand_reset_dt(core, p, prov_st, g, mid, m, now, fail_on_low=False, allow_ca
         if dt and dt > now:
             dts.append(dt)
     return max(dts) if dts else None
+
+
+def find_usable_in_available(core, catalog, assets, now, need, available, fail_on_low=False):
+    if not need or not available:
+        return []
+    resolve = core._catalog_model_resolver(catalog)
+    floors = {**core.FLOORS, **(core._preference(assets, "tier_floors") or {})}
+    usable = []
+    seen = set()
+
+    def _add(label):
+        if label not in seen:
+            seen.add(label)
+            usable.append(label)
+
+    for pair in available:
+        prov, _, mid = pair.partition(":")
+        p, prov_st, _ = core.provider_state(assets, prov, now)
+        m, _, _ = core._resolve_offer_model(resolve, mid, p)
+        allowed, emerg = core._emergency_access(catalog, assets, m, prov, now)
+        if not allowed or m.get("rating") == "unrated":
+            continue
+        blocked = ("exhausted", "low") if fail_on_low else ("exhausted",)
+        if p.get("pay_per_use") or p.get("policy") == "avoid" or prov_st in blocked:
+            continue
+        g = core.model_group(p, mid, m)
+        real_g = g if isinstance(g, dict) and not core._is_lock_carrier(g) else None
+        gname = real_g.get("name") if real_g is not None else None
+        if not core._model_matches_need(m, core._pool_need(assets, need), floors=floors, emerg=emerg,
+                                   provider_id=core._pool_id(assets, prov), group_name=gname):
+            continue
+        if g is not None:
+            gst, _ = core.group_state(g, now)
+            if gst in blocked or core._locked(g, mid, m, now):
+                continue
+            _add(f"{prov} ({real_g.get('name') or 'group'})" if real_g is not None else prov)
+        else:
+            _add(prov)
+
+    return usable
+
+
+def find_usable_in_assets(core, catalog, assets, now, need, fail_on_low=False):
+    if not need:
+        return []
+    cat = {core.norm(m["id"]): m for m in (catalog or {}).get("models") or []}
+    floors = {**core.FLOORS, **(core._preference(assets, "tier_floors") or {})}
+    usable = []
+    seen = set()
+
+    def _add(label):
+        if label not in seen:
+            seen.add(label)
+            usable.append(label)
+
+    for p in (assets or {}).get("providers") or []:
+        if not isinstance(p, dict) or not p.get("id"):
+            continue
+        if p.get("pay_per_use") or p.get("policy") == "avoid":
+            continue
+        pid = p["id"]
+        _, prov_st, _ = core.provider_state(assets, pid, now)
+        blocked = ("exhausted", "low") if fail_on_low else ("exhausted",)
+        if prov_st in blocked:
+            continue
+        groups = p.get("groups")
+        real_groups = [g for g in groups if isinstance(g, dict) and not core._is_lock_carrier(g)] if isinstance(groups, list) else []
+        if real_groups and core.partitions_quota(p):
+            for g in real_groups:
+                gst, _ = core.group_state(g, now)
+                if gst in blocked:
+                    continue
+                for mid in g.get("models") or []:
+                    m = cat.get(core.norm(mid))
+                    allowed, emerg = core._emergency_access(catalog, assets, m, pid, now)
+                    if (
+                        allowed
+                        and m.get("rating") != "unrated"
+                        and not core._locked(g, mid, m, now)
+                        and core._model_matches_need(
+                            m, need, floors=floors, emerg=emerg, provider_id=pid, group_name=g.get("name")
+                        )
+                    ):
+                        _add(f"{pid} ({g.get('name') or 'group'})")
+                        break
+        else:
+            fam = core._provider_inferred_family(p)
+            if fam:
+                for m in (catalog or {}).get("models") or []:
+                    allowed, emerg = core._emergency_access(catalog, assets, m, pid, now)
+                    cap = core.model_group(p, m["id"], m)
+                    if cap is not None and (core.group_state(cap, now)[0] in blocked or core._locked(cap, m["id"], m, now)):
+                        continue
+                    if (
+                        str(m.get("family") or "").lower() == fam
+                        and allowed
+                        and m.get("rating") != "unrated"
+                        and core._model_matches_need(
+                            m,
+                            need,
+                            floors=floors,
+                            emerg=emerg,
+                            provider_id=pid,
+                            group_name=cap.get("name") if cap is not None and not core._is_lock_carrier(cap) else None,
+                        )
+                    ):
+                        _add(pid)
+                        break
+
+    return usable
