@@ -243,6 +243,141 @@ class AttestedReceipts(ReceiptFixture, unittest.TestCase):
         self.assertEqual([row["run_id"] for row in selected], ["attested"])
 
 
+class DeltaReview(ReceiptFixture, unittest.TestCase):
+    def record(self, run, head, *options, base=None, result="clean"):
+        return self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
+                        "--run-id", run, "--result", result, "--evidence", "checks:green",
+                        "--implementer", "engine-a", "--reviewer", "pool-b:engine-b@high",
+                        "--base", base or self.base, "--head", head, *options)
+
+    def advance(self, description):
+        (self.checkout / "index.txt").write_text(description + "\n", encoding="utf-8")
+        self.git("commit", "-qam", description)
+        self.head = self.git("rev-parse", "HEAD")
+        self.range = ["--base", self.base, "--head", self.head]
+        self.scope()
+        return self.head
+
+    def test_late_nonblocking_predecessor_findings_allow_landing(self):
+        previous = self.head
+        self.record("original", previous)
+        current = self.advance("Update the index")
+        self.record("delta", current, "--delta-from", previous)
+        self.assertIn("action: land now", self.land())
+        self.record("late", previous, "--finding-class", "follow-up", result="findings")
+        self.assertIn("action: land now", self.land())
+
+    def test_earlier_nonblocking_predecessor_findings_allow_landing(self):
+        previous = self.head
+        self.record("original", previous)
+        self.record("second", previous)
+        finding = self.record("early", previous, "--finding-class", "accepted-risk", result="findings")
+        self.assertIn("then run land-check", finding)
+        current = self.advance("Update the index")
+        self.record("delta", current, "--delta-from", previous)
+        self.assertIn("action: land now", self.land())
+
+    def test_later_full_review_supersedes_predecessor_findings(self):
+        previous = self.head
+        self.record("original", previous)
+        current = self.advance("Update the index")
+        self.record("delta", current, "--delta-from", previous)
+        self.assertIn("action: land now", self.land())
+        self.record("late", previous, "--finding-class", "security", result="findings")
+        self.record("full-current", current)
+        self.assertIn("action: land now", self.land())
+        self.record("later", previous, "--finding-class", "security", result="findings")
+        self.assertIn(f"later on {self.base}..{previous}", self.land(rc=3))
+
+    def test_invalid_delta_does_not_block_a_later_full_review(self):
+        previous = self.head
+        self.record("f1", previous, "--finding-class", "security", result="findings")
+        current = self.advance("Update the index")
+        self.record("delta", current, "--delta-from", previous)
+        self.assertIn("--resolves f1", self.land(rc=3))
+        self.record("full-current", current)
+        self.assertIn("action: land now", self.land())
+        self.record("later", previous, "--finding-class", "security", result="findings")
+        self.assertIn("action: land now", self.land())
+
+    def test_hold_lists_current_and_predecessor_findings(self):
+        previous = self.head
+        self.record("original", previous)
+        current = self.advance("Update the index")
+        self.record("delta", current, "--delta-from", previous)
+        self.record("f1", previous, "--finding-class", "security", result="findings")
+        self.record("f2", current, "--delta-from", previous, "--finding-class", "security", result="findings")
+        hold = self.land(rc=3)
+        self.assertIn(f"review findings: f1 on {self.base}..{previous}", hold)
+        self.assertIn("review findings: f2\n", hold)
+
+    def test_late_delta_resolution_is_honored_after_a_range_diff(self):
+        previous = self.head
+        self.record("original", previous)
+        current = self.advance("Update the index")
+        self.record("delta", current, "--delta-from", previous)
+        rebased_base, rebased_head = behaviour.fixture_rebase(self.checkout, self.env, self.base, current)
+        self.range = ["--base", rebased_base, "--head", rebased_head]
+        self.cli("scope", "--repo", str(self.checkout), "--base", rebased_base,
+                 "--ref", self.ref, "--author", "pool-a:engine-a@high", "--author-role", "orchestrator")
+        self.record("rebased", rebased_head, "--rebase-from", f"{self.base}..{current}", base=rebased_base)
+        self.assertIn("action: land now", self.land())
+        self.record("late", previous, "--finding-class", "security", result="findings")
+        self.assertIn(f"--delta-from {previous} and record a clean round with --resolves late", self.land(rc=3))
+        self.record("fixed", current, "--delta-from", previous, "--resolves", "late")
+        self.assertIn("action: land now", self.land())
+
+    def test_full_review_after_range_diff_supersedes_equivalent_predecessor_findings(self):
+        previous = self.head
+        self.record("original", previous)
+        current = self.advance("Update the index")
+        self.record("delta", current, "--delta-from", previous)
+        rebased_base, rebased_head = behaviour.fixture_rebase(self.checkout, self.env, self.base, current)
+        self.range = ["--base", rebased_base, "--head", rebased_head]
+        equivalent_head = self.git("rev-list", "--reverse", f"{rebased_base}..{rebased_head}").splitlines()[0]
+        self.cli("scope", "--repo", str(self.checkout), "--base", rebased_base,
+                 "--ref", self.ref, "--author", "pool-a:engine-a@high", "--author-role", "orchestrator")
+        self.record("rebased", rebased_head, "--rebase-from", f"{self.base}..{current}", base=rebased_base)
+        self.assertIn("action: land now", self.land())
+        self.record("late-equivalent", equivalent_head, "--finding-class", "security",
+                    base=rebased_base, result="findings")
+        self.assertIn(f"late-equivalent on {rebased_base}..{equivalent_head}", self.land(rc=3))
+        self.record("full-rebased", rebased_head, base=rebased_base)
+        self.assertIn("action: land now", self.land())
+
+    def test_delta_inherits_late_findings_on_a_patch_equivalent_predecessor(self):
+        previous = self.head
+        self.record("original", previous)
+        current = self.advance("Update the index")
+        self.record("delta", current, "--delta-from", previous)
+        self.assertIn("action: land now", self.land())
+        self.git("reset", "--hard", self.base)
+        self.git("commit", "--allow-empty", "-qm", "Advance the equivalent base")
+        equivalent_base = self.git("rev-parse", "HEAD")
+        self.git("cherry-pick", previous)
+        equivalent_head = self.git("rev-parse", "HEAD")
+        self.git("reset", "--hard", current)
+        self.record("late-equivalent", equivalent_head, "--finding-class", "security",
+                    base=equivalent_base, result="findings")
+        self.assertIn(f"late-equivalent on {equivalent_base}..{equivalent_head}", self.land(rc=3))
+        self.record("fixed", previous, "--resolves", "late-equivalent")
+        self.assertIn("action: land now", self.land())
+
+    def test_delta_of_delta_inherits_and_resolves_late_findings(self):
+        original = self.head
+        self.record("original", original)
+        middle = self.advance("First update")
+        self.record("first-delta", middle, "--delta-from", original)
+        current = self.advance("Second update")
+        self.record("second-delta", current, "--delta-from", middle)
+        self.record("full-current", current)
+        self.assertIn("action: land now", self.land())
+        self.record("late", original, "--finding-class", "security", result="findings")
+        self.assertIn(f"late on {self.base}..{original}", self.land(rc=3))
+        self.record("fixed", current, "--delta-from", middle, "--resolves", "late")
+        self.assertIn("action: land now", self.land())
+
+
 class RebaseReview(ReceiptFixture, unittest.TestCase):
     def rebase(self, *, record_author=True):
         base, head = behaviour.fixture_rebase(self.checkout, self.env, self.base, self.head)
