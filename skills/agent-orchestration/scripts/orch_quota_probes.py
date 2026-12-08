@@ -34,10 +34,13 @@ def _codex_active_windows(core, rl, now, now_ts, expired):
             continue
         r_at = w.get("resets_at")
         if isinstance(r_at, (int, float)):
+            try:
+                r_dt = core.datetime.fromtimestamp(r_at, timezone.utc)
+            except (OSError, OverflowError, ValueError):
+                continue
             if r_at <= now_ts:
                 expired.append(True)
                 continue
-            r_dt = core.datetime.fromtimestamp(r_at, timezone.utc)
         else:
             r_dt = core.parse_time(r_at, now)
             if r_dt and r_dt.timestamp() <= now_ts:

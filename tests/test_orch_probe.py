@@ -27,7 +27,7 @@ class TestProbeMergeAndExhaustedThreshold(unittest.TestCase):
         with open(FIXTURE_PATH, encoding="utf-8") as fh:
             self.fixture = json.load(fh)
 
-    def test_codex_keeps_expired_primary_when_secondary_reset_raises(self):
+    def _probe_codex_windows(self, **windows):
         now = "2026-12-07T12:00:00Z"
         with tempfile.TemporaryDirectory() as tmp:
             assets = os.path.join(tmp, "assets.yaml")
@@ -37,18 +37,77 @@ class TestProbeMergeAndExhaustedThreshold(unittest.TestCase):
             os.makedirs(session)
             _write(os.path.join(session, "rollout-test.jsonl"), json.dumps({
                 "timestamp": now,
-                "payload": {"type": "token_count", "rate_limits": {
-                    "primary": {"used_percent": 90, "resets_at": 1000},
-                    "secondary": {"used_percent": 90, "resets_at": 1800000000000000000},
-                }},
+                "payload": {"type": "token_count", "rate_limits": windows},
             }) + "\n")
 
             result = run_cli(ORCH, "probe", "--full", "--now", now, "--assets", assets,
                              "--catalog", CATALOG_PATH, cwd=tmp, capture_output=True, text=True)
-
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("codex: ok (0% of reset)", result.stdout)
-            self.assertEqual(orch.load_file(assets)["providers"][0]["status"], "ok")
+            return result.stdout, orch.load_file(assets)["providers"][0]
+
+    def test_codex_keeps_expired_primary_when_secondary_reset_raises(self):
+        output, pool = self._probe_codex_windows(
+            primary={"used_percent": 90, "resets_at": 1000},
+            secondary={"used_percent": 90, "resets_at": 1800000000000000000},
+        )
+        self.assertIn("codex: ok (0% of reset)", output)
+        self.assertEqual(pool["status"], "ok")
+
+    def test_codex_ignores_out_of_range_reset_and_keeps_expired_window(self):
+        for reset in (1e12, 1e30):
+            with self.subTest(reset=reset):
+                output, pool = self._probe_codex_windows(
+                    primary={"used_percent": 90, "resets_at": 1000},
+                    secondary={"used_percent": 100, "resets_at": reset},
+                )
+                self.assertIn("codex: ok (0% of reset)", output)
+                self.assertEqual((pool["used_percent"], pool["window"]), (0, "reset"))
+
+                output, pool = self._probe_codex_windows(
+                    primary={"used_percent": 100, "resets_at": reset},
+                    secondary={"used_percent": 12, "window_minutes": 300, "resets_at": 1796688000},
+                )
+                self.assertIn("codex: ok (12% of 5h", output)
+                self.assertEqual((pool["used_percent"], pool["window"]), (12, "5h"))
+
+    def test_codex_probe_reports_expired_window_as_reset(self):
+        output, pool = self._probe_codex_windows(
+            primary={"used_percent": 100, "window_minutes": 300, "resets_at": 1000},
+        )
+        self.assertIn("codex: ok (0% of reset)", output)
+        self.assertEqual((pool["status"], pool["used_percent"], pool["window"]), ("ok", 0, "reset"))
+
+    def test_antigravity_probe_keeps_selected_group_without_usage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            assets = os.path.join(tmp, "assets.yaml")
+            _write(assets, """providers:
+  - id: antigravity
+    status: ok
+    used_percent: 40
+    window: 5h
+    probe: {kind: antigravity, group: Sampled}
+    groups:
+      - name: Unobserved
+        status: ok
+        models: [gemini-4-argon]
+""")
+            data = {"groups": [{"name": "Sampled", "models": ["gemini-4-neon"],
+                                "buckets": [{"window": "5h", "remaining_fraction": 0}]}]}
+            response = subprocess.CompletedProcess(["agy"], 0, json.dumps(data), "")
+            args = _probe(assets, provider="antigravity")
+            args.full = True
+            output = io.StringIO()
+            with mock.patch("shutil.which", return_value="/usr/bin/agy"), mock.patch(
+                "subprocess.run", return_value=response
+            ), contextlib.redirect_stdout(output):
+                self.assertEqual(orch.probe(args), 0)
+            self.assertIn("antigravity: ok (1/2 groups usable)", output.getvalue())
+            self.assertIn("group Unobserved: ok [gemini-4-argon]", output.getvalue())
+            pool = orch.load_file(assets)["providers"][0]
+            self.assertNotIn("used_percent", pool)
+            self.assertNotIn("window", pool)
+            self.assertEqual({g["name"]: g["status"] for g in pool["groups"]},
+                             {"Sampled": "exhausted", "Unobserved": "ok"})
 
     def test_exhaust_group_and_model_preserved_across_probe_merge(self):
         with tempfile.TemporaryDirectory() as tmp:

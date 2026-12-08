@@ -1,8 +1,14 @@
 """Harness configuration resolves discovery routes to shared state in memory."""
 
+import tempfile
 import unittest
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
+
+
+from tests._isolation import isolate_module, run_cli
+
+setUpModule = isolate_module
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "skills/agent-orchestration/scripts/orch_harness.py"
@@ -228,6 +234,19 @@ class TestHarnessConfigurationChecks(unittest.TestCase):
         self.assertIn("use aliases", notes[0])
         self.assertNotIn(private_path, notes[0])
         self.assertNotIn("claude", notes[0])
+
+    def test_check_prints_first_harness_note(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            assets = Path(tmp) / "assets.yaml"
+            assets.write_text(
+                "providers:\n  - id: codex\n  - id: pool-a\n    probe: {kind: codex}\n",
+                encoding="utf-8",
+            )
+            result = run_cli(SCRIPT.with_name("orch.py"), "check", "--assets", str(assets),
+                             cwd=tmp, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("warning: assets providers codex and pool-a share a probe account", result.stdout)
+        self.assertEqual(result.stdout.splitlines()[-1], "ok: catalog and assets valid")
 
     def test_implicit_and_explicit_probes_of_the_same_account_warn(self):
         assets = {"providers": [

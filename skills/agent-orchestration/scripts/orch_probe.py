@@ -347,13 +347,13 @@ def _merge_group_sample(core, p, result, *, cfg, ap, pid, now, threshold, exhaus
     elif st == "low":
         worst = max(worst, 3)
 
-    fields = {
-        "status": st,
-        "used_percent": best["used_percent"],
-        "window": best["window"],
-        "groups": persisted_groups + carriers,
-    }
+    fields = {"status": st, "groups": persisted_groups + carriers}
     clear = []
+    for key in ("used_percent", "window"):
+        if best.get(key) is None:
+            clear.append(key)
+        else:
+            fields[key] = best[key]
     if best.get("resets_at"):
         fields["resets_at"] = best["resets_at"]
     else:
@@ -376,9 +376,14 @@ def _merge_group_sample(core, p, result, *, cfg, ap, pid, now, threshold, exhaus
     tally[st] = tally.get(st, 0) + 1
     for g in persisted_groups:
         g_eff_reset = g.get("exhausted_until") or g.get("resets_at")
-        gr = f", resets {g_eff_reset}" if g_eff_reset else ""
+        details = []
+        if g.get("used_percent") is not None and g.get("window") is not None:
+            details.append(f"{g['used_percent']}% of {g['window']}")
+        if g_eff_reset:
+            details.append(f"resets {g_eff_reset}")
+        detail = " (" + ", ".join(details) + ")" if details else ""
         ms = ", ".join(g.get("models") or [])
-        emit(f"  group {g['name']}: {g['status']} ({g['used_percent']}% of {g['window']}{gr}) [{ms}]", False)
+        emit(f"  group {g['name']}: {g['status']}{detail} [{ms}]", False)
     unmatched = result.get("unmatched") or []
     if unmatched:
         emit(f"  note: unmatched model names kept as-is: {', '.join(unmatched)}", False)
@@ -488,19 +493,24 @@ def _preserve_provider_lock(core, p, existing_groups, persisted_groups, st, *, m
         if p_until and p_until > now:
             prev_by_name = {core.norm(eg.get("name")): eg for eg in existing_groups if eg.get("name")}
             all_zero = all(
-                g["status"] != "exhausted" and (g["window"] == "reset" or float(g["used_percent"]) == 0.0)
+                g["status"] != "exhausted" and (
+                    g.get("window") == "reset" or (
+                        g.get("used_percent") is not None and float(g["used_percent"]) == 0.0
+                    )
+                )
                 for g in persisted_groups
             )
             def _group_recovered(g):
                 prev_g = prev_by_name.get(core.norm(g["name"]))
-                if (prev_g is None or g["status"] == "exhausted"
-                        or (manual_reset and float(g.get("used_percent") or 0) >= exhausted_threshold)):
+                pct = g.get("used_percent")
+                if (prev_g is None or g["status"] == "exhausted" or pct is None
+                        or (manual_reset and float(pct) >= exhausted_threshold)):
                     return False
                 if prev_g.get("used_percent") is None:
                     # A group locked without usage data that the probe now shows usable has recovered.
                     return prev_g.get("status") == "exhausted"
                 return float(prev_g.get("used_percent") or 0) > 0 and _scope_recovered_in_probe(
-                    core, prev_g, g["status"], g["used_percent"], g["window"], g.get("resets_at"), now
+                    core, prev_g, g["status"], pct, g.get("window"), g.get("resets_at"), now
                 )
 
             any_group_recovered = any(_group_recovered(g) for g in persisted_groups)
