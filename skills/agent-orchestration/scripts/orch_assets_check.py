@@ -208,6 +208,31 @@ def _phase_and_escalation_errors(core, loaded_assets, errs):
         errs.append(f"assets preferences.escalation.max: bad value {em} (expected int 0..3)")
 
 
+def _provider_group_value_errors(provider):
+    groups = provider.get("groups")
+    for group in groups if isinstance(groups, list) else ():
+        if not isinstance(group, dict):
+            continue
+        name = group.get("name")
+        scope = f"assets {provider.get('id')} group {name}"
+        if name is not None and not isinstance(name, str):
+            yield f"{scope}: name must be a string"
+            continue
+        if not name:
+            continue
+        pct = group.get("used_percent")
+        if pct is not None:
+            try:
+                finite = abs(float(pct)) < float("inf")
+            except (OverflowError, TypeError, ValueError):
+                finite = False
+            if not finite:
+                yield f"{scope}: used_percent must be a finite number"
+        models = group.get("models")
+        if isinstance(models, list) and any(not isinstance(model, str) for model in models):
+            yield f"{scope}: models must contain only strings"
+
+
 def _provider_errors(core, loaded_assets, now, errs):
     for p in loaded_assets.get("providers", []) or []:
         if "id" not in p:
@@ -216,6 +241,7 @@ def _provider_errors(core, loaded_assets, now, errs):
             errs.append(f"assets {p.get('id')}: manual_reset must be true or false")
         if p.get("effort_key") is not None and (not isinstance(p.get("effort_key"), str) or not p.get("effort_key").strip()):
             errs.append(f"assets {p.get('id')}: effort_key must be a non-empty string")
+        errs.extend(_provider_group_value_errors(p))
         groups = p.get("groups")
         if groups is not None:
             if not isinstance(groups, list):
