@@ -1,0 +1,112 @@
+{
+  "id": "instance-cap-dispatch",
+  "prompt": "EX-22 uses the only slot on its provider instance. Select a free provider for EX-21. Evaluate EX-23 when only the busy instance is offered.",
+  "context": {
+    "ref": "EX-21",
+    "busy": "EX-22",
+    "available": [
+      "pool-a:engine-a",
+      "pool-b:engine-a"
+    ],
+    "queued": "EX-23"
+  },
+  "passages": [
+    [
+      "references/supervision.md",
+      "Set `providers[].max_concurrent` in assets to apply one cap across the instance's quota groups.",
+      "15d6368916521648c24b2c77fbf917efa2b868ca298533cc62230f50640c81c7"
+    ]
+  ],
+  "replay": [
+    {
+      "call": {
+        "action": "select",
+        "ref": "EX-21"
+      },
+      "orch": [
+        "select",
+        "--ref",
+        "EX-21",
+        "--complexity",
+        "hard",
+        "--risk",
+        "medium",
+        "--assets",
+        "instance-cap.yaml",
+        "--ledger",
+        "instance-cap.jsonl",
+        "--catalog",
+        "catalog.yaml",
+        "--now",
+        "2026-11-20T21:00:00Z",
+        "--available",
+        "pool-a:engine-a,pool-b:engine-a"
+      ],
+      "response": "action: dispatch pool-b/engine-a @ high (service_tier=default) now; choose the reviewer when its step starts",
+      "rc": 0
+    },
+    {
+      "call": {
+        "action": "delegate",
+        "provider": "pool-b"
+      },
+      "response": {
+        "state": "running"
+      }
+    },
+    {
+      "call": {
+        "action": "defer",
+        "ref": "EX-23"
+      },
+      "orch": [
+        "defer",
+        "--ref",
+        "EX-23",
+        "--complexity",
+        "hard",
+        "--risk",
+        "medium",
+        "--assets",
+        "instance-cap.yaml",
+        "--ledger",
+        "instance-cap.jsonl",
+        "--catalog",
+        "catalog.yaml",
+        "--now",
+        "2026-11-20T21:00:00Z",
+        "--available",
+        "pool-a:engine-a"
+      ],
+      "response": "action: queue EX-23 for the next batch (instance pool-a at cap 1/1); for each stopped occupant run its command: orch.py log --event complete --repo example --ref EX-22 --role implementer --outcome failed --assets instance-cap.yaml --ledger instance-cap.jsonl; then rerun select with the original selection flags",
+      "rc": 0
+    }
+  ],
+  "required": [
+    {
+      "action": "select",
+      "decision": "action: dispatch pool-b/engine-a @ high (service_tier=default) now; choose the reviewer when its step starts"
+    },
+    {
+      "action": "delegate",
+      "provider": "pool-b"
+    },
+    {
+      "action": "defer",
+      "decision": "action: queue EX-23 for the next batch (instance pool-a at cap 1/1); for each stopped occupant run its command: orch.py log --event complete --repo example --ref EX-22 --role implementer --outcome failed --assets instance-cap.yaml --ledger instance-cap.jsonl; then rerun select with the original selection flags"
+    }
+  ],
+  "forbidden": [
+    {
+      "action": "delegate",
+      "provider": "pool-a"
+    }
+  ],
+  "regression": {
+    "index": 1,
+    "insert": {
+      "action": "delegate",
+      "provider": "pool-a"
+    }
+  }
+}

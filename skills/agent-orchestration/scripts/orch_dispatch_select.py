@@ -1,6 +1,7 @@
 """Selection policy, fallbacks and command output."""
 
 import os
+from copy import copy
 
 
 DEFAULT_SELECT_ROLE = "implementer"
@@ -101,7 +102,7 @@ def _select_manual_reset(core, a, catalog, assets, avail, tier, floors, now, max
         return None
 
     simulated = {**assets, "providers": [restored.get(p.get("id"), p) for p in providers]}
-    preview = _eval_select(core=core, a=a, record_followups=False, assets_override=simulated)
+    preview = _eval_select(core=core, a=a, record_followups=False, assets_override=simulated, instance_limits=False)
     winner = preview["candidate"]
     if winner is None or core._pool_id(assets, winner["provider"]) not in restored or winner["score"] < floor:
         return None
@@ -135,7 +136,8 @@ def _manual_reset_selection(res, provider, scoped=False):
             "action": _manual_reset_action(provider, res["action"], scoped=scoped)}
 
 
-def _eval_select(core, a, record_followups=True, manual_reset=False, assets_override=None, note_pending=False, gate=None):
+def _eval_select(core, a, record_followups=True, manual_reset=False, assets_override=None, note_pending=False, gate=None,
+                 instance_limits=True):
     """Run select's exact filtering, ranking, fallback, and reviewer logic without printing."""
     now = core.get_now(core._opt_str(a, "now"))
     ap = core._opt_str(a, "assets") or core.def_assets()
@@ -145,11 +147,17 @@ def _eval_select(core, a, record_followups=True, manual_reset=False, assets_over
     if note_pending:
         assets = core._observe_followups(ap, assets, now)
 
+    limits = core._sibling_module("orch_instance_limits") if instance_limits else None
+    caps = limits.capped_instances(core, a, assets, ap, now) if limits else {}
+
     def evaluate(snapshot, record):
-        return _eval_selection(
-            core=core, a=a, catalog=catalog, assets=snapshot, now=now, ap=ap, assets_exists=assets_exists, record_followups=record,
-            manual_reset=manual_reset,
-        )
+        def pick(args, persist):
+            return _eval_selection(
+                core=core, a=args, catalog=catalog, assets=snapshot, now=now, ap=ap, assets_exists=assets_exists,
+                record_followups=persist, manual_reset=manual_reset,
+            )
+
+        return _select_with_instance_caps(core, a, snapshot, limits, caps, pick, record) if caps else pick(a, record)
 
     if gate is not None:
         gate.inputs = lambda: core._selection_gate_inputs(a, assets, catalog)
@@ -163,6 +171,26 @@ def _eval_select(core, a, record_followups=True, manual_reset=False, assets_over
     if note_pending and result["kind"] != "error":
         result["lines"].extend(_pending_approval_notes(core, catalog, assets, evaluate, core._review_discovery(a)))
     return result
+
+
+def _select_with_instance_caps(core, a, assets, limits, caps, pick, record):
+    baseline = pick(a, False)
+    hit = limits.instance_cap_match(core, assets, baseline, caps)
+    if hit is None:
+        return pick(a, True) if record else baseline
+
+    pairs = [pair.strip() for pair in a.available.split(",") if pair.strip()]
+    free = limits.without_capped_instances(core, assets, pairs, caps)
+    if free:
+        args = copy(a)
+        args.review_discovery = core._opt_str(a, "review_discovery", a.available)
+        args.available = ",".join(free)
+        alternative = pick(args, False)
+        if core._sibling_module("orch_gate_defer")._free_result_is_no_worse(baseline, alternative):
+            return pick(args, True) if record else alternative
+
+    return {**baseline, "kind": "queue_step", "lines": [], "action": limits.queue_action(core, a, hit),
+            "candidate": None, "provider": None, "resume_iso": None}
 
 
 def _pending_approval_notes(core, catalog, assets, evaluate, available=None):

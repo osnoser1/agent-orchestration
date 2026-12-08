@@ -296,6 +296,7 @@ def _defer_owner_hold(*, core, a, now, ap, ref, needs, after, on_rec, comp, risk
         print(note)
     status, line = core._record_resume_lines(ap, ref, canon_needs, after, now, on_recovery=on_rec)
     print(line)
+    core._sibling_module("orch_instance_limits").release_owner_hold(core, a, assets, ap, now)
     fu_msg = "follow-up in place: schedule its wakeup" if status == "in_place" else "follow-up recorded: schedule its wakeup"
     core._Gate(a, "defer", ref, assets=assets, now=now).passed(manual="override")
     work_gate = core._Gate(a, "defer-work", ref, assets=assets, now=now)
@@ -305,7 +306,7 @@ def _defer_owner_hold(*, core, a, now, ap, ref, needs, after, on_rec, comp, risk
 
 
 def _evaluate_defer_gate(*, core, a, now, ap, ref, catalog, assets, sel_a, uncapped_pairs,
-                         capped_lookup, capped_labels, pool_cap, emit):
+                         capped_lookup, capped_labels, pool_cap, instance_caps, emit):
     gate = core._Gate(a, "defer", ref, assets=assets, now=now)
     work_gate = core._Gate(a, "defer-work", ref, assets=assets, now=now)
     gate.inputs = work_gate.inputs = lambda: _selection_gate_inputs(a, assets, catalog)
@@ -315,29 +316,33 @@ def _evaluate_defer_gate(*, core, a, now, ap, ref, catalog, assets, sel_a, uncap
         gate.hold("usable-selection")
         return _defer_refuse(core, result, ref, emit=emit)
 
-    dispatch_kinds = ("dispatch", "dispatch_reviewer", "dispatch_orchestrator", "stage")
-    if not capped_lookup:
-        res = core._eval_select(sel_a, record_followups=True)
+    limits = core._sibling_module("orch_instance_limits")
+
+    def select(args=sel_a, record=True):
+        return core._eval_select(args, record_followups=record, instance_limits=False)
+
+    if not (capped_lookup or instance_caps):
+        res = select()
         if res["kind"] == "error":
             for line in res["lines"]:
                 print(line)
             core._action(res["action"])
             return 1
-        if res["kind"] in dispatch_kinds:
+        if res["kind"] in limits.DISPATCH_KINDS:
             return refuse(res)
         gate.passed()
         return _defer_hold_or_stop(core, res, ap, ref, now, work_gate, emit=emit)
 
-    # One or more pools are at cap: evaluate the full set first (dry, no follow-up write yet).
-    res_all = core._eval_select(sel_a, record_followups=False)
+    # Evaluate the full set before applying caps or writing any follow-up.
+    res_all = select(record=False)
     if res_all["kind"] == "error":
         for line in res_all["lines"]:
             print(line)
         core._action(res_all["action"])
         return 1
-    if res_all["kind"] not in dispatch_kinds:
+    if res_all["kind"] not in limits.DISPATCH_KINDS:
         # Even with capped pools included, nothing dispatches: genuine quota/policy hold or ask.
-        res_real = core._eval_select(sel_a, record_followups=True)
+        res_real = select()
         cap_notes = ()
         if res_real["kind"] == "ask" and capped_labels:
             cap_txt = ", ".join(f"{lbl} ({cnt}/{pool_cap})" for lbl, cnt in capped_labels)
@@ -345,21 +350,27 @@ def _evaluate_defer_gate(*, core, a, now, ap, ref, catalog, assets, sel_a, uncap
         gate.passed()
         return _defer_hold_or_stop(core, res_real, ap, ref, now, work_gate, extra_lines=cap_notes, emit=emit)
 
-    # If the pool select picked (Phase 1 pool for stage) is NOT capped, refuse with that exact result.
+    # If the selected candidate has capacity, keep that exact result.
     cap_hit = _cand_cap_match(core, res_all["candidate"], capped_lookup)
-    if cap_hit is None:
-        res_real = core._eval_select(sel_a, record_followups=True)
-        return refuse(res_real)
+    instance_hit = limits.instance_cap_match(core, assets, res_all, instance_caps)
+    if cap_hit is None and instance_hit is None:
+        return refuse(select())
 
-    # The picked pool IS capped: accept a free-pool candidate only when it is no worse.
+    # A replacement must clear both caps and preserve the selection's quality.
+    if instance_caps:
+        uncapped_pairs = limits.without_capped_instances(core, assets, uncapped_pairs, instance_caps)
     if uncapped_pairs:
         free_a = argparse.Namespace(**{**vars(sel_a), "available": ",".join(uncapped_pairs)})
-        res_free_dry = core._eval_select(free_a, record_followups=False)
+        res_free_dry = select(free_a, record=False)
         if _free_result_is_no_worse(res_all, res_free_dry):
-            res_free = core._eval_select(free_a, record_followups=True)
+            res_free = select(free_a)
             return refuse(res_free)
 
-    # No equivalent uncapped pool would dispatch -> queue for the next batch on the capped pool.
+    if instance_hit:
+        gate.passed()
+        work_gate.hold("instance-cap")
+        emit(limits.queue_action(core, a, instance_hit))
+        return 0
     pool_label, busy_n = cap_hit
     for line in res_all["lines"]:
         print(line)
@@ -510,4 +521,5 @@ def defer_cmd(core, a):
         core=core, a=a, now=now, ap=ap, ref=ref, catalog=catalog, assets=assets, sel_a=sel_a,
         uncapped_pairs=uncapped_pairs, capped_lookup=capped_lookup, capped_labels=capped_labels,
         pool_cap=pool_cap, emit=emit,
+        instance_caps=core._sibling_module("orch_instance_limits").capped_instances(core, a, assets, ap, now),
     )

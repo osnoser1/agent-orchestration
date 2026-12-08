@@ -471,6 +471,8 @@ def _finish_launch_dispatch(
     ts_tag = now.astimezone(timezone.utc).strftime("%Y%m%d%H%M")
     request_id = f"launch-{slug}-{prov}-{h_mid}-{cand['effort']}-{ts_tag}"
     repo_base = os.path.basename((repo_dir or os.getcwd()).rstrip("/\\")) or "unknown"
+    if core._sibling_module("orch_instance_limits").configured_caps(core, assets):
+        repo_base = core._log_repo(None, core._repo_aliases(assets), repo_dir) or repo_base
     phase_ref = None
     if role == "orchestrator":
         phase_ref = "orch-" + hashlib.sha256(request_id.encode()).hexdigest()[:24]
