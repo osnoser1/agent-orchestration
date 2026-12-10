@@ -149,7 +149,10 @@ def _diagnostic_subtree(assets, path):
 
 def _retro_asset_structure(core, assets, diagnostics, *, active_only):
     for issue, path in diagnostics:
-        if active_only and path[0] == "harnesses" and len(path) > 1 and path[1] != core._CURRENT_HARNESS:
+        if (active_only and path[0] == "harnesses" and len(path) > 1 and path[1] != core._CURRENT_HARNESS
+                and not (issue == "invalid indentation" and (
+                    not isinstance(_diagnostic_subtree(assets, path[:2]), dict) or path[1] == "preferences"
+                    or _retro_setting_key(path[1]) or core._CURRENT_HARNESS in path[2:]))):
             continue
         if (_retro_asset_path(path) or (issue == "invalid indentation" and
                 (any(_retro_setting_key(key) for key in path) or
