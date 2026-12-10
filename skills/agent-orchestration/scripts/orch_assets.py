@@ -151,6 +151,10 @@ class _ProvidersShapeDiagnostic(str):
     pass
 
 
+class _CodexHomeDiagnostic(str):
+    pass
+
+
 class _TierFloorsDiagnostic(str):
     pass
 
@@ -160,6 +164,8 @@ def _only_tier_floor_errors(errors):
 
 
 def _assets_repair_action(path, errors, fallback):
+    if any(isinstance(error, _CodexHomeDiagnostic) for error in errors):
+        return f"replace codex probe.home with probe.codex_home in {path}, fix any other reported errors, and rerun"
     if _only_tier_floor_errors(errors):
         return f"fix preferences.tier_floors at the reported location in {path} to map tier names to numbers and rerun"
     if any(isinstance(error, _TierFloorsDiagnostic) for error in errors):
@@ -196,6 +202,13 @@ def _provider_choice_errors(path, assets):
             value = provider.get(field, default)
             if value not in choices:
                 yield f"{path}: providers[{key}].{field}: {value!r} not in {'|'.join(choices)}"
+        probe = provider.get("probe")
+        if isinstance(probe, dict) and "home" in probe:
+            home = probe["home"]
+            if probe.get("kind") == "codex":
+                yield _CodexHomeDiagnostic(f"{path}: providers[{key}].probe.home: replace home with codex_home for codex")
+            elif probe.get("kind") != "antigravity" or not isinstance(home, str) or not home.strip():
+                yield f"{path}: providers[{key}].probe.home: expected a non-empty path for antigravity"
         limit = provider.get("max_concurrent")
         if limit is not None and (type(limit) is not int or limit < 1):
             yield f"{path}: providers[{key}].max_concurrent: expected a positive integer or null"
@@ -203,6 +216,9 @@ def _provider_choice_errors(path, assets):
         if isinstance(groups, list):
             for group in groups:
                 if isinstance(group, dict) and group.get("name"):
+                    policy = group.get("policy", provider.get("policy", "normal"))
+                    if policy not in fields["policy"][1]:
+                        yield f"{path}: providers[{key}].groups[{group['name']}].policy: {policy!r} not in {'|'.join(fields['policy'][1])}"
                     status = group.get("status", "ok")
                     choices = fields["status"][1]
                     if status not in choices:
@@ -485,6 +501,22 @@ def model_group(p, mid, model_obj=None):
         elif g.get("name") and norm(g["name"]) in keys:
             return g
     return None
+
+
+def model_policy(p, mid=None, model_obj=None, group=None):
+    groups = []
+    if mid:
+        keys = _model_keys(mid, model_obj)
+        for candidate in (p or {}).get("groups") or []:
+            if not isinstance(candidate, dict):
+                continue
+            models = candidate.get("models") or []
+            if any(norm(model) in keys for model in models) or (not models and norm(candidate.get("name")) in keys):
+                groups.append(candidate)
+    if group is not None:
+        groups.append(group)
+    policies = [_harness_config().group_policy(p, candidate) for candidate in groups] or [_harness_config().group_policy(p)]
+    return _harness_config().restrictive_policy(policies)
 
 
 def _show_entry(pair):

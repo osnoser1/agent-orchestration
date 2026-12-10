@@ -81,12 +81,12 @@ def _dispatch_model_resolver(core, catalog):
 def _dispatch_spend(core, a, catalog, assets, now, selection, expected, resolve):
     provider, mid, effort, tier = (selection[key] for key in _DISPATCH_FIELDS)
     pool = core._provider_config(assets, provider)
-    if pool.get("policy") == "avoid":
+    model, _, _ = core._resolve_offer_model(resolve, mid, pool)
+    if core.model_policy(pool, mid, model) == "avoid":
         yield "provider_policy"
     if pool.get("pay_per_use") and not (selection == expected and a.pay_per_use_approved
                                        and core._preference(assets, "pay_per_use", "never") == "ask"):
         yield "pay_per_use"
-    model, _, _ = core._resolve_offer_model(resolve, mid, pool)
     eligible, gated = core._emergency_access(catalog, assets, model, provider, now)
     if (model is not None and not eligible) or effort in gated:
         yield "approved_emergency"

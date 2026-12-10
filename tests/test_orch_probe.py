@@ -27,6 +27,40 @@ class TestProbeMergeAndExhaustedThreshold(unittest.TestCase):
         with open(FIXTURE_PATH, encoding="utf-8") as fh:
             self.fixture = json.load(fh)
 
+    def test_home_probe_and_group_policy_survive_rewrite(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            account = os.path.join(tmp, "account")
+            os.mkdir(account)
+            shutil.copyfile(FIXTURE_PATH, os.path.join(account, "usage.json"))
+            agy = os.path.join(tmp, "agy")
+            _write(agy, '#!/bin/sh\ncat "$HOME/usage.json"\n')
+            os.chmod(agy, 0o755)
+            with mock.patch.dict(os.environ, {"PATH": tmp + os.pathsep + os.environ["PATH"]}):
+                result, error = orch.probe_antigravity({"home": account}, datetime.now(timezone.utc))
+            self.assertIsNone(error)
+            self.assertTrue(result["groups"])
+            assets = os.path.join(tmp, "assets.yaml")
+            _write(assets, "providers:\n  - id: antigravity\n    probe: {kind: antigravity}\n    groups:\n      - name: Sampled\n        models: [gemini-4-neon]\n        policy: avoid\n")
+            _, pool = self._probe_antigravity_group(assets, 25, expected_rc=0)
+            self.assertEqual(pool["groups"][0]["policy"], "avoid")
+
+    def test_codex_home_uses_explicit_or_environment(self):
+        config = orch._harness_config()
+        with mock.patch.dict(os.environ, {"HOME": "/tmp/outer", "CODEX_HOME": "/tmp/default"}):
+            self.assertEqual(config.probe_account_home({"home": "~/other", "codex_home": "/explicit"}, "codex"), "/explicit")
+            self.assertEqual(config.probe_account_home({}, "codex"), "/tmp/default")
+
+    def test_invalid_probe_home_and_group_policy_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            assets = os.path.join(tmp, "assets.yaml")
+            for bad in ("probe: {kind: antigravity, home: 42}",
+                        "groups: [{name: Sampled, policy: unknown}]"):
+                with self.subTest(bad=bad):
+                    _write(assets, f"providers:\n  - id: antigravity\n    {bad}\n")
+                    rc, out = _run(orch.check, _Args(assets=assets, catalog=CATALOG_PATH,
+                                                       now="2026-11-20T21:00:00Z", lockfile=""))
+                    self.assertNotEqual(rc, 0, out)
+
     def test_antigravity_probe_defaults_kept_group_status(self):
         with tempfile.TemporaryDirectory() as tmp:
             assets = os.path.join(tmp, "assets.yaml")

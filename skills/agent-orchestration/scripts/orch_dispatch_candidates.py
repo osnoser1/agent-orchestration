@@ -119,7 +119,7 @@ def classify_unmet_preference(core, catalog, assets, available, need, floor, now
             continue
         if best_effort(core, m, floor, emerg) is None:
             continue
-        if p.get("pay_per_use") or p.get("policy") == "avoid":
+        if p.get("pay_per_use") or core.model_policy(p, mid, m) == "avoid":
             continue
         g = core.model_group(p, mid, m)
         st = core.group_state(g, now)[0] if g is not None else prov_st
@@ -171,7 +171,7 @@ def exhausted_tier_candidates(
         be = best_effort(core, m, floor, emerg, max_effort=max_effort)
         if be is None:
             continue
-        if p.get("pay_per_use") or p.get("policy") == "avoid":
+        if p.get("pay_per_use") or core.model_policy(p, mid, m) == "avoid":
             continue
         g = core.model_group(p, mid, m)
         gst = core.group_state(g, now)[0] if g is not None else "ok"
@@ -182,7 +182,7 @@ def exhausted_tier_candidates(
         reset_dt = core._cand_reset_dt(p=p, prov_st=prov_st, g=g, mid=mid, m=m, now=now, allow_cadence=True)
         reset_ts = reset_dt.timestamp() if reset_dt else float("inf")
 
-        policy = p.get("policy", "normal")
+        policy = core.model_policy(p, mid, m)
         pol_rank = core.POLICY.get(policy, 2)
         ui_rank = (0 if "ui-ux-review" in (m.get("strengths") or []) else 1) if ui_primary else 0
         fam_rank = (0 if _model_matches_need(core=core, m=m, need=pref_fam) else 1) if pref_fam else 0
@@ -262,18 +262,18 @@ def _eligible_offer(core, assets, catalog, resolve, now, pair, prov, mid, ppu_as
     if prov_expired:
         notes.append(f"{pair}: previous exhaustion expired -> treating provider as {prov_st}")
 
+    m, ambiguous, suffix_match = core._resolve_offer_model(resolve, mid, p)
     # Filter provider and quota-group gates BEFORE catalog/unrated checks.
-    if p.get("pay_per_use") or p.get("policy") == "avoid":
+    if p.get("pay_per_use") or core.model_policy(p, mid, m) == "avoid":
         notes.append(f"{pair}: pay-per-use/avoid, skipped")
         reasons["gated"] += 1
-        reasons["askable"] += bool(p.get("pay_per_use") and p.get("policy") != "avoid" and ppu_ask)
+        reasons["askable"] += bool(p.get("pay_per_use") and core.model_policy(p, mid, m) != "avoid" and ppu_ask)
         return None
     if prov_st == "exhausted":
         notes.append(f"{pair}: provider exhausted")
         reasons["exhausted"] += 1
         return None
 
-    m, ambiguous, suffix_match = core._resolve_offer_model(resolve, mid, p)
     g = core.model_group(p, mid, m)
     if g is not None:
         st, g_expired = core.group_state(g, now)
@@ -381,7 +381,7 @@ def candidates(
             reasons["tier"] += 1
             continue
 
-        policy = offer.pool.get("policy", "normal")
+        policy = core.model_policy(offer.pool, mid, m, offer.group)
         pol_rank = core.POLICY.get(policy, 2)
         pace, pace_missing = core._quota_pace(offer.pool, offer.group, now)
         pace_penalty = pace is not None and eff_floor >= t3_floor and policy in ("normal", "preserve")

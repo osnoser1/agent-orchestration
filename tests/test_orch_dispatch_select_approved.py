@@ -51,6 +51,12 @@ class TestManualResetAndApprovedEmergency(unittest.TestCase):
         return self.cli(command, "--role", "implementer", "--available", f"{self.SOL},{self.OPUS}",
                         "--complexity", complexity, "--risk", "medium", *args)
 
+    def test_escalate_excludes_avoided_group(self):
+        self.config["providers"][0]["groups"] = [{"name": "blocked", "models": ["gpt-6-2-sol"], "policy": "avoid"}]
+        rc, out = self.selection("frontier", "--current", self.SOL + "@xhigh", "--cause", "rework", "--ref", "PR-1", "--dry-run", command="escalate")
+        self.assertNotIn("dispatch codex/", out)
+        self.assertIn("claudeAgent/", out)
+
     def test_low_manual_reset_pool_ranks_as_normal_but_keeps_status(self):
         rc, out = self.selection("hard")
         self.assertEqual(rc, 0, out)

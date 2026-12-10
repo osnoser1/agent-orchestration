@@ -64,6 +64,24 @@ class TestSelectActionLine(unittest.TestCase):
         self.assertEqual(lines[-1], action, out)
         self.assertEqual(sum(1 for x in lines if x.startswith("action: ")), 1, out)
 
+    def test_provider_avoid_cannot_be_lifted_by_group(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ap = os.path.join(tmp, "assets.yaml")
+            _write(ap, "providers:\n  - id: antigravity\n    policy: avoid\n    groups: [{name: g, models: [gemini-4-neon], policy: spend-first}]\n  - id: claudeAgent\n")
+            rc, out = _run(orch.select, _sel(ap, "antigravity:gemini-4-neon,claudeAgent:claude-sonnet-5-5", complexity="standard", risk="low"))
+            self.assertEqual(rc, 0, out)
+            self.assertIn("dispatch claudeAgent/", out)
+            self.assertNotIn("dispatch antigravity/", out)
+
+    def test_avoid_group_does_not_block_sibling(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ap = os.path.join(tmp, "assets.yaml")
+            _write(ap, "providers:\n  - id: antigravity\n    groups:\n      - name: blocked\n        models: [gemini-4-neon]\n        policy: avoid\n      - name: allowed\n        models: [claude-sonnet-5-5]\n")
+            rc, out = _run(orch.select, _sel(ap, "antigravity:gemini-4-neon,antigravity:claude-sonnet-5-5", complexity="standard", risk="low"))
+            self.assertEqual(rc, 0, out)
+            self.assertIn("action: dispatch antigravity/claude-sonnet-5-5", out)
+            self.assertNotIn("action: dispatch antigravity/gemini-4-neon", out)
+
     def test_exit0_dispatches_now(self):
         self.sel(
             CLAUDE_EXHAUSTED, "claude:claude-opus-5-5,codex:gpt-6-2-sol", 0,

@@ -87,7 +87,7 @@ def _emergency_higher(core, catalog, assets, avail, now, cur_sc, exclude_model=N
         prov, _, mid = pair.partition(":")
         p, st, _ = core.provider_state(assets, prov, now)
         m, _, _ = core._resolve_offer_model(resolve, mid, p)
-        if not m or st == "exhausted" or p.get("pay_per_use") or p.get("policy") == "avoid" or (exclude_model and m["id"] == exclude_model["id"]):
+        if not m or st == "exhausted" or p.get("pay_per_use") or core.model_policy(p, mid, m) == "avoid" or (exclude_model and m["id"] == exclude_model["id"]):
             continue
         g = core.model_group(p, mid, m)
         if g is not None and (core.group_state(g, now)[0] == "exhausted" or core._locked(g, mid, m, now)):

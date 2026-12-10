@@ -7,6 +7,16 @@ setUpModule = isolate_module
 
 
 class TestDeferGate(_DeferExhaustFixture, unittest.TestCase):
+    def test_defer_excludes_avoided_group(self):
+        ap = self._write_assets(
+            "providers:\n  - id: codex\n    groups: [{name: blocked, models: [gpt-6-2-sol], policy: avoid}]\n"
+            "  - id: claudeAgent\n")
+        rc, out = self._defer(ap, ref="PR-avoid", complexity="hard", risk="medium",
+                              available="codex:gpt-6-2-sol,claudeAgent:claude-opus-5-5")
+        self.assertEqual(rc, 5, out)
+        self.assertIn("dispatch claudeAgent/", out)
+        self.assertNotIn("dispatch codex/", out)
+
     def test_pattern_c_defer_refuses_when_dispatch_available_including_low_preserve_pool(self):
         ap = self._write_assets(
             "version: 1\nproviders:\n"

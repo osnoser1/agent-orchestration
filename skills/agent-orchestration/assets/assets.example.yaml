@@ -169,9 +169,10 @@ providers:
     plan: Antigravity subscription
     policy: spend-first
     status: ok
-    probe: {kind: antigravity}
+    probe: {kind: antigravity}  # home: ~/other-account overrides HOME; default inherits the process HOME
     groups:
       - name: "Gemini Models"
+        # policy: avoid  # defaults to the provider policy
         models: [gemini-4-neon, gemini-4-hydrogen, gemini-pro-orchestrator-neon, gemini-3-8-flash]
         status: ok
         used_percent: 50

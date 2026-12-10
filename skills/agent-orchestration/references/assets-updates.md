@@ -15,6 +15,8 @@ Automatic probes (`scripts/orch.py probe`) maintain usage percentages and reset 
 | "Fast mode on X until tonight" | Set X's `providers[].service_tier: fast-when-approved` and append `{target: X, until: "<ISO 8601 timestamp with offset>"}` to `preferences.approved_fast` (default `[]`). |
 | "skip `<evidence>` unless the task is about it" / "always include `<evidence>`" | `preferences.evidence: "<prioritized and deprioritized evidence>"` |
 
+Providers and groups can each carry `policy`. Restrictions add up across the provider and every matching group; the most restrictive policy wins. Provider `policy: avoid` turns off the entire provider.
+
 For a user-reported account reset or low quota, run `orch.py status <provider> ok|low` and follow its final line. Set `manual_reset: true` when the owner can reset the subscription manually. See the [probe behavior](quota-errors.md#automatic-probe-scriptsorchpy-probe).
 
 On quota exhaustion, follow the action from `orch.py exhaust` or `orch.py select`. For a confirmed reset that covers a quota group or model cap, also clear that scope's exhaustion fields in assets.

@@ -480,6 +480,13 @@ def _match_sample_groups(core, existing_groups, result, *, threshold, exhausted_
             "used_percent": pct,
             "window": win,
         }
+        model_keys = {core.norm(model) for model in g.get("models") or []}
+        overlaps = [old["policy"] for old in existing_groups if "policy" in old
+                    and model_keys.intersection(core.norm(model) for model in old.get("models") or [])]
+        if prev_g is not None and "policy" in prev_g:
+            overlaps.append(prev_g["policy"])
+        if overlaps:
+            entry["policy"] = core._harness_config().restrictive_policy(overlaps)
         if windows:
             entry["windows"] = windows
         if reset:
