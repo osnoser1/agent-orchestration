@@ -327,7 +327,9 @@ def _harness_offers(assets, available):
 
 def _provider_config(assets, pid):
     pid = _pool_id(assets, pid)
-    return next((p for p in (assets or {}).get("providers") or [] if _map(p).get("id") == pid), {})
+    if not isinstance(pid, str):
+        return {}
+    return next((p for p in (assets or {}).get("providers") or [] if isinstance(_map(p).get("id"), str) and p["id"].casefold() == pid.casefold()), {})
 
 
 def _infer_probe(p):
