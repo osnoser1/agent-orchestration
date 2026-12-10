@@ -40,6 +40,10 @@ def _issue_url(repo, number):
     return f"https://github.com/{repo}/issues/{number}"
 
 
+def _safe_url(url):
+    return url.replace("https://github.com/", "https://redirect.github.com/", 1)
+
+
 def _upstream_github(*args, body=None, raw=False):
     options = ["--input", "-"] if body is not None else []
     result = subprocess.run(["gh", "api", "--hostname", "github.com", *args, *options],
@@ -112,13 +116,14 @@ def _find_or_create(core, target, title, body, marker):
 def _link_tracking(tracking, number, upstream_url):
     path = f"repos/{tracking}/issues/{number}/comments"
     legacy = f"Upstream retro finding: {upstream_url}"
-    comment = f"Upstream retro finding: `{upstream_url}`"
-    if not any(row.get("body") in (comment, legacy) for row in _pages(path + "?per_page=100")):
+    old_comment = f"Upstream retro finding: `{upstream_url}`"
+    comment = f"Upstream retro finding: {_safe_url(upstream_url)}"
+    if not any(row.get("body") in (comment, old_comment, legacy) for row in _pages(path + "?per_page=100")):
         _upstream_github("-X", "POST", path, body={"body": comment})
 
 
 def routed_issues(core, path, repo, claim):
-    return sorted({row["issue"] for _, row in core._ledger_entries(path)
+    return sorted({_safe_url(row["issue"]) for _, row in core._ledger_entries(path)
                    if row.get("event") == "retro-upstream" and row.get("repo") == repo
                    and row.get("claim") == claim and isinstance(row.get("issue"), str)})
 
