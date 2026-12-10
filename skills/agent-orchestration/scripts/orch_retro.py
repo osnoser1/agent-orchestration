@@ -533,7 +533,7 @@ def _retro_dispatch(core, a, repo, ledger_path, now, cfg, events, recent, policy
     if needs_owner and (severity == "P0" or exempt):
         core._action(f"hold {ref}{next_step}")
         return 0
-    if exempt and not approval:
+    if exempt:
         core._append_ledger(ledger_path, {**entry, "event": "dispatch-exempt", "severity": severity})
         core._action(f"dispatch {ref} ({severity}, exempt from the daily cap){next_step}")
         return 0
@@ -625,6 +625,10 @@ def _retro_mode_valid(core, a, *, dispatch, issue):
     if (approval := core._opt_str(a, "owner_approved")) is not None:
         if not dispatch or not dispatch.strip():
             core._action("use --owner-approved with --dispatch ITEM")
+            return False
+        if approval.strip().casefold() in {"evidence", "evidence-ref"}:
+            core._action("replace the --owner-approved placeholder with the owner's approval reference "
+                         "(a result label or HTTP(S) URL)")
             return False
         if len(approval) > OWNER_APPROVAL_REF_LIMIT or not approval.isprintable() or not core._review_pointer(approval.strip()):
             core._action("pass --owner-approved with a result label or HTTP(S) URL without credentials, query or fragment "

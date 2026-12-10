@@ -436,6 +436,7 @@ class TestRetroDispatchLanes(_OrchCliFixture):
         self.assertIn("obtain the owner's decision before dispatch", out)
 
     def test_owner_approval_records_a_counted_dispatch_once(self):
+        self.write_assets("  retro: {cap_exempt_severity: off}\n")
         args = self.policy({"default": "owner-decision"})
         self.seed(filing("critical", hours=30, issue="#21", severity="P0"))
         before = self.ledger.read_bytes()
@@ -472,9 +473,9 @@ class TestRetroDispatchLanes(_OrchCliFixture):
         ])
 
     def test_unapproved_owner_p1_is_held_when_exempt(self):
-        self.write_assets("  retro: {cap_exempt_severity: high}\n")
+        self.write_assets("  retro: {max_groups_per_day: 1, cap_exempt_severity: high}\n")
         args = self.policy({"default": "owner-decision"})
-        self.seed(filing("high", hours=30, issue="#21", severity="P1"))
+        self.seed(filing("high", hours=30, issue="#21", severity="P1"), filing("other"))
         before = self.ledger.read_bytes()
         out = self.cli(*args)
         self.assertIn("action: hold #21; lane owner-decision", out)
@@ -490,20 +491,38 @@ class TestRetroDispatchLanes(_OrchCliFixture):
         self.assertIn("groups: 1 retro group(s)", self.cli(*args))
         self.assertEqual(len(self.rows()), 2)
 
-    def test_approval_obeys_cap_and_is_preserved_in_retry(self):
-        self.write_assets("  retro: {max_groups_per_day: 1}\n")
+    def test_approved_owner_dispatch_is_exempt_at_the_configured_threshold(self):
         args = self.policy({"default": "owner-decision"})
-        self.seed(filing("critical", hours=30, issue="#21", severity="P0"), filing("other"))
-        args = (*args, "--owner-approved", "decision-7")
-        out = self.cli(*args)
-        self.assertIn("action: hold #21 (lane owner-decision) for the next batch", out)
-        self.assertIn("--owner-approved decision-7", out)
-        self.assertEqual(self.rows()[-1]["event"], "dispatch-hold")
-        self.assertEqual(self.rows()[-1]["owner_approved"], "decision-7")
-        flags = ("--assets", str(self.assets), "--ledger", str(self.ledger),
-                 "--now", "2026-11-21T21:00:00Z")
-        self.assertIn("action: dispatch #21 (1/1", self.cli(*args, flags=flags))
-        self.assertEqual(self.rows()[-1]["owner_approved"], "decision-7")
+        for config, severity in (("", "P0"), (", cap_exempt_severity: high", "P1")):
+            with self.subTest(severity=severity):
+                self.write_assets(f"  retro: {{max_groups_per_day: 1{config}}}\n")
+                self.ledger.write_text("", encoding="utf-8")
+                self.seed(filing("priority", hours=30, issue="#21", severity=severity), filing("other"))
+                approved = (*args, "--owner-approved", "decision-7")
+                out = self.cli(*approved)
+                self.assertIn(f"action: dispatch #21 ({severity}, exempt from the daily cap); lane owner-decision", out)
+                self.assertEqual(self.rows()[2:], [{
+                    "ts": "2026-11-20T21:00:00+00:00", "event": "dispatch-exempt", "repo": "demo-app",
+                    "ref": "#21", "owner_approved": "decision-7", "severity": severity,
+                }])
+
+    def test_approval_obeys_cap_and_is_preserved_in_retry(self):
+        args = self.policy({"default": "owner-decision"})
+        for config, severity in (("", "P1"), (", cap_exempt_severity: off", "P0")):
+            with self.subTest(severity=severity):
+                self.write_assets(f"  retro: {{max_groups_per_day: 1{config}}}\n")
+                self.ledger.write_text("", encoding="utf-8")
+                self.seed(filing("priority", hours=30, issue="#21", severity=severity), filing("other"))
+                approved = (*args, "--owner-approved", "decision-7")
+                out = self.cli(*approved)
+                self.assertIn("action: hold #21 (lane owner-decision) for the next batch", out)
+                self.assertIn("--owner-approved decision-7", out)
+                self.assertEqual(self.rows()[-1]["event"], "dispatch-hold")
+                self.assertEqual(self.rows()[-1]["owner_approved"], "decision-7")
+                flags = ("--assets", str(self.assets), "--ledger", str(self.ledger),
+                         "--now", "2026-11-21T21:00:00Z")
+                self.assertIn("action: dispatch #21 (1/1", self.cli(*approved, flags=flags))
+                self.assertEqual(self.rows()[-1]["owner_approved"], "decision-7")
 
     def test_approval_replaces_a_deduped_cap_hold_at_the_same_time(self):
         self.write_assets("  retro: {max_groups_per_day: 1}\n")
@@ -542,6 +561,13 @@ class TestRetroDispatchLanes(_OrchCliFixture):
         args = self.policy({"default": "direct"})
         self.assertIn("use --owner-approved only for the owner-decision lane",
                       self.rejected_dispatch(*args, "--owner-approved", "decision"))
+
+    def test_owner_approval_rejects_placeholder_evidence(self):
+        args = self.policy({"default": "owner-decision"})
+        for evidence in ("evidence", " EvIdEnCe ", "EVIDENCE-REF", " evidence-ref "):
+            with self.subTest(evidence=evidence):
+                out = self.rejected_dispatch(*args, "--owner-approved", evidence)
+                self.assertIn("action: replace the --owner-approved placeholder with the owner's approval reference", out)
 
     def test_paths_error_retries_keep_owner_approval(self):
         args = self.policy({"default": "owner-decision"})
