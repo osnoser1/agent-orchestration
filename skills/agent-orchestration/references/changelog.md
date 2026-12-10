@@ -1,5 +1,12 @@
 # Orchestrator changelog
 
+## 0.70.1
+
+- Reject provider IDs in `assets.yaml` that differ only in case: commands that resolve a provider stop and name the ID until the entries are merged, keeping the most restrictive state.
+- Reject upstream retro drafts that reference a known consumer repository.
+- Resolve provider IDs and aliases without case sensitivity so provider and group policies apply to harness-discovered offers.
+- Preserve model group policies when a quota probe stops reporting their models without treating stale groups as quota observations.
+
 ## 0.70.0
 
 - Per-account probes and group policies: `probe.home` applies to Antigravity only, and `check` rejects it for Codex, which keeps `codex_home`. Group policies only add restrictions: a provider `avoid` turns off every group, and a model is avoided when any group that lists it is `avoid`.
