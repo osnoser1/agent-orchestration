@@ -95,24 +95,39 @@ def _check_private_terms(core, title, body):
                              "then retry the same retro-check command")
 
 
-def _check_consumer_refs(core, path, tracking, title, body):
+def _check_consumer_refs(core, path, tracking, target, title, body, aliases):
     consumers = {tracking}
+    names = set()
     for _, row in core._ledger_entries(path, strict=True):
-        if repo := core._forge_repo(row.get("repo")):
-            consumers.add(repo)
-        value = row.get("ref") if row.get("event") == "retro-upstream" else (
-            row.get("issue") if row.get("event") == "filing" else None)
-        if isinstance(value, str):
-            match = _ISSUE.fullmatch(value) or re.fullmatch(r"([^/]+/[^#]+)#[1-9][0-9]*", value)
+        if isinstance(repo := row.get("repo"), str):
+            names.add(core._repo_key(repo).casefold())
+        if row.get("event") == "retro-upstream" and isinstance(value := row.get("ref"), str):
+            match = _ISSUE.fullmatch(value)
             if match and (repo := core._forge_repo(match[1])):
                 consumers.add(repo)
+    alias_map = {core._repo_key(key).casefold(): core._repo_key(value).casefold()
+                 for key, value in aliases.items()}
+    while True:
+        related = names | {name for pair in alias_map.items() if names.intersection(pair) for name in pair}
+        if related == names:
+            break
+        names = related
+    consumers.discard(target)
+    names.discard(core._repo_key(target).casefold())
+    patterns = [re.escape(repo) for repo in sorted(consumers)]
+    patterns.extend(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?/" + re.escape(name) for name in sorted(names))
+    pattern = re.compile(r"(?<![A-Za-z0-9-])(?:" + "|".join(patterns)
+                         + r")(?:\.git)?(?![A-Za-z0-9-]|_[A-Za-z0-9_-]|\.[A-Za-z0-9])", re.I)
     for field, text in (("title", title), ("body", body)):
-        for repo in sorted(consumers):
-            pattern = (r"(?<![\w.-])(?:https?://(?:redirect\.)?github\.com/" + re.escape(repo)
-                       + r"(?=$|[/?#\s)\]>.,])[^\s)\]>]*|" + re.escape(repo) + r"#[0-9]+\b)")
-            if match := re.search(pattern, text, re.I):
-                raise ValueError(f"remove {match.group()} from the upstream issue {field} in --issue-body, "
-                                 "then retry the same retro-check command")
+        if match := pattern.search(text):
+            token = re.search(r"\S+", text[match.start():]).group()
+            start = match.start()
+            while start and not text[start - 1].isspace():
+                start -= 1
+            token = text[start:match.start()] + token
+            token = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]|[\x00-\x1f\x7f]", "", token)
+            raise ValueError(f"remove {token} from the upstream issue {field} in --issue-body, "
+                             "then retry the same retro-check command")
 
 
 def _find_or_create(core, target, title, body, marker):
@@ -213,7 +228,7 @@ def route(core, a, repo, path, now, approved, aliases, events, marker):
                 raise ValueError("pass an upstream issue URL in --target-repo")
         else:
             title, body = _upstream_draft(target, a.issue_body)
-            _check_consumer_refs(core, path, tracking, title, body)
+            _check_consumer_refs(core, path, tracking, target, title, body, aliases)
             issue_number = _find_or_create(core, target, title, body, _tracking_marker(core, path, row, target))
         upstream_url = _issue_url(target, issue_number)
         _link_tracking(tracking, number, upstream_url)

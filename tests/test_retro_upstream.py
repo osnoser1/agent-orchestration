@@ -248,6 +248,60 @@ class RetroUpstreamTests(_OrchCliFixture):
         self.assertIn(SAFE_UPSTREAM, self.route("--issue-body", self.body))
         self.assertEqual(len(self.issues), 1)
 
+    def test_consumer_reference_forms_are_rejected_in_both_fields(self):
+        module = orch._sibling_module("orch_retro_upstream")
+        forms = ["team/demo-app", "https://github.com/team/demo-app`", "https://github.com/team/demo-app*",
+                 "https://github.com/team/demo-app'", 'https://github.com/team/demo-app"',
+                 "https://github.com/team/demo-app:", "https://github.com/team/demo-app;",
+                 "https://github.com/team/demo-app!", "https://github.com/team/demo-app|",
+                 "https://github.com/team/demo-app_", "www.github.com/team/demo-app",
+                 "github.com/team/demo-app", "git@github.com:team/demo-app.git",
+                 "api.github.com/repos/team/demo-app", "raw.githubusercontent.com/team/demo-app/main/file",
+                 "team/demo-app@abc123", "_team/demo-app#12_"]
+        for field in ("title", "body"):
+            for span in forms:
+                with self.subTest(field=field, span=span):
+                    with self.assertRaisesRegex(ValueError, "remove ") as caught:
+                        module._check_consumer_refs(orch, self.ledger, "team/demo-app", TARGET,
+                                                    span if field == "title" else "clean",
+                                                    span if field == "body" else "clean", {})
+                    self.assertIn(f"remove {span}", str(caught.exception))
+
+    def test_ledger_filing_and_aliases_identify_consumers(self):
+        self.write_assets(f"  ledger: {{repo_aliases: {{old-consumer: private-app}}}}\n"
+                          f"  retro: {{upstream_auto: [{TARGET}]}}\n")
+        self.cli("log", "--event", "friction", "--ref", "problem", "--note", "problem", "--repo", "private-app")
+        claim = self.cli("log", "--event", "retro", "--phase", "start", "--repo", "private-app").split("--claim ")[-1].strip()
+        args = ("retro-check", "--repo", "private-app", "--claim", claim, "--file", "group")
+        self.cli(*args, "--rows", "3", "--severity", "P1")
+        self.cli(*args, "--issue", "https://github.com/private/private-app/issues/34")
+        self.assertEqual(self.rows()[-1]["event"], "filing")
+        for span in ("private/private-app", "someone/old-consumer#4", "github.com/any/private-app"):
+            with self.subTest(span=span):
+                self.body.write_text(f"# retro: Fix routing\n\n## Observed problem\n\n{span}\n", encoding="utf-8")
+                self.assertIn(f"remove {span}", self.route("--issue-body", self.body, want=1))
+        self.assertEqual(self.issues, [])
+
+    def test_upstream_tracker_reference_is_allowed(self):
+        module = orch._sibling_module("orch_retro_upstream")
+        self.seed({"event": "retro-upstream", "repo": "sample-skill", "ref": "https://github.com/maintainers/sample-skill/issues/3"})
+        module._check_consumer_refs(orch, self.ledger, "team/demo-app", TARGET, "clean",
+                                    "maintainers/sample-skill#3", {})
+
+    def test_other_repository_names_are_allowed(self):
+        module = orch._sibling_module("orch_retro_upstream")
+        for name in ("team/demo-app.github.io", "team/demo-app.js"):
+            with self.subTest(name=name):
+                module._check_consumer_refs(orch, self.ledger, "team/demo-app", TARGET, "clean", name, {})
+
+    def test_reference_action_strips_control_characters(self):
+        module = orch._sibling_module("orch_retro_upstream")
+        with self.assertRaises(ValueError) as caught:
+            module._check_consumer_refs(orch, self.ledger, "team/demo-app", TARGET, "clean",
+                                        "\x1b[31mteam/demo-app#12\x00", {})
+        self.assertNotIn("\x1b", str(caught.exception))
+        self.assertNotIn("\x00", str(caught.exception))
+
     def test_auto_filing_refuses_an_unreadable_private_terms_list(self):
         self.write_assets(f"  retro: {{upstream_auto: [{TARGET}]}}\n")
         terms = self.root / "private-terms.txt"
