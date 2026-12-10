@@ -231,6 +231,23 @@ class RetroUpstreamTests(_OrchCliFixture):
             self.assertIn(SAFE_UPSTREAM, self.route("--issue-body", self.body))
         self.assertEqual(len(self.issues), 1)
 
+    def test_auto_filing_rejects_consumer_references_and_accepts_corrected_draft(self):
+        self.write_assets(f"  retro: {{upstream_auto: [{TARGET}]}}\n")
+        self.seed({"event": "retro-upstream", "repo": "other-app", "ref": "https://github.com/other/consumer/issues/3"})
+        for field, span in (("body", TRACKER), ("title", "TeAm/DeMo-App#12"),
+                            ("body", "https://redirect.github.com/team/demo-app/issues/12"),
+                            ("body", "other/consumer#99")):
+            with self.subTest(field=field, span=span):
+                title = f"Fix routing {span}" if field == "title" else "Fix routing"
+                body = span if field == "body" else "Routing goes to the source repo."
+                self.body.write_text(f"# retro: {title}\n\n## Observed problem\n\n{body}\n", encoding="utf-8")
+                out = self.route("--issue-body", self.body, want=1)
+                self.assertIn(f"remove {span}", out)
+                self.assertFalse(any(call.args[:2] == ("-X", "POST") for call in self.forge.call_args_list))
+        self.body.write_text("# retro: Fix routing\n\n## Observed problem\n\nRouting goes to the source repo.\n", encoding="utf-8")
+        self.assertIn(SAFE_UPSTREAM, self.route("--issue-body", self.body))
+        self.assertEqual(len(self.issues), 1)
+
     def test_auto_filing_refuses_an_unreadable_private_terms_list(self):
         self.write_assets(f"  retro: {{upstream_auto: [{TARGET}]}}\n")
         terms = self.root / "private-terms.txt"

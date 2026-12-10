@@ -1,0 +1,2 @@
+{"event":"retro","repo":"example-retro","ts":"2026-11-20T19:00:00Z","phase":"start","claim":"claim-r"}
+{"event":"filing","repo":"example-retro","ts":"2026-11-20T19:01:00Z","claim":"claim-r","ref":"group","issue":"#12"}

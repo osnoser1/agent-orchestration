@@ -95,6 +95,26 @@ def _check_private_terms(core, title, body):
                              "then retry the same retro-check command")
 
 
+def _check_consumer_refs(core, path, tracking, title, body):
+    consumers = {tracking}
+    for _, row in core._ledger_entries(path, strict=True):
+        if repo := core._forge_repo(row.get("repo")):
+            consumers.add(repo)
+        value = row.get("ref") if row.get("event") == "retro-upstream" else (
+            row.get("issue") if row.get("event") == "filing" else None)
+        if isinstance(value, str):
+            match = _ISSUE.fullmatch(value) or re.fullmatch(r"([^/]+/[^#]+)#[1-9][0-9]*", value)
+            if match and (repo := core._forge_repo(match[1])):
+                consumers.add(repo)
+    for field, text in (("title", title), ("body", body)):
+        for repo in sorted(consumers):
+            pattern = (r"(?<![\w.-])(?:https?://(?:redirect\.)?github\.com/" + re.escape(repo)
+                       + r"(?=$|[/?#\s)\]>.,])[^\s)\]>]*|" + re.escape(repo) + r"#[0-9]+\b)")
+            if match := re.search(pattern, text, re.I):
+                raise ValueError(f"remove {match.group()} from the upstream issue {field} in --issue-body, "
+                                 "then retry the same retro-check command")
+
+
 def _find_or_create(core, target, title, body, marker):
     source = f"<!-- retro-tracking: {marker} -->"
     resource = f"repos/{target}/issues"
@@ -193,6 +213,7 @@ def route(core, a, repo, path, now, approved, aliases, events, marker):
                 raise ValueError("pass an upstream issue URL in --target-repo")
         else:
             title, body = _upstream_draft(target, a.issue_body)
+            _check_consumer_refs(core, path, tracking, title, body)
             issue_number = _find_or_create(core, target, title, body, _tracking_marker(core, path, row, target))
         upstream_url = _issue_url(target, issue_number)
         _link_tracking(tracking, number, upstream_url)
