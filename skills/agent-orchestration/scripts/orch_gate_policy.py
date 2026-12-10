@@ -87,8 +87,6 @@ def prod_check_cmd(core, a):
     gate = core._Gate(a, "prod-check", a.target, root=repo_dir)
     if not os.path.isdir(repo_dir):
         return gate.hold("checkout-unreadable", "hold production changes; pass an existing checkout with --repo")
-    repo_dir = core._default_repo_dir(repo_dir)
-    gate.root = repo_dir
     incident = (a.active_incident or "").strip()
     if a.active_incident is not None and not incident:
         core._action("provide the active incident ID with --active-incident or omit the flag")
@@ -97,7 +95,12 @@ def prod_check_cmd(core, a):
     if a.observation_until is not None and not until:
         core._action("pass an ISO timestamp with a UTC offset to --observation-until")
         return 1
-    loaded = core._load_repo_policy(repo_dir, check_fs=False, decode_errors="strict")
+    loaded = core._load_repo_policy(repo_dir, check_fs=False)
+    root = core._default_repo_dir(repo_dir)
+    if not loaded["found"] and os.path.realpath(root) != os.path.realpath(repo_dir):
+        # A subdirectory without its own policy uses the repository root's policy.
+        repo_dir = gate.root = root
+        loaded = core._load_repo_policy(repo_dir, check_fs=False)
     policy = {k: v for k, v in loaded["parsed"].items() if v is not None}
     if loaded["errors"]:
         return gate.hold("prod-policy", "repair repo policy with orch.py policy --check before classifying this target")

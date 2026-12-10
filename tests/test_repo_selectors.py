@@ -39,8 +39,23 @@ class RepoSelectorTests(unittest.TestCase):
             # Policy is optional: a repo without one keeps the base defaults.
             self.assertEqual(missing.returncode, 0, missing.stdout + missing.stderr)
             self.assertIn("apply the repository workflow for this target", missing.stdout)
-            (checkout / "AGENTS.md").write_bytes(b"\xff")
-            unreadable = invoke(nested)
+            # A non-UTF-8 AGENTS.md without an orchestration section is still no policy.
+            (checkout / "AGENTS.md").write_bytes(b"# Notes caf\xe9\n")
+            latin1 = invoke(nested)
+            self.assertEqual(latin1.returncode, 0, latin1.stdout + latin1.stderr)
+            # A subdirectory's own policy still applies, as it did before root resolution.
+            (nested / "AGENTS.md").write_text("## Orchestration\n\n- Prod: deploy.example\n", encoding="utf-8")
+            own = run_cli(ORCH, "prod-check", "--target", "deploy.example", "--now", "2026-11-20T21:00:00Z",
+                          "--repo-dir", str(nested), cwd=root, env=env, capture_output=True, text=True)
+            self.assertEqual(own.returncode, 3, own.stdout + own.stderr)
+            (nested / "AGENTS.md").unlink()
+            # An existing root policy that cannot be read holds from a subdirectory.
+            (checkout / "AGENTS.md").write_text("## Orchestration\n\n- Prod: prod.example\n", encoding="utf-8")
+            (checkout / "AGENTS.md").chmod(0)
+            try:
+                unreadable = invoke(nested)
+            finally:
+                (checkout / "AGENTS.md").chmod(0o644)
             self.assertEqual(unreadable.returncode, 3, unreadable.stdout + unreadable.stderr)
 
     def test_all_checkout_commands_accept_repo_dir(self):
