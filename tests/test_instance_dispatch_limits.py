@@ -55,6 +55,15 @@ class InstanceDispatchLimits(unittest.TestCase):
             self.assertEqual(rc, expected, output)
             self.assertIn("dispatch pool-a/", output)
 
+    def test_case_variant_cannot_bypass_cap_in_either_view(self):
+        self.receipt("select")
+        for harness in ("unscoped", "t3"):
+            with self.subTest(harness=harness):
+                rc, output = self.select("select", available="POOL-A:gpt-6-2-sol", harness=harness)
+                self.assertEqual(rc, 0, output)
+                self.assertIn("instance pool-a at cap 1/1", output)
+                self.assertNotIn("dispatch POOL-A/", output)
+
     def test_manual_reset_is_offered_at_capacity(self):
         config = self.assets.read_text(encoding="utf-8")
         exhausted = config.replace("    max_concurrent: 1", "    max_concurrent: 1\n    manual_reset: true\n"

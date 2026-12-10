@@ -49,7 +49,10 @@ class TestEffectiveAssets(unittest.TestCase):
         self.assertEqual(view.provider_ids, {"pool-a"})
         self.assertEqual(view.canonical_provider("offerA"), "pool-a")
         self.assertEqual(view.canonical_provider("pool-a"), "pool-a")
-        self.assertEqual(view.canonical_provider("OfferA"), "OfferA")
+        self.assertEqual(view.canonical_provider("OfferA"), "pool-a")
+        self.assertEqual(view.canonical_provider("POOL-A"), "pool-a")
+        self.assertEqual(view.offers(["OfferA:Model A", "POOL-A:Model A"]),
+                         ["OfferA:Model A", "POOL-A:Model A"])
         self.assertEqual(view.offers(["offerA:Model A", "offerB:Model B", "offer-A:Model A v2", "unknown:Model C"]),
                          ["offerA:Model A", "offer-A:Model A v2"])
         self.assertEqual(view.offers([]), [])
@@ -61,6 +64,13 @@ class TestEffectiveAssets(unittest.TestCase):
         view["providers"][0]["groups"][0]["status"] = "exhausted"
         self.assertEqual(assets["providers"][0]["groups"][0]["status"], "low")
         self.assertNotIn("service_tier", assets["providers"][0])
+
+    def test_case_variant_alias_collision_is_rejected(self):
+        assets = {"providers": [{"id": "pool-a", "aliases": {"t3": "route"}},
+                                {"id": "pool-b", "aliases": {"t3": "Route"}}]}
+        errors, _ = HARNESS.configuration_issues(assets)
+        self.assertTrue(any("more than one shared pool" in error for error in errors), errors)
+        self.assertEqual(HARNESS.effective_assets(assets, "t3").offers(["ROUTE:model"]), [])
 
     def test_empty_allowlist_differs_from_an_omitted_allowlist(self):
         assets = {"providers": [{"id": "pool-a"}], "harnesses": {"isolated": {"providers": {}}, "open": {}}}

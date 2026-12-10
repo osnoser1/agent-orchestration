@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 from tests._isolation import isolate_module, run_cli
 
@@ -111,6 +112,54 @@ class HarnessCli(unittest.TestCase):
             result = self.run_orch("direct", command, *args, "--available", "pool-a:engine-a", want=1)
             self.assertIn("duplicate canonical provider ID 'pool-a'", result)
             self.assertNotIn("fix provider aliases", result)
+
+    def test_case_duplicate_legacy_providers_fail_closed_in_both_views(self):
+        original = ("providers:\n  - id: pool-a\n  - id: Pool-A\n"
+                    "    status: exhausted\n    exhausted_until: 2026-11-22T00:00:00Z\n")
+        commands = (
+            ("select", "--complexity", "standard", "--risk", "low"),
+            ("escalate", "--role", "implementer", "--ref", "x", "--cause", "rework",
+             "--current", "pool-a:engine-a@medium", "--dry-run"),
+            ("exhaust", "Pool-A", "Try again in 2 hours", "--complexity", "standard", "--risk", "low"),
+        )
+        for harness in (None, "t3"):
+            for command in commands:
+                with self.subTest(harness=harness, command=command[0]):
+                    self.assets.write_text(original)
+                    output = self.run_orch(harness, *command, "--available", "Pool-A:engine-a",
+                                           "--catalog", str(self.catalog), want=1)
+                    self.assertIn("duplicate canonical provider ID", output)
+                    self.assertIn("most restrictive state", output)
+                    self.assertNotIn("dispatch Pool-A", output)
+                    self.assertEqual(self.assets.read_text(), original)
+
+    def test_case_variant_writes_use_canonical_provider_in_both_views(self):
+        for harness in (None, "t3"):
+            for command in (("status", "POOL-A", "low"),
+                            ("exhaust", "POOL-A", "Try again in 2 hours", "--model", "engine-a")):
+                with self.subTest(harness=harness, command=command[0]):
+                    self.assets.write_text("providers:\n  - id: pool-a\n    status: ok\n")
+                    self.run_orch(harness, *command, "--catalog", str(self.catalog))
+                    current = self.assets.read_text()
+                    self.assertEqual(current.count("  - id:"), 1)
+                    self.assertIn("  - id: pool-a", current)
+                    self.assertIn("low" if command[0] == "status" else "exhausted", current)
+
+    def test_case_variant_probe_writes_canonical_provider_in_both_views(self):
+        agy = self.directory / "agy"
+        fixture = ROOT / "tests" / "fixtures" / "agy-usage-sample.json"
+        agy.write_text(f"#!/bin/sh\ncat '{fixture}'\n")
+        agy.chmod(0o755)
+        for harness in (None, "t3"):
+            for selector in (("--provider", "Antigravity"), ("--available", "Antigravity:gemini-4-neon")):
+                with self.subTest(harness=harness, selector=selector):
+                    self.assets.write_text("providers:\n  - id: antigravity\n    probe: {kind: antigravity}\n")
+                    with mock.patch.dict(os.environ, {"PATH": f"{self.directory}:{os.environ['PATH']}"}):
+                        self.run_orch(harness, "probe", *selector, "--catalog", str(self.catalog))
+                    current = self.assets.read_text()
+                    self.assertEqual(current.count("  - id:"), 1)
+                    self.assertIn("  - id: antigravity", current)
+                    self.assertIn("groups:", current)
 
     def test_followup_listing_keeps_pending_matches_and_hides_unoffered_needs(self):
         with self.assets.open("a", encoding="utf-8") as fixture:

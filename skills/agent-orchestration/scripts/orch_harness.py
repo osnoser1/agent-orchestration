@@ -83,7 +83,7 @@ def _alias_targets(pools, issues):
             if not isinstance(alias, str) or not _PROVIDER_ID.fullmatch(alias):
                 issues.append(f"{path}: aliases must be provider IDs")
                 continue
-            targets.setdefault(scope, {}).setdefault(alias, set()).add(provider)
+            targets.setdefault(scope, {}).setdefault(alias.casefold(), set()).add(provider)
 
     for pool in pools:
         if "aliases" not in pool:
@@ -106,8 +106,9 @@ def _alias_options(targets, harness, provider_ids):
     local_targets = targets.get(harness, {}) if harness is not None else {}
     for alias in sorted(global_targets.keys() | local_targets.keys()):
         options = global_targets.get(alias, set()) | local_targets.get(alias, set())
-        if alias in provider_ids:
-            options.add(alias)
+        for provider in provider_ids:
+            if alias == provider.casefold():
+                options.add(provider)
         yield alias, options
 
 
@@ -243,7 +244,7 @@ class AmbiguousProviderAlias(ProviderConfigurationError):
 
 class DuplicateProviderId(ProviderConfigurationError):
     def __init__(self, provider):
-        self.action = f"duplicate canonical provider ID {provider!r} in assets.yaml; keep one entry for this ID and retry"
+        self.action = f"duplicate canonical provider ID {provider!r} in assets.yaml; merge entries, keep the most restrictive state, and retry"
         super().__init__(self.action)
 
 
@@ -259,12 +260,14 @@ class HarnessAssets(dict):
         self.harness = harness
         pools = _pool_rows(self)
         self._pool_ids = pool_ids = set()
+        self._pool_by_casefold = {}
         self._duplicate_id = None
         for pool in pools:
             pid = pool["id"]
-            if pid in pool_ids and self._duplicate_id is None:
+            if pid.casefold() in self._pool_by_casefold and self._duplicate_id is None:
                 self._duplicate_id = pid
             pool_ids.add(pid)
+            self._pool_by_casefold[pid.casefold()] = pid
         issues = []
         self._alias_targets = targets = _alias_targets(pools, issues)
         self._aliases = {}
@@ -305,19 +308,22 @@ class HarnessAssets(dict):
     def canonical_provider(self, provider):
         """Map a discovered provider ID to the shared account used to read or write state."""
         self._validate_provider_ids()
-        if provider in self._ambiguous_aliases:
+        if not isinstance(provider, str):
+            return provider
+        key = provider.casefold()
+        if key in self._ambiguous_aliases:
             raise AmbiguousProviderAlias(f"provider alias {provider!r} points to more than one shared pool")
-        if provider in self._aliases:
-            return self._aliases[provider]
-        if self.harness is None and provider not in self._pool_ids:
+        if key in self._aliases:
+            return self._aliases[key]
+        if self.harness is None and key not in self._pool_by_casefold:
             scoped_targets = set()
             for aliases in self._alias_targets.values():
-                scoped_targets.update(aliases.get(provider, ()))
+                scoped_targets.update(aliases.get(key, ()))
             if len(scoped_targets) > 1:
                 raise UnscopedProviderAlias(provider)
             if scoped_targets:
                 return scoped_targets.pop()
-        return provider
+        return self._pool_by_casefold.get(key, provider)
 
     def offers(self, available):
         """Intersect discovery with the allowlist and keep original dispatch spellings."""
@@ -329,7 +335,7 @@ class HarnessAssets(dict):
             provider, separator, model = pair.partition(":")
             if not (separator and provider and model.strip()):
                 pairs.append(pair)  # Keep malformed entries for the caller's available-input validation.
-            elif provider not in self._ambiguous_aliases and (
+            elif provider.casefold() not in self._ambiguous_aliases and (
                 self.provider_ids is None or self.canonical_provider(provider) in self.provider_ids
             ):
                 pairs.append(pair)
@@ -393,11 +399,13 @@ def configuration_issues(assets):
     assets = _map(assets)
     pools = _pool_rows(assets)
     errors, provider_ids = [], set()
+    seen_ids = set()
     for pool in pools:
         provider = pool["id"]
-        if provider in provider_ids:
+        if provider.casefold() in seen_ids:
             errors.append(f"assets providers: duplicate canonical provider ID {provider!r}")
         provider_ids.add(provider)
+        seen_ids.add(provider.casefold())
 
     targets = _alias_targets(pools, errors)
     for harness in targets:
