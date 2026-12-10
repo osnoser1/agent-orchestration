@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 
 
-_ISSUE = re.compile(r"https://github\.com/([^/]+/[^/]+)/issues/([1-9][0-9]*)", re.I)
+_ISSUE = re.compile(r"https://(?:redirect\.)?github\.com/([^/]+/[^/]+)/issues/([1-9][0-9]*)", re.I)
 _TEMPLATE = ".github/ISSUE_TEMPLATE/retro-finding.md"
 
 
@@ -170,7 +170,7 @@ def route(core, a, repo, path, now, approved, aliases, events, marker):
         if tracking == target:
             raise ValueError("pass an upstream repository distinct from the tracking repository")
         if recorded := _recorded_issue(core, path, tracking_url, target):
-            print(f"ok: routed {tracking_url} upstream to {recorded}")
+            print(f"ok: routed {tracking_url} upstream to {_safe_url(recorded)}")
             return 0
         if approved is None:
             raise ValueError("fix preferences.retro.upstream_auto and run orch.py check")
@@ -203,5 +203,5 @@ def route(core, a, repo, path, now, approved, aliases, events, marker):
     except ValueError as exc:
         core._action(str(exc))
         return 1
-    print(f"ok: routed {tracking_url} upstream to {upstream_url}")
+    print(f"ok: routed {tracking_url} upstream to {_safe_url(upstream_url)}")
     return 0
