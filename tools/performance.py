@@ -1,4 +1,8 @@
-"""Offline CLI timings and a profiled unittest budget for repo.py perf."""
+"""Offline CLI timings and a profiled unittest budget for repo.py perf.
+
+Refresh test weights from the repository root with:
+    python3 -I tools/performance.py --record-weights
+"""
 
 from hashlib import sha256
 import io
@@ -340,10 +344,26 @@ class ProfiledSuite(unittest.TestSuite):
         self.fixtures.append((suite_cpu() - started, f"class setup {cls.__module__}.{cls.__qualname__}"))
 
 
+def suite_assignments(weights, count):
+    """Place heavier recorded tests first, breaking all ties deterministically."""
+    loads = [0.0] * count
+    assignments = {}
+    for name, weight in sorted(weights.items(), key=lambda item: (-item[1], item[0])):
+        shard = min(range(count), key=lambda i: (loads[i], i))
+        assignments[name] = shard
+        loads[shard] += weight
+    return assignments
+
+
 def suite_shard(suite, index, count):
+    if count == 1:
+        return ProfiledSuite(test_cases(suite))
+    weights = json.loads(Path(__file__).with_name("suite-weights.json").read_text(encoding="utf-8"))
+    assignments = suite_assignments(weights, count)
     return ProfiledSuite(
         test for test in test_cases(suite)
-        if count == 1 or int.from_bytes(sha256(test.id().encode("utf-8")).digest()[:8], "big") % count == index - 1
+        if assignments.get(test.id(), int.from_bytes(
+            sha256(test.id().encode("utf-8")).digest()[:8], "big") % count) == index - 1
     )
 
 
@@ -358,7 +378,7 @@ def run_suite(root, index, count, *, full=False):
     return json.loads(result.stdout)
 
 
-def profile_suite(index, count):
+def profile_suite(index, count, weights_path=None):
     import contextlib
 
     cpu = suite_cpu()
@@ -369,6 +389,19 @@ def profile_suite(index, count):
     if not result.wasSuccessful():
         print(stream.getvalue(), file=sys.stderr)
         return 1
+    if weights_path is not None:
+        weights = {name: round(cpu, 6) for _, cpu, name in result.timings}
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=weights_path.parent,
+                                         delete=False) as output:
+            tmp = Path(output.name)
+            try:
+                json.dump(weights, output, indent=2, sort_keys=True)
+                output.write("\n")
+                output.close()
+                tmp.replace(weights_path)
+            finally:
+                if tmp.exists():
+                    tmp.unlink()
     print(json.dumps({
         "cpu": suite_cpu() - cpu,
         "metric": "suite CPU" if getrusage is not None else "parent CPU",
@@ -382,4 +415,6 @@ def profile_suite(index, count):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--record-weights"]:
+        sys.exit(profile_suite(1, 1, Path(__file__).with_name("suite-weights.json")))
     sys.exit(profile_suite(*map(int, sys.argv[1:])))

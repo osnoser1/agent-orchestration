@@ -75,7 +75,7 @@ To add or re-rate models, edit `skills/agent-orchestration/catalog.yaml` (scores
 
 Run `python3 tools/repo.py check --base origin/main` and the other checks in [AGENTS.md](AGENTS.md), then run `agentskills validate skills/agent-orchestration` (install `skills-ref`) and `npx skills add . --list`. The installer should list only `agent-orchestration`. Verify PR bodies with `python3 tools/repo.py check-pr --base origin/main --body-file pr.md`. Plan a release from pending change fragments with `python3 tools/repo.py release`.
 
-Run `python3 tools/repo.py perf` and include its summary in the PR. Run `repo.py perf --suite` for test timings.
+Run `python3 tools/repo.py perf` and include its summary in the PR. Run `repo.py perf --suite` for test timings. To refresh the CPU weights used to balance CI shards, run `python3 -I tools/performance.py --record-weights` from the repository root and review the resulting `tools/suite-weights.json`.
 
 Run `repo.py lint` for Ruff and repository lint rules. Add `--base origin/main` to reject relaxed lint settings and report new duplicate top-level names. Run `repo.py lint --update-baseline` after shrinking an oversized file. When deleting an excepted file, remove its entries from `tools/lint-limits.json` and `ruff.toml`.
 
