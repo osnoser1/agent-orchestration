@@ -24,7 +24,8 @@ def _summarize_groups(core, groups, now):
             return (st_rank, r_ts, pct)
         return (st_rank, pct, r_ts)
 
-    return min([g for g in groups if not core._is_lock_carrier(g)] or groups, key=_sort_key)
+    observed = [g for g in groups if not g.get("unprobed")]
+    return min([g for g in observed if not core._is_lock_carrier(g)] or observed, key=_sort_key, default={})
 
 
 def _is_error_exhaustion(entry):
@@ -227,7 +228,7 @@ def _clear_expired_providers(core, providers, ap, now, emit):
         if has_groups and core.partitions_quota(p):
             # Provider status summarizes its groups; a live provider-level error lockout is kept until it expires.
             if cleared_names or p_expired:
-                best = _summarize_groups(core, [g for g in groups if isinstance(g, dict)], now)
+                best = _summarize_groups(core, [g for g in groups if isinstance(g, dict)], now) or p
                 keep_p_err = _is_error_exhaustion(p) and not p_expired
                 fields = {"groups": groups}
                 clear = []
@@ -315,6 +316,28 @@ def _sample_providers(core, a, *, targets, assets, now, ap, cache_home, catalog,
     return worst
 
 
+def _keep_unprobed_policies(core, existing_groups, persisted_groups):
+    # Keep policy for models absent from every retained or sampled group, without stale quota data.
+    present = {core.norm(mid) for g in persisted_groups for mid in g.get("models") or []}
+    names = {core.norm(g.get("name")) for g in persisted_groups}
+    for eg in existing_groups:
+        if "policy" not in eg:
+            continue
+        models = [mid for mid in eg.get("models") or [] if core.norm(mid) not in present]
+        if not models:
+            continue
+        name = eg.get("name") or models[0]
+        if core.norm(name) in names:
+            base = name + " (unprobed)"
+            name = base
+            suffix = 2
+            while core.norm(name) in names:
+                name = f"{base} {suffix}"
+                suffix += 1
+        persisted_groups.append({"name": name, "models": models, "policy": eg["policy"], "unprobed": True})
+        names.add(core.norm(name))
+        present.update(core.norm(mid) for mid in models)
+
 def _merge_group_sample(core, p, result, *, cfg, ap, pid, now, threshold, exhausted_threshold, manual_reset, worst, emit, tally):
     all_groups = [eg for eg in (p.get("groups") or []) if isinstance(eg, dict)]
     existing_groups = [eg for eg in all_groups if not core._is_lock_carrier(eg)]
@@ -325,9 +348,10 @@ def _merge_group_sample(core, p, result, *, cfg, ap, pid, now, threshold, exhaus
 
     if cfg.get("group"):
         for eg in existing_groups:
-            if id(eg) not in matched_ids:
+            if id(eg) not in matched_ids and not eg.get("unprobed") and "policy" not in eg:
                 eg.setdefault("status", "ok")
                 persisted_groups.append(eg)
+    _keep_unprobed_policies(core, existing_groups, persisted_groups)
     # Individual-quota model locks outlive the probe until they expire: each moves to the pool that lists its model,
     # else to a one-model carrier entry that the provider summary ignores.
     carriers = []
@@ -335,14 +359,14 @@ def _merge_group_sample(core, p, result, *, cfg, ap, pid, now, threshold, exhaus
         for mid, until in (eg.get("exhausted_models") or {}).items():
             if not core._locked(eg, mid, None, now):
                 continue
-            tgt = next((g for g in persisted_groups if core.norm(mid) in {core.norm(x) for x in g.get("models") or []}), None)
+            tgt = next((g for g in persisted_groups if not g.get("unprobed") and core.norm(mid) in {core.norm(x) for x in g.get("models") or []}), None)
             if tgt is None:
                 tgt = {"name": mid, "models": [mid]}
                 carriers.append(tgt)
             tgt["exhausted_models"] = {**(tgt.get("exhausted_models") or {}), mid: until}
 
     best = _summarize_groups(core, persisted_groups, now)
-    st = best["status"]
+    st = best.get("status", "ok")
     r_at = best.get("exhausted_until") or best.get("resets_at")
 
     keep_prov_err, st = _preserve_provider_lock(
@@ -355,7 +379,9 @@ def _merge_group_sample(core, p, result, *, cfg, ap, pid, now, threshold, exhaus
     elif st == "low":
         worst = max(worst, 3)
 
-    fields = {"status": st, "groups": persisted_groups + carriers}
+    # Carriers precede policy-only groups so model lookup still finds individual locks.
+    fields = {"status": st, "groups": ([g for g in persisted_groups if not g.get("unprobed")]
+                                      + carriers + [g for g in persisted_groups if g.get("unprobed")])}
     clear = []
     for key in ("used_percent", "window"):
         if best.get(key) is None:
@@ -375,14 +401,15 @@ def _merge_group_sample(core, p, result, *, cfg, ap, pid, now, threshold, exhaus
         clear.extend(["exhausted_until", "status_note", "unparsed"])
 
     core.edit_provider(ap, pid, fields, now=now, clear_keys=clear)
-    usable = sum(1 for g in persisted_groups if g["status"] != "exhausted")
+    observed_groups = [g for g in persisted_groups if not g.get("unprobed")]
+    usable = sum(1 for g in observed_groups if g.get("status") != "exhausted")
     eff_reset = p["exhausted_until"] if keep_prov_err else r_at
     reset_msg = f", resets {eff_reset}" if (st == "exhausted" and eff_reset) else ""
-    bad = [g["name"] for g in persisted_groups if g["status"] != "ok"]
-    head = f"{pid}: {st} ({usable}/{len(persisted_groups)} groups usable{reset_msg})"
+    bad = [g["name"] for g in observed_groups if g.get("status") != "ok"]
+    head = f"{pid}: {st} ({usable}/{len(observed_groups)} groups usable{reset_msg})"
     emit(head, st != "ok" or bool(bad), head + (f" [not ok: {', '.join(bad)}]" if bad else ""))
     tally[st] = tally.get(st, 0) + 1
-    for g in persisted_groups:
+    for g in observed_groups:
         g_eff_reset = g.get("exhausted_until") or g.get("resets_at")
         details = []
         if g.get("used_percent") is not None and g.get("window") is not None:
@@ -391,7 +418,7 @@ def _merge_group_sample(core, p, result, *, cfg, ap, pid, now, threshold, exhaus
             details.append(f"resets {g_eff_reset}")
         detail = " (" + ", ".join(details) + ")" if details else ""
         ms = ", ".join(g.get("models") or [])
-        emit(f"  group {g['name']}: {g['status']}{detail} [{ms}]", False)
+        emit(f"  group {g['name']}: {g.get('status', 'ok')}{detail} [{ms}]", False)
     unmatched = result.get("unmatched") or []
     if unmatched:
         emit(f"  note: unmatched model names kept as-is: {', '.join(unmatched)}", False)
@@ -451,7 +478,7 @@ def _match_sample_groups(core, existing_groups, result, *, threshold, exhausted_
     persisted_groups = []
     for g in result["groups"]:
         prev_g = next(
-            (eg for eg in existing_groups if core.norm(eg.get("name")) == core.norm(g["name"])),
+            (eg for eg in existing_groups if not eg.get("unprobed") and core.norm(eg.get("name")) == core.norm(g["name"])),
             None,
         )
         if prev_g is None:
@@ -503,12 +530,14 @@ def _match_sample_groups(core, existing_groups, result, *, threshold, exhausted_
 
 def _preserve_provider_lock(core, p, existing_groups, persisted_groups, st, *, manual_reset, exhausted_threshold, now):
     keep_prov_err = False
+    existing_groups = [g for g in existing_groups if not g.get("unprobed")]
+    persisted_groups = [g for g in persisted_groups if not g.get("unprobed")]
     if _is_error_exhaustion(p):
         p_until = core.parse_time(p.get("exhausted_until"), now)
         if p_until and p_until > now:
             prev_by_name = {core.norm(eg.get("name")): eg for eg in existing_groups if eg.get("name")}
             all_zero = all(
-                g["status"] != "exhausted" and (
+                g.get("status") != "exhausted" and (
                     g.get("window") == "reset" or (
                         g.get("used_percent") is not None and float(g["used_percent"]) == 0.0
                     )
@@ -518,14 +547,14 @@ def _preserve_provider_lock(core, p, existing_groups, persisted_groups, st, *, m
             def _group_recovered(g):
                 prev_g = prev_by_name.get(core.norm(g["name"]))
                 pct = g.get("used_percent")
-                if (prev_g is None or g["status"] == "exhausted" or pct is None
+                if (prev_g is None or g.get("status") == "exhausted" or pct is None
                         or (manual_reset and float(pct) >= exhausted_threshold)):
                     return False
                 if prev_g.get("used_percent") is None:
                     # A group locked without usage data that the probe now shows usable has recovered.
                     return prev_g.get("status") == "exhausted"
                 return float(prev_g.get("used_percent") or 0) > 0 and _scope_recovered_in_probe(
-                    core, prev_g, g["status"], pct, g.get("window"), g.get("resets_at"), now
+                    core, prev_g, g.get("status", "ok"), pct, g.get("window"), g.get("resets_at"), now
                 )
 
             any_group_recovered = any(_group_recovered(g) for g in persisted_groups)
