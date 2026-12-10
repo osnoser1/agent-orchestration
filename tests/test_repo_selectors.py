@@ -127,7 +127,7 @@ class RepoSelectorTests(unittest.TestCase):
                 (("report", "--event", "test-event", "--kind", "resource-release", *common), "report once in es"),
                 (("scope", "--base", base, "--expect", "src/**"), "index.txt"),
                 (("policy", "--check"), "my-app"),
-                (("failure", "custom fault", "--ref", "PR-42", "--full", *common), "known:"),
+                (("failure", "custom fault", "--ref", "PR-42", "--role", "implementer", "--full", *common), "known:"),
             )
 
             def invoke(args, selector, path):

@@ -147,6 +147,7 @@ class TestRepoPolicy(_RepoPolicyFixture, unittest.TestCase):
                 orch.failure_cmd,
                 _Args(
                     message="pod evicted",
+                    role="implementer",
                     ref="PR-1",
                     known=None,
                     repo=None,
@@ -240,6 +241,7 @@ class TestRepoPolicy(_RepoPolicyFixture, unittest.TestCase):
             orch.failure_cmd,
             _Args(
                 message="registry 502",
+                role="implementer",
                 ref="PR-7",
                 known=None,
                 repo=self.repo,

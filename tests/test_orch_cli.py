@@ -89,7 +89,6 @@ class ActionableArgumentsTests(unittest.TestCase):
         commands = orch.build_parser()._command_parsers
         for command, flag, fallback in (
             ("select", "--role", orch.DEFAULT_SELECT_ROLE),
-            ("failure", "--role", orch.DEFAULT_REFUSAL_ROLE),
             ("land-check", "--merge-method", orch.DEFAULT_GITHUB_MERGE_METHOD),
             ("plan", "--outcome", orch.DEFAULT_PLAN_CLOSE_OUTCOME),
             ("review-round", "--result", orch.DEFAULT_REVIEW_RESULT),

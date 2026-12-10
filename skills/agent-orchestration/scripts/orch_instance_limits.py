@@ -146,8 +146,8 @@ def queue_action(core, a, hit):
 
 def active_role(core, path, assets, now, repo, ref):
     try:
-        roles = {role for other_repo, other_ref, role in _active_selections(core, path, assets, now)
-                 if (other_repo, other_ref) == (repo, ref)}
+        roles = [row.get("role") for (other_repo, other_ref, _), row in _active_selections(core, path, assets, now).items()
+                 if (other_repo, other_ref) == (repo, ref)]
     except (OSError, ValueError, RecursionError):
         return None
-    return next(iter(roles)) if len(roles) == 1 else None
+    return roles[0] if len(roles) == 1 and roles[0] in core.VALID_ROLES else None

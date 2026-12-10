@@ -53,7 +53,7 @@ Each gate's rules live in `references/verification.md` unless named otherwise.
 ## 6. Quota and failure handling
 - **Quota error**: run `scripts/orch.py exhaust` with selection arguments (reset parsing and scope in `references/quota-errors.md`), log `--outcome quota`, and follow its `action:` line through the recovery order in `references/harnesses.md`. For this conversation, use [self-recovery](references/orchestrator.md#orchestrators-own-quota).
 - **Known infrastructure failures or unstarted PR checks**: apply the [infra retry or merge-state check](references/verification.md#known-infrastructure-failures-and-unstarted-pr-checks).
-- **Other child failures**: run `scripts/orch.py failure "<error text>" --ref <item>` and follow its `action:` line ([failure handling](references/supervision.md#failure-mode-retries)).
+- **Other child failures**: follow [failure-mode retries](references/supervision.md#failure-mode-retries).
 - **Harness quirks or stalls**: follow the harness row in `references/harnesses.md`, `quirks` in `catalog.yaml`, and the supervision loop; log `stall` outcomes to the ledger.
 - **Friction**: `failure` logs its own `friction`. Log other failures via `references/improvement.md`.
 - **Manual fallback**: when the user reports facts probes cannot see (plan cancelled, renewal date, manual reset, preferences), update assets per `references/assets-updates.md`.

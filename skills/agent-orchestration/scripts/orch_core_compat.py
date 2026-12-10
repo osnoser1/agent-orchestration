@@ -371,7 +371,6 @@ _EXPORTS = (
         'escalate_cmd',
     )),
     ("_failure_module", "orch_failure", (
-        'DEFAULT_REFUSAL_ROLE',
         'RERUN_ACTION_TEXT',
     ), (
         'failure_cmd',

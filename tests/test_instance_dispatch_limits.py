@@ -322,20 +322,31 @@ class InstanceDispatchLimits(unittest.TestCase):
                 self.assertIn("--role reviewer", output)
                 self.assertIn("rerun orch.py select and log its new selection", output)
         self.log_select(role="implementer")
-        _, output = self.command("failure", "socket hang up", "--ref", "next", "--dry-run")
-        self.assertIn("--role <role-from-selection>", output)
 
-    def test_rate_limit_with_ambiguous_role_asks_for_the_selection_role(self):
+    def test_failure_with_ambiguous_role_asks_for_the_selection_role(self):
         self.log_select(role="reviewer")
         self.log_select(role="implementer")
-        rc, output = self.command("failure", "Too many requests: 40 requests per minute", "--ref", "next", "--dry-run")
-        self.assertEqual(rc, 1, output)
-        self.assertIn("rerun failure with --role set to the role recorded on the selection receipt", output)
-        self.assertNotIn("log: ", output)
+        for message in ("socket hang up", "Too many requests: 40 requests per minute"):
+            with self.subTest(message=message):
+                before = self.ledger.read_text()
+                rc, output = self.command("failure", message, "--ref", "next")
+                self.assertEqual(rc, 1, output)
+                self.assertIn("rerun failure with --role set to the role recorded on the selection receipt", output)
+                self.assertNotIn("log: ", output)
+                self.assertEqual(self.ledger.read_text(), before)
         rc, output = self.command("failure", "Too many requests: 40 requests per minute", "--ref", "next",
                                   "--role", "reviewer", "--dry-run")
         self.assertEqual(rc, 0, output)
         self.assertIn("--role reviewer", output)
+
+    def test_failure_does_not_infer_a_role_from_a_legacy_receipt_without_one(self):
+        self.receipt("select", "next", repo=self.root.name, omit=("role",))
+        before = self.ledger.read_text()
+        rc, output = self.command("failure", "unexpected worker exit", "--ref", "next")
+        self.assertEqual(rc, 1, output)
+        self.assertIn("rerun failure with --role", output)
+        self.assertNotIn("log: ", output)
+        self.assertEqual(self.ledger.read_text(), before)
 
     def test_failure_completion_releases_slot_and_retry_respects_competing_selection(self):
         self.log_select()

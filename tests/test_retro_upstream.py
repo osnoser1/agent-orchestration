@@ -90,8 +90,8 @@ class RetroComponentTests(_OrchCliFixture):
         self.cli(*args)
         self.cli(*args, "--component", "skill:sample-skill")
         self.cli(*args, "--component", "skill:../private", want=1)
-        self.cli("failure", "tool execution failed", "--ref", "task", "--repo", str(self.root))
-        self.cli("failure", "stop_reason: refusal", "--ref", "task", "--repo", str(self.root),
+        self.cli("failure", "tool execution failed", "--ref", "task", "--role", "implementer", "--repo", str(self.root))
+        self.cli("failure", "stop_reason: refusal", "--ref", "task", "--role", "reviewer", "--repo", str(self.root),
                  "--run-id", "refused", "--provider", "claudeAgent")
         self.assertEqual([row["component"] for row in self.rows()],
                          ["project", "skill:sample-skill", "skill:agent-orchestration", "skill:agent-orchestration"])

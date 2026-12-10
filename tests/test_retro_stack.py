@@ -353,7 +353,7 @@ class LedgerAndSupervisionTests(RetroWorkspace):
         self.git("remote", "add", "origin", "https://example.invalid/team/example.git")
         error = "unknown error with token=sensitive-value"
         for ref, problem in (("PR-7", error), ("PR-7", error), ("PR-8", error), ("PR-7", "different error")):
-            rc, out = self.orch("failure", problem, "--ref", ref)
+            rc, out = self.orch("failure", problem, "--ref", ref, "--role", "implementer")
             self.assertEqual(rc, 0, out)
             self.assertTrue(out.endswith("action: retry once\n"), out)
         self.assertNotIn("sensitive-value", self.ledger.read_text())

@@ -30,7 +30,7 @@ class OrchestrationRegressionTests(RetroWorkspace):
         )
         for provider, message in cases:
             with self.subTest(provider=provider, message=message):
-                args = ("failure", message, "--ref", message, "--provider", provider, "--known", ".*=>rerun")
+                args = ("failure", message, "--ref", message, "--role", "reviewer", "--provider", provider, "--known", ".*=>rerun")
                 rc, out = self.orch(*args, "--run-id", "first")
                 self.assertEqual(rc, 0, out)
                 self.assertIn("--failure-class refusal", out)
@@ -86,13 +86,13 @@ class OrchestrationRegressionTests(RetroWorkspace):
                          [("pool-a", "claude-sonnet-5-5", "anthropic", "retry"), ("pool-a", "claude-sonnet-5-5", "anthropic", "switch"),
                           ("pool-b", "gpt-6-2-sol", "openai", "stop")])
         self.assertTrue(all(r["error_excerpt"] for r in rows))
-        rc, out = self.orch("failure", "stop_reason: refusal", "--ref", "x", "--provider", "pool-a", "--model", "claude-sonnet-5-5",
+        rc, out = self.orch("failure", "stop_reason: refusal", "--ref", "x", "--role", "reviewer", "--provider", "pool-a", "--model", "claude-sonnet-5-5",
                             "--select", "--risk low")
         self.assertEqual(rc, 1, out)
         self.assertIn("--select must hold the original select arguments", out)
 
     def test_refusal_families_come_from_each_row(self):
-        base = ("--ref", "multi", "--known", ".*=>rerun")
+        base = ("--role", "reviewer", "--ref", "multi", "--known", ".*=>rerun")
         self.orch("log", "--event", "friction", "--category", "refusal", "--ref", "multi", "--note", "manual entry")
         rc, out = self.orch("failure", "finish_reason: content_filter", *base, "--provider", "pool-m", "--model", "gpt-6-2-sol",
                             "--run-id", "m1", "--full")
@@ -102,31 +102,31 @@ class OrchestrationRegressionTests(RetroWorkspace):
                             "--run-id", "m2", "--full")
         self.assertIn("families refused: 2/2", out)
         self.assertTrue(out.endswith("do not switch providers again\n"), out)
-        base = ("--ref", "opaque", "--known", ".*=>rerun")
+        base = ("--role", "reviewer", "--ref", "opaque", "--known", ".*=>rerun")
         for run, provider in (("o1", "pool-x"), ("o2", "pool-x"), ("o3", "pool-y"), ("o4", "pool-y")):
             out = self.orch("failure", "code: content_policy_violation", *base, "--provider", provider, "--run-id", run, "--full")[1]
         self.assertIn("families refused: 0/2; unattributed refusals: 4", out)
         self.assertIn("--exclude-provider pool-x --exclude-provider pool-y", out)
 
     def test_refusal_excludes_an_instance_named_unknown(self):
-        base = ("--ref", "named", "--known", ".*=>rerun", "--model", "gpt-6-2-sol")
+        base = ("--role", "reviewer", "--ref", "named", "--known", ".*=>rerun", "--model", "gpt-6-2-sol")
         for run in ("u1", "u2"):
             out = self.orch("failure", "finish_reason: content_filter", *base, "--provider", "unknown", "--run-id", run)[1]
         self.assertIn("--role reviewer --exclude-provider unknown, then", out)
-        base = ("--ref", "absent", "--known", ".*=>rerun", "--model", "gpt-6-2-sol")
+        base = ("--role", "reviewer", "--ref", "absent", "--known", ".*=>rerun", "--model", "gpt-6-2-sol")
         for run in ("n1", "n2"):
             out = self.orch("failure", "finish_reason: content_filter", *base, "--run-id", run)[1]
         self.assertNotIn("--exclude-provider", out)
         self.assertIsNone(self.rows()[-1]["provider"])
 
     def test_refusal_reads_legacy_rows_without_a_provider(self):
-        rc, out = self.orch("failure", "finish_reason: content_filter", "--ref", "seed", "--model", "gpt-6-2-sol", "--run-id", "s")
+        rc, out = self.orch("failure", "finish_reason: content_filter", "--ref", "seed", "--role", "reviewer", "--model", "gpt-6-2-sol", "--run-id", "s")
         repo = self.rows()[-1]["repo"]
         legacy = {"event": "friction", "category": "refusal", "repo": repo, "ref": "legacy", "role": "reviewer",
                   "provider": "unknown", "family": "openai", "run_id": "old-1", "note": "provider refused the task"}
         with open(self.ledger, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(legacy) + "\n")
-        base = ("failure", "finish_reason: content_filter", "--ref", "legacy", "--model", "gpt-6-2-sol", "--full")
+        base = ("failure", "finish_reason: content_filter", "--ref", "legacy", "--role", "reviewer", "--model", "gpt-6-2-sol", "--full")
         rc, out = self.orch(*base, "--run-id", "old-1")
         self.assertEqual(rc, 0, out)
         self.assertEqual(len([r for r in self.rows() if r.get("ref") == "legacy"]), 1)
@@ -154,7 +154,7 @@ class OrchestrationRegressionTests(RetroWorkspace):
         self.assertIn("earlier refusals on this instance: 1/1", out)
 
     def test_refusal_run_id_is_idempotent(self):
-        base = ("failure", "finish_reason: content_filter", "--ref", "repeat", "--known", ".*=>rerun")
+        base = ("failure", "finish_reason: content_filter", "--ref", "repeat", "--role", "reviewer", "--known", ".*=>rerun")
         rc, out = self.orch(*base, "--provider", "pool-a", "--model", "gpt-6-2-sol", "--run-id", "r1")
         self.assertEqual(rc, 0, out)
         before = len(self.rows())
@@ -163,7 +163,7 @@ class OrchestrationRegressionTests(RetroWorkspace):
         self.assertTrue(out.endswith("error: run r1 already recorded for pool-a\naction: rerun failure with a new --run-id\n"), out)
         self.assertEqual(len(self.rows()), before)
         # Different provider and text that is not a refusal for it: still the recorded run ID, so error, no write.
-        rc, out = self.orch("failure", "stop_reason: refusal plus other words", "--ref", "repeat", "--known", ".*=>rerun",
+        rc, out = self.orch("failure", "stop_reason: refusal plus other words", "--ref", "repeat", "--role", "reviewer", "--known", ".*=>rerun",
                             "--provider", "pool-b", "--model", "gpt-6-2-sol", "--run-id", "r1")
         self.assertEqual(rc, 1, out)
         self.assertTrue(out.endswith("error: run r1 already recorded for pool-a\naction: rerun failure with a new --run-id\n"), out)
@@ -189,13 +189,13 @@ class OrchestrationRegressionTests(RetroWorkspace):
         self.git("init", "-q", cwd=repo)
         subprocess.run(["git", "remote", "add", "origin", os.fsencode(str(self.root)) + b"/caf\xe9.git"], cwd=repo, check=True)
         for extra in ((), ("--run-id", "r1")):
-            rc, out = self.orch("failure", "Connection refused", "--ref", "odd", "--repo", str(repo), *extra)
+            rc, out = self.orch("failure", "Connection refused", "--ref", "odd", "--role", "implementer", "--repo", str(repo), *extra)
             self.assertNotIn("Traceback", out)
             self.assertIn("action:", out.splitlines()[-1])
 
     def test_refusal_exclusions_are_capped(self):
         self.assets.write_text("preferences: {refusal: {retries: 0}}\n")
-        base = ("--ref", "many", "--known", ".*=>rerun", "--model", "gpt-6-2-sol")
+        base = ("--role", "reviewer", "--ref", "many", "--known", ".*=>rerun", "--model", "gpt-6-2-sol")
         for n in range(11):
             out = self.orch("failure", "finish_reason: content_filter", *base, "--provider", f"pool-{n:02d}", "--run-id", f"r{n}")[1]
         self.assertIn("rerun this failure call with the same --run-id and --full to print the select command "
@@ -207,7 +207,7 @@ class OrchestrationRegressionTests(RetroWorkspace):
 
     def test_refusal_policy_keys(self):
         self.assets.write_text("preferences: {refusal: {retries: 0, reword_first: false, max_families: 3}}\n")
-        base = ("--ref", "item", "--known", ".*=>rerun")
+        base = ("--role", "reviewer", "--ref", "item", "--known", ".*=>rerun")
         out = self.orch("failure", "code: content_policy_violation", *base, "--provider", "pool-a", "--model", "claude-sonnet-5-5", "--run-id", "a")[1]
         self.assertIn("--exclude-provider pool-a", out)
         out = self.orch("failure", "code: content_policy_violation", *base, "--provider", "pool-b", "--model", "gpt-6-2-sol", "--run-id", "b")[1]
@@ -215,22 +215,22 @@ class OrchestrationRegressionTests(RetroWorkspace):
         out = self.orch("failure", "code: content_policy_violation", *base, "--provider", "pool-c", "--model", "gemini-4-neon", "--run-id", "c")[1]
         self.assertIn("report the refusals from 3 families", out)
         self.assets.write_text("preferences: {refusal: {reword_first: false, max_families: 1}}\n")
-        base = ("--ref", "other", "--known", ".*=>rerun", "--provider", "pool-a", "--model", "claude-sonnet-5-5")
+        base = ("--role", "reviewer", "--ref", "other", "--known", ".*=>rerun", "--provider", "pool-a", "--model", "claude-sonnet-5-5")
         self.assertIn(": repeat the same brief;", self.orch("failure", "code: content_policy_violation", *base, "--run-id", "a")[1])
         self.assertIn("report the refusals from 1 families", self.orch("failure", "code: content_policy_violation", *base, "--run-id", "b")[1])
 
     def test_failure_excerpt_redaction_and_friction_categories(self):
         message = "\n  \nConnection refused at /private/checkout.py with Bearer fake-value\nextra line"
-        rc, out = self.orch("failure", message, "--ref", "task")
+        rc, out = self.orch("failure", message, "--ref", "task", "--role", "implementer")
         self.assertEqual(rc, 0, out)
         row = self.rows()[-1]
         self.assertIn("<path>", row["error_excerpt"])
         for private in ("private", "checkout.py", "fake-value", "extra line"):
             self.assertNotIn(private, row["error_excerpt"])
-        rc, out = self.orch("failure", "runner vanished", "--known", "vanished=>rerun", "--ref", "infra")
+        rc, out = self.orch("failure", "runner vanished", "--known", "vanished=>rerun", "--ref", "infra", "--role", "implementer")
         self.assertEqual(rc, 0, out)
         self.assertEqual(self.rows()[-1]["category"], "no-ops")
-        self.assertEqual(self.orch("failure", "tool call failed " + "word " * 40, "--ref", "tool")[0], 0)
+        self.assertEqual(self.orch("failure", "tool call failed " + "word " * 40, "--ref", "tool", "--role", "implementer")[0], 0)
         self.assertEqual(self.rows()[-1]["category"], "tool-economy")
         self.assertEqual(len(self.rows()[-1]["error_excerpt"]), 160)
         opts = ("log", "--event", "friction", "--repo", "sample", "--ref", "task", "--note", "example")

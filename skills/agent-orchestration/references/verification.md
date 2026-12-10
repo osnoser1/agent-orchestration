@@ -57,7 +57,7 @@ Send any follow-up fixes to the implementing child via the harness's continue me
 
 When a test run, CI check, or git/forge command fails, or a PR waits on required checks while none has started, classify the state before investigating code or waiting:
 
-- **Infrastructure classification**: look for a transient forge or registry connection failure, a lost or preempted CI runner, or a [known failure signature](repo-policy.md#typed-fields). Run `orch.py failure "<error>"` for classification and follow its `action:` line.
+- **Infrastructure classification**: look for a transient forge or registry connection failure, a lost or preempted CI runner, or a [known failure signature](repo-policy.md#typed-fields). Follow [failure-mode retries](supervision.md#failure-mode-retries) for classification and recovery.
 - **One infrastructure retry**: for an infrastructure failure, apply the named repo remedy or rerun once using the harness’s CI rerun or a foreground command. Diagnose other failures directly.
 - **Escalate on repeat**: if the check fails a second time after the single rerun, treat it as a real failure and diagnose the logs and code.
 - **Unstarted PR checks**: read the PR's merge state first (`gh pr view <n> --json mergeable,mergeStateStatus` on GitHub). On `CONFLICTING` or `DIRTY`, the forge cannot build the test merge commit, so `pull_request` workflows never start; send the implementing child a continue message to rebase onto the current base branch, revalidate, and push.
