@@ -30,6 +30,33 @@ class ReviewConvergenceTests(RetroWorkspace):
                  "-c", "core.hooksPath=/dev/null", "commit", "--date", NOW, "-m", text, cwd=checkout)
         return self.git("rev-parse", "HEAD", cwd=checkout)
 
+    def test_land_check_holds_a_repo_override_that_hides_recorded_findings(self):
+        checkout = self.review_checkout()
+        (checkout / "AGENTS.md").write_text("## Orchestration\n- Repo-name: example-app\n")
+        self.assets.write_text("preferences: {ledger: {repo_aliases: {old-app: example-app, other: other-app}}}\n")
+        base = self.review_commit(checkout, "base")
+        head = self.review_commit(checkout, "change")
+        rc, out = self.orch("review-round", "--repo-dir", checkout, "--ref", "EX-1", "--run-id", "review-1",
+                            "--result", "findings", "--finding-class", "security",
+                            "--base", base, "--head", head, "--evidence", "unit:passed")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.rows()[0]["repo"], "example-app")
+
+        for risk in ("low", "medium", "high"):
+            land = ("land-check", "--repo", checkout, "--ref", "EX-1", "--risk", risk)
+            with self.subTest(risk=risk):
+                baseline = self.orch(*land)
+                self.assertEqual(baseline[0], 3)
+                self.assertEqual(self.orch(*land, "--repo-name", "old-app"), baseline)
+                rc, out = self.orch(*land, "--repo-name", "other")
+                self.assertEqual(rc, 3, out)
+                actions = [line for line in out.splitlines() if line.startswith("action:")]
+                self.assertEqual(len(actions), 1, out)
+                self.assertIn("--repo-name other", actions[0])
+                self.assertIn("checkout Repo-name example-app", actions[0])
+                self.assertIn("use --repo-name=example-app", actions[0])
+                self.assertEqual(self.orch(*land, "--repo-name=example-app"), baseline)
+
     def test_review_evidence_pins_range_and_names_the_tree_diff_after_an_amend(self):
         checkout = self.review_checkout()
         base = self.review_commit(checkout, "base")
