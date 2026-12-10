@@ -290,7 +290,7 @@ class RetroUpstreamTests(_OrchCliFixture):
 
     def test_other_repository_names_are_allowed(self):
         module = orch._sibling_module("orch_retro_upstream")
-        for name in ("team/demo-app.github.io", "team/demo-app.js"):
+        for name in ("https://github.com/team/demo-app.github.io", "https://github.com/team/demo-app.js"):
             with self.subTest(name=name):
                 module._check_consumer_refs(orch, self.ledger, "team/demo-app", TARGET, "clean", name, {})
 
