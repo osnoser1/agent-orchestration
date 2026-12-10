@@ -1,0 +1,4 @@
+preferences:
+  ledger:
+    repo_aliases:
+      old-app: example-app

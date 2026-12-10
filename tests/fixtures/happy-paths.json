@@ -19,6 +19,13 @@
       }
     },
     {
+      "steps": {
+        "land-check-with-repo-alias": [
+          {"orch": ["land-check", "--repo-dir", "gate-repo-identity", "--repo-name", "old-app", "--ref", "EX-1", "--risk", "low", "--assets", "gate-repo-identity/pools.yaml"], "response": "action: land now"}
+        ]
+      }
+    },
+    {
       "git": true,
       "checkout_remote": "https://forge.example/test/checkout.git",
       "checkout_default_branch": true,
