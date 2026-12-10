@@ -454,7 +454,7 @@ def _ledger_and_policy_options(core, n, p):
         p.add_argument("--paths", action="extend", nargs="*", metavar="PATH", help="repo-relative finding paths for --dispatch (empty for pathless findings)")
         p.add_argument("--issue-body", metavar="FILE", help="Markdown for --dispatch or --upstream (see references/improvement.md)")
         p.add_argument("--owner-approved", metavar="EVIDENCE-REF",
-                       help="record an explicitly approved owner-decision dispatch against the daily cap")
+                       help="record the owner's approval reference for an owner-decision dispatch")
         p.add_argument("--claim", metavar="ID", help="active session's retro claim")
         p.add_argument("--severity", choices=core.SEVERITIES, help="priority for a new --file reservation")
         filing = p.add_mutually_exclusive_group()

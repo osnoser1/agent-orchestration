@@ -19,6 +19,13 @@
       }
     },
     {
+      "steps": {
+        "land-check-with-repo-alias": [
+          {"orch": ["land-check", "--repo-dir", "gate-repo-identity", "--repo-name", "old-app", "--ref", "EX-1", "--risk", "low", "--assets", "gate-repo-identity/pools.yaml"], "response": "action: land now"}
+        ]
+      }
+    },
+    {
       "git": true,
       "checkout_remote": "https://forge.example/test/checkout.git",
       "checkout_default_branch": true,
@@ -88,7 +95,7 @@
     {
       "steps": {
         "retro-owner-approved": [
-          {"orch": ["retro-check", "--repo", "example-retro", "--repo-dir", "retro-owner-approved", "--ledger", "retro-owner-approved.jsonl", "--dispatch", "#21", "--owner-approved", "decision-42", "--now", "2026-11-20T21:00:00Z"], "response": "action: dispatch #21 (1/3 for example-retro in 24 h); lane owner-decision; follow the owner's authorization; run `make verify-retro` on the final revision before landing"}
+          {"orch": ["retro-check", "--repo", "example-retro", "--repo-dir", "retro-owner-approved", "--ledger", "retro-owner-approved.jsonl", "--dispatch", "#21", "--owner-approved", "decision-42", "--now", "2026-11-20T21:00:00Z"], "response": "action: dispatch #21 (P0, exempt from the daily cap); lane owner-decision; follow the owner's authorization; run `make verify-retro` on the final revision before landing"}
         ]
       }
     }

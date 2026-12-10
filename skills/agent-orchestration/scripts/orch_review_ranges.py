@@ -380,7 +380,7 @@ def _landing_delta_reviews(core, rows, matching, options, rebase_errors):
 
 
 def _landing_review(core, a, repo_dir, rows, options, *, allow_empty=False, local_tip=None, local_remote=None,
-                    rebase_errors, repo, ref, rebase_author):
+                    rebase_errors, repo, fixed_repo, ref, rebase_author):
     for row in rows:
         _check_review_range_keys(core, row)
     bound = [(i, row) for i, row in enumerate(rows, 1) if row.get("base")]
@@ -429,13 +429,13 @@ def _landing_review(core, a, repo_dir, rows, options, *, allow_empty=False, loca
             equivalent_ranges.add(examined)
         matching.append((n, row))
     return _landing_matched_review(
-        core, a, repo_dir, rows, options, local_tip, local_remote, rebase_errors, repo, ref, rebase_author,
+        core, a, repo_dir, rows, options, local_tip, local_remote, rebase_errors, repo, fixed_repo, ref, rebase_author,
         bound, base, head, matches_range, matching, exact, equivalent_ranges, last_range, invalid_match,
     )
 
 
 def _landing_matched_review(
-    core, a, repo_dir, rows, options, local_tip, local_remote, rebase_errors, repo, ref, rebase_author,
+    core, a, repo_dir, rows, options, local_tip, local_remote, rebase_errors, repo, fixed_repo, ref, rebase_author,
     bound, base, head, matches_range, matching, exact, equivalent_ranges, last_range, invalid_match,
 ):
     if local_tip and not exact:
@@ -458,6 +458,9 @@ def _landing_matched_review(
     if invalid_match:
         raise ValueError(f"re-review the full range {base}..{head}; {invalid_match}")
     if not bound:
+        if fixed_repo:
+            raise ValueError(f"record a full review of {base}..{head} for ledger repository {repo}; "
+                             f"if already recorded under another name, map it to {repo} in preferences.ledger.repo_aliases")
         raise ValueError(f"record a full review of {base}..{head}; if already recorded, pass --repo-name or set Repo-name")
     prior = next((row for n, row in reversed(bound) if n not in rebase_errors
                   and row["base"] == base and row.get("dirty") is False and core._review_commit(repo_dir, row.get("head"))), None)
