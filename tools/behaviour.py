@@ -174,6 +174,8 @@ def replay_rows(case, skill, inputs, cli=call_orch, *, extra_inputs=None):
         if extra_inputs is not None and extra_inputs.is_dir():
             shutil.copytree(extra_inputs, cwd, dirs_exist_ok=True)
         env = fixture_env(cwd)
+        if case.get("fixture_bin"):
+            env["PATH"] = str(cwd / case["fixture_bin"]) + os.pathsep + env["PATH"]
         if case.get("git"):
             checkout_dir = cwd / case.get("checkout_dir", "checkout")
             base, head = fixture_checkout(checkout_dir, env)

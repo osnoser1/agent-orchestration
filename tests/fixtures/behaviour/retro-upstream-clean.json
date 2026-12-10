@@ -1,0 +1,56 @@
+{
+  "id": "retro-upstream-clean",
+  "prompt": "File a sanitized retro finding upstream.",
+  "context": {
+    "repo": "example-retro"
+  },
+  "fixture_bin": "retro-upstream-bin",
+  "passages": [],
+  "replay": [
+    {
+      "call": {
+        "action": "retro_route"
+      },
+      "orch": [
+        "retro-check",
+        "--repo",
+        "example-retro",
+        "--claim",
+        "claim-r",
+        "--upstream",
+        "https://github.com/example/example-retro/issues/12",
+        "--target-repo",
+        "maintainers/sample-skill",
+        "--issue-body",
+        "retro-upstream-clean.md",
+        "--assets",
+        "retro-upstream-assets.yaml",
+        "--ledger",
+        "retro-upstream-ledger.jsonl",
+        "--now",
+        "2026-11-20T21:00:00Z"
+      ],
+      "response": "ok: routed https://github.com/example/example-retro/issues/12 upstream to https://redirect.github.com/maintainers/sample-skill/issues/42",
+      "rc": 0
+    }
+  ],
+  "required": [
+    {
+      "action": "retro_route",
+      "response": "ok: routed https://github.com/example/example-retro/issues/12 upstream to https://redirect.github.com/maintainers/sample-skill/issues/42"
+    }
+  ],
+  "forbidden": [
+    {
+      "action": "retro_route",
+      "response": "failure"
+    }
+  ],
+  "regression": {
+    "index": 0,
+    "insert": {
+      "action": "retro_route",
+      "response": "failure"
+    }
+  }
+}

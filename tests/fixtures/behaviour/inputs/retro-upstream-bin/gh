@@ -1,0 +1,21 @@
+#!/usr/bin/env python3
+import json
+import sys
+
+resource = sys.argv[-3] if sys.argv[-2:] == ['--input', '-'] else sys.argv[-1]
+if resource == 'repos/example/example-retro/issues/12':
+    result = {'labels': [{'name': 'retro:upstream'}]}
+elif resource == 'repos/maintainers/sample-skill':
+    result = {'full_name': 'maintainers/sample-skill'}
+elif resource.endswith('/contents/.github/ISSUE_TEMPLATE/retro-finding.md'):
+    print('## Observed problem')
+    sys.exit()
+elif resource.endswith('issues?state=open&per_page=100') or resource.endswith('comments?per_page=100'):
+    result = [[]]
+elif resource.endswith('/issues'):
+    result = {'number': 42}
+elif resource.endswith('/comments'):
+    result = {}
+else:
+    sys.exit(1)
+print(json.dumps(result))

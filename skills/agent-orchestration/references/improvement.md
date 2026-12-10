@@ -82,7 +82,7 @@ Assess these categories when grouping upstream findings:
 - **Missing harness quirk**: undocumented CLI flag, option key, or behavior in `references/harnesses.md`.
 - **Unrated model**: model missing scores or outdated benchmark data — open a PR updating `skills/agent-orchestration/catalog.yaml` with `python3 skills/agent-orchestration/scripts/orch.py check` passing.
 
-Summarize relevant ledger evidence in the draft using the issue template's privacy guidance. Keep the consumer repository name, links, paths, and raw ledger text in the local tracking issue.
+Summarize relevant ledger evidence in the draft using the issue template's privacy guidance. Keep the consumer repository name, links, paths, and raw ledger text in the local tracking issue. If `retro-check` identifies a consumer reference in the upstream draft, remove the named span and rerun the command.
 
 Answer the template's **Generality** question with the rule for other provider and subscription mixes. Use placeholders for accounts and plans.
 
