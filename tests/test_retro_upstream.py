@@ -276,7 +276,7 @@ class RetroUpstreamTests(_OrchCliFixture):
         self.cli(*args, "--rows", "3", "--severity", "P1")
         self.cli(*args, "--issue", "https://github.com/private/private-app/issues/34")
         self.assertEqual(self.rows()[-1]["event"], "filing")
-        for span in ("private/private-app", "someone/old-consumer#4", "github.com/any/private-app"):
+        for span in ("private/private-app#34", "someone/old-consumer#4", "github.com/any/private-app"):
             with self.subTest(span=span):
                 self.body.write_text(f"# retro: Fix routing\n\n## Observed problem\n\n{span}\n", encoding="utf-8")
                 self.assertIn(f"remove {span}", self.route("--issue-body", self.body, want=1))
@@ -301,6 +301,41 @@ class RetroUpstreamTests(_OrchCliFixture):
                                         "\x1b[31mteam/demo-app#12\x00", {})
         self.assertNotIn("\x1b", str(caught.exception))
         self.assertNotIn("\x00", str(caught.exception))
+
+    def test_unowned_names_only_match_explicit_github_references(self):
+        module = orch._sibling_module("orch_retro_upstream")
+        self.seed(*({"event": "friction", "repo": name, "note": "example"}
+                    for name in ("scripts", "plans", "app", "docs", "")))
+        aliases = {"automation": "app"}
+        for text in ("skills/agent-orchestration/scripts/orch.py", "src/app", "home/automation",
+                     "~/.config/agent-orchestration/plans/", "python3 skills/agent-orchestration/scripts/orch.py check",
+                     "docs/testing/readme.md", "maintainers/sample-skill#3"):
+            with self.subTest(clean=text):
+                module._check_consumer_refs(orch, self.ledger, "team/demo-app", TARGET, "clean", text, aliases)
+        for name in ("scripts", "plans", "app", "docs", "automation"):
+            for text in (f"github.com/anyone/{name}", f"anyone/{name}#3", f"anyone/{name}@1a2b3c4"):
+                with self.subTest(reference=text), self.assertRaises(ValueError) as caught:
+                    module._check_consumer_refs(orch, self.ledger, "team/demo-app", TARGET, "clean", text, aliases)
+                self.assertIn("ledger entry: " + ("app" if name == "automation" else name), str(caught.exception))
+        for prefix in ("www.github.com/", "redirect.github.com/", "api.github.com/repos/",
+                       "raw.githubusercontent.com/", "git@github.com:"):
+            with self.subTest(prefix=prefix), self.assertRaises(ValueError):
+                module._check_consumer_refs(orch, self.ledger, "team/demo-app", TARGET, "clean",
+                                            prefix + "anyone/scripts", aliases)
+
+    def test_markdown_underscores_wiki_and_control_characters(self):
+        module = orch._sibling_module("orch_retro_upstream")
+        self.seed({"event": "friction", "repo": "private-org/private-app", "note": "example"})
+        for text in ("__team/demo-app__", "__private-org/private-app__", "__private-org/private-app#3__",
+                     "__https://github.com/private-org/private-app__", "team/demo-app.wiki",
+                     "github.com/private-org/private-app.wiki.git"):
+            with self.subTest(reference=text), self.assertRaises(ValueError):
+                module._check_consumer_refs(orch, self.ledger, "team/demo-app", TARGET, "clean", text, {})
+        with self.assertRaises(ValueError) as caught:
+            module._check_consumer_refs(orch, self.ledger, "team/demo-app", TARGET, "clean",
+                                        "\u0085\u202e\u2066team/demo-app#3\u009f\u202a\u2069", {})
+        for char in "\u0085\u009f\u202a\u202e\u2066\u2069":
+            self.assertNotIn(char, str(caught.exception))
 
     def test_auto_filing_refuses_an_unreadable_private_terms_list(self):
         self.write_assets(f"  retro: {{upstream_auto: [{TARGET}]}}\n")
