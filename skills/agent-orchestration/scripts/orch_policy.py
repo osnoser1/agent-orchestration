@@ -45,7 +45,7 @@ def _signal_map(core, value):
 
 
 def _project_options(core, repo_dir=None):
-    root = os.path.expanduser(repo_dir) if repo_dir else core._default_repo_dir()
+    root = core._default_repo_dir(repo_dir)
     fields = _load_repo_policy(core, root, check_fs=False)["parsed"]
     return {key: val for key, val in fields.items() if val is not None}
 
@@ -268,6 +268,7 @@ def policy_cmd(core, a):
         print(f"error: repo directory not found: {repo_dir}")
         print("error: 1 problem(s); action: proceed with skill defaults and pass an existing path with --repo DIR")
         return 1
+    repo_dir = core._default_repo_dir(repo_dir)
     ap = core._opt_str(a, "assets") or core.def_assets()
     if (input_tokens := core._opt_int(a, "context_tokens")) is not None:
         return _context_refresh_action(core, a, repo_dir, ap, input_tokens)

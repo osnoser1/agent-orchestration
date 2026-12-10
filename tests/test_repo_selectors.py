@@ -15,6 +15,32 @@ ORCH = Path(__file__).resolve().parents[1] / "skills/agent-orchestration/scripts
 
 
 class RepoSelectorTests(unittest.TestCase):
+    def test_production_policy_is_enforced_from_subdirectory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            env = behaviour.fixture_env(root)
+            checkout = root / "checkout"
+            checkout.mkdir()
+            (checkout / "AGENTS.md").write_text("## Orchestration\n\n- Prod: prod.example\n", encoding="utf-8")
+            behaviour.fixture_checkout(checkout, env)
+            nested = checkout / "nested"
+            nested.mkdir()
+            args = ("prod-check", "--target", "prod.example", "--now", "2026-11-20T21:00:00Z")
+            def invoke(path):
+                return run_cli(ORCH, *args, "--repo-dir", str(path), cwd=root, env=env, capture_output=True, text=True)
+            direct = invoke(checkout)
+            self.assertEqual(direct.returncode, 3, direct.stdout + direct.stderr)
+            self.assertIn("wait for the carrying PR", direct.stdout)
+            child = invoke(nested)
+            self.assertEqual((child.returncode, child.stdout), (direct.returncode, direct.stdout))
+
+            (checkout / "AGENTS.md").unlink()
+            missing = invoke(nested)
+            self.assertEqual(missing.returncode, 3, missing.stdout + missing.stderr)
+            (checkout / "AGENTS.md").write_bytes(b"\xff")
+            unreadable = invoke(nested)
+            self.assertEqual(unreadable.returncode, 3, unreadable.stdout + unreadable.stderr)
+
     def test_all_checkout_commands_accept_repo_dir(self):
         parsers = orch.build_parser()._command_parsers
         expected = {
@@ -114,6 +140,8 @@ class RepoSelectorTests(unittest.TestCase):
                 "## Orchestration\n\n- Repo-name: my-app\n- Prod: prod.example\n"
                 "- Owner-language: es\n- Report-acks: true\n- Known failures: /custom fault/ => rerun\n", encoding="utf-8")
             base, _ = behaviour.fixture_checkout(checkout, env)
+            nested = checkout / "nested"
+            nested.mkdir()
             state_dir = root / "state"
             env["AGENT_ORCHESTRATION_ASSETS"] = str(state_dir / "assets.yaml")
             ledger = state_dir / "ledger.jsonl"
@@ -142,6 +170,9 @@ class RepoSelectorTests(unittest.TestCase):
                     direct = invoke(args, "--repo", checkout)
                     self.assertIn(decision, direct[1])
                     self.assertNotIn(b"checkout-unreadable", direct[3])
+                    if args[0] in ("prod-check", "policy", "report", "failure"):
+                        nested_result = invoke(args, "--repo-dir", nested)
+                        self.assertEqual(nested_result[:3], direct[:3])
                     for option in ("--repo", "--repo-dir"):
                         paths = ("~/checkout",)
                         if args[0] != "land-check":

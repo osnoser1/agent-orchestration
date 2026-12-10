@@ -87,6 +87,8 @@ def prod_check_cmd(core, a):
     gate = core._Gate(a, "prod-check", a.target, root=repo_dir)
     if not os.path.isdir(repo_dir):
         return gate.hold("checkout-unreadable", "hold production changes; pass an existing checkout with --repo")
+    repo_dir = core._default_repo_dir(repo_dir)
+    gate.root = repo_dir
     incident = (a.active_incident or "").strip()
     if a.active_incident is not None and not incident:
         core._action("provide the active incident ID with --active-incident or omit the flag")
@@ -95,8 +97,11 @@ def prod_check_cmd(core, a):
     if a.observation_until is not None and not until:
         core._action("pass an ISO timestamp with a UTC offset to --observation-until")
         return 1
-    loaded = core._load_repo_policy(repo_dir, check_fs=False)
+    loaded = core._load_repo_policy(repo_dir, check_fs=False, decode_errors="strict")
     policy = {k: v for k, v in loaded["parsed"].items() if v is not None}
+    if not loaded["found"]:
+        print("error: add a repository orchestration policy before classifying this target")
+        return gate.hold("prod-policy", core._orch_command(a, "prod-check", "--target", a.target, "--repo-dir", repo_dir))
     if loaded["errors"]:
         return gate.hold("prod-policy", "repair repo policy with orch.py policy --check before classifying this target")
     gate.inputs = {"policy": policy.get("Prod", [])}
