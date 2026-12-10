@@ -492,7 +492,7 @@ def model_group(p, mid, model_obj=None):
         return None
     keys = _model_keys(mid, model_obj)
     for g in groups:
-        if not isinstance(g, dict):
+        if not isinstance(g, dict) or g.get("unprobed"):
             continue
         models = g.get("models")
         if isinstance(models, list) and models:

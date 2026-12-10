@@ -109,3 +109,50 @@ class UnprobedPolicyTest(unittest.TestCase):
         self.assertTrue(any(g.get("unprobed") for g in self.pool()["groups"]))
         self.assertEqual(self.pool()["status"], "exhausted")
         self.assertTrue(self.pool().get("exhausted_until"))
+
+    def test_filtered_probe_keeps_other_group_quota_and_policy(self):
+        self.setup_assets(group=True)
+        with self.assets.open("a") as stream:
+            stream.write("      - name: Claude and GPT models\n        models: [claude-sonnet-5-5]\n        status: exhausted\n        exhausted_until: '2026-11-21T00:00:00Z'\n        policy: preserve\n")
+        self.sample()
+        self.probe()
+        result = self.select("claude-sonnet-5-5")
+        self.assertEqual(result.returncode, 4, result.stdout + result.stderr)
+        self.assertIn("action: hold", result.stdout)
+
+    def test_unprobed_policy_falls_back_to_low_provider(self):
+        self.setup_assets(policy="normal")
+        self.sample()
+        for bucket in self.groups[0]["buckets"]:
+            bucket["remaining_fraction"] = 0.1
+        self.usage.write_text(json.dumps(self.data))
+        self.probe(3)
+        result = self.run_orch("select", "--complexity", "standard", "--risk", "low", "--available", "antigravity:gemini-4-argon", "--fail-on-low")
+        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+
+    def test_unprobed_model_exhaust_does_not_write_policy_group(self):
+        for message in ("quota reached resets in 2 hours", "individual quota reached resets in 2 hours"):
+            with self.subTest(message=message):
+                self.setup_assets(policy="avoid")
+                self.sample()
+                self.probe()
+                result = self.run_orch("exhaust", "antigravity", message, "--model", "gemini-4-argon")
+                for group in self.pool()["groups"]:
+                    if group.get("unprobed"):
+                        self.assertNotIn("exhausted_models", group)
+                        self.assertNotIn("status", group)
+                self.assertIn(result.returncode, (0, 1), result.stdout + result.stderr)
+                self.probe()
+                self.assertNotIn("dispatch antigravity/", self.select("gemini-4-argon").stdout)
+
+    def test_policy_on_individual_lock_carrier_survives_probe(self):
+        self.setup_assets(policy="avoid")
+        with self.assets.open("a") as stream:
+            stream.write("        exhausted_models: {gemini-4-argon: '2026-11-21T00:00:00Z'}\n")
+        self.sample()
+        self.probe()
+        result = self.run_orch("exhaust", "antigravity", "individual quota reached resets in 2 hours", "--model", "gemini-4-argon")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.probe()
+        self.assertIn("avoid", [g.get("policy") for g in self.pool()["groups"]])
+        self.assertNotIn("dispatch antigravity/", self.select("gemini-4-argon").stdout)

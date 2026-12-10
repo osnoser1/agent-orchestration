@@ -348,10 +348,10 @@ def _merge_group_sample(core, p, result, *, cfg, ap, pid, now, threshold, exhaus
 
     if cfg.get("group"):
         for eg in existing_groups:
-            if id(eg) not in matched_ids and not eg.get("unprobed") and "policy" not in eg:
+            if id(eg) not in matched_ids and not eg.get("unprobed"):
                 eg.setdefault("status", "ok")
                 persisted_groups.append(eg)
-    _keep_unprobed_policies(core, existing_groups, persisted_groups)
+    _keep_unprobed_policies(core, all_groups, persisted_groups)
     # Individual-quota model locks outlive the probe until they expire: each moves to the pool that lists its model,
     # else to a one-model carrier entry that the provider summary ignores.
     carriers = []
@@ -362,6 +362,8 @@ def _merge_group_sample(core, p, result, *, cfg, ap, pid, now, threshold, exhaus
             tgt = next((g for g in persisted_groups if not g.get("unprobed") and core.norm(mid) in {core.norm(x) for x in g.get("models") or []}), None)
             if tgt is None:
                 tgt = {"name": mid, "models": [mid]}
+                if "policy" in eg:
+                    tgt["policy"] = eg["policy"]
                 carriers.append(tgt)
             tgt["exhausted_models"] = {**(tgt.get("exhausted_models") or {}), mid: until}
 
