@@ -54,8 +54,38 @@ class ReviewConvergenceTests(RetroWorkspace):
                 self.assertEqual(len(actions), 1, out)
                 self.assertIn("--repo-name other", actions[0])
                 self.assertIn("checkout Repo-name example-app", actions[0])
-                self.assertIn("use --repo-name=example-app", actions[0])
-                self.assertEqual(self.orch(*land, "--repo-name=example-app"), baseline)
+                self.assertNotIn("--repo-name=", actions[0])
+                self.assertIn("repo_aliases", actions[0])
+
+    def test_land_check_repo_identity_action_keeps_findings_after_a_rename_on_main(self):
+        checkout = self.review_checkout()
+        (checkout / "AGENTS.md").write_text("## Orchestration\n- Repo-name: old-app\n")
+        base = self.review_commit(checkout, "base")
+        head = self.review_commit(checkout, "change")
+        rc, out = self.orch("review-round", "--repo-dir", checkout, "--ref", "EX-2", "--run-id", "review-1",
+                            "--result", "findings", "--finding-class", "security",
+                            "--base", base, "--head", head, "--evidence", "unit:passed")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.rows()[0]["repo"], "old-app")
+        (checkout / "AGENTS.md").write_text("## Orchestration\n- Repo-name: new-app\n")
+
+        for risk in ("low", "high"):
+            land = ("land-check", "--repo", checkout, "--ref", "EX-2", "--risk", risk, "--repo-name", "old-app")
+            with self.subTest(risk=risk):
+                rc, out = self.orch(*land)
+                self.assertEqual(rc, 3, out)
+                actions = [line for line in out.splitlines() if line.startswith("action:")]
+                self.assertEqual(len(actions), 1, out)
+                self.assertNotIn("--repo-name=", actions[0])
+                self.assertNotIn("land now", out)
+                self.assets.write_text("preferences: {ledger: {repo_aliases: {old-app: new-app}}}\n")
+                try:
+                    for args in (land, land[:-2]):
+                        rc, out = self.orch(*args)
+                        self.assertEqual(rc, 3, out)
+                        self.assertNotIn("land now", out)
+                finally:
+                    self.assets.write_text("")
 
     def test_review_evidence_pins_range_and_names_the_tree_diff_after_an_amend(self):
         checkout = self.review_checkout()

@@ -226,10 +226,9 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
     expected_repo = core._alias_repo(name, aliases)
     if requested_repo and expected_repo and requested_repo != expected_repo:
         gate.repo, gate.now = expected_repo, now
-        use_name = (f"use --repo-name={name} if all review evidence is recorded there, or "
-                    if core._typed_process_field("Repo-name", name) else "")
+        # Never suggest the declared name: evidence recorded under the requested name would stay hidden.
         return gate.hold("repo-identity", f"hold landing; --repo-name {explicit.strip()} differs from {source} {name}; "
-                         f"{use_name}map the requested and recorded names to {expected_repo} in preferences.ledger.repo_aliases")
+                         f"map the requested and recorded names to {expected_repo} in preferences.ledger.repo_aliases")
     repo = (requested_repo or expected_repo or core._alias_repo(policy.get("Repo-name"), aliases)
             or core._log_repo(None, aliases, preflight.repo_dir))
     legacy_item = None
