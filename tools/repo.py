@@ -306,6 +306,8 @@ def build_parser():
     perf.add_argument("--shard", default="1/1", metavar="INDEX/COUNT",
                       help="one-based test partition with --suite (default: 1/1)")
     perf.add_argument("--suite-seconds", type=float, default=60, help="suite CPU budget in seconds (wall fallback, default: 60)")
+    perf.add_argument("--missing-weight-warning", type=int, default=20,
+                      help="warn above this number of unweighted discovered tests (default: 20)")
     g = add("golden-diff", "summarise golden snapshot changes against a git ref", "golden-diff --base v0.20.0")
     g.add_argument("--base", default="origin/main", help="git ref to compare tests/fixtures/golden against (default: origin/main)")
     e = add("behaviour", "check the skill's observable actions", "behaviour")
