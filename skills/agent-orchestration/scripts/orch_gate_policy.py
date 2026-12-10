@@ -99,9 +99,6 @@ def prod_check_cmd(core, a):
         return 1
     loaded = core._load_repo_policy(repo_dir, check_fs=False, decode_errors="strict")
     policy = {k: v for k, v in loaded["parsed"].items() if v is not None}
-    if not loaded["found"]:
-        print("error: add a repository orchestration policy before classifying this target")
-        return gate.hold("prod-policy", core._orch_command(a, "prod-check", "--target", a.target, "--repo-dir", repo_dir))
     if loaded["errors"]:
         return gate.hold("prod-policy", "repair repo policy with orch.py policy --check before classifying this target")
     gate.inputs = {"policy": policy.get("Prod", [])}

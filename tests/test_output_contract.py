@@ -289,7 +289,7 @@ class OrchContract(unittest.TestCase):
             Case(["rebalance", workers, "--available", "invalid-pair", *w.common(pool_assets)], 1, CHECK_FINAL, rc=1, env=env, cwd=w.dir),
         ]
         cases["prod-check"] = [
-            Case(["prod-check", "--target", "non-production", *w.common()], 2, ORCH_FINAL, rc=3, env=env, cwd=w.dir),
+            Case(["prod-check", "--target", "non-production", *w.common()], 1, ORCH_FINAL, env=env, cwd=w.dir),
         ]
         report_paths = iter((w.write("", "report-compact.jsonl"), w.write("", "report-full.jsonl")))
         cases["report"] = [

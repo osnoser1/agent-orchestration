@@ -36,7 +36,9 @@ class RepoSelectorTests(unittest.TestCase):
 
             (checkout / "AGENTS.md").unlink()
             missing = invoke(nested)
-            self.assertEqual(missing.returncode, 3, missing.stdout + missing.stderr)
+            # Policy is optional: a repo without one keeps the base defaults.
+            self.assertEqual(missing.returncode, 0, missing.stdout + missing.stderr)
+            self.assertIn("apply the repository workflow for this target", missing.stdout)
             (checkout / "AGENTS.md").write_bytes(b"\xff")
             unreadable = invoke(nested)
             self.assertEqual(unreadable.returncode, 3, unreadable.stdout + unreadable.stderr)
