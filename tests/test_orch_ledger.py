@@ -275,7 +275,7 @@ class TestLogInheritWarningsAndCapabilities(unittest.TestCase):
         for outcome in ("failed", "stall"):
             rc, out = self.cli("log", "--ledger", self.ledger, "--event", "complete", "--ref", "W-1", "--outcome", outcome)
             self.assertEqual(rc, 0, out)
-            self.assertIn(f'warning: --outcome {outcome} logged without --failure-class; rerun orch.py failure "<error>" --ref W-1 for the flags', out)
+            self.assertIn(f'warning: --outcome {outcome} logged without --failure-class; rerun orch.py failure "<error>" --ref W-1 --role implementer --repo <item checkout> for the flags', out)
         # complete with all 5 flags but no earlier select warns
         rc, out = self.cli("log", "--ledger", self.ledger, "--event", "complete", "--ref", "W-2", "--outcome", "ok",
                            "--complexity", "standard", "--risk", "low", "--provider", "codex", "--model", "gpt-6-2-sol", "--effort", "medium")

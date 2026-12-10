@@ -26,7 +26,7 @@ EXAMPLES = {  # one example per subcommand, shown at the end of `<command> --hel
     "escalate": "escalate --role implementer --ref PR-42 --current codex:gpt-6-2-sol@medium --cause rework --available codex:gpt-6-2-sol --complexity standard --risk low",
     "exhaust": 'exhaust claude "You\'ve hit your weekly limit · resets Nov 23, 3am"',
     "status": "status claude low",
-    "failure": 'failure "context length exceeded" --ref item-1',
+    "failure": 'failure "context length exceeded" --ref item-1 --role implementer --repo .',
     "scope": "scope --base origin/main --max-files 20 --expect 'src/**'",
     "land-check": "land-check --ref PR-42 --risk high --available claude:claude-opus-5-5,antigravity:gemini-4-neon",
     "policy": "policy --check",
