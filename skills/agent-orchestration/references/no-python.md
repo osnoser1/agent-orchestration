@@ -31,7 +31,7 @@ Evaluate rated efforts in order (`none < low < medium < high < xhigh < max < ult
 3. **Missing efforts**: evaluate only rated efforts during selection. When no rated effort meets the floor and higher non-emergency efforts are missing, skip the model and note those efforts for one-time research (`references/research-unrated.md`).
 
 1. **Filter** (in this exact order):
-   1. Exclude providers with `pay_per_use: true` or `policy: avoid`.
+   1. Exclude providers with `pay_per_use: true` or provider `policy: avoid`, and models in any group with `policy: avoid`. Group policies add to provider and other matching group restrictions; use the most restrictive policy.
    2. Exclude providers with `status: exhausted`, and models whose quota group has `status: exhausted`. Providers without `groups` use provider-level status alone.
    3. Exclude models missing from the catalog (note for one-time research). Offers inferred from the suffix of a vendor-qualified ID require a provider entry in `assets.yaml`. Direct catalog matches on unlisted providers use `status: ok` and `policy: normal`.
    4. Require an active model or provider approval for `cost: emergency`.

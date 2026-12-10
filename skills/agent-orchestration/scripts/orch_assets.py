@@ -151,6 +151,10 @@ class _ProvidersShapeDiagnostic(str):
     pass
 
 
+class _CodexHomeDiagnostic(str):
+    pass
+
+
 class _TierFloorsDiagnostic(str):
     pass
 
@@ -160,6 +164,8 @@ def _only_tier_floor_errors(errors):
 
 
 def _assets_repair_action(path, errors, fallback):
+    if any(isinstance(error, _CodexHomeDiagnostic) for error in errors):
+        return f"replace codex probe.home with probe.codex_home in {path}, fix any other reported errors, and rerun"
     if _only_tier_floor_errors(errors):
         return f"fix preferences.tier_floors at the reported location in {path} to map tier names to numbers and rerun"
     if any(isinstance(error, _TierFloorsDiagnostic) for error in errors):
@@ -199,8 +205,10 @@ def _provider_choice_errors(path, assets):
         probe = provider.get("probe")
         if isinstance(probe, dict) and "home" in probe:
             home = probe["home"]
-            if probe.get("kind") not in ("antigravity", "codex") or not isinstance(home, str) or not home.strip():
-                yield f"{path}: providers[{key}].probe.home: expected a non-empty path for antigravity or codex"
+            if probe.get("kind") == "codex":
+                yield _CodexHomeDiagnostic(f"{path}: providers[{key}].probe.home: replace home with codex_home for codex")
+            elif probe.get("kind") != "antigravity" or not isinstance(home, str) or not home.strip():
+                yield f"{path}: providers[{key}].probe.home: expected a non-empty path for antigravity"
         limit = provider.get("max_concurrent")
         if limit is not None and (type(limit) is not int or limit < 1):
             yield f"{path}: providers[{key}].max_concurrent: expected a positive integer or null"
@@ -496,8 +504,19 @@ def model_group(p, mid, model_obj=None):
 
 
 def model_policy(p, mid=None, model_obj=None, group=None):
-    group = group if group is not None else model_group(p, mid, model_obj) if mid else None
-    return _harness_config().group_policy(p, group)
+    groups = []
+    if mid:
+        keys = _model_keys(mid, model_obj)
+        for candidate in (p or {}).get("groups") or []:
+            if not isinstance(candidate, dict):
+                continue
+            models = candidate.get("models") or []
+            if any(norm(model) in keys for model in models) or (not models and norm(candidate.get("name")) in keys):
+                groups.append(candidate)
+    if group is not None:
+        groups.append(group)
+    policies = [_harness_config().group_policy(p, candidate) for candidate in groups] or [_harness_config().group_policy(p)]
+    return _harness_config().restrictive_policy(policies)
 
 
 def _show_entry(pair):

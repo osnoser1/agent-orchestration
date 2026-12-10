@@ -44,10 +44,9 @@ class TestProbeMergeAndExhaustedThreshold(unittest.TestCase):
             _, pool = self._probe_antigravity_group(assets, 25, expected_rc=0)
             self.assertEqual(pool["groups"][0]["policy"], "avoid")
 
-    def test_codex_home_uses_account_dot_codex(self):
+    def test_codex_home_uses_explicit_or_environment(self):
         config = orch._harness_config()
         with mock.patch.dict(os.environ, {"HOME": "/tmp/outer", "CODEX_HOME": "/tmp/default"}):
-            self.assertEqual(config.probe_account_home({"home": "~/other"}, "codex"), "/tmp/outer/other/.codex")
             self.assertEqual(config.probe_account_home({"home": "~/other", "codex_home": "/explicit"}, "codex"), "/explicit")
             self.assertEqual(config.probe_account_home({}, "codex"), "/tmp/default")
 

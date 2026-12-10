@@ -64,6 +64,15 @@ class TestSelectActionLine(unittest.TestCase):
         self.assertEqual(lines[-1], action, out)
         self.assertEqual(sum(1 for x in lines if x.startswith("action: ")), 1, out)
 
+    def test_provider_avoid_cannot_be_lifted_by_group(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ap = os.path.join(tmp, "assets.yaml")
+            _write(ap, "providers:\n  - id: antigravity\n    policy: avoid\n    groups: [{name: g, models: [gemini-4-neon], policy: spend-first}]\n  - id: claudeAgent\n")
+            rc, out = _run(orch.select, _sel(ap, "antigravity:gemini-4-neon,claudeAgent:claude-sonnet-5-5", complexity="standard", risk="low"))
+            self.assertEqual(rc, 0, out)
+            self.assertIn("dispatch claudeAgent/", out)
+            self.assertNotIn("dispatch antigravity/", out)
+
     def test_avoid_group_does_not_block_sibling(self):
         with tempfile.TemporaryDirectory() as tmp:
             ap = os.path.join(tmp, "assets.yaml")

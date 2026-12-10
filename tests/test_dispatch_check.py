@@ -40,6 +40,11 @@ class DispatchCheckTests(unittest.TestCase):
         rows = (json.loads(line) for line in self.ledger.read_text().splitlines())
         return [row for row in rows if row["event"] != "gate"]
 
+    def test_avoided_group_rejects_dispatch(self):
+        self.assets.write_text("providers:\n  - id: pool-a\n    groups: [{name: blocked, models: [gpt-6-2-sol], policy: avoid}]\n")
+        out = self.check(EXPECTED, "--provider", "pool-a", "--model", MODEL, "--effort", "high", want=3)
+        self.assertIn("provider_policy", out)
+
     def test_matches_flags_and_select_ledger_receipt(self):
         flags = ("--provider", "pool-a", "--model", "gpt-6-2-sol", "--effort", "HIGH",
                  "--service-tier", "standard")

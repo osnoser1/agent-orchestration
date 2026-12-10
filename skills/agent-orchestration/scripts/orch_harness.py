@@ -12,8 +12,17 @@ _SHARED_APPROVALS = ("approved_emergency", "approved_fast")
 _SERVICE_TIERS = ("default", "fast", "fast-when-approved")
 _SNAPSHOT_ADAPTERS = ("codex", "t3")
 DISPATCH_ADAPTERS = ("t3", "claude", "codex", "normalized")
+def restrictive_policy(policies):
+    ranks = {"ending": 0, "spend-first": 1, "normal": 2, "preserve": 3, "avoid": 4}
+    return max(policies, key=lambda policy: ranks.get(policy, 2))
+
+
 def group_policy(pool, group=None):
-    return (group or {}).get("policy", (pool or {}).get("policy", "normal"))
+    pool = pool or {}
+    policies = [pool.get("policy", "normal")]
+    if group and "policy" in group:
+        policies.append(group["policy"])
+    return restrictive_policy(policies)
 
 
 def detect_harness(explicit, environ, capabilities=False):
@@ -333,6 +342,8 @@ def effective_assets(assets, harness):
 
 
 def infer_probe(pool):
+    if pool.get("policy") == "avoid":
+        return None
     if isinstance(pool.get("probe"), dict) and pool["probe"].get("kind"):
         return pool["probe"]
     groups = [g for g in pool.get("groups") or [] if isinstance(g, dict)]
@@ -352,8 +363,6 @@ def probe_account_home(probe, kind):
         "codex": ("codex_home", "CODEX_HOME", "~/.codex"),
     }[kind]
     path = probe.get(key)
-    if kind == "codex" and not path and isinstance(probe.get("home"), str) and probe["home"].strip():
-        path = os.path.join(os.path.expanduser(probe["home"]), ".codex")
     return os.path.expanduser((path if isinstance(path, str) else None) or os.environ.get(env) or default)
 
 
@@ -411,4 +420,16 @@ def configuration_issues(assets):
         _preferences(scope, path, errors)
         _routines(scope, path, errors)
         _adapters(scope, path, errors)
-    return errors, _duplicate_probe_notes(pools)
+    notes = _duplicate_probe_notes(pools)
+    for pool in pools:
+        seen = {}
+        for group in pool.get("groups") or []:
+            if not isinstance(group, dict):
+                continue
+            for model in group.get("models") or []:
+                key = re.sub(r"[^a-z0-9]+", "-", str(model).lower()).strip("-")
+                policy = group.get("policy", pool.get("policy", "normal"))
+                if key in seen and seen[key] != policy:
+                    notes.append(f"provider {pool.get('id')}: model {model} appears in groups with different policies; align group policies if unintended")
+                seen[key] = policy
+    return errors, notes
