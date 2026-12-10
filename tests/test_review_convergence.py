@@ -428,7 +428,7 @@ class ReviewConvergenceTests(RetroWorkspace):
         self.assertEqual(self.rows(), before)
 
     def test_refusal_retries_reworded_brief_then_switches(self):
-        options = ("failure", 'stop_reason: "refusal"', "--ref", "PR-7", "--provider", "pool-a", "--model", "claude-sonnet-5-5")
+        options = ("failure", 'stop_reason: "refusal"', "--role", "reviewer", "--ref", "PR-7", "--provider", "pool-a", "--model", "claude-sonnet-5-5")
         rc, out = self.orch(*options, "--run-id", "review-1")
         self.assertEqual(rc, 0, out)
         self.assertIn("retry on the same provider instance in the same thread: reword the brief", out)
@@ -445,7 +445,7 @@ class ReviewConvergenceTests(RetroWorkspace):
         (self.root / ".agents").mkdir()
         policy = self.root / ".agents/orchestration.md"
         policy.write_text('- Review-skip: pool-a -> auth/**/*.py\n- Refusal: {"retries":0}\n')
-        rc, out = self.orch("failure", 'stop_reason: "refusal"', "--provider", "pool-a", "--model", "claude-sonnet-5-5",
+        rc, out = self.orch("failure", 'stop_reason: "refusal"', "--role", "reviewer", "--provider", "pool-a", "--model", "claude-sonnet-5-5",
                             "--ref", "PR-7", "--run-id", "review-1")
         self.assertEqual(rc, 0, out)
         self.assertIn("plus --role reviewer --exclude-provider pool-a, then follow its action line", out)
@@ -464,12 +464,12 @@ class ReviewConvergenceTests(RetroWorkspace):
         args = ("--ref", "PR-7", "--run-id", "review-1")
         for provider, message in (("codex", "TypeError: content_filter() failed"),
                                   ("antigravity", "context length exceeded while reading blocklist.json")):
-            rc, out = self.orch("failure", message, "--provider", provider, *args)
+            rc, out = self.orch("failure", message, "--role", "reviewer", "--provider", provider, *args)
             self.assertEqual(rc, 0, out)
             self.assertNotEqual(self.rows()[-1]["category"], "refusal")
         for provider, message in (("codex", "finish_reason: content_filter"), ("antigravity", "finishReason: PROHIBITED_CONTENT"),
                                   ("claudeAgent", 'stop_reason: "refusal"'), ("claudeAgent", "code: custom_block")):
-            rc, out = self.orch("failure", message, "--provider", provider, "--ref", message.split()[-1])
+            rc, out = self.orch("failure", message, "--role", "reviewer", "--provider", provider, "--ref", message.split()[-1])
             self.assertEqual(rc, 0, out)
             self.assertEqual(self.rows()[-1]["category"], "refusal", out)
 
@@ -486,14 +486,14 @@ class ReviewConvergenceTests(RetroWorkspace):
         )
         for i, (provider, message, refusal) in enumerate(cases):
             with self.subTest(message=message):
-                rc, out = self.orch("failure", message, "--provider", provider, "--ref", f"PR-{i}")
+                rc, out = self.orch("failure", message, "--role", "reviewer", "--provider", provider, "--ref", f"PR-{i}")
                 self.assertEqual(rc, 0, out)
                 self.assertEqual(self.rows()[-1]["category"] == "refusal", refusal, out)
 
     def test_refusal_reports_unreadable_ledger(self):
         original = b"\xff\xfe\xfd"
         self.ledger.write_bytes(original)
-        rc, out = self.orch("failure", 'stop_reason: "refusal"', "--provider", "claudeAgent", "--ref", "PR-7")
+        rc, out = self.orch("failure", 'stop_reason: "refusal"', "--role", "reviewer", "--provider", "claudeAgent", "--ref", "PR-7")
         self.assertEqual(rc, 1, out)
         self.assertEqual(out.splitlines()[-1], "action: restore ledger access and rerun failure to determine whether a retry remains")
         self.assertEqual(self.ledger.read_bytes(), original)

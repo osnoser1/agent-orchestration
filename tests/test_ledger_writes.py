@@ -17,7 +17,7 @@ ORCH = ROOT / "skills/agent-orchestration/scripts/orch.py"
 NOW = ("--now", "2026-11-20T21:00:00Z")
 SKIP_NOTE = ("note: ledger write skipped with --now and no explicit ledger location; "
              "to record it, rerun with --ledger <ledger.jsonl>")
-FAILURE = ("failure", "AssertionError: expected 3 got 4", "--ref", "X")
+FAILURE = ("failure", "AssertionError: expected 3 got 4", "--ref", "X", "--role", "implementer")
 SELECT = ("log", "--event", "select", "--ref", "X", "--complexity", "standard",
           "--risk", "low", "--provider", "claudeAgent", "--model", "sonnet", "--effort", "medium")
 RETRO = ("log", "--event", "retro", "--repo", "demo/app")
@@ -50,7 +50,7 @@ class TestLedgerWrites(unittest.TestCase):
             self.assertIn("temporary directory", line)
 
     def test_failure_dry_run_matches_real_call_without_creating_files(self):
-        refusal = ("failure", "stop_reason: refusal", "--provider", "claudeAgent", "--ref", "Y")
+        refusal = ("failure", "stop_reason: refusal", "--provider", "claudeAgent", "--ref", "Y", "--role", "reviewer")
         for args, category in ((FAILURE, "unknown"), (refusal, "refusal")):
             with self.subTest(category=category):
                 before = set(self.scratch.iterdir())

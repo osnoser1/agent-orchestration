@@ -291,8 +291,7 @@ def _failure_and_item_options(core, n, p):
         p.add_argument("--provider", help="effective provider instance")
         p.add_argument("--model", help="effective model ID")
         p.add_argument("--role", choices=core.VALID_ROLES,
-                       help="worker role for the log hint and refusal or rate-limit retries "
-                            f"(default: {core.DEFAULT_REFUSAL_ROLE} for refusals, {core.DEFAULT_SELECT_ROLE} otherwise)")
+                       help="worker role from the selection receipt (required unless inferred from an active selection with instance caps)")
         p.add_argument("--run-id", help="refused run ID for idempotent logging")
         p.add_argument("--long-running", action="store_true", help="refused child was a long-running thread (e.g. deploy)")
         p.add_argument("--select", metavar="ARGS", help="refusal: the original select arguments, to rerun with exclusions")

@@ -81,7 +81,7 @@ class TestCheckExtensions(unittest.TestCase):
             assets = Path(tmp) / "assets.yaml"
             assets.write_text("version: 1\nproviders: [invalid]\n", encoding="utf-8")
             result = run_cli(
-                ORCH, "failure", "context length exceeded", "--ref", "demo",
+                ORCH, "failure", "context length exceeded", "--ref", "demo", "--role", "implementer",
                 "--assets", str(assets), "--provider", "codex", "--dry-run",
                 capture_output=True, text=True,
             )
@@ -94,7 +94,7 @@ class TestCheckExtensions(unittest.TestCase):
             assets = Path(tmp) / "assets.yaml"
             assets.write_text("version: 1\nproviders: [{id: codex, status: paused}]\n", encoding="utf-8")
             result = run_cli(
-                ORCH, "failure", "context length exceeded", "--ref", "demo",
+                ORCH, "failure", "context length exceeded", "--ref", "demo", "--role", "implementer",
                 "--assets", str(assets), "--provider", "codex", "--dry-run",
                 capture_output=True, text=True,
             )

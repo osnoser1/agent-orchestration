@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests._isolation import isolate_module, run_orch
+from tests._isolation import isolate_module, run_cli, run_orch
 from tests._orch_test_support import (
     ORCH,
     _Args,
@@ -22,7 +22,7 @@ setUpModule = isolate_module
 
 def _fail(message, ref="item-1", ledger=None, known=None, assets=None, full=True):
     return _Args(
-        message=message, ref=ref, ledger=ledger, known=known, assets=assets, now="2026-11-20T21:00:00Z", full=full
+        message=message, ref=ref, ledger=ledger, known=known, assets=assets, role="implementer", now="2026-11-20T21:00:00Z", full=full
     )
 
 
@@ -256,6 +256,64 @@ class TestFailureCommand(unittest.TestCase):
 
 
 class TestFailureLogIdentity(_OrchCliFixture):
+    def test_uncapped_reviewer_without_role_must_supply_it(self):
+        self.cli("log", "--event", "select", "--repo", "demo-app", "--ref", "#42",
+                 "--role", "reviewer", "--provider", "codex", "--model", "gpt-6-2-sol",
+                 "--complexity", "hard", "--risk", "low", "--effort", "high", "--surface", "subagent")
+        before = self.rows()
+        output = self.cli("failure", "unexpected exit", "--ref", "#42", want=1)
+        self.assertIn("action: rerun failure with --role", output)
+        self.assertNotIn("log: ", output)
+        self.assertEqual(self.rows(), before)
+
+        output = self.cli("failure", "unexpected exit", "--ref", "#42", "--role", "reviewer")
+        hint = next(line.removeprefix("log: ") for line in output.splitlines() if line.startswith("log: "))
+        self.cli("log", *shlex.split(hint, comments=True))
+        row = self.rows()[-1]
+        self.assertEqual((row["repo"], row["ref"], row["role"]), ("demo-app", "#42", "reviewer"))
+
+    def test_unknown_repo_asks_for_name_before_printing_a_log_hint(self):
+        checkout = self.root / "wt-orphan"
+        checkout.mkdir()
+        output = self.cli("failure", "unexpected exit", "--ref", "#42", "--role", "reviewer",
+                          "--repo", str(checkout), want=1)
+        self.assertIn("action: set Repo-name", output)
+        self.assertNotIn("log: ", output)
+        self.assertEqual(self.rows(), [])
+
+    def test_every_failure_log_hint_runs_or_has_an_explicit_outcome_placeholder(self):
+        cases = (
+            ("unexpected exit", "unknown", "failed", ()),
+            ("tool error: Edit failed", "tool", "failed", ()),
+            ("context length exceeded", "context-cap", "failed", ()),
+            ("You've hit your weekly limit", "quota", "quota", ()),
+            ("Too many requests: 40 requests per minute", "rate-limit", "failed", ()),
+            ("stop_reason: refusal", "refusal", "failed", ("--provider", "claudeAgent")),
+            ("503 Service Unavailable", "infra", "<ok|failed>", ()),
+            ("custom fault", "infra", "<ok|failed>", ("--known", "custom fault=>rerun")),
+        )
+        for index, (message, category, outcome, extra) in enumerate(cases):
+            with self.subTest(message=message):
+                ref = f"#{index}"
+                output = self.cli("failure", message, "--ref", ref, "--role", "reviewer", *extra)
+                hints = [line.removeprefix("log: ") for line in output.splitlines() if line.startswith("log: ")]
+                self.assertEqual(len(hints), 1, output)
+                flags = shlex.split(hints[0], comments=True)
+                outcome_index = flags.index("--outcome") + 1
+                self.assertEqual(flags[outcome_index], outcome)
+                if outcome == "<ok|failed>":
+                    before = self.rows()
+                    refusal = run_cli(ORCH, "log", *flags, "--assets", str(self.assets), "--ledger", str(self.ledger),
+                                      cwd=self.root, capture_output=True, text=True)
+                    self.assertEqual(refusal.returncode, 2, refusal.stdout + refusal.stderr)
+                    self.assertIn("invalid choice: '<ok|failed>'", refusal.stderr)
+                    self.assertEqual(self.rows(), before)
+                    flags[outcome_index] = "failed"
+                self.cli("log", *flags)
+                row = self.rows()[-1]
+                self.assertEqual((row["repo"], row["ref"], row["role"], row["failure_class"]),
+                                 ("demo-app", ref, "reviewer", category))
+
     def test_replaying_log_in_another_checkout_keeps_identity_and_stops(self):
         app = self.root / "app"
         coord = self.root / "coord"
@@ -306,6 +364,7 @@ class TestFailureRepoPolicy(_RepoPolicyFixture, unittest.TestCase):
                 ref="PR-99",
                 known=None,
                 repo=self.repo,
+                role="implementer",
                 ledger=os.path.join(self.tmp.name, "ledger.jsonl"),
                 assets=self.assets,
                 now="2026-11-20T21:00:00Z",
@@ -325,6 +384,7 @@ class TestFailureRepoPolicy(_RepoPolicyFixture, unittest.TestCase):
                 ref="PR-99",
                 known=["pod evicted=>rerun"],
                 repo=self.repo,
+                role="implementer",
                 ledger=os.path.join(self.tmp.name, "ledger.jsonl"),
                 assets=self.assets,
                 now="2026-11-20T21:00:00Z",
@@ -344,6 +404,7 @@ class TestFailureRepoPolicy(_RepoPolicyFixture, unittest.TestCase):
                 ref="PR-99",
                 known=None,
                 repo=empty_dir,
+                role="implementer",
                 ledger=os.path.join(self.tmp.name, "ledger.jsonl"),
                 assets=self.assets,
                 now="2026-11-20T21:00:00Z",
@@ -363,6 +424,7 @@ class TestFailureRepoPolicy(_RepoPolicyFixture, unittest.TestCase):
                 ref="PR-99",
                 known=None,
                 repo=self.repo,
+                role="implementer",
                 ledger=os.path.join(self.tmp.name, "ledger.jsonl"),
                 assets=self.assets,
                 now="2026-11-20T21:00:00Z",
@@ -386,6 +448,7 @@ class TestFailureRepoPolicy(_RepoPolicyFixture, unittest.TestCase):
                 ref="PR-99",
                 known=None,
                 repo=self.repo,
+                role="implementer",
                 ledger=os.path.join(self.tmp.name, "ledger.jsonl"),
                 assets=self.assets,
                 now="2026-11-20T21:00:00Z",
@@ -404,6 +467,7 @@ class TestFailureRepoPolicy(_RepoPolicyFixture, unittest.TestCase):
                 ref="PR-99",
                 known=None,
                 repo=self.repo,
+                role="implementer",
                 ledger=os.path.join(self.tmp.name, "ledger.jsonl"),
                 assets=self.assets,
                 now="2026-11-20T21:00:00Z",
@@ -421,6 +485,7 @@ class TestFailureRepoPolicy(_RepoPolicyFixture, unittest.TestCase):
                 ref="PR-99",
                 known=["pod evicted=>drain node"],
                 repo=self.repo,
+                role="implementer",
                 ledger=os.path.join(self.tmp.name, "ledger.jsonl"),
                 assets=self.assets,
                 now="2026-11-20T21:00:00Z",
@@ -438,7 +503,7 @@ def refusal(**kw):
 
 class TestFailureCli(_OrchCliFixture):
     def fail_(self, message, *args, **kw):
-        return self.cli("failure", message, "--ref", "x", *args, **kw)
+        return self.cli("failure", message, "--ref", "x", "--role", "reviewer", *args, **kw)
 
     def test_reset_time_alone_is_a_quota_failure(self):
         self.assertIn("--failure-class quota", self.fail_("usage window resets in 3 hours"))

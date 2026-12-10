@@ -239,14 +239,14 @@ class OrchContract(unittest.TestCase):
                     fh.write(json.dumps({"event": "friction", "category": "refusal", "repo": "refusal-repo", "ref": "item-r",
                                          "role": "reviewer", "provider": f"pool-{i:02d}", "family": "openai",
                                          "run_id": f"r{i}"}) + "\n")
-            return ["failure", "finish_reason: content_filter", "--ref", "item-r", "--repo", refusal_repo, "--ledger", path,
+            return ["failure", "finish_reason: content_filter", "--ref", "item-r", "--role", "reviewer", "--repo", refusal_repo, "--ledger", path,
                     "--provider", "pool-00", "--model", "gpt-6-2-sol", "--run-id", "next", *w.common()]
 
         cases["failure"] = [
             Case(refusal_argv, 3, ORCH_FINAL, env=env, cwd=w.dir, last="pool-11", shows=("--full to print the select command excluding pool-00, pool-01, pool-02 … 9 more",)),
-            Case(["failure", "tool error: harness error " + "x" * 2000, "--ref", "item-1", "--ledger", ledger, *w.common()],
+            Case(["failure", "tool error: harness error " + "x" * 2000, "--ref", "item-1", "--role", "implementer", "--ledger", ledger, *w.common()],
                  3, ORCH_FINAL, env=env, cwd=w.dir),
-            Case(["failure", "You've hit your weekly limit · resets Nov 23, 3am (America/New_York)", "--ref", "item-1", "--ledger", ledger, *w.common()],
+            Case(["failure", "You've hit your weekly limit · resets Nov 23, 3am (America/New_York)", "--ref", "item-1", "--role", "implementer", "--ledger", ledger, *w.common()],
                  3, ORCH_FINAL, env=env, cwd=w.dir),
         ]
         cases["scope"] = self.scope_cases(w)

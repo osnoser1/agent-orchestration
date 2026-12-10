@@ -12,7 +12,7 @@
     "can_switch": true
   },
   "passages": [
-    ["SKILL.md", "run `scripts/orch.py exhaust` with selection arguments", "231061995fe6b5f7cede2b60d7509689d7e12e5d213f39dd476688c5ed7e56b5"],
+    ["SKILL.md", "run `scripts/orch.py exhaust` with selection arguments", "ce66141b4d444171aee6c6dad8ee500848052458649feaa5997c5a596c171a1d"],
     ["references/harnesses.md", "Switch the existing child's model", "a9da7f720d6079020b20c6a32c91037d468040a2159c9c396fef4cb3ff9b7820"]
   ],
   "replay": [

@@ -50,7 +50,7 @@ class TestStateIsolation(unittest.TestCase):
             ledger = state / "ledger.jsonl"
             ledger.write_text("original\n", encoding="utf-8")
             script = Path(REPO_ROOT) / "skills/agent-orchestration/scripts/orch.py"
-            args = ("failure", "test failure", "--ref", "item-1", "--ledger", str(ledger))
+            args = ("failure", "test failure", "--ref", "item-1", "--role", "implementer", "--ledger", str(ledger))
             with protect_paths(state):
                 with self.assertRaisesRegex(UserStateAccess, "user orchestration state"):
                     ledger.read_text(encoding="utf-8")

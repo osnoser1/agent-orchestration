@@ -10,9 +10,6 @@ from contextlib import redirect_stderr
 _I = re.IGNORECASE
 
 
-DEFAULT_REFUSAL_ROLE = "reviewer"
-
-
 RETRY_CLASSES = ("context-cap", "tool", "unknown")  # the only classes that count toward the retry limit
 
 
@@ -235,11 +232,9 @@ def _refusal_row_provider(row):
     return value if given is True or (given is None and value != "unknown") else None
 
 
-def _refusal_failure(core, a, path, repo_dir, assets, now, ref, evidence, family, write_friction, *, role, capped):
-    repo = core._log_repo(None, core._repo_aliases(assets), root=repo_dir)
-    role = role or DEFAULT_REFUSAL_ROLE
+def _refusal_failure(core, a, path, repo_dir, assets, now, ref, evidence, family, write_friction, *, repo, role, capped):
     provider, run = core._opt_str(a, "provider"), core._opt_str(a, "run_id")
-    if not repo or (provider is not None and not core.RUN_ID.fullmatch(provider)) or (run and not core.RUN_ID.fullmatch(run)):
+    if (provider is not None and not core.RUN_ID.fullmatch(provider)) or (run and not core.RUN_ID.fullmatch(run)):
         core._action("rerun failure with the target --repo, provider instance, and valid --run-id")
         return 1
     try:
@@ -403,38 +398,29 @@ def failure_cmd(core, a):
     cls, hit, reset = classify_failure(core, message, now, known, refusals, refusal_text=refusal_text,
                                        time_zone=core._preference(assets, "quota_reset_timezone"))
     evidence = _failure_evidence(core, message, text)
-    recorded = False
     limits = core._sibling_module("orch_instance_limits")
     capped = bool(limits.configured_caps(core, assets))
-    aliases = core._repo_aliases(assets)
+    try:
+        repo = core._log_repo(None, core._repo_aliases(assets), repo_dir)
+    except (OSError, UnicodeError):
+        repo = None
+    if not repo or repo == "unknown":
+        core._action("set Repo-name in repo policy or pass --repo <item checkout> with a known name, then rerun failure")
+        return 1
     role = core._opt_str(a, "role")
-    repo = "unknown"
-    if capped:
-        repo = core._log_repo(None, aliases, repo_dir) or "unknown"
-        if role is None:
-            role = limits.active_role(core, ledger_path, assets, now, repo, ref)
-    if core._opt_str(a, "run_id"):
-        try:
-            recorded = _refusal_run_recorded(core, ledger_path, core._log_repo(None, aliases, root=repo_dir), ref,
-                                             role or DEFAULT_REFUSAL_ROLE, core._opt_str(a, "run_id"))
-        except (core._AssetsReadError, OSError, UnicodeError, ValueError):
-            recorded = False  # the refusal path reports repo or ledger problems itself
-    write_friction = core._ledger_writes().may_write(a)
-    if capped and role is None and cls == "rate-limit":
-        # Ambiguous or missing selection: guessing would free another conversation's slot and reset the retry budget.
+    if capped and role is None:
+        role = limits.active_role(core, ledger_path, assets, now, repo, ref)
+    if role is None:
         core._action("rerun failure with --role set to the role recorded on the selection receipt")
         return 1
+    recorded = _refusal_run_recorded(core, ledger_path, repo, ref, role, core._opt_str(a, "run_id"))
+    write_friction = core._ledger_writes().may_write(a)
     if cls == "refusal" or recorded:
         # A run ID that already has a refusal row stays on the refusal path, whatever this call's text classifies as.
         _, family, model_family = _refusal_selectors(core, catalog, assets, provider, model, now)
-        if capped and role is None:
-            core._action("rerun failure with --role set to the role recorded on the selection receipt")
-            return 1
         return _refusal_failure(core, a, ledger_path, repo_dir, assets, now, ref, evidence, model_family or family,
-                                write_friction, role=role, capped=capped)
+                                write_friction, repo=repo, role=role, capped=capped)
     try:
-        if not capped:
-            repo = core._log_repo(None, aliases, repo_dir) or "unknown"
         cat, sev = core._friction_defaults(assets, core._map(core._project_options(repo_dir).get("Ledger")))
         row = {"ts": now.isoformat(timespec="seconds"), "event": "friction", "repo": repo, "ref": ref,
                "category": FAILURE_CATEGORIES.get(cls, cat), "severity": sev, "component": core._ledger.SKILL_COMPONENT,
@@ -448,8 +434,6 @@ def failure_cmd(core, a):
 
 
 def _failure_action(core, a, assets, ledger_path, repo, ref, text, cls, hit, reset, repo_notes, *, role, capped):
-    if not capped:
-        role = role or core.DEFAULT_SELECT_ROLE
     seen = []
     if cls == "rate-limit":
         n = _prior_rate_limits(core, ledger_path, assets, repo, ref, role)
@@ -457,8 +441,7 @@ def _failure_action(core, a, assets, ledger_path, repo, ref, text, cls, hit, res
         seen = prior_failures(core, ledger_path, ref)
         n = len(seen)
     else:
-        if role:
-            seen = prior_failures(core, ledger_path, ref, repo=repo, role=role, aliases=core._repo_aliases(assets))
+        seen = prior_failures(core, ledger_path, ref, repo=repo, role=role, aliases=core._repo_aliases(assets))
         n = len(seen)
     reserve = f"; {RESERVE_BEFORE_RETRY}" if capped else ""
     child_retry = f"; for any child retry, {RESERVE_BEFORE_RETRY}" if capped else ""
@@ -513,6 +496,5 @@ def _stop_retrying(ref):
 
 
 def _failure_log_hint(outcome, cls, repo, ref, role):
-    role_label = shlex.quote(role) if role else "<role-from-selection>"
-    identity = f"--ref {shlex.quote(ref)} --role {role_label} --repo {shlex.quote(repo)}"
+    identity = f"--ref {shlex.quote(ref)} --role {shlex.quote(role)} --repo {shlex.quote(repo)}"
     print(f"log: --event complete --outcome {outcome} --failure-class {cls} {identity}")
