@@ -381,7 +381,7 @@ def find_usable_in_assets(core, catalog, assets, now, need, fail_on_low=False):
         if prov_st in blocked:
             continue
         groups = p.get("groups")
-        real_groups = [g for g in groups if isinstance(g, dict) and not core._is_lock_carrier(g)] if isinstance(groups, list) else []
+        real_groups = [g for g in groups if isinstance(g, dict) and not g.get("unprobed") and not core._is_lock_carrier(g)] if isinstance(groups, list) else []
         if real_groups and core.partitions_quota(p):
             for g in real_groups:
                 if core.model_policy(p, group=g) == "avoid":

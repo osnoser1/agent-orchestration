@@ -5,7 +5,7 @@ from datetime import timedelta
 
 
 def _find_provider_group(core, p, group_arg=None, model_arg=None, catalog=None):
-    groups = [g for g in ((p or {}).get("groups") or []) if isinstance(g, dict)]
+    groups = [g for g in ((p or {}).get("groups") or []) if isinstance(g, dict) and not g.get("unprobed")]
     if not groups:
         return None
     resolve = core._catalog_model_resolver(catalog)
@@ -230,7 +230,7 @@ def _exhaust_group(core, a, *, ap, now, group_arg, model_arg, individual, until,
         else:
             target_g.pop("unparsed", None)
         if core.partitions_quota(p):
-            best = core._summarize_groups(groups, now)
+            best = core._summarize_groups(groups, now) or p
             st = best.get("status", "ok")
             fields = {"status": st, "groups": groups}
             clear = []
