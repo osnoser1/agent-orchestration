@@ -328,6 +328,36 @@ class PerformanceGuard(unittest.TestCase):
         self.assertTrue(shards)
         self.assertCountEqual(shards, [f"{index}/{len(shards)}" for index in range(1, len(shards) + 1)])
 
+    def test_weighted_assignments_balance_and_break_ties_deterministically(self):
+        weights = {"heavy": 9.0, "other": 8.0, "medium": 2.0, "light": 1.0}
+        assigned = performance.suite_assignments(weights, 2)
+        self.assertEqual(assigned, performance.suite_assignments(dict(reversed(list(weights.items()))), 2))
+        loads = [sum(weight for name, weight in weights.items() if assigned[name] == index) for index in range(2)]
+        self.assertEqual(loads, [10.0, 10.0])
+
+    def test_record_weights_only_replaces_file_for_a_passing_suite(self):
+        class Example(unittest.TestCase):
+            def test_ok(self):
+                pass
+
+            def test_failure(self):
+                self.fail("expected failure")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "weights.json"
+            path.write_text("original", encoding="utf-8")
+            for name, expected in (("test_failure", 1), ("test_ok", 0)):
+                suite = unittest.TestSuite([Example(name)])
+                with (patch.object(unittest.defaultTestLoader, "discover", return_value=suite),
+                      contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO())):
+                    self.assertEqual(performance.profile_suite(1, 1, path), expected)
+                if expected:
+                    self.assertEqual(path.read_text(encoding="utf-8"), "original")
+                else:
+                    weights = json.loads(path.read_text(encoding="utf-8"))
+                    self.assertEqual(list(weights), [Example(name).id()])
+                    self.assertGreaterEqual(weights[Example(name).id()], 0)
+
     def test_suite_shards_partition_discovery_by_test_id(self):
         def make_case(number):
             def run_case():
