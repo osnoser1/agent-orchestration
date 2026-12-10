@@ -39,6 +39,7 @@ class _LandingPolicy(NamedTuple):
     now: datetime
     aliases: dict[str, str]
     repo: Optional[str]
+    fixed_repo: bool
     legacy_item: Optional[dict[str, str]]
     approval_assets: dict
     by_label: Optional[dict[str, ForgeItem]]
@@ -176,6 +177,19 @@ def _landing_inputs(core, a) -> _LandingInputs | int:
     )
 
 
+def _landing_repo_identity(core, preflight: _LandingInputs):
+    if core._opt_str(preflight.replay, "base") is not None:
+        return None, None
+    name = preflight.loaded["parsed"].get("Repo-name")
+    if name and (preflight.item is not None or preflight.local_tip is not None):
+        return name, "base-tip Repo-name"
+    if preflight.item is not None:
+        return preflight.item.repo.rsplit("/", 1)[-1], "forge repository name"
+    if preflight.local_tip is not None:
+        name = core._project_options(preflight.repo_dir).get("Repo-name")
+    return name, "checkout Repo-name"
+
+
 def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
     gate, item, loaded = preflight.gate, preflight.item, preflight.loaded
     policy = loaded["parsed"]
@@ -208,12 +222,15 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
     if explicit is not None and not core._typed_process_field("Repo-name", explicit.strip()):
         return gate.hold("repo-name", "hold landing; pass a canonical repository name or alias with --repo-name")
     requested_repo = core._alias_repo(core._repo_key(explicit), aliases) if explicit else None
-    if item is not None:
-        repo = core._alias_repo(policy.get("Repo-name") or item.repo.rsplit("/", 1)[-1], aliases)
-        if requested_repo and requested_repo != repo:
-            return gate.hold("repo-identity", "hold landing; use the trusted base repository identity for the review ledger")
-    else:
-        repo = requested_repo or core._alias_repo(policy.get("Repo-name"), aliases) or core._log_repo(None, aliases, preflight.repo_dir)
+    name, source = _landing_repo_identity(core, preflight)
+    expected_repo = core._alias_repo(name, aliases)
+    if requested_repo and expected_repo and requested_repo != expected_repo:
+        gate.repo, gate.now = expected_repo, now
+        # Never suggest the declared name: evidence recorded under the requested name would stay hidden.
+        return gate.hold("repo-identity", f"hold landing; --repo-name {explicit.strip()} differs from {source} {name}; "
+                         f"map the requested and recorded names to {expected_repo} in preferences.ledger.repo_aliases")
+    repo = (requested_repo or expected_repo or core._alias_repo(policy.get("Repo-name"), aliases)
+            or core._log_repo(None, aliases, preflight.repo_dir))
     legacy_item = None
     approval_assets = assets
     gate.repo, gate.now = repo, now
@@ -244,7 +261,8 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
     return _LandingPolicy(
         parsed=policy, raw_assets=raw_assets, assets=assets, signal=signal, attestation=attestation,
         adapter_attestation=adapter_attestation, ref=ref, now=now, aliases=aliases, repo=repo,
-        legacy_item=legacy_item, approval_assets=approval_assets, by_label=by_label if item is not None else None,
+        fixed_repo=expected_repo is not None, legacy_item=legacy_item,
+        approval_assets=approval_assets, by_label=by_label if item is not None else None,
         ledger_path=path, options=options, required=required,
     )
 
@@ -317,7 +335,7 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
         reviews, head, inherited_findings = core._landing_review(
             a, repo_dir, classified, options, allow_empty=(policy.required or preflight.local_tip is not None) and policy.signal == "none",
             local_tip=preflight.local_tip, local_remote=preflight.local_remote, rebase_errors=rebase_errors,
-            repo=repo, ref=ref, rebase_author=rebase_author,
+            repo=repo, fixed_repo=policy.fixed_repo, ref=ref, rebase_author=rebase_author,
         )
     except (OSError, UnicodeError):
         return gate.hold("review-ledger", "hold landing; restore access to the review ledger")

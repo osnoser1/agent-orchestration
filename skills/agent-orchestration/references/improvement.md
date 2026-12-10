@@ -21,7 +21,7 @@ Reach this section when a child reports obstacles, a delegation or child fails (
 3. **Run the retro**: use [the current retro prompt](../assets/retro-prompt.md) in a fresh session for each scheduled run where supported (T3 Code uses `freshSession: true` and `bindToCurrentThread: false`). The prompt applies the start and claim guard in every harness. File one issue per verified group with evidence, fix, and `retro` and `retro:<lane>` labels. An `upstream` tracking issue needs owner approval before upstream filing.
 4. **Dispatch the issues**: run `python3 scripts/orch.py retro-check --repo <name> --dispatch <issue>` with the repo-relative paths from the finding or a Markdown file containing its `Files` section (see `retro-check --help`). If the issue omits paths, identify the files the fix could touch. Use the same issue ref at filing and dispatch, follow the `action:` line, and include the publish lane in the brief. Apply owner decisions to the scope they authorize.
 
-   **Owner approval**: When the owner authorizes an `owner-decision` dispatch, rerun with `--owner-approved EVIDENCE-REF` using the reference to that authorization. Follow the resulting cap decision and keep implementation and landing within the scope the owner approved.
+   **Owner approval**: When the owner authorizes an `owner-decision` dispatch, rerun with `--owner-approved` and the reference to that authorization. Follow the `action:` line for immediate dispatch or a cap hold. Keep implementation and landing within the scope the owner approved.
 
    **Path-based lanes**: label the issue and its PR with the applicable lane. Use the repository's `PR` and `Land` workflow for publication and landing.
 
