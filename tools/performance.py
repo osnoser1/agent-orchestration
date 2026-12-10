@@ -388,6 +388,15 @@ def run_suite(root, index, count, *, full=False):
     return json.loads(result.stdout)
 
 
+def unweighted_count(test_ids, weights_path):
+    # A missing or unreadable weights file must not block --record-weights from rewriting it.
+    try:
+        weights = json.loads(weights_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        weights = {}
+    return sum(test_id not in weights for test_id in test_ids)
+
+
 def profile_suite(index, count, weights_path=None):
     import contextlib
 
@@ -396,8 +405,8 @@ def profile_suite(index, count, weights_path=None):
     with contextlib.redirect_stdout(stream):
         discovered = unittest.defaultTestLoader.discover("tests")
         cases = list(test_cases(discovered))
-        weights = json.loads(Path(__file__).with_name("suite-weights.json").read_text(encoding="utf-8"))
-        missing_weights = sum(case.id() not in weights for case in cases)
+        missing_weights = unweighted_count(
+            (case.id() for case in cases), Path(__file__).with_name("suite-weights.json"))
         suite = suite_shard(discovered, index, count)
         result = unittest.TextTestRunner(stream=stream, resultclass=TimedResult).run(suite)
     if not result.wasSuccessful():

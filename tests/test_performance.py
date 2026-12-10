@@ -354,6 +354,16 @@ class PerformanceGuard(unittest.TestCase):
         self.assertEqual(performance.run(args, lines.append, suite=lambda _: result), 1)
         self.assertIn("error: perf: --missing-weight-warning must be nonnegative", lines)
 
+    def test_unweighted_count_reads_weights_and_tolerates_unreadable_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            weights = Path(tmp) / "suite-weights.json"
+            ids = ["a", "b", "c"]
+            self.assertEqual(performance.unweighted_count(ids, weights), 3)
+            weights.write_text("<<<<<<< ours\n{}\n=======\n", encoding="utf-8")
+            self.assertEqual(performance.unweighted_count(ids, weights), 3)
+            weights.write_text(json.dumps({"a": 1.0, "stale": 2.0}), encoding="utf-8")
+            self.assertEqual(performance.unweighted_count(ids, weights), 2)
+
     def test_weighted_assignments_balance_and_break_ties_deterministically(self):
         weights = {"heavy": 9.0, "other": 8.0, "medium": 2.0, "light": 1.0}
         assigned = performance.suite_assignments(weights, 2)
