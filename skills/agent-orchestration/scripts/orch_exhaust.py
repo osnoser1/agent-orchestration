@@ -359,7 +359,7 @@ def _earliest_need_reset(core, catalog, assets, now, need, available=None, fail_
             if not isinstance(p, dict) or not p.get("id") or p.get("pay_per_use"):
                 continue
             pid, (_, prov_st, _) = p["id"], core.provider_state(assets, p["id"], now)
-            real_g = [g for g in (p.get("groups") or []) if isinstance(g, dict) and not core._is_lock_carrier(g)]
+            real_g = [g for g in (p.get("groups") or []) if isinstance(g, dict) and not g.get("unprobed") and not core._is_lock_carrier(g)]
             if real_g and core.partitions_quota(p):
                 for g in real_g:
                     for mid in g.get("models") or []:

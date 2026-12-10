@@ -63,7 +63,7 @@ def _approval_scopes(core, assets, target, model):
     for pool in (assets or {}).get("providers") or []:
         if not isinstance(pool, dict):
             continue
-        groups = [g for g in pool.get("groups") or [] if isinstance(g, dict) and not core._is_lock_carrier(g)]
+        groups = [g for g in pool.get("groups") or [] if isinstance(g, dict) and not g.get("unprobed") and not core._is_lock_carrier(g)]
         if model is None:
             if pool.get("id") == core._pool_id(assets, target.removesuffix(":*")):
                 yield pool
