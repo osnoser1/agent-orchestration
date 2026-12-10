@@ -255,7 +255,7 @@ def log_cmd(core, a):
             entry["failure_class"] = "quota"
             notes.append("note: inferred --failure-class quota from --outcome quota")
         else:
-            warnings.append(f'warning: --outcome {outcome} logged without --failure-class; rerun orch.py failure "<error>" --ref {clean_ref or "<ref>"} --role {role} --repo <item checkout> for the flags')
+            warnings.append(f'warning: --outcome {outcome} logged without --failure-class; rerun orch.py failure "<error>" --ref {clean_ref or "<ref>"} --role {role if role in core.VALID_ROLES else "<role>"} --repo <item checkout> for the flags')
     if entry.get("select_missing") and clean_ref:
         warnings.append(f"warning: complete for {clean_ref} ({role}) has no earlier select; run ledger-check")
     if event == "complete" and clean_ref and prior_complete and prior_complete.get("outcome") != "incomplete":

@@ -27,7 +27,7 @@
                      | --complexity C --risk R --available ... [--role implementer|reviewer] [--implementer M]]
                     [--catalog F] [--assets F] [--now ISO]
   orch.py status    <provider> ok|low [--assets F] [--now ISO]
-  orch.py failure   "<error text>" --ref ITEM --role R --repo DIR [--provider P --model M --run-id ID] [--known REGEX=>ACTION ...] [--repo DIR] [--ledger F] [--dry-run]
+  orch.py failure   "<error text>" --ref ITEM --role R --repo DIR [--provider P --model M --run-id ID] [--known REGEX=>ACTION ...] [--ledger F] [--dry-run]
   orch.py scope     --base REF [--max-files N] [--max-lines N] [--expect GLOB ...] [--repo DIR]
   orch.py land-check --ref R --risk low|medium|high [--base SHA [--head SHA]] [--available ...]
   orch.py policy    [--repo DIR] [--check | --context-tokens N] [--catalog F] [--assets F]
