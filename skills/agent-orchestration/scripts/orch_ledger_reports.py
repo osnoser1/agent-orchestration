@@ -417,12 +417,17 @@ def _usage_history(core, a, ledger, role, last, assets_path):
 def history_cmd(core, a):
     core._begin(a)
     ap = core._opt_str(a, "assets") or core.def_assets()
-    with suppress(core._AssetsReadError, ValueError):
-        errors = list(core._provider_choice_errors(ap, core._read_assets(ap)))
+    try:
+        assets = core._assets_at(ap)
+        errors = list(core._provider_choice_errors(ap, assets))
         for error in errors:
             print(f"warning: {error}")
         if errors:
             print(f"note: fix {ap} and rerun")
+    except core._harness_config().DuplicateProviderId:
+        raise
+    except (core._AssetsReadError, ValueError):
+        pass
     return _history_report(core, a, ap)
 
 
