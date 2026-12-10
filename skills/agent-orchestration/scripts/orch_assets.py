@@ -310,7 +310,10 @@ def _harness_config():
 def effective_asset_view(raw, harness):
     raw = _map(raw)
     if harness or "harnesses" in raw or "providers" in raw:
-        return _harness_config().effective_assets(raw, harness)
+        view = _harness_config().effective_assets(raw, harness)
+        if view._duplicate_id is not None:
+            raise _harness_config().DuplicateProviderId(view._duplicate_id)
+        return view
     return raw
 
 
