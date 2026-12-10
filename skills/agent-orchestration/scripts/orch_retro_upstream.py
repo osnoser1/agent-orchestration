@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 
 
-_ISSUE = re.compile(r"https://github\.com/([^/]+/[^/]+)/issues/([1-9][0-9]*)", re.I)
+_ISSUE = re.compile(r"https://(?:redirect\.)?github\.com/([^/]+/[^/]+)/issues/([1-9][0-9]*)", re.I)
 _TEMPLATE = ".github/ISSUE_TEMPLATE/retro-finding.md"
 
 
@@ -38,6 +38,10 @@ def _issue(core, value):
 
 def _issue_url(repo, number):
     return f"https://github.com/{repo}/issues/{number}"
+
+
+def _safe_url(url):
+    return url.replace("https://github.com/", "https://redirect.github.com/", 1)
 
 
 def _upstream_github(*args, body=None, raw=False):
@@ -112,13 +116,14 @@ def _find_or_create(core, target, title, body, marker):
 def _link_tracking(tracking, number, upstream_url):
     path = f"repos/{tracking}/issues/{number}/comments"
     legacy = f"Upstream retro finding: {upstream_url}"
-    comment = f"Upstream retro finding: `{upstream_url}`"
-    if not any(row.get("body") in (comment, legacy) for row in _pages(path + "?per_page=100")):
+    old_comment = f"Upstream retro finding: `{upstream_url}`"
+    comment = f"Upstream retro finding: {_safe_url(upstream_url)}"
+    if not any(row.get("body") in (comment, old_comment, legacy) for row in _pages(path + "?per_page=100")):
         _upstream_github("-X", "POST", path, body={"body": comment})
 
 
 def routed_issues(core, path, repo, claim):
-    return sorted({row["issue"] for _, row in core._ledger_entries(path)
+    return sorted({_safe_url(row["issue"]) for _, row in core._ledger_entries(path)
                    if row.get("event") == "retro-upstream" and row.get("repo") == repo
                    and row.get("claim") == claim and isinstance(row.get("issue"), str)})
 
@@ -165,7 +170,7 @@ def route(core, a, repo, path, now, approved, aliases, events, marker):
         if tracking == target:
             raise ValueError("pass an upstream repository distinct from the tracking repository")
         if recorded := _recorded_issue(core, path, tracking_url, target):
-            print(f"ok: routed {tracking_url} upstream to {recorded}")
+            print(f"ok: routed {tracking_url} upstream to {_safe_url(recorded)}")
             return 0
         if approved is None:
             raise ValueError("fix preferences.retro.upstream_auto and run orch.py check")
@@ -198,5 +203,5 @@ def route(core, a, repo, path, now, approved, aliases, events, marker):
     except ValueError as exc:
         core._action(str(exc))
         return 1
-    print(f"ok: routed {tracking_url} upstream to {upstream_url}")
+    print(f"ok: routed {tracking_url} upstream to {_safe_url(upstream_url)}")
     return 0

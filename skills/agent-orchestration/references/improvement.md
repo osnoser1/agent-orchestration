@@ -71,7 +71,7 @@ For a verified group in the `upstream` lane, reserve and link its local issue wi
 
 Before creating an upstream issue automatically, the command scans the title and body using the repository guard's private-terms list (`AO_PRIVATE_TERMS`, default `~/.config/agent-orchestration/private-terms.txt`). A missing list skips the scan. On a match or read error, follow the command's `action:` line and retry.
 
-The local tracking comment formats the upstream URL as inline code to avoid creating a cross-reference on the upstream issue. This behavior is unverified on live GitHub.
+Use `https://redirect.github.com/owner/repo/issues/N` for upstream links in consumer-side issues, PRs, and comments, following [GitHub’s guidance for avoiding backlinks](https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/autolinked-references-and-urls#avoiding-backlinks-to-linked-references). Do not write the upstream as an `owner/repo#N` reference or a `github.com` URL there.
 
 Assess these categories when grouping upstream findings:
 

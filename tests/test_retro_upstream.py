@@ -12,6 +12,7 @@ ORCH = Path(__file__).resolve().parents[1] / "skills/agent-orchestration/scripts
 TRACKER = "https://github.com/team/demo-app/issues/12"
 TARGET = "maintainers/sample-skill"
 UPSTREAM = f"https://github.com/{TARGET}/issues/42"
+SAFE_UPSTREAM = f"https://redirect.github.com/{TARGET}/issues/42"
 
 
 class RetroComponentTests(_OrchCliFixture):
@@ -169,11 +170,21 @@ class RetroUpstreamTests(_OrchCliFixture):
         with patch.dict("os.environ", AO_PRIVATE_TERMS=str(terms)):
             self.assertIn("obtain owner approval", self.route("--issue-body", self.body))
             self.forge.assert_not_called()
-            self.assertIn(UPSTREAM, self.route("--upstream-issue", UPSTREAM))
+            self.assertIn(SAFE_UPSTREAM, self.route("--upstream-issue", UPSTREAM))
         self.assertEqual(self.issues, [])
-        self.assertEqual(self.comments, [{"body": f"Upstream retro finding: `{UPSTREAM}`"}])
-        self.assertIn(f"routed upstream: {UPSTREAM}\n",
+        self.assertEqual(self.comments, [{"body": f"Upstream retro finding: {SAFE_UPSTREAM}"}])
+        self.assertIn(f"routed upstream: {SAFE_UPSTREAM}\n",
                       self.cli("log", "--event", "retro", "--repo", "demo-app", "--claim", "c1"))
+
+    def test_redirect_issue_input_and_all_routing_output_are_safe(self):
+        for flags in (("--upstream-issue", SAFE_UPSTREAM), ("--upstream-issue", UPSTREAM)):
+            with self.subTest(flags=flags):
+                output = self.route(*flags)
+                self.assertIn(SAFE_UPSTREAM, output)
+                for line in output.splitlines():
+                    self.assertNotIn(UPSTREAM, line)
+                self.assertEqual(self.rows()[-1]["issue"], UPSTREAM)
+        self.assertEqual(self.comments, [{"body": f"Upstream retro finding: {SAFE_UPSTREAM}"}])
 
     def test_auto_filing_reconciles_after_comment_failure_and_reports_on_close(self):
         self.write_assets("  retro: {upstream_auto: [Maintainers/Sample-Skill]}\n")
@@ -187,16 +198,16 @@ class RetroUpstreamTests(_OrchCliFixture):
         self.fail_comment = False
         self.route("--issue-body", self.body)
         self.assertEqual((len(self.issues), len(self.comments), len(self.rows())), (1, 1, 4))
-        self.assertEqual(self.comments, [{"body": f"Upstream retro finding: `{UPSTREAM}`"}])
+        self.assertEqual(self.comments, [{"body": f"Upstream retro finding: {SAFE_UPSTREAM}"}])
         self.assertEqual(self.rows()[-2], pending)
         self.issues.clear()
         self.forge.reset_mock()
-        self.assertIn(UPSTREAM, self.route("--issue-body", self.body))
+        self.assertIn(SAFE_UPSTREAM, self.route("--issue-body", self.body))
         self.forge.assert_not_called()
         self.assertEqual((len(self.issues), len(self.comments), len(self.rows())), (0, 1, 4))
         rc, out = self.invoke("log", "--event", "retro", "--repo", "demo-app", "--claim", "c1")
         self.assertEqual(rc, 0, out)
-        self.assertIn(f"routed upstream: {UPSTREAM}\n", out)
+        self.assertIn(f"routed upstream: {SAFE_UPSTREAM}\n", out)
 
     def test_auto_filing_blocks_private_terms_in_each_field(self):
         self.write_assets(f"  retro: {{upstream_auto: [{TARGET}]}}\n")
@@ -217,7 +228,7 @@ class RetroUpstreamTests(_OrchCliFixture):
         self.body.write_text("# retro: Fix routing\n\n## Observed problem\n\nRouting goes to the source repo.\n",
                              encoding="utf-8")
         with patch.dict("os.environ", AO_PRIVATE_TERMS=str(terms)):
-            self.assertIn(UPSTREAM, self.route("--issue-body", self.body))
+            self.assertIn(SAFE_UPSTREAM, self.route("--issue-body", self.body))
         self.assertEqual(len(self.issues), 1)
 
     def test_auto_filing_refuses_an_unreadable_private_terms_list(self):
@@ -233,8 +244,16 @@ class RetroUpstreamTests(_OrchCliFixture):
 
     def test_recording_manually_filed_issue_does_not_duplicate_legacy_comment(self):
         self.comments.append({"body": f"Upstream retro finding: {UPSTREAM}"})
-        self.assertIn(UPSTREAM, self.route("--upstream-issue", UPSTREAM))
+        self.assertIn(SAFE_UPSTREAM, self.route("--upstream-issue", UPSTREAM))
         self.assertEqual(self.comments, [{"body": f"Upstream retro finding: {UPSTREAM}"}])
+
+    def test_existing_tracking_comment_formats_do_not_duplicate(self):
+        for prior in (f"Upstream retro finding: `{UPSTREAM}`", f"Upstream retro finding: {SAFE_UPSTREAM}"):
+            with self.subTest(prior=prior):
+                self.comments[:] = [{"body": prior}]
+                self.route("--upstream-issue", UPSTREAM)
+                self.assertEqual(self.comments, [{"body": prior}])
+                self.ledger.write_text("\n".join(self.ledger.read_text().splitlines()[:2]) + "\n")
 
     def test_auto_filing_uses_an_independent_marker_in_each_ledger(self):
         self.write_assets(f"  retro: {{upstream_auto: [{TARGET}]}}\n")
@@ -252,7 +271,7 @@ class RetroUpstreamTests(_OrchCliFixture):
         self.write_assets(f"  retro: {{upstream_auto: [{TARGET}]}}\n")
         self.issues.extend([{"number": 42, "title": "Retro: fix routing"},
                             {"number": 44, "title": "retro: Fix routing", "pull_request": {}}])
-        self.assertIn(UPSTREAM, self.route("--issue-body", self.body))
+        self.assertIn(SAFE_UPSTREAM, self.route("--issue-body", self.body))
         self.assertEqual(len(self.issues), 2)
 
     def test_redirected_target_cannot_receive_a_draft(self):
@@ -265,7 +284,7 @@ class RetroUpstreamTests(_OrchCliFixture):
     def test_differently_cased_consumer_name_matches_tracker(self):
         self.seed({"event": "retro", "phase": "start", "repo": "Demo-App", "ts": _hours_ago(1), "claim": "c1"},
                   {"event": "filing", "repo": "Demo-App", "ts": _hours_ago(1), "claim": "c1", "ref": "group", "issue": "#12"})
-        self.assertIn(UPSTREAM, self.route("--upstream-issue", UPSTREAM, repo="Demo-App"))
+        self.assertIn(SAFE_UPSTREAM, self.route("--upstream-issue", UPSTREAM, repo="Demo-App"))
 
     def test_requires_active_claim_and_its_own_linked_issue(self):
         self.assertIn("pass the active retro", self.route("--upstream-issue", UPSTREAM, claim="old", want=1))
