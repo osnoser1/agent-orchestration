@@ -181,9 +181,12 @@ def run(args, out, *, benchmark=measure, suite=None):
         if args.suite:
             if not math.isfinite(args.suite_seconds) or args.suite_seconds <= 0:
                 raise ValueError("--suite-seconds must be positive and finite")
+            if args.missing_weight_warning < 0:
+                raise ValueError("--missing-weight-warning must be nonnegative")
             index, count = shard_spec(args.shard)
             run = suite or (lambda root: run_suite(root, index, count, full=args.full))
-            return report_suite(args.root, args.suite_seconds, out, run, shard=args.shard)
+            return report_suite(args.root, args.suite_seconds, out, run, shard=args.shard,
+                                missing_weight_warning=args.missing_weight_warning)
         if args.runs < 1:
             raise ValueError("--runs must be positive")
         if not math.isfinite(args.tolerance_percent) or args.tolerance_percent < 0:
@@ -228,7 +231,8 @@ def run(args, out, *, benchmark=measure, suite=None):
         out(f"error: perf: {str(exc).splitlines()[0][:250]}")
         prefix = "error: 1 problem(s); action: correct the benchmark inputs"
         command = (perf_command(args.root, "--suite", "--shard", args.shard, "--suite-seconds",
-                                str(args.suite_seconds), "--full") if args.suite else benchmark_retry(args))
+                                str(args.suite_seconds), "--missing-weight-warning", str(args.missing_weight_warning),
+                                "--full") if args.suite else benchmark_retry(args))
         rerun_action(out, prefix, command)
         return 1
     if failed:
@@ -238,7 +242,7 @@ def run(args, out, *, benchmark=measure, suite=None):
     return int(failed)
 
 
-def report_suite(root, budget, out, run, *, shard="1/1"):
+def report_suite(root, budget, out, run, *, shard="1/1", missing_weight_warning=20):
     started = perf_counter()
     result = run(root)
     wall = perf_counter() - started
@@ -251,6 +255,11 @@ def report_suite(root, budget, out, run, *, shard="1/1"):
     outside_cpu = cpu - test_cpu
     out(f"suite: {result['count']} tests, {wall:.2f} s wall, {cpu:.2f} s {metric} "
         f"({wall - cpu:.2f} s wall minus CPU), {budget:g} s {budget_metric} budget")
+    if "missing_weights" in result:
+        missing = result["missing_weights"]
+        out(f"weights: {missing} of {result['discovered']} discovered tests have no recorded weight")
+        if missing > missing_weight_warning:
+            out("warning: refresh weights with python3 -I tools/performance.py --record-weights")
     out(f"CPU breakdown: {test_cpu:.2f} s in tests, {outside_cpu:.2f} s outside tests")
     slowest = result["slow_cpu"] if failed and child_cpu else result["slow_wall"]
     for elapsed, measured_cpu, name in slowest:
@@ -267,7 +276,8 @@ def report_suite(root, budget, out, run, *, shard="1/1"):
                 names = "suite discovery, fixtures, and runner overhead"
         detail = "" if child_cpu else " (child CPU unavailable)"
         prefix = f"action: {budget_metric} budget exceeded{detail}; investigate "
-        command = perf_command(root, "--suite", "--shard", shard, "--suite-seconds", str(budget))
+        command = perf_command(root, "--suite", "--shard", shard, "--suite-seconds", str(budget),
+                               "--missing-weight-warning", str(missing_weight_warning))
         suffix = f" and rerun {command}"
         if len(prefix) + len(names) + len(suffix) > 350:
             if setup:
@@ -378,13 +388,26 @@ def run_suite(root, index, count, *, full=False):
     return json.loads(result.stdout)
 
 
+def unweighted_count(test_ids, weights_path):
+    # A missing or unreadable weights file must not block --record-weights from rewriting it.
+    try:
+        weights = json.loads(weights_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        weights = {}
+    return sum(test_id not in weights for test_id in test_ids)
+
+
 def profile_suite(index, count, weights_path=None):
     import contextlib
 
     cpu = suite_cpu()
     stream = io.StringIO()
     with contextlib.redirect_stdout(stream):
-        suite = suite_shard(unittest.defaultTestLoader.discover("tests"), index, count)
+        discovered = unittest.defaultTestLoader.discover("tests")
+        cases = list(test_cases(discovered))
+        missing_weights = unweighted_count(
+            (case.id() for case in cases), Path(__file__).with_name("suite-weights.json"))
+        suite = suite_shard(discovered, index, count)
         result = unittest.TextTestRunner(stream=stream, resultclass=TimedResult).run(suite)
     if not result.wasSuccessful():
         print(stream.getvalue(), file=sys.stderr)
@@ -406,6 +429,8 @@ def profile_suite(index, count, weights_path=None):
         "cpu": suite_cpu() - cpu,
         "metric": "suite CPU" if getrusage is not None else "parent CPU",
         "count": result.testsRun,
+        "discovered": len(cases),
+        "missing_weights": missing_weights,
         "test_cpu": sum(cpu for _, cpu, _ in result.timings),
         "fixtures": sorted(suite.fixtures, reverse=True),
         "slow_wall": sorted(result.timings, reverse=True)[:5],

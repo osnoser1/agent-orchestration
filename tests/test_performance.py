@@ -1,6 +1,7 @@
 """Scaling regressions on synthetic inputs and deterministic guard decisions."""
 
 import contextlib
+from collections import Counter
 import importlib.util
 import io
 import json
@@ -252,7 +253,7 @@ class PerformanceGuard(unittest.TestCase):
         self.assertEqual(performance.run(args, lines.append, suite=lambda _: result), 1)
         self.assertIn(f"setup: {label}", lines[-2])
         self.assertTrue(lines[-1].endswith(
-            "python3 tools/repo.py perf --suite --shard 2/3 --suite-seconds 4.123456789 --root '/repo path'"
+            "python3 tools/repo.py perf --suite --shard 2/3 --suite-seconds 4.123456789 --missing-weight-warning 20 --root '/repo path'"
         ))
         self.assertLessEqual(len(lines[-1]), 350)
 
@@ -263,7 +264,7 @@ class PerformanceGuard(unittest.TestCase):
             self.assertEqual(performance.run(args, lines.append), 1)
         self.assertIn("error: perf: unit tests failed", lines)
         self.assertTrue(lines[-1].endswith(
-            "python3 tools/repo.py perf --suite --shard 2/3 --suite-seconds 60 --full --root '/repo path'"
+            "python3 tools/repo.py perf --suite --shard 2/3 --suite-seconds 60 --missing-weight-warning 20 --full --root '/repo path'"
         ))
 
     def test_benchmark_error_and_regression_use_the_selected_inputs(self):
@@ -327,6 +328,41 @@ class PerformanceGuard(unittest.TestCase):
         shards = json.loads(matrices[0])
         self.assertTrue(shards)
         self.assertCountEqual(shards, [f"{index}/{len(shards)}" for index in range(1, len(shards) + 1)])
+
+    def test_real_discovery_is_partitioned_once_by_the_ci_matrix(self):
+        workflow = (ROOT / ".github/workflows/validate.yml").read_text(encoding="utf-8")
+        shards = json.loads(re.search(r"^ +shard: (\[.*\])$", workflow, re.MULTILINE).group(1))
+        suite = unittest.defaultTestLoader.discover(str(ROOT / "tests"))
+        discovered = [case.id() for case in performance.test_cases(suite)]
+        self.assertTrue(discovered)
+        self.assertEqual(len(discovered), len(set(discovered)), "discovery returned duplicate test IDs")
+        partitioned = [case.id() for spec in shards
+                       for case in performance.suite_shard(suite, *performance.shard_spec(spec))]
+        self.assertEqual(Counter(partitioned), Counter(discovered))
+
+    def test_unweighted_report_and_configurable_warning(self):
+        result = {"count": 1, "discovered": 100, "missing_weights": 21, "cpu": 1.0,
+                  "metric": "suite CPU", "test_cpu": 1.0, "slow_wall": []}
+        for threshold, warning in ((20, True), (21, False)):
+            args = repo.build_parser().parse_args(["perf", "--suite", "--missing-weight-warning", str(threshold)])
+            lines = []
+            self.assertEqual(performance.run(args, lines.append, suite=lambda _: result), 0)
+            self.assertIn("weights: 21 of 100 discovered tests have no recorded weight", lines)
+            self.assertEqual(any("python3 -I tools/performance.py --record-weights" in line for line in lines), warning)
+        args = repo.build_parser().parse_args(["perf", "--suite", "--missing-weight-warning", "-1"])
+        lines = []
+        self.assertEqual(performance.run(args, lines.append, suite=lambda _: result), 1)
+        self.assertIn("error: perf: --missing-weight-warning must be nonnegative", lines)
+
+    def test_unweighted_count_reads_weights_and_tolerates_unreadable_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            weights = Path(tmp) / "suite-weights.json"
+            ids = ["a", "b", "c"]
+            self.assertEqual(performance.unweighted_count(ids, weights), 3)
+            weights.write_text("<<<<<<< ours\n{}\n=======\n", encoding="utf-8")
+            self.assertEqual(performance.unweighted_count(ids, weights), 3)
+            weights.write_text(json.dumps({"a": 1.0, "stale": 2.0}), encoding="utf-8")
+            self.assertEqual(performance.unweighted_count(ids, weights), 2)
 
     def test_weighted_assignments_balance_and_break_ties_deterministically(self):
         weights = {"heavy": 9.0, "other": 8.0, "medium": 2.0, "light": 1.0}

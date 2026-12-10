@@ -294,7 +294,7 @@ def build_parser():
     add("load", "estimate Markdown loaded by common workflows", "load --full")
     perf = add("perf", "guard offline CLI latency or unit suite wall time", "perf --runs 7")
     perf.add_argument("--runs", type=int, default=7, help="samples per command after one warmup (default: 7)")
-    perf.add_argument("--tolerance-percent", type=float, default=20, help="baseline tolerance percent (default: 20)")
+    perf.add_argument("--tolerance-percent", type=float, default=20, metavar="N", help="baseline tolerance percent (default: 20)")
     perf.add_argument("--absolute-ms", type=float, default=150, help="per-command median budget in ms (default: 150)")
     perf.add_argument("--noise-ms", type=float, default=10, help="minimum latency margin in ms (default: 10)")
     comparison = perf.add_mutually_exclusive_group()
@@ -305,7 +305,9 @@ def build_parser():
     mode.add_argument("--suite", action="store_true", help="profile the full unittest suite instead of CLI calls")
     perf.add_argument("--shard", default="1/1", metavar="INDEX/COUNT",
                       help="one-based test partition with --suite (default: 1/1)")
-    perf.add_argument("--suite-seconds", type=float, default=60, help="suite CPU budget in seconds (wall fallback, default: 60)")
+    perf.add_argument("--suite-seconds", type=float, default=60, metavar="N", help="suite CPU budget in seconds (wall fallback, default: 60)")
+    perf.add_argument("--missing-weight-warning", type=int, default=20, metavar="N",
+                      help="warn above this number of unweighted discovered tests (default: 20)")
     g = add("golden-diff", "summarise golden snapshot changes against a git ref", "golden-diff --base v0.20.0")
     g.add_argument("--base", default="origin/main", help="git ref to compare tests/fixtures/golden against (default: origin/main)")
     e = add("behaviour", "check the skill's observable actions", "behaviour")

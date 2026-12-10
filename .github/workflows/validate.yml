@@ -1,8 +1,13 @@
 name: validate
 on:
   push:
+    branches: [main]
   pull_request:
     types: [opened, reopened, synchronize, edited, ready_for_review]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ (github.ref == 'refs/heads/main' && github.run_id) || github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
