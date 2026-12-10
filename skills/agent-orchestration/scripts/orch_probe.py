@@ -202,7 +202,10 @@ def _clear_expired_groups(core, groups, *, has_groups, ap, pid, now, emit):
             else:
                 g.pop("exhausted_models", None)
                 if carrier:
-                    groups.remove(g)
+                    if "policy" in g:
+                        g["unprobed"] = True
+                    else:
+                        groups.remove(g)
     if cleared_locks:
         has_groups = bool(groups)
         core.edit_provider(ap, pid, {"groups": groups} if groups else {}, now=now, clear_keys=() if groups else ("groups",))
@@ -320,11 +323,17 @@ def _keep_unprobed_policies(core, existing_groups, persisted_groups):
     # Keep policy for models absent from every retained or sampled group, without stale quota data.
     present = {core.norm(mid) for g in persisted_groups for mid in g.get("models") or []}
     names = {core.norm(g.get("name")) for g in persisted_groups}
+    kept = {}
     for eg in existing_groups:
         if "policy" not in eg:
             continue
-        models = [mid for mid in eg.get("models") or [] if core.norm(mid) not in present]
+        models = [mid for mid in (eg.get("models") or ([eg["name"]] if eg.get("name") else [])) if core.norm(mid) not in present]
         if not models:
+            continue
+        key = frozenset(core.norm(mid) for mid in models)
+        if key in kept:
+            previous = kept[key]
+            previous["policy"] = core._harness_config().restrictive_policy([previous["policy"], eg["policy"]])
             continue
         name = eg.get("name") or models[0]
         if core.norm(name) in names:
@@ -334,16 +343,17 @@ def _keep_unprobed_policies(core, existing_groups, persisted_groups):
             while core.norm(name) in names:
                 name = f"{base} {suffix}"
                 suffix += 1
-        persisted_groups.append({"name": name, "models": models, "policy": eg["policy"], "unprobed": True})
+        entry = {"name": name, "models": models, "policy": eg["policy"], "unprobed": True}
+        persisted_groups.append(entry)
+        kept[key] = entry
         names.add(core.norm(name))
-        present.update(core.norm(mid) for mid in models)
 
 def _merge_group_sample(core, p, result, *, cfg, ap, pid, now, threshold, exhausted_threshold, manual_reset, worst, emit, tally):
     all_groups = [eg for eg in (p.get("groups") or []) if isinstance(eg, dict)]
     existing_groups = [eg for eg in all_groups if not core._is_lock_carrier(eg)]
     matched_ids, persisted_groups = _match_sample_groups(
         core, existing_groups, result, threshold=threshold, exhausted_threshold=exhausted_threshold,
-        manual_reset=manual_reset, now=now,
+        manual_reset=manual_reset, now=now, policy_groups=all_groups,
     )
 
     if cfg.get("group"):
@@ -471,7 +481,7 @@ def _merge_account_sample(core, p, result, *, ap, pid, now, threshold, exhausted
     return worst
 
 
-def _match_sample_groups(core, existing_groups, result, *, threshold, exhausted_threshold, manual_reset, now):
+def _match_sample_groups(core, existing_groups, result, *, threshold, exhausted_threshold, manual_reset, now, policy_groups=None):
     g_model_map = {}
     for eg in existing_groups:
         for em in eg.get("models") or []:
@@ -510,8 +520,8 @@ def _match_sample_groups(core, existing_groups, result, *, threshold, exhausted_
             "window": win,
         }
         model_keys = {core.norm(model) for model in g.get("models") or []}
-        overlaps = [old["policy"] for old in existing_groups if "policy" in old
-                    and model_keys.intersection(core.norm(model) for model in old.get("models") or [])]
+        overlaps = [old["policy"] for old in (policy_groups if policy_groups is not None else existing_groups) if "policy" in old
+                    and model_keys.intersection(core.norm(model) for model in (old.get("models") or ([old["name"]] if old.get("name") else [])))]
         if prev_g is not None and "policy" in prev_g:
             overlaps.append(prev_g["policy"])
         if overlaps:

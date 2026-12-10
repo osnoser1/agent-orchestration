@@ -431,8 +431,17 @@ def configuration_issues(assets):
     notes = _duplicate_probe_notes(pools)
     for pool in pools:
         seen = {}
+        group_names = set()
         for group in pool.get("groups") or []:
             if not isinstance(group, dict):
+                continue
+            name = re.sub(r"[^a-z0-9]+", "-", str(group.get("name") or "").lower()).strip("-")
+            if name and name in group_names:
+                notes.append(f"provider {pool.get('id')}: duplicate group name {group['name']}; rename or merge the groups")
+            group_names.add(name)
+            if group.get("exhausted_models") and "policy" not in group and not any(
+                key in group for key in ("status", "used_percent", "window", "windows", "exhausted_until", "resets_at")
+            ):
                 continue
             for model in group.get("models") or []:
                 key = re.sub(r"[^a-z0-9]+", "-", str(model).lower()).strip("-")

@@ -5,7 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests._orch_test_support import FIXTURE_PATH, ORCH, orch
+from tests._orch_test_support import CATALOG_PATH, FIXTURE_PATH, ORCH, orch
+import orch_approvals
 
 NOW = "2026-11-20T21:00:00Z"
 
@@ -133,7 +134,7 @@ class UnprobedPolicyTest(unittest.TestCase):
     def test_unprobed_model_exhaust_does_not_write_policy_group(self):
         for message in ("quota reached resets in 2 hours", "individual quota reached resets in 2 hours"):
             with self.subTest(message=message):
-                self.setup_assets(policy="avoid")
+                self.setup_assets(policy="normal")
                 self.sample()
                 self.probe()
                 result = self.run_orch("exhaust", "antigravity", message, "--model", "gemini-4-argon")
@@ -141,9 +142,61 @@ class UnprobedPolicyTest(unittest.TestCase):
                     if group.get("unprobed"):
                         self.assertNotIn("exhausted_models", group)
                         self.assertNotIn("status", group)
-                self.assertIn(result.returncode, (0, 1), result.stdout + result.stderr)
+                self.assertEqual(result.returncode, 0 if message.startswith("individual") else 1, result.stdout + result.stderr)
+                self.probe()
+                if message.startswith("individual"):
+                    self.assertIn("action: hold", self.select("gemini-4-argon").stdout)
+
+    def test_overlapping_and_name_only_policies_survive_probe(self):
+        for groups in (
+            "      - {name: first, models: [gemini-4-argon, gemini-4-neon], policy: normal}\n"
+            "      - {name: second, models: [gemini-4-argon], policy: avoid}\n",
+            "      - {name: gemini-4-argon, policy: avoid}\n",
+        ):
+            with self.subTest(groups=groups):
+                self.assets.write_text("providers:\n  - id: antigravity\n    probe: {kind: antigravity}\n    groups:\n" + groups)
+                self.sample()
                 self.probe()
                 self.assertNotIn("dispatch antigravity/", self.select("gemini-4-argon").stdout)
+
+    def test_check_ignores_policyless_carrier_and_flags_duplicate_names(self):
+        self.setup_assets(policy="avoid")
+        with self.assets.open("a") as stream:
+            stream.write("      - name: gemini-4-argon\n        models: [gemini-4-argon]\n        exhausted_models: {gemini-4-argon: '2026-11-21T00:00:00Z'}\n")
+        self.sample()
+        self.probe()
+        result = self.run_orch("check")
+        self.assertNotIn("appears in groups with different policies", result.stdout)
+
+        self.assets.write_text("providers:\n  - id: antigravity\n    probe: {kind: antigravity}\n    groups:\n"
+                               "      - name: gemini-4-argon\n        models: [gemini-4-argon]\n        policy: avoid\n"
+                               "        exhausted_models: {gemini-4-argon: '2026-11-21T00:00:00Z'}\n")
+        self.probe()
+        result = self.run_orch("check")
+        self.assertIn("duplicate group name", result.stdout)
+        snapshots = []
+        for _ in range(3):
+            self.probe()
+            snapshots.append(json.dumps(self.pool()["groups"], sort_keys=True))
+        self.assertEqual(snapshots[0], snapshots[1])
+        self.assertEqual(snapshots[1], snapshots[2])
+
+    def test_unprobed_groups_are_not_approval_scopes(self):
+        self.setup_assets(policy="normal")
+        self.sample()
+        self.probe()
+        self.run_orch("check")
+        assets = orch.load_file(str(self.assets))
+        scopes = list(orch_approvals._approval_scopes(orch, assets, "antigravity:*", None))
+        self.assertFalse(any(scope.get("unprobed") for scope in scopes))
+
+    def test_unprobed_groups_are_not_reset_candidates(self):
+        self.setup_assets(policy="normal")
+        self.sample()
+        self.probe()
+        self.run_orch("check")
+        matched, _ = orch._earliest_need_reset(orch.load_file(CATALOG_PATH), orch.load_file(str(self.assets)), orch.get_now(NOW), "gemini-4-argon")
+        self.assertFalse(matched)
 
     def test_policy_on_individual_lock_carrier_survives_probe(self):
         self.setup_assets(policy="avoid")
@@ -155,4 +208,12 @@ class UnprobedPolicyTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.probe()
         self.assertIn("avoid", [g.get("policy") for g in self.pool()["groups"]])
+        self.assertNotIn("dispatch antigravity/", self.select("gemini-4-argon").stdout)
+
+    def test_carrier_policy_survives_model_reappearance_after_lock_expires(self):
+        self.assets.write_text("providers:\n  - id: antigravity\n    probe: {kind: antigravity}\n    groups:\n"
+                               "      - name: gemini-4-argon\n        models: [gemini-4-argon]\n        policy: avoid\n"
+                               "        exhausted_models: {gemini-4-argon: '2026-11-20T20:00:00Z'}\n")
+        self.sample(reappear=True)
+        self.probe()
         self.assertNotIn("dispatch antigravity/", self.select("gemini-4-argon").stdout)
