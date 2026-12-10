@@ -115,7 +115,7 @@ def _scope_state(core, scope, now):
 def provider_next_reset(core, p, now):
     if not p:
         return None
-    if p.get("policy") == "ending" and p.get("renews"):
+    if core.model_policy(p) == "ending" and p.get("renews"):
         dt = core.parse_cadence_or_time(p.get("renews"), now)
         if dt and dt > now:
             return dt
@@ -178,7 +178,7 @@ def _locked(core, g, mid, model_obj, now):
 def candidate_next_reset(core, p, g, now):
     if not p:
         return None
-    if p.get("policy") == "ending" and p.get("renews"):
+    if core.model_policy(p, group=g) == "ending" and p.get("renews"):
         dt = core.parse_cadence_or_time(p.get("renews"), now)
         if dt and dt > now:
             return dt
@@ -338,7 +338,7 @@ def find_usable_in_available(core, *, catalog, assets, now, need, available, fai
         if not allowed or m.get("rating") == "unrated":
             continue
         blocked = ("exhausted", "low") if fail_on_low else ("exhausted",)
-        if p.get("pay_per_use") or p.get("policy") == "avoid" or prov_st in blocked:
+        if p.get("pay_per_use") or core.model_policy(p, mid, m) == "avoid" or prov_st in blocked:
             continue
         g = core.model_group(p, mid, m)
         real_g = g if isinstance(g, dict) and not core._is_lock_carrier(g) else None
@@ -373,7 +373,7 @@ def find_usable_in_assets(core, catalog, assets, now, need, fail_on_low=False):
     for p in (assets or {}).get("providers") or []:
         if not isinstance(p, dict) or not p.get("id"):
             continue
-        if p.get("pay_per_use") or p.get("policy") == "avoid":
+        if p.get("pay_per_use"):
             continue
         pid = p["id"]
         _, prov_st, _ = core.provider_state(assets, pid, now)
@@ -384,6 +384,8 @@ def find_usable_in_assets(core, catalog, assets, now, need, fail_on_low=False):
         real_groups = [g for g in groups if isinstance(g, dict) and not core._is_lock_carrier(g)] if isinstance(groups, list) else []
         if real_groups and core.partitions_quota(p):
             for g in real_groups:
+                if core.model_policy(p, group=g) == "avoid":
+                    continue
                 gst, _ = core.group_state(g, now)
                 if gst in blocked:
                     continue
@@ -406,6 +408,8 @@ def find_usable_in_assets(core, catalog, assets, now, need, fail_on_low=False):
                 for m in (catalog or {}).get("models") or []:
                     allowed, emerg = core._emergency_access(catalog, assets, m, pid, now)
                     cap = core.model_group(p, m["id"], m)
+                    if core.model_policy(p, m["id"], m, cap) == "avoid":
+                        continue
                     if cap is not None and (core.group_state(cap, now)[0] in blocked or core._locked(cap, m["id"], m, now)):
                         continue
                     if (

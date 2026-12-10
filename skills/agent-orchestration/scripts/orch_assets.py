@@ -196,6 +196,11 @@ def _provider_choice_errors(path, assets):
             value = provider.get(field, default)
             if value not in choices:
                 yield f"{path}: providers[{key}].{field}: {value!r} not in {'|'.join(choices)}"
+        probe = provider.get("probe")
+        if isinstance(probe, dict) and "home" in probe:
+            home = probe["home"]
+            if probe.get("kind") not in ("antigravity", "codex") or not isinstance(home, str) or not home.strip():
+                yield f"{path}: providers[{key}].probe.home: expected a non-empty path for antigravity or codex"
         limit = provider.get("max_concurrent")
         if limit is not None and (type(limit) is not int or limit < 1):
             yield f"{path}: providers[{key}].max_concurrent: expected a positive integer or null"
@@ -203,6 +208,9 @@ def _provider_choice_errors(path, assets):
         if isinstance(groups, list):
             for group in groups:
                 if isinstance(group, dict) and group.get("name"):
+                    policy = group.get("policy", provider.get("policy", "normal"))
+                    if policy not in fields["policy"][1]:
+                        yield f"{path}: providers[{key}].groups[{group['name']}].policy: {policy!r} not in {'|'.join(fields['policy'][1])}"
                     status = group.get("status", "ok")
                     choices = fields["status"][1]
                     if status not in choices:
@@ -485,6 +493,11 @@ def model_group(p, mid, model_obj=None):
         elif g.get("name") and norm(g["name"]) in keys:
             return g
     return None
+
+
+def model_policy(p, mid=None, model_obj=None, group=None):
+    group = group if group is not None else model_group(p, mid, model_obj) if mid else None
+    return _harness_config().group_policy(p, group)
 
 
 def _show_entry(pair):

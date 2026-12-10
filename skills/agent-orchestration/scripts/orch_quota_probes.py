@@ -419,6 +419,7 @@ def probe_antigravity(core, cfg, now, catalog=None):
             capture_output=True,
             text=True,
             timeout=20,
+            env={**os.environ, "HOME": os.path.expanduser(cfg["home"])} if cfg.get("home") else None,
         )
     except subprocess.TimeoutExpired:
         return None, "unverified (agy timed out; complete first sign-in in the interactive agy TUI)"

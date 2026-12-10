@@ -12,6 +12,8 @@ _SHARED_APPROVALS = ("approved_emergency", "approved_fast")
 _SERVICE_TIERS = ("default", "fast", "fast-when-approved")
 _SNAPSHOT_ADAPTERS = ("codex", "t3")
 DISPATCH_ADAPTERS = ("t3", "claude", "codex", "normalized")
+def group_policy(pool, group=None):
+    return (group or {}).get("policy", (pool or {}).get("policy", "normal"))
 
 
 def detect_harness(explicit, environ, capabilities=False):
@@ -333,7 +335,10 @@ def effective_assets(assets, harness):
 def infer_probe(pool):
     if isinstance(pool.get("probe"), dict) and pool["probe"].get("kind"):
         return pool["probe"]
-    if pool.get("pay_per_use") or pool.get("policy") == "avoid":
+    groups = [g for g in pool.get("groups") or [] if isinstance(g, dict)]
+    if pool.get("pay_per_use") or (group_policy(pool) == "avoid" and not any(
+        group_policy(pool, g) != "avoid" for g in groups
+    )):
         return None
     kind = (pool.get("id") or "").lower()
     if kind in ("antigravity", "claude", "codex"):
@@ -347,6 +352,8 @@ def probe_account_home(probe, kind):
         "codex": ("codex_home", "CODEX_HOME", "~/.codex"),
     }[kind]
     path = probe.get(key)
+    if kind == "codex" and not path and isinstance(probe.get("home"), str) and probe["home"].strip():
+        path = os.path.join(os.path.expanduser(probe["home"]), ".codex")
     return os.path.expanduser((path if isinstance(path, str) else None) or os.environ.get(env) or default)
 
 
@@ -360,7 +367,8 @@ def _duplicate_probe_notes(pools):
         if kind in ("claude", "codex"):
             account = (kind, os.path.realpath(probe_account_home(probe, kind)))
         elif kind == "antigravity":
-            account = (kind,)
+            home = probe.get("home")
+            account = (kind, os.path.realpath(os.path.expanduser(home if isinstance(home, str) and home.strip() else "~")))
         else:
             account = (kind, probe)
         previous = next((provider for key, provider in seen if key == account), None)

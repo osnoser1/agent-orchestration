@@ -480,6 +480,8 @@ def _match_sample_groups(core, existing_groups, result, *, threshold, exhausted_
             "used_percent": pct,
             "window": win,
         }
+        if prev_g is not None and "policy" in prev_g:
+            entry["policy"] = prev_g["policy"]
         if windows:
             entry["windows"] = windows
         if reset:

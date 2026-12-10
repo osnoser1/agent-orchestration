@@ -332,6 +332,8 @@ def _earliest_need_reset(core, catalog, assets, now, need, available=None, fail_
 
     def _check(p, prov_st, g, pid, mid, m):
         nonlocal matched
+        if core.model_policy(p, mid, m, g) == "avoid":
+            return
         gname = g.get("name") if isinstance(g, dict) and not core._is_lock_carrier(g) else None
         allowed, emerg = core._emergency_access(catalog, assets, m, pid, now)
         if not allowed or m.get("rating") == "unrated":
@@ -350,11 +352,11 @@ def _earliest_need_reset(core, catalog, assets, now, need, available=None, fail_
             prov, _, mid = pair.partition(":")
             p, prov_st, _ = core.provider_state(assets, prov, now)
             m, _, _ = core._resolve_offer_model(resolve, mid, p)
-            if not p.get("pay_per_use") and p.get("policy") != "avoid":
+            if not p.get("pay_per_use"):
                 _check(p, prov_st, core.model_group(p, mid, m), prov, mid, m)
     else:
         for p in (assets or {}).get("providers") or []:
-            if not isinstance(p, dict) or not p.get("id") or p.get("pay_per_use") or p.get("policy") == "avoid":
+            if not isinstance(p, dict) or not p.get("id") or p.get("pay_per_use"):
                 continue
             pid, (_, prov_st, _) = p["id"], core.provider_state(assets, p["id"], now)
             real_g = [g for g in (p.get("groups") or []) if isinstance(g, dict) and not core._is_lock_carrier(g)]
