@@ -244,7 +244,7 @@ class AmbiguousProviderAlias(ProviderConfigurationError):
 
 class DuplicateProviderId(ProviderConfigurationError):
     def __init__(self, provider):
-        self.action = f"duplicate canonical provider ID {provider!r} in assets.yaml; keep one entry for this ID and retry"
+        self.action = f"duplicate canonical provider ID {provider!r} in assets.yaml; merge entries, keep the most restrictive state, and retry"
         super().__init__(self.action)
 
 

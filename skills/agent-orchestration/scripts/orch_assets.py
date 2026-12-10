@@ -309,8 +309,7 @@ def _harness_config():
 
 def effective_asset_view(raw, harness):
     raw = _map(raw)
-    providers = raw.get("providers")
-    if harness or "harnesses" in raw or (isinstance(providers, list) and any("aliases" in _map(p) for p in providers)):
+    if harness or "harnesses" in raw or "providers" in raw:
         return _harness_config().effective_assets(raw, harness)
     return raw
 
