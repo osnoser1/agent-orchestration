@@ -127,11 +127,33 @@ def _misplaced_retro_setting(mapping, prefix, *, preferences=False):
     return None
 
 
+def _contains_retro_setting(value):
+    if isinstance(value, dict):
+        return any(_retro_setting_key(key) or _contains_retro_setting(child) for key, child in value.items())
+    if isinstance(value, list):
+        return any(_contains_retro_setting(child) for child in value)
+    return False
+
+
+def _diagnostic_subtree(assets, path):
+    value = assets
+    for key in path:
+        if isinstance(value, dict):
+            value = value.get(key)
+        elif isinstance(value, list) and isinstance(key, int) and 0 <= key < len(value):
+            value = value[key]
+        else:
+            return None
+    return value
+
+
 def _retro_asset_structure(core, assets, diagnostics, *, active_only):
     for issue, path in diagnostics:
         if active_only and path[0] == "harnesses" and len(path) > 1 and path[1] != core._CURRENT_HARNESS:
             continue
-        if _retro_asset_path(path):
+        if (_retro_asset_path(path) or (issue == "invalid indentation" and
+                (any(_retro_setting_key(key) for key in path) or
+                 _contains_retro_setting(_diagnostic_subtree(assets, path))))):
             field = ".".join(map(str, path))
             return f"fix {issue} at {field}"
     if (harnesses := assets.get("harnesses")) is not None and not isinstance(harnesses, dict):

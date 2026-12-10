@@ -111,6 +111,17 @@ def _yaml_ignored_lines(lines, start, parent_indent, path, ignored):
         parents.append((indent, child))
 
 
+def _nested_paths(value, path):
+    if isinstance(value, dict):
+        for key, child in value.items():
+            child_path = (*path, key)
+            yield child_path
+            yield from _nested_paths(child, child_path)
+    elif isinstance(value, list):
+        for index, child in enumerate(value):
+            yield from _nested_paths(child, (*path, index))
+
+
 def parse_assets_yaml(text, *, diagnostics=None):
     lines = []
     tabbed, ignored = set(), {}
@@ -167,5 +178,9 @@ def parse_assets_yaml(text, *, diagnostics=None):
         result, end = block(0, indent, ())
     if diagnostics is not None:
         _yaml_ignored_lines(lines, end, -1, (), ignored)
-        diagnostics.extend(("invalid indentation", ignored[index]) for index in sorted(ignored))
+        for index in sorted(ignored):
+            path = ignored[index]
+            diagnostics.append(("invalid indentation", path))
+            _, value = _split_kv(lines[index][1])
+            diagnostics.extend(("invalid indentation", child) for child in _nested_paths(_value(value), path))
     return result
