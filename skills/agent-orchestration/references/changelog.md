@@ -1,5 +1,15 @@
 # Orchestrator changelog
 
+## 0.70.0
+
+- Per-account probes and group policies: `probe.home` applies to Antigravity only, and `check` rejects it for Codex, which keeps `codex_home`. Group policies only add restrictions: a provider `avoid` turns off every group, and a model is avoided when any group that lists it is `avoid`.
+- Probe separate Antigravity and Codex account homes and apply inherited or overridden policies per model group.
+- Use GitHub redirect URLs for upstream retro references in tracking comments and reports to avoid backlinks.
+- Hold landing when an explicit ledger name disagrees with the declared repository identity and no base is supplied.
+- Apply severity-based daily cap exemptions to owner-approved retro dispatches and retain the approval reference on dispatch and cap hold records.
+- Reject placeholder values for owner approval references on retro dispatches.
+- Require a worker role and a canonical checkout identity before emitting failure completion flags. Keep role inference for unambiguous active selections under instance caps.
+
 ## 0.69.0
 
 - Apply optional instance caps to selection, deferral, and quota recovery, with repo-scoped reservations and executable completion commands.
