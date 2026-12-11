@@ -1,8 +1,13 @@
 """CLI coverage for malformed harness overlay diagnostics and cap exemptions."""
 
+from pathlib import Path
+import subprocess
+import sys
+
 from tests import test_retro_cap_config as cap_config
 from tests._isolation import isolate_module
 from tests._orch_test_support import _OrchCliFixture
+from tests.test_orch_retro import filing, friction, start
 
 setUpModule = isolate_module
 
@@ -11,6 +16,138 @@ class TestRetroOverlayPrecision(_OrchCliFixture):
     commands = cap_config.TestRetroCapConfig.commands
     seed_at_cap = cap_config.TestRetroCapConfig.seed_at_cap
     assert_rejected = cap_config.TestRetroCapConfig.assert_rejected
+
+    def test_many_unclosed_nested_flow_starts_complete(self):
+        parser = (Path(__file__).resolve().parents[1] / "skills/agent-orchestration/scripts/orch_assets_yaml.py")
+        program = (
+            "import importlib.util, sys\n"
+            "spec = importlib.util.spec_from_file_location('assets_yaml', sys.argv[1])\n"
+            "module = importlib.util.module_from_spec(spec)\n"
+            "spec.loader.exec_module(module)\n"
+            "text = ''.join(' ' * i + 'k: [x,\\n' for i in range(2000))\n"
+            "assert module.parse_assets_yaml(text) == {'k': '[x,'}\n"
+            "value = module.parse_assets_yaml('x: ' + '[' * 600 + '0' + ']' * 600)['x']\n"
+            "for _ in range(600): value = value[0]\n"
+            "assert value == 0\n"
+        )
+        subprocess.run([sys.executable, "-c", program, str(parser)], check=True, timeout=30)
+
+    def test_continued_flow_key_properties_aliases_and_dotted_keys_hold(self):
+        setting = "{preferences: {retro: {cap_exempt_severity: off}}}"
+        forms = (
+            f"items: [first,\n      {{!!str demo: {setting}}}]",
+            f"{{first: 1,\n      &k demo: {setting}}}",
+            f"{{first: 1,\n      ? demo\n      : {setting}}}",
+            f"items: [first,\n      ? demo : {setting}]",
+            f"x: &s {setting}\n    items: [first,\n      {{demo: *s}}]",
+            "x: &r {retro: {cap_exempt_severity: off}}\n    items: [first,\n"
+            "      {demo: {preferences: *r}}]",
+            f"x: &s {setting}\n    items: [first,\n      {{demo: {{<<: *s}}}}]",
+            f"x: &s {setting}\n    items: [first,\n      {{demo: [*s]}}]",
+            "items: [first,\n      {demo: {preferences.retro.cap_exempt_severity: off}}]",
+            "items: [first,\n      {demo.preferences: {retro: {cap_exempt_severity: off}}}]",
+            f"items: [first,\n      {{harnesses.demo: {setting}}}]",
+            f"{{first: 1,\n      harnesses.demo: {setting}}}",
+            f"items:\n      - demo: {setting}",
+            f"items: [first, {{demo: {setting}}}]",
+            "preferences:\n      models: {demo: {retro: x}}",
+        )
+        for form in forms:
+            self.assets.write_text(
+                "version: 1\npreferences: {retro: {max_groups_per_day: 1}}\n"
+                "harnesses:\n  demo: {preferences: {retro: {cap_exempt_severity: critical}}}\n"
+                f"  other:\n    {form}\n", encoding="utf-8",
+            )
+            for at_cap in (True, False):
+                for args, flags in self.commands()[1:]:
+                    with self.subTest(form=form, at_cap=at_cap, command=args):
+                        self.seed_at_cap()
+                        if not at_cap:
+                            self.ledger.unlink()
+                            self.seed(friction(severity="P0"), start(),
+                                      {**filing("critical", hours=30, issue="#10", severity="P0"), "rows": [3]})
+                        before = self.ledger.read_bytes()
+                        out = self.cli("--harness", "demo", *args, flags=flags, want=1)
+                        self.assertIn("check --assets", out)
+                        self.assertEqual(self.ledger.read_bytes(), before)
+
+    def test_continued_own_line_overlay_list_cannot_exempt(self):
+        self.assets.write_text(
+            "version: 1\npreferences: {retro: {max_groups_per_day: 1}}\n"
+            "harnesses:\n  demo: {preferences: {retro: {cap_exempt_severity: critical}}}\n"
+            "  other:\n    [first,\n      {demo: {preferences: {retro: {cap_exempt_severity: off}}}}]\n",
+            encoding="utf-8",
+        )
+        for args, flags in self.commands():
+            with self.subTest(command=args):
+                self.assert_rejected(("--harness", "demo", *args), flags, "check --assets")
+
+    def test_continued_flow_overlay_entries_hold_at_and_below_cap(self):
+        setting = "{preferences: {retro: {cap_exempt_severity: off}}}"
+        forms = (
+            f"[first,\n      {{demo: {setting}}}]",
+            f"items:\n      [first,\n        demo: {setting}]",
+            f"{{first: 1,\n      demo: {setting}}}",
+            f"&a [first,\n      {{demo: {setting}}}]",
+            f"!!seq [first,\n      {{demo: {setting}}}]",
+            f"&a {{first: 1,\n      demo: {setting}}}",
+            f"!!map {{first: 1,\n      demo: {setting}}}",
+            f"- [first,\n        {{demo: {setting}}}]",
+        )
+        for form in forms:
+            self.assets.write_text(
+                "version: 1\npreferences: {retro: {max_groups_per_day: 1}}\n"
+                "harnesses:\n  demo: {preferences: {retro: {cap_exempt_severity: critical}}}\n"
+                f"  other:\n    {form}\n", encoding="utf-8",
+            )
+            for at_cap in (True, False):
+                for args, flags in self.commands():
+                    with self.subTest(form=form, at_cap=at_cap, command=args):
+                        self.seed_at_cap()
+                        if not at_cap:
+                            self.ledger.unlink()
+                            self.seed(friction(severity="P0"), start(),
+                                      {**filing("critical", hours=30, issue="#10", severity="P0"), "rows": [3]})
+                        before = self.ledger.read_bytes()
+                        out = self.cli("--harness", "demo", *args, flags=flags, want=1)
+                        self.assertIn("check --assets", out)
+                        self.assertEqual(self.ledger.read_bytes(), before)
+
+    def test_continued_unrelated_flows_preserve_active_exemption(self):
+        values = (
+            '["demo: harmless text",\n      ordinary]',
+            "['demo: it''s text',\n      ordinary]",
+            '[!!str "demo: x",\n      ordinary]',
+            '["say \\\"demo: x\\\"",\n      ordinary]',
+            '[ordinary, demo: x,\n      ordinary]',
+            '[{a: [b, demo: x]},\n      ordinary]',
+            '[{demo: x, retro: unrelated},\n      ordinary]',
+            "['a'', [',\n      x]",
+            "['a'', ]',\n      x]",
+            "[{a: 'b'', }'},\n      x]",
+        )
+        for value in values:
+            self.assets.write_text(
+                "version: 1\npreferences: {retro: {max_groups_per_day: 1}}\n"
+                "harnesses:\n  demo: {preferences: {retro: {cap_exempt_severity: critical}}}\n"
+                f"  other:\n    topics: {value}\n", encoding="utf-8",
+            )
+            for at_cap in (True, False):
+                for args, flags in self.commands():
+                    with self.subTest(value=value, at_cap=at_cap, command=args):
+                        self.seed_at_cap()
+                        if not at_cap:
+                            self.ledger.unlink()
+                            self.seed(friction(severity="P0"), start(),
+                                      {**filing("critical", hours=30, issue="#10", severity="P0"), "rows": [3]})
+                        if args[0] == "check":
+                            out = self.cli("--harness", "demo", *args, flags=flags, want=1)
+                            self.assertIn("unknown key 'topics'", out)
+                            self.assertNotIn("check --assets", out)
+                        else:
+                            out = self.cli("--harness", "demo", *args, flags=flags)
+                            if args[0] == "retro-check" and at_cap:
+                                self.assertIn("exempt from the daily cap", out)
 
     def test_discarded_yaml_key_properties_and_complex_key_cannot_exempt(self):
         setting = "{preferences: {retro: {cap_exempt_severity: off}}}"

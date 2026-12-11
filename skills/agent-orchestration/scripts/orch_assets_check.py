@@ -134,11 +134,25 @@ def _misplaced_retro_setting(mapping, prefix, *, preferences=False):
     return None
 
 
-def _contains_retro_setting(value):
-    if isinstance(value, dict):
-        return any(_retro_setting_key(key) or _contains_retro_setting(child) for key, child in value.items())
-    if isinstance(value, list):
-        return any(_contains_retro_setting(child) for child in value)
+def _ambiguous_retro_key(key):
+    return isinstance(key, str) and (key == "<<" or any(
+        _retro_setting_key(segment) for segment in key.split(".")
+    ))
+
+
+def _contains_retro_setting(value, *, include_ambiguous=False):
+    matches_key = _ambiguous_retro_key if include_ambiguous else _retro_setting_key
+    pending = [value]
+    while pending:
+        current = pending.pop()
+        if isinstance(current, dict):
+            if any(matches_key(key) for key in current):
+                return True
+            pending.extend(current.values())
+        elif isinstance(current, list):
+            pending.extend(current)
+        elif include_ambiguous and isinstance(current, str) and current.startswith("*"):
+            return True
     return False
 
 
@@ -154,9 +168,34 @@ def _diagnostic_subtree(assets, path):
     return value
 
 
+def _overlay_key_kind(name, key):
+    if not isinstance(name, str):
+        return None
+    bare = name.removeprefix("harnesses.")
+    if bare == key:
+        return "prefixed" if name != bare else "exact"
+    return "dotted" if bare.startswith(key + ".") else None
+
+
+def _nested_overlay_contains_retro(value, key):
+    pending = [value]
+    while pending:
+        current = pending.pop()
+        if isinstance(current, dict):
+            for name, child in current.items():
+                kind = _overlay_key_kind(name, key)
+                if kind and (kind != "exact" or _contains_retro_setting(child, include_ambiguous=True)):
+                    return True
+                pending.append(child)
+        elif isinstance(current, list):
+            pending.extend(current)
+    return False
+
+
 def _overlay_contains_key(value, key):
     if isinstance(value, dict):
-        return key in value
+        return any(_overlay_key_kind(name, key) for name in value) or any(
+            _nested_overlay_contains_retro(child, key) for child in value.values())
     if isinstance(value, list):
         return any(_overlay_contains_key(child, key) for child in value)
     return False
