@@ -1,5 +1,9 @@
 # Orchestrator changelog
 
+## 0.71.1
+
+- Hold landing when a delta review omits a late finding on its predecessor, including across an earlier incomplete delta.
+
 ## 0.71.0
 
 - Show the active P0–P4 scale in `severity`, full help, and invalid-severity guidance; validate base and harness definitions in assets checks, and use defaults for malformed definitions or unreadable help inputs.
