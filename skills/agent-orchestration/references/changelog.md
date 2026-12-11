@@ -1,5 +1,10 @@
 # Orchestrator changelog
 
+## 0.73.7
+
+- Include forge CI evidence repairs in the final review-round action and suppress repeated draft landing advisories for the same head.
+- Apply the same configured early handback limit and time window in implementer status escalation, handback, and selection. A zero limit keeps explicit status escalation on the ordinary quality path.
+
 ## 0.73.6
 
 - Classify final implementer reports, record incomplete turns, and route the first retry or repeat escalation from the ledger.
