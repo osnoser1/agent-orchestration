@@ -392,7 +392,7 @@ def _plan_and_snapshot_options(core, n, p):
 
 def _review_command_options(core, n, p):
     if n == "review-round":
-        p.add_argument("--repo", metavar="NAME", help="canonical repo name")
+        p.add_argument("--repo", "--repo-name", dest="repo", metavar="NAME", help="canonical repo name")
         p.add_argument("--repo-dir", metavar="DIR", help="target checkout for review policy")
         p.add_argument("--ref", required=True, help="stable item or PR label across rounds")
         p.add_argument("--run-id", help="reviewer run ID or unique self-review pass ID")

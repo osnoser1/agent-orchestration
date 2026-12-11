@@ -141,6 +141,27 @@ class _ArgumentParser(argparse.ArgumentParser):
 
     def _normalize_checkout(self, parsed):
         directory = getattr(parsed, "repo", None)
+        if parsed.cmd == "review-round" and directory is not None:
+            # Only the legacy spelling is ambiguous; explicit names remain names.
+            selectors = [token.partition("=")[0] for token in self._input_args
+                         if token.partition("=")[0] in ("--repo", "--repo-name")]
+            if selectors and selectors[-1] == "--repo" and os.path.isdir(os.path.expanduser(directory)):
+                corrected = []
+                tokens = iter(self._input_args)
+                for token in tokens:
+                    flag, equals, value = token.partition("=")
+                    if flag == "--repo":
+                        corrected.extend(("--repo-dir", value if equals else next(tokens)))
+                    elif flag == "--repo-dir":
+                        if not equals:
+                            next(tokens)
+                    else:
+                        corrected.append(token)
+                parent = self._parent_parser._input_args
+                command = [*parent[:len(parent) - len(self._input_args)], *corrected]
+                self.error(f"{directory!r} is an existing path; --repo names a repository. "
+                           "Use --repo-name for a name and --repo-dir for a checkout.\n"
+                           "action: " + _command_example(command))
         if not self._has_checkout_alias or directory is None:
             return
         for_landing = parsed.cmd == "land-check"
@@ -148,7 +169,11 @@ class _ArgumentParser(argparse.ArgumentParser):
             parsed.repo = normalized
             parsed._repo_spelling = directory
             return
-        replacement = ["--repo-dir", "<checkout>"]
+        replacement = ["--repo-dir", "." if for_landing else "<checkout>"]
+        if (for_landing and getattr(parsed, "repo_name", None) is None
+                and directory.replace("-", "").replace("_", "").replace(".", "").isalnum()
+                and any(token == "--repo" or token.startswith("--repo=") for token in self._input_args)):
+            replacement = ["--repo-name", directory, *replacement]
         corrected = []
         tokens = iter(self._input_args)
         for token in tokens:
@@ -175,6 +200,10 @@ class _ArgumentParser(argparse.ArgumentParser):
             message = f"{directory!r} is not a usable landing checkout path; replace <checkout> with an existing directory using its direct path"
         if hasattr(parsed, "repo_name") and parsed.repo_name is None:
             message += "\nUse --repo-name NAME separately only when you need to specify the checkout's repository identity."
+        if for_landing:
+            message = (f"{directory!r} is not a usable landing checkout; use --repo-dir for the checkout "
+                       "and --repo-name for its repository name. The command uses the current directory.")
+            self.error(message + "\naction: " + _command_example(command))
         self.error(message + "\ncorrected example: " + _command_example(command))
 
     def parse_known_args(self, args=None, namespace=None):

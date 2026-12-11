@@ -287,7 +287,7 @@ def review_round_cmd(core, a):
     assets = core._assets_at(ap)
     aliases = core._repo_aliases(assets)
     if a.repo is not None and not core._typed_process_field("Repo-name", a.repo.strip()):
-        core._action("pass a canonical name with --repo and a checkout with --repo-dir")
+        core._action("pass a canonical name with --repo-name and a checkout with --repo-dir")
         return 1
     repo_dir = os.path.expanduser(a.repo_dir) if a.repo_dir is not None else core._default_repo_dir()
     if a.repo_dir is not None and not os.path.isdir(repo_dir):
@@ -295,7 +295,7 @@ def review_round_cmd(core, a):
         return 1
     repo = core._log_repo(a, aliases, repo_dir)
     if not repo:
-        core._action("pass --repo with the canonical repository name")
+        core._action("pass --repo-name with the canonical repository name")
         return 1
     path = core._opt_str(a, "ledger") or core.def_ledger(ap)
     use_local_policy = a.repo_dir is not None or a.repo is None or repo == core._log_repo(None, aliases, repo_dir)

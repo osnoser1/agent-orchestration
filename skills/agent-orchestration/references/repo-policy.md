@@ -2,7 +2,7 @@
 
 Run `python3 scripts/orch.py policy --check` (add `--repo-dir DIR` outside the checkout) to validate the policy and follow its final line.
 
-Use `--repo-dir DIR` on any command that accepts a checkout. Existing `--repo DIR` invocations still work. For repository names, use `--repo-name NAME` on `land-check` and `--repo NAME` on commands such as `review-round`.
+Use `--repo-dir DIR` on any command that accepts a checkout. For repository names, use `--repo-name NAME` on `land-check` and `review-round`.
 
 ## Contract
 

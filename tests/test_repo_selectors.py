@@ -106,9 +106,9 @@ class RepoSelectorTests(unittest.TestCase):
                         result = run_cli(ORCH, *args, f"{option}={bad}", cwd=root, capture_output=True, text=True)
                         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
                         self.assertEqual(result.stdout, "")
-                        corrected = result.stderr.splitlines()[-1].removeprefix("corrected example: ")
+                        corrected = result.stderr.splitlines()[-1].removeprefix("action: " if command == "land-check" else "corrected example: ")
                         self.assertEqual(shlex.split(corrected),
-                                         ["python3", str(ORCH), *args, "--repo-dir", "<checkout>"])
+                                         ["python3", str(ORCH), *args, "--repo-dir", "." if command == "land-check" else "<checkout>"])
                         self.assertEqual(ledger.read_bytes(), b'{"event":"friction"}\n')
                         self.assertEqual(list(root.iterdir()), [ledger])
 
@@ -141,14 +141,18 @@ class RepoSelectorTests(unittest.TestCase):
             self.assertEqual(other_repo.returncode, 0, other_repo.stdout + other_repo.stderr)
             for wrong_path in ("wt-1234", "agent-orchestration", "team/project name", "~/missing"):
                 with self.subTest(wrong_path=wrong_path):
-                    rejected = cli(*land, "--repo", wrong_path)
+                    rejected = run_cli(ORCH, *land, "--repo", wrong_path, cwd=checkout, env=env, capture_output=True, text=True)
                     self.assertEqual(rejected.returncode, 2, rejected.stdout + rejected.stderr)
-                    example = rejected.stderr.split("corrected example: ", 1)[1].splitlines()[0]
+                    example = rejected.stderr.split("action: ", 1)[1].splitlines()[0]
                     argv = shlex.split(example)[2:]
-                    replay = cli(*(str(checkout) if arg == "<checkout>" else arg for arg in argv))
+                    replay = run_cli(ORCH, *argv, cwd=checkout, env=env, capture_output=True, text=True)
                     self.assertEqual(replay.returncode, baseline.returncode, replay.stdout + replay.stderr)
-                    self.assertEqual(replay.stdout, baseline.stdout)
-                    self.assertEqual(argv, [*land, "--repo-dir", "<checkout>"])
+                    if "/" not in wrong_path:
+                        self.assertIn("repo_aliases", replay.stdout)
+                        self.assertEqual(argv, [*land, "--repo-name", wrong_path, "--repo-dir", "."])
+                    else:
+                        self.assertEqual(replay.stdout, baseline.stdout)
+                        self.assertEqual(argv, [*land, "--repo-dir", "."])
 
     def test_landing_rejects_override_of_inferred_identity_with_findings(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -205,7 +209,7 @@ class RepoSelectorTests(unittest.TestCase):
             result = run_cli(ORCH, "land-check", "--ref", "EX-351", "--risk", "low", "--repo-name", "other",
                              cwd=root, env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
-            self.assertIn("pass a git checkout with --repo", result.stdout)
+            self.assertIn("pass a git checkout with --repo-dir", result.stdout)
             self.assertNotIn("repo_aliases", result.stdout)
 
     def test_landing_with_base_checks_working_tree_repo_name(self):
@@ -232,6 +236,28 @@ class RepoSelectorTests(unittest.TestCase):
                              "--ledger", str(root / "ledger.jsonl"), cwd=root, env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn("round: 1/3", result.stdout)
+
+    def test_review_repo_name_alias_and_wrong_kind_correction(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            env = behaviour.fixture_env(root)
+            checkout = root / "checkout with spaces"
+            checkout.mkdir()
+            base, head = behaviour.fixture_checkout(checkout, env)
+            args = ("review-round", "--ref", "EX-450", "--run-id", "review", "--result", "clean",
+                    "--base", base, "--head", head, "--evidence", "unit:passed")
+            def invoke(*flags):
+                return run_cli(ORCH, *args, *flags, cwd=checkout, env=env, capture_output=True, text=True)
+            legacy = invoke("--repo", "example", "--ledger", str(root / "legacy"))
+            explicit = invoke("--repo-name", "example", "--ledger", str(root / "explicit"))
+            self.assertEqual((legacy.returncode, legacy.stdout), (explicit.returncode, explicit.stdout))
+            wrong = invoke("--repo", str(checkout), "--ledger", str(root / "corrected"))
+            self.assertEqual(wrong.returncode, 2, wrong.stderr)
+            self.assertIn(str(checkout), wrong.stderr)
+            command = shlex.split(wrong.stderr.split("action: ", 1)[1].splitlines()[0])
+            self.assertIn("--repo-dir", command)
+            replay = run_cli(ORCH, *command[2:], cwd=checkout, env=env, capture_output=True, text=True)
+            self.assertEqual(replay.returncode, 0, replay.stdout + replay.stderr)
 
     def test_legacy_abbreviation_and_last_option_win(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -332,7 +358,7 @@ class RepoSelectorTests(unittest.TestCase):
                 with self.subTest(path=path):
                     rejected = cli(*land, path)
                     self.assertEqual(rejected.returncode, 2, rejected.stdout + rejected.stderr)
-                    self.assertIn("replace <checkout> with an existing directory", rejected.stderr)
+                    self.assertIn("use --repo-dir for the checkout", rejected.stderr)
                     self.assertEqual(ledger.read_bytes(), before)
 
     def test_empty_checkout_selectors_name_the_flag_used(self):
