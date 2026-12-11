@@ -95,15 +95,12 @@ def prod_check_cmd(core, a):
     if a.observation_until is not None and not until:
         core._action("pass an ISO timestamp with a UTC offset to --observation-until")
         return 1
-    loaded = core._load_repo_policy(repo_dir, check_fs=False)
-    root = core._default_repo_dir(repo_dir)
-    if not loaded["found"] and os.path.realpath(root) != os.path.realpath(repo_dir):
-        # A subdirectory without its own policy uses the repository root's policy.
-        repo_dir = gate.root = root
-        loaded = core._load_repo_policy(repo_dir, check_fs=False)
+    repo_dir, loaded = core._policy_module._selected_repo_policy(core, repo_dir, check_fs=False)
+    gate.root = repo_dir
     policy = {k: v for k, v in loaded["parsed"].items() if v is not None}
     if loaded["errors"]:
-        return gate.hold("prod-policy", "repair repo policy with orch.py policy --check before classifying this target")
+        return gate.hold("prod-policy", "repair repo policy with "
+                         f"{core._orch_command(a, 'policy', '--check', '--repo-dir', repo_dir)} before classifying this target")
     gate.inputs = {"policy": policy.get("Prod", [])}
     if not _is_production_target(a.target, policy.get("Prod", [])):
         gate.passed()
