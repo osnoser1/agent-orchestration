@@ -1,5 +1,12 @@
 # Orchestrator changelog
 
+## 0.74.1
+
+- Record confirmed implementer design blocks with `handback --design-block` and exclude them from early-handback limits by default. Update installs together because older installs reading a `blocked-design` row omit it from the handback count (so `escalate --cause status` may escalate sooner) and warn that the attempt already has a complete.
+- Report when the across-task handback count would demote the current rung in `select` while keeping retries scoped to the repo and ref.
+- Print a full-range review command when Git cannot verify a merge. For a stale base, review the full range if the head contains the base, or update the branch, push, and rerun the landing check.
+- Document the Git 2.38 minimum for merge-chain verification and report the installed version when an upgrade is needed.
+
 ## 0.74.0
 
 - Carry clean review evidence across consecutive automatic base merges and audit the merge SHAs in the ledger. Review resolutions and later commits separately when needed.
