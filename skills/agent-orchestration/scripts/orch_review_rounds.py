@@ -501,6 +501,13 @@ def _inspect_review(core, a, receipt_fields, repo_dir, repo, ref, assets, policy
     return _text_only_round(core, a, repo_dir, repo, ref, policy, path, aliases)
 
 
+def _report_review_record_error(core, exc):
+    if isinstance(exc, core._sibling_module("orch_merge_review").MergeChainVerificationError):
+        print(f"advisory: {exc.diagnostic}")
+    core._action(str(exc))
+    return 1
+
+
 def review_round_cmd(core, a):
     core._begin(a)
     receipt_fields = (a.result, a.reviewer, a.implementer, a.report, a.finding_class,
@@ -585,8 +592,7 @@ def review_round_cmd(core, a):
         core._action("restore ledger access before recording the review round")
         return 1
     except ValueError as exc:
-        core._action(str(exc))
-        return 1
+        return _report_review_record_error(core, exc)
     try:
         total = _finding_total(core, path, repo, ref, recorded.get("implementer"), aliases)
         rung = _selected_rung(core, path, repo, ref, recorded.get("implementer"), aliases)

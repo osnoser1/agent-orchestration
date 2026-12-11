@@ -149,6 +149,12 @@ def _remerge_empty(core, repo_dir, sha):
     return True
 
 
+class MergeChainVerificationError(ValueError):
+    def __init__(self, action, diagnostic):
+        super().__init__(action)
+        self.diagnostic = diagnostic
+
+
 def _verify_review_merge_chain(core, repo_dir, old, current, command_args, review_row):
     route, trailing = _merge_chain(core, repo_dir, old, current)
     if not route or route[-1] != current or trailing:
@@ -157,15 +163,17 @@ def _verify_review_merge_chain(core, repo_dir, old, current, command_args, revie
     prefix_heads = {sha for _, sha in route[:-1]}
     for _, sha in route:
         try:
-            if not _remerge_empty(core, repo_dir, sha) and sha in prefix_heads:
-                raise ValueError(f"review merge resolution {sha} before recording {current[1]}")
+            automatic = _remerge_empty(core, repo_dir, sha)
         except ValueError as exc:
             if review_row is None:
                 raise
             full = core._review_fix_command(command_args, repo_dir, review_row["repo"], review_row["ref"], *current)
-            print(f"advisory: {exc}")
-            raise ValueError(f"cannot verify merge {sha}; review the full range "
-                             f"{current[0]}..{current[1]} and record it with {full}") from exc
+            raise MergeChainVerificationError(
+                f"cannot verify merge {sha}; review the full range {current[0]}..{current[1]} and record it with {full}",
+                str(exc),
+            ) from exc
+        if not automatic and sha in prefix_heads:
+            raise ValueError(f"review merge resolution {sha} before recording {current[1]}")
     return prefix_heads
 
 
@@ -221,6 +229,26 @@ def _stale_linear_review(core, repo_dir, old, target):
     return rc == 0 and not merges.strip()
 
 
+def _stale_merge_base_action(core, a, repo_dir, ref, target, last_base, last_merge, full):
+    base, head = target
+    reason = f"merge {last_merge} incorporated base {last_base}, but the declared base is {base}"
+    ancestry = ("--no-replace-objects", "merge-base", "--is-ancestor", base, head)
+    rc, _ = core._git(repo_dir, *ancestry)
+    if rc == 0:
+        return f"{reason}; review the full range {base}..{head} with {full}"
+    git = ("git", "-C", repo_dir)
+    if rc != 1:
+        return f"{reason}; restore Git history and verify ancestry with {core.shlex.join((*git, *ancestry))}"
+
+    verify_head = core.shlex.join((*git, "rev-parse", "HEAD"))
+    update = core.shlex.join((*git, "merge", "--no-edit", base))
+    push = core.shlex.join((*git, "push"))
+    retry = core._orch_command(a, "land-check", "--repo", repo_dir, "--ref", ref, "--risk", a.risk, "--base", base,
+                               preserve=("repo_name", "available", "attestation", "assets", "catalog", "ledger"))
+    return (f'{reason}; on the branch at {head}, run test "$({verify_head})" = {head} '
+            f"&& {update} && {push} && {retry}")
+
+
 def _landing_merge_chain(core, a, repo_dir, repo, ref, target, bound, rebase_errors, rebase_author):
     full = core._review_fix_command(a, repo_dir, repo, ref, *target)
     clean = [row for n, row in bound if n not in rebase_errors and row.get("dirty") is False
@@ -257,11 +285,7 @@ def _landing_merge_chain(core, a, repo_dir, repo, ref, target, bound, rebase_err
         return (), {}
     last_base, last_merge = merges[-1]
     if last_base != target[0]:
-        update = core.shlex.join(("git", "-C", repo_dir, "merge", target[0]))
-        merge_base = core.shlex.join(("git", "-C", repo_dir, "merge-base", *target))
-        print(f'advisory: to check the existing head {target[1]}, rerun land-check with --base "$({merge_base})"')
-        raise ValueError(f"merge {last_merge} incorporated base {last_base}, but the declared base is {target[0]}; "
-                         f"update the branch at {target[1]} by running {update}")
+        raise ValueError(_stale_merge_base_action(core, a, repo_dir, ref, target, last_base, last_merge, full))
     # Prefer a verified resolution on the path even if the original range was reviewed again later.
     resolutions = {(row["base"], row["head"]): row for row in clean if row.get("scope") == "merge-resolution"}
     for index in range(len(merges) - 1, -1, -1):
