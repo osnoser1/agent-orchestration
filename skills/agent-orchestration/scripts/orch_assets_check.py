@@ -174,10 +174,15 @@ def _discarded_overlay_key(assets, path):
     return path[-1]
 
 
+def _unrelated_split_key(split_line, ambiguous, path, current):
+    return split_line and not ambiguous and not (len(path) > 2 and path[:2] == ("harnesses", current))
+
+
 def _retro_asset_structure(core, assets, diagnostics, *, active_only):
     names = (core._CURRENT_HARNESS,) if active_only else core._map(assets.get("harnesses"))
     for issue, path in diagnostics:
-        raw_line = issue == "discarded line"
+        split_line = issue == "split key"
+        raw_line = issue in ("discarded line", "split key")
         discarded = path[-1] if raw_line else _discarded_overlay_key(assets, path)
         if raw_line:
             issue = "invalid indentation"
@@ -192,11 +197,12 @@ def _retro_asset_structure(core, assets, diagnostics, *, active_only):
                              r"^(?:-\s*|[\[{]\s*)*[\"']?(?:harnesses\.)?" + re.escape(name)
                              + r"(?:[\"']?$|\.(?:preferences|retro|retros|cap_exempt_severity)(?:\.|[\"']?$))", discarded))
                              for name in names if isinstance(name, str)))
-        if (active_only and path[0] == "harnesses" and len(path) > 1 and path[1] != core._CURRENT_HARNESS
+        if (_unrelated_split_key(split_line, ambiguous, path, core._CURRENT_HARNESS) or
+                (active_only and path[0] == "harnesses" and len(path) > 1 and path[1] != core._CURRENT_HARNESS
                 and not (issue == "invalid indentation" and (
                     not isinstance(_diagnostic_subtree(assets, path[:2]), dict) or path[1] == "preferences"
                     or ambiguous
-                    or _retro_setting_key(path[1]) or core._CURRENT_HARNESS in path[2:]))):
+                    or _retro_setting_key(path[1]) or core._CURRENT_HARNESS in path[2:])))):
             continue
         if (ambiguous or (path[0] == "harnesses" and len(path) > 1 and path[1] == core._CURRENT_HARNESS)
                 or _retro_asset_path(path) or (issue == "unsupported flow map" and

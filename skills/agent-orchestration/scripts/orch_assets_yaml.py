@@ -130,6 +130,14 @@ def _ignored_diagnostics(content, path):
         yield from (("invalid indentation", child) for child in _nested_paths(_value(value), path))
 
 
+def _diagnose_split_key(lines, index, indent, path, diagnostics):
+    if (diagnostics is not None and index + 1 < len(lines)
+            and lines[index + 1][0] >= indent and lines[index + 1][1].startswith(":")
+            and ":" not in lines[index][1]):
+        content = lines[index][1] + " " + lines[index + 1][1]
+        diagnostics.append(("split key", (*path, content)))
+
+
 def parse_assets_yaml(text, *, diagnostics=None):
     lines = []
     tabbed, ignored, line_numbers = set(), {}, []
@@ -143,6 +151,7 @@ def parse_assets_yaml(text, *, diagnostics=None):
             line_numbers.append(line_number)
 
     def block(i, ind, path):
+        _diagnose_split_key(lines, i, ind, path, diagnostics)
         if lines[i][1].startswith("{"):
             if diagnostics is not None:
                 diagnostics.append(("unsupported flow map", (*path, f"line {line_numbers[i]}")))
