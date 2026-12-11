@@ -20,7 +20,7 @@ VALID_ROLES = ("implementer", "reviewer", "orchestrator")
 QUALITY_CLAIM_EVENTS = ("stalled-tick", "board-nudge")
 
 
-NON_ATTEMPT_EVENTS = (*QUALITY_CLAIM_EVENTS, "escalate", "friction", "retro", "retro-upstream", "dispatch", "dispatch-check", "dispatch-exempt", "dispatch-hold", "instance-hold", "filing", "review-round", "self-review", "report", "implementation", "usage", "gate")
+NON_ATTEMPT_EVENTS = (*QUALITY_CLAIM_EVENTS, "escalate", "friction", "retro", "retro-upstream", "dispatch", "dispatch-check", "dispatch-exempt", "dispatch-hold", "instance-hold", "filing", "review-round", "merge-review-chain", "self-review", "report", "implementation", "usage", "gate")
 
 
 NOTE_MAX = 160

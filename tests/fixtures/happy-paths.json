@@ -2,6 +2,21 @@
   "workflows": [
     {
       "git": true,
+      "context": {"base": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "head": "8b2baffcf985433d537d542586eebc51d4c7d637"},
+      "automatic_merges": [
+        ["d1f145d111fa0b17cefcc45cb49a87dbeb262825", "117c66c7a1b54f057446a677f04082d23e40d96f"],
+        ["f1edda263e0337ce2e20197290dab012f4a3c3b7", "8aab44bd8566d61ce78214045a152eb7c5c21bf1"]
+      ],
+      "steps": {
+        "chain-automatic-merges": [
+          {"orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-442", "--run-id", "initial", "--result", "clean", "--evidence", "checks:green", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "8b2baffcf985433d537d542586eebc51d4c7d637", "--ledger", "merge-chain.jsonl"], "response": "action: review complete"},
+          {"orch": ["land-check", "--repo-dir", "checkout", "--ref", "EX-442", "--risk", "low", "--base", "d1f145d111fa0b17cefcc45cb49a87dbeb262825", "--head", "117c66c7a1b54f057446a677f04082d23e40d96f", "--ledger", "merge-chain.jsonl"], "response": "action: land now"},
+          {"orch": ["land-check", "--repo-dir", "checkout", "--ref", "EX-442", "--risk", "low", "--base", "f1edda263e0337ce2e20197290dab012f4a3c3b7", "--head", "8aab44bd8566d61ce78214045a152eb7c5c21bf1", "--ledger", "merge-chain.jsonl"], "response": "action: land now"}
+        ]
+      }
+    },
+    {
+      "git": true,
       "checkout_dir": "text-review",
       "context": {"base": "5a0bc32500033d479bfa1248db88706ad2fb7d7c", "head": "7d3f49c52cad2979051a0309d09bf6a3322cd627"},
       "text_only_head": "4beb5b96905a91643c3049d9c8ff4f8c60ee4ba3",

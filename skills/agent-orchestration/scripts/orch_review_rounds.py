@@ -715,6 +715,7 @@ def _review_options(core, assets, policy):
     global_requirement = core._process_option(project, "cross_family_high_risk",
                                          core._preference(assets, "review.cross_family_high_risk"), False, core._BOOL)
     return {
+        "chain_automatic_merges": project.get("chain_automatic_merges", True),
         "max_rounds": core._process_option(project, "max_rounds", core._preference(assets, "review.max_rounds"), 3),
         "stop_on_regression": core._process_option(project, "stop_on_regression", core._preference(assets, "review.stop_on_regression"), True, core._BOOL),
         "block_followups_before_cap": core._process_option(

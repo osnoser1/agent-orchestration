@@ -170,6 +170,22 @@ def fixture_merge(cwd, env, base, head):
     fixture_git(cwd, env, "commit", "--quiet", "-m", "merge upstream")
     return new_base, fixture_git(cwd, env, "rev-parse", "HEAD")
 
+def fixture_automatic_merges(cwd, env, base, head, count):
+    updates = []
+    for index in range(1, count + 1):
+        fixture_git(cwd, env, "checkout", "--quiet", "--detach", base)
+        path = f"upstream-{index}.txt"
+        (cwd / path).write_text("upstream update\n", encoding="utf-8")
+        fixture_git(cwd, env, "add", path)
+        fixture_git(cwd, env, "commit", "--quiet", "-m", f"base update {index}")
+        base = fixture_git(cwd, env, "rev-parse", "HEAD")
+        fixture_git(cwd, env, "checkout", "--quiet", "--detach", head)
+        fixture_git(cwd, env, "merge", "--no-ff", "--quiet", "-m", f"merge base update {index}", base)
+        head = fixture_git(cwd, env, "rev-parse", "HEAD")
+        updates.append([base, head])
+    return updates
+
+
 def normalize_skill_update(output):
     """Mask release-dependent notice text while retaining its placement and action."""
     return re.sub(
@@ -180,6 +196,22 @@ def normalize_skill_update(output):
         r"note: <CHANGELOG>\n\2<VERSION>",
         output,
     )
+
+
+def fixture_branch_updates(case, checkout_dir, env, base, head):
+    if updates := case.get("automatic_merges"):
+        actual = fixture_automatic_merges(checkout_dir, env, base, head, len(updates))
+        if actual != updates:
+            raise ValueError("automatic merge fixture commit IDs do not match")
+    if case.get("merge"):
+        if fixture_merge(checkout_dir, env, base, head) != (case["context"]["new_base"], case["context"]["new_head"]):
+            raise ValueError("merge fixture commit IDs do not match")
+    if case.get("rebase"):
+        new_range = fixture_rebase(checkout_dir, env, base, head)
+        if new_range != (case["context"]["new_base"], case["context"]["new_head"]):
+            raise ValueError("rebased fixture commit IDs do not match")
+        for index in range(1, case["rebase"]):
+            new_range = fixture_rebase(checkout_dir, env, *new_range, suffix=f"-{index}")
 
 
 def replay_rows(case, skill, inputs, cli=call_orch, *, extra_inputs=None):
@@ -221,15 +253,7 @@ def replay_rows(case, skill, inputs, cli=call_orch, *, extra_inputs=None):
                 remote_main = "refs/remotes/origin/main"
                 for args in (["update-ref", remote_main, base], ["symbolic-ref", "refs/remotes/origin/HEAD", remote_main]):
                     subprocess.run([*checkout, *args], env=env, check=True, timeout=GIT_COMMAND_TIMEOUT)
-            if case.get("merge"):
-                if fixture_merge(checkout_dir, env, base, head) != (case["context"]["new_base"], case["context"]["new_head"]):
-                    raise ValueError("merge fixture commit IDs do not match")
-            if case.get("rebase"):
-                new_range = fixture_rebase(cwd / "checkout", env, base, head)
-                if new_range != (case["context"]["new_base"], case["context"]["new_head"]):
-                    raise ValueError("rebased fixture commit IDs do not match")
-                for index in range(1, case["rebase"]):
-                    new_range = fixture_rebase(checkout_dir, env, *new_range, suffix=f"-{index}")
+            fixture_branch_updates(case, checkout_dir, env, base, head)
         for row in case["replay"]:
             if "orch" not in row:
                 yield row, row
