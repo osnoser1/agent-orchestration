@@ -40,6 +40,16 @@ class DispatchCheckTests(unittest.TestCase):
         rows = (json.loads(line) for line in self.ledger.read_text().splitlines())
         return [row for row in rows if row["event"] != "gate"]
 
+    def test_granted_tier_is_a_ceiling(self):
+        flags = ("--provider", "pool-a", "--model", MODEL, "--effort", "high", "--service-tier")
+        for tier in ("ultrafast", "fast"):
+            self.assets.write_text(f"preferences: {{approved_fast: [{{target: pool-a, tier: {tier}}}]}}\n"
+                                   "providers:\n  - id: pool-a\n    probe: {kind: codex}\n    service_tier: fast-when-approved\n")
+            for observed in ("default", "priority", "ultrafast"):
+                denied = observed == "ultrafast" and tier == "fast"
+                out = self.check(f"{EXPECTED},{tier}", *flags, observed, want=3 if denied else 0)
+                self.assertIn("approved_fast" if denied else "dispatch-check: ok", out)
+
     def test_avoided_group_rejects_dispatch(self):
         self.assets.write_text("providers:\n  - id: pool-a\n    groups: [{name: blocked, models: [gpt-6-2-sol], policy: avoid}]\n")
         out = self.check(EXPECTED, "--provider", "pool-a", "--model", MODEL, "--effort", "high", want=3)

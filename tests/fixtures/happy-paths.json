@@ -109,6 +109,9 @@
         "dispatch-check": [
           {"orch": ["dispatch-check", "--harness", "t3", "--ref", "api", "--expected", "pool-b:engine-b@high,default", "--observed", "dispatch-observation.json", "--catalog", "catalog.yaml"], "response": "action: none; dispatch verified"}
         ],
+        "slower-dispatch": [
+          {"orch": ["dispatch-check", "--ref", "api", "--expected", "pool-b:engine-b@high,ultrafast", "--provider", "pool-b", "--model", "engine-b", "--effort", "high", "--service-tier", "priority", "--assets", "tier-grant.yaml"], "response": "action: none; dispatch verified"}
+        ],
         "resume-dispatch-check": [
           {"orch": ["dispatch-check", "--harness", "t3", "--resumed", "--ref", "api", "--expected", "pool-b:engine-b@high,default", "--observed", "resumed-observation.json", "--catalog", "catalog.yaml"], "response": "action: none; dispatch verified"}
         ],

@@ -284,6 +284,112 @@ class TestManualResetAndApprovedEmergency(unittest.TestCase):
         )
         self.assertEqual(res[0], [])
 
+    def test_next_reset_probe_and_service_tier(self):
+        self.config["providers"] = [{"id": "codex", "service_tier": "fast-when-approved"}]
+        self.config["preferences"].update(
+            approved_emergency=[{"target": "codex:*", "until": "next-reset"}],
+            approved_fast=[{"target": "codex", "until": "next-reset", "tier": "ultrafast"}],
+        )
+        args = ("--complexity", "standard", "--risk", "low", "--available", self.SOL)
+        self.assertIn("service_tier=default", self.cli("select", *args)[1])
+        now = orch.get_now(self.NOW)
+        self.assertFalse(orch._active_approvals(self.catalog, self.config, "approved_emergency", now))
+
+        def probe(reset, used):
+            sample = {"window": "5h", "resets_at": reset, "used_percent": used}
+            with mock.patch.object(orch, "probe_codex", return_value=(sample, None)), contextlib.redirect_stdout(io.StringIO()) as output:
+                orch.probe(orch.build_parser().parse_args(["probe", "--assets", self.assets, "--now", self.NOW]))
+            self.config = orch.load_file(self.assets)
+            return output.getvalue()
+
+        reset = "2026-11-21T02:00:00Z"
+        probe(reset, 60)
+        self.assertEqual(orch._active_approvals(self.catalog, self.config, "approved_emergency", now), {"codex:*"})
+        self.assertEqual(self.cli("check")[0], 0)
+        self.assertIn("service_tier=ultrafast", self.cli("select", *args)[1])
+        self.assertNotIn("ended", probe(reset, 41))
+        out = probe("2026-11-21T03:00:00Z", 50)
+        for target in ("codex", "codex:*"):
+            self.assertIn(f"advisory: grant {target} ended at observed reset 2026-", out)
+        self.assertEqual(self.config["preferences"]["approved_fast"], [])
+
+    def test_drop_margin_and_backstop(self):
+        now = orch.get_now(self.NOW)
+        for margin, drop, expected in ((20, 20, False), (25, 20, True), (25, 25, False)):
+            grant = {"target": "pool", "until": "next-reset", "backstop": "2026-11-20T22:00:00Z"}
+            prefs = {"approved_fast": [grant]}
+            if margin != 20:
+                prefs["approvals"] = {"reset_drop_margin": margin}
+            self.config = {"preferences": prefs, "providers": [{"id": "pool", "used_percent": 80}]}
+            self.cli("check")
+            orch._refresh_approvals(self.assets, self.catalog, now, bind_resets=True)
+            self.config = orch.load_file(self.assets)
+            self.config["providers"][0]["used_percent"] -= drop
+            self.cli("check")
+            orch._refresh_approvals(self.assets, self.catalog, now, bind_resets=True)
+            assets = orch.load_file(self.assets)
+            self.assertEqual(bool(orch._active_approvals(self.catalog, assets, "approved_fast", now)), expected)
+            end = orch.get_now(grant["backstop"])
+            self.assertFalse(orch._active_approvals(self.catalog, assets, "approved_fast", end))
+            orch._refresh_approvals(self.assets, self.catalog, end)
+            self.assertEqual(orch.load_file(self.assets)["preferences"]["approved_fast"], [])
+
+    def test_unavailable_tier_and_grant_validation(self):
+        self.config["providers"][1]["service_tier"] = "fast-when-approved"
+        grant = {"target": "claudeAgent", "tier": "ultrafast"}
+        self.config["preferences"]["approved_fast"] = [grant]
+        _, out = self.cli("select", "--complexity", "standard", "--risk", "low", "--available", self.OPUS)
+        self.assertIn("service_tier=default", out)
+        self.assertIn("advisory:", out)
+        self.assertIn("ultrafast", out)
+        for fields in ({"tier": "turbo"}, {"unexpected": 1}, {"backstop": self.NOW},
+                       {"until": "next-reset", "backstop": "2026-01-01"}, {"until": "next-reset", "bound": {}}):
+            self.config["preferences"]["approved_fast"] = [{"target": "codex", **fields}]
+            rc, out = self.cli("check")
+            self.assertNotEqual(rc, 0, out)
+            self.assertIn("approved_fast", out)
+
+    def test_failed_probe_does_not_bind_stale_readings(self):
+        self.config["providers"] = [{"id": "codex", "used_percent": 80}]
+        self.config["preferences"]["approved_fast"] = [{"target": "codex", "until": "next-reset"}]
+        self.cli("check")
+        with mock.patch.object(orch, "probe_codex", return_value=(None, "offline")), contextlib.redirect_stdout(io.StringIO()):
+            orch.probe(orch.build_parser().parse_args(["probe", "--assets", self.assets, "--now", self.NOW]))
+        self.assertNotIn("bound", orch.load_file(self.assets)["preferences"]["approved_fast"][0])
+
+    def test_next_reset_compares_matching_windows_only(self):
+        now = orch.get_now(self.NOW)
+        self.config = {
+            "preferences": {"approved_emergency": [{"target": "pool:*", "until": "next-reset"}]},
+            "providers": [{"id": "pool", "windows": [
+                {"window": "5h", "used_percent": 90}, {"window": "7d", "used_percent": 10},
+            ]}],
+        }
+        self.cli("check")
+        orch._refresh_approvals(self.assets, self.catalog, now, bind_resets=True)
+        self.config = orch.load_file(self.assets)
+        windows = self.config["providers"][0]["windows"]
+        windows.reverse()
+        self.cli("check")
+        self.assertFalse(orch._refresh_approvals(self.assets, self.catalog, now, bind_resets=True))
+        windows[1]["used_percent"] = 70
+        self.cli("check")
+        self.assertTrue(orch._refresh_approvals(self.assets, self.catalog, now, bind_resets=True))
+
+    def test_model_can_restrict_tiers_and_invalid_margin_fails_closed(self):
+        self.config["providers"][0]["service_tier"] = "fast-when-approved"
+        self.config["preferences"]["approved_fast"] = [{"target": "codex", "tier": "ultrafast"}]
+        model = {"id": "example", "service_tiers": ["fast"]}
+        notes = []
+        tier, _ = orch._service_tier(self.catalog, self.config, "codex", orch.get_now(self.NOW), model, notes)
+        self.assertEqual(tier, "default")
+        self.assertIn("codex/example", notes[0])
+        self.config["preferences"]["approvals"] = {"reset_drop_margin": -1}
+        rc, out = self.cli("check")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("reset_drop_margin", out.splitlines()[-1])
+        self.assertIn("orch.py check --assets", out.splitlines()[-1])
+
     def test_named_reset_waits_for_its_window(self):
         self.config["providers"] = [{"id": "pool", "window": "5h", "resets_at": "2026-11-20T22:00:00Z"}]
         grants = [{"target": "pool:*", "until": "reset:7d"}]

@@ -22,6 +22,8 @@ preferences:
   design_checkpoints: ask
   approved_emergency: []
   approved_fast: []
+  approvals:
+    reset_drop_margin: 20  # percentage points below the first probe reading
   dispatch:
     verify: check  # check | off
   usage:

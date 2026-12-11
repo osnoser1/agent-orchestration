@@ -18,8 +18,8 @@ VALID_BELOW_TIER = ("stage", "wait", "proceed")
 VALID_PAY_PER_USE = ("never", "ask")
 VALID_NEW_CONVERSATIONS = ("ask", "allow")
 VALID_DESIGN_CHECKPOINTS = ("ask", "delegate")
-SERVICE_TIERS = ("default", "fast")
-SERVICE_TIER_POLICIES = (*SERVICE_TIERS, "fast-when-approved")
+SERVICE_TIERS = ("default", "fast", "ultrafast")
+SERVICE_TIER_POLICIES = ("default", "fast", "fast-when-approved")
 ORCH_TIERS_DEFAULT = {0: "T1", 1: "T2", 2: "T3"}
 ORCH_EFFORTS = ("none", "low", "medium", "high")
 SURFACE_DEFAULTS = {
@@ -34,7 +34,7 @@ SURFACE_DEFAULTS = {
 PREFERENCE_KEYS = (
     "surface.orchestrator_min_phases", "surface.orchestrator_min_children", "surface.orchestrator_min_hours",
     "surface.delegate_high_risk", "surface.orchestrator_on_stacked", "surface.orchestrator_on_other_repo", "surface.orchestrator_on_owner_steers",
-    "approved_emergency", "approved_fast", "below_tier", "design_checkpoints", "dispatch.verify", "escalation.findings", "escalation.max",
+    "approved_emergency", "approved_fast", "approvals.reset_drop_margin", "below_tier", "design_checkpoints", "dispatch.verify", "escalation.findings", "escalation.max",
     "context.refresh_tokens", "context.refresh_percent", "exhausted_threshold", "implementer_family", "land_hold_hours", "low_threshold", "new_conversations",
     "orchestrator.ladder", "orchestrator.max_effort", "orchestrator.max_escalations",
     "orchestrator.phase_effort", "orchestrator.unflagged_findings", "pay_per_use",

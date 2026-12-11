@@ -413,7 +413,8 @@ def candidates(
             core.EFFORT_ORDER.get(be[0], 99),
             be[1],
         )
-        service_tier, multiplier = core._service_tier(catalog, assets, prov, now)
+        advisories = []
+        service_tier, multiplier = core._service_tier(catalog, assets, prov, now, m, advisories)
         out.append(
             {
                 "pair": pair,
@@ -427,6 +428,7 @@ def candidates(
                 "status": offer.status,
                 "blocked_efforts": offer.blocked_efforts,
                 "service_tier": service_tier,
+                "tier_advisories": advisories,
                 "quota_multiplier": multiplier,
                 "over_pace": bool(pace),
                 "pace_note": pace_note,

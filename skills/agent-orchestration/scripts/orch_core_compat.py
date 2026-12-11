@@ -58,6 +58,9 @@ _EXPORTS = (
         '_approval_entries',
         '_known_approval_window',
         '_approval_reset',
+        '_refresh_next_reset',
+        '_reset_margin',
+        '_active_grants',
         '_active_approvals',
     )),
     ("_usage_commands_module", "orch_usage_commands", (

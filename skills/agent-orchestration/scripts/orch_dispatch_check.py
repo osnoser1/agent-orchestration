@@ -30,7 +30,7 @@ def _dispatch_expected(core, value):
         tier = tier or "default"
     parsed = core._parse_pme(selection, allow_slash=True)
     if not parsed or tier not in core.SERVICE_TIERS:
-        raise ValueError("pass --expected P:M@E[,default|fast] or --expected @RECEIPT")
+        raise ValueError("pass --expected P:M@E[,default|fast|ultrafast] or --expected @RECEIPT")
     return dict(zip(_DISPATCH_FIELDS, (*parsed, tier)))
 
 
@@ -92,7 +92,7 @@ def _dispatch_spend(core, a, catalog, assets, now, selection, expected, resolve)
         yield "approved_emergency"
     if core._is_fast_tier(
         catalog=catalog, assets=assets, provider=provider, tier=tier,
-    ) and not core._fast_approved(catalog, assets, provider, now):
+    ) and not core._fast_approved(catalog, assets, provider, now, tier):
         yield "approved_fast"
 
 
@@ -113,6 +113,15 @@ def _dispatch_reconfigure(core, harness, catalog, assets, raw, target, denied):
             if len(payload) <= 240:
                 command = "call t3_thread_configure " + payload
     return f"{command}; then rerun dispatch-check with fresh evidence"
+
+
+def _dispatch_mismatches(core, effective, expected):
+    tiers = core.SERVICE_TIERS
+    mismatches = [key for key in _DISPATCH_FIELDS if effective[key] != expected[key]]
+    if (effective["service_tier"] in tiers
+            and tiers.index(effective["service_tier"]) < tiers.index(expected["service_tier"])):
+        mismatches.remove("service_tier")
+    return mismatches
 
 
 def _check_dispatch(core, *, a, ap, assets, now, harness, worker=None, run=None):
@@ -158,13 +167,16 @@ def _check_dispatch(core, *, a, ap, assets, now, harness, worker=None, run=None)
                 selection["model"] = model["id"]
     missing = [key for key in _DISPATCH_FIELDS if reported[key] is None]
     effective = {**expected, **{key: value for key, value in reported.items() if value is not None}}
-    mismatches = [key for key in _DISPATCH_FIELDS if effective[key] != expected[key]]
+    mismatches = _dispatch_mismatches(core, effective, expected)
+    tiers = core.SERVICE_TIERS
     denied = list(_dispatch_spend(
         core=core, a=a, catalog=catalog, assets=assets, now=now, selection=expected, expected=expected,
         resolve=resolve,
     ))
-    if expected["service_tier"] == "fast" and "approved_fast" not in denied:
-        if core._service_tier(catalog, assets, expected["provider"], now)[0] != "fast":
+    if expected["service_tier"] != "default" and "approved_fast" not in denied:
+        model, _ = resolve(expected["model"])
+        allowed, _ = core._service_tier(catalog, assets, expected["provider"], now, model)
+        if tiers.index(expected["service_tier"]) > tiers.index(allowed):
             denied.append("service_tier_policy")
     if mismatches:
         mismatches.extend(reason for reason in _dispatch_spend(

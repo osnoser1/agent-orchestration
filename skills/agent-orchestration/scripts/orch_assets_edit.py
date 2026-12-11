@@ -220,7 +220,7 @@ def _write_approval_lists(core, lines, updates):
         lines[field:end] = replacement
 
 
-def _refresh_approvals(core, path, catalog, now, bind_resets=False, *, preserve_fast=()):
+def _refresh_approvals(core, path, catalog, now, bind_resets=False, *, preserve_fast=(), observed=None):
     """Prune expired deadlines and bind new reset grants after probe refreshes observations."""
     with _assets_edit(core, path, now) as lines:
         assets = core.load_yaml("\n".join(lines))
@@ -237,7 +237,12 @@ def _refresh_approvals(core, path, catalog, now, bind_resets=False, *, preserve_
                         continue
                     expired.append(f"expired approval: {key} {target} (until {until.isoformat()})")
                     continue
-                if bind_resets and isinstance(until, str):
+                if until == "next-reset":
+                    entry, note = core._refresh_next_reset(assets, entry, target, model, now, bind_resets, observed)
+                    if note:
+                        expired.append(note)
+                        continue
+                elif bind_resets and isinstance(until, str):
                     window = until.partition(":")[2]
                     deadline = core._approval_reset(assets, target, model, window, now)
                     if deadline is not None:

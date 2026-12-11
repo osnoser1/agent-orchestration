@@ -5,20 +5,52 @@ def _emergency_efforts(catalog):
     return set((catalog or {}).get("emergency_efforts", ["max", "ultra"]))
 
 
+def _timestamp(core, value, field):
+    stamp = value[:-1] + "+00:00" if isinstance(value, str) and value.endswith("Z") else value
+    try:
+        parsed = core.datetime.fromisoformat(stamp)
+    except (TypeError, ValueError):
+        parsed = None
+    if parsed is None or parsed.tzinfo is None:
+        raise ValueError(f"{field} must be an ISO 8601 timestamp with offset")
+    return parsed
+
+
+def _valid_percent(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 100
+
+
+def _validate_binding(core, bound):
+    if not isinstance(bound, list) or not bound:
+        raise ValueError("bound must contain probe readings")
+    for row in bound:
+        if (not isinstance(row, dict) or row.keys() - {"scope", "resets_at", "used_percent"}
+                or not isinstance(row.get("scope"), str) or not row["scope"] or len(row) < 2):
+            raise ValueError("invalid bound reading; remove bound and run orch.py probe")
+        if "resets_at" in row:
+            _timestamp(core, row["resets_at"], "bound.resets_at")
+        if "used_percent" in row and not _valid_percent(row["used_percent"]):
+            raise ValueError("invalid bound.used_percent")
+
+
 def _parse_approval(core, entry, key, models, emergency_efforts):
     if isinstance(entry, dict):
-        extra = entry.keys() - {"target", "until"}
-        if extra:
-            raise ValueError("unknown field(s) " + ", ".join(sorted(extra)))
         target, until = entry.get("target"), entry.get("until")
-        if "until" in entry and not (isinstance(until, str) and core.APPROVAL_RESET.fullmatch(until)):
-            stamp = until[:-1] + "+00:00" if isinstance(until, str) and until.endswith("Z") else until
-            try:
-                until = core.datetime.fromisoformat(stamp)
-            except (TypeError, ValueError):
-                until = None
-            if until is None or until.tzinfo is None:
-                raise ValueError("until must be an ISO 8601 timestamp with offset, reset, or reset:<window>")
+        allowed = {"target", "until"}
+        if key == "approved_fast":
+            allowed.add("tier")
+            if entry.get("tier", "fast") not in ("fast", "ultrafast"):
+                raise ValueError("tier must be fast or ultrafast")
+        if until == "next-reset":
+            allowed.update(("bound", "backstop"))
+            if "bound" in entry:
+                _validate_binding(core, entry["bound"])
+            if "backstop" in entry:
+                _timestamp(core, entry["backstop"], "backstop")
+        elif "until" in entry and not (isinstance(until, str) and core.APPROVAL_RESET.fullmatch(until)):
+            until = _timestamp(core, until, "until")
+        if extra := entry.keys() - allowed:
+            raise ValueError("unknown field(s) " + ", ".join(sorted(extra)))
     else:
         target, until = entry, None
     if not isinstance(target, str):
@@ -66,16 +98,17 @@ def _approval_scopes(core, assets, target, model):
         groups = [g for g in pool.get("groups") or [] if isinstance(g, dict) and not g.get("unprobed") and not core._is_lock_carrier(g)]
         if model is None:
             if pool.get("id") == core._pool_id(assets, target.removesuffix(":*")):
-                yield pool
-                yield from groups
+                yield pool, pool
+                for group in groups:
+                    yield pool, group
             continue
         group = core.model_group(pool, model["id"], model)
         if group is not None and not core._is_lock_carrier(group):
-            yield group
+            yield pool, group
             if not core.partitions_quota(pool):
-                yield pool
+                yield pool, pool
         elif not core.partitions_quota(pool) and core._provider_inferred_family(pool) in (None, model.get("family")):
-            yield pool
+            yield pool, pool
 
 
 def _approval_window_key(core, window):
@@ -83,7 +116,7 @@ def _approval_window_key(core, window):
 
 
 def _approval_samples(core, assets, target, model):
-    for scope in _approval_scopes(core, assets, target, model):
+    for _, scope in _approval_scopes(core, assets, target, model):
         yield scope
         yield from core._sampled_windows(scope)
 
@@ -106,9 +139,63 @@ def _approval_reset(core, assets, target, model, window, now):
     )
 
 
+def _reset_readings(core, assets, target, model, now, observed):
+    for pool, scope in _approval_scopes(core, assets, target, model):
+        if observed is not None and pool.get("id") not in observed:
+            continue
+        if scope is pool and core.partitions_quota(pool):
+            continue  # The provider summary can switch between groups.
+        for sample in core._sampled_windows(scope) or [scope]:
+            window = _approval_window_key(core, sample.get("window"))
+            group = scope.get("name") if scope is not pool else None
+            row = {"scope": repr((pool.get("id"), group, window))}
+            if (reset := core.parse_time(sample.get("resets_at"), now)) is not None:
+                row["resets_at"] = reset.isoformat()
+            if _valid_percent(sample.get("used_percent")):
+                row["used_percent"] = sample["used_percent"]
+            if len(row) > 1:
+                yield row
+
+
+def _reset_margin(core, assets):
+    margin = core._preference(assets, "approvals.reset_drop_margin", 20)
+    return margin if _valid_percent(margin) and margin > 0 else None
+
+
+def _refresh_next_reset(core, assets, entry, target, model, now, bind, observed):
+    if "backstop" in entry and now >= _timestamp(core, entry["backstop"], "backstop"):
+        return None, f"advisory: grant {target} ended at backstop {entry['backstop']}"
+    if not bind:
+        return entry, None
+    readings = list(_reset_readings(core, assets, target, model, now, observed))
+    if "bound" not in entry:
+        return ({**entry, "bound": readings} if readings else entry), None
+    baseline = {row["scope"]: row for row in entry["bound"]}
+    margin = _reset_margin(core, assets)
+    for row in readings:
+        old = baseline.get(row["scope"], {})
+        moved = ("resets_at" in old and "resets_at" in row
+                 and core.parse_time(row["resets_at"], now) > core.parse_time(old["resets_at"], now))
+        dropped = ("used_percent" in old and "used_percent" in row and margin is not None
+                   and old["used_percent"] - row["used_percent"] >= margin)
+        if moved or dropped:
+            return None, f"advisory: grant {target} ended at observed reset {now.isoformat(timespec='seconds')}"
+    return entry, None
+
+
+def _active_grants(core, catalog, assets, key, now):
+    for entry, target, until, _ in _approval_entries(core, catalog, key, _approval_lists(core, assets)[key]):
+        if target is None:
+            continue
+        if until == "next-reset":
+            if now is None or "bound" not in entry or _reset_margin(core, assets) is None:
+                continue
+            if "backstop" in entry and now >= _timestamp(core, entry["backstop"], "backstop"):
+                continue
+        elif until is not None and not (now is not None and isinstance(until, core.datetime) and now < until):
+            continue
+        yield target, core._map(entry).get("tier", "fast")
+
+
 def _active_approvals(core, catalog, assets, key, now):
-    # Probe must persist a reset deadline before a grant can authorize dispatch.
-    return {
-        target for _, target, until, _ in _approval_entries(core, catalog, key, _approval_lists(core, assets)[key])
-        if target is not None and (until is None or now is not None and isinstance(until, core.datetime) and now < until)
-    }
+    return {target for target, _ in _active_grants(core, catalog, assets, key, now)}

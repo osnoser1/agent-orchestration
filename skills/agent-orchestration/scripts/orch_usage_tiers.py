@@ -30,12 +30,20 @@ def _fast_multiplier(core, catalog, assets, provider, now):
     return None
 
 
-def _fast_approved(core, catalog, assets, provider, now=None):
-    """Check standing approval alone or include temporary grants valid at now."""
+def _granted_tier(core, catalog, assets, provider, now):
+    pool = core._pool_id(assets, provider)
+    tiers = {tier for target, tier in core._active_grants(catalog, assets, "approved_fast", now)
+             if pool == core._pool_id(assets, target)}
     if core._provider_config(assets, provider).get("service_tier") == "fast":
-        return True
-    return any(core._pool_id(assets, provider) == core._pool_id(assets, target)
-               for target in core._active_approvals(catalog, assets, "approved_fast", now))
+        tiers.add("fast")
+    return max(tiers, key=core.SERVICE_TIERS.index, default="default")
+
+
+def _fast_approved(core, catalog, assets, provider, now=None, tier="fast"):
+    # Provider-specific accelerated labels retain the legacy fast classification.
+    tier = "ultrafast" if tier.strip().casefold() == "ultrafast" else "fast"
+    granted = _granted_tier(core, catalog, assets, provider, now)
+    return core.SERVICE_TIERS.index(tier) <= core.SERVICE_TIERS.index(granted)
 
 
 def _is_fast_tier(core, catalog, assets, provider, tier, *, backend=None, family=None):
@@ -135,9 +143,9 @@ def _fast_default_actions(core, catalog, assets, now, defaults=None):
             location = f"<{os.path.basename(path)} for {label}>"
         deadlines = [until for until in grants if isinstance(until, core.datetime)]
         expiry = max(deadlines, default=None)
-        if _fast_approved(core, catalog, assets, provider, now):
+        if _fast_approved(core, catalog, assets, provider, now, tier):
             grant = (f"; approval {label} expires {expiry.isoformat()}"
-                     if expiry and not _fast_approved(core, catalog, assets, provider) else "")
+                     if expiry and not _fast_approved(core, catalog, assets, provider, tier=tier) else "")
             value = core._shown(tier.strip(), 48) if tier.isprintable() else "<fast tier>"
             notes.append(f"note: {location} sets {value} globally{grant}; apply fast per dispatch instead")
             continue
@@ -153,13 +161,21 @@ def _valid_fast_multiplier(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 < value < float("inf")
 
 
-def _service_tier(core, catalog, assets, provider, now):
+def _service_tier(core, catalog, assets, provider, now, model=None, advisories=None):
     pool, _, _ = core.provider_state(assets, provider, now)
-    pref = pool.get("service_tier", "default")
-    if pref in ("fast", "fast-when-approved") and _fast_approved(core, catalog, assets, provider, now):
-        multiplier = _fast_multiplier(core, catalog, assets, provider, now)
-        if multiplier is not None or core._provider_quirk(catalog, assets, provider, "t3_tier_option"):
-            return "fast", multiplier
+    if pool.get("service_tier") not in ("fast", "fast-when-approved"):
+        return "default", 1
+    tier = _granted_tier(core, catalog, assets, provider, now)
+    if tier == "default":
+        return tier, 1
+    option = core._provider_quirk(catalog, assets, provider, "t3_tier_option")
+    multiplier = _fast_multiplier(core, catalog, assets, provider, now) if tier == "fast" else None
+    supported = core._map(model).get("service_tiers", core.SERVICE_TIERS)
+    exposed = multiplier or (option and (tier == "fast" or option != "fastMode"))
+    if exposed and isinstance(supported, (list, tuple)) and tier in supported:
+        return tier, multiplier
+    if advisories is not None:
+        advisories.append(f"advisory: {provider}/{model['id']} does not expose {tier}; use service_tier=default")
     return "default", 1
 
 
@@ -244,7 +260,7 @@ def _tier_run_actions(core, rows, ledger, catalog, assets, now, *, active, histo
         start = module._stamp(row.get("tier_observed_at"))
         # A grant that expires at the terminal event still covered the entire run.
         approval_time = observed - timedelta(microseconds=1) if start and start < observed else observed
-        approved = [_fast_approved(core, catalog, assets, p, approval_time if history else now) for p in providers]
+        approved = [_fast_approved(core, catalog, assets, p, approval_time if history else now, row["service_tier"]) for p in providers]
         if any(approved):
             ambiguous += not all(approved)
             continue
@@ -256,7 +272,7 @@ def _tier_run_actions(core, rows, ledger, catalog, assets, now, *, active, histo
             current = latest[thread][1]
             current_tiers = _tier_context(core, assets, resolve_model, current)
             if (is_fast(current, *current_tiers)
-                    and not any(_fast_approved(core, catalog, assets, p, now) for p in current_tiers[0])):
+                    and not any(_fast_approved(core, catalog, assets, p, now, current["service_tier"]) for p in current_tiers[0])):
                 actions[key] = f"switch {shlex.quote(thread)} to default; check the provider's default config"
         entry = {"event": "friction", "ts": now.isoformat(timespec="seconds"),
                  "category": "tool-economy", "severity": "P2", "failure_class": "unapproved-fast-tier",

@@ -2,6 +2,7 @@
 
 from difflib import get_close_matches
 import re
+import shlex
 
 
 def _catalog_quirk_errors(core, c, errs):
@@ -35,6 +36,9 @@ def _catalog_model_errors(core, c, errs):
         for k in ("id", "name", "family", "cost", "rating"):
             if k not in m:
                 errs.append(f"model {m.get('id')}: missing {k}")
+        if "service_tiers" in m and (not isinstance(m["service_tiers"], list)
+                                     or any(tier not in core.SERVICE_TIERS for tier in m["service_tiers"])):
+            errs.append(f"model {m.get('id')}: service_tiers must list default, fast or ultrafast")
         if m.get("id") in ids:
             errs.append(f"duplicate {m['id']}")
         ids.add(m.get("id"))
@@ -87,6 +91,8 @@ def _harness_issues(core, loaded_assets, errs):
 
 
 def _approval_issues(core, c, loaded_assets, errs):
+    if core._reset_margin(loaded_assets) is None:
+        errs.append("assets preferences.approvals.reset_drop_margin: expected a number above 0 and at most 100")
     unlisted_approvals, unknown_windows = set(), set()
     provider_ids = {
         p["id"] for p in loaded_assets.get("providers") or []
@@ -641,6 +647,9 @@ def _print_check_errors(core, errors):
 
 def _report_check_errors(core, path, errors):
     _print_check_errors(core, errors)
+    if errors and all(str(error).startswith(("assets preferences.approved_", "assets preferences.approvals.")) for error in errors):
+        core._action(f"fix {errors[0].split(':', 1)[0]} and rerun orch.py check --assets {shlex.quote(str(path))}")
+        return 1
     fallback = "fix the entries above in catalog.yaml or assets.yaml and rerun check"
     action = core._assets._assets_repair_action(path, errors, fallback)
     print(f"error: {len(errors)} problem(s); action: {action}")

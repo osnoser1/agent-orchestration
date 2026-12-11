@@ -194,7 +194,9 @@ class ServiceTierTests(unittest.TestCase):
         pool = f"providers:\n  - id: pool-a\n    probe: {{kind: codex, codex_home: {self.root}}}\n"
         profile = 'profile = "worker"\nservice_tier = "STANDARD"\n[profiles.worker]\nservice_tier = "UltraFast"\n'
         config.write_text(profile, encoding="utf-8")
-        self.configure(pool, "  approved_fast: [{target: pool-a, until: 2026-11-20T22:00:00Z}]\n")
+        self.configure(pool, "  approved_fast: [pool-a]\n")
+        self.assertIn("profiles.worker.service_tier to default", self.cli("check").splitlines()[-1])
+        self.configure(pool, "  approved_fast: [{target: pool-a, tier: ultrafast, until: 2026-11-20T22:00:00Z}]\n")
         snapshot = self.snapshot()
         for args in (("check",), ("probe", "--provider", "pool-a"), ("tick", str(snapshot))):
             out = self.cli(*args)
