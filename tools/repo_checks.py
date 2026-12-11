@@ -1,7 +1,8 @@
 """Repository-wide validation and check output."""
 
 import os
-from .repo_common import Report, list_md, sh
+from pathlib import Path
+from .repo_common import ORCH_SCRIPTS, REPO_ROOT, Report, list_md, sh
 from .repo_markdown import (
     check_budgets,
     check_changelog_pointers,
@@ -30,6 +31,19 @@ def run_checks(root, base=None, run=sh, terms_file=None):
                 texts[rel] = fh.read()
         except (OSError, UnicodeDecodeError) as exc:
             report.error("read", f"{rel}: {exc}; action: restore read access and valid UTF-8")
+    # These sources are read or imported by later rules. Decode them first so
+    # Python's import machinery cannot turn invalid UTF-8 into a SyntaxError.
+    for source_root in dict.fromkeys((os.path.realpath(root), os.path.realpath(REPO_ROOT))):
+        paths = list((Path(source_root) / ORCH_SCRIPTS).rglob("*.py"))
+        paths.append(Path(source_root) / "tools/repo.py")
+        for path in sorted(paths):
+            try:
+                path.read_text(encoding="utf-8")
+            except FileNotFoundError:
+                continue  # The CLI rule reports missing entry points.
+            except (OSError, UnicodeDecodeError) as exc:
+                name = path.relative_to(source_root) if source_root == os.path.realpath(root) else path
+                report.error("read", f"{name}: {exc}; action: restore read access and valid UTF-8")
     if report.errors:
         return report
     check_versions(root, report)

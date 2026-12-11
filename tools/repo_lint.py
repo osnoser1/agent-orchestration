@@ -100,7 +100,11 @@ def check_files(root, paths, config, base, findings):
         track_names = base and naming_scope(rel)
         if limit is None and not track_names:
             continue
-        source = (root / rel).read_text(encoding="utf-8")
+        try:
+            source = (root / rel).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            findings.append(Finding("read", f"{rel}: {exc}", "restore read access and valid UTF-8"))
+            continue
         count = line_count(source)
         previous = baseline.get(rel)
         oversized = limit is not None and count > limit

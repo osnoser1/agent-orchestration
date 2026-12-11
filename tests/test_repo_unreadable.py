@@ -1,5 +1,8 @@
+import contextlib
+import io
 import os
 from pathlib import Path
+import subprocess
 import unittest
 from unittest.mock import patch
 
@@ -58,3 +61,25 @@ class TestReleaseUnreadableFiles(unittest.TestCase):
         self.assertIn(".claude-plugin/plugin.json cannot be read as UTF-8", "\n".join(lines))
         self.assertFalse(any(call[:2] in (("git", "commit"), ("git", "push"), ("git", "tag"),
                                           ("gh", "release")) for call in calls))
+
+    def test_non_utf8_skill_scripts_block_check_and_release(self):
+        for rel in (repo.ORCH_ENTRY, repo.ORCH_SCRIPTS + "orch_core.py", "tools/repo.py"):
+            with self.subTest(path=rel):
+                root, _ = self.prepare(fragments=((repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT),))
+                Path(root, rel).write_bytes(b"\xff")
+                subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+                subprocess.run(["git", "commit", "-qm", "corrupt"], cwd=root, check=True)
+                stdout = io.StringIO()
+                with contextlib.redirect_stdout(stdout):
+                    rc = repo.main(["check", "--root", root])
+                self.assertEqual(rc, 1, stdout.getvalue())
+                self.assertIn(rel, stdout.getvalue())
+                self.assertIn("action:", stdout.getvalue())
+                self.assertNotIn("Traceback", stdout.getvalue())
+                rc, lines, calls = self.run_release(root, publish=True)
+                self.assertNotIn("working tree is not clean", "\n".join(lines))
+                self.assertEqual(rc, 1, lines)
+                self.assertIn(rel, "\n".join(lines))
+                self.assertIn("action:", "\n".join(lines))
+                self.assertFalse(any(call[:2] in (("git", "commit"), ("git", "push"), ("git", "tag"),
+                                                  ("gh", "release")) for call in calls))
