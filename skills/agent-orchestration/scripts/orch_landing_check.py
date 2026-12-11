@@ -180,7 +180,7 @@ def _landing_inputs(core, a) -> _LandingInputs | int:
 def _landing_repo_identity(core, preflight: _LandingInputs):
     if core._opt_str(preflight.replay, "base") is not None:
         name = preflight.loaded["parsed"].get("Repo-name")
-        return name, "base Repo-name"
+        return name, "checkout Repo-name"
     name = preflight.loaded["parsed"].get("Repo-name")
     if name and (preflight.item is not None or preflight.local_tip is not None):
         return name, "base-tip Repo-name"
@@ -228,7 +228,10 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
     requested_repo = core._alias_repo(core._repo_key(explicit), aliases) if explicit else None
     name, source = _landing_repo_identity(core, preflight)
     if requested_repo and not name:
-        name, source = core._log_repo(None, {}, preflight.repo_dir), "inferred repository name"
+        rc, inside = core._git(preflight.repo_dir, "rev-parse", "--is-inside-work-tree")
+        if rc != 0 or inside.strip() != "true":
+            return gate.hold("checkout-unreadable", "hold landing; pass a git checkout with --repo")
+        name, source = core._log_repo(None, aliases, preflight.repo_dir), "inferred repository name"
     expected_repo = core._alias_repo(name, aliases)
     if requested_repo and expected_repo and requested_repo != expected_repo:
         gate.repo, gate.now = expected_repo, now

@@ -2,4 +2,4 @@
 bump: patch
 ---
 
-- Prevent landing with a repository name that bypasses findings recorded under the inferred checkout identity.
+- Require `--repo-name` to match the inferred or declared checkout identity, or map it to that identity in `preferences.ledger.repo_aliases`, including when `--base` is supplied.

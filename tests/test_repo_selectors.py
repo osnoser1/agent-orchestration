@@ -171,6 +171,56 @@ class RepoSelectorTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
                 self.assertIn("hold landing", result.stdout)
 
+    def test_landing_resolves_suspicious_checkout_alias_before_comparison(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            env = behaviour.fixture_env(root)
+            checkout = root / "t3-abcdef12"
+            checkout.mkdir()
+            base, head = behaviour.fixture_checkout(checkout, env)
+            behaviour.fixture_git(checkout, env, "update-ref", "refs/remotes/origin/main", base)
+            behaviour.fixture_git(checkout, env, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+            (root / "pools.yaml").write_text("preferences: {ledger: {repo_aliases: {t3-abcdef12: app, alternate: app}}}\n")
+            common = ("--ledger", str(root / "ledger.jsonl"), "--now", "2026-11-20T21:00:00Z")
+            def cli(*args):
+                return run_cli(ORCH, *args, *common, cwd=checkout, env=env, capture_output=True, text=True)
+            for ref, result in (("EX-351", "findings"), ("EX-clean", "clean")):
+                review = cli("review-round", "--ref", ref, "--run-id", ref, "--result", result,
+                             "--base", base, "--head", head, "--evidence", "unit:passed")
+                self.assertEqual(review.returncode, 0, review.stdout + review.stderr)
+            for risk in ("low", "medium", "high"):
+                for base_args in ((), ("--base", base)):
+                    with self.subTest(risk=risk, base=base_args):
+                        blocked = cli("land-check", "--ref", "EX-351", "--risk", risk, "--repo-name", "other", *base_args)
+                        self.assertEqual(blocked.returncode, 3, blocked.stdout + blocked.stderr)
+                        self.assertIn("hold landing", blocked.stdout)
+                        allowed = cli("land-check", "--ref", "EX-clean", "--risk", risk, "--repo-name", "alternate", *base_args)
+                        self.assertEqual(allowed.returncode, 0, allowed.stdout + allowed.stderr)
+                        self.assertIn("action: land now", allowed.stdout)
+
+    def test_landing_outside_git_requests_checkout_instead_of_alias(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            env = behaviour.fixture_env(root)
+            result = run_cli(ORCH, "land-check", "--ref", "EX-351", "--risk", "low", "--repo-name", "other",
+                             cwd=root, env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+            self.assertIn("pass a git checkout with --repo", result.stdout)
+            self.assertNotIn("repo_aliases", result.stdout)
+
+    def test_landing_with_base_checks_working_tree_repo_name(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            env = behaviour.fixture_env(root)
+            checkout = root / "checkout"
+            checkout.mkdir()
+            base, _ = behaviour.fixture_checkout(checkout, env)
+            (checkout / "AGENTS.md").write_text("## Orchestration\n- Repo-name: declared\n")
+            result = run_cli(ORCH, "land-check", "--ref", "EX-351", "--risk", "low", "--base", base,
+                             "--repo-name", "other", cwd=checkout, env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+            self.assertIn("checkout Repo-name declared", result.stdout)
+
     def test_review_range_ignores_other_repository_local_options(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
