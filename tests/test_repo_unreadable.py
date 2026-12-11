@@ -1,5 +1,8 @@
+import contextlib
+import io
 import os
 from pathlib import Path
+import subprocess
 import unittest
 from unittest.mock import patch
 
@@ -64,11 +67,17 @@ class TestReleaseUnreadableFiles(unittest.TestCase):
             with self.subTest(path=rel):
                 root, _ = self.prepare(fragments=((repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT),))
                 Path(root, rel).write_bytes(b"\xff")
-                lines = []
-                self.assertEqual(repo.cmd_check(root, None, out=lines.append), 1)
-                self.assertIn(rel, "\n".join(lines))
-                self.assertIn("action:", "\n".join(lines))
+                subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+                subprocess.run(["git", "commit", "-qm", "corrupt"], cwd=root, check=True)
+                stdout = io.StringIO()
+                with contextlib.redirect_stdout(stdout):
+                    rc = repo.main(["check", "--root", root])
+                self.assertEqual(rc, 1, stdout.getvalue())
+                self.assertIn(rel, stdout.getvalue())
+                self.assertIn("action:", stdout.getvalue())
+                self.assertNotIn("Traceback", stdout.getvalue())
                 rc, lines, calls = self.run_release(root, publish=True)
+                self.assertNotIn("working tree is not clean", "\n".join(lines))
                 self.assertEqual(rc, 1, lines)
                 self.assertIn(rel, "\n".join(lines))
                 self.assertIn("action:", "\n".join(lines))
