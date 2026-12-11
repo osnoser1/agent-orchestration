@@ -49,10 +49,15 @@ class PolicyReadError(Exception):
     pass
 
 
-def _project_options(core, repo_dir=None):
+def _project_options(core, repo_dir=None, *, strict_review=False):
     selected, loaded = _selected_repo_policy(core, repo_dir or core._default_repo_dir(), check_fs=False)
     if loaded.get("read_error"):
         raise PolicyReadError(selected)
+    if strict_review and "Review-options" in loaded["invalid_fields"]:
+        raw = loaded["fields"].get("Review-options") or "(invalid or duplicate field)"
+        source = loaded["source_path"]
+        raise ValueError(f"repair Review-options value {raw!r} in {source}; "
+                         f"then run orch.py policy --check --repo-dir {core.shlex.quote(selected)}")
     fields = loaded["parsed"]
     return {key: val for key, val in fields.items() if val is not None}
 

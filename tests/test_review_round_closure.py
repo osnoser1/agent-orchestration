@@ -2,6 +2,7 @@
 
 import json
 import shlex
+import subprocess
 from pathlib import Path
 import unittest
 from unittest import mock
@@ -34,7 +35,7 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
         self.assertIn("review evidence: text-only delta", self.land(risk="low"))
         self.policy.write_text('- Repo-name: example\n'
                                '- Review-options: {"changelog_fragment_dir": "changes", "text_only_paths": []}\n')
-        self.assertIn("action: changes/note.md", self.cli(*args, text_head, rc=1))
+        self.assertIn("text_only_paths is explicitly set to []", self.cli(*args, text_head, rc=1))
         self.assertIn("re-review the delta", self.land(risk="low", rc=3))
         self.policy.write_text('- Repo-name: example\n'
                                '- Review-options: {"text_only_paths": ["changes/"]}\n')
@@ -44,11 +45,58 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
         self.assertIn(f"--base {self.base} --head {code_head} --delta-from {prior}", out)
         self.assertIn('--from-report "$REVIEW_REPORT_FILE"', out)
 
+    def test_fragment_front_matter_requires_normal_delta_review(self):
+        self.policy.write_text('- Repo-name: example\n- Review-options: {"text_only_paths": ["changes/"]}\n')
+        fragment = self.checkout / "changes" / "note.md"
+        fragment.parent.mkdir()
+        fragment.write_text("---\nbump: patch\n---\n- Initial text.\n")
+        self.git("add", "changes")
+        self.git("commit", "-qm", "Add fragment")
+        prior = self.git("rev-parse", "HEAD")
+        self.record("initial", prior)
+        args = ("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref, "--text-only",
+                "--base", self.base, "--delta-from", prior, "--head")
+        fragment.write_text("---\nbump: patch\n---\n- Clarified text.\n")
+        self.git("commit", "-qam", "Clarify fragment")
+        self.assertIn("action: diff-check", self.cli(*args, self.git("rev-parse", "HEAD")))
+        fragment.write_text("---\nbump: minor\n---\n- Clarified text.\n")
+        self.git("commit", "-qam", "Change bump")
+        head = self.git("rev-parse", "HEAD")
+        command = f"--base {self.base} --head {head} --delta-from {prior}"
+        self.range = ["--base", self.base, "--head", head]
+        for output in (self.cli(*args, head, rc=1), self.land(risk="low", rc=3)):
+            self.assertIn("changes/note.md", output)
+            self.assertIn("bump", output)
+            self.assertIn(command, output)
+
+    def test_text_only_rejections_explain_the_specific_precondition(self):
+        prior = self.head
+        self.record("initial", prior)
+        head = self.advance("Change application code")
+        args = ("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref, "--text-only")
+
+        def action(base=self.base, current=head, previous=prior):
+            output = self.cli(*args, "--base", base, "--head", current, "--delta-from", previous, rc=1)
+            self.assertNotIn("None", output)
+            self.assertIn("action:", output)
+            return output
+
+        self.assertIn("neither text_only_paths nor a changelog fragment directory is configured", action())
+        self.policy.write_text('- Repo-name: example\n- Review-options: {"text_only_paths": true}\n')
+        self.assertIn('repair Review-options', action())
+        self.assertIn('"text_only_paths": true', action())
+        self.policy.write_text('- Repo-name: example\n- Review-options: {"text_only_paths": ["changes/"]}\n')
+        self.assertIn(f"head {prior} equals the prior head", action(current=prior))
+        self.assertIn("not a descendant", action(current=self.base))
+        self.assertIn("no prior review row", action(previous=self.base))
+        self.assertIn("cannot resolve base", action(base="a" * 40))
+
     def test_brief_resolves_reviewer_suite_preference(self):
         args = ("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref, "--brief")
         out = self.cli(*args)
         self.assertIn(f"review head: {self.head}", out)
-        self.assertIn("passed CI checks: []", out)
+        self.assertIn("CI read unavailable (non-GitHub PR ref EX-7)", out)
+        self.assertIn("action: have the reviewer run the suites", out)
         self.assertIn("reviewer_runs_ci_suites: false", out)
         Path(self.env["AGENT_ORCHESTRATION_ASSETS"]).write_text(
             "preferences: {review: {reviewer_runs_ci_suites: true}}\n")
@@ -62,12 +110,23 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
             {"context": "Build", "state": "SUCCESS"},
             {"name": "Integration tests", "conclusion": "SKIPPED"},
             {"context": "Lint", "state": "FAILURE"},
+            {"name": "Lint", "conclusion": "SUCCESS"},
+            {"name": "Unknown", "conclusion": "SUCCESS"},
+            {"name": "Unknown"},
+            {"name": "Unit tests", "conclusion": "SUCCESS"},
         ]}
         item = orch.ForgeItem("github.com/example/project", "42")
         with mock.patch.object(orch._review_rounds.subprocess, "run") as gh:
             gh.return_value.stdout = json.dumps(data)
-            self.assertEqual(orch._review_rounds._passed_github_checks(item, self.head), ["Build", "Unit tests"])
-            self.assertEqual(orch._review_rounds._passed_github_checks(item, self.base), [])
+            read = orch._review_rounds._passed_github_checks
+            self.assertEqual(read(item, self.head), (["Build", "Unit tests"], None))
+            self.assertEqual(read(item, self.base), ([], f"stale head {self.head}"))
+            gh.return_value.stdout = json.dumps({"headRefOid": self.head, "statusCheckRollup": []})
+            self.assertEqual(read(item, self.head), ([], None))
+            gh.side_effect = subprocess.CalledProcessError(1, "gh")
+            self.assertEqual(read(item, self.head), ([], "gh exit 1"))
+            gh.side_effect = subprocess.TimeoutExpired("gh", 15)
+            self.assertEqual(read(item, self.head), ([], "gh timed out after 15 seconds"))
 
     def test_round_one_follow_ups_allow_landing(self):
         self.scope()
