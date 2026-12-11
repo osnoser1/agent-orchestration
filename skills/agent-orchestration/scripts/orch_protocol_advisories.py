@@ -47,7 +47,7 @@ def review_actions(core, a, entries, targets, assets, options, ledger):
                     preserve=("assets",),
                 )
                 note = shlex.quote("redesign: ") + '"${REDESIGN_REF_OR_SCOPE_CUT:?set the issue ref or scope cut}"'
-                actions.append((key, run, "redesign", f"redesign {run}: record the issue ref or scope cut with {command} --note {note}"))
+                actions.append((key, run, "redesign", f"redesign {run}: record the issue ref or scope cut; run: {command} --note {note}"))
             implementer = row.get("implementer")
             if pos <= escalations.get(key, -1) or not isinstance(implementer, str) or not implementer:
                 continue
@@ -72,5 +72,5 @@ def review_actions(core, a, entries, targets, assets, options, ledger):
                        "AVAILABLE_MODELS": "current provider:model discovery"}
             for name, hint in missing.items():
                 command = command.replace(shlex.quote("$" + name), '"${' + name + ':?set ' + hint + '}"')
-            actions.append((key, run, "escalate", f"{run} for {ref}: run {command}"))
+            actions.append((key, run, "escalate", f"{run} for {ref}; run: {command}"))
     return actions

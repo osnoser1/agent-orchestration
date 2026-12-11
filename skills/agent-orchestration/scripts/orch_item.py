@@ -118,20 +118,11 @@ def _dispatch_item_update(core, a, path, *, changes, options, now, assets, ap):
 
 def _blocked_item_advisory(core, a, plan, row, options, assets, ap, now):
     changes = row["changes"]
-    before = core._state_kind(row["state"], options)
-    after = core._state_kind(changes.get("state", row["state"]), options)
-    blocked = ("blocked", "needs-owner")
-    if before not in blocked and row["owner"] == "no":
-        start = row.get("updated") or ""
-    else:
-        start = row.get("block_window", row.get("updated", ""))
-    if after not in blocked and changes.get("owner", row["owner"]) == "no" and row.get("block_window"):
-        changes["block_window"] = ""
-    if a.needs_owner is None and not ("state" in changes and after in blocked):
+    if not options["warn_blocked_without_friction"]:
         return None
-    changes["block_window"] = start
-    if core._preference(assets, "plans.warn_blocked_without_friction", True) is False:
+    if a.needs_owner is None and core._state_kind(changes.get("state", ""), options) not in ("blocked", "needs-owner"):
         return None
+    _, unblocks = core._plans_module._unblock_times(core, plan)
     aliases = core._repo_aliases(assets)
     forge_repo = core._plan_repo(plan, options)
     repo = core._log_repo(None, aliases, core._default_repo_dir(a.repo))
@@ -150,7 +141,7 @@ def _blocked_item_advisory(core, a, plan, row, options, assets, ap, now):
         else:
             refs.update((repo, core._clean_ref(ref)) for ref in re.split(r"[,;]", linked) if ref.strip())
     refs.add((repo, core._ledger_ref_key(updated_ref)))
-    since = core._ts({"ts": start})
+    since = core._ts({"ts": unblocks.get(row["id"])})
     for _, entry in core._ledger_entries(core.def_ledger(ap)):
         key = core._alias_repo(entry.get("repo"), aliases), core._ledger_ref_key(entry.get("ref"))
         if key[1] and key in refs and entry.get("event") in ("friction", "failure"):
@@ -159,9 +150,9 @@ def _blocked_item_advisory(core, a, plan, row, options, assets, ap, now):
                 return None
     repo_args = ("--repo", repo) if repo else ()
     command = core._orch_command(a, "log", "--event", "friction", "--ref", row["id"], *repo_args, preserve=("assets",))
-    return (f"item {row['id']} is blocked/needs-owner with no friction logged for its refs",
-            f'log it: {command} --note "${{FRICTION_NOTE:?set a one-line obstacle summary}}"; '
-            "if the obstacle is a repo or tool gap, file a separate issue and use its linked ref")
+    return (f"item {row['id']} is blocked/needs-owner with no friction logged; "
+            f'run: {command} --note "${{FRICTION_NOTE:?set a one-line obstacle summary}}"; '
+            "file repo or tool gaps separately")
 
 
 def _print_item_update(core, a, path, *, row, changes, options, plan, ap, report, decisions, retired, advisory):
@@ -193,21 +184,15 @@ def _print_item_update(core, a, path, *, row, changes, options, plan, ap, report
     if report is not None:
         decision = "report" if report else "silent"
     decision = _item_owner_action(core, a, plan, options, decision)
-    if advisory:
-        warning, action = advisory
-        if a.json or decision == "none":
-            decision = action if decision == "none" else f"{action}; then {decision}"
-        if not a.json:
-            print("warning: " + warning)
-            if decision != action:
-                core._action(action)
+    if advisory and not a.json:
+        print("advisory: " + advisory)
     if a.json:
         harnesses = (json.loads(written["thread_harnesses"] or "{}") if "thread_harnesses" in written
                      else row.get("thread_harnesses", {}))
         print(json.dumps({"id": row["id"], "title": row["title"], "state": state, "threads": threads,
                           **({"thread_harnesses": harnesses} if harnesses else {}),
                           **({"decisions": decisions} if decisions else {}),
-                          **({"warning": warning} if advisory else {}),
+                          **({"advisory": advisory} if advisory else {}),
                           "decision": "action: " + decision}, ensure_ascii=False))
         return 0
     if retired:
@@ -295,7 +280,7 @@ def item_cmd(core, a):
                     rows = [row]
                 if a.relayed_from is None or row["line"] is None or any(
                         value != row.get(key, "") for key, value in row["changes"].items()):
-                    core._write_items(plan, rows, now)
+                    core._write_items(plan, rows, now, options=options)
                 if "state" in changes and core._state_kind(changes["state"], options) == "done":
                     retired = core._retire_item_dispatches(path, {row["id"]})
     except (OSError, UnicodeError):

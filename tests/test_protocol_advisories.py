@@ -4,6 +4,7 @@ import json
 import unittest
 
 from tests._isolation import isolate_module
+from tests._output_contract import ORCH_FINAL, Case, assert_contract
 from tests._plan_items_fixture import PlanItemsFixture, REPO_ROOT
 
 setUpModule = isolate_module
@@ -15,13 +16,23 @@ class ProtocolAdvisories(PlanItemsFixture, unittest.TestCase):
             for row in rows:
                 ledger.write(json.dumps({"repo": "app", **row}) + "\n")
 
+    def assert_advisory_contract(self, args, expected, *, want=0):
+        case = Case(args, 3, ORCH_FINAL, rc=want, shows=(expected,))
+        output = self.run_orch(*args, want=want)
+        full = self.run_orch(*args, "--full", want=want)
+        assert_contract(self, case, want, output.splitlines(), want, full.splitlines())
+        return output
+
     def test_blocked_item_advises_without_refusing_or_writing_friction(self):
+        self.plan.write_text("## Current state\n- Owner thread: plan-owner\n")
         task = json.loads(self.run_orch("item", "sample", "Task", "--new", "--json"))["id"]
-        output = self.run_orch("item", "sample", "Task", "--state", "blocked")
-        self.assertIn(f"warning: item {task}", output)
-        self.assertIn(f"action: log it: orch.py log --event friction --ref {task}", output)
+        output = self.assert_advisory_contract(("item", "sample", "Task", "--state", "blocked"), f"advisory: item {task}")
+        self.assertIn(f"run: orch.py log --event friction --ref {task}", output)
         self.assertIn("| blocked |", self.plan.read_text())
         self.assertFalse((self.root / "ledger.jsonl").exists())
+        row = json.loads(self.run_orch("item", "sample", task, "--state", "blocked", "--json"))
+        self.assertIn("run: orch.py log", row["advisory"])
+        self.assertEqual(row["decision"], output.splitlines()[-1])
 
     def test_tick_names_skipped_steps_once_per_review_run(self):
         snapshot = self.plans / "sample.threads.json"
@@ -53,19 +64,27 @@ class ProtocolAdvisories(PlanItemsFixture, unittest.TestCase):
                              "|---|---|---|---|---|---|\n"
                              "| task | Task | pending | no | #42, #43 | 2026-11-20T19:00:00Z |\n")
         self.seed(dict(event="failure", ref="PR-43", ts="2026-11-20T20:00:00Z"))
-        self.assertNotIn("warning:", self.run_orch("item", "sample", "task", "--state", "blocked"))
+        self.run_orch("item", "sample", "task", "--note", "Unrelated edit", now="2026-11-20T20:30:00Z")
+        self.assertNotIn("friction logged", self.run_orch("item", "sample", "task", "--state", "blocked"))
         self.run_orch("item", "sample", "task", "--note", "Waiting", now="2026-11-20T21:01:00Z")
-        self.assertNotIn("warning:", self.run_orch("item", "sample", "task", "--needs-owner", "Proceed?",
+        self.assertNotIn("friction logged", self.run_orch("item", "sample", "task", "--needs-owner", "Proceed?",
                                                    now="2026-11-20T21:02:00Z"))
         self.run_orch("item", "sample", "task", "--state", "pending", "--no-needs-owner", now="2026-11-20T22:00:00Z")
-        output = self.run_orch("item", "sample", "task", "--state", "blocked", now="2026-11-20T22:01:00Z")
-        self.assertIn("warning: item task", output)
+        self.seed(dict(event="friction", ref="PR-42", ts="2026-11-20T22:00:30Z"))
+        self.run_orch("item", "sample", "task", "--note", "Edited after new friction", now="2026-11-20T22:01:00Z")
+        output = self.run_orch("item", "sample", "task", "--state", "blocked", now="2026-11-20T22:02:00Z")
+        self.assertNotIn("friction logged", output)
+        self.run_orch("item", "sample", "task", "--state", "pending", now="2026-11-20T22:03:00Z")
+        output = self.run_orch("item", "sample", "task", "--state", "blocked", now="2026-11-20T22:04:00Z")
+        self.assertNotIn("Block window", self.plan.read_text())
+        self.assertIn("advisory: item task", output)
 
     def test_block_warning_can_be_disabled(self):
         self.assets.write_text("preferences:\n  plans:\n    warn_blocked_without_friction: false\n")
         row = json.loads(self.run_orch("item", "sample", "Task", "--new",
                                        "--needs-owner", "Proceed?", "--json"))
-        self.assertNotIn("warning", row)
+        self.assertNotIn("advisory", row)
+        self.assertNotIn("Block window", self.plan.read_text())
         self.assertIn("yes: Proceed?", self.plan.read_text())
 
     def test_land_check_uses_ledger_context_and_stops_after_escalation(self):
@@ -78,8 +97,7 @@ class ProtocolAdvisories(PlanItemsFixture, unittest.TestCase):
                        implementer="gpt-6-2-sol", finding_classes={"security": 2}))
         args = ("land-check", "--repo-name", repo, "--ref", ref, "--risk", "low",
                 "--available", "codex:gpt-6-2-sol", "--repo-dir", REPO_ROOT, "--base", "HEAD")
-        output = self.run_orch(*args, want=3)
-        self.assertIn("action: review-1 for PR-42: run orch.py escalate", output)
+        output = self.assert_advisory_contract(args, "advisory: review-1 for PR-42; run: orch.py escalate", want=3)
         self.assertIn("--findings 2 --complexity standard --risk high --available codex:gpt-6-2-sol", output)
         events = {json.loads(line)["event"] for line in (self.root / "ledger.jsonl").read_text().splitlines()}
         self.assertNotIn("friction", events)
@@ -87,3 +105,20 @@ class ProtocolAdvisories(PlanItemsFixture, unittest.TestCase):
         self.assertIn("orch.py escalate", self.run_orch(*args, want=3))
         self.seed(dict(event="escalate", repo=repo, ref=ref, role="implementer"))
         self.assertNotIn("orch.py escalate", self.run_orch(*args, want=3))
+
+    def test_tick_escalation_advisory_does_not_interrupt_quiet_supervision(self):
+        snapshot = self.plans / "sample.threads.json"
+        snapshot.write_text(json.dumps({"repo": "app", "threads": [
+            {"id": "worker", "ref": "PR-42", "role": "implementer", "state": "running"},
+        ]}))
+        self.plan.unlink()
+        review = dict(event="review-round", ref="PR-42", run_id="findings-1", result="findings",
+                      implementer="gpt-6-2-sol", finding_classes={"security": 3})
+        self.assertEqual(self.run_orch("tick", snapshot).splitlines()[-1], "action: none")
+        self.seed(review)
+        output = self.run_orch("tick", snapshot, now="2026-11-20T21:30:00Z")
+        self.assertIn("advisory: findings-1", output)
+        self.assertEqual(output.splitlines()[-1], "action: none")
+        state = json.loads(snapshot.with_name("sample.tick.json").read_text())
+        self.assertEqual(state["quiet"], 2)
+        self.assertEqual(state["active"], [])

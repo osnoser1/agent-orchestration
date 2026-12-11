@@ -223,7 +223,7 @@ def _item_dispatch_decision(core, a, plan, row, changes, options, now, gate, ass
     update = _dispatch_assignment(core, row, record, thread, a.thread_harness, changes, options)
     if thread not in row["threads"] or "thread_harnesses" in update:
         core._apply_item(plan, item, update, options, new=False)
-        core._write_items(plan, core._item_rows(plan), now)
+        core._write_items(plan, core._item_rows(plan), now, options=options)
     _record_dispatch_worker(receipts, key, thread, a.thread_harness, a.worker_run)
     _write_dispatch_receipts(core, path, receipts)
     gate.passed()
@@ -312,7 +312,7 @@ def _item_completion(core, a, plan, row, state, options, now, *, emit=True):
     if not record.get("applied"):
         if row["state"] == record["state"] and row["state"] != state and core._state_kind(row["state"], options) != "done":
             core._apply_item(plan, item, {"state": state}, options, new=False)
-            core._write_items(plan, core._item_rows(plan), now)
+            core._write_items(plan, core._item_rows(plan), now, options=options)
             plan = core._read_plan(path, strict=True)
             plan["items_written"] = True
         record["applied"] = True

@@ -209,7 +209,6 @@ def _observe_tick(core, a, ap, now, options, snapshot, threads, plan_path, state
         recorded = options["rounds"].setdefault(ref, [])
         recorded.append((len(recorded) + 1, row))
     active = _tick_conditions(core, snapshot, threads, options, now)
-    active.update({f"protocol:{kind}:{key}:{run}": f"action: {action}" for key, run, kind, action in skipped})
     stalls, clocks, stall_labels = _tick_stalls(core, threads, options, now, core._map(state.get("stall_clocks")))
     active.update(stalls)
     day = core._nudge_day(now, options["board"])
@@ -239,6 +238,12 @@ def _observe_tick(core, a, ap, now, options, snapshot, threads, plan_path, state
     elif not last_at or now - last_at >= quiet_spacing:
         quiet, last_at = min(quiet + 1, options["quiet"]), now
     new_state = {"ts": last_at.isoformat(), "members": members, "quiet": quiet, "active": list(active)}
+    advisories = {f"{kind}:{key}:{run}": message for key, run, kind, message in skipped}
+    seen = state.get("protocol_advisories")
+    unseen = [key for key in advisories if not isinstance(seen, list) or key not in seen]
+    shown = core._capped("advisory: " + advisories[key] for key in unseen)
+    if advisories:
+        new_state["protocol_advisories"] = list(advisories)
     if clocks:
         new_state["stall_clocks"] = clocks
     if stale_reminded or (plan_reason == "stale" and plan_key in crossings):
@@ -247,6 +252,8 @@ def _observe_tick(core, a, ap, now, options, snapshot, threads, plan_path, state
         core, state_path=state_path, options=options, plan=plan, snapshot=snapshot,
         crossings=crossings, stall_labels=stall_labels, now=now, day=day, state=state, new_state=new_state,
     )
+    for advisory in shown:
+        print(advisory)
     ready = bool(crossings.pop(ready_key, None))
     plan_hint = "; " + core._plan_refresh_action(a, plan_path, plan_reason) if plan_key in crossings else ""
     actions = []
@@ -525,7 +532,7 @@ def tick_cmd(core, a):
         print("error: 1 problem(s); action: restore access to valid tick and thread state files")
         return 1
     for detail in core._capped(crossings):
-        print(detail if detail.startswith("action: ") else "crossing: " + detail)
+        print("crossing: " + detail)
     if tier_actions:
         core._print_tier_actions(tier_actions, then=decision if decision != "none" else None)
     else:

@@ -37,6 +37,7 @@ def _board_options(core, assets, policy):
     local, project = core._board_preferences(assets), core._map(policy.get("Board"))
     options = {key: core._process_option(project, key, local[key], default, valid)
                for key, (default, valid, _) in core._BOARD_OPTIONS.items()}
+    options["warn_blocked_without_friction"] = core._preference(assets, "plans.warn_blocked_without_friction", True) is not False
     options["state_prefixes"] = {**core._BOARD_PREFIXES, **options["state_prefixes"]}
     return options
 
