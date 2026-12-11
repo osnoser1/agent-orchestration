@@ -394,10 +394,11 @@ def _path_glob_error(glob):
     while i < len(glob):
         if glob[i] == "[":
             end = glob.find("]", i + 1)
-            if end > i + 1 and "/" not in glob[i + 1:end]:
+            if end > i + 1:
                 if glob[i + 1] in "!^":
                     return "negated character class; list the allowed characters instead"
-                i = end
+                if "/" not in glob[i + 1:end]:
+                    i = end
         i += 1
     normalized = glob.removeprefix("./")
     parts = normalized.split("/")

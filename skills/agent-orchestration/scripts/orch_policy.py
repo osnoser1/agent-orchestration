@@ -102,7 +102,8 @@ def _parse_typed_policy(core, key, raw, errors, invalid_fields, retro_unknown_op
 def _path_glob_errors(core, fields):
     candidates = []
     for item in core._policy_parser_module._split_policy_items(fields.get("High risk", "")):
-        if not item.startswith(("source:", "class:")):
+        if (not any(c.isspace() for c in item) and not any(c in item for c in ":,{}")
+                and not core.POLICY_LINK_RE.search(item)):
             candidates.append(("High risk", item))
     for item in core._policy_parser_module._split_policy_items(fields.get("Review-skip", "")):
         if "->" in item:

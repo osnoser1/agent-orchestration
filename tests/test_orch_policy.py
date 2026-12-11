@@ -93,7 +93,7 @@ class TestRepoPolicy(_RepoPolicyFixture, unittest.TestCase):
         from tests._isolation import run_cli
         from tests._orch_test_support import ORCH
 
-        for glob in ("src/[!x]/**", "src/[^x]/**", "src//**", "././x", "!src/**", "./"):
+        for glob in ("src/[!x]/**", "src/[^x]/**", "src/[^/]*.sql", "src/[!/]", "a[!a/]b", "[/[!x]]", "src//**", "././x", "!src/**", "./"):
             for field in ("High risk", "Review-skip", "Retro lanes"):
                 with self.subTest(glob=glob, field=field):
                     value = {"High risk": glob, "Review-skip": "pool-a -> " + glob,
@@ -112,6 +112,20 @@ class TestRepoPolicy(_RepoPolicyFixture, unittest.TestCase):
                     self.assertIn("action:", result.stdout)
                     if "[!" in glob or "[^" in glob:
                         self.assertIn("list the allowed characters", result.stdout)
+
+    def test_check_ignores_free_text_high_risk_while_policy_rejects_it(self):
+        from tests._isolation import run_cli
+        from tests._orch_test_support import ORCH
+
+        for value in ("see https://wiki.example.com/x", "Auth changes ([runbook](https://example.com/auth))"):
+            with self.subTest(value=value):
+                self.put("AGENTS.md", "## Orchestration\n- High risk: " + value + "\n")
+                rc, out = self.run_policy(check=True)
+                self.assertEqual(rc, 1, out)
+                self.assertIn("free-text format", out)
+                result = run_cli(ORCH, "check", "--assets", self.assets, cwd=self.repo,
+                                 capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_host_patterns_and_positive_bracket_class_are_accepted(self):
         from tests._isolation import run_cli
