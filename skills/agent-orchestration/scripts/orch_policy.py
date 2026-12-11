@@ -44,8 +44,14 @@ def _signal_map(core, value):
     return isinstance(value, dict) and core._NAMES(list(value)) and all(core._ARGV(argv) for argv in value.values())
 
 
+class PolicyReadError(Exception):
+    pass
+
+
 def _project_options(core, repo_dir=None):
-    _, loaded = _selected_repo_policy(core, repo_dir or core._default_repo_dir(), check_fs=False)
+    selected, loaded = _selected_repo_policy(core, repo_dir or core._default_repo_dir(), check_fs=False)
+    if loaded.get("read_error"):
+        raise PolicyReadError(selected)
     fields = loaded["parsed"]
     return {key: val for key, val in fields.items() if val is not None}
 
@@ -185,7 +191,10 @@ def _load_repo_known_failures(core, repo_dir, explicit_repo=False):
         if explicit_repo:
             notes.append(f"repo directory not found: {repo_dir}")
         return [], notes
-    located = core._locate_repo_policy(repo_dir)
+    selected, loaded = _selected_repo_policy(core, repo_dir, check_fs=False)
+    if loaded.get("read_error"):
+        raise PolicyReadError(selected)
+    located = core._locate_repo_policy(selected)
     if located is None:
         if explicit_repo:
             notes.append(f"no repo policy found in {repo_dir}")

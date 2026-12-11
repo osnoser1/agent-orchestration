@@ -256,7 +256,7 @@ def _cleanup_launch_assets_error(core, a):
 def _launch_assets_guard(core, a):
     try:
         yield
-    except (core._AssetsChoiceError, core._AssetsReadError, core._AssetsProviderLayoutError,
+    except (core._policy_module.PolicyReadError, core._AssetsChoiceError, core._AssetsReadError, core._AssetsProviderLayoutError,
             core._harness_config().ProviderConfigurationError):
         _cleanup_launch_assets_error(core, a)
         raise

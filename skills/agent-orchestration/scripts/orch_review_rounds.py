@@ -252,8 +252,6 @@ def review_round_cmd(core, a):
     if a.repo_dir is not None and not os.path.isdir(repo_dir):
         core._action("pass a readable repository directory with --repo-dir")
         return 1
-    if a.repo_dir is not None:
-        repo_dir = core._default_repo_dir(repo_dir)
     repo = core._log_repo(a, aliases, repo_dir)
     if not repo:
         core._action("pass --repo with the canonical repository name")

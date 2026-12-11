@@ -2,6 +2,7 @@
 
 import hashlib
 import io
+import os
 import re
 import shlex
 from contextlib import redirect_stderr
@@ -376,7 +377,7 @@ def failure_cmd(core, a):
     ref = core._clean_ref(core._opt_str(a, "ref"))
     ap = core._opt_str(a, "assets") or core.def_assets()
     explicit_repo = core._opt_str(a, "repo")
-    repo_dir = core._default_repo_dir(explicit_repo)
+    repo_dir = os.path.expanduser(explicit_repo) if explicit_repo else core._default_repo_dir()
     raw_known = [k for k in (getattr(a, "known", None) or []) if isinstance(k, str)]
     repo_notes = []
     if raw_known:
