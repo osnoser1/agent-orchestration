@@ -197,11 +197,50 @@ def _hhmmz(core, ts):
 
 def _usage_sample(active, observed_at):
     windows = [
-        {"used_percent": _fmt_pct(w["used_percent"]), "window": w["window"], "resets_at": w["resets_at"], "observed_at": observed_at}
+        {**w, "used_percent": w["used_percent"] if w["window"] in ("monthly", "daily", "weekly") else _fmt_pct(w["used_percent"]), "observed_at": observed_at}
         for w in active
     ]
     summary = max(windows, key=lambda w: (w["used_percent"], w["resets_at"] or ""))
     return {**summary, "windows": windows}
+
+
+def _claude_spend_windows(body, active):
+    extra = body.get("extra_usage") if isinstance(body.get("extra_usage"), dict) else {}
+    spend = body.get("spend") if isinstance(body.get("spend"), dict) else {}
+    if extra.get("is_enabled") is True or spend.get("enabled") is True:
+        pct = extra.get("utilization") if extra.get("utilization") is not None else spend.get("percent")
+        if isinstance(pct, (int, float)) and not isinstance(pct, bool):
+            cap = {"used_percent": float(pct), "window": "monthly", "resets_at": None}
+            if extra.get("spend_limit_reached") is True:
+                cap["status"] = "exhausted"
+            active.append(cap)
+        for name in ("daily", "weekly"):
+            sub = extra.get(name)
+            if isinstance(sub, dict) and isinstance(sub.get("utilization"), (int, float)):
+                cap = {"used_percent": float(sub["utilization"]), "window": name, "resets_at": None}
+                if sub.get("spend_limit_reached") is True:
+                    cap["status"] = "exhausted"
+                active.append(cap)
+
+    return extra, spend
+
+
+def _claude_spend_note(extra, spend):
+    if extra.get("is_enabled") is True or spend.get("enabled") is True:
+        currency = extra.get("currency") or spend.get("currency")
+        amounts = []
+        for label, key in (("used", "used"), ("limit", "limit")):
+            value = spend.get(key)
+            if isinstance(value, dict) and isinstance(value.get("amount_minor"), (int, float)) and isinstance(value.get("exponent"), int):
+                amounts.append(f"{label} {value['amount_minor'] / 10 ** value['exponent']:.{value['exponent']}f}")
+            elif extra.get("used_credits" if key == "used" else "monthly_limit") is not None:
+                raw = extra["used_credits" if key == "used" else "monthly_limit"]
+                places = extra.get("decimal_places")
+                if isinstance(raw, (int, float)) and isinstance(places, int) and 0 <= places <= 6:
+                    amounts.append(f"{label} {raw / 10 ** places:.{places}f}")
+        if amounts:
+            return f"{currency or 'currency unspecified'}: {', '.join(amounts)}"
+    return None
 
 
 def probe_claude(core, cfg, now):
@@ -284,10 +323,16 @@ def probe_claude(core, cfg, now):
             }
         )
 
+    extra, spend = _claude_spend_windows(body, active)
+
     if not active:
         return None, "unverified (no active usage windows returned)"
 
     result = _usage_sample(active, now.astimezone(timezone.utc).isoformat(timespec="seconds"))
+    note = _claude_spend_note(extra, spend)
+    if note:
+        result["status_note"] = note
+
     if cpath:
         _usage_cache_write(cpath, {"result": result, "fetched_at": ts, "backoff_until": 0})
     return result, None

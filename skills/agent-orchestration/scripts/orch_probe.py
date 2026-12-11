@@ -4,13 +4,14 @@ import os, shutil, tempfile
 
 
 def _probe_window_statuses(core, sample, low, exhausted, manual_reset):
-    windows = [{**w, "status": core._quota_status(w["used_percent"], low, exhausted)} for w in core._sampled_windows(sample)]
+    windows = [{**w, "status": "exhausted" if w.get("status") == "exhausted" else core._quota_status(w["used_percent"], low, exhausted)} for w in core._sampled_windows(sample)]
     blocking = [w for w in windows if w["status"] == "exhausted"]
     # The last binding reset determines when the pool can resume. An unknown reset takes precedence.
     summary = max(blocking, key=lambda w: (not w.get("resets_at"), w.get("resets_at") or ""), default=sample)
     if manual_reset:
         for w in blocking:
-            w["status"] = "low"
+            if not any(s.get("window") == w.get("window") and s.get("status") == "exhausted" for s in core._sampled_windows(sample)):
+                w["status"] = "low"
     return summary, windows
 
 
@@ -440,11 +441,11 @@ def _merge_group_sample(core, p, result, *, cfg, ap, pid, now, threshold, exhaus
 def _merge_account_sample(core, p, result, *, ap, pid, now, threshold, exhausted_threshold, manual_reset, worst, emit, tally):
     sample, windows = _probe_window_statuses(core, result, threshold, exhausted_threshold, manual_reset)
     pct, win, r_at = sample["used_percent"], sample["window"], sample.get("resets_at")
-    st = core._quota_status(pct, threshold, exhausted_threshold)
+    st = "exhausted" if sample.get("status") == "exhausted" else core._quota_status(pct, threshold, exhausted_threshold)
     keep_err = _keep_error_exhaustion(core, p, st, pct, win, r_at, now)
     if keep_err:
         st = "exhausted"
-    elif manual_reset and st == "exhausted":
+    elif manual_reset and st == "exhausted" and sample.get("status") != "exhausted":
         st = "low"
     if st == "exhausted":
         worst = max(worst, 4)
@@ -468,6 +469,13 @@ def _merge_account_sample(core, p, result, *, ap, pid, now, threshold, exhausted
         clear.extend(["status_note", "unparsed"])
     else:
         clear.extend(["exhausted_until", "status_note", "unparsed"])
+
+    if result.get("status_note") and not keep_err:
+        fields["status_note"] = result["status_note"]
+        day = p.get("resets_day")
+        if isinstance(day, int) and not isinstance(day, bool) and 1 <= day <= 31:
+            fields["status_note"] += f"; monthly reset day {day} (time unknown)"
+        clear = [key for key in clear if key != "status_note"]
 
     core.edit_provider(ap, pid, fields, now=now, clear_keys=clear)
     eff_reset = p["exhausted_until"] if keep_err else r_at
