@@ -12,6 +12,18 @@ class TestRetroOverlayPrecision(_OrchCliFixture):
     seed_at_cap = cap_config.TestRetroCapConfig.seed_at_cap
     assert_rejected = cap_config.TestRetroCapConfig.assert_rejected
 
+    def test_discarded_yaml_key_properties_and_complex_key_cannot_exempt(self):
+        setting = "{preferences: {retro: {cap_exempt_severity: off}}}"
+        for form in (f"- &p demo: {setting}", f"!!map demo: {setting}", "? demo"):
+            with self.subTest(form=form):
+                self.assets.write_text(
+                    "version: 1\npreferences: {retro: {max_groups_per_day: 1}}\n"
+                    "harnesses:\n  demo: {preferences: {retro: {cap_exempt_severity: critical}}}\n"
+                    f"  other:\n    a: 1\n      {form}\n", encoding="utf-8")
+                for args, flags in self.commands()[2:]:
+                    with self.subTest(command=args):
+                        self.assert_rejected(("--harness", "demo", *args), flags, "check --assets")
+
     def test_unrelated_discarded_lines_keep_exemption(self):
         for other in ("a: 1\n      measured with demo today", "a: 1\n      vendor/demo: value",
                       "items: [first,\n      demo]", "items: [first,\n      {a: 1}]"):
