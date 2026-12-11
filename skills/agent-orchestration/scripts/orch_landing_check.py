@@ -179,7 +179,8 @@ def _landing_inputs(core, a) -> _LandingInputs | int:
 
 def _landing_repo_identity(core, preflight: _LandingInputs):
     if core._opt_str(preflight.replay, "base") is not None:
-        return None, None
+        name = preflight.loaded["parsed"].get("Repo-name")
+        return name, "base Repo-name"
     name = preflight.loaded["parsed"].get("Repo-name")
     if name and (preflight.item is not None or preflight.local_tip is not None):
         return name, "base-tip Repo-name"
@@ -226,6 +227,8 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
         return gate.hold("repo-name", "hold landing; pass a canonical repository name or alias with --repo-name")
     requested_repo = core._alias_repo(core._repo_key(explicit), aliases) if explicit else None
     name, source = _landing_repo_identity(core, preflight)
+    if requested_repo and not name:
+        name, source = core._log_repo(None, {}, preflight.repo_dir), "inferred repository name"
     expected_repo = core._alias_repo(name, aliases)
     if requested_repo and expected_repo and requested_repo != expected_repo:
         gate.repo, gate.now = expected_repo, now

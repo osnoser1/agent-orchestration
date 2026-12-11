@@ -150,6 +150,39 @@ class RepoSelectorTests(unittest.TestCase):
                     self.assertEqual(replay.stdout, baseline.stdout)
                     self.assertEqual(argv, [*land, "--repo-dir", "<checkout>"])
 
+    def test_landing_rejects_override_of_inferred_identity_with_findings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            env = behaviour.fixture_env(root)
+            checkout = root / "checkout"
+            checkout.mkdir()
+            base, head = behaviour.fixture_checkout(checkout, env)
+            behaviour.fixture_git(checkout, env, "remote", "add", "origin", "https://example.test/team/inferred.git")
+            behaviour.fixture_git(checkout, env, "update-ref", "refs/remotes/origin/main", base)
+            behaviour.fixture_git(checkout, env, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+            common = ("--ref", "EX-351", "--ledger", str(root / "ledger.jsonl"), "--now", "2026-11-20T21:00:00Z")
+            def cli(*args):
+                return run_cli(ORCH, *args, cwd=checkout, env=env, capture_output=True, text=True)
+            review = cli("review-round", *common, "--run-id", "findings", "--result", "findings",
+                         "--base", base, "--head", head, "--evidence", "unit:failed")
+            self.assertEqual(review.returncode, 0, review.stdout + review.stderr)
+            for base_args in ((), ("--base", base)):
+                result = cli("land-check", *common, "--risk", "low", "--repo-name", "other", *base_args)
+                self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+                self.assertIn("hold landing", result.stdout)
+
+    def test_review_range_ignores_other_repository_local_options(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            env = behaviour.fixture_env(root)
+            (root / "AGENTS.md").write_text('## Orchestration\n- Repo-name: local\n- Review-options: {"max_rounds":1}\n')
+            base, head = behaviour.fixture_checkout(root, env)
+            result = run_cli(ORCH, "review-round", "--repo", "other", "--ref", "EX-351", "--run-id", "review",
+                             "--result", "clean", "--base", base, "--head", head, "--evidence", "unit:passed",
+                             "--ledger", str(root / "ledger.jsonl"), cwd=root, env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("round: 1/3", result.stdout)
+
     def test_legacy_abbreviation_and_last_option_win(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
