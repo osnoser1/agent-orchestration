@@ -330,6 +330,20 @@ class TestRelease(unittest.TestCase):
                 self.assertFalse(any(call[:2] in (("git", "commit"), ("git", "push"), ("git", "tag"),
                                                   ("gh", "release")) for call in calls))
 
+    def test_non_utf8_version_file_is_named_by_check_and_release(self):
+        root, _ = self.prepare(fragments=((repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT),))
+        Path(root, ".claude-plugin/plugin.json").write_bytes(b"\xff")
+        lines = []
+        self.assertEqual(repo.cmd_check(root, None, out=lines.append), 1)
+        output = "\n".join(lines)
+        self.assertIn(".claude-plugin/plugin.json cannot be read as UTF-8", output)
+        self.assertNotIn("action: read,", output)
+        rc, lines, calls = self.run_release(root, publish=True)
+        self.assertEqual(rc, 1, lines)
+        self.assertIn(".claude-plugin/plugin.json cannot be read as UTF-8", "\n".join(lines))
+        self.assertFalse(any(call[:2] in (("git", "commit"), ("git", "push"), ("git", "tag"),
+                                          ("gh", "release")) for call in calls))
+
     def test_missing_or_invalid_fragments_block_publish(self):
         cases = (
             ((), "action: merge a valid changes/<branch-slug>.md"),

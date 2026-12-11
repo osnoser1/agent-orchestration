@@ -29,7 +29,7 @@ an effort suffix (`-high`, ...) on a catalog id needs no entry.
 
 Output: one line per problem, `error: <rule>: <message>` (fails the run);
 `note:` lines appear with --full, except when a check needs to report that it skipped optional input.
-Rules: version, version-git (git could not answer for --base), fragment, harness, links, pointers, budget,
+Rules: read, version, version-git (git could not answer for --base), fragment, harness, links, pointers, budget,
 leak, private-terms, model, pinned, knobs, skills, cli, done-when.
 
 Rule `pointers`: in skills/**/*.md, README.md and AGENTS.md, a section pointer ``(`references/x.md`, **Heading**``

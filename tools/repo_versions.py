@@ -49,8 +49,11 @@ def read_versions(root, cfg, report):
         try:
             with open(os.path.join(root, rel), encoding="utf-8", newline="") as fh:
                 text = fh.read()
-        except OSError:
+        except FileNotFoundError:
             report.error("version", "%s is missing" % rel)
+            continue
+        except (OSError, UnicodeDecodeError):
+            report.error("version", "%s cannot be read as UTF-8; restore read access and valid UTF-8" % rel)
             continue
         hit = find_version(text, entry.get("pattern", ""))
         if hit is None:
