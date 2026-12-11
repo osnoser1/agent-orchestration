@@ -185,7 +185,7 @@ def _print_assets_choice_errors(path, errors):
         print(f"error: {len(errors)} problem(s); action: {action}")
 
 
-def _provider_choice_errors(path, assets):
+def _provider_choice_errors(path, assets, *, tolerate_unreadable_policy=False):
     providers = _map(assets).get("providers")
     if not isinstance(providers, list):
         return
@@ -200,6 +200,8 @@ def _provider_choice_errors(path, assets):
         key = provider.get("id", index)
         for field, (default, choices) in fields.items():
             value = provider.get(field, default)
+            if field == "policy" and tolerate_unreadable_policy and not isinstance(value, str):
+                continue
             if value not in choices:
                 yield f"{path}: providers[{key}].{field}: {value!r} not in {'|'.join(choices)}"
         probe = provider.get("probe")
@@ -217,7 +219,8 @@ def _provider_choice_errors(path, assets):
             for group in groups:
                 if isinstance(group, dict) and group.get("name"):
                     policy = group.get("policy", provider.get("policy", "normal"))
-                    if policy not in fields["policy"][1]:
+                    inherited_unreadable = tolerate_unreadable_policy and "policy" not in group and not isinstance(policy, str)
+                    if not inherited_unreadable and policy not in fields["policy"][1]:
                         yield f"{path}: providers[{key}].groups[{group['name']}].policy: {policy!r} not in {'|'.join(fields['policy'][1])}"
                     status = group.get("status", "ok")
                     choices = fields["status"][1]
@@ -289,7 +292,7 @@ def _read_assets(path, *, validate=False, validation_errors=None, diagnostics=No
         errors = []
         assets = _validated_providers(path, assets, errors)
         if validate != "shape":
-            errors.extend(_provider_choice_errors(path, assets))
+            errors.extend(_provider_choice_errors(path, assets, tolerate_unreadable_policy=validation_errors is None))
         if validate not in ("shape", "providers"):
             errors.extend(_tier_floor_errors(path, assets))
         if validation_errors is not None:
@@ -507,6 +510,21 @@ def model_group(p, mid, model_obj=None):
     return None
 
 
+def unreadable_groups(p):
+    raw = (p or {}).get("groups")
+    if raw is None:
+        return False
+    if not isinstance(raw, list):
+        return True
+    for candidate in raw:
+        if not isinstance(candidate, dict):
+            return True
+        models = candidate.get("models")
+        if models is not None and (not isinstance(models, list) or any(not isinstance(m, str) for m in models)):
+            return True
+    return False
+
+
 def model_policy(p, mid=None, model_obj=None, group=None):
     groups = []
     unreadable = False
@@ -514,16 +532,14 @@ def model_policy(p, mid=None, model_obj=None, group=None):
         keys = _model_keys(mid, model_obj)
         raw_groups = (p or {}).get("groups")
         # Groups or model lists that cannot be read may cover this model: fail closed.
-        unreadable = raw_groups is not None and not isinstance(raw_groups, list)
+        unreadable = unreadable_groups(p)
         for candidate in raw_groups if isinstance(raw_groups, list) else ():
             if not isinstance(candidate, dict):
-                unreadable = True
                 continue
             raw_models = candidate.get("models")
             models = raw_models if isinstance(raw_models, list) else []
             if (raw_models is not None and not isinstance(raw_models, list)) or any(
                     not isinstance(model, str) for model in models):
-                unreadable = True
                 continue
             if any(norm(model) in keys for model in models) or (not models and norm(candidate.get("name")) in keys):
                 groups.append(candidate)
