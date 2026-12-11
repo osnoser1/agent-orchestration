@@ -155,14 +155,29 @@ def _overlay_contains_key(value, key):
     return False
 
 
+def _discarded_overlay_key(assets, path):
+    value = assets
+    for key in path:
+        if not isinstance(value, dict) or key not in value:
+            return key
+        value = value[key]
+    return path[-1]
+
+
 def _retro_asset_structure(core, assets, diagnostics, *, active_only):
     for issue, path in diagnostics:
+        discarded = _discarded_overlay_key(assets, path)
+        ambiguous = (issue == "invalid indentation" and path[0] == "harnesses"
+                     and (not isinstance(discarded, str)
+                          or not core._harness_config()._HARNESS_ID.fullmatch(discarded)
+                          or ".retro." in discarded))
         if (active_only and path[0] == "harnesses" and len(path) > 1 and path[1] != core._CURRENT_HARNESS
                 and not (issue == "invalid indentation" and (
                     not isinstance(_diagnostic_subtree(assets, path[:2]), dict) or path[1] == "preferences"
+                    or ambiguous
                     or _retro_setting_key(path[1]) or core._CURRENT_HARNESS in path[2:]))):
             continue
-        if ((path[0] == "harnesses" and len(path) > 1 and path[1] == core._CURRENT_HARNESS)
+        if (ambiguous or (path[0] == "harnesses" and len(path) > 1 and path[1] == core._CURRENT_HARNESS)
                 or _retro_asset_path(path) or (issue == "invalid indentation" and
                 (any(_retro_setting_key(key) for key in path) or
                  _contains_retro_setting(_diagnostic_subtree(assets, path))))):
@@ -193,10 +208,11 @@ def _retro_asset_structure(core, assets, diagnostics, *, active_only):
                       or _misplaced_retro_setting(core._map(preferences), f"{prefix}preferences.", preferences=True)):
             return repair
     if active_only and current in core._map(harnesses):
-        errors, _ = core._harness_config().configuration_issues(assets)
-        prefix = f"assets harnesses.{current}"
-        if error := next((error for error in errors if error.startswith((prefix + ":", prefix + "."))), None):
-            return f"fix {error}"
+        harness = core._harness_config()
+        provider_ids = {pool["id"] for pool in harness._pool_rows(assets)}
+        errors = harness.overlay_issues({"harnesses": {current: harnesses[current]}}, provider_ids)
+        if errors:
+            return f"fix {errors[0]}"
     return None
 
 

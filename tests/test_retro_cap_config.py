@@ -262,6 +262,57 @@ class TestRetroCapConfig(_OrchCliFixture):
                         out = self.cli("--harness", "demo", *args, flags=flags)
                         self.assertIn("exempt from the daily cap", out)
 
+    def test_malformed_provider_fields_do_not_crash_retro_or_policy(self):
+        for provider in ("groups: 5", "policy: []", "policy: {a: 1}", "groups: [{models: 5}]"):
+            with self.subTest(provider=provider):
+                self.assets.write_text(
+                    "version: 1\npreferences: {retro: {max_groups_per_day: 1}}\n"
+                    f"providers: [{{id: example, {provider}}}]\n"
+                    "harnesses: {demo: {preferences: {retro: {cap_exempt_severity: critical}}}}\n",
+                    encoding="utf-8",
+                )
+                for args, flags in ((('retro-check', '--repo', 'demo-app'), None), self.commands()[1]):
+                    with self.subTest(command=args):
+                        self.cli('--harness', 'demo', *args, flags=flags)
+                for args, flags in self.commands()[2:]:
+                    with self.subTest(command=args):
+                        self.seed_at_cap()
+                        out = self.cli('--harness', 'demo', *args, flags=flags)
+                        self.assertIn('exempt from the daily cap', out)
+
+    def test_discarded_ambiguous_overlay_forms_block_exemption(self):
+        for line in (
+            '- demo: {preferences: {retro: {cap_exempt_severity: off}}}',
+            '- "demo": {preferences: {retro: {cap_exempt_severity: off}}}',
+            '- {demo: {preferences: {retro: {cap_exempt_severity: off}}}}',
+            '{demo: {preferences: {retro: {cap_exempt_severity: off}}}}',
+            '[{demo: {preferences: {retro: {cap_exempt_severity: off}}}}]',
+            '- - demo: {preferences: {retro: {cap_exempt_severity: off}}}',
+            'demo.preferences.retro.cap_exempt_severity: off',
+        ):
+            with self.subTest(line=line):
+                self.assets.write_text(
+                    'version: 1\npreferences: {retro: {max_groups_per_day: 1}}\n'
+                    'harnesses:\n  other:\n    a: 1\n      ' + line + '\n', encoding='utf-8',
+                )
+                for args, flags in self.commands()[2:]:
+                    with self.subTest(command=args):
+                        self.assert_rejected(('--harness', 'demo', *args), flags, 'invalid indentation', 'check --assets')
+
+    def test_dotted_inactive_overlay_does_not_block_exemption(self):
+        for inactive in ('demo.v2', 'demo.nightly'):
+            with self.subTest(inactive=inactive):
+                self.assets.write_text(
+                    'version: 1\npreferences: {retro: {max_groups_per_day: 1}}\n'
+                    'harnesses:\n  demo: {preferences: {retro: {cap_exempt_severity: critical}}}\n'
+                    f'  {inactive}: {{stray: 1}}\n', encoding='utf-8',
+                )
+                for args, flags in self.commands()[2:]:
+                    with self.subTest(command=args):
+                        self.seed_at_cap()
+                        out = self.cli('--harness', 'demo', *args, flags=flags)
+                        self.assertIn('exempt from the daily cap', out)
+
     def test_invalid_default_lane_holds_even_with_a_valid_policy_default(self):
         (self.root / "AGENTS.md").write_text(
             '## Orchestration\n- Repo-name: demo-app\n- Retro lanes: {"default":"direct"}\n',
