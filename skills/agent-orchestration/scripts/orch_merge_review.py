@@ -1,6 +1,10 @@
 """Verify and carry review evidence through first-parent base merges."""
 
+import os
+from pathlib import Path
 import re
+import subprocess
+import tempfile
 
 
 _REMERGE_FLAGS = (
@@ -80,6 +84,46 @@ def _merge_chain(core, repo_dir, old, current):
     return merges, trailing
 
 
+def _verify_merge_tree(core, repo_dir, sha):
+    rc, output = core._git(repo_dir, "--no-replace-objects", "rev-parse", f"{sha}^1", f"{sha}^2", f"{sha}^{{tree}}")
+    objects_rc, objects = core._git(repo_dir, "rev-parse", "--path-format=absolute", "--git-path", "objects")
+    ids = output.split()
+    objects = objects.rstrip("\n")
+    if (rc or len(ids) != 3 or not all(core.COMMIT_SHA.fullmatch(value) for value in ids)
+            or objects_rc or not os.path.isabs(objects) or "\n" in objects):
+        raise ValueError(f"cannot resolve the parents, tree or object store for merge {sha} in {repo_dir}")
+    first, second, recorded = ids
+    object_format = "sha256" if len(recorded) == 64 else "sha1"
+
+    # Check the default text merge without tracked union attributes or checkout-local drivers.
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_ATTR_NOSYSTEM="1")
+    try:
+        with tempfile.TemporaryDirectory(prefix="orch-merge-tree-") as directory:
+            subprocess.run(
+                ["git", "init", "--bare", "--quiet", "--template=", f"--object-format={object_format}"],
+                cwd=directory, env=env, capture_output=True, check=True,
+            )
+            git_dir = Path(directory)
+            (git_dir / "info").mkdir(exist_ok=True)
+            (git_dir / "info/attributes").write_text("* merge=text\n", encoding="utf-8")
+            (git_dir / "objects/info/alternates").write_text(objects + "\n", encoding="utf-8")
+            result = subprocess.run(
+                ["git", "--no-replace-objects", "merge-tree", "--write-tree", first, second],
+                cwd=directory, env=env, capture_output=True,
+            )
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise ValueError(f"cannot prepare an isolated merge-tree check for merge {sha} in {repo_dir}") from exc
+
+    if result.returncode == 1:
+        raise ValueError(f"merge-tree found conflicts between {first} and {second} for merge {sha}")
+    if result.returncode:
+        raise ValueError(f"cannot compute the tree of merge {sha} from {first} and {second}; "
+                         "use Git 2.38 or newer with both parent histories available")
+    if result.stdout.strip() != recorded.encode("ascii"):
+        raise ValueError(f"merge-tree from {first} and {second} does not match tree {recorded} of merge {sha}")
+
+
 def _remerge_empty(core, repo_dir, sha):
     command = ("git", "--no-replace-objects", "show", *_REMERGE_FLAGS, sha, "--")
     try:
@@ -94,7 +138,10 @@ def _remerge_empty(core, repo_dir, sha):
             raise ValueError(f"cannot verify merge {sha}; upgrade Git to version 2.36 or newer")
         raise ValueError(f"cannot verify merge {sha} in {repo_dir}; restore its Git objects "
                          f"and rerun {core.shlex.join(command)}")
-    return not diff
+    if diff:
+        return False
+    _verify_merge_tree(core, repo_dir, sha)
+    return True
 
 
 def _merge_chain_review_action(core, a, repo_dir, repo, ref, old, merge_range, target, earlier, rebase_author):
@@ -183,6 +230,10 @@ def _landing_merge_chain(core, a, repo_dir, repo, ref, target, bound, rebase_err
         raise ValueError(f"{exc}; or re-review the full range {target[0]}..{target[1]} with {full}") from exc
     if not merges:
         return (), {}
+    last_base, last_merge = merges[-1]
+    if last_base != target[0]:
+        raise ValueError(f"merge {last_merge} incorporated base {last_base}, but the declared base is {target[0]}; "
+                         f"review the full range {target[0]}..{target[1]} with {full}")
     # Prefer a verified resolution on the path even if the original range was reviewed again later.
     resolutions = {(row["base"], row["head"]): row for row in clean if row.get("scope") == "merge-resolution"}
     for index in range(len(merges) - 1, -1, -1):
@@ -193,12 +244,13 @@ def _landing_merge_chain(core, a, repo_dir, repo, ref, target, bound, rebase_err
             break
     if not merges:
         return (), {}
-    if trailing and merges[-1][0] != target[0]:
-        raise ValueError(f"review the full range {target[0]}..{target[1]} with {full}; "
-                         f"merge {merges[-1][1]} only updated to {merges[-1][0]}")
     earlier = [(n, row) for n, row in bound if n not in rebase_errors]
     for merge_range in merges:
-        if not _remerge_empty(core, repo_dir, merge_range[1]):
+        try:
+            automatic = _remerge_empty(core, repo_dir, merge_range[1])
+        except ValueError as exc:
+            raise ValueError(f"{exc}; review the full range {target[0]}..{target[1]} with {full}") from exc
+        if not automatic:
             # A later merge can only be evaluated after this resolution is reviewed.
             follow = target if trailing and merge_range == merges[-1] else merge_range
             raise ValueError(_merge_chain_review_action(

@@ -101,7 +101,7 @@ def land_check_cmd(core, a):
                              "rerun without --clear-followup")
         if evidence.chain:
             entry = {"event": "merge-review-chain", "repo": policy.repo, "ref": policy.ref,
-                     "base": core._opt_str(a, "base"), "head": evidence.head, **evidence.chain}
+                     "head": evidence.head, **evidence.chain}
             selected_review = qualifying.get("review") if qualifying else None
             if "review_run" in entry and selected_review:
                 entry["review_run"] = selected_review["run_id"]

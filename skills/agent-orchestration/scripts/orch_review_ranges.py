@@ -617,8 +617,8 @@ def _landing_review(core, a, repo_dir, rows, options, *, allow_empty=False, loca
         merge_ranges, carried = merge_review._landing_merge_chain(
             core, a, repo_dir, repo, ref, (base, head), bound, rebase_errors, rebase_author,
         )
-        if chain is not None:
-            chain.update(carried)
+        if chain is not None and carried:
+            chain.update(base=base, **carried)
     patch_ids = {}
 
     def patch_id(examined):

@@ -71,6 +71,78 @@ class MergeUpdate(ReceiptFixture, unittest.TestCase):
         self.assertEqual(audit[0]["merges"], [first, second])
         self.assertEqual(audit[0]["review_head"], old)
 
+    def test_declared_base_must_match_the_last_merged_base(self):
+        _, base, head = self.start_chain()
+        for count in (1, 2):
+            with self.subTest(merges=count):
+                self.git("checkout", "-q", "--detach", base)
+                self.git("commit", "--allow-empty", "-qm", f"upstream after merge {count}")
+                newer = self.git("rev-parse", "HEAD")
+                self.git("checkout", "-q", "--detach", head)
+                self.range = ["--base", newer, "--head", head]
+                output = self.land(risk="low", rc=3)
+                actions = [line for line in output.splitlines() if line.startswith("action:")]
+                self.assertEqual(len(actions), 1)
+                self.assertIn(base, actions[0])
+                self.assertIn(newer, actions[0])
+                self.assertIn(f"--base {newer} --head {head}", actions[0])
+                self.assertNotIn("merge-review-chain", self.ledger.read_text())
+            if count == 1:
+                _, base, head = self.merge_update(False, old_head=head, old_base=base, scope=False)
+
+    def test_scope_of_audit_row_uses_canonical_base_sha(self):
+        _, base, _ = self.start_chain()
+        self.land(risk="low")
+        self.range[1] = base.upper()
+        self.land(risk="low")
+        rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
+        self.assertEqual([r["base"] for r in rows if r["event"] == "merge-review-chain"], [base])
+
+    def test_union_merge_driver_cannot_hide_a_content_conflict(self):
+        self.git("checkout", "-q", "--detach", self.base)
+        (self.checkout / ".gitattributes").write_text("index.txt merge=union\n")
+        self.git("add", ".gitattributes")
+        self.git("commit", "-qm", "configure union merge driver")
+        self.base = self.git("rev-parse", "HEAD")
+        self.git("cherry-pick", self.head)
+        self.head = self.git("rev-parse", "HEAD")
+        self.range = ["--base", self.base, "--head", self.head]
+        self.scope()
+        self.review("approved", "pool-b", "engine-b")
+        self.git("checkout", "-q", "--detach", self.base)
+        (self.checkout / "index.txt").write_text("upstream\n")
+        self.git("commit", "-qam", "conflicting upstream change")
+        base = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "--detach", self.head)
+        self.git("merge", "--no-ff", "-qm", "union merge", base)
+        head = self.git("rev-parse", "HEAD")
+        self.assertEqual(self.git("show", "--remerge-diff", "--format=", head), "")
+        self.range = ["--base", base, "--head", head]
+        action = self.land(risk="low", rc=3).splitlines()[-1]
+        self.assertIn(head, action)
+        self.assertIn("conflict", action)
+        self.assertIn(f"--base {base} --head {head}", action)
+        self.assertNotIn("merge-review-chain", self.ledger.read_text())
+
+    def test_empty_git_show_cannot_hide_a_merge_tree_mismatch(self):
+        self.scope()
+        self.review("approved", "pool-b", "engine-b")
+        _, base, head = self.merge_update(False, evil=True)
+        fakebin = self.root / "fakebin"
+        fakebin.mkdir()
+        fakegit = fakebin / "git"
+        fakegit.write_text(
+            '#!/bin/sh\ncase " $* " in *" --remerge-diff "*) exit 0;; esac\n'
+            f'exec {shlex.quote(shutil.which("git"))} "$@"\n', encoding="utf-8")
+        fakegit.chmod(0o755)
+        self.env["PATH"] = str(fakebin) + os.pathsep + self.env["PATH"]
+        self.assertEqual(self.git("show", "--remerge-diff", "--format=", head), "")
+        action = self.land(risk="low", rc=3).splitlines()[-1]
+        self.assertIn(head, action)
+        self.assertIn("does not match tree", action)
+        self.assertIn(f"--base {base} --head {head}", action)
+        self.assertNotIn("merge-review-chain", self.ledger.read_text())
+
     def test_manual_resolution_can_chain_to_later_automatic_merge(self):
         old, base, first = self.start_chain()
         _, base, manual = self.merge_update(True, old_head=first, old_base=base)
