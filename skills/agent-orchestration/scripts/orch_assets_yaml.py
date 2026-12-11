@@ -134,6 +134,10 @@ def parse_assets_yaml(text, *, diagnostics=None):
             lines.append((len(line) - len(line.lstrip(" ")), content))
 
     def block(i, ind, path):
+        if lines[i][1].startswith("{"):
+            if diagnostics is not None:
+                diagnostics.append(("unsupported flow map", (*path, lines[i][1])))
+            return _value(lines[i][1], path, diagnostics), i + 1
         if lines[i][1].startswith("- "):
             res = []
             while i < len(lines) and lines[i][0] == ind and lines[i][1].startswith("- "):
