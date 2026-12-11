@@ -517,6 +517,7 @@ def model_policy(p, mid=None, model_obj=None, group=None):
         unreadable = raw_groups is not None and not isinstance(raw_groups, list)
         for candidate in raw_groups if isinstance(raw_groups, list) else ():
             if not isinstance(candidate, dict):
+                unreadable = True
                 continue
             raw_models = candidate.get("models")
             models = raw_models if isinstance(raw_models, list) else []

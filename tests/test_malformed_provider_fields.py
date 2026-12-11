@@ -58,7 +58,8 @@ class MalformedProviderFieldsTests(unittest.TestCase):
             self.assertNotIn('Traceback', output)
 
     def test_unreadable_groups_or_models_block_select(self):
-        for groups in ('5', '[{name: g, models: 5}]', '{a: 1}'):
+        for groups in ('5', '[{name: g, models: 5}]', '{a: 1}', '[5]', '[null]',
+                       '[[{name: g, models: [gpt-6.2-sol], policy: avoid}]]'):
             with self.subTest(groups=groups), tempfile.TemporaryDirectory() as tmp:
                 assets = Path(tmp) / 'assets.yaml'
                 assets.write_text(f'providers:\n  - id: example\n    groups: {groups}\n')
