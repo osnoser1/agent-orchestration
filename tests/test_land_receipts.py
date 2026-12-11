@@ -258,6 +258,19 @@ class AttestedReceipts(ReceiptFixture, unittest.TestCase):
 
 
 class DeltaReview(ReceiptFixture, unittest.TestCase):
+    def test_inferred_only_rows_do_not_shift_trusted_rounds(self):
+        self.scope()
+        for run in ("b1", "b2"):
+            self.cli("review-round", "--repo", "checkout", "--ref", self.ref, "--run-id", run, "--result", "findings")
+        previous = self.head
+        self.record("t1", previous, "--finding-class", "follow-up", result="findings")
+        current = self.advance("Update the index")
+        self.record("t2", current, reviewer="pool-c:engine-a@high")
+        self.record("d1", current, "--delta-from", previous)
+        for risk in ("low", "medium", "high"):
+            with self.subTest(risk=risk):
+                self.assertNotIn("action: land now", self.land(risk=risk, rc=3))
+
     def test_late_nonblocking_predecessor_findings_allow_landing(self):
         previous = self.head
         self.record("original", previous)

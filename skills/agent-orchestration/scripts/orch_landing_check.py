@@ -41,6 +41,7 @@ class _LandingPolicy(NamedTuple):
     repo: Optional[str]
     fixed_repo: bool
     names: set[str]
+    trusted_names: set[str]
     legacy_item: Optional[dict[str, str]]
     approval_assets: dict
     by_label: Optional[dict[str, ForgeItem]]
@@ -235,7 +236,8 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
         name = core._log_repo(None, aliases, preflight.repo_dir)
     expected_repo = core._alias_repo(name, aliases)
     base_tip = preflight.prepared.state["base"] if preflight.prepared is not None else preflight.local_tip
-    names = core._repo_identity.checkout_identity(core, preflight.repo_dir, base_tip=base_tip, aliases=aliases)
+    names = core._repo_identity.checkout_identity(core, preflight.repo_dir, base_tip=base_tip, aliases=aliases,
+                                                   include_inferred=True)
     names.update([expected_repo] if expected_repo else [])
     path = core._opt_str(a, "ledger") or core.def_ledger(preflight.assets_path)
     try:
@@ -244,6 +246,8 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
     except (OSError, UnicodeError, ValueError):
         return gate.hold("review-ledger", "hold landing; restore access to the review ledger")
     names.update(core._alias_repo(value, aliases) for value in tuple(names))
+    trusted_names = set(names)
+    names.update(names.inferred)
     if requested_repo and expected_repo and requested_repo != expected_repo:
         gate.repo, gate.now = expected_repo, now
         return gate.hold("repo-identity", f"ask the owner to decide whether to map {explicit.strip()} to {expected_repo} "
@@ -251,6 +255,7 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
     repo = (requested_repo or expected_repo or core._alias_repo(policy.get("Repo-name"), aliases)
             or core._log_repo(None, aliases, preflight.repo_dir))
     names.update([repo] if repo else [])
+    trusted_names.update([repo] if repo else [])
     legacy_item = None
     approval_assets = assets
     gate.repo, gate.now = repo, now
@@ -281,7 +286,7 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
     return _LandingPolicy(
         parsed=policy, raw_assets=raw_assets, assets=assets, signal=signal, attestation=attestation,
         adapter_attestation=adapter_attestation, ref=ref, now=now, aliases=aliases, repo=repo,
-        fixed_repo=expected_repo is not None, names=names, legacy_item=legacy_item,
+        fixed_repo=expected_repo is not None, names=names, trusted_names=trusted_names, legacy_item=legacy_item,
         approval_assets=approval_assets, by_label=by_label if item is not None else None,
         ledger_path=path, options=options, required=required,
     )
@@ -341,46 +346,55 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
 
     rebase_errors = {}
     try:
-        rows = core._review_rows(
-            policy.ledger_path, repo, ref, aliases=policy.aliases, strict=strict,
-            validate=policy.required, legacy=preflight.item is None, defer_range_diff_validation=True,
-            names=policy.names,
-        )
-        if any(core._has_range_diff(row) for row in rows):
-            _, rebase_errors = core._checked_range_diffs(rows, repo_dir, model_catalog, author_for, options)
-        implementer_runs = _landing_implementer_runs(core, policy, strict) if rows else set()
-        classified = [
-            {**row, "_implementer_run": isinstance(run := row.get("run_id"), str) and run in implementer_runs}
-            for row in rows
-        ]
-        reviews, head, inherited_findings = core._landing_review(
-            a, repo_dir, classified, options, allow_empty=(policy.required or preflight.local_tip is not None) and policy.signal == "none",
-            local_tip=preflight.local_tip, local_remote=preflight.local_remote, rebase_errors=rebase_errors,
-            repo=repo, fixed_repo=policy.fixed_repo, ref=ref, rebase_author=rebase_author,
-        )
+        def read_rows(names, *, hold_only=False):
+            return core._review_rows(
+                policy.ledger_path, repo, ref, aliases=policy.aliases, strict=strict,
+                validate=policy.required, legacy=preflight.item is None, defer_range_diff_validation=True,
+                names=names, row_filter=(lambda row: not hold_only
+                    or core._repo_identity.matches_row(core, row, policy.trusted_names, policy.aliases)
+                    or core._review_outcome(row, options["max_rounds"], options) not in ("clean", "nonblocking")),
+            )
+
+        trusted_rows = read_rows(policy.trusted_names)
+        all_rows = read_rows(policy.names, hold_only=True)
+        # Inferred-only rows may add holds; approval state comes from the trusted pass, evaluated last.
+        for rows in (all_rows, trusted_rows) if policy.names != policy.trusted_names else (all_rows,):
+            rebase_errors = {}
+            if any(core._has_range_diff(row) for row in rows):
+                _, rebase_errors = core._checked_range_diffs(rows, repo_dir, model_catalog, author_for, options)
+            implementer_runs = _landing_implementer_runs(core, policy, strict) if rows else set()
+            classified = [
+                {**row, "_implementer_run": isinstance(run := row.get("run_id"), str) and run in implementer_runs}
+                for row in rows
+            ]
+            reviews, head, inherited_findings = core._landing_review(
+                a, repo_dir, classified, options, allow_empty=(policy.required or preflight.local_tip is not None) and policy.signal == "none",
+                local_tip=preflight.local_tip, local_remote=preflight.local_remote, rebase_errors=rebase_errors,
+                repo=repo, fixed_repo=policy.fixed_repo, ref=ref, rebase_author=rebase_author,
+            )
+            ready, blocked = [], []
+            for n, row in reviews:
+                if core._review_outcome(row, n, options) in ("clean", "nonblocking"):
+                    ready.append(rows[n - 1])
+                else:
+                    blocked.append(row)
+            if inherited_findings or blocked:
+                inherited_ids = {id(row) for row in inherited_findings}
+                lines = [f"review findings: {core._shown(row.get('run_id') or 'unrecorded', 100)} "
+                         f"on {row['base']}..{row['head']}" for row in inherited_findings]
+                lines.extend(f"review findings: {core._shown(row.get('run_id') or 'unrecorded', 100)}"
+                             for row in blocked if id(row) not in inherited_ids)
+                for line in core._capped(lines):
+                    print(line)
+                if inherited_findings:
+                    return gate.hold("review-findings", "hold landing; verify the fixes with a review on each affected range "
+                                     "or its equivalent patch and record --resolves for the listed findings")
+                return gate.hold("review-findings", "hold landing; follow review-round for the findings on this range")
     except (OSError, UnicodeError):
         return gate.hold("review-ledger", "hold landing; restore access to the review ledger")
     except ValueError as exc:
         return gate.hold("review-evidence", f"hold landing; {exc}")
     gate.inputs.update(rows=rows, reviewed_head=head)
-    ready, blocked = [], []
-    for n, row in reviews:
-        if core._review_outcome(row, n, options) in ("clean", "nonblocking"):
-            ready.append(rows[n - 1])
-        else:
-            blocked.append(row)
-    if inherited_findings or blocked:
-        inherited_ids = {id(row) for row in inherited_findings}
-        lines = [f"review findings: {core._shown(row.get('run_id') or 'unrecorded', 100)} "
-                 f"on {row['base']}..{row['head']}" for row in inherited_findings]
-        lines.extend(f"review findings: {core._shown(row.get('run_id') or 'unrecorded', 100)}"
-                     for row in blocked if id(row) not in inherited_ids)
-        for line in core._capped(lines):
-            print(line)
-        if inherited_findings:
-            return gate.hold("review-findings", "hold landing; verify the fixes with a review on each affected range "
-                             "or its equivalent patch and record --resolves for the listed findings")
-        return gate.hold("review-findings", "hold landing; follow review-round for the findings on this range")
     return _LandingReviewEvidence(
         available=available, catalog=catalog, rebase_errors=rebase_errors, rows=rows, head=head, ready=ready,
     )
