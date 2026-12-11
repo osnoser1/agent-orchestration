@@ -592,18 +592,13 @@ class RebaseReview(ReceiptFixture, unittest.TestCase):
         self.record("--result", "findings")
         self.assertIn("fix the findings and re-review the delta", self.land(rc=3))
 
-    def test_requires_cross_family_receipts_for_both_ranges(self):
+    def test_range_diff_requires_valid_scope_and_committed_ranges(self):
         self.scope()
-        self.review("same-family", "pool-a", "engine-a")
-        self.rebase(record_author=False)
-        self.assertIn("record a clean cross-family review", self.record(rc=1))
-        rebased_range, self.range = self.range, ["--base", self.base, "--head", self.head]
         self.review("approved", "pool-b", "engine-b")
-        self.range = rebased_range
+        self.rebase(record_author=False)
         self.assertIn("scope --base", self.record(rc=1))
         self.cli("scope", "--repo", str(self.checkout), "--base", self.range[1], "--ref", self.ref,
                  "--author", "pool-b:engine-b@high", "--author-role", "implementer")
-        self.assertIn("outside the rebase author's family", self.record("--reviewer", "pool-b:engine-b@high", rc=1))
         self.assertIn("pass --implementer engine-b", self.record("--implementer", "engine-a", rc=1))
         self.assertIn("clean tree", self.record("--dirty", rc=1))
         self.assertIn("pass a distinct full old head SHA", self.record("--rebase-from", "", rc=1))
@@ -644,18 +639,6 @@ class RebaseReview(ReceiptFixture, unittest.TestCase):
         self.assertIn("re-review the full range", action)
         self.assertIn(reason, action)
         self.assertNotIn("review-round --repo-dir", action)
-
-    def test_single_family_uses_full_review_under_existing_low_risk_policy(self):
-        self.policy.write_text("- Repo-name: example\n")
-        self.scope()
-        self.review("approved", "pool-a", "engine-a")
-        self.rebase(record_author=False)
-        self.cli("scope", "--repo", str(self.checkout), "--base", self.range[1], "--ref", self.ref,
-                 "--author", "pool-a:engine-a@high", "--author-role", "implementer")
-        available = ("--available", "pool-a:engine-a")
-        self.assert_full_review_hold(*available, risk="low", reason="cross-family review")
-        self.review("fresh-context", "pool-a", "engine-a")
-        self.assertIn("review receipt: same-family", self.land(*available, risk="low"))
 
     def test_hold_rejects_missing_old_commits_and_receipts(self):
         self.scope()

@@ -35,6 +35,10 @@ preferences:
   select:
     early_handback_limit: 2  # 0 disables implementer demotion
     early_handback_window_hours: 24  # lookback for distinct incomplete runs
+    measured_cost:
+      enabled: true
+      min_items: 5
+      window_days: 30
   escalation:
     findings: 3
     max: 2

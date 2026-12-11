@@ -163,7 +163,9 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
         values = {"$REVIEW_HEAD": head, "$REVIEW_REPORT_FILE": str(report), "$REVIEW_RUN_ID": "follow-on",
                   "$REVIEW_EVIDENCE": "checks:green", "$REVIEWER": "pool-b:engine-b@high", "$IMPLEMENTER": "engine-a"}
         args = [values.get(arg, arg) for arg in command[1:]]
-        self.cli(*args, rc=1)
+        rejected = self.cli(*args, rc=1)
+        recovery = rejected.split("record this report with ", 1)[1]
+        self.assertNotIn("--resolves", recovery)
         self.assertEqual(len(self.review_rows()), 1)
         report.write_text("VERDICT: clean\n", encoding="utf-8")
         self.cli(*args)

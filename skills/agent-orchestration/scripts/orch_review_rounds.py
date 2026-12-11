@@ -30,13 +30,13 @@ def _review_rows(core, path, repo, ref=None, *, event="review-round", aliases=No
     return list(rounds.values())
 
 
-def _implementer_review_runs(core, path, ref, names, aliases, *, strict):
+def _review_author_runs(core, path, ref, names, aliases, *, strict, roles=("implementer",)):
     ref_key = core._ledger_ref_key(ref)
     return {
         run for _, row in core._ledger_entries(path, strict=strict)
         if isinstance(run := row.get("run_id"), str)
-        and (row.get("event") == "self-review" or (
-            row.get("event") in ("complete", "select") and core._entry_role(row) == "implementer"
+        and (("implementer" in roles and row.get("event") == "self-review") or (
+            row.get("event") in ("complete", "select") and core._entry_role(row) in roles
         ))
         and core._ledger_ref_key(row.get("ref")) == ref_key
         and core._repo_identity.matches_row(core, row, names, aliases)
@@ -209,8 +209,21 @@ def _rebase_review_range(core, value, row, earlier, *, flag="--rebase-from"):
     return {"scope": "range-diff", "old_base": old_base, "old_head": old_head}
 
 
-def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, rebase_from, merge_from, catalog,
-                   options, retry):
+def _range_same_family_allowed(core, command_args, options, catalog):
+    available = core._review_discovery(command_args)
+
+    def allowed(family):
+        if available is None or not options["cross_family_high_risk"]:
+            return True
+        assets = core._assets_at(core._opt_str(command_args, "assets") or core.def_assets())
+        families = core._review_families(core._exposed_review_models(catalog(), assets, available))
+        return not (families - {family})
+
+    return allowed
+
+
+def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, rebase_from, merge_from, catalog, options,
+                   command_args, retry):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with core._file_lock(os.path.realpath(path) + ".reviews.lock"):
         event, run_id = record["event"], record["run_id"]
@@ -247,7 +260,7 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
             raise ValueError(message)
         effective = dict(previous) if previous and added else {**previous, **record}
         if event == "review-round":
-            implementer_runs = (_implementer_review_runs(core, path, record["ref"], names, aliases, strict=True)
+            implementer_runs = (_review_author_runs(core, path, record["ref"], names, aliases, strict=True)
                                 if explicit or _has_range_diff(effective) else set())
             if explicit and run_id in implementer_runs:
                 raise ValueError(f"implementer run {run_id} cannot record --resolves; "
@@ -270,9 +283,21 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
                 def author_for(base, head):
                     return core._implementation_receipt(path, record["repo"], record["ref"], aliases, base, head)
 
+                range_author_runs = implementer_runs | _review_author_runs(
+                    core, path, record["ref"], names, aliases, strict=True, roles=("orchestrator",),
+                )
                 checked = _review_resolution_rows(core, earlier, options, implementer_runs)
-                verified, _ = core._checked_range_diffs(checked, repo_dir, catalog, author_for, options)
-                core._check_range_diff(effective, verified, repo_dir, catalog, author_for, options)
+                verified, _ = core._checked_range_diffs(checked, repo_dir, catalog, author_for, options,
+                                                        implementer_runs=range_author_runs, command_args=command_args)
+                command = core._rebase_review_command(command_args, repo_dir, record["repo"], record["ref"],
+                                                       (effective["old_base"], effective["old_head"]),
+                                                       effective["base"], effective["head"],
+                                                       {"model": effective.get("implementer", "MODEL")},
+                                                       merge=effective["scope"] == "merge-resolution")
+                core._check_range_diff(effective, verified, repo_dir, catalog, author_for, options,
+                                       allow_same_family=_range_same_family_allowed(core, command_args, options, catalog),
+                                       implementer_runs=range_author_runs,
+                                       retry_command=command, command_args=command_args)
             if explicit:
                 _validate_resolutions(core, effective, n, options, explicit, rows, repo_dir, retry)
                 effective["resolves"] = [*saved, *added]
@@ -344,7 +369,8 @@ def _validate_resolutions(core, row, n, options, runs, rows, repo_dir, retry):
     run_id = row["run_id"]
     if not _resolution_source_ready(core, row, n, options):
         raise ValueError(f"review {run_id} needs a clean or non-blocking result on a committed range to record "
-                         f"--resolves for {', '.join(runs)}; record the independent report with {retry(row, runs)}")
+                         f"--resolves for {', '.join(runs)}; record this report with {retry(row, [])} "
+                         "and follow its action")
     examined = row["base"], row["head"]
     delta = row.get("delta_from")
     ancestors, _ = core._review_delta_history(rows[:n - 1], examined[0], delta) if delta else (set(), [])
@@ -407,7 +433,7 @@ def review_round_cmd(core, a):
     assets = core._assets_at(ap)
     aliases = core._repo_aliases(assets)
     if a.repo is not None and not core._typed_process_field("Repo-name", a.repo.strip()):
-        core._action("pass a canonical name with --repo and a checkout with --repo-dir")
+        core._action("pass a canonical name with --repo-name and a checkout with --repo-dir")
         return 1
     repo_dir = os.path.expanduser(a.repo_dir) if a.repo_dir is not None else core._default_repo_dir()
     if a.repo_dir is not None and not os.path.isdir(repo_dir):
@@ -415,7 +441,7 @@ def review_round_cmd(core, a):
         return 1
     repo = core._log_repo(a, aliases, repo_dir)
     if not repo:
-        core._action("pass --repo with the canonical repository name")
+        core._action("pass --repo-name with the canonical repository name")
         return 1
     path = core._opt_str(a, "ledger") or core.def_ledger(ap)
     use_local_policy = a.repo_dir is not None or a.repo is None or repo == core._log_repo(None, aliases, repo_dir)
@@ -449,7 +475,7 @@ def review_round_cmd(core, a):
                 row["resolves"] = list(dict.fromkeys(a.resolves))
         n, recorded = _record_review(
             core, path, row, now, self_limit, aliases, repo_dir,
-            rebase_from=a.rebase_from, merge_from=a.merge_from, options=options, retry=retry,
+            rebase_from=a.rebase_from, merge_from=a.merge_from, options=options, command_args=a, retry=retry,
             catalog=lambda: core._range_diff_catalog(core._opt_str(a, "catalog") or core.DEF_CATALOG, ap),
         )
     except (OSError, UnicodeError):

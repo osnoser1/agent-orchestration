@@ -148,31 +148,37 @@ class _ArgumentParser(argparse.ArgumentParser):
             parsed.repo = normalized
             parsed._repo_spelling = directory
             return
-        replacement = ["--repo-dir", "<checkout>"]
-        corrected = []
-        tokens = iter(self._input_args)
-        for token in tokens:
+        # Replace only the last checkout selector: argparse uses its value and all
+        # earlier arguments must survive in the suggested command.
+        selectors = []
+        tokens = iter(enumerate(self._input_args))
+        for index, token in tokens:
             if token == "--":
-                corrected.extend((token, *tokens))
                 break
-            flag, equals, _ = token.partition("=")
+            flag, equals, value = token.partition("=")
             action = self._option_string_actions.get(flag)
             if action is None and flag.startswith("--"):
                 matches = self._get_option_tuples(flag)
                 if len(matches) == 1:
                     action = matches[0][0]
             if action is not None and action.dest == "repo":
+                end = index + 1
                 if not equals:
-                    next(tokens)
-                corrected.extend(replacement)
-                replacement = []
-            else:
-                corrected.append(token)
+                    end, value = next(tokens)
+                    end += 1
+                selectors.append((index, end, flag, value))
+        index, end, flag, value = selectors[-1]
+        replacement = ["--repo-dir", "<checkout>"]
+        if for_landing and flag == "--repo" and getattr(parsed, "repo_name", None) is None:
+            replacement = ["--repo-name", value, *replacement]
+        corrected = [*self._input_args[:index], *replacement, *self._input_args[end:]]
         parent_args = self._parent_parser._input_args
         command = [*parent_args[:len(parent_args) - len(self._input_args)], *corrected]
         message = f"{directory!r} is not a directory; replace <checkout> with an existing directory"
         if for_landing:
-            message = f"{directory!r} is not a usable landing checkout path; replace <checkout> with an existing directory using its direct path"
+            self.error(f"{directory!r} is not a usable landing checkout. If it is a checkout path, "
+                       "fix the path; if it is a repository name, use --repo-name and --repo-dir. "
+                       "Replace <checkout> with the checkout path.\naction: " + _command_example(command))
         if hasattr(parsed, "repo_name") and parsed.repo_name is None:
             message += "\nUse --repo-name NAME separately only when you need to specify the checkout's repository identity."
         self.error(message + "\ncorrected example: " + _command_example(command))

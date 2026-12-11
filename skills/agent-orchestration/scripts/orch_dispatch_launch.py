@@ -551,7 +551,10 @@ def _select_launch_offer(core, a, catalog, assets, avail, now, parsed, role, out
             catalog=catalog, assets=assets, available=avail, floor=floors[tier], floors=floors, now=now,
             prefer_family=family,
         )
-        cands.sort(key=lambda c: c["key"])
+        ap = core._opt_str(a, "assets") or core.def_assets()
+        select = core._sibling_module("orch_dispatch_select")
+        select._rank_implementers(core, a, catalog, assets, ap, now, complexity, cands, pre_notes,
+                                  pre_notes.append if core._FULL else lambda _: None)
         if not cands or core._short_reset_target(
             catalog=catalog, assets=assets, avail=avail, meet=cands, pick=cands[0], tier=tier, floor=floors[tier],
             now=now,

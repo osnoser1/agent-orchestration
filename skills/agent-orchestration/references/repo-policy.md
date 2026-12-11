@@ -2,7 +2,7 @@
 
 Run `python3 scripts/orch.py policy --check` (add `--repo-dir DIR` outside the checkout) to validate the policy and follow its final line.
 
-Use `--repo-dir DIR` on any command that accepts a checkout. Existing `--repo DIR` invocations still work. For repository names, use `--repo-name NAME` on `land-check` and `--repo NAME` on commands such as `review-round`.
+Use `--repo-dir DIR` on any command that accepts a checkout. For repository names, use `--repo-name NAME` on `land-check` and `review-round`.
 
 ## Contract
 
@@ -28,6 +28,7 @@ Use one `- Key: value` bullet per field. Follow the [example](#example), then ru
 | `Refusal` | JSON object with optional nonnegative integer `retries`, boolean `reword_first`, and positive integer `max_families` | Use [failure classification](supervision.md#failure-mode-retries). |
 | `Review-skip` | `;`-separated `provider-instance -> repo-relative-glob` entries | Pass changed paths at reviewer selection. |
 | `Rebalance` | `auto`, `suggest`, or `off` | Verify the target is idle before moving it. |
+| `Publish-mode` | `draft+hold`, `ready+hold`, or `queue-on-publish` | Default: `ready+hold` when the item requires review before merge, otherwise `queue-on-publish`. `queue-on-publish` applies only when review before merge is not required. Run `orch.py policy --review-required yes` or `--review-required no` for the brief; apply the [review hold rule](review.md). |
 | `Worker-self-review` | `none`, `cheap`, or `full` | Set the pass depth in the worker brief. |
 | `Review-signal` | `status:<context>`, `label:<name>`, or `none` | Defaults to `preferences.review.signal` (`none`). See [review attestation](review.md#review-attestation). |
 | `Review-attest` | `reviewer` or `orchestrator-with-run-id` | See [review attestation](review.md#review-attestation). |

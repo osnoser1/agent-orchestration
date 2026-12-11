@@ -33,6 +33,7 @@ POLICY_KEYS = (
     "Review-skip",
     "Rebalance",
     "Worker-self-review",
+    "Publish-mode",
     "Review-signal",
     "Review-attest",
     "Prod",
@@ -200,6 +201,7 @@ def policy_bindings(core):
     _PROCESS_CHOICES = {
         "Rebalance": ("auto", "suggest", "off"),
         "Worker-self-review": ("none", "cheap", "full"),
+        "Publish-mode": ("draft+hold", "ready+hold", "queue-on-publish"),
         "Review-attest": ("reviewer", "orchestrator-with-run-id"),
         "Prod-changes": ("delegate", "direct-on-incident", "ask"),
         "Prod-window-override": ("ask", "allow"),

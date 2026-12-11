@@ -1,5 +1,18 @@
 # Orchestrator changelog
 
+## 0.73.1
+
+- Allow eligible same-family range-diff reviews while preserving configured cross-family requirements and independent reviewer runs.
+
+## 0.73.0
+
+- Rank eligible implementer rungs using recent measured review, rework, and escalation costs when sufficient history is available.
+
+## 0.72.8
+
+- Clarify repository name and checkout selectors for review and landing commands.
+- Set explicit publish modes in worker briefs and preserve independent review when nested reviewers are unavailable.
+
 ## 0.72.7
 
 - Reject credentials and query strings in new review report links while preserving fragments and existing evidence.
