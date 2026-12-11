@@ -103,6 +103,7 @@ class OrchContract(unittest.TestCase):
         env = w.env
         sel = ["select", "--complexity", "standard", "--risk", "low", "--available", avail, *w.common(assets)]
         cases = {
+            "severity": [Case(["severity", "--assets", assets], 5, re.compile(r"^P4:"), env=env, cwd=w.dir)],
             "classify": [
                 Case(
                     ["classify", "--size", "2", "--uncertainty", "1", "--deps", "2",

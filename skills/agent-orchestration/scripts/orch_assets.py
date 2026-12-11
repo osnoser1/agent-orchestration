@@ -32,6 +32,7 @@ SURFACE_DEFAULTS = {
     "orchestrator_on_owner_steers": True,
 }
 PREFERENCE_KEYS = (
+    "severity_scale",
     "surface.orchestrator_min_phases", "surface.orchestrator_min_children", "surface.orchestrator_min_hours",
     "surface.delegate_high_risk", "surface.orchestrator_on_stacked", "surface.orchestrator_on_other_repo", "surface.orchestrator_on_owner_steers",
     "approved_emergency", "approved_fast", "below_tier", "design_checkpoints", "dispatch.verify", "escalation.findings", "escalation.max",

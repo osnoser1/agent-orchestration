@@ -155,6 +155,14 @@ RESUME_MARGIN = timedelta(minutes=2)
 RETRO_CATEGORIES = ("navigation", "automated-checks", "coding-standards", "agents-md", "tool-economy", "no-ops", "information-access", "refusal", "unknown")
 CONTEXT_REFRESH_PERCENT = 75
 SEVERITIES = ("P0", "P1", "P2", "P3")
+SEVERITY_SCALE = {
+    "P0": "Damage now or imminent: data loss, secret leak, production broken, a gate that routinely lands unreviewed code",
+    "P1": "A serious fault in everyday work or a clearly broken gate, no damage yet",
+    "P2": "A real fault that can let something wrong through, or costs significant time, in specific conditions",
+    "P3": "A rare or low-impact case: a confusing message, a missing test",
+    "P4": "Cosmetic or cleanup",
+}
+
 COMMIT_SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 RUN_ID = re.compile(r"[A-Za-z0-9._:/-]+")
 APPROVAL_RESET = re.compile(r"reset(?::[A-Za-z0-9][A-Za-z0-9_-]*)?")
@@ -267,6 +275,26 @@ def _asset_view(raw):
 def _assets_at(path, *, validate=False):
     return _asset_view(_read_assets(path, validate=validate))
 
+
+def _valid_severity_scale(value):
+    return (isinstance(value, dict) and set(value) == set(SEVERITY_SCALE)
+            and all(isinstance(v, str) and v.strip() and "\n" not in v and "\r" not in v for v in value.values()))
+
+
+def _severity_text(path, *, harness=...):
+    active = _CURRENT_HARNESS if harness is ... else harness
+    raw = _read_assets(path)
+    view = _assets.effective_asset_view(raw, active)
+    overlay = _assets._map(_assets._map(raw.get("harnesses")).get(active))
+    scoped = _assets._preference(overlay, "severity_scale")
+    value = scoped if scoped is not None and not _valid_severity_scale(scoped) else _assets._preference(view, "severity_scale")
+    scale = value if _valid_severity_scale(value) else SEVERITY_SCALE
+    return "\n".join(f"{level}: {scale[level]}" for level in SEVERITY_SCALE)
+
+
+def severity_cmd(a):
+    print(_severity_text(_opt_str(a, "assets") or def_assets()))
+    return 0
 
 def _atomic_text(path, text, *, mode=None):
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)), prefix=".orch-")
@@ -523,6 +551,7 @@ def main():
             _action("discover a model in a pool exposed by this harness and rerun")
             return 2
     handler = {
+        "severity": severity_cmd,
         "check": check,
         "probe": probe,
         "classify": classify_cmd,
