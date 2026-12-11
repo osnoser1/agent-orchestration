@@ -1,5 +1,13 @@
 # Orchestrator changelog
 
+## 0.70.2
+
+- Reject malformed overlay retro settings before granting a cap exemption.
+- Apply the repository root's policy when `prod-check`, `policy`, `report` or `failure` selects a checkout subdirectory; `prod-check` still uses a subdirectory's own policy when it has one.
+- Preserve the strictest model restrictions when quota probes omit overlapping or name-only groups, and exclude policy-only groups from quota readers.
+- Clarify v0.70.0: Antigravity uses probe.home; Codex uses codex_home, and group policies only add restrictions.
+- Stop commands that apply provider settings, including `probe`, `land-check`, `followups`, `log`, `history` and `usage`, while two provider entries share an ID, ignoring case; `check` still reports the duplicate, and the commands work again once the entries are merged.
+
 ## 0.70.1
 
 - Reject provider IDs in `assets.yaml` that differ only in case: commands that resolve a provider stop and name the ID until the entries are merged, keeping the most restrictive state.
