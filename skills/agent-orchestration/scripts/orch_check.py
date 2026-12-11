@@ -108,7 +108,18 @@ def check(core, a):
     if unknown_windows:
         label = "warning: unknown approval reset windows"
         print(f"{label}: " + ", ".join(sorted(unknown_windows)) if core._FULL else core._cap_inline_list(label, sorted(unknown_windows)))
-    if fast_defaults := core._fast_default_actions(c, core._asset_view(loaded_assets), now):
+    fast_defaults = core._fast_default_actions(c, core._asset_view(loaded_assets), now)
+    if policy.get("glob_errors"):
+        for line in core._capped([f"error: {issue}" for issue in policy["glob_errors"]]):
+            print(line)
+        repair = (f"repair policy globs in {policy['source_rel']}: list allowed characters instead of negated classes "
+                  "and use normalized repo-relative paths, then rerun check")
+        if fast_defaults:
+            core._print_tier_actions(fast_defaults, then=repair)
+        else:
+            core._action(repair)
+        return 1
+    if fast_defaults:
         core._print_tier_actions(fast_defaults)
     else:
         print("ok: catalog and assets valid" + (" (no assets file: defaults apply)" if no_assets else ""))
