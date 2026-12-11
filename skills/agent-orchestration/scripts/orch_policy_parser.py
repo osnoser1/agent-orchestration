@@ -29,6 +29,8 @@ def _read_policy_file(path, decode_errors):
         return None, str(exc)
     if not stat.S_ISREG(mode):
         return None, "expected a regular file"
+    if not mode & 0o444:
+        return None, "file has no read permission bits"
     try:
         with open(path, encoding="utf-8-sig", errors=decode_errors) as fh:
             return fh.read().splitlines(), None

@@ -98,6 +98,13 @@
           {"orch": ["retro-check", "--repo", "example-retro", "--repo-dir", "retro-owner-approved", "--ledger", "retro-owner-approved.jsonl", "--dispatch", "#21", "--owner-approved", "decision-42", "--now", "2026-11-20T21:00:00Z"], "response": "action: dispatch #21 (P0, exempt from the daily cap); lane owner-decision; follow the owner's authorization; run `make verify-retro` on the final revision before landing"}
         ]
       }
+    },
+    {
+      "steps": {
+        "readable-policy-launch": [
+          {"orch": ["launch", "policy-launch/task.launch.yaml", "--assets", "policy-launch/pools.yaml", "--no-probe"], "response": "action: call t3_thread_launch with the JSON in <cwd>/policy-launch/task.payload.json; then run dispatch-check with the launch observation and requested selection"}
+        ]
+      }
     }
   ]
 }

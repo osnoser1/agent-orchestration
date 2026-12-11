@@ -559,6 +559,9 @@ def main():
     try:
         with _dispatch_launch_module._launch_assets_guard(_core_globals, a):
             return handler(a)
+    except _sibling_module("orch_policy").PolicyReadError as exc:
+        _action("hold; run " + shlex.join(["orch.py", "policy", "--check", "--repo-dir", str(exc)]) + " and repair the policy")
+        return 1
     except _AssetsReadError as exc:
         print(f"error: 1 problem(s); action: restore read access to {_shown(_safe_path(str(exc)), 100)}")
         return 1

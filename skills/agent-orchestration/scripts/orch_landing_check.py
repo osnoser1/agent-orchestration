@@ -186,7 +186,10 @@ def _landing_repo_identity(core, preflight: _LandingInputs):
     if preflight.item is not None:
         return preflight.item.repo.rsplit("/", 1)[-1], "forge repository name"
     if preflight.local_tip is not None:
-        name = core._project_options(preflight.repo_dir).get("Repo-name")
+        try:
+            name = core._project_options(preflight.repo_dir).get("Repo-name")
+        except core._policy_module.PolicyReadError:
+            name = None  # Identity falls back like a policy without Repo-name; the landing gates still decide.
     return name, "checkout Repo-name"
 
 

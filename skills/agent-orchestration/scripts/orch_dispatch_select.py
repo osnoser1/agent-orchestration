@@ -557,6 +557,7 @@ def _eval_selection(core, a, catalog, assets, now, ap, assets_exists, record_fol
 
 def select(core, a):
     core._begin(a)
+    core._project_options()
     try:
         plan = core._selection_plan(a)
     except (OSError, ValueError) as exc:
