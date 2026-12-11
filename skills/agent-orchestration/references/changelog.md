@@ -1,5 +1,11 @@
 # Orchestrator changelog
 
+## 0.72.5
+
+- Verify merge update resolutions, including gitlink changes even when submodules are ignored, and carry review evidence through clean automatic merges.
+- Show the merge review option in command help and report the Git version needed for remerge diffs.
+- Reject unsafe negated classes and impossible path globs in repository policy checks; document case-sensitive matching.
+
 ## 0.72.4
 
 - Accept independent fresh-context reviews from any model unless a repo or scoped policy requires another family; exclude implementer runs.
