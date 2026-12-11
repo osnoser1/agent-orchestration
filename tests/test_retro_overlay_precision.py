@@ -180,7 +180,7 @@ class TestRetroOverlayPrecision(_OrchCliFixture):
             *(f"  demo:\n    preferences:\n      retro: {{cap_exempt_severity: critical}}\n"
               f"      note: {value}\n      language: en\n" for value in (
                   "see [section", "use {name", "[don't, stop]", '[5" pipe, x]',
-                  "[the '90s, music]", "[rock 'n roll, x]", "{a: say 'tis}",
+                  "[the '90s, music]", "[rock 'n roll, x]", "{a: say 'tis}", "['a'', [', x]", "['a'', ]', x]", "{a: 'b'', }'}",
                   "['it''s [', x]")),
             "  demo: {preferences: {retro: {cap_exempt_severity: critical}}}\n"
             "  other:\n    topics: [don't]\n    models: {demo: 1}\n",

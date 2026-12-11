@@ -143,9 +143,20 @@ def _flow_continuation(lines, start, indent):
             break
         parts.append(content)
         text = value if index == start else content
-        for char in re.sub(r"\\.|''(?=[^,\]}])", "", text):
+        pos = 0
+        while pos < len(text):
+            char = text[pos]
+            pos += 1
+            if quote == '"':
+                if char == "\\":
+                    pos += 1
+                elif char == quote:
+                    quote, last = None, char
+                continue
             if quote:
-                if char == quote:
+                if char == quote and text[pos:pos + 1] == quote:
+                    pos += 1
+                elif char == quote:
                     quote, last = None, char
                 continue
             if char in "\"'" and last in ("", "[", "{", ",", ":"):
