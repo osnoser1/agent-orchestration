@@ -1,5 +1,10 @@
 # Orchestrator changelog
 
+## 0.70.8
+
+- Clarify the 0.70.6 retro cap change (no behaviour change in this release): a discarded line in another harness overlay withholds the exemption when `<harness>:` or a dotted `<harness>.preferences`/retro key naming the active harness opens the line or follows `- `, `{`, `[` or `,`. This covers list items, lines under list items, flow maps and deeper-indented continuation lines, including `- - {…}` and block-continued flow maps that 0.70.5 granted.
+- Require `--repo-name` to match the inferred or declared checkout identity, or map it to that identity in `preferences.ledger.repo_aliases`, including when `--base` is supplied.
+
 ## 0.70.7
 
 - Exclude only the affected provider when its `policy`, `groups` or group `models` cannot be read, so `select` can still dispatch a healthy provider, and name the reason in the selection note (with `--full` for reviewers).
