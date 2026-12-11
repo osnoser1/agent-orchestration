@@ -153,15 +153,15 @@ def _log_attempt_entry(core, a, event, outcome, now, repo, clean_ref, role, spec
     return entry, role, managed_phase, inherited, vals
 
 
-def _log_attempt_rungs(core, a, entry, role, event, outcome, prior_select, raw_tier, ap, assets, now, fclass, clean_ref, vals):
+def _log_attempt_rungs(core, a, entry, role, event, outcome, prior_select, raw_tier, ap, assets, now, fclass, clean_ref, vals, *, catalog=None):
     if event == "select":
         core._sibling_module("orch_instance_limits").canonicalize_receipt(core, assets, entry)
     requested = core._opt_str(a, "requested")
     effective = core._opt_str(a, "effective")
-    cat = None
+    cat = catalog
     prior_tier = core._map(prior_select).get("service_tier", "default") if event == "complete" else "default"
     service_tier = raw_tier or prior_tier
-    if requested is not None or effective is not None or service_tier == "fast":
+    if cat is None and (requested is not None or effective is not None or service_tier == "fast"):
         cat_path = core._opt_str(a, "catalog") or core.DEF_CATALOG
         cat = core.load_catalog_with_local(cat_path, ap) if os.path.exists(cat_path) else {"models": []}
     if requested is not None:
@@ -205,7 +205,7 @@ def _anchor_implementer(core, entry, role, root):
         entry["checkout_head"] = head
 
 
-def _handback_log_args(core, a, event, root, ap, ledger_path):
+def _handback_log_args(core, a, event, root, ap, ledger_path, *, catalog=None):
     handback_module = core._sibling_module("orch_handback")
     assets = core._assets_at(ap)
     aliases = _repo_aliases(core, assets)
@@ -213,7 +213,7 @@ def _handback_log_args(core, a, event, root, ap, ledger_path):
     now = core.get_now(core._opt_str(a, "now"))
     _, hours = core._sibling_module("orch_dispatch_select").early_handback_settings(core, assets)
     ref, run, effective, _ = handback_module.resolve(
-        core, a, ledger_path, repo, aliases, root, now=now, hours=hours)
+        core, a, ledger_path, repo, aliases, root, now=now, hours=hours, catalog=catalog)
     handback_module.report_invalid_values(core, a)
     invalid = [flag for flag, value in (
         ("--event", event if event != "complete" else None),
@@ -262,7 +262,7 @@ def _write_attempt(core, a, ledger_path, entry, dedup_keys, messages, *, handbac
     return 0
 
 
-def log_cmd(core, a, *, handback_report=False):
+def log_cmd(core, a, *, handback_report=False, catalog=None):
     core._begin(a)
     now = core.get_now(core._opt_str(a, "now"))
     ap = core._opt_str(a, "assets") or core.def_assets()
@@ -296,7 +296,7 @@ def log_cmd(core, a, *, handback_report=False):
     if event in ("friction", "retro"):
         return _log_retro_row(core, a, event, now, ledger_path, root)
     if outcome in core.HANDBACK_OUTCOMES:
-        a = _handback_log_args(core, a, event, root, ap, ledger_path)
+        a = _handback_log_args(core, a, event, root, ap, ledger_path, catalog=catalog)
         if a is None:
             return 1
     inputs = _log_attempt_inputs(core, a, event, outcome, root, ap, ledger_path)
@@ -312,7 +312,7 @@ def log_cmd(core, a, *, handback_report=False):
     entry, role, managed_phase, inherited, vals = attempt
     _anchor_implementer(core, entry, role, root)
     if _log_attempt_rungs(core, a, entry, role, event, outcome, prior_select, raw_tier,
-                          ap, assets, now, fclass, clean_ref, vals):
+                          ap, assets, now, fclass, clean_ref, vals, catalog=catalog):
         return 1
     warnings, notes = [], []
     if outcome in ("quota", "failed", "stall") and not fclass:

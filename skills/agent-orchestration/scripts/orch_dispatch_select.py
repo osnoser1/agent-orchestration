@@ -235,17 +235,21 @@ def _handback_rung(core, resolve, value):
 
 
 def _handback_runs(core, path, resolve, now, hours, outcomes):
-    runs = {}
+    latest = {}
     for _, row in core._ledger_entries(path):
-        if row.get("event") != "complete" or row.get("outcome") not in outcomes or core._entry_role(row) != "implementer":
+        if row.get("event") != "complete" or core._entry_role(row) != "implementer":
             continue
         if not isinstance(row.get("repo"), (str, type(None))) or not isinstance(row.get("run_id"), (str, type(None))):
             continue
         stamp = core._ts(row)
         if stamp is None or not 0 <= (now - stamp).total_seconds() <= hours * 3600:
             continue
-        if rung := _handback_rung(core, resolve, row.get("effective")):
-            runs.setdefault(rung, set()).add((row.get("repo"), core._ledger_ref_key(row.get("ref")), row.get("run_id")))
+        key = row.get("repo"), core._ledger_ref_key(row.get("ref")), row.get("run_id")
+        latest[key] = row
+    runs = {}
+    for key, row in latest.items():
+        if row.get("outcome") in outcomes and (rung := _handback_rung(core, resolve, row.get("effective"))):
+            runs.setdefault(rung, set()).add(key)
     return runs
 
 

@@ -137,6 +137,55 @@ class HandbackTests(RetroWorkspace):
                 self.assertEqual(rc, 0, out)
                 self.assertIn("rerun select" if enabled else "continue (1 of 2)", self.action(out))
 
+    def test_reclassified_block_no_longer_counts(self):
+        self.assets.write_text(
+            "providers: [{id: pool-a, policy: spend-first}, {id: pool-b, policy: preserve}]\n",
+            encoding="utf-8",
+        )
+        rung = self.rung.replace("@medium", "@high")
+        self.select("design", effort="high")
+        self.handback("STATUS: BLOCKED")
+        out, _ = self.handback("STATUS: BLOCKED", "--design-block", "--run-id", "design", "--effective", rung)
+        self.assertNotIn("'<run-id>'", out)
+        self.assertNotIn("<provider:model@effort>", out)
+        self.assertEqual([row["outcome"] for row in self.rows() if row["event"] == "complete"],
+                         ["incomplete", "blocked-design"])
+
+        _, action = self.handback("STATUS: INCOMPLETE", "--run-id", "next", "--effective", rung)
+        rc, selected = self.orch("select", "--role", "implementer", "--complexity", "standard",
+                                 "--risk", "low", "--available", self.candidates)
+        self.assertEqual(rc, 0, selected)
+        rc, escalated = self.escalate_status(rung)
+        self.assertEqual(rc, 0, escalated)
+        self.assertTrue(self.action(selected).startswith("dispatch pool-a/"), selected)
+        self.assertIn("continue (1 of 2)", action)
+        self.assertIn("continue (1 of 2)", self.action(escalated))
+
+    def test_design_block_names_only_unresolved_receipt_flags(self):
+        self.report.write_text("STATUS: BLOCKED", encoding="utf-8")
+        args = ("handback", "--ref", "task", "--report", self.report, "--design-block")
+        for known, missing in ((("--effective", self.rung), "--run-id"), (("--run-id", "design"), "--effective")):
+            with self.subTest(missing=missing):
+                rc, out = self.orch(*args, *known)
+                self.assertEqual(rc, 1, out)
+                action = self.action(out)
+                self.assertTrue(action.startswith(f"supply {missing} and run orch.py handback "), action)
+                self.assertIn("--design-block", action)
+                self.assertNotIn("'<run-id>'", action)
+                self.assertNotIn("<provider:model@effort>", action)
+        self.assertFalse(self.ledger.exists())
+
+    def test_blocked_report_with_unavailable_catalog_still_records(self):
+        malformed = self.root / "malformed.yaml"
+        malformed.write_bytes(b"\xff")
+        for run, path in (("missing", self.root / "missing.yaml"), ("unreadable", self.root), ("malformed", malformed)):
+            with self.subTest(run=run):
+                out, action = self.handback("STATUS: BLOCKED", "--catalog", path,
+                                            "--run-id", run, "--effective", self.rung)
+                self.assertIn("advisory: rung threshold unavailable (", out)
+                self.assertIn("read the blocker", action)
+                self.assertEqual(self.rows()[-1]["run_id"], run)
+
     def test_design_block_manual_action_preserves_the_outcome(self):
         with self.assets.open("a", encoding="utf-8") as assets:
             assets.write("preferences: {handback: {auto_classify: false}}\n")
