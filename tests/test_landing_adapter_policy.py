@@ -155,7 +155,7 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
 
         self.set_base_policy("- Repo-name: example\n")
         result = self.prepare("--repo-name", "candidate", rc=3)
-        self.assertIn("--repo-name candidate differs from base-tip Repo-name example", result)
+        self.assertIn("map candidate to example", result)
         self.prepare()
         self.assertEqual(json.loads(self.receipt.read_text())["ledger_repo"], "example")
         self.execute("merge")

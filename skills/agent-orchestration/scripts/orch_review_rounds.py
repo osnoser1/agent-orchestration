@@ -17,11 +17,11 @@ REVIEW_FINDING_CLASSES = (*REVIEW_BLOCKING_CLASSES, *REVIEW_NONBLOCKING_CLASSES,
 
 
 def _review_rows(core, path, repo, ref=None, *, event="review-round", aliases=None, strict=False,
-                 validate=False, legacy=False, defer_range_diff_validation=False):
+                 validate=False, legacy=False, defer_range_diff_validation=False, names=None):
     rounds = {}
     for pos, row in core._ledger_entries(path, strict=strict, validate=validate):
         row_ref = core._ledger_ref_key(row.get("ref")) if legacy else row.get("ref")
-        if row.get("event") == event and core._alias_repo(row.get("repo"), aliases or {}) == repo and (ref is None or row_ref == ref):
+        if row.get("event") == event and core._repo_identity.matches_row(core, row, names if names is not None else {repo}, aliases or {}) and (ref is None or row_ref == ref):
             validate_row = not defer_range_diff_validation if _has_range_diff(row) else validate
             if validate_row and not _review_row_shape(core, row):
                 raise ValueError("repair the malformed review round in the review ledger")
@@ -105,6 +105,8 @@ def _review_row_shape(core, row):
     def sha(value):
         return isinstance(value, str) and core.COMMIT_SHA.fullmatch(value)
 
+    if row.get("checkout_head") is not None and not sha(row["checkout_head"]):
+        return False
     resolves = row.get("resolves", [])
     if not isinstance(resolves, list) or not all(isinstance(run, str) and core.RUN_ID.fullmatch(run) for run in resolves):
         return False
@@ -193,11 +195,18 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with core._file_lock(os.path.realpath(path) + ".reviews.lock"):
         event, run_id = record["event"], record["run_id"]
-        rows = _review_rows(core, path, record["repo"], record["ref"], event=event, aliases=aliases, strict=True)
+        names = core._repo_identity.checkout_identity(core, repo_dir, base_tip=None, aliases=aliases)
+        names.add(record["repo"])
+        core._repo_identity.ref_rows(core, path, record["ref"], names, repo_dir, None, strict=True)
+        names.update(core._alias_repo(name, aliases) for name in tuple(names))
+        rows = _review_rows(core, path, record["repo"], record["ref"], event=event, aliases=aliases,
+                            strict=True, names=names)
         n = next((i for i, row in enumerate(rows, 1) if row.get("run_id") == run_id), len(rows) + 1)
         if event == "self-review" and (n <= len(rows) or len(rows) >= self_limit):
             return len(rows), record
         previous = rows[n - 1] if n <= len(rows) else {}
+        if not previous.get("checkout_head") and (checkout_head := _review_commit(core, repo_dir, "HEAD")):
+            record["checkout_head"] = checkout_head
         if rebase_from is not None:
             if previous and previous.get("scope") != "range-diff":
                 raise ValueError("pass a new reviewer turn ID for the range-diff")

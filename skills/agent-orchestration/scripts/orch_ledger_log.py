@@ -289,8 +289,8 @@ def log_cmd(core, a):
 
 def _repo_aliases(core, assets):
     mapping = core._map(core._preference(assets, "ledger.repo_aliases"))
-    return {core._repo_key(old): core._repo_key(new) for old, new in mapping.items()
-            if core._ledger._valid_repo_alias(old, new)}
+    return core._repo_identity.alias_closure({core._repo_key(old): core._repo_key(new) for old, new in mapping.items()
+                          if core._ledger._valid_repo_alias(old, new)})
 
 
 def _log_repo(core, a, aliases, root=None):

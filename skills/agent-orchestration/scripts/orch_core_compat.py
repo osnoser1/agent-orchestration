@@ -4,6 +4,7 @@ from functools import partial
 
 
 _EXPORTS = (
+    ("_repo_identity", "orch_repo_identity", (), ()),
     ("_ledger", "orch_ledger", (
         'VALID_ROLES',
         'QUALITY_CLAIM_EVENTS',
