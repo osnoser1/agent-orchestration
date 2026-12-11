@@ -81,6 +81,18 @@ def _is_production_target(target, patterns):
     return False
 
 
+def _landed_revision(core, root, revision):
+    commit = core._review_commit(root, revision)
+    rc, ref = core._git(root, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")
+    ref = ref.strip()
+    if not commit or rc or not ref.startswith("refs/remotes/origin/") or ref == "refs/remotes/origin/HEAD":
+        return False
+    rc, tip = core._git(root, "--no-replace-objects", "rev-parse", "--verify", ref + "^{commit}")
+    if rc or not core.COMMIT_SHA.fullmatch(tip.strip()):
+        return False
+    return core._git(root, "--no-replace-objects", "merge-base", "--is-ancestor", commit, tip.strip())[0] == 0
+
+
 def prod_check_cmd(core, a):
     core._begin(a)
     repo_dir = os.path.expanduser(a.repo) if a.repo is not None else core._default_repo_dir()
@@ -117,6 +129,8 @@ def prod_check_cmd(core, a):
         ("exception", a.plan_exception), ("override", a.window_approved or a.change_approved)) if enabled}
     if not (a.landed or a.plan_exception or incident):
         return gate.hold("pending-land", "wait for the carrying PR to land or record an explicit plan exception")
+    if a.landed and not _landed_revision(core, repo_dir, getattr(a, "revision", "HEAD")):
+        return gate.hold("landed-unverified", "land the revision on the default branch, then run git fetch origin and git remote set-head origin --auto; rerun prod-check with --revision SHA")
     if until and now < until and window_override == "ask" and not a.window_approved:
         return gate.hold("observation-window",
                          f"observe until {until.isoformat(timespec='seconds')} or ask the owner to shorten the window")

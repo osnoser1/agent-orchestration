@@ -14,6 +14,13 @@ setUpModule = isolate_module
 
 
 class ProductionReportingRetroTests(RetroWorkspace):
+    def setUp(self):
+        super().setUp()
+        self.git("init", "-q")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "base")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+
     def set_policy(self, text):
         (self.root / ".agents").mkdir(exist_ok=True)
         (self.root / ".agents/orchestration.md").write_text(text, encoding="utf-8")

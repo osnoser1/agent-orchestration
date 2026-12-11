@@ -10,7 +10,7 @@ Before editing as an orchestrator, run `scripts/orch.py scope --repo-dir DIR --b
 
 ## Production changes
 
-For targets in repo policy `Prod`, run `scripts/orch.py prod-check --target <path-or-host>` and follow its `action:` line. Pass `--landed` after the carrying PR lands or `--plan-exception` for an explicit exception recorded in the plan. Pass `--active-incident <id>` only when the plan names an active incident covering this change.
+For targets in repo policy `Prod`, run `scripts/orch.py prod-check --target <path-or-host>` and follow its `action:` line. Pass `--landed` after the carrying PR lands; it checks `HEAD` (or `--revision <full-commit-sha>`) against the fetched `origin` default branch without fetching. Fetch and set the remote default before checking. Pass `--plan-exception` for an explicit exception recorded in the plan. Pass `--active-incident <id>` only when the plan names an active incident covering this change.
 
 Brief the worker with scope, rollback, and evidence. `Prod-changes` can permit direct work within the named incident (`preferences.prod_changes` defaults to `delegate`). Pass the plan's `--observation-until` with an explicit UTC offset. Supply `--window-approved` or `--change-approved` when the owner grants the corresponding approval. `preferences.prod_window_override` defaults to `ask`.
 
