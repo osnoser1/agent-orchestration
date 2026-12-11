@@ -177,7 +177,7 @@ def _retro_asset_structure(core, assets, diagnostics, *, active_only):
                      and isinstance(discarded, str)
                      and any(name and re.match(
                          r"^(?:-\s*|[\[{]\s*)*[\"']?(?:harnesses\.)?" + re.escape(name)
-                         + r"(?:[\"']?$|\.(?:preferences|retro|retros|cap_exempt_severity)(?:\.|$))", discarded)
+                         + r"(?:[\"']?$|\.(?:preferences|retro|retros|cap_exempt_severity)(?:\.|[\"']?$))", discarded)
                              for name in names if isinstance(name, str)))
         if (active_only and path[0] == "harnesses" and len(path) > 1 and path[1] != core._CURRENT_HARNESS
                 and not (issue == "invalid indentation" and (
@@ -204,6 +204,8 @@ def _retro_asset_structure(core, assets, diagnostics, *, active_only):
         prefixed = name.startswith("harnesses.")
         dotted = len(parts) > 1 and parts[1] in ("preferences", "retro", "retros", "cap_exempt_severity")
         if (prefixed or dotted) and (not active_only or parts[0] == current):
+            if prefixed:
+                return f"drop the harnesses. prefix from harness key {name}"
             return f"move dotted harness key harnesses.{name} into nested mappings"
     if current and "harnesses" in assets:
         if current in assets or any(

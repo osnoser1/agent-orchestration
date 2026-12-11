@@ -122,6 +122,18 @@ def _nested_paths(value, path):
             yield from _nested_paths(child, (*path, index))
 
 
+def _ignored_flow_paths(content, path):
+    flow = content.removeprefix("- ").strip()
+    if flow.startswith(("{", "[")):
+        # A flow map may be the last item of a multi-line list.
+        if flow.startswith("{") and flow.endswith("]"):
+            flow = flow.rstrip("]")
+        return ((*path[:-1], child[-1]) for child in _nested_paths(_value(flow), ())
+                if isinstance(child[-1], str))
+    _, value = _split_kv(content)
+    return _nested_paths(_value(value), path)
+
+
 def parse_assets_yaml(text, *, diagnostics=None):
     lines = []
     tabbed, ignored, line_numbers = set(), {}, []
@@ -186,6 +198,6 @@ def parse_assets_yaml(text, *, diagnostics=None):
         for index in sorted(ignored):
             path = ignored[index]
             diagnostics.append(("invalid indentation", path))
-            _, value = _split_kv(lines[index][1])
-            diagnostics.extend(("invalid indentation", child) for child in _nested_paths(_value(value), path))
+            diagnostics.extend(("invalid indentation", child)
+                               for child in _ignored_flow_paths(lines[index][1], path))
     return result

@@ -21,8 +21,15 @@ class TestRetroOverlayPrecision(_OrchCliFixture):
                     "harnesses:\n  demo: {preferences: {retro: {cap_exempt_severity: critical}}}\n"
                     f"  other:\n    {other}\n", encoding="utf-8")
                 for args, flags in self.commands()[2:]:
-                    self.seed_at_cap()
-                    self.assertIn("exempt from the daily cap", self.cli("--harness", "demo", *args, flags=flags))
+                    with self.subTest(command=args):
+                        self.seed_at_cap()
+                        self.assertIn("exempt from the daily cap", self.cli("--harness", "demo", *args, flags=flags))
+                        row = self.rows()[-1]
+                        if "--file" in args:
+                            self.assertEqual(row["event"], "filing")
+                            self.assertTrue(row["cap_exempt"])
+                        else:
+                            self.assertEqual(row["event"], "dispatch-exempt")
 
     def test_prefixed_harness_key_is_reported_and_cannot_exempt(self):
         for key in ("harnesses.demo", "harnesses.demo.preferences.retro"):
@@ -34,7 +41,8 @@ class TestRetroOverlayPrecision(_OrchCliFixture):
                     "harnesses:\n  demo: {preferences: {retro: {cap_exempt_severity: critical}}}\n"
                     f"  {key}: {value}\n", encoding="utf-8")
                 args, flags = self.commands()[0]
-                self.assertIn("move dotted harness key", self.cli("--harness", "demo", *args, flags=flags, want=1))
+                self.assertIn(f"drop the harnesses. prefix from harness key {key}",
+                              self.cli("--harness", "demo", *args, flags=flags, want=1))
                 for args, flags in self.commands()[2:]:
                     self.assert_rejected(("--harness", "demo", *args), flags, "check --assets")
 
@@ -58,3 +66,29 @@ class TestRetroOverlayPrecision(_OrchCliFixture):
         out = self.cli(*args, flags=flags, want=1)
         self.assertIn("move dotted harness key harnesses.demo.retro", out)
         self.assertNotIn("demo.retro.preferences.retro", out)
+
+    def test_discarded_flows_with_active_harness_cannot_exempt(self):
+        setting = "{preferences: {retro: {cap_exempt_severity: off}}}"
+        forms = (
+            f"{{x: 1, demo: {setting}}}",
+            f"- {{x: 1, demo: {setting}}}",
+            f"[x, {{demo: {setting}}}]",
+            f"[{{x: 1}}, {{demo: {setting}}}]",
+            "{x: 1, demo.retro: {cap_exempt_severity: off}}",
+            f"items: [first,\n      {{x: 1, demo: {setting}}}]",
+            '- "demo.retro": {cap_exempt_severity: off}',
+            "- 'demo.preferences': {retro: {cap_exempt_severity: off}}",
+            '- "demo.cap_exempt_severity": off',
+            '{"demo.retro": {cap_exempt_severity: off}}',
+            '[{"demo.retro": {cap_exempt_severity: off}}]',
+        )
+        for form in forms:
+            for parent in ("a: 1\n      ", "items:\n      - name: first\n          "):
+                with self.subTest(form=form, parent=parent):
+                    self.assets.write_text(
+                        "version: 1\npreferences: {retro: {max_groups_per_day: 1}}\n"
+                        "harnesses:\n  demo: {preferences: {retro: {cap_exempt_severity: critical}}}\n"
+                        f"  other:\n    {parent}{form}\n", encoding="utf-8")
+                    for args, flags in self.commands()[2:]:
+                        with self.subTest(command=args):
+                            self.assert_rejected(("--harness", "demo", *args), flags, "check --assets")
