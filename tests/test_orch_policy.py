@@ -93,11 +93,11 @@ class TestRepoPolicy(_RepoPolicyFixture, unittest.TestCase):
         from tests._isolation import run_cli
         from tests._orch_test_support import ORCH
 
-        for glob in ("src/[!x]/**", "src/[^x]/**", "src//**", "././x", "!src/**"):
+        for glob in ("src/[!x]/**", "src/[^x]/**", "src//**", "././x", "!src/**", "./"):
             for field in ("High risk", "Review-skip", "Retro lanes"):
                 with self.subTest(glob=glob, field=field):
                     value = {"High risk": glob, "Review-skip": "pool-a -> " + glob,
-                             "Retro lanes": json.dumps({glob: "owner-decision"})}[field]
+                             "Retro lanes": json.dumps({"default": "direct", glob: "owner-decision"})}[field]
                     self.put("AGENTS.md", "## Orchestration\n- " + field + ": " + value + "\n")
                     rc, out = self.run_policy(check=True)
                     self.assertEqual(rc, 1, out)
@@ -113,20 +113,52 @@ class TestRepoPolicy(_RepoPolicyFixture, unittest.TestCase):
                     if "[!" in glob or "[^" in glob:
                         self.assertIn("list the allowed characters", result.stdout)
 
-    def test_prod_rejects_negated_classes(self):
+    def test_host_patterns_and_positive_bracket_class_are_accepted(self):
         from tests._isolation import run_cli
         from tests._orch_test_support import ORCH
 
-        for glob in ("prod[!x].example.com", "prod[^x].example.com"):
-            with self.subTest(glob=glob):
-                self.put("AGENTS.md", "## Orchestration\n- Prod: " + glob + "\n")
-                rc, out = self.run_policy(check=True)
-                self.assertEqual(rc, 1, out)
-                self.assertIn("list the allowed characters", out)
-                result = run_cli(ORCH, "check", "--assets", self.assets, cwd=self.repo,
-                                 capture_output=True, text=True)
-                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                self.assertIn("list the allowed characters", result.stdout)
+        self.put("AGENTS.md", "## Orchestration\n- Prod: prod-[!d]*.example.com; prod-[^x]*.example.com\n"
+                 "- High risk: a/[[!x]]\n")
+        rc, out = self.run_policy(check=True)
+        self.assertEqual(rc, 0, out)
+        result = run_cli(ORCH, "check", "--assets", self.assets, cwd=self.repo,
+                         capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_check_retains_notes_and_caps_policy_glob_errors(self):
+        import json
+        from tests._isolation import run_cli
+        from tests._orch_test_support import ORCH
+
+        self.put("config.toml", 'service_tier = "priority"\n')
+        self.write_assets("providers:\n  - id: pool-a\n    probe: {kind: codex, codex_home: " + self.repo + "}\n"
+                          "  - id: pool-b\n")
+        lock = self.put("lock.json", json.dumps({"skills": {"agent-orchestration": {"updatedAt": "2026-11-01T00:00:00Z"}}}))
+        patterns = "; ".join(f"bad{i:02}/[!x]" for i in range(30))
+        self.put(".agents/orchestration.md", "- High risk: " + patterns + "\n")
+        result = run_cli(ORCH, "check", "--assets", self.assets, "--catalog", CATALOG_PATH,
+                         "--now", "2026-11-20T21:00:00Z", "--lockfile", lock,
+                         "--available", "pool-a:gpt-6-2-sol", cwd=self.repo, capture_output=True, text=True)
+        out = result.stdout
+        self.assertEqual(result.returncode, 1, out + result.stderr)
+        self.assertIn("pool-b", out)
+        self.assertIn("npx skills update agent-orchestration", out)
+        self.assertIn("restore", out)
+        self.assertIn(".agents/orchestration.md", out)
+        self.assertIn("more (rerun with --full)", out)
+        self.assertNotIn("bad29", out)
+        self.assertIn("action:", out.splitlines()[-1])
+        self.write_assets("preferences: {approved_fast: [pool-a]}\nproviders:\n"
+                          "  - id: pool-a\n    probe: {kind: codex, codex_home: " + self.repo + "}\n"
+                          "  - id: pool-b\n")
+        approved = run_cli(ORCH, "check", "--assets", self.assets, "--catalog", CATALOG_PATH,
+                           "--now", "2026-11-20T21:00:00Z", "--lockfile", lock,
+                           "--available", "pool-a:gpt-6-2-sol", "--full", cwd=self.repo,
+                           capture_output=True, text=True)
+        self.assertEqual(approved.returncode, 1, approved.stdout + approved.stderr)
+        self.assertIn("sets priority globally", approved.stdout)
+        self.assertIn("bad29", approved.stdout)
+        self.assertIn(".agents/orchestration.md", approved.stdout.splitlines()[-1])
 
     def test_brace_globs_are_not_treated_as_free_text(self):
         self.put("AGENTS.md", "## Orchestration\n- High risk: apps/{web,api}/**\n")

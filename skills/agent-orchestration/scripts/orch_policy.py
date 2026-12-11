@@ -115,9 +115,6 @@ def _path_glob_errors(core, fields):
         pass
     errors = [f"{field}: {glob!r}: {reason}" for field, glob in candidates
               if (reason := core._policy_parser_module._path_glob_error(glob))]
-    for glob in core._policy_parser_module._split_policy_items(fields.get("Prod", "")):
-        if re.search(r"\[[!^][^]]*\]", glob):
-            errors.append(f"Prod: {glob!r}: negated character class; list the allowed characters instead")
     return errors
 
 
@@ -383,8 +380,8 @@ def _report_policy_result(core, a, repo_dir, res):
     if res.get("glob_errors"):
         for line in core._capped([f"error: {e}" for e in errs]):
             print(line)
-        for issue in res["glob_errors"]:
-            print(f"error: {issue}")
+        for line in core._capped([f"error: {issue}" for issue in res["glob_errors"]]):
+            print(line)
         core._action("repair the policy globs: list the allowed characters instead of negated classes and use normalized repo-relative paths, then rerun policy --check")
         return 1
     for line in core._capped([f"error: {e}" for e in errs]):

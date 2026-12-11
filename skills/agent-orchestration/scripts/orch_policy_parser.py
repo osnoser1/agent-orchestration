@@ -390,10 +390,18 @@ def _parse_models_field(val, known_families):
 
 
 def _path_glob_error(glob):
-    if re.search(r"\[[!^][^]]*\]", glob):
-        return "negated character class; list the allowed characters instead"
-    parts = glob.removeprefix("./").split("/")
-    if glob.startswith("!") or "//" in glob or "." in parts:
+    i = 0
+    while i < len(glob):
+        if glob[i] == "[":
+            end = glob.find("]", i + 1)
+            if end > i + 1 and "/" not in glob[i + 1:end]:
+                if glob[i + 1] in "!^":
+                    return "negated character class; list the allowed characters instead"
+                i = end
+        i += 1
+    normalized = glob.removeprefix("./")
+    parts = normalized.split("/")
+    if not normalized or glob.startswith("!") or "//" in glob or "." in parts:
         return "glob cannot match normalized paths; write a normalized repo-relative glob without a leading !"
     return None
 

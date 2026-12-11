@@ -41,7 +41,7 @@ Use one `- Key: value` bullet per field. Follow the [example](#example), then ru
 
 ### Repository path globs
 
-`High risk`, `Review-skip`, and `Retro lanes` match paths case-sensitively on every platform. Write normalized repo-relative patterns; a trailing `/` is supported. Avoid repeated separators, `.` path segments, and a leading `!`. Negated character classes (`[!…]`, `[^…]`) are rejected in these fields and `Prod`; list allowed characters instead. Run `orch.py policy --check` or `orch.py check` to validate these rules.
+`High risk`, `Review-skip`, and `Retro lanes` match paths case-sensitively on every platform. Write normalized repo-relative patterns; a trailing `/` is supported. Avoid repeated separators, `.` path segments, and a leading `!`. Negated character classes (`[!…]`, `[^…]`) are rejected in these fields; list allowed characters instead. Run `orch.py policy --check` or `orch.py check` to validate these rules.
 
 ### Descriptive fields
 
