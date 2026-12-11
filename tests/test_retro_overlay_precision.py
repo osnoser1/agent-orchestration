@@ -40,6 +40,11 @@ class TestRetroOverlayPrecision(_OrchCliFixture):
             f"{{first: 1,\n      ? demo\n      : {setting}}}",
             f"items: [first,\n      ? demo : {setting}]",
             f"x: &s {setting}\n    items: [first,\n      {{demo: *s}}]",
+            "x: &r {retro: {cap_exempt_severity: off}}\n    items: [first,\n"
+            "      {demo: {preferences: *r}}]",
+            f"x: &s {setting}\n    items: [first,\n      {{demo: {{<<: *s}}}}]",
+            f"x: &s {setting}\n    items: [first,\n      {{demo: [*s]}}]",
+            "items: [first,\n      {demo: {preferences.retro.cap_exempt_severity: off}}]",
             "items: [first,\n      {demo.preferences: {retro: {cap_exempt_severity: off}}}]",
             f"items: [first,\n      {{harnesses.demo: {setting}}}]",
             f"{{first: 1,\n      harnesses.demo: {setting}}}",
