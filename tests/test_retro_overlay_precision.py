@@ -1,0 +1,60 @@
+"""CLI coverage for malformed harness overlay diagnostics and cap exemptions."""
+
+from tests import test_retro_cap_config as cap_config
+from tests._isolation import isolate_module
+from tests._orch_test_support import _OrchCliFixture
+
+setUpModule = isolate_module
+
+
+class TestRetroOverlayPrecision(_OrchCliFixture):
+    commands = cap_config.TestRetroCapConfig.commands
+    seed_at_cap = cap_config.TestRetroCapConfig.seed_at_cap
+    assert_rejected = cap_config.TestRetroCapConfig.assert_rejected
+
+    def test_unrelated_discarded_lines_keep_exemption(self):
+        for other in ("a: 1\n      measured with demo today", "a: 1\n      vendor/demo: value",
+                      "items: [first,\n      demo]", "items: [first,\n      {a: 1}]"):
+            with self.subTest(other=other):
+                self.assets.write_text(
+                    "version: 1\npreferences: {retro: {max_groups_per_day: 1}}\n"
+                    "harnesses:\n  demo: {preferences: {retro: {cap_exempt_severity: critical}}}\n"
+                    f"  other:\n    {other}\n", encoding="utf-8")
+                for args, flags in self.commands()[2:]:
+                    self.seed_at_cap()
+                    self.assertIn("exempt from the daily cap", self.cli("--harness", "demo", *args, flags=flags))
+
+    def test_prefixed_harness_key_is_reported_and_cannot_exempt(self):
+        for key in ("harnesses.demo", "harnesses.demo.preferences.retro"):
+            value = ("{preferences: {retro: {cap_exempt_severity: off}}}"
+                     if key == "harnesses.demo" else "{cap_exempt_severity: off}")
+            with self.subTest(key=key):
+                self.assets.write_text(
+                    "version: 1\npreferences: {retro: {max_groups_per_day: 1}}\n"
+                    "harnesses:\n  demo: {preferences: {retro: {cap_exempt_severity: critical}}}\n"
+                    f"  {key}: {value}\n", encoding="utf-8")
+                args, flags = self.commands()[0]
+                self.assertIn("move dotted harness key", self.cli("--harness", "demo", *args, flags=flags, want=1))
+                for args, flags in self.commands()[2:]:
+                    self.assert_rejected(("--harness", "demo", *args), flags, "check --assets")
+
+    def test_flow_diagnostic_uses_path_and_original_line_number(self):
+        for flow in ("{retro: {cap_exempt_severity: off}}", "{retro:\n        {cap_exempt_severity: off}}"):
+            with self.subTest(flow=flow):
+                self.assets.write_text(
+                    "version: 1\n\npreferences: {retro: {max_groups_per_day: 1}}\n"
+                    "harnesses:\n  demo:\n    preferences:\n      " + flow + "\n", encoding="utf-8")
+                args, flags = self.commands()[0]
+                out = self.cli("--harness", "demo", *args, flags=flags, want=1)
+                self.assertIn("harnesses.demo.preferences", out)
+                self.assertIn("line 7", out)
+                self.assertNotIn("harnesses.demo.preferences.{", out)
+                for args, flags in self.commands()[2:]:
+                    self.assert_rejected(("--harness", "demo", *args), flags, "check --assets")
+
+    def test_dotted_key_repair_without_harness(self):
+        self.assets.write_text("version: 1\nharnesses:\n  demo.retro: {}\n", encoding="utf-8")
+        args, flags = self.commands()[0]
+        out = self.cli(*args, flags=flags, want=1)
+        self.assertIn("move dotted harness key harnesses.demo.retro", out)
+        self.assertNotIn("demo.retro.preferences.retro", out)
