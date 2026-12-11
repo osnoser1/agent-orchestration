@@ -6,6 +6,7 @@ import json
 import os
 import re
 import subprocess
+from hashlib import sha256
 from importlib.util import module_from_spec, spec_from_file_location
 from typing import TYPE_CHECKING
 
@@ -35,10 +36,11 @@ def _same_forge_range(left, right):
     return _forge_range(left) == _forge_range(right)
 
 
-def _report_forge_ci(core, state, *, draft_skips_only=False):
+def _report_forge_ci(state, *, draft_skips_only=False):
     checks = state.get("checks")
     if not isinstance(checks, list) or (draft_skips_only and state.get("draft") is not True):
-        return []
+        return [], {}
+    advisories = {}
     groups = {"passed": set(), "failed": set(), "skipped": set()}
     failures = set()
     for check in checks:
@@ -51,13 +53,13 @@ def _report_forge_ci(core, state, *, draft_skips_only=False):
         status = _CHECK_STATUS_ALIASES.get(status, status)
         required = check.get("required")
         if "required" in check and not isinstance(required, bool):
-            print(f"warning: CI check {name!r} has invalid required value {required!r}")
-            core._action(f"set required to a JSON boolean for CI check {name!r} in the forge response")
+            advisories[f"CI check {name!r} has invalid required value {required!r}"] = (
+                f"set required to a JSON boolean for CI check {name!r} in the forge response (got {required!r})")
         if status == "pending":
             continue
         if status not in groups:
-            print(f"warning: CI check {name!r} has unknown status {raw_status!r}")
-            core._action(f"map CI check {name!r} to passed, failed, skipped, or pending in the forge response")
+            advisories[f"CI check {name!r} has unknown status {raw_status!r}"] = (
+                f"map CI check {name!r} to passed, failed, skipped, or pending in the forge response (got {raw_status!r})")
             continue
         groups[status].add(name)
         if status == "failed" and required is not False:
@@ -67,18 +69,47 @@ def _report_forge_ci(core, state, *, draft_skips_only=False):
     if any(groups.values()) or not draft_skips_only:
         summary = "; ".join(f"{status}: {', '.join(sorted(names)) or 'none'}" for status, names in groups.items())
         print(f"CI at {state['head']}: {summary}")
-    return sorted(failures)
+    return sorted(failures), advisories
+
+
+def _new_forge_ci_advisories(core, ledger_path, state, advisories):
+    """Remember advisory fingerprints outside the landing gate and receipt."""
+    path = os.path.realpath(ledger_path) + ".ci-advisories.json"
+    fingerprints = {
+        sha256(json.dumps([state["target"], state["head"], message]).encode()).hexdigest(): message
+        for message in advisories
+    }
+    try:
+        with core._file_lock(path + ".lock"):
+            try:
+                cached = core._read_json(path)
+            except (OSError, ValueError, RecursionError):
+                cached = []
+            seen = {entry for entry in cached if isinstance(entry, str)} if isinstance(cached, list) else set()
+            new = fingerprints.keys() - seen
+            if new:
+                core._atomic_text(path, json.dumps(sorted(seen | new)) + "\n", mode=0o600)
+            return [message for digest, message in fingerprints.items() if digest in new or core._FULL]
+    except OSError:
+        return advisories
+
+
+def _report_landing_forge_ci(core, state, ledger_path):
+    _, advisories = _report_forge_ci(state, draft_skips_only=True)
+    if advisories:
+        for message in _new_forge_ci_advisories(core, ledger_path, state, advisories):
+            print(f"advisory: CI at {state['head']}: {message}; {advisories[message]}")
 
 
 def _review_forge_ci(core, path, ref, head):
     if path is None:
-        return []
+        return [], []
     try:
         try:
             state = core._read_json(os.path.expanduser(path))
         except OSError:
             raise ValueError(f"unreadable file {path!r}") from None
-        except ValueError:
+        except (ValueError, RecursionError):
             raise ValueError(f"invalid JSON in {path!r}") from None
         if not isinstance(state, dict):
             raise ValueError(f"expected a JSON object in {path!r}")
@@ -92,12 +123,14 @@ def _review_forge_ci(core, path, ref, head):
         if not isinstance(checks, list):
             raise ValueError(f"checks value {checks!r} is not a list")
     except ValueError as exc:
-        print(f"warning: --forge-state ignored ({exc})")
+        print(f"advisory: --forge-state ignored ({exc})")
         exact_head = head or "the commit passed with --head"
-        core._action(f"pass --forge-state {core.shlex.quote(path)} with a readable JSON object for "
-                     f"{ref!r} at {exact_head} and a checks array")
-        return []
-    return _report_forge_ci(core, state)
+        return [], [f"pass --forge-state {core.shlex.quote(path)} with a readable JSON object for "
+                    f"{ref!r} at {exact_head} and a checks array"]
+    failures, advisories = _report_forge_ci(state)
+    for message in advisories:
+        print(f"advisory: {message}")
+    return failures, list(advisories.values())
 
 
 def _landing_checkout(core, root, repo):

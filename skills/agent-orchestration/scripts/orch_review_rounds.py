@@ -652,7 +652,7 @@ def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, r
     if resolved := recorded.get("resolves"):
         print("resolved findings: " + ", ".join(resolved))
     forge_state = core._opt_str(a, "forge_state")
-    failed_checks = core._landing_preflight._review_forge_ci(core, forge_state, ref, recorded.get("head"))
+    failed_checks, ci_fixes = core._landing_preflight._review_forge_ci(core, forge_state, ref, recorded.get("head"))
     ci_action = None
     warn_ci = (recorded.get("result") == "clean" and failed_checks
                and core._preference(gate.assets, "review.warn_red_ci_on_clean", True) is not False)
@@ -672,10 +672,15 @@ def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, r
                        f"--current {quoted_rung} --cause {cause} "
                        "--available <provider:model,...> --complexity <complexity> --risk <risk>")
         return action
+
+    def with_ci_fixes(action):
+        return "; ".join((*ci_fixes, action))
+
     gate.inputs = {"review": row, "options": options, "round": n}
     if recorded.get("dirty") and outcome in ("clean", "nonblocking"):
         action = "review the committed range from a clean tree before landing"
-        gate.hold("dirty-range", f"{action}; {ci_action}" if ci_action else escalation(action))
+        action = f"{action}; {ci_action}" if ci_action else escalation(action)
+        gate.hold("dirty-range", with_ci_fixes(action))
         return 0
     if outcome == "nonblocking":
         gate.passed(manual="override" if recorded["finding_classes"].get("accepted-risk")
@@ -691,7 +696,7 @@ def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, r
         command = core._orch_command(a, "land-check", *args, preserve=("assets", "catalog", "ledger"))
         action = (f"file {issues} follow-up issue(s) and add {accepted} line(s) to Accepted risk "
                   f'in the PR body for {ref}, then run {command} --risk "$REVIEW_RISK"')
-        core._action(escalation(action) if n >= options["max_rounds"] else action)
+        core._action(with_ci_fixes(escalation(action) if n >= options["max_rounds"] else action))
         return 0
     actions = {
         "clean": "review complete",
@@ -703,7 +708,7 @@ def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, r
         gate.passed()
     else:
         gate.hold(outcome)
-    core._action(ci_action or escalation(actions[outcome]))
+    core._action(with_ci_fixes(ci_action or escalation(actions[outcome])))
     return 0
 
 
