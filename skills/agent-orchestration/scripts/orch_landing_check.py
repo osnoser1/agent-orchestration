@@ -375,7 +375,8 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
             ready, blocked = [], []
             for n, row in reviews:
                 if core._review_outcome(row, n, options) in ("clean", "nonblocking"):
-                    ready.append(rows[n - 1])
+                    if rows[n - 1].get("run_id") not in implementer_runs:
+                        ready.append(rows[n - 1])
                 else:
                     blocked.append(row)
             if inherited_findings or blocked:
@@ -413,16 +414,18 @@ def _landing_review_approval(
             core.load_catalog_with_local(cpath, ap) if os.path.exists(cpath) else {"models": []})
         families = core._review_families(core._exposed_review_models(catalog, assets, available))
         single_family = next(iter(families)) if len(families) == 1 else None
-        same_family = None if required and policy.options["scoped_cross_family_requirement"] is True else single_family
+        explicit_cross_family = core._map(policy.parsed.get("Review-options")).get("cross_family_high_risk") is True
+        same_family_allowed = not (required and policy.options["scoped_cross_family_requirement"] is True)
         attested = {
             id(row): accepted for row in ready
             if (accepted := _valid_attestation(
                 core, a, policy.attestation, signal, policy.parsed, assets, catalog, ap, policy.repo, row,
-                evidence.head, item=item, same_family=same_family,
+                evidence.head, item=item, same_family=(row.get("author_family") if same_family_allowed and
+                    (not required or not explicit_cross_family or families == {row.get("author_family")}) else None),
             ))
         }
         if not attested:
-            if single_family and same_family is None and any(row.get("author_family") == single_family for row in ready):
+            if single_family and not same_family_allowed and any(row.get("author_family") == single_family for row in ready):
                 return gate.hold("attestation-family", "hold landing; defer until discovery exposes another family and verify the review attestation")
             else:
                 description = "cross-family review" if available is None else "independent review"
@@ -437,6 +440,7 @@ def _landing_review_approval(
             qualifying = _landing_receipt(
                 core, a, policy.repo, policy.ref, policy.ledger_path, policy.aliases, catalog, assets,
                 policy.options, verified_rows, ready, evidence.head, required, signal, available,
+                explicit_cross_family=core._map(policy.parsed.get("Review-options")).get("cross_family_high_risk") is True,
                 approvals=approvals, legacy_item=policy.legacy_item, legacy=item is None,
                 emit=(lambda *args: None) if preflight.clearing else print,
             )
@@ -524,7 +528,7 @@ def _qualifying_review(core, rows, ready, catalog, author, author_family, *, sam
 
 
 def _landing_receipt(core, a, repo, ref, path, aliases, catalog, assets, options, rows, ready, head, required, signal,
-                     available, *, approvals, legacy_item, legacy, emit=print):
+                     available, *, approvals, legacy_item, legacy, explicit_cross_family=False, emit=print):
     base = core._opt_str(a, "base")
     base = base.lower() if base else base
     author = core._implementation_receipt(path, repo, ref, aliases, base, head, legacy=legacy)
@@ -536,7 +540,8 @@ def _landing_receipt(core, a, repo, ref, path, aliases, catalog, assets, options
     exposed = core._exposed_review_models(catalog, assets, available)
     families = core._review_families(exposed)
     only_author_family = families == {author_family}
-    allow_same_family = only_author_family and not (required and options["scoped_cross_family_requirement"] is True)
+    allow_same_family = not (required and (options["scoped_cross_family_requirement"] is True
+                                          or (explicit_cross_family and not only_author_family)))
     qualifying = _qualifying_review(core, rows, ready, catalog, author, author_family,
                                    same_family_range=(base, head) if allow_same_family else None)
     if qualifying:
@@ -569,6 +574,9 @@ def _landing_receipt(core, a, repo, ref, path, aliases, catalog, assets, options
         if only_author_family or not families:
             raise ValueError(f"defer this land until discovery exposes another family{exception}")
         raise ValueError(f"select --role reviewer with the current offers and record a cross-family review at {head}{exception}")
+    if allow_same_family:
+        raise ValueError(f"select --role reviewer --risk high --implementer {author['model']} --ref {ref} "
+                         f"with the current offers; record a fresh-context review at {head}")
     raise ValueError(f"select --role reviewer --risk high --implementer {author['model']} --ref {ref} "
                      f"with the current offers; record a review from outside {author_family} at {head}, or rerun on quota recovery")
 

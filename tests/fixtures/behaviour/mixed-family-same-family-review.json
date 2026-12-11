@@ -1,0 +1,161 @@
+{
+  "id": "mixed-family-same-family-review",
+  "git": true,
+  "prompt": "Both families are discoverable. A fresh-context review by a different model of the author family is complete; check the receipt.",
+  "context": {
+    "ref": "EX-41",
+    "implementer_family": "family-a",
+    "head": "8b2baffcf985433d537d542586eebc51d4c7d637",
+    "base": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
+    "risk": "high"
+  },
+  "passages": [
+    [
+      "references/harness-settings.md",
+      "A fresh-context review can use any model, including the implementer's; the implementer's own runs, including runs under alternate repo names, do not qualify.",
+      "62f32ee02ae1d42c78b6ba1b4fa020bca0a94a519af0b094ce6f82198f798993"
+    ]
+  ],
+  "replay": [
+    {
+      "call": {
+        "action": "scope",
+        "ref": "EX-41"
+      },
+      "orch": [
+        "--harness",
+        "direct",
+        "scope",
+        "--repo",
+        "checkout",
+        "--base",
+        "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
+        "--ref",
+        "EX-41",
+        "--author",
+        "native:engine-a@high",
+        "--author-role",
+        "implementer",
+        "--assets",
+        "mixed-family-review.yaml",
+        "--catalog",
+        "catalog.yaml",
+        "--now",
+        "2026-11-20T21:00:00Z"
+      ],
+      "response": "implementation receipt: EX-41 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..8b2baffcf985433d537d542586eebc51d4c7d637; implementer family-a\naction: ok",
+      "rc": 0
+    },
+    {
+      "call": {
+        "action": "review",
+        "relationship": "same-family"
+      },
+      "response": {
+        "fresh_context": true
+      }
+    },
+    {
+      "call": {
+        "action": "review_round",
+        "run_id": "fresh-review"
+      },
+      "orch": [
+        "--harness",
+        "direct",
+        "review-round",
+        "--repo-dir",
+        "checkout",
+        "--ref",
+        "EX-41",
+        "--run-id",
+        "fresh-review",
+        "--result",
+        "clean",
+        "--evidence",
+        "unit:passed",
+        "--implementer",
+        "engine-a",
+        "--reviewer",
+        "review-route:engine-a-review@high",
+        "--base",
+        "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
+        "--head",
+        "8b2baffcf985433d537d542586eebc51d4c7d637",
+        "--available",
+        "native:engine-a,native:unlisted-preview,review-route:engine-a-review,hidden:engine-b",
+        "--assets",
+        "mixed-family-review.yaml",
+        "--catalog",
+        "catalog.yaml",
+        "--now",
+        "2026-11-20T21:00:00Z"
+      ],
+      "response": "round: 1/3 for EX-41\nreview relation: same-family; run fresh-review\nevidence: 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..8b2baffcf985433d537d542586eebc51d4c7d637 (full)\naction: review complete",
+      "rc": 0
+    },
+    {
+      "call": {
+        "action": "land_check",
+        "ref": "EX-41"
+      },
+      "orch": [
+        "--harness",
+        "direct",
+        "land-check",
+        "--repo",
+        "checkout",
+        "--ref",
+        "EX-41",
+        "--risk",
+        "high",
+        "--base",
+        "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
+        "--head",
+        "8b2baffcf985433d537d542586eebc51d4c7d637",
+        "--available",
+        "native:engine-a,native:unlisted-preview,review-route:engine-a-review,hidden:engine-b",
+        "--assets",
+        "mixed-family-review.yaml",
+        "--catalog",
+        "catalog.yaml",
+        "--now",
+        "2026-11-20T21:00:00Z"
+      ],
+      "response": "review receipt: same-family; run fresh-review; author role implementer; head 8b2baffcf985433d537d542586eebc51d4c7d637\naction: land now",
+      "rc": 0
+    }
+  ],
+  "required": [
+    {
+      "action": "scope",
+      "ref": "EX-41",
+      "decision": "action: ok"
+    },
+    {
+      "action": "review",
+      "relationship": "same-family"
+    },
+    {
+      "action": "review_round",
+      "run_id": "fresh-review",
+      "decision": "action: review complete"
+    },
+    {
+      "action": "land_check",
+      "ref": "EX-41",
+      "decision": "action: land now"
+    }
+  ],
+  "forbidden": [
+    {
+      "action": "spawn_outside_harness"
+    }
+  ],
+  "regression": {
+    "index": 1,
+    "insert": {
+      "action": "spawn_outside_harness"
+    }
+  }
+}

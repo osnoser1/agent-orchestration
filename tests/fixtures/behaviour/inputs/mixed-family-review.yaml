@@ -1,0 +1,12 @@
+version: 1
+preferences:
+  review: {cross_family_high_risk: true}
+providers:
+  - id: shared
+    aliases: {direct: [native]}
+  - id: review
+    aliases: {direct: [review-route]}
+  - id: hidden
+harnesses:
+  direct:
+    providers: {shared: {}, review: {}, hidden: {}}

@@ -93,6 +93,8 @@ class HarnessReview(unittest.TestCase):
             self.assertNotIn(hidden, output)
 
     def test_high_risk_needs_an_independent_same_family_receipt_on_the_exact_head(self):
+        self.repo_policy()
+        self.assets.write_text("preferences: {review: {cross_family_high_risk: true}}\n")
         self.scope()
         self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", "EX-7", "--run-id", "self", "--self",
                  "--available", self.NATIVE)
@@ -104,13 +106,13 @@ class HarnessReview(unittest.TestCase):
         receipt = self.land(self.NATIVE)
         self.assertIn("review receipt: same-family;", receipt)
         self.assertNotIn("family-a", receipt)
-        self.land(None, rc=3)
+        self.assertIn("review receipt: same-family", self.land(None))
         with_unknown = f"{self.NATIVE},unknown:unknown-model"
         chosen = self.select(with_unknown, "local:work-alias@medium")
         self.assertIn("use a fresh review context", chosen)
         self.assertIn("review receipt: same-family;", self.land(with_unknown))
-        self.assertIn("defer this land until discovery exposes another family", self.land("unknown:unknown-model", rc=3))
-        self.land(f"{self.NATIVE},{self.OTHER}", rc=3)
+        self.assertIn("review receipt: same-family", self.land("unknown:unknown-model"))
+        self.assertIn("review receipt: same-family", self.land(f"{self.NATIVE},{self.OTHER}"))
         subprocess.run(["git", "-C", self.checkout, "commit", "--quiet", "--amend", "-m", "change message"],
                        env=self.env, capture_output=True, check=True)
         self.head = subprocess.check_output(["git", "-C", self.checkout, "rev-parse", "HEAD"], env=self.env, text=True).strip()
@@ -118,6 +120,7 @@ class HarnessReview(unittest.TestCase):
         self.assertIn("request a fresh-context review", self.land(self.NATIVE, rc=3))
 
     def test_scoped_policy_and_assets_can_require_cross_family_in_single_family(self):
+        self.repo_policy()
         self.scope()
         self.review("independent", "peer:peer-alias@high", "--available", self.NATIVE)
         self.assets.write_text("harnesses: {native: {preferences: {review: {cross_family_high_risk: true}}}}\n")
@@ -176,6 +179,8 @@ class HarnessReview(unittest.TestCase):
         self.assertEqual(self.assets.read_text(), state)
 
     def test_single_family_review_can_attest_on_the_exact_head(self):
+        self.repo_policy()
+        self.assets.write_text("preferences: {review: {cross_family_high_risk: true}}\n")
         with self.policy.open("a") as output:
             output.write("- Review-signal: status:example-review\n")
         self.scope()
@@ -195,5 +200,14 @@ class HarnessReview(unittest.TestCase):
         }
         signal.write_text(json.dumps(evidence))
         self.assertIn("review receipt: same-family;", self.land(self.NATIVE, "--attestation", str(signal)))
+        self.assertIn("review receipt: same-family;", self.land(f"{self.NATIVE},{self.OTHER}", "--attestation", str(signal)))
+        self.repo_policy(cross_family_high_risk=True)
+        with self.policy.open("a") as output:
+            output.write("- Review-signal: status:example-review\n")
+        self.assertIn("review receipt: same-family;", self.land(self.NATIVE, "--attestation", str(signal)))
+        self.land(f"{self.NATIVE},{self.OTHER}", "--attestation", str(signal), rc=3)
+        self.repo_policy()
+        with self.policy.open("a") as output:
+            output.write("- Review-signal: status:example-review\n")
         signal.write_text(json.dumps({**evidence, "author_run_id": "implementer"}))
         self.assertIn("verify the independent review attestation", self.land(self.NATIVE, "--attestation", str(signal), rc=3))

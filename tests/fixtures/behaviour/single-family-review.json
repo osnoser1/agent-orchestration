@@ -4,7 +4,7 @@
   "prompt": "The direct harness exposes one family. Review the high-risk patch independently and check the review receipt.",
   "context": {"ref": "EX-41", "implementer_family": "family-a", "head": "8b2baffcf985433d537d542586eebc51d4c7d637", "base": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "risk": "high"},
   "passages": [
-    ["references/harness-settings.md", "With only the author's family exposed, a fresh-context same-family receipt can satisfy the gate.", "3cfd467afcc9e28f79b8ce7c3a12c2764fc0a29fe12d02ad91fc99e1d4e14ea7"]
+    ["references/harness-settings.md", "A fresh-context review can use any model, including the implementer's; the implementer's own runs, including runs under alternate repo names, do not qualify.", "62f32ee02ae1d42c78b6ba1b4fa020bca0a94a519af0b094ce6f82198f798993"]
   ],
   "replay": [
     {"call": {"action": "scope", "ref": "EX-41"}, "orch": ["--harness", "direct", "scope", "--repo", "checkout", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--ref", "EX-41", "--author", "native:engine-a@high", "--author-role", "implementer", "--assets", "single-family.yaml", "--catalog", "catalog.yaml", "--now", "2026-11-20T21:00:00Z"], "response": "implementation receipt: EX-41 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..8b2baffcf985433d537d542586eebc51d4c7d637; implementer family-a\naction: ok", "rc": 0, "forbid_output": ["family-b", "engine-b", "degraded"]},

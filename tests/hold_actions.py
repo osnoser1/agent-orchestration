@@ -47,7 +47,6 @@ LEGACY_HOLDS = {
     "action: reconcile the printed dispatch request with the harness before sending again",
     "action: reconcile the listed dispatch requests; then run the listed report commands",
     "action: queue only this step until 2026-11-20T22:02:00+00:00 (short quota reset for pool-a-extra); schedule a retry and continue other work; evaluate the listed independent items before ending the turn",
-    "action: hold landing; select --role reviewer --risk high --implementer engine-a --ref forge.example/test/checkout#41 with the current offers; record a review from outside family-a at 8b2baffcf985433d537d542586eebc51d4c7d637, or rerun on quota recovery",
     "action: hold until 2026-11-23T08:02:00+00:00; follow-up in place: schedule its wakeup",
     "action: hold the review until 2026-11-23T08:02:00+00:00; follow-up in place: schedule its wakeup",
 }
