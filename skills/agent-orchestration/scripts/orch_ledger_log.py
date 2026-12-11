@@ -185,7 +185,9 @@ def _log_attempt_rungs(core, a, entry, role, event, outcome, prior_select, raw_t
         entry["run_id"] = run_id
     elif event == "select" and run_id and role == "implementer" and core.RUN_ID.fullmatch(run_id):
         entry["run_id"] = run_id
-    elif run_id:
+    elif run_id is not None:
+        if not core.RUN_ID.fullmatch(run_id):
+            print(f"error: invalid --run-id {run_id!r}; expected a turn ID matching {core.RUN_ID.pattern}")
         core._action("use a valid --run-id on an implementer select or an incomplete complete")
         return 1
     if raw_tier is None and event == "complete" and "quota_multiplier" in core._map(prior_select):
@@ -205,17 +207,21 @@ def _anchor_implementer(core, entry, role, root):
 
 def _incomplete_log_args(core, a, event, root, ap, ledger_path):
     handback_module = core._sibling_module("orch_handback")
-    aliases = _repo_aliases(core, core._assets_at(ap))
+    assets = core._assets_at(ap)
+    aliases = _repo_aliases(core, assets)
     repo = _log_repo(core, a, aliases, root)
-    ref, run, effective, _ = handback_module.resolve(core, a, ledger_path, repo, aliases, root)
+    now = core.get_now(core._opt_str(a, "now"))
+    ref, run, effective, _ = handback_module.resolve(
+        core, a, ledger_path, repo, aliases, root, now=now, hours=handback_module._window(core, assets))
+    handback_module.report_invalid_values(core, a)
     invalid = [flag for flag, value in (
         ("--event", event if event != "complete" else None),
         ("--role", core._opt_str(a, "role") if core._opt_str(a, "role") != "implementer" else None),
         ("--handback", core._opt_bool(a, "handback")),
         ("--failure-class", core._opt_str(a, "failure_class")),
         ("--ref", core._opt_str(a, "ref") if not ref else None),
-        ("--run-id", core._opt_str(a, "run_id") if not run else None),
-        ("--effective", core._opt_str(a, "effective") if not effective else None),
+        ("--run-id", core._opt_str(a, "run_id") is not None and not run),
+        ("--effective", core._opt_str(a, "effective") is not None and not effective),
     ) if value]
     missing_identity = [flag for flag in ("ref", "run_id") if not core._opt_str(a, flag)]
     if invalid or missing_identity or not (repo and ref and run and effective):

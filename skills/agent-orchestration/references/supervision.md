@@ -111,7 +111,7 @@ When local usage capture is enabled, [link the turns around the refresh](usage.m
 
 ## Completion notices
 
-For a final implementer report, run [early handback triage](escalation.md#early-implementer-handback) before applying a completion notice. Verify the result and any scope or review gates in [verification](verification.md). Apply verified notices and milestones in the same turn.
+For a final implementer report, run [early handback triage](escalation.md#early-implementer-handback) before applying a completion notice. Bind the turn's run ID in its selection or dispatch receipt so its handback can be attributed unambiguously. Verify the result and any scope or review gates in [verification](verification.md). Apply verified notices and milestones in the same turn.
 
 - **Terminal shortcut**. Run `orch.py item <plan> <id> --complete-event <run-id> --thread <worker> --state <state>`. Use the verified plan state and the run ID observed by both delivery routes. Record the run with `--worker-run` in the existing [dispatch acknowledgement](#dispatch-receipt) when the harness exposes it.
 - **Structured notices**. Run `orch.py item lifecycle <plan> --event-file <json>` or pipe the notice to `--event-file -`. Include `item`, `worker`, `harness`, `run_id`, and `kind` (`terminal` or `milestone`). A terminal notice supplies `state`. A milestone supplies a stable `event_id` and observed `state`, `owner` (the Needs owner cell), `ref`, or `note`. To record a milestone during dispatch, confirm the `request_id` with the harness and include it.

@@ -18,11 +18,13 @@ class HandbackTests(RetroWorkspace):
         self.report = self.root / "child report.txt"
         self.assets.write_text("providers: [{id: pool-a}, {id: pool-b}]\n", encoding="utf-8")
 
-    def select(self, run=None, ref="task"):
+    def select(self, run=None, ref="task", *, provider="pool-a", effort="medium", effective=None):
         args = ("--run-id", run) if run else ()
+        if effective:
+            args += ("--effective", effective)
         rc, out = self.orch("log", "--event", "select", "--ref", ref, "--complexity", "standard",
-                            "--risk", "low", "--provider", "pool-a", "--model", "claude-sonnet-5-5",
-                            "--effort", "medium", *args)
+                            "--risk", "low", "--provider", provider, "--model", "claude-sonnet-5-5",
+                            "--effort", effort, *args)
         self.assertEqual(rc, 0, out)
 
     def handback(self, report, *flags, now=NOW):
@@ -47,11 +49,22 @@ class HandbackTests(RetroWorkspace):
             ("PR https://forge.example/team/repo/pull/17", True, "unknown"),
             ("PR https://forge.example/team/repo/-/merge_requests/17", True, "unknown"),
             ("Commit 123abcd", True, "unknown"),
+            ("HEAD: deadbeef1", True, "unknown"),
+            ("Pushed commit deadbeef1", True, "unknown"),
+            ("PR https://forge.example/team/repo/pull/17, head deadbeef1", True, "unknown"),
+            ("Pushed 1258037 bytes", True, "incomplete"),
+            ("Date: 20261211", True, "incomplete"),
+            ("UUID: b0a020d9-e88c-4f6e-b1c7-f2df85301cca", True, "incomplete"),
+            ("pid 1234567", True, "incomplete"),
+            ("Trace deadbeef1", True, "incomplete"),
+            ("commit: abc was reverted", True, "incomplete"),
+            ("commit: deadbeef1 was reverted", True, "incomplete"),
+            ("PR https://forge.example/foreign/repo/pull/17, head deadbeef1", True, "incomplete"),
             ("Commit " + "a" * 40, True, "unknown"),
         )
         for report, expect_pr, expected in cases:
             with self.subTest(report=report, expect_pr=expect_pr):
-                out, _ = self.handback(report, *(("--expect-pr",) if expect_pr else ()))
+                out, _ = self.handback(report, "--repo", "forge.example/team/repo", *(("--expect-pr",) if expect_pr else ()))
                 self.assertIn(f"handback: {expected}\n", out)
         self.assertFalse(self.ledger.exists())
 
@@ -70,14 +83,66 @@ class HandbackTests(RetroWorkspace):
         self.assertIn("rerun select --role implementer", out)
         self.assertEqual([row["run_id"] for row in self.rows() if row["event"] == "complete"], ["first", "second"])
 
-    def test_replay_and_blocked_question_preserve_one_row_per_run(self):
+    def test_blocked_reports_offer_escalation_without_copying_child_text(self):
         self.select("first")
         self.handback("STATUS: INCOMPLETE")
-        for _ in range(2):
-            _, action = self.handback("STATUS: BLOCKED\nQuestion: Which design should we use?",
-                                      "--run-id", "second", "--effective", self.rung)
-            self.assertEqual(action, "decide Question: Which design should we use?; then continue or escalate")
+        for blocker in ("Cannot progress", "Trace: private child text?"):
+            out, action = self.handback(f"STATUS: BLOCKED\n{blocker}", "--run-id", "second", "--effective", self.rung)
+            self.assertIn(f"read the blocker in {str(self.report)!r}:1", action)
+            self.assertIn("advisory: run orch.py escalate --role implementer --ref task", out)
+            self.assertIn(f"--available {self.candidates}", out)
+            self.assertNotIn(blocker, out)
         self.assertEqual([row["run_id"] for row in self.rows() if row["event"] == "complete"], ["first", "second"])
+
+    def test_new_legacy_selection_replaces_old_effective_rung(self):
+        self.select(effective=self.rung)
+        self.select(provider="pool-b", effort="low")
+        self.handback("STATUS: INCOMPLETE", "--run-id", "turn")
+        self.assertEqual(self.rows()[-1]["provider"], "pool-b")
+        self.assertEqual(self.rows()[-1]["effective"], "pool-b:claude-sonnet-5-5@low")
+
+    def test_limit_controls_when_incomplete_reports_offer_escalation(self):
+        for limit in (0, 1, 3):
+            with self.subTest(limit=limit):
+                self.ledger.unlink(missing_ok=True)
+                self.assets.write_text(f"preferences: {{select: {{early_handback_limit: {limit}}}}}\n")
+                self.select(f"turn-{limit}")
+                _, action = self.handback("STATUS: INCOMPLETE")
+                self.assertTrue(action.startswith("orch.py escalate" if limit == 1 else "continue once"), action)
+
+    def test_attribution_excludes_old_selections_and_dispatches(self):
+        self.assets.write_text("preferences: {select: {early_handback_window_hours: 1}}\n")
+        self.select("old-selection")
+        self.dispatch("old-dispatch")
+        _, action = self.handback("STATUS: INCOMPLETE", now="2026-11-20T23:00:00Z")
+        self.assertIn("--run-id '<run-id>' --effective '<provider:model@effort>'", action)
+        self.assertEqual(len(self.rows()), 2)
+
+    def test_completed_latest_dispatch_does_not_route_replay_to_older_run(self):
+        self.dispatch("older")
+        self.dispatch("latest")
+        self.handback("STATUS: INCOMPLETE", "--run-id", "latest")
+        _, action = self.handback("STATUS: INCOMPLETE")
+        self.assertIn("--run-id '<run-id>' --effective '<provider:model@effort>'", action)
+        self.assertEqual([row["run_id"] for row in self.rows() if row["event"] == "complete"], ["latest"])
+
+    def test_escalate_uses_first_nonblank_line_after_bom(self):
+        for prefix in ("", "\n  \n", "\ufeff\n"):
+            out, action = self.handback(prefix + "STATUS: ESCALATE\nAssessment", "--expect-pr")
+            self.assertIn("handback: unknown", out)
+            self.assertIn(f"escalation assessment at {str(self.report)!r}:{prefix.count(chr(10)) + 1}", action)
+        self.assertFalse(self.ledger.exists())
+
+    def test_reports_invalid_flags_and_decodes_non_utf8(self):
+        self.report.write_bytes(b"STATUS: INCOMPLETE\n\xff")
+        args = ("handback", "--ref", "task", "--report", self.report)
+        rc, out = self.orch(*args, "--run-id", "bad run", "--effective", "bad-rung")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("handback: incomplete", out)
+        self.assertIn("invalid --run-id 'bad run'; expected", out)
+        self.assertIn("invalid --effective 'bad-rung'; expected", out)
+        self.action(out)
+        self.assertFalse(self.ledger.exists())
 
     def test_distinct_recent_turns_use_the_configured_window(self):
         with self.assets.open("a", encoding="utf-8") as assets:
@@ -108,12 +173,14 @@ class HandbackTests(RetroWorkspace):
         self.assertTrue(action.startswith("continue once"), action)
         self.assertEqual(self.rows()[-1]["run_id"], "parallel")
 
-    def test_dispatch_receipt_supplies_run_and_effective(self):
-        repo = self.root.name
-        self.select(ref="task")
+    def dispatch(self, run):
         with self.ledger.open("a", encoding="utf-8") as ledger:
-            ledger.write(json.dumps({"event": "dispatch", "repo": repo, "role": "implementer", "ref": "task",
-                                     "run_id": "dispatched", "effective": self.rung, "ts": NOW}) + "\n")
+            ledger.write(json.dumps({"event": "dispatch", "repo": self.root.name, "role": "implementer", "ref": "task",
+                                     "run_id": run, "effective": self.rung, "ts": NOW}) + "\n")
+
+    def test_dispatch_receipt_supplies_run_and_effective(self):
+        self.select(ref="task")
+        self.dispatch("dispatched")
         _, action = self.handback("STATUS: INCOMPLETE")
         self.assertTrue(action.startswith("continue once"), action)
         self.assertEqual(self.rows()[-1]["run_id"], "dispatched")
