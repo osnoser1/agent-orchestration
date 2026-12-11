@@ -116,3 +116,19 @@ class TestRetroOverlayPrecision(_OrchCliFixture):
                     for args, flags in self.commands()[2:]:
                         with self.subTest(command=args):
                             self.assert_rejected(("--harness", "demo", *args), flags, "check --assets")
+
+    def test_discarded_overlay_forms_at_cap_cannot_exempt(self):
+        setting = "{preferences: {retro: {cap_exempt_severity: off}}}"
+        for other in (
+            f"a: 1\n      - - {{x: 1, demo: {setting}}}",
+            f"items: {{first: 1,\n      x: 1, demo: {setting}}}",
+            f"a: 1\n    items: [first,\n      {{x: 1, demo: {setting}}}]",
+        ):
+            with self.subTest(other=other):
+                self.assets.write_text(
+                    "version: 1\npreferences: {retro: {max_groups_per_day: 1}}\n"
+                    "harnesses:\n  demo: {preferences: {retro: {cap_exempt_severity: critical}}}\n"
+                    f"  other:\n    {other}\n", encoding="utf-8")
+                for args, flags in self.commands()[2:]:
+                    with self.subTest(command=args):
+                        self.assert_rejected(("--harness", "demo", *args), flags, "check --assets")
