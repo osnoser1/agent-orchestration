@@ -601,6 +601,7 @@ _EXPORTS = (
         '_range_diff_prerequisites',
         '_check_range_diff',
         '_checked_range_diffs',
+        '_rebase_review_command',
         '_landing_review',
     )),
     ("_landing_preflight", "orch_landing_preflight", (

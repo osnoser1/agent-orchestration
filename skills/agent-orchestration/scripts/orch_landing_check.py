@@ -338,11 +338,27 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
 
     def rebase_author(old, current, earlier, *, merge=False):
         models = model_catalog()
-        author, family = core._range_diff_prerequisites(old, current, earlier, repo_dir, models, author_for, options, merge=merge)
-        exposed = core._exposed_review_models(models, policy.assets, available)
-        if exposed is not None and not (core._review_families(exposed) - {family}):
-            raise ValueError("range-diff review needs an available reviewer outside the rebase author's family")
+        author, _ = core._range_diff_prerequisites(old, current, earlier, repo_dir, models, author_for, options,
+                                                   merge=merge, allow_same_family=allow_same_family,
+                                                   implementer_runs=range_author_runs)
         return author
+
+    def allow_same_family(family):
+        exposed = core._exposed_review_models(model_catalog(), policy.assets, available)
+        only_author_family = core._review_families(exposed) == {family}
+        explicit = core._map(policy.parsed.get("Review-options")).get("cross_family_high_risk") is True
+        strict_family = options["scoped_cross_family_requirement"] is True or explicit
+        full_review_allowed = not (policy.required and (options["scoped_cross_family_requirement"] is True
+                                                       or (explicit and not only_author_family)))
+        return full_review_allowed and not strict_family
+
+    def retry_for_row(row):
+        if not all(isinstance(row.get(key), str)
+                   for key in ("base", "head", "old_base", "old_head", "implementer")):
+            return None
+        return core._rebase_review_command(a, repo_dir, repo, ref, (row["old_base"], row["old_head"]),
+                                           row["base"], row["head"], {"model": row["implementer"]},
+                                           merge=row.get("scope") == "merge-resolution")
 
     rebase_errors = {}
     try:
@@ -360,9 +376,19 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
         # Inferred-only rows may add holds; approval state comes from the trusted pass, evaluated last.
         for rows in (all_rows, trusted_rows) if policy.names != policy.trusted_names else (all_rows,):
             rebase_errors = {}
-            if any(core._has_range_diff(row) for row in rows):
-                _, rebase_errors = core._checked_range_diffs(rows, repo_dir, model_catalog, author_for, options)
             implementer_runs = _landing_implementer_runs(core, policy, strict) if rows else set()
+            range_author_runs = implementer_runs | {
+                row["run_id"] for _, row in core._ledger_entries(policy.ledger_path, strict=strict)
+                if isinstance(row.get("run_id"), str) and row.get("event") in ("select", "complete")
+                and core._entry_role(row) == "orchestrator"
+                and core._ledger_ref_key(row.get("ref")) == core._ledger_ref_key(ref)
+                and core._repo_identity.matches_row(core, row, policy.names, policy.aliases)
+            }
+            if any(core._has_range_diff(row) for row in rows):
+                _, rebase_errors = core._checked_range_diffs(rows, repo_dir, model_catalog, author_for, options,
+                                                            allow_same_family=allow_same_family,
+                                                            implementer_runs=range_author_runs,
+                                                            retry_for_row=retry_for_row)
             classified = [
                 {**row, "_implementer_run": isinstance(run := row.get("run_id"), str) and run in implementer_runs}
                 for row in rows
