@@ -52,7 +52,7 @@ PREFERENCE_KEYS = (
     "history.quality_window_minutes", "history.quality_min_turns", "history.quality_signals", "history.quality_events",
     "select.early_handback_limit", "select.early_handback_window_hours",
     "rebalance", "refusal.retries", "refusal.reword_first", "refusal.max_families", "refusal.patterns", "refusal.text_patterns", "review.attest", "review.signal", "review.stop_on_regression", "worker_self_review",
-    "review.after_cap_blocking", "review.after_cap_nonblocking", "review.max_self_passes",
+    "review.block_followups_before_cap", "review.after_cap_blocking", "review.after_cap_nonblocking", "review.max_self_passes",
     "review.cross_family_high_risk", "review.allow_authorized_exception", "review.authorized_exceptions", "review.legacy_item_refs",
     "owner_language", "prod_changes", "prod_remote", "prod_window_override", "report_acks",
     "retro.default_lane", "retro.upstream_auto", "retro.gate_manual_clear_ratio", "retro.gate_min_resolved", "retro.bypass_severity", "retro.cap_exempt_severity", "retro.max_groups_per_day", "retro.min_gap_hours",

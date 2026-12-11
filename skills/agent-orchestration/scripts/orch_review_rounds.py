@@ -219,7 +219,7 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
             record.update(_rebase_review_range(core, merge_from if merge_from is not None else rebase_from,
                                                record, rows[:n - 1], flag="--merge-from" if merge_from is not None else "--rebase-from"))
             record["scope"] = scope
-        if any(previous.get(k) not in (None, val) for k, val in record.items() if k != "repo"):
+        if any(previous.get(k) not in (None, val) for k, val in record.items() if k not in ("repo", "resolves")):
             raise ValueError("use the original result and evidence or pass a new reviewer turn ID")
         effective = {**previous, **record}
         if event == "review-round":
@@ -240,25 +240,22 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
 
                 verified, _ = core._checked_range_diffs(rows[:n - 1], repo_dir, catalog, author_for, options)
                 core._check_range_diff(effective, verified, repo_dir, catalog, author_for, options)
-            if resolves := effective.get("resolves"):
-                ancestors, _ = core._review_delta_history(rows[:n - 1], effective.get("base"), delta) if delta else (set(), [])
-                examined = effective.get("base"), effective.get("head")
-                if result != "clean" or not examined[0] or effective.get("dirty"):
-                    raise ValueError("record --resolves with a clean result on a committed range")
-                candidates = {row.get("run_id"): row for row in rows[:n - 1]
-                              if row.get("base") and row.get("dirty") is False and row.get("result") != "clean"}
-                current_patch = None
-                for run in resolves:
-                    prior = candidates.get(run, {})
-                    previous_range = prior.get("base"), prior.get("head")
-                    if previous_range == examined or (previous_range[0] == examined[0] and previous_range[1] in ancestors):
-                        continue
-                    if prior:
-                        current_patch = current_patch or core._review_patch_id(repo_dir, *examined)
-                        if current_patch and core._review_patch_id(repo_dir, *previous_range) == current_patch:
-                            continue
-                    raise ValueError("pass an earlier findings run ID on the same or an equivalent range "
-                                     "or in the --delta-from chain on this base")
+            outcome = _review_outcome(core, effective, n, options)
+            explicit = record.get("resolves", [])
+            saved = previous.get("resolves") or []
+            if previous and set(explicit).difference(saved) and (
+                saved or _review_outcome(core, previous, n, options) in ("clean", "nonblocking")
+            ):
+                raise ValueError(f"keep the recorded --resolves for {run_id}, or use the run ID of a new verification")
+            if explicit:
+                _validate_resolutions(core, effective, outcome, explicit, rows[:n - 1], repo_dir)
+            automatic = set()
+            if delta and effective.get("dirty") is False and outcome in ("clean", "nonblocking") and (
+                not previous or (previous.get("finding_classes") is None and record.get("finding_classes"))
+            ):
+                automatic = core._delta_auto_resolves(list(enumerate(rows[:n - 1], 1)), n, effective, options, {})
+            if resolved := sorted(set(saved).union(explicit, automatic)):
+                effective["resolves"] = saved if set(saved) == set(resolved) else resolved
             if result != "clean":
                 # A null map lets a later call classify this round with the same ID.
                 effective.setdefault("finding_classes", None)
@@ -266,6 +263,28 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
             effective["ts"] = previous.get("ts") or now.isoformat(timespec="seconds")
             core._append_ledger(path, effective)
         return n, effective
+
+
+def _validate_resolutions(core, row, outcome, runs, earlier, repo_dir):
+    examined = row.get("base"), row.get("head")
+    if outcome not in ("clean", "nonblocking") or not examined[0] or row.get("dirty"):
+        raise ValueError(f"record --resolves for {', '.join(runs)} with a clean or non-blocking result on a committed range")
+    delta = row.get("delta_from")
+    ancestors, _ = core._review_delta_history(earlier, examined[0], delta) if delta else (set(), [])
+    candidates = {prior.get("run_id"): prior for prior in earlier
+                  if prior.get("base") and prior.get("dirty") is False and prior.get("result") != "clean"}
+    current_patch = None
+    for run in runs:
+        prior = candidates.get(run, {})
+        previous_range = prior.get("base"), prior.get("head")
+        if previous_range == examined or (previous_range[0] == examined[0] and previous_range[1] in ancestors):
+            continue
+        if prior:
+            current_patch = current_patch or core._review_patch_id(repo_dir, *examined)
+            if current_patch and core._review_patch_id(repo_dir, *previous_range) == current_patch:
+                continue
+        raise ValueError(f"--resolves {run} is outside the reviewed range; record a review of that run's range "
+                         f"or its equivalent patch and pass --resolves {run}")
 
 
 def review_round_cmd(core, a):
@@ -371,6 +390,8 @@ def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, r
                   f"{recorded['base']}..{recorded['head']} ({recorded['scope']})")
         else:
             print(f"evidence: {delta or recorded['base']}..{recorded['head']} ({scope}{dirty})")
+    if resolved := recorded.get("resolves"):
+        print("resolved findings: " + ", ".join(resolved))
     outcome = _review_outcome(core, recorded, n, options)
 
     def escalation(action):
@@ -391,8 +412,15 @@ def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, r
         counts = recorded["finding_classes"]
         accepted = counts.get("accepted-risk", 0) if "accepted-risk" in options["after_cap_nonblocking"] else 0
         issues = sum(counts.values()) - accepted
-        next_step = "run land-check" if options["cross_family_high_risk"] else "land"
-        core._action(escalation(f"file {issues} follow-up issue(s) and add {accepted} line(s) to Accepted risk in the PR body, then {next_step}"))
+        args = ["--ref", ref, "--repo-name", recorded["repo"]]
+        if a.repo_dir is not None:
+            args.extend(("--repo", a.repo_dir))
+        if recorded.get("base"):
+            args.extend(("--base", recorded["base"], "--head", recorded["head"]))
+        command = core._orch_command(a, "land-check", *args, preserve=("assets", "catalog", "ledger"))
+        action = (f"file {issues} follow-up issue(s) and add {accepted} line(s) to Accepted risk "
+                  f'in the PR body for {ref}, then run {command} --risk "$REVIEW_RISK"')
+        core._action(escalation(action) if n >= options["max_rounds"] else action)
         return 0
     actions = {
         "clean": "review complete",
@@ -441,6 +469,9 @@ def _review_options(core, assets, policy):
     return {
         "max_rounds": core._process_option(project, "max_rounds", core._preference(assets, "review.max_rounds"), 3),
         "stop_on_regression": core._process_option(project, "stop_on_regression", core._preference(assets, "review.stop_on_regression"), True, core._BOOL),
+        "block_followups_before_cap": core._process_option(
+            project, "block_followups_before_cap", core._preference(assets, "review.block_followups_before_cap"),
+            False, core._BOOL),
         "after_cap_blocking": core._process_option(project, "after_cap_blocking", core._preference(assets, "review.after_cap_blocking"),
                                               REVIEW_BLOCKING_CLASSES, _review_blocking_classes),
         "after_cap_nonblocking": core._process_option(project, "after_cap_nonblocking", core._preference(assets, "review.after_cap_nonblocking"),
@@ -459,14 +490,15 @@ def _review_outcome(core, record, rounds, options):
         return "clean"
     if result == "design-gap" or (result == "regression" and options["stop_on_regression"]):
         return "redesign"
-    if rounds >= options["max_rounds"]:
-        if result in REVIEW_RESULTS and "finding_classes" in record:
-            counts = record["finding_classes"]
-            if counts is None or counts == {}:
-                return "classify"
-            if isinstance(counts, dict) and all(
-                kind in REVIEW_FINDING_CLASSES and core._POSITIVE_INT(count) for kind, count in counts.items()
-            ) and not any(kind in counts for kind in options["after_cap_blocking"]):
+    at_cap = rounds >= options["max_rounds"]
+    if result in REVIEW_RESULTS and "finding_classes" in record:
+        counts = record["finding_classes"]
+        if at_cap and (counts is None or counts == {}):
+            return "classify"
+        if isinstance(counts, dict) and counts and all(
+            kind in REVIEW_FINDING_CLASSES and core._POSITIVE_INT(count) for kind, count in counts.items()
+        ) and not any(kind in counts for kind in options["after_cap_blocking"]):
+            if at_cap or (result == "findings" and not options.get("block_followups_before_cap")
+                          and set(counts).issubset(REVIEW_NONBLOCKING_CLASSES)):
                 return "nonblocking"
-        return "redesign"
-    return "continue"
+    return "redesign" if at_cap else "continue"

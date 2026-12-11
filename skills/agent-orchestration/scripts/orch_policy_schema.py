@@ -245,6 +245,7 @@ def policy_bindings(core):
         "Surface": {key: _bool if isinstance(default, bool) else _POSITIVE_INT
                     for key, default in core.SURFACE_DEFAULTS.items()},
         "Review-options": {"max_rounds": _POSITIVE_INT, "stop_on_regression": _bool,
+                           "block_followups_before_cap": _bool,
                            "after_cap_blocking": core._review_blocking_classes,
                            "after_cap_nonblocking": core._review_nonblocking_classes, "max_self_passes": _RETRY_COUNT,
                            "cross_family_high_risk": _bool, "allow_authorized_exception": _bool, "by_harness": _review_harness_scopes},

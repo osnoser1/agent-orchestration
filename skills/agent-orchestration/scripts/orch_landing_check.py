@@ -387,9 +387,17 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
                              for row in blocked if id(row) not in inherited_ids)
                 for line in core._capped(lines):
                     print(line)
-                if inherited_findings:
-                    return gate.hold("review-findings", "hold landing; verify the fixes with a review on each affected range "
-                                     "or its equivalent patch and record --resolves for the listed findings")
+                affected = {}
+                for row in (*inherited_findings, *blocked):
+                    if row.get("base") and row.get("run_id"):
+                        affected.setdefault((row["base"], row["head"]), set()).add(row["run_id"])
+                if affected:
+                    commands = [
+                        core._review_fix_command(a, repo_dir, repo, ref, base, reviewed_head, resolves=sorted(runs))
+                        for (base, reviewed_head), runs in affected.items()
+                    ]
+                    return gate.hold("review-findings", "hold landing; verify the listed fixes and record each review with "
+                                     + "; then ".join(commands))
                 return gate.hold("review-findings", "hold landing; follow review-round for the findings on this range")
     except (OSError, UnicodeError):
         return gate.hold("review-ledger", "hold landing; restore access to the review ledger")

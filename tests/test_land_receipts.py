@@ -273,14 +273,18 @@ class AttestedReceipts(ReceiptFixture, unittest.TestCase):
 
 class DeltaReview(ReceiptFixture, unittest.TestCase):
     def test_inferred_only_rows_do_not_shift_trusted_rounds(self):
+        self.policy.write_text(self.policy.read_text().replace(
+            '"cross_family_high_risk": true',
+            '"cross_family_high_risk": true, "max_rounds": 5, "block_followups_before_cap": true'))
         self.scope()
         for run in ("b1", "b2"):
             self.cli("review-round", "--repo", "checkout", "--ref", self.ref, "--run-id", run, "--result", "findings")
         previous = self.head
-        self.record("t1", previous, "--finding-class", "follow-up", result="findings")
+        self.record("t1", previous)
         current = self.advance("Update the index")
         self.record("t2", current, reviewer="pool-c:engine-a@high")
         self.record("d1", current, "--delta-from", previous)
+        self.record("t3", previous, "--finding-class", "follow-up", result="findings")
         for risk in ("low", "medium", "high"):
             with self.subTest(risk=risk):
                 self.assertNotIn("action: land now", self.land(risk=risk, rc=3))
@@ -299,7 +303,7 @@ class DeltaReview(ReceiptFixture, unittest.TestCase):
         self.record("original", previous)
         self.record("second", previous)
         finding = self.record("early", previous, "--finding-class", "accepted-risk", result="findings")
-        self.assertIn("then run land-check", finding)
+        self.assertIn("then run orch.py land-check", finding)
         current = self.advance("Update the index")
         self.record("delta", current, "--delta-from", previous)
         self.assertIn("action: land now", self.land())
@@ -383,7 +387,7 @@ class DeltaReview(ReceiptFixture, unittest.TestCase):
                 self.assertIn(hold, self.land(rc=3))
 
     def test_follow_ups_can_hold_through_inheritance_before_the_cap(self):
-        self.policy.write_text('- Repo-name: example\n- Review-options: {"max_rounds": 10}\n')
+        self.policy.write_text('- Repo-name: example\n- Review-options: {"max_rounds": 10, "block_followups_before_cap": true}\n')
         original = self.head
         self.record("original", original)
         current = self.advance("Update the index")
@@ -406,17 +410,6 @@ class DeltaReview(ReceiptFixture, unittest.TestCase):
                                                for row in rows))
                 self.assertIn(f"repair the malformed review round original; {key} must be a commit SHA",
                               self.land(risk="low", rc=3))
-
-    def test_invalid_delta_does_not_block_a_later_full_review(self):
-        previous = self.head
-        self.record("f1", previous, "--finding-class", "security", result="findings")
-        current = self.advance("Update the index")
-        self.record("delta", current, "--delta-from", previous)
-        self.assertIn("--resolves f1", self.land(rc=3))
-        self.record("full-current", current)
-        self.assertIn("action: land now", self.land())
-        self.record("later", previous, "--finding-class", "security", result="findings")
-        self.assertIn("action: land now", self.land())
 
     def test_hold_lists_current_and_predecessor_findings(self):
         previous = self.head
@@ -441,7 +434,7 @@ class DeltaReview(ReceiptFixture, unittest.TestCase):
         self.record("rebased", rebased_head, "--rebase-from", f"{self.base}..{current}", base=rebased_base)
         self.assertIn("action: land now", self.land())
         self.record("late", previous, "--finding-class", "security", result="findings")
-        self.assertIn(f"--delta-from {previous} and record a clean round with --resolves late", self.land(rc=3))
+        self.assertIn(f"--delta-from {previous} --resolves late", self.land(rc=3))
         self.record("fixed", current, "--delta-from", previous, "--resolves", "late")
         self.assertIn("action: land now", self.land())
 
@@ -586,7 +579,7 @@ class RebaseReview(ReceiptFixture, unittest.TestCase):
                  "--evidence", "checks:green", "--implementer", "engine-a",
                  "--reviewer", "pool-b:engine-b@high", "--base", self.base, "--head", self.head)
         self.record("--result", "findings")
-        self.assertIn("follow review-round for the findings", self.land(rc=3))
+        self.assertIn("--result clean --resolves", self.land(rc=3))
 
     def test_requires_cross_family_receipts_for_both_ranges(self):
         self.scope()
@@ -616,16 +609,16 @@ class RebaseReview(ReceiptFixture, unittest.TestCase):
         self.rebase()
         self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
                  "--run-id", "new-findings", "--result", "findings", "--evidence", "checks:green", *self.range)
-        self.assertIn("follow review-round for the findings", self.land(rc=3))
+        self.assertIn("--result clean --resolves", self.land(rc=3))
         self.assertIn("--resolves", self.record("--resolves", "new-findings", rc=1))
         self.record()
         self.assertIn("--resolves", self.cli(
             "review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
             "--run-id", "range-diff", "--resolves", "new-findings", rc=1,
         ))
-        self.assertIn("follow review-round for the findings", self.land(rc=3))
+        self.assertIn("--result clean --resolves", self.land(rc=3))
         self.change_last_review(resolves=["new-findings"])
-        self.assertIn("follow review-round for the findings", self.land(rc=3))
+        self.assertIn("--result clean --resolves", self.land(rc=3))
 
     def change_last_review(self, **changes):
         rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
@@ -754,7 +747,7 @@ class RebaseReview(ReceiptFixture, unittest.TestCase):
         review = ("--repo-dir", str(self.checkout), "--ref", self.ref, "--evidence", "checks:green",
                   "--implementer", "engine-a", "--reviewer", "pool-b:engine-b@high")
         self.cli("review-round", *review, *previous, "--run-id", "late-findings",
-                 "--result", "findings", "--finding-class", "follow-up")
+                 "--result", "findings", "--finding-class", "security")
         chained_range = self.range
         for examined in (rebased_range, chained_range):
             self.range = examined
@@ -777,10 +770,8 @@ class RebaseReview(ReceiptFixture, unittest.TestCase):
         self.range = ["--base", self.base, "--head", self.head]
         self.scope()
         delta = (*review, "--head", self.head, "--result", "clean", "--delta-from", predecessor)
-        self.cli("review-round", *delta, "--run-id", "incomplete-delta")
+        self.assertIn("resolved findings: earlier-findings", self.cli("review-round", *delta, "--run-id", "verified-delta"))
         self.rebase()
-        self.assertIn("--resolves earlier-findings", self.record(rc=1))
-        self.cli("review-round", *delta, "--run-id", "complete-delta", "--resolves", "earlier-findings")
         self.record()
         self.assertIn("action: land now", self.land())
 
