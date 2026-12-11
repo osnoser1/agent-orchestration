@@ -134,6 +134,8 @@ class ReviewConvergenceTests(RetroWorkspace):
         self.assertEqual(self.orch(*unaliased, "--run-id", "angle-c", "--result", "clean")[0], 0)
         named_land = ("land-check", "--ref", "PR-8", "--repo", checkout, "--risk", "low", "--base", base)
         self.assertIn("set Repo-name", self.orch(*named_land)[1])
+        self.assertEqual(self.orch(*named_land, "--repo-name", "explicit-name")[0], 3)
+        self.assets.write_text("preferences: {ledger: {repo_aliases: {old-name: example, explicit-name: example}}}\n")
         self.assertEqual(self.orch(*named_land, "--repo-name", "explicit-name")[0], 0)
 
         self.git("reset", "--hard", base, cwd=checkout)
