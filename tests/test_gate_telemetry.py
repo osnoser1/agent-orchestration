@@ -2,6 +2,7 @@ import argparse
 import json
 from pathlib import Path
 import shlex
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -27,6 +28,13 @@ class GateTelemetryFixture:
         self.index = self.ledger.with_suffix(".jsonl.gates.json")
         (self.root / "AGENTS.md").write_text(
             "## Orchestration\n- Repo-name: example\n- Prod: prod.example\n")
+        def git(*args):
+            subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True)
+        git("init", "-q")
+        git("remote", "add", "origin", "https://example.invalid/repo.git")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "base")
+        git("update-ref", "refs/remotes/origin/main", "HEAD")
+        git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
 
     def cli(self, *args, now=START, rc=0):
         result = run_cli(ORCH, *args, "--assets", self.assets, "--now", now, cwd=self.root,

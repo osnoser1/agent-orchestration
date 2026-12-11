@@ -40,7 +40,7 @@ When `allow_authorized_exception` is enabled, only the owner records an entry in
 
 ## Review attestation
 
-When a review signal is configured, add `--reviewer <P:M@E> --implementer <model> --report <link>` to the round. Log both attempts with their verified `--effective` selections. The reviewer run posts the signal. `Review-attest: orchestrator-with-run-id` allows the orchestrator to relay that run and report if the reviewer cannot post.
+When a review signal is configured, add `--reviewer <P:M@E> --implementer <model> --report <link>` to the round. Remove credentials and query strings from new report links; fragments are allowed. Log both attempts with their verified `--effective` selections. The reviewer run posts the signal. `Review-attest: orchestrator-with-run-id` allows the orchestrator to relay that run and report if the reviewer cannot post.
 
 Pass live signal evidence as `--attestation FILE` through the [landing process](repo-policy.md#landing-adapter) and follow its `action:` line.
 

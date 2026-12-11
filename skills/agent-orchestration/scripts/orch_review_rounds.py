@@ -71,6 +71,11 @@ def _review_identity(core, a, assets_path):
         raise ValueError("pass --head SHA --reviewer P:M@E --implementer MODEL to record review evidence")
     if a.report and not _review_report(a.report):
         raise ValueError("pass the reviewer's report link with --report URL")
+    if a.report:
+        authority_and_path = a.report.split("://", 1)[1].split("#", 1)[0]
+        authority = re.split(r"[/?]", authority_and_path, maxsplit=1)[0]
+        if "@" in authority or "?" in authority_and_path:
+            raise ValueError("remove credentials or query string from --report URL")
     return {"head": head, "provider": selection[0], "model": reviewed["id"], "effort": selection[2],
             "implementer": implemented["id"], "family": reviewed["family"], "author_family": implemented["family"],
             "relation": _review_relation(implemented["family"], reviewed["family"]),

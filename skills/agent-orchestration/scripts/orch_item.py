@@ -19,8 +19,8 @@ def _needs_decision(core, row, options):
     return row.get("needs") or core._state_kind(row.get("state", ""), options) == "needs-owner"
 
 
-def _relay_state(state):
-    return " ".join(state.partition(":")[0].casefold().split())
+def _relay_state(state, blocked=False):
+    return " ".join((state if blocked else state.partition(":")[0]).casefold().split())
 
 
 def _item_update_fields(core, a, mode, options):
@@ -224,7 +224,8 @@ def item_cmd(core, a):
                 if a.relayed_from is not None:
                     mode = core._progress_mode(assets, policy)
                     state_changed = "state" in changes and (
-                        _relay_state(changes["state"]) != _relay_state(row["state"]) or
+                        _relay_state(changes["state"], core._state_kind(changes["state"], options) == "blocked") !=
+                        _relay_state(row["state"], core._state_kind(row["state"], options) == "blocked") or
                         core._state_kind(changes["state"], options) != core._state_kind(row["state"], options))
                     changed = row["line"] is None or state_changed or any(
                         key in changes and changes[key] != row.get(key, "") for key in ("owner", "failure_class"))

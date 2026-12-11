@@ -90,7 +90,8 @@ def _lifecycle_milestone(core, plan, row, event, key, request, receipts, options
         if request:
             changes = {**core._dispatch_assignment(row, receipts[request], worker, event["harness"], changes, options),
                        **changes}
-        report = progress == "always" or core._relay_state(changes.get("state", row["state"])) != core._relay_state(row["state"])
+        new_state = changes.get("state", row["state"])
+        report = progress == "always" or core._relay_state(new_state, core._state_kind(new_state, options) == "blocked") != core._relay_state(row["state"], core._state_kind(row["state"], options) == "blocked")
         report |= core._state_kind(changes.get("state", row["state"]), options) != core._state_kind(row["state"], options)
         report |= changes.get("owner", row["owner"]) != row["owner"]
         record = receipts[key] = {"item": item, "thread": worker, "step": event["event_id"], "state": row["state"],

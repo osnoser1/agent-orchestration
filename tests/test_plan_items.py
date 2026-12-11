@@ -109,6 +109,13 @@ class PlanItems(PlanItemsFixture, unittest.TestCase):
             output = self.run_orch("item", "sample", item, "--from", "child-a", *flags)
             self.assertEqual(output.splitlines()[-1], "action: " + want)
 
+    def test_child_reports_changed_blocked_reason(self):
+        item = json.loads(self.run_orch("item", "sample", "Work", "--new", "--json"))["id"]
+        self.plan.write_text(self.plan.read_text().replace("## Current state\n", "## Current state\n- Owner thread: owner-a\n", 1))
+        self.run_orch("item", "sample", item, "--from", "child-a", "--state", "blocked: waiting CI")
+        out = self.run_orch("item", "sample", item, "--from", "child-a", "--state", "blocked: owner must pick scope")
+        self.assertEqual(out.splitlines()[-1], "action: report")
+
     def test_expire_followups_uses_age_and_protects_future_work(self):
         self.assets.write_text("providers: []\nfollowups:\n"
                                "  - kind: resume\n    ref: old\n    needs: any\n    recorded_at: 2026-11-01T00:00:00Z\n"

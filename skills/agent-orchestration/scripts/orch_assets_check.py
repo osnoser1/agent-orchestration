@@ -657,6 +657,7 @@ def _process_preference_errors(core, assets):
         ("worker_self_review", core._preference(assets, "worker_self_review"), core._PROCESS_CHOICES["Worker-self-review"].__contains__, "none, cheap, or full"),
         ("owner_language", core._preference(assets, "owner_language"), core._LANGUAGE, "language tag or null"),
         ("report_acks", core._preference(assets, "report_acks"), core._BOOL, "boolean"),
+        ("prod_remote", core._preference(assets, "prod_remote"), lambda value: isinstance(value, str) and bool(core.POOL_ID.fullmatch(value)), "Git remote name or null"),
         ("prod_changes", core._preference(assets, "prod_changes"), core._PROCESS_CHOICES["Prod-changes"].__contains__, "delegate, direct-on-incident, or ask"),
         ("prod_window_override", core._preference(assets, "prod_window_override"), core._PROCESS_CHOICES["Prod-window-override"].__contains__, "ask or allow"),
         ("retro.default_lane", core._preference(assets, "retro.default_lane", core.RETRO_DEFAULT_LANE), core.RETRO_LANES.__contains__, ", ".join(core.RETRO_LANES)),
