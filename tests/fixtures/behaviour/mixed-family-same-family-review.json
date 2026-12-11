@@ -12,8 +12,8 @@
   "passages": [
     [
       "references/harness-settings.md",
-      "A fresh-context review by a different model in the author's family can satisfy the gate, regardless of which families discovery exposes.",
-      "460da15a9b4a3f1fc5a7ec52473f2551bb79fe91a8da8907bb9d4e963125b884"
+      "A fresh-context review can use any model, including the implementer's; the implementer's own runs, including runs under alternate repo names, do not qualify.",
+      "62f32ee02ae1d42c78b6ba1b4fa020bca0a94a519af0b094ce6f82198f798993"
     ]
   ],
   "replay": [

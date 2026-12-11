@@ -2,4 +2,4 @@
 bump: patch
 ---
 
-- Allow fresh-context same-family reviews when another family is discoverable, unless explicitly required by policy.
+- Accept independent fresh-context reviews from any model unless a repo or scoped policy requires another family; exclude implementer runs.

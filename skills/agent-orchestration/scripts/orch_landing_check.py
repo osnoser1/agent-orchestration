@@ -375,7 +375,8 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
             ready, blocked = [], []
             for n, row in reviews:
                 if core._review_outcome(row, n, options) in ("clean", "nonblocking"):
-                    ready.append(rows[n - 1])
+                    if rows[n - 1].get("run_id") not in implementer_runs:
+                        ready.append(rows[n - 1])
                 else:
                     blocked.append(row)
             if inherited_findings or blocked:
@@ -413,13 +414,14 @@ def _landing_review_approval(
             core.load_catalog_with_local(cpath, ap) if os.path.exists(cpath) else {"models": []})
         families = core._review_families(core._exposed_review_models(catalog, assets, available))
         single_family = next(iter(families)) if len(families) == 1 else None
-        same_family_allowed = not (required and (policy.options["scoped_cross_family_requirement"] is True
-                                                or core._map(policy.parsed.get("Review-options")).get("cross_family_high_risk") is True))
+        explicit_cross_family = core._map(policy.parsed.get("Review-options")).get("cross_family_high_risk") is True
+        same_family_allowed = not (required and policy.options["scoped_cross_family_requirement"] is True)
         attested = {
             id(row): accepted for row in ready
             if (accepted := _valid_attestation(
                 core, a, policy.attestation, signal, policy.parsed, assets, catalog, ap, policy.repo, row,
-                evidence.head, item=item, same_family=row.get("author_family") if same_family_allowed else None,
+                evidence.head, item=item, same_family=(row.get("author_family") if same_family_allowed and
+                    (not required or not explicit_cross_family or families == {row.get("author_family")}) else None),
             ))
         }
         if not attested:
@@ -538,7 +540,8 @@ def _landing_receipt(core, a, repo, ref, path, aliases, catalog, assets, options
     exposed = core._exposed_review_models(catalog, assets, available)
     families = core._review_families(exposed)
     only_author_family = families == {author_family}
-    allow_same_family = not (required and (explicit_cross_family or options["scoped_cross_family_requirement"] is True))
+    allow_same_family = not (required and (options["scoped_cross_family_requirement"] is True
+                                          or (explicit_cross_family and not only_author_family)))
     qualifying = _qualifying_review(core, rows, ready, catalog, author, author_family,
                                    same_family_range=(base, head) if allow_same_family else None)
     if qualifying:

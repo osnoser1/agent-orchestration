@@ -139,11 +139,11 @@ class HarnessReview(unittest.TestCase):
     def test_user_scope_cannot_relax_the_repo_requirement(self):
         self.scope()
         self.assets.write_text("harnesses: {native: {preferences: {review: {cross_family_high_risk: false}}}}\n")
-        self.assertIn("defer this land", self.land(self.NATIVE, harness="native", rc=3))
+        self.assertIn("request a fresh-context review", self.land(self.NATIVE, harness="native", rc=3))
         self.review("independent", "peer:peer-alias@high", "--available", self.NATIVE)
         multi_family = f"{self.NATIVE},{self.OTHER}"
         self.assertIn("record a cross-family review", self.land(multi_family, harness="native", rc=3))
-        self.assertIn("defer this land", self.land(self.NATIVE, harness="native", rc=3))
+        self.assertIn("review receipt: same-family;", self.land(self.NATIVE, harness="native"))
         self.repo_policy(cross_family_high_risk=True, by_harness={"native": {"cross_family_high_risk": False}})
         self.assertIn("action: land now", self.land(multi_family, harness="native"))
 
@@ -201,5 +201,13 @@ class HarnessReview(unittest.TestCase):
         signal.write_text(json.dumps(evidence))
         self.assertIn("review receipt: same-family;", self.land(self.NATIVE, "--attestation", str(signal)))
         self.assertIn("review receipt: same-family;", self.land(f"{self.NATIVE},{self.OTHER}", "--attestation", str(signal)))
+        self.repo_policy(cross_family_high_risk=True)
+        with self.policy.open("a") as output:
+            output.write("- Review-signal: status:example-review\n")
+        self.assertIn("review receipt: same-family;", self.land(self.NATIVE, "--attestation", str(signal)))
+        self.land(f"{self.NATIVE},{self.OTHER}", "--attestation", str(signal), rc=3)
+        self.repo_policy()
+        with self.policy.open("a") as output:
+            output.write("- Review-signal: status:example-review\n")
         signal.write_text(json.dumps({**evidence, "author_run_id": "implementer"}))
         self.assertIn("verify the independent review attestation", self.land(self.NATIVE, "--attestation", str(signal), rc=3))
