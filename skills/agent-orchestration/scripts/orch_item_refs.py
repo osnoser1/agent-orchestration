@@ -187,7 +187,7 @@ def _sync_items(core, a, plan, options, ap, now):
             if a.apply and lagging:
                 for row in lagging:
                     row["changes"] = {"state": state}
-                core._write_items(plan, core._item_rows(plan), now)
+                core._write_items(plan, core._item_rows(plan), now, options=options)
                 core._retire_item_dispatches(plan["path"], {row["id"] for row in lagging})
                 if a.receipt:
                     plan = core._read_plan(plan["path"], strict=True)

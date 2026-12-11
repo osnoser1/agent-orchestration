@@ -17,9 +17,11 @@ REVIEW_FINDING_CLASSES = (*REVIEW_BLOCKING_CLASSES, *REVIEW_NONBLOCKING_CLASSES,
 
 
 def _review_rows(core, path, repo, ref=None, *, event="review-round", aliases=None, strict=False,
-                 validate=False, legacy=False, defer_range_diff_validation=False, names=None, row_filter=None):
+                 validate=False, legacy=False, defer_range_diff_validation=False, names=None, row_filter=None, entries=None):
     rounds = {}
-    for pos, row in core._ledger_entries(path, strict=strict, validate=validate):
+    if entries is None:
+        entries = core._ledger_entries(path, strict=strict, validate=validate)
+    for pos, row in entries:
         row_ref = core._ledger_ref_key(row.get("ref")) if legacy else row.get("ref")
         if (row_filter is None or row_filter(row)) and row.get("event") == event and core._repo_identity.matches_row(core, row, names if names is not None else {repo}, aliases or {}) and (ref is None or row_ref == ref):
             validate_row = not defer_range_diff_validation if _has_range_diff(row) else validate

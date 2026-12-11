@@ -117,7 +117,7 @@ def _finish_milestone(core, plan, row, record, request, receipts, options, now):
         written = core._apply_item(plan, row["id"], changes, options, new=False)
         if changes.get("owner", "").startswith("yes:") and (row["owner"] != changes["owner"] or not row.get("asked_at")):
             written["changes"].update(asked_at=now.isoformat(timespec="microseconds"), rejected_decisions="")
-        core._write_items(plan, core._item_rows(plan), now)
+        core._write_items(plan, core._item_rows(plan), now, options=options)
     if request:
         core._record_dispatch_worker(receipts, request, event["worker"], event["harness"], event["run_id"])
     record["applied"] = True
