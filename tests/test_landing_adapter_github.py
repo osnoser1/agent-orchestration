@@ -81,6 +81,9 @@ else:
 
     def test_opted_in_rollup_uses_exact_head_once_and_keeps_failed_duplicates(self):
         self.install_github_double()
+        options = ("--write-receipt", str(self.receipt))
+        default = self.github_gate(*options)
+        receipt = self.receipt.read_bytes()
         self.check_evidence(True)
         self.set_forge(pr_base=self.base, rollup={"headRefOid": self.head, "statusCheckRollup": [
             {"name": "Unit", "conclusion": "SUCCESS"},
@@ -89,11 +92,32 @@ else:
             {"name": "Optional", "conclusion": "SKIPPED"},
             {"name": "In progress", "status": "IN_PROGRESS", "conclusion": ""},
         ]})
-        out = self.github_gate("--write-receipt", str(self.receipt))
-        self.assertIn(f"CI at {self.head}: passed: Unit; failed: Lint; skipped: Optional", out)
+        out = self.github_gate(*options)
+        summary = f"CI at {self.head}: passed: Unit; failed: Lint; skipped: Optional; pending: In progress"
+        advisory = f"advisory: CI failed for Lint at {self.head}"
+        self.assertIn(summary, out.splitlines())
+        self.assertIn(advisory, out.splitlines())
+        self.assertEqual(out.replace(summary + "\n", "").replace(advisory + "\n", ""), default)
+        self.assertEqual(self.receipt.read_bytes(), receipt)
         self.assertEqual(self.rollup_calls(), 1)
         self.github_gate("--receipt", str(self.receipt), "--operation", "merge")
         self.assertEqual(self.rollup_calls(), 2)
+
+    def test_clear_followup_replay_reuses_rollup_and_prints_ci_once(self):
+        self.install_github_double()
+        self.check_evidence(True)
+        assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])
+        with assets.open("a") as stream:
+            stream.write("followups: " + json.dumps([
+                {"kind": "preferred-review", "ref": "current-task", "needs": "!family-a/T4"},
+            ]) + "\n")
+        self.set_forge(pr_base=self.base, rollup={"headRefOid": self.head, "statusCheckRollup": []})
+        out = self.github_gate("--write-receipt", str(self.receipt), "--clear-followup", "current-task")
+        self.assertEqual(self.rollup_calls(), 1)
+        self.assertEqual(out.count(f"CI at {self.head}:"), 1)
+        self.assertEqual(out.count("action:"), 1)
+        self.assertTrue(self.receipt.exists())
+        self.assertNotIn("current-task", assets.read_text())
 
     def test_unavailable_rollup_does_not_change_decision_or_receipt(self):
         self.install_github_double()
