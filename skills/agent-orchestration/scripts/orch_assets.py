@@ -285,6 +285,20 @@ def _read_assets(path, *, validate=False, validation_errors=None, diagnostics=No
         return {}
     except (OSError, UnicodeError) as exc:
         raise _AssetsReadError(path) from exc
+    if validation_errors is None:
+        errors = []
+        for provider in _map(assets).get("providers", []) if isinstance(_map(assets).get("providers"), list) else ():
+            if not isinstance(provider, dict):
+                continue
+            scope = f"{path}: providers[{provider.get('id', '?')}]"
+            groups = provider.get("groups")
+            if groups is not None and not isinstance(groups, list):
+                errors.append(f"{scope}.groups: expected a list")
+            for group in groups if isinstance(groups, list) else ():
+                if isinstance(group, dict) and group.get("models") is not None and not isinstance(group["models"], list):
+                    errors.append(f"{scope}.groups[{group.get('name', '?')}].models: expected a list")
+        if errors:
+            raise _AssetsChoiceError(path, errors)
     if validate or validation_errors is not None:
         errors = []
         assets = _validated_providers(path, assets, errors)
@@ -511,10 +525,12 @@ def model_policy(p, mid=None, model_obj=None, group=None):
     groups = []
     if mid:
         keys = _model_keys(mid, model_obj)
-        for candidate in (p or {}).get("groups") or []:
+        raw_groups = (p or {}).get("groups")
+        for candidate in raw_groups if isinstance(raw_groups, list) else ():
             if not isinstance(candidate, dict):
                 continue
-            models = candidate.get("models") or []
+            raw_models = candidate.get("models")
+            models = raw_models if isinstance(raw_models, list) else []
             if any(norm(model) in keys for model in models) or (not models and norm(candidate.get("name")) in keys):
                 groups.append(candidate)
     if group is not None:
