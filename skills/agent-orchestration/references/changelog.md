@@ -1,5 +1,10 @@
 # Orchestrator changelog
 
+## 0.74.2
+
+- Reject unknown assets preference keys in `orch.py check` and print exact repairs for likely typos.
+- Require a merge commit for stale-base updates. Retry `land-check` with the live range for forge invocations and refresh any prior receipt before a forge operation.
+
 ## 0.74.1
 
 - Record confirmed implementer design blocks with `handback --design-block` and exclude them from early-handback limits by default. Update installs together because older installs reading a `blocked-design` row omit it from the handback count (so `escalate --cause status` may escalate sooner) and warn that the attempt already has a complete.
