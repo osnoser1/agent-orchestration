@@ -249,10 +249,11 @@ def _unreadable_provider_note(core, a, provider):
           f"run orch.py check --assets {shlex.quote(assets_path)}")
 
 
-def _refusal_step(core, assets, provider, final, attempts, limit):
-    if final:
-        return "stop"
-    if attempts >= limit or _unreadable_provider(core, assets, provider):
+def _refusal_step(core, assets, provider, final, attempts, limit, count, max_families):
+    unreadable = _unreadable_provider(core, assets, provider)
+    if final or (unreadable and count >= max_families):
+        return "stop"  # switching away from an unreadable provider must still respect the family limit
+    if attempts >= limit or unreadable:
         return "switch"
     return "retry"
 
@@ -309,7 +310,7 @@ def _refusal_failure(core, a, path, repo_dir, assets, now, ref, evidence, family
                     unattributed += 1
             count = len(families)
             final = count >= max_families and (count > 1 or attempts >= limit)
-            step = _refusal_step(core, assets, provider, final, attempts, limit)
+            step = _refusal_step(core, assets, provider, final, attempts, limit, count, max_families)
             if replay is None and write_friction:
                 row = {"event": "friction", "ts": now.isoformat(timespec="seconds"), "repo": repo, "ref": ref,
                        "category": "refusal", "severity": "P2", "role": role, "provider": provider,

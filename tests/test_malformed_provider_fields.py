@@ -157,6 +157,21 @@ class MalformedProviderFieldsTests(unittest.TestCase):
                 self.assertIn(text, output)
             self.assertNotIn('retry on the same provider', output)
 
+    def test_failure_refusal_unreadable_provider_respects_family_limit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            assets = Path(tmp) / 'assets.yaml'
+            assets.write_text('preferences: {refusal: {max_families: 1}}\nproviders:\n  - id: codex\n    policy: []\n')
+            ledger = Path(tmp) / 'ledger.jsonl'
+            result = run_cli(ORCH, 'failure', 'stop_reason=content_filter', '--provider', 'codex',
+                             '--ref', 'item', '--role', 'implementer', '--assets', str(assets),
+                             '--ledger', str(ledger), '--full', cwd=tmp, capture_output=True, text=True)
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            self.assertIn('families refused: 1/1', output)
+            self.assertIn('stop this task', output)
+            self.assertNotIn('--exclude-provider', output)
+            self.assertIn('check --assets', output)
+
     def test_failure_redirects_unreadable_group_policy(self):
         for policy in ('[]', '{a: 1}'):
             with self.subTest(policy=policy), tempfile.TemporaryDirectory() as tmp:
