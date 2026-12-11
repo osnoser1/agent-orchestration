@@ -131,6 +131,7 @@ preferences:
     legacy_item_refs: {}  # see references/repo-policy.md under Legacy review state
     max_rounds: 3
     stop_on_regression: true  # stop on a regression introduced by the previous fix
+    reviewer_runs_ci_suites: false  # skip suites already passed at the reviewed head
     block_followups_before_cap: false
     warn_red_ci_on_clean: true
     after_cap_blocking: [regression-vs-base, security, data-loss]

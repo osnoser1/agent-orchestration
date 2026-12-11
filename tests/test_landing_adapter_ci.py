@@ -31,8 +31,10 @@ class LandingAdapterCI(LandingAdapterFixture, unittest.TestCase):
         self.assertIn(f"CI at {self.head}:", out)
         self.assertIn("passed: Lint; failed: Build, Preview, Unit; skipped: iOS", out)
         self.assertNotIn("Android", out)
-        self.assertIn("warning:", out)
-        action = next(line for line in out.splitlines() if line.startswith("action:"))
+        self.assertIn(f"advisory: clean review at {self.head} has failed checks:", out)
+        actions = [line for line in out.splitlines() if line.startswith("action:")]
+        self.assertEqual(actions, out.splitlines()[-1:])
+        action = actions[0]
         self.assertIn(f"rerun Build, Unit on {self.head}", action)
         self.assertIn("orch.py review-round", action)
         self.assertIn(f"--delta-from {self.head}", action)
@@ -67,7 +69,7 @@ class LandingAdapterCI(LandingAdapterFixture, unittest.TestCase):
         assets.write_text("preferences: {review: {warn_red_ci_on_clean: false}}\n")
         out = self.record_ci("disabled")
         self.assertIn("failed: Build, Preview, Unit", out)
-        self.assertNotIn("warning:", out)
+        self.assertNotIn("advisory: clean review", out)
         self.assertTrue(out.endswith("action: review complete\n"))
         assets.write_text("preferences: {review: {warn_red_ci_on_clean: typo}}\n")
         self.assertIn("preferences.review.warn_red_ci_on_clean", self.cli("check", rc=1))

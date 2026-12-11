@@ -640,6 +640,7 @@ def _process_preference_errors(core, assets):
          core._workspace_pr_commands, "map of forge hosts to PR command argv"),
         ("review.max_rounds", core._preference(assets, "review.max_rounds"), core._POSITIVE_INT, "positive integer"),
         ("review.stop_on_regression", core._preference(assets, "review.stop_on_regression"), core._BOOL, "boolean"),
+        ("review.reviewer_runs_ci_suites", core._preference(assets, "review.reviewer_runs_ci_suites"), core._BOOL, "boolean"),
         ("review.warn_red_ci_on_clean", core._preference(assets, "review.warn_red_ci_on_clean"), core._BOOL, "boolean"),
         ("review.block_followups_before_cap", core._preference(assets, "review.block_followups_before_cap"), core._BOOL, "boolean"),
         ("review.after_cap_blocking", core._preference(assets, "review.after_cap_blocking"), core._review_blocking_classes,
