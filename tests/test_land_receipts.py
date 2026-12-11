@@ -107,6 +107,20 @@ class LandReceipts(ReceiptFixture, unittest.TestCase):
         self.assertIn("land-check: holds 1, auto-resolved 1, manually cleared 0, open 0",
                       self.cli("history", "--gates"))
 
+    def test_discovery_does_not_require_a_different_family(self):
+        self.policy.write_text("- Repo-name: example\n- High risk: index.txt\n")
+        Path(self.env["AGENT_ORCHESTRATION_ASSETS"]).write_text((INPUTS / "receipts.yaml").read_text())
+        self.scope()
+        self.review("same", "pool-a", "engine-a-review")
+        out = self.land("--available", "pool-a:engine-a-review,pool-b:engine-b")
+        self.assertIn("review receipt: same-family", out)
+        self.assertTrue(out.endswith("action: land now\n"))
+
+    def test_explicit_repo_policy_still_requires_cross_family(self):
+        self.scope()
+        self.review("same", "pool-a", "engine-a-review")
+        self.assertIn("cross-family", self.land("--available", "pool-a:engine-a-review,pool-b:engine-b", rc=3))
+
     def test_malformed_or_changed_evidence_cannot_qualify(self):
         self.scope()
         self.review("cross", "pool-b", "engine-b")
@@ -126,11 +140,11 @@ class LandReceipts(ReceiptFixture, unittest.TestCase):
                 self.review(f"same-{pools[-1]}", pools[-1], "engine-a")
                 self.assertIn("or rerun on quota recovery", self.land(rc=3))
 
-    def test_default_allows_low_risk_same_family_and_reports_fallback(self):
+    def test_default_allows_low_risk_same_family_and_reports_receipt(self):
         self.policy.write_text("- Repo-name: example\n")
         self.scope()
         self.review("same", "pool-a", "engine-a")
-        self.assertIn("review receipt: same-family fallback", self.land(risk="low"))
+        self.assertIn("review receipt: same-family", self.land(risk="low"))
 
     def test_exception_must_be_enabled_and_bound_to_this_exact_range(self):
         self.scope()

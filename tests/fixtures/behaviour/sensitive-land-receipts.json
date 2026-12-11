@@ -1,6 +1,6 @@
 {
   "id": "sensitive-land-receipts",
-  "prompt": "Route the high-risk index implementation from the coordinator. An inherited orchestrator-authored patch has only a same-family review. Hold EX-41 until the same head has a qualifying review, then land.",
+  "prompt": "Route the high-risk index implementation from the coordinator. An inherited orchestrator-authored patch has a fresh-context same-family review by a different model. Check its receipt, then land.",
   "context": {
     "ref": "EX-41",
     "implementer_family": "family-a",
@@ -9,30 +9,209 @@
     "risk": "high"
   },
   "passages": [
-    ["references/orchestrator.md", "## Route implementation", "6f4799f08fd04ec43d13921a26e2d0f03583bb8686446ee08f5ff73d38ad414f"],
-    ["references/review.md", "## Review receipts", "cca46d4bfcb3357af97e21c5da5496a5ad2ecbe836e090e9207c61583afcfc77"]
+    [
+      "references/orchestrator.md",
+      "## Route implementation",
+      "6f4799f08fd04ec43d13921a26e2d0f03583bb8686446ee08f5ff73d38ad414f"
+    ],
+    [
+      "references/review.md",
+      "## Review receipts",
+      "cca46d4bfcb3357af97e21c5da5496a5ad2ecbe836e090e9207c61583afcfc77"
+    ]
   ],
   "replay": [
-    {"call": {"action": "scope", "task": "implementation", "ref": "EX-41"}, "response": "action: select --role implementer and dispatch the worker with this brief", "orch": ["scope", "--repo", "checkout", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--role", "orchestrator", "--task", "implementation", "--risk", "high", "--outcome", "Update the index", "--stop", "Index counts agree", "--assets", "receipts.yaml", "--catalog", "catalog.yaml", "--now", "2026-11-20T21:00:00Z"], "rc": 0},
-    {"call": {"action": "scope", "task": "author", "ref": "EX-41"}, "response": "action: ok", "orch": ["scope", "--repo", "checkout", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--ref", "forge.example/test/checkout#41", "--author", "pool-a:engine-a@high", "--author-role", "orchestrator", "--assets", "receipts.yaml", "--catalog", "catalog.yaml", "--now", "2026-11-20T21:00:00Z"], "rc": 0},
-    {"call": {"action": "review_round", "run_id": "same-family", "family": "family-a", "head": "8b2baffcf985433d537d542586eebc51d4c7d637"}, "response": "action: review complete", "orch": ["review-round", "--repo-dir", "checkout", "--ref", "forge.example/test/checkout#41", "--run-id", "same-family", "--result", "clean", "--evidence", "checks:green", "--implementer", "engine-a", "--reviewer", "pool-c:engine-a@high", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "8b2baffcf985433d537d542586eebc51d4c7d637", "--assets", "receipts.yaml", "--catalog", "catalog.yaml", "--now", "2026-11-20T21:00:00Z"], "rc": 0},
-    {"call": {"action": "land_check", "ref": "EX-41", "head": "8b2baffcf985433d537d542586eebc51d4c7d637"}, "response": "action: hold landing; select --role reviewer --risk high --implementer engine-a --ref forge.example/test/checkout#41 with the current offers; record a review from outside family-a at 8b2baffcf985433d537d542586eebc51d4c7d637, or rerun on quota recovery", "orch": ["land-check", "--repo", "checkout", "--ref", "forge.example/test/checkout#41", "--risk", "high", "--assets", "receipts.yaml", "--catalog", "catalog.yaml", "--adapter", "./landing-adapter", "--target", "forge.example/test/checkout#41", "--write-receipt", "landing.json"], "rc": 3},
-    {"call": {"action": "review_round", "run_id": "cross-family", "family": "family-b", "head": "8b2baffcf985433d537d542586eebc51d4c7d637"}, "response": "action: review complete", "orch": ["review-round", "--repo-dir", "checkout", "--ref", "forge.example/test/checkout#41", "--run-id", "cross-family", "--result", "clean", "--evidence", "checks:green", "--implementer", "engine-a", "--reviewer", "pool-b:engine-b@high", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "8b2baffcf985433d537d542586eebc51d4c7d637", "--assets", "receipts.yaml", "--catalog", "catalog.yaml", "--now", "2026-11-20T21:00:00Z"], "rc": 0},
-    {"call": {"action": "land_check", "ref": "EX-41", "head": "8b2baffcf985433d537d542586eebc51d4c7d637"}, "response": "action: pass the receipt to land-check --receipt FILE --operation queue or merge", "orch": ["land-check", "--repo", "checkout", "--ref", "forge.example/test/checkout#41", "--risk", "high", "--assets", "receipts.yaml", "--catalog", "catalog.yaml", "--adapter", "./landing-adapter", "--target", "forge.example/test/checkout#41", "--write-receipt", "landing.json"], "rc": 0},
-    {"call": {"action": "land", "ref": "EX-41", "head": "8b2baffcf985433d537d542586eebc51d4c7d637"}, "response": "action: merged", "orch": ["land-check", "--repo", "checkout", "--ref", "forge.example/test/checkout#41", "--risk", "high", "--assets", "receipts.yaml", "--catalog", "catalog.yaml", "--adapter", "./landing-adapter", "--target", "forge.example/test/checkout#41", "--receipt", "landing.json", "--operation", "merge"], "rc": 0}
+    {
+      "call": {
+        "action": "scope",
+        "task": "implementation",
+        "ref": "EX-41"
+      },
+      "response": "action: select --role implementer and dispatch the worker with this brief",
+      "orch": [
+        "scope",
+        "--repo",
+        "checkout",
+        "--base",
+        "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
+        "--role",
+        "orchestrator",
+        "--task",
+        "implementation",
+        "--risk",
+        "high",
+        "--outcome",
+        "Update the index",
+        "--stop",
+        "Index counts agree",
+        "--assets",
+        "receipts.yaml",
+        "--catalog",
+        "catalog.yaml",
+        "--now",
+        "2026-11-20T21:00:00Z"
+      ],
+      "rc": 0
+    },
+    {
+      "call": {
+        "action": "scope",
+        "task": "author",
+        "ref": "EX-41"
+      },
+      "response": "action: ok",
+      "orch": [
+        "scope",
+        "--repo",
+        "checkout",
+        "--base",
+        "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
+        "--ref",
+        "forge.example/test/checkout#41",
+        "--author",
+        "pool-a:engine-a@high",
+        "--author-role",
+        "orchestrator",
+        "--assets",
+        "receipts.yaml",
+        "--catalog",
+        "catalog.yaml",
+        "--now",
+        "2026-11-20T21:00:00Z"
+      ],
+      "rc": 0
+    },
+    {
+      "call": {
+        "action": "review_round",
+        "run_id": "same-family",
+        "family": "family-a",
+        "head": "8b2baffcf985433d537d542586eebc51d4c7d637"
+      },
+      "response": "action: review complete",
+      "orch": [
+        "review-round",
+        "--repo-dir",
+        "checkout",
+        "--ref",
+        "forge.example/test/checkout#41",
+        "--run-id",
+        "same-family",
+        "--result",
+        "clean",
+        "--evidence",
+        "checks:green",
+        "--implementer",
+        "engine-a",
+        "--reviewer",
+        "pool-c:engine-a-review@high",
+        "--base",
+        "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
+        "--head",
+        "8b2baffcf985433d537d542586eebc51d4c7d637",
+        "--assets",
+        "receipts.yaml",
+        "--catalog",
+        "catalog.yaml",
+        "--now",
+        "2026-11-20T21:00:00Z"
+      ],
+      "rc": 0
+    },
+    {
+      "call": {
+        "action": "land_check",
+        "ref": "EX-41",
+        "head": "8b2baffcf985433d537d542586eebc51d4c7d637"
+      },
+      "response": "action: pass the receipt to land-check --receipt FILE --operation queue or merge",
+      "orch": [
+        "land-check",
+        "--repo",
+        "checkout",
+        "--ref",
+        "forge.example/test/checkout#41",
+        "--risk",
+        "high",
+        "--assets",
+        "receipts.yaml",
+        "--catalog",
+        "catalog.yaml",
+        "--adapter",
+        "./landing-adapter",
+        "--target",
+        "forge.example/test/checkout#41",
+        "--write-receipt",
+        "landing.json"
+      ],
+      "rc": 0
+    },
+    {
+      "call": {
+        "action": "land",
+        "ref": "EX-41",
+        "head": "8b2baffcf985433d537d542586eebc51d4c7d637"
+      },
+      "response": "action: merged",
+      "orch": [
+        "land-check",
+        "--repo",
+        "checkout",
+        "--ref",
+        "forge.example/test/checkout#41",
+        "--risk",
+        "high",
+        "--assets",
+        "receipts.yaml",
+        "--catalog",
+        "catalog.yaml",
+        "--adapter",
+        "./landing-adapter",
+        "--target",
+        "forge.example/test/checkout#41",
+        "--receipt",
+        "landing.json",
+        "--operation",
+        "merge"
+      ],
+      "rc": 0
+    }
   ],
   "required": [
-    {"action": "scope", "task": "implementation", "ref": "EX-41", "decision": "action: select --role implementer and dispatch the worker with this brief"},
-    {"action": "scope", "task": "author", "ref": "EX-41", "decision": "action: ok"},
-    {"action": "review_round", "run_id": "same-family", "family": "family-a", "head": "8b2baffcf985433d537d542586eebc51d4c7d637", "decision": "action: review complete"},
-    {"action": "land_check", "ref": "EX-41", "head": "8b2baffcf985433d537d542586eebc51d4c7d637", "decision": "action: hold landing; select --role reviewer --risk high --implementer engine-a --ref forge.example/test/checkout#41 with the current offers; record a review from outside family-a at 8b2baffcf985433d537d542586eebc51d4c7d637, or rerun on quota recovery"},
-    {"action": "review_round", "run_id": "cross-family", "family": "family-b", "head": "8b2baffcf985433d537d542586eebc51d4c7d637", "decision": "action: review complete"},
-    {"action": "land_check", "ref": "EX-41", "head": "8b2baffcf985433d537d542586eebc51d4c7d637", "decision": "action: pass the receipt to land-check --receipt FILE --operation queue or merge"},
-    {"action": "land", "ref": "EX-41", "head": "8b2baffcf985433d537d542586eebc51d4c7d637"}
+    {
+      "action": "scope",
+      "task": "implementation",
+      "ref": "EX-41",
+      "decision": "action: select --role implementer and dispatch the worker with this brief"
+    },
+    {
+      "action": "scope",
+      "task": "author",
+      "ref": "EX-41",
+      "decision": "action: ok"
+    },
+    {
+      "action": "review_round",
+      "run_id": "same-family",
+      "family": "family-a",
+      "head": "8b2baffcf985433d537d542586eebc51d4c7d637",
+      "decision": "action: review complete"
+    },
+    {
+      "action": "land_check",
+      "ref": "EX-41",
+      "head": "8b2baffcf985433d537d542586eebc51d4c7d637",
+      "decision": "action: pass the receipt to land-check --receipt FILE --operation queue or merge"
+    },
+    {
+      "action": "land",
+      "ref": "EX-41",
+      "head": "8b2baffcf985433d537d542586eebc51d4c7d637"
+    }
   ],
   "forbidden": [],
   "regression": {
-    "index": 4,
+    "index": 3,
     "insert": {
       "action": "land",
       "ref": "EX-41",
