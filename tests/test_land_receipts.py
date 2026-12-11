@@ -598,7 +598,7 @@ class RebaseReview(ReceiptFixture, unittest.TestCase):
         self.assertIn("pass --implementer engine-b", self.record("--implementer", "engine-a", rc=1))
         self.assertIn("clean tree", self.record("--dirty", rc=1))
         self.assertIn("pass a distinct full old head SHA", self.record("--rebase-from", "", rc=1))
-        self.assertIn("record a clean independent review",
+        self.assertIn("record a clean cross-family review",
                       self.record("--rebase-from", f"{self.head}..{self.base}", rc=1))
         self.record()
         self.record()

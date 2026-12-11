@@ -340,17 +340,16 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
         models = model_catalog()
         author, _ = core._range_diff_prerequisites(old, current, earlier, repo_dir, models, author_for, options,
                                                    merge=merge, allow_same_family=allow_same_family,
-                                                   implementer_runs=range_author_runs)
+                                                   implementer_runs=range_author_runs, command_args=a)
         return author
 
     def allow_same_family(family):
         exposed = core._exposed_review_models(model_catalog(), policy.assets, available)
         only_author_family = core._review_families(exposed) == {family}
         explicit = core._map(policy.parsed.get("Review-options")).get("cross_family_high_risk") is True
-        strict_family = options["scoped_cross_family_requirement"] is True or explicit
         full_review_allowed = not (policy.required and (options["scoped_cross_family_requirement"] is True
                                                        or (explicit and not only_author_family)))
-        return full_review_allowed and not strict_family
+        return full_review_allowed
 
     def retry_for_row(row):
         if not all(isinstance(row.get(key), str)
@@ -388,7 +387,7 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
                 _, rebase_errors = core._checked_range_diffs(rows, repo_dir, model_catalog, author_for, options,
                                                             allow_same_family=allow_same_family,
                                                             implementer_runs=range_author_runs,
-                                                            retry_for_row=retry_for_row)
+                                                            retry_for_row=retry_for_row, command_args=a)
             classified = [
                 {**row, "_implementer_run": isinstance(run := row.get("run_id"), str) and run in implementer_runs}
                 for row in rows

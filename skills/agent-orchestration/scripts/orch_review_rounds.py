@@ -196,6 +196,19 @@ def _rebase_review_range(core, value, row, earlier, *, flag="--rebase-from"):
     return {"scope": "range-diff", "old_base": old_base, "old_head": old_head}
 
 
+def _range_same_family_allowed(core, command_args, options, catalog):
+    available = core._review_discovery(command_args)
+
+    def allowed(family):
+        if available is None or not options["cross_family_high_risk"]:
+            return True
+        assets = core._assets_at(core._opt_str(command_args, "assets") or core.def_assets())
+        families = core._review_families(core._exposed_review_models(catalog(), assets, available))
+        return not (families - {family})
+
+    return allowed
+
+
 def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, rebase_from, merge_from, catalog, options,
                    command_args):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
@@ -248,14 +261,16 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
                           and core._entry_role(row) in ("implementer", "orchestrator")))
                 }
                 verified, _ = core._checked_range_diffs(rows[:n - 1], repo_dir, catalog, author_for, options,
-                                                        implementer_runs=implementer_runs)
+                                                        implementer_runs=implementer_runs, command_args=command_args)
                 command = core._rebase_review_command(command_args, repo_dir, record["repo"], record["ref"],
                                                        (effective["old_base"], effective["old_head"]),
                                                        effective["base"], effective["head"],
                                                        {"model": effective.get("implementer", "MODEL")},
                                                        merge=effective["scope"] == "merge-resolution")
                 core._check_range_diff(effective, verified, repo_dir, catalog, author_for, options,
-                                       implementer_runs=implementer_runs, retry_command=command)
+                                       allow_same_family=_range_same_family_allowed(core, command_args, options, catalog),
+                                       implementer_runs=implementer_runs,
+                                       retry_command=command, command_args=command_args)
             if resolves := effective.get("resolves"):
                 ancestors, _ = core._review_delta_history(rows[:n - 1], effective.get("base"), delta) if delta else (set(), [])
                 examined = effective.get("base"), effective.get("head")
