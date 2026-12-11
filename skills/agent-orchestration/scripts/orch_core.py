@@ -386,6 +386,12 @@ def _orch_command(a, command, *args, preserve=(), executable=("orch.py",)):
     return shlex.join([*executable, *harness, command, *values])
 
 
+def _uses_landing_forge(a):
+    return any(_opt_str(a, option) for option in (
+        "adapter", "forge_state", "target", "operation", "receipt", "write_receipt", "merge_method",
+    ))
+
+
 def _land_check_command(a, *args, omit=()):
     options = (
         "ref", "risk", "repo", "repo_name", "base", "head", "available", "ledger", "assets", "catalog",

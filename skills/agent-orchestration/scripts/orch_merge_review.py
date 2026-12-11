@@ -243,10 +243,14 @@ def _stale_merge_base_action(core, a, repo_dir, ref, target, last_base, last_mer
     verify_head = core.shlex.join((*git, "rev-parse", "HEAD"))
     update = core.shlex.join((*git, "merge", "--no-edit", "--no-ff", base))
     push = core.shlex.join((*git, "push"))
-    retry = core._land_check_command(
-        a, "--repo", repo_dir, "--ref", ref, "--risk", a.risk, "--base", base,
-        omit=("repo", "ref", "risk", "base", "head", "now"),
-    )
+    retry_args = ("--repo", repo_dir, "--ref", ref, "--risk", a.risk)
+    omit = ("repo", "ref", "risk", "base", "head", "now")
+    if not core._uses_landing_forge(a):
+        retry_args += ("--base", base)
+    if receipt := core._opt_str(a, "receipt"):
+        retry_args += ("--write-receipt", receipt)
+        omit += ("receipt", "operation")
+    retry = core._land_check_command(a, *retry_args, omit=omit)
     return (f'{reason}; on the branch at {head}, run test "$({verify_head})" = {head} '
             f"&& {update} && {push} && {retry}")
 

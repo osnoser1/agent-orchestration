@@ -94,7 +94,9 @@ def _landing_hold_hints(core, a, replay, hold, gate, blockers):
             print(f"followup: {origin}; if this is its item, re-key with {rekey}; if complete, clear it with {done}")
         else:
             if _is_land_followup(entry) and not core._opt_str(a, "operation"):
-                command = core._land_check_command(replay, f"--clear-followup={hold.ref}", "--entry", selector)
+                command = core._land_check_command(
+                    replay, f"--clear-followup={hold.ref}", "--entry", selector, omit=("operation", "receipt"),
+                )
                 print(f"if stale, clear and retry: {command}")
             scope = f"re-record the follow-up under its verified item. If this is its item, run {rekey}"
             if hold.association:

@@ -2,10 +2,14 @@
 
 import json
 from pathlib import Path
+import shlex
 import unittest
 
-from tests._isolation import isolate_module
+from tests._isolation import isolate_module, run_orch
 from tests._landing_adapter_fixture import LandingAdapterFixture
+from tests._orch_test_support import orch
+from tests.test_land_receipts import SKILL
+import orch_merge_review
 
 setUpModule = isolate_module
 
@@ -21,6 +25,42 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
         self.execute("queue")
         self.execute("merge")
         self.assertEqual(self.operations(), ["read", "read", "read", "queue", "read", "read", "merge"])
+
+    def test_stale_base_rerun_refreshes_forge_receipt(self):
+        self.prepare()
+        old_receipt = self.receipt.read_text()
+        base_tip = self.target["base"]
+        common = [
+            "--repo", str(self.checkout), "--ref", self.ref, "--risk", "high",
+            "--target", self.ref, "--catalog", str(self.catalog), "--ledger", str(self.ledger),
+            "--assets", self.env["AGENT_ORCHESTRATION_ASSETS"], "--available", "pool-b:engine-b",
+        ]
+        invocations = (
+            ["--adapter", str(self.adapter), "--write-receipt", str(self.receipt)],
+            ["--adapter", str(self.adapter), "--receipt", str(self.receipt), "--operation", "queue"],
+            ["--forge-state", str(self.forge), "--write-receipt", str(self.receipt)],
+        )
+        self.policy.unlink()
+        self.git("merge", "--no-edit", "--no-ff", base_tip)
+        new_head = self.git("rev-parse", "HEAD")
+        self.set_forge(head=new_head)
+        for options in invocations:
+            with self.subTest(options=options):
+                self.receipt.write_text(old_receipt)
+                args = orch.build_parser().parse_args(["land-check", *common, *options])
+                action = orch_merge_review._stale_merge_base_action(
+                    orch, args, str(self.checkout), self.ref, (base_tip, self.head), self.base, self.head, "review",
+                )
+                rerun = shlex.split(action.rsplit(" && ", 1)[1])
+                rc, output = run_orch(orch, str(SKILL / "scripts/orch.py"), rerun[1:], self.root, self.env)
+                self.assertNotIn("live range", output)
+                self.assertEqual(rc, 0, output)
+                expected = [*common, *options[:2], "--write-receipt", str(self.receipt)]
+                self.assertEqual(dict(zip(rerun[2::2], rerun[3::2], strict=True)),
+                                 dict(zip(expected[::2], expected[1::2], strict=True)))
+                receipt = json.loads(self.receipt.read_text())
+                self.assertEqual((receipt["head"], receipt["base_tip"]), (new_head, base_tip))
+        self.assertEqual(set(self.operations()), {"read"})
 
     def test_other_repo_with_the_same_range_cannot_use_evidence(self):
         other_repo = "forge.example/another-team/example"
