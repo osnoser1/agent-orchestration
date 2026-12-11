@@ -147,7 +147,7 @@ def _landing_inputs(core, a) -> _LandingInputs | int:
         return gate.hold("followup-arguments", "hold landing; clear a stale follow-up during preflight before consuming a receipt")
     blocking_followups = []
     if not os.path.isdir(repo_dir):
-        return gate.hold("checkout-unreadable", "hold landing; pass a readable checkout with --repo")
+        return gate.hold("checkout-unreadable", "hold landing; pass a readable checkout with --repo-dir")
     repo_dir = core._default_repo_dir(repo_dir)
     prepared = None
     receipt_mode = any(core._opt_str(a, option) for option in (
@@ -232,7 +232,7 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
     if requested_repo and not name:
         rc, inside = core._git(preflight.repo_dir, "rev-parse", "--is-inside-work-tree")
         if rc != 0 or inside.strip() != "true":
-            return gate.hold("checkout-unreadable", "hold landing; pass a git checkout with --repo")
+            return gate.hold("checkout-unreadable", "hold landing; pass a git checkout with --repo-dir")
         name = core._log_repo(None, aliases, preflight.repo_dir)
     expected_repo = core._alias_repo(name, aliases)
     base_tip = preflight.prepared.state["base"] if preflight.prepared is not None else preflight.local_tip
