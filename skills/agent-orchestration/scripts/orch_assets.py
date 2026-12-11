@@ -507,6 +507,21 @@ def model_group(p, mid, model_obj=None):
     return None
 
 
+def unreadable_groups(p):
+    raw = (p or {}).get("groups")
+    if raw is None:
+        return False
+    if not isinstance(raw, list):
+        return True
+    for candidate in raw:
+        if not isinstance(candidate, dict):
+            return True
+        models = candidate.get("models")
+        if models is not None and (not isinstance(models, list) or any(not isinstance(m, str) for m in models)):
+            return True
+    return False
+
+
 def model_policy(p, mid=None, model_obj=None, group=None):
     groups = []
     unreadable = False
@@ -514,16 +529,14 @@ def model_policy(p, mid=None, model_obj=None, group=None):
         keys = _model_keys(mid, model_obj)
         raw_groups = (p or {}).get("groups")
         # Groups or model lists that cannot be read may cover this model: fail closed.
-        unreadable = raw_groups is not None and not isinstance(raw_groups, list)
+        unreadable = unreadable_groups(p)
         for candidate in raw_groups if isinstance(raw_groups, list) else ():
             if not isinstance(candidate, dict):
-                unreadable = True
                 continue
             raw_models = candidate.get("models")
             models = raw_models if isinstance(raw_models, list) else []
             if (raw_models is not None and not isinstance(raw_models, list)) or any(
                     not isinstance(model, str) for model in models):
-                unreadable = True
                 continue
             if any(norm(model) in keys for model in models) or (not models and norm(candidate.get("name")) in keys):
                 groups.append(candidate)

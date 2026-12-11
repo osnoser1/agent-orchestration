@@ -265,7 +265,8 @@ def _eligible_offer(core, assets, catalog, resolve, now, pair, prov, mid, ppu_as
     m, ambiguous, suffix_match = core._resolve_offer_model(resolve, mid, p)
     # Filter provider and quota-group gates BEFORE catalog/unrated checks.
     if p.get("pay_per_use") or core.model_policy(p, mid, m) == "avoid":
-        notes.append(f"{pair}: pay-per-use/avoid, skipped")
+        reason = "unreadable groups; run check --assets <path> to repair" if core.unreadable_groups(p) else "pay-per-use/avoid, skipped"
+        notes.append(f"{pair}: {reason}")
         reasons["gated"] += 1
         reasons["askable"] += bool(p.get("pay_per_use") and core.model_policy(p, mid, m) != "avoid" and ppu_ask)
         return None

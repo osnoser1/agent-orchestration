@@ -443,6 +443,7 @@ _EXPORTS = (
         '_match_catalog_offer',
         'model_group',
         'model_policy',
+        'unreadable_groups',
         '_show_entry',
         'bad_available_entries',
         'resolve_implementer',
