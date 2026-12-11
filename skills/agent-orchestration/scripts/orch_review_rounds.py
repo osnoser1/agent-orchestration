@@ -94,7 +94,7 @@ def _review_pointer(value):
 
 
 def _review_report(value):
-    return isinstance(value, str) and bool(re.fullmatch(r"[a-z][a-z0-9+.-]*://\S+", value))
+    return isinstance(value, str) and bool(re.fullmatch(r"https?://\S+", value)) and _review_pointer(value)
 
 
 def _has_range_diff(row):
