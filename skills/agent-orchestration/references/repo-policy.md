@@ -33,6 +33,7 @@ Use one `- Key: value` bullet per field. Follow the [example](#example), then ru
 | `Review-signal` | `status:<context>`, `label:<name>`, or `none` | Defaults to `preferences.review.signal` (`none`). See [review attestation](review.md#review-attestation). |
 | `Review-attest` | `reviewer` or `orchestrator-with-run-id` | See [review attestation](review.md#review-attestation). |
 | `Prod` | `;`-separated host names or glob patterns | Use the [production gate](orchestrator.md#production-changes). |
+| `Prod-remote` | Git remote name: ASCII letters, digits, `_`, `-`, or `.`, starting with a letter, digit, or `_`; no `..` or trailing `.` | Override `preferences.prod_remote` for the [production gate](orchestrator.md#production-changes); unset defaults to the global preference, then `origin`. |
 | `Prod-changes` | `delegate`, `direct-on-incident`, or `ask` | Use the [production gate](orchestrator.md#production-changes). |
 | `Prod-window-override` | `ask` or `allow` | Set policy for shortening a production observation window. |
 | `Owner-language` | language tag, e.g. `es` | Set the repo’s reporting language. |

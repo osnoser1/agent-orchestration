@@ -37,6 +37,7 @@ POLICY_KEYS = (
     "Review-signal",
     "Review-attest",
     "Prod",
+    "Prod-remote",
     "Prod-changes",
     "Prod-window-override",
     "Owner-language",

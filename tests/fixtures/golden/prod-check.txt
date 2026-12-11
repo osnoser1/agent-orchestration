@@ -6,15 +6,19 @@ rc: 3
 action: wait for the carrying PR to land or record an explicit plan exception
 === prod-check --repo <TMP>/prod-policy --target deploy/live/app --now 2026-11-20T21:00:00Z --landed
 rc: 3
+remote: origin (source: default)
 action: pass a Git checkout containing the landed commit with --repo
 === prod-check --repo <TMP>/prod-policy --target deploy/live/app --now 2026-11-20T21:00:00Z --landed --full
 rc: 3
+remote: origin (source: default)
 action: pass a Git checkout containing the landed commit with --repo
 === prod-check --repo <TMP>/prod-policy --target deploy/live/app --now 2026-11-20T21:00:00Z --landed --observation-until 2026-11-20T22:00:00Z
 rc: 3
+remote: origin (source: default)
 action: pass a Git checkout containing the landed commit with --repo
 === prod-check --repo <TMP>/prod-policy --target deploy/live/app --now 2026-11-20T21:00:00Z --landed --observation-until 2026-11-20T22:00:00Z --full
 rc: 3
+remote: origin (source: default)
 action: pass a Git checkout containing the landed commit with --repo
 === prod-check --repo <TMP>/prod-policy --target deploy/live/app --now 2026-11-20T21:00:00Z --landed --observation-until 2026-11-20T22:00:00
 rc: 1
