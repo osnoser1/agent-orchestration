@@ -454,6 +454,8 @@ def _provider_errors(core, loaded_assets, now, errs):
             errs.append("assets: provider without id")
         if "manual_reset" in p and not isinstance(p["manual_reset"], bool):
             errs.append(f"assets {p.get('id')}: manual_reset must be true or false")
+        if "resets_day" in p and (not isinstance(p["resets_day"], int) or isinstance(p["resets_day"], bool) or not 1 <= p["resets_day"] <= 31):
+            errs.append(f"assets {p.get('id')}: resets_day must be an integer from 1 to 31")
         if p.get("effort_key") is not None and (not isinstance(p.get("effort_key"), str) or not p.get("effort_key").strip()):
             errs.append(f"assets {p.get('id')}: effort_key must be a non-empty string")
         errs.extend(_provider_group_value_errors(p))

@@ -159,7 +159,7 @@ providers:
     policy: preserve
     status: ok
     probe: {kind: claude, config_dir: ~/.claude}
-    # resets_day: 15  # optional monthly spend reset day; reset time remains unknown
+    # resets_day: 15  # optional monthly spend reset day (1–31); reset time remains unknown
     resets: weekly
     # tpm_limit: 1000000  # skip a same-context retry when explicit TPM errors report a larger request
   - id: subscription-b

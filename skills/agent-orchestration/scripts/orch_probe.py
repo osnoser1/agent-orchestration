@@ -4,7 +4,7 @@ import os, shutil, tempfile
 
 
 def _probe_window_statuses(core, sample, low, exhausted, manual_reset):
-    windows = [{**w, "status": "exhausted" if w.get("status") == "exhausted" else core._quota_status(w["used_percent"], low, exhausted)} for w in core._sampled_windows(sample)]
+    windows = [{**w, "status": "ok" if w.get("informational") else "exhausted" if w.get("status") == "exhausted" else core._quota_status(w["used_percent"], low, exhausted)} for w in core._sampled_windows(sample)]
     blocking = [w for w in windows if w["status"] == "exhausted"]
     # The last binding reset determines when the pool can resume. An unknown reset takes precedence.
     summary = max(blocking, key=lambda w: (not w.get("resets_at"), w.get("resets_at") or ""), default=sample)
@@ -470,12 +470,17 @@ def _merge_account_sample(core, p, result, *, ap, pid, now, threshold, exhausted
     else:
         clear.extend(["exhausted_until", "status_note", "unparsed"])
 
-    if result.get("status_note") and not keep_err:
-        fields["status_note"] = result["status_note"]
+    if result.get("spend_observed"):
+        note = result.get("status_note", "")
         day = p.get("resets_day")
         if isinstance(day, int) and not isinstance(day, bool) and 1 <= day <= 31:
-            fields["status_note"] += f"; monthly reset day {day} (time unknown)"
-        clear = [key for key in clear if key != "status_note"]
+            note = (note + "; " if note else "") + f"monthly reset day {day} (time unknown)"
+        if note:
+            fields["spend_note"] = note
+        else:
+            clear.append("spend_note")
+    else:
+        clear.append("spend_note")
 
     core.edit_provider(ap, pid, fields, now=now, clear_keys=clear)
     eff_reset = p["exhausted_until"] if keep_err else r_at

@@ -200,6 +200,8 @@ def _quota_pace(core, p, g, now):
     complete = False
     for scope in filter(None, scopes):
         for w in _sampled_windows(scope) or [scope]:
+            if w.get("informational"):
+                continue
             used = _window_usage(w)
             label = w.get("window")
             reset = core.parse_time(w.get("resets_at"), now)
