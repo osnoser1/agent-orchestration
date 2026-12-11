@@ -14,6 +14,7 @@ REPO_ROOT = os.path.dirname(HERE)
 CAP = 10  # list items shown per rule unless --full
 RULE_FIX = {  # one fix hint per rule, joined into the closing `error: N problem(s); action: …` line
     "version": "restore matching version fields",
+    "read": "restore read access and valid UTF-8 for the files named above",
     "fragment": "add one valid changes/<branch-slug>.md and restore any protected files",
     "version-git": "run: git fetch --unshallow (or git fetch origin), then rerun with the same --base",
     "harness": "edit the list or table to match tools/harnesses.json (alphabetical)",

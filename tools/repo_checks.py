@@ -25,8 +25,13 @@ def run_checks(root, base=None, run=sh, terms_file=None):
     md_files = list_md(root)
     texts = {}
     for rel in md_files:
-        with open(os.path.join(root, rel), encoding="utf-8") as fh:
-            texts[rel] = fh.read()
+        try:
+            with open(os.path.join(root, rel), encoding="utf-8") as fh:
+                texts[rel] = fh.read()
+        except (OSError, UnicodeDecodeError) as exc:
+            report.error("read", f"{rel}: {exc}; action: restore read access and valid UTF-8")
+    if report.errors:
+        return report
     check_versions(root, report)
     if base:
         check_base(root, report, base, run)
@@ -46,7 +51,11 @@ def run_checks(root, base=None, run=sh, terms_file=None):
 
 
 def cmd_check(root, base, out=print, full=False):
-    report = run_checks(root, base)
+    try:
+        report = run_checks(root, base)
+    except (OSError, UnicodeDecodeError) as exc:
+        out(f"error: check: cannot read a file: {exc}; action: restore read access and valid UTF-8, then rerun python3 tools/repo.py check")
+        return 1
     for line in report.render_compact(full):
         out(line)
     out(report.closing())
