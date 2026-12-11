@@ -198,6 +198,38 @@ class IdentityLandingTests(RetroWorkspace):
                     self.assertEqual(rc, 3, out)
                     self.assertIn("review findings: " + mode, out)
 
+    def test_unrelated_inferred_clean_cannot_clear_findings(self):
+        for variant in ("declared", "remote_preferred"):
+            with self.subTest(variant=variant):
+                root = self.root / variant
+                first = root / "a" / "web"
+                second = root / "b" / "web"
+                first.mkdir(parents=True)
+                second.mkdir(parents=True)
+                for checkout in (first, second):
+                    self.git("init", "-q", cwd=checkout)
+                self.review_commit(first, "unnamed")
+                if variant == "declared":
+                    (first / "AGENTS.md").write_text("## Orchestration\n- Repo-name: alpha\n")
+                    self.git("add", "AGENTS.md", cwd=first)
+                    self.review_commit(first, "named")
+                remote = "web" if variant == "declared" else "shop"
+                self.git("remote", "add", "origin", f"https://example.invalid/org1/{remote}.git", cwd=first)
+                self.review_commit(second, "unrelated")
+                if variant == "declared":
+                    self.git("remote", "add", "origin", "https://example.invalid/org2/web.git", cwd=second)
+                ref = "PR-" + variant
+                rc, out = self.orch("review-round", "--repo-dir", first, "--ref", ref, "--run-id", "ours",
+                                    "--result", "findings", "--finding-class", "security")
+                self.assertEqual(rc, 0, out)
+                rc, out = self.orch("review-round", "--repo-dir", second, "--ref", ref, "--run-id", "theirs",
+                                    "--result", "clean")
+                self.assertEqual(rc, 0, out)
+                for risk in ("low", "medium", "high"):
+                    rc, out = self.orch("land-check", "--repo", first, "--ref", ref, "--risk", risk)
+                    self.assertEqual(rc, 3, out)
+                    self.assertIn("review findings: ours", out)
+
     def test_declared_from_first_commit_ignores_inferred_collisions(self):
         import json
 

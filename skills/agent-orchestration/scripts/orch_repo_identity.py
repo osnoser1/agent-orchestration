@@ -48,12 +48,18 @@ def ref_rows(core, path, ref, names, repo_dir, events, *, strict=False):
     return rows
 
 
+class IdentityNames(set):
+    def __init__(self):
+        super().__init__()
+        self.inferred = set()
+
+
 def checkout_identity(core, repo_dir, *, base_tip, aliases, include_inferred=False):
     """Collect the names this checkout declared in its policy history."""
     import os
     import subprocess
 
-    names = set()
+    names = IdentityNames()
 
     def add(name):
         if isinstance(name, str) and name:
@@ -90,7 +96,7 @@ def checkout_identity(core, repo_dir, *, base_tip, aliases, include_inferred=Fal
         def infer(raw):
             name = core._repo_key(raw).removesuffix(".git") if raw else ""
             if name and (name in aliases or not core._suspicious_repo(name)):
-                add(name)
+                names.inferred.add(core._alias_repo(name, aliases))
 
         def git(*args):
             try:
