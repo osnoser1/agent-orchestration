@@ -1,5 +1,10 @@
 # Orchestrator changelog
 
+## 0.73.3
+
+- Reject ambiguous leading `./` in high-risk globs and negated production pattern classes with repair guidance.
+- Allow repository policy to select the production-check remote and report its source.
+
 ## 0.73.2
 
 - Let follow-up-only review rounds clear the findings gate before the cap. Set `preferences.review.block_followups_before_cap` or the repo's `Review-options` override to retain the pre-cap hold.
