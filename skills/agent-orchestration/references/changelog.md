@@ -1,5 +1,9 @@
 # Orchestrator changelog
 
+## 0.72.0
+
+- Preserve review findings across repository name changes and transitive aliases using checkout history and commit anchors, including `checkout_head` on review rows. Warn about alias cycles.
+
 ## 0.71.2
 
 - Withhold retro cap exemptions when another overlay holds an active-harness key split across lines (`demo` then `: …`, or `?` then `demo: …`) as the first child of a key or after a sibling key. Multi-line flow collections are not inspected; quoted values, plain scalars and flow collections keep the exemption.
