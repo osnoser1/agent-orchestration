@@ -132,16 +132,21 @@ def _ignored_diagnostics(content, path):
 
 def _flow_continuation(lines, start, indent):
     depth, quote, parts = 0, None, []
+    first = lines[start][1]
+    value = first if first.startswith("[") else _split_kv(first)[1].strip()
+    value = re.sub(r"^(?:(?:&\S+|!\S*)\s+)*", "", value)
+    if not value.startswith(("[", "{")):
+        return None
     for index in range(start, len(lines)):
         line_indent, content = lines[index]
         if index > start and line_indent < indent:
             break
         parts.append(content)
-        for char in content:
+        for offset, char in enumerate(content):
             if quote:
                 if char == quote:
                     quote = None
-            elif char in "\"'":
+            elif char in "\"'" and (offset == 0 or content[offset - 1] in " [{,:"):
                 quote = char
             elif char in "[{":
                 depth += 1
@@ -155,7 +160,15 @@ def _flow_continuation(lines, start, indent):
 def _diagnose_flow(lines, index, indent, path, diagnostics, *, standalone=False):
     if (diagnostics is not None and (not standalone or lines[index][1].startswith("["))
             and (flow := _flow_continuation(lines, index, indent))):
-        diagnostics.append(("discarded line", (*path, flow)))
+        diagnostics.append(("flow continuation", (*path, flow)))
+
+
+def _diagnose_split_key(lines, index, indent, path, diagnostics):
+    if (diagnostics is not None and index + 1 < len(lines)
+            and lines[index + 1][0] >= indent and lines[index + 1][1].startswith(":")
+            and ":" not in lines[index][1]):
+        content = lines[index][1] + " " + lines[index + 1][1]
+        diagnostics.append(("flow continuation", (*path, content)))
 
 
 def parse_assets_yaml(text, *, diagnostics=None):
@@ -171,6 +184,7 @@ def parse_assets_yaml(text, *, diagnostics=None):
             line_numbers.append(line_number)
 
     def block(i, ind, path):
+        _diagnose_split_key(lines, i, ind, path, diagnostics)
         _diagnose_flow(lines, i, ind, path, diagnostics, standalone=True)
         if lines[i][1].startswith("{"):
             if diagnostics is not None:

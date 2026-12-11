@@ -160,6 +160,8 @@ class TestRetroOverlayPrecision(_OrchCliFixture):
             f"items: [first,\n      ?\n      demo: {setting}]",
             f"a: 1\n      demo\n      : {setting}",
             f"a: 1\n      ?\n      demo: {setting}",
+            f"items:\n      demo\n      : {setting}",
+            f"items:\n      - demo\n        : {setting}",
         )
         for form in forms:
             with self.subTest(form=form):
@@ -170,3 +172,27 @@ class TestRetroOverlayPrecision(_OrchCliFixture):
                 for args, flags in self.commands()[2:]:
                     with self.subTest(command=args):
                         self.assert_rejected(("--harness", "demo", *args), flags, "check --assets")
+
+    def test_unrelated_flow_and_plain_scalars_keep_exemption(self):
+        overlays = (
+            *(f"  demo:\n    preferences:\n      retro: {{cap_exempt_severity: critical}}\n"
+              f"      note: {value}\n      language: en\n" for value in (
+                  "see [section", "use {name", "[don't, stop]", '[5" pipe, x]')),
+            "  demo: {preferences: {retro: {cap_exempt_severity: critical}}}\n"
+            "  other:\n    topics: [don't]\n    models: {demo: 1}\n",
+            "  demo: {preferences: {retro: {cap_exempt_severity: critical}}}\n"
+            "  other: {preferences: {topics: [don't]}}\n  third: {preferences: {language: en}}\n",
+            "  demo: {preferences: {retro: {cap_exempt_severity: critical}}}\n"
+            "  other: {preferences: {language: en,\n      tone: x}}\n",
+        )
+        for overlay in overlays:
+            with self.subTest(overlay=overlay):
+                self.assets.write_text("version: 1\npreferences: {retro: {max_groups_per_day: 1}}\n"
+                                       "harnesses:\n" + overlay, encoding="utf-8")
+                commands = self.commands() if overlay.startswith("  demo:\n") else self.commands()[1:]
+                for args, flags in commands:
+                    with self.subTest(command=args):
+                        self.seed_at_cap()
+                        out = self.cli("--harness", "demo", *args, flags=flags)
+                        if args[0] == "retro-check":
+                            self.assertIn("exempt from the daily cap", out)
