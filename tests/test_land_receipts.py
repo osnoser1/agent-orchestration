@@ -338,7 +338,7 @@ class DeltaReview(ReceiptFixture, unittest.TestCase):
         self.record("later", original, "--finding-class", "security", result="findings")
         self.assertIn(f"review findings: later on {self.base}..{original}", self.land(rc=3))
 
-    def test_full_follow_up_review_requires_cross_family_to_supersede(self):
+    def test_full_follow_up_review_requires_identified_reviewer_to_supersede(self):
         original = self.head
         self.record("original", original)
         current = self.advance("Update the index")
@@ -348,7 +348,7 @@ class DeltaReview(ReceiptFixture, unittest.TestCase):
         hold = f"review findings: late on {self.base}..{original}"
         self.assertIn(hold, self.land(rc=3))
         initial = self.ledger.read_bytes()
-        for reviewer in ("pool-a:engine-a@high", None):
+        for reviewer in (None,):
             with self.subTest(reviewer=reviewer):
                 self.ledger.write_bytes(initial)
                 self.record("full-follow-up", current, "--finding-class", "follow-up",
@@ -498,6 +498,7 @@ class DeltaReview(ReceiptFixture, unittest.TestCase):
         options = {"max_rounds": 2, "after_cap_blocking": ["security"], "stop_on_regression": True}
         self.assertEqual(_inherited_review_findings(
             orch, bound, [bound[-2]], {}, lambda examined, target: examined == target, options,
+            lambda source, reviewed: True,
         ), [late])
 
 

@@ -1,5 +1,6 @@
 """Reviewed commit ranges and evidence carried across changes."""
 
+import functools
 import hashlib
 import re
 import subprocess
@@ -215,12 +216,13 @@ def _last_full_review(core, reviews, options, *, require_identified_run=False):
                 and ((row.get("result") == "clean"
                       and not row.get("_implementer_run")
                       and (not require_identified_run or _identified_review_run(core, row))) or
-                     (row.get("relation") == "cross-family" and row.get("result") == "findings"
+                     (_identified_review_run(core, row) and not row.get("_implementer_run")
+                      and row.get("result") == "findings"
                       and core._review_outcome(row, n, options) == "nonblocking"
                       and set(row["finding_classes"]) == {"follow-up"}))), default=0)
 
 
-def _inherited_review_findings(core, bound, matching, rebase_errors, matches_range, options):
+def _inherited_review_findings(core, bound, matching, rebase_errors, matches_range, options, covers_range):
     cutoff = _last_full_review(core, matching, options)
     delta_groups = [(matching, matching, cutoff)]
     findings = {}
@@ -228,7 +230,8 @@ def _inherited_review_findings(core, bound, matching, rebase_errors, matches_ran
         delta_groups.extend(_rebase_predecessor_groups(
             core, bound, matching, rebase_errors, matches_range, options, cutoff, findings,
         ))
-    findings.update(_inherited_delta_findings(core, bound, delta_groups, rebase_errors, matches_range, options))
+    findings.update(_inherited_delta_findings(core, bound, delta_groups, rebase_errors, matches_range, options, covers_range,
+                                              {n for n, _ in matching}))
     return [findings[n] for n in sorted(findings)]
 
 
@@ -319,12 +322,13 @@ def _delta_predecessors(core, bound, matching, by_range, options, rebase_errors)
     return predecessors
 
 
-def _inherited_delta_findings(core, bound, groups, rebase_errors, matches_range, options):
+def _inherited_delta_findings(core, bound, groups, rebase_errors, matches_range, options, covers_range, current_reviews):
     by_range = {}
     for n, row in bound:
         if n not in rebase_errors and row.get("dirty") is False:
             by_range.setdefault((row["base"], row.get("head")), []).append((n, row))
 
+    rows_by_number = dict(bound)
     related, established_related, coverage = {}, {}, []
     for matching, destination, cutoff in groups:
         predecessors = _delta_predecessors(core, bound, matching, by_range, options, rebase_errors)
@@ -348,7 +352,13 @@ def _inherited_delta_findings(core, bound, groups, rebase_errors, matches_range,
         outcome = "clean" if clean else core._review_outcome(row, n, options)
         # A full review supersedes earlier findings. Only blocking findings carry forward.
         for source, cutoff, established in coverage:
-            if (clean or (n > cutoff and outcome != "nonblocking")) and matches_range(examined, source):
+            if not matches_range(examined, source):
+                continue
+            reviewed = rows_by_number.get(cutoff, {})
+            covered = (n <= cutoff and not clean and outcome != "nonblocking"
+                       and (cutoff in current_reviews
+                            or covers_range(source, (reviewed.get("base"), reviewed.get("head")))))
+            if clean or (outcome != "nonblocking" and not covered):
                 related[n] = row
                 if established:
                     established_related[n] = row
@@ -409,6 +419,23 @@ def _landing_review(core, a, repo_dir, rows, options, *, allow_empty=False, loca
                 (all(isinstance(sha, str) for sha in examined) and
                  (target_patch := patch_id(target)) and patch_id(examined) == target_patch))
 
+    @functools.lru_cache(maxsize=None)
+    def covers_range(source, reviewed):
+        # Every commit in the finding range must appear unchanged in the full review.
+        if not all(isinstance(value, str) for value in (*source, *reviewed)):
+            return False
+        rc, merges = core._git(repo_dir, "--no-replace-objects", "rev-list", "--merges", "..".join(source))
+        if rc or merges.strip():
+            return False
+        rc, commits = core._git(repo_dir, "--no-replace-objects", "rev-list", "--no-merges", "..".join(source))
+        if rc or not commits.strip():
+            return False
+        rc, summary = core._git(repo_dir, "--no-replace-objects", "range-diff", "--no-color", "--no-notes",
+                                "--no-ext-diff", "--no-textconv", "--no-patch", "--abbrev=12",
+                                "..".join(source), "..".join(reviewed))
+        paired = re.findall(r"(?m)^ *[0-9]+: +[0-9a-f]+ = +[0-9]+: +[0-9a-f]+(?: |$)", summary)
+        return rc == 0 and len(paired) == len(commits.splitlines())
+
     matching, exact, equivalent_ranges = [], [], set()
     last_range = invalid_match = None
     for n, row in bound:
@@ -430,13 +457,13 @@ def _landing_review(core, a, repo_dir, rows, options, *, allow_empty=False, loca
         matching.append((n, row))
     return _landing_matched_review(
         core, a, repo_dir, rows, options, local_tip, local_remote, rebase_errors, repo, fixed_repo, ref, rebase_author,
-        bound, base, head, matches_range, matching, exact, equivalent_ranges, last_range, invalid_match,
+        bound, base, head, matches_range, covers_range, matching, exact, equivalent_ranges, last_range, invalid_match,
     )
 
 
 def _landing_matched_review(
     core, a, repo_dir, rows, options, local_tip, local_remote, rebase_errors, repo, fixed_repo, ref, rebase_author,
-    bound, base, head, matches_range, matching, exact, equivalent_ranges, last_range, invalid_match,
+    bound, base, head, matches_range, covers_range, matching, exact, equivalent_ranges, last_range, invalid_match,
 ):
     if local_tip and not exact:
         newer_base = last_range[0] if last_range else None
@@ -453,7 +480,7 @@ def _landing_matched_review(
         for line in core._capped([f"review evidence: equivalent patch {old_base}..{old_head}"
                              for old_base, old_head in sorted(equivalent_ranges)]):
             print(line)
-        inherited = _inherited_review_findings(core, bound, matching, rebase_errors, matches_range, options)
+        inherited = _inherited_review_findings(core, bound, matching, rebase_errors, matches_range, options, covers_range)
         return _landing_delta_reviews(core, bound, matching, options, rebase_errors), head, inherited
     if invalid_match:
         raise ValueError(f"re-review the full range {base}..{head}; {invalid_match}")
