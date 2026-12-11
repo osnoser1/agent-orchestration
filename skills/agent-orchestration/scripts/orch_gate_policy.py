@@ -88,29 +88,27 @@ def _landed_revision(core, root, revision, selected_remote):
     rc, output = core._git(root, "remote")
     remotes = output.splitlines() if rc == 0 else []
     if not remotes:
-        return "add a Git remote with git remote add <remote> <url>, then run git fetch <remote> and git remote set-head <remote> --auto"
-    if selected_remote is not None:
-        if not isinstance(selected_remote, str) or selected_remote not in remotes:
-            return "pass an existing target remote with --remote or fix preferences.prod_remote"
-        remote = selected_remote
-    elif "origin" in remotes:
-        remote = "origin"
-    else:
-        candidates = [name for name in remotes if core._git(root, "symbolic-ref", "--quiet", f"refs/remotes/{name}/HEAD")[0] == 0]
-        if len(candidates) != 1:
-            return "pass the target remote with --remote <name> and fetch its default branch"
-        remote = candidates[0]
+        return "remotes: none; add a target with git remote add <name> <url>, then rerun the same prod-check with --remote <name>"
+    remote = selected_remote if selected_remote is not None else "origin"
+    remote_list = ", ".join(core.shlex.quote(name) for name in remotes)
+    if not isinstance(remote, str) or remote not in remotes:
+        return f"remotes: {remote_list}; target remote unavailable; rerun the same prod-check with --remote <name>"
     shown = core.shlex.quote(remote)
     prefix = f"refs/remotes/{remote}/"
     rc, ref = core._git(root, "symbolic-ref", "--quiet", prefix + "HEAD")
     ref = ref.strip()
-    if rc or not ref.startswith(prefix) or ref == prefix + "HEAD":
-        return (f"run git remote set-branches {shown} '*' && git fetch {shown}, then git remote set-head {shown} --auto; "
-                "or pass a full clone with --repo")
-    rc, tip = core._git(root, "--no-replace-objects", "rev-parse", "--verify", ref + "^{commit}")
+    if not rc and ref.startswith(prefix) and ref != prefix + "HEAD":
+        rc, tip = core._git(root, "--no-replace-objects", "rev-parse", "--verify", ref + "^{commit}")
+    else:
+        rc, tip = 1, ""
     if rc or not core.COMMIT_SHA.fullmatch(tip.strip()):
-        return (f"run git remote set-branches {shown} '*' && git fetch {shown}, then git remote set-head {shown} --auto; "
-                "or pass a full clone with --repo")
+        fetch_rc, fetch_specs = core._git(root, "config", "--get-all", f"remote.{remote}.fetch")
+        single_branch = not fetch_rc and bool(fetch_specs.strip()) and not any(
+            "*" in spec.partition(":")[0] for spec in fetch_specs.splitlines())
+        if single_branch:
+            return (f"remotes: {remote_list}; run git remote set-branches --add {shown} '*' && git fetch {shown}, "
+                    f"then git remote set-head {shown} --auto; rerun the same prod-check with --remote {shown}")
+        return f"remotes: {remote_list}; run git remote set-head {shown} --auto; rerun the same prod-check with --remote {shown}"
     commit = core._review_commit(root, revision)
     if commit and core._git(root, "--no-replace-objects", "merge-base", "--is-ancestor", commit, tip.strip())[0] == 0:
         return None

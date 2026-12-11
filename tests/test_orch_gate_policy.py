@@ -35,7 +35,10 @@ class TestGatePolicy(GateTelemetryFixture, unittest.TestCase):
         git("remote", "add", "upstream", "https://example.invalid/repo.git")
         git("update-ref", "refs/remotes/upstream/main", "HEAD")
         git("symbolic-ref", "refs/remotes/upstream/HEAD", "refs/remotes/upstream/main")
-        self.cli("prod-check", "--target", "prod.example", "--landed")
+        out = self.cli("prod-check", "--target", "prod.example", "--landed", rc=3)
+        self.assertIn("upstream", out)
+        self.assertIn("--remote <name>", out)
+        self.cli("prod-check", "--target", "prod.example", "--landed", "--remote", "upstream")
 
     def test_origin_without_default_does_not_fall_back_to_another_remote(self):
         def git(*args):
@@ -61,8 +64,8 @@ class TestGatePolicy(GateTelemetryFixture, unittest.TestCase):
         git("clone", "-q", "--single-branch", "-b", "topic", remote.as_uri(), str(checkout))
         (checkout / "AGENTS.md").write_text("## Orchestration\n- Prod: prod.example\n")
         args = ("prod-check", "--repo", str(checkout), "--target", "prod.example", "--landed", "--revision", canonical)
-        self.assertIn("git remote set-branches", self.cli(*args, rc=3))
-        git("remote", "set-branches", "origin", "*", cwd=checkout)
+        self.assertIn("git remote set-branches --add origin", self.cli(*args, rc=3))
+        git("remote", "set-branches", "--add", "origin", "*", cwd=checkout)
         git("fetch", "-q", "origin", cwd=checkout)
         git("remote", "set-head", "origin", "--auto", cwd=checkout)
         self.cli(*args)
@@ -90,7 +93,25 @@ class TestGatePolicy(GateTelemetryFixture, unittest.TestCase):
         self.assertIn("Git checkout", out)
         subprocess.run(["git", "remote", "remove", "origin"], cwd=self.root, check=True, capture_output=True)
         out = self.cli("prod-check", "--target", "prod.example", "--landed", rc=3)
-        self.assertIn("add a Git remote", out)
+        self.assertIn("git remote add", out)
+
+    def test_fork_is_not_inferred_when_only_fork_has_remote_head(self):
+        def git(*args, cwd=None):
+            return subprocess.run(["git", *args], cwd=cwd or self.root, check=True, capture_output=True, text=True).stdout.strip()
+        canonical = self.root / "canonical.git"
+        fork = self.root / "fork.git"
+        checkout = self.root / "fork-checkout"
+        git("clone", "-q", "--bare", str(self.root), str(canonical))
+        git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "fork-only")
+        git("clone", "-q", "--bare", str(self.root), str(fork))
+        git("clone", "-q", "-o", "fork", str(fork), str(checkout))
+        git("remote", "add", "upstream", str(canonical), cwd=checkout)
+        (checkout / "AGENTS.md").write_text("## Orchestration\n- Prod: prod.example\n")
+        args = ("prod-check", "--repo", str(checkout), "--target", "prod.example", "--landed")
+        out = self.cli(*args, rc=3)
+        self.assertIn("fork", out)
+        self.assertIn("upstream", out)
+        self.assertIn("--remote <name>", out)
 
     def test_fork_only_commit_is_not_landed_on_origin(self):
         def git(*args):
@@ -119,6 +140,8 @@ class TestGatePolicy(GateTelemetryFixture, unittest.TestCase):
         self.cli("prod-check", "--target", "prod.example", "--landed", "--remote", "origin", rc=3)
         git("checkout", "-q", "--detach", "HEAD^")
         git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "fork")
+        git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.cli("prod-check", "--target", "prod.example", "--landed", "--remote", "origin")
         self.cli("prod-check", "--target", "prod.example", "--landed", "--remote", "upstream", rc=3)
         self.cli("prod-check", "--target", "prod.example", "--landed", "--remote", "upstream", "--revision", canonical)
 
@@ -142,7 +165,8 @@ class TestGatePolicy(GateTelemetryFixture, unittest.TestCase):
     def test_missing_default_ref_names_single_branch_recovery(self):
         subprocess.run(["git", "symbolic-ref", "--delete", "refs/remotes/origin/HEAD"], cwd=self.root, check=True)
         out = self.cli("prod-check", "--target", "prod.example", "--landed", rc=3)
-        self.assertIn("git remote set-branches", out)
+        self.assertIn("git remote set-head origin --auto", out)
+        self.assertNotIn("set-branches", out)
 
     def test_duplicate_conversations_field_still_holds(self):
         with (self.root / "AGENTS.md").open("a") as policy:
