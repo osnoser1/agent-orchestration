@@ -1,5 +1,13 @@
 # Orchestrator changelog
 
+## 0.70.3
+
+- Report duplicate provider IDs before editing follow-ups or scheduling Codex timers.
+- Also hold `history` (except `--gates`), `history --usage`, `snapshot`, `rebalance`, `schedule-codex tick` without `--calendar`, and `ledger-check` when it reads the checkout's policy, while that policy exists but cannot be read; each names `policy --check --repo-dir <dir>`.
+- Reject malformed active harness overlays before granting retro cap exemptions.
+- Honor the policy of a selected subdirectory checkout (`--repo-dir`, `--repo` or a launch spec's `repo:`) in `policy`, `launch` and the other project option readers, falling back to the repository root; without a selected checkout, commands keep using the root policy, and the `prod-check` repair action names the checkout to check.
+- Hold commands that apply the selected checkout's project options (`launch`, `select`, `tick`, `board`, `item`, `plan`, `decide`, `report`, `failure`, and `review-round` for the local repository) when that policy exists but cannot be read, and name `policy --check --repo-dir <dir>`; `log` still records ledger rows, and `land-check`, `prod-check` and `defer` still record gate telemetry. Use the selected subdirectory policy in `failure` and `review-round`.
+
 ## 0.70.2
 
 - Reject malformed overlay retro settings before granting a cap exemption.
