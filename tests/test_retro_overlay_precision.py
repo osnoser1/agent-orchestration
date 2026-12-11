@@ -184,6 +184,9 @@ class TestRetroOverlayPrecision(_OrchCliFixture):
                   "['it''s [', x]")),
             "  demo: {preferences: {retro: {cap_exempt_severity: critical}}}\n"
             "  other:\n    topics: [don't]\n    models: {demo: 1}\n",
+            *("  demo: {preferences: {retro: {cap_exempt_severity: critical}}}\n"
+              f"  other:\n    topics: [{value},\n      ordinary]\n" for value in (
+                  '"demo: harmless text"', "'demo: it''s text'", '!!str "demo: x"', '"say \\"demo: x\\""')),
             "  demo: {preferences: {retro: {cap_exempt_severity: critical}}}\n"
             "  other: {preferences: {topics: [don't]}}\n  third: {preferences: {language: en}}\n",
             "  demo: {preferences: {retro: {cap_exempt_severity: critical}}}\n"
