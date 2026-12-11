@@ -160,6 +160,9 @@ def _overlay_contains_key(value, key):
 def _discarded_overlay_key(assets, path):
     value = assets
     for key in path:
+        if isinstance(value, list) and isinstance(key, int) and 0 <= key < len(value):
+            value = value[key]
+            continue
         if not isinstance(value, dict) or key not in value:
             return key
         value = value[key]
@@ -167,14 +170,16 @@ def _discarded_overlay_key(assets, path):
 
 
 def _retro_asset_structure(core, assets, diagnostics, *, active_only):
+    names = (core._CURRENT_HARNESS,) if active_only else core._map(assets.get("harnesses"))
     for issue, path in diagnostics:
         discarded = _discarded_overlay_key(assets, path)
         ambiguous = (issue == "invalid indentation" and path[0] == "harnesses"
                      and isinstance(discarded, str)
                      and (discarded.lstrip().startswith(("{", "[", "- {"))
-                          or (core._CURRENT_HARNESS and re.search(
-                              r"(?<![\w.-])" + re.escape(core._CURRENT_HARNESS)
-                              + r"(?=\.(?:preferences|retro)(?:\.|[^\w.-]|$)|[^\w.-]|$)", discarded))))
+                          or any(name and re.search(
+                              r"(?<![\w.-])(?:harnesses\.)?" + re.escape(name)
+                              + r"(?=\.(?:preferences|retro|retros|cap_exempt_severity)(?:\.|[^\w.-]|$)|[^\w.-]|$)", discarded)
+                                 for name in names if isinstance(name, str))))
         if (active_only and path[0] == "harnesses" and len(path) > 1 and path[1] != core._CURRENT_HARNESS
                 and not (issue == "invalid indentation" and (
                     not isinstance(_diagnostic_subtree(assets, path[:2]), dict) or path[1] == "preferences"
@@ -182,7 +187,8 @@ def _retro_asset_structure(core, assets, diagnostics, *, active_only):
                     or _retro_setting_key(path[1]) or core._CURRENT_HARNESS in path[2:]))):
             continue
         if (ambiguous or (path[0] == "harnesses" and len(path) > 1 and path[1] == core._CURRENT_HARNESS)
-                or _retro_asset_path(path) or (issue == "invalid indentation" and
+                or _retro_asset_path(path) or (issue == "unsupported flow map" and
+                _contains_retro_setting(_diagnostic_subtree(assets, path[:-1]))) or (issue == "invalid indentation" and
                 (any(_retro_setting_key(key) for key in path) or
                  _contains_retro_setting(_diagnostic_subtree(assets, path))))):
             field = ".".join(map(str, path))
@@ -191,6 +197,11 @@ def _retro_asset_structure(core, assets, diagnostics, *, active_only):
         return "write harnesses as a map"
     current = core._CURRENT_HARNESS
     if current and "harnesses" in assets:
+        for name in core._map(harnesses):
+            if isinstance(name, str) and name.startswith(current + "."):
+                suffix = name[len(current) + 1:].split(".", 1)[0]
+                if suffix in ("preferences", "retro", "retros", "cap_exempt_severity"):
+                    return f"move dotted harness key harnesses.{name} into nested mappings"
         if current in assets or any(
             name != current and _overlay_contains_key(scope, current) for name, scope in core._map(harnesses).items()
         ):

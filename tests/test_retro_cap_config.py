@@ -342,6 +342,49 @@ class TestRetroCapConfig(_OrchCliFixture):
                         self.assert_rejected(("--harness", "demo", *args), flags,
                                              "invalid indentation", "check --assets")
 
+    def test_new_malformed_overlay_forms_cannot_exempt(self):
+        forms = (
+            *((line, "harnesses:\n  demo: {preferences: {retro: {cap_exempt_severity: critical}}}\n"
+               "  other:\n    items:\n      - name: first\n          " + line + "\n", "invalid indentation")
+              for line in (
+                  "demo.preferences.retro: {cap_exempt_severity: off}",
+                  "demo.preferences.retro.cap_exempt_severity: off",
+                  "demo.preferences: {retro: {cap_exempt_severity: off}}",
+                  "demo.retro: {cap_exempt_severity: off}",
+                  "- demo: {preferences: {retro: {cap_exempt_severity: off}}}",
+                  '- "demo": {preferences: {retro: {cap_exempt_severity: off}}}',
+                  "{demo: {preferences: {retro: {cap_exempt_severity: off}}}}",
+                  "- {demo: {preferences: {retro: {cap_exempt_severity: off}}}}",
+                  "[{demo: {preferences: {retro: {cap_exempt_severity: off}}}}]",
+              )),
+            ("preferences list", "harnesses:\n  demo:\n    preferences:\n"
+             "      approved_fast:\n        - name: first\n"
+             "            retro: {cap_exempt_severity: off}\n", "invalid indentation"),
+            *((line, "harnesses:\n  demo: {preferences: {retro: {cap_exempt_severity: critical}}}\n"
+               "  other:\n    a: 1\n      " + line + "\n", line.split(":")[0]) for line in (
+                "harnesses.demo: {}", "harnesses.demo.preferences.retro: {}",
+                "demo.cap_exempt_severity: off", "demo.retros: {}")),
+            *((line, "harnesses:\n  demo: {preferences: {retro: {cap_exempt_severity: critical}}}\n"
+               "  " + line + "\n", line.split(":")[0]) for line in (
+                "demo.preferences: {retro: {cap_exempt_severity: off}}",
+                "demo.retro: {cap_exempt_severity: off}",
+                "demo.preferences.retro.cap_exempt_severity: off")),
+            ("other preferences list", "harnesses:\n  demo: {preferences: {retro: {cap_exempt_severity: critical}}}\n"
+             "  other:\n    preferences:\n      approved_fast:\n        - name: first\n"
+             "            demo.preferences.retro: {cap_exempt_severity: off}\n", "approved_fast"),
+            ("flow map", "harnesses:\n  demo:\n    preferences:\n"
+             "      {retro: {cap_exempt_severity: off}}\n", "retro"),
+        )
+        for name, overlay, line in forms:
+            with self.subTest(form=name):
+                self.assets.write_text("version: 1\npreferences: {retro: {max_groups_per_day: 1}}\n" + overlay,
+                                       encoding="utf-8")
+                args, flags = self.commands()[0]
+                self.assertIn(line, self.cli(*args, flags=flags, want=1))
+                for args, flags in self.commands()[2:]:
+                    with self.subTest(command=args):
+                        self.assert_rejected(("--harness", "demo", *args), flags, "check --assets")
+
     def test_dotted_inactive_overlay_does_not_block_exemption(self):
         for inactive in ('demo.v2', 'demo.nightly'):
             with self.subTest(inactive=inactive):
@@ -377,6 +420,7 @@ class TestRetroCapConfig(_OrchCliFixture):
             "preference: {retro: {cap_exempt_severity: off}}",
             "preferences: {retro: {cap_exempt_severity: off, cap_exempt_severity: critical}}",
             "preferences:\n      retro: {}\n        cap_exempt_severity: off",
+            "preferences:\n      {retro: {cap_exempt_severity: off}}",
         ):
             with self.subTest(content=content):
                 self.assets.write_text(f"version: 1\nharnesses:\n  inactive:\n    {content}\n", encoding="utf-8")
