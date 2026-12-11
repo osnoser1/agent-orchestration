@@ -1,5 +1,9 @@
 # Orchestrator changelog
 
+## 0.70.7
+
+- Exclude only the affected provider when its `policy`, `groups` or group `models` cannot be read, so `select` can still dispatch a healthy provider, and name the reason in the selection note (with `--full` for reviewers).
+
 ## 0.70.6
 
 - Preserve retro cap exemptions for unrelated inactive overlay lines, withhold them for `harnesses.`-prefixed keys naming the active harness, and improve `check` diagnostics for malformed flow maps and dotted keys, including flow key paths and line numbers and repairs without an active harness.
