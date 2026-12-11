@@ -297,7 +297,12 @@ def _log_repo(core, a, aliases, root=None):
     if explicit := core._opt_str(a, "repo"):
         return core._alias_repo(core._repo_key(explicit), aliases)
     root = os.path.abspath(root) if root else core._default_repo_dir()
-    if named := core._project_options(root).get("Repo-name"):
+    try:
+        named = core._project_options(root).get("Repo-name")
+    except core._policy_module.PolicyReadError:
+        # Telemetry still needs a repo key when the policy cannot be read; the caller's gate holds.
+        named = None
+    if named:
         return core._alias_repo(named, aliases)
     rc, remote = core._git(root, "config", "--get", "remote.origin.url")
     if rc == 0:
@@ -356,7 +361,10 @@ def _log_retro_row(core, a, event, now, ledger_path, root):
         core._action("rerun log with --component project or --component skill:<lowercase-skill-name>")
         return 1
     entry["component"] = component
-    project = core._map(core._project_options(root).get("Ledger")) if repo == local_repo else {}
+    try:
+        project = core._map(core._project_options(root).get("Ledger")) if repo == local_repo else {}
+    except core._policy_module.PolicyReadError:
+        project = {}  # Ledger rows are still recorded with the skill's friction defaults.
     default_cat, default_sev = core._friction_defaults(assets, project)
     cat, sev = core._opt_str(a, "category"), core._opt_str(a, "severity")
     defaults = []

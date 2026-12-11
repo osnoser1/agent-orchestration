@@ -70,6 +70,19 @@ class PolicyReadErrorsCLI(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn(f'policy --check --repo-dir {self.root}', result.stdout)
 
+    def test_unreadable_policy_keeps_gate_telemetry(self):
+        import json
+        import os
+        policy = self.root / 'AGENTS.md'
+        policy.chmod(0)
+        self.addCleanup(policy.chmod, 0o644)
+        result = self.cli('land-check', '--repo-dir', self.root, '--ref', 'ITEM-1', '--risk', 'low')
+        self.assertIn('hold landing; make repo policy readable', result.stdout)
+        self.assertNotIn('gate telemetry could not be recorded', result.stdout + result.stderr)
+        ledger = Path(os.environ['HOME']) / '.config/agent-orchestration/ledger.jsonl'
+        rows = [json.loads(line) for line in ledger.read_text().splitlines()]
+        self.assertIn(('land-check', 'policy-unreadable'), [(r.get('gate'), r.get('reason')) for r in rows])
+
     def test_latin1_agents_without_section_and_missing_policy_do_not_hold(self):
         (self.root / 'AGENTS.md').write_bytes(b'# Caf\xe9\n')
         for sub_policy in (False, True):
