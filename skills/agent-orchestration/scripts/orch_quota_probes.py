@@ -195,13 +195,65 @@ def _hhmmz(core, ts):
     return core.datetime.fromtimestamp(ts, timezone.utc).strftime("%H:%MZ")
 
 
-def _usage_sample(active, observed_at):
+def _usage_sample(active, observed_at, *, spend_precision=False):
     windows = [
-        {"used_percent": _fmt_pct(w["used_percent"]), "window": w["window"], "resets_at": w["resets_at"], "observed_at": observed_at}
+        {**w, "used_percent": w["used_percent"] if spend_precision and w["window"] in ("monthly", "daily", "weekly") else _fmt_pct(w["used_percent"]), "observed_at": observed_at}
         for w in active
     ]
-    summary = max(windows, key=lambda w: (w["used_percent"], w["resets_at"] or ""))
+    summary = max((w for w in windows if not w.get("informational")), key=lambda w: (w["used_percent"], w["resets_at"] or ""))
     return {**summary, "windows": windows}
+
+
+def _claude_spend_windows(body, active):
+    extra = body.get("extra_usage") if isinstance(body.get("extra_usage"), dict) else {}
+    spend = body.get("spend") if isinstance(body.get("spend"), dict) else {}
+    if extra.get("is_enabled") is True or spend.get("enabled") is True:
+        pct = next((value for value in (extra.get("utilization"), spend.get("percent"))
+                    if isinstance(value, (int, float)) and not isinstance(value, bool) and isfinite(value)), None)
+        if pct is None and extra.get("spend_limit_reached") is True:
+            pct = 100
+        informational = any(isinstance(body.get(key), dict) for key in ("five_hour", "seven_day"))
+        if pct is not None:
+            cap = {"used_percent": float(pct), "window": "monthly", "resets_at": None}
+            if informational:
+                cap["informational"] = True
+            if extra.get("spend_limit_reached") is True:
+                cap["status"] = "exhausted"
+            active.append(cap)
+        for name in ("daily", "weekly"):
+            sub = extra.get(name)
+            if not isinstance(sub, dict):
+                continue
+            used = sub.get("utilization")
+            if not (isinstance(used, (int, float)) and not isinstance(used, bool) and isfinite(used)):
+                used = 100 if sub.get("spend_limit_reached") is True else None
+            if used is not None:
+                cap = {"used_percent": float(used), "window": name, "resets_at": None}
+                if informational:
+                    cap["informational"] = True
+                if sub.get("spend_limit_reached") is True:
+                    cap["status"] = "exhausted"
+                active.append(cap)
+
+    return extra, spend
+
+
+def _claude_spend_note(extra, spend):
+    if extra.get("is_enabled") is True or spend.get("enabled") is True:
+        currency = extra.get("currency") or spend.get("currency")
+        amounts = []
+        for label, key in (("used", "used"), ("limit", "limit")):
+            value = spend.get(key)
+            if isinstance(value, dict) and isinstance(value.get("amount_minor"), (int, float)) and isinstance(value.get("exponent"), int) and not isinstance(value.get("exponent"), bool) and 0 <= value["exponent"] <= 6:
+                amounts.append(f"{label} {value['amount_minor'] / 10 ** value['exponent']:.{value['exponent']}f}")
+            elif extra.get("used_credits" if key == "used" else "monthly_limit") is not None:
+                raw = extra["used_credits" if key == "used" else "monthly_limit"]
+                places = extra.get("decimal_places")
+                if isinstance(raw, (int, float)) and isinstance(places, int) and 0 <= places <= 6:
+                    amounts.append(f"{label} {raw / 10 ** places:.{places}f}")
+        if amounts:
+            return f"{currency or 'currency unspecified'}: {', '.join(amounts)}"
+    return None
 
 
 def probe_claude(core, cfg, now):
@@ -284,10 +336,17 @@ def probe_claude(core, cfg, now):
             }
         )
 
-    if not active:
+    extra, spend = _claude_spend_windows(body, active)
+
+    if not any(not w.get("informational") for w in active):
         return None, "unverified (no active usage windows returned)"
 
-    result = _usage_sample(active, now.astimezone(timezone.utc).isoformat(timespec="seconds"))
+    result = _usage_sample(active, now.astimezone(timezone.utc).isoformat(timespec="seconds"), spend_precision=True)
+    result["spend_observed"] = extra.get("is_enabled") is True or spend.get("enabled") is True
+    note = _claude_spend_note(extra, spend)
+    if note:
+        result["status_note"] = note
+
     if cpath:
         _usage_cache_write(cpath, {"result": result, "fetched_at": ts, "backoff_until": 0})
     return result, None

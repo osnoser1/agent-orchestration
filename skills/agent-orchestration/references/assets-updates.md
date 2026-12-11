@@ -23,6 +23,8 @@ On quota exhaustion, follow the action from `orch.py exhaust` or `orch.py select
 
 To record manually observed quota, enter `used_percent`, `window`, `resets_at`, and `observed_at` per window in `windows`. Use a known duration such as `5h`, `daily`, `7d`, or `monthly`. For a single window, the provider or group fields also work. Set `observed_at` to the time of the provider’s utilization reading.
 
+Claude spend-cap probes record a monthly window and any daily or weekly sub-caps. When standard windows are present, spend windows are informational and do not affect eligibility or pacing. When the response has no reset time, the window has no `resets_at`. Set the optional provider `resets_day` to a day from 1 through 31 to record a known monthly reset day in its spend note; it has no default and does not invent a reset time.
+
 ## Approval windows
 
 Use a target string or a map with `target` and optional `until`. For a fixed deadline, use an ISO 8601 timestamp with an offset. Use `reset` or a window selector like `reset:7d` for a quota-window grant. Run `orch.py check` and follow its final line, then run `orch.py probe`. Keep the provider's persistent default at standard speed and [verify the dispatch](harnesses.md#verify-dispatch) against the active grants.
