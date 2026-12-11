@@ -1,5 +1,7 @@
 """Validate the catalog and assets used by the check command."""
 
+import re
+
 
 def _catalog_quirk_errors(core, c, errs):
     if "quirks" in c:
@@ -147,20 +149,55 @@ def _diagnostic_subtree(assets, path):
     return value
 
 
+def _overlay_contains_key(value, key):
+    if isinstance(value, dict):
+        return key in value
+    if isinstance(value, list):
+        return any(_overlay_contains_key(child, key) for child in value)
+    return False
+
+
+def _discarded_overlay_key(assets, path):
+    value = assets
+    for key in path:
+        if not isinstance(value, dict) or key not in value:
+            return key
+        value = value[key]
+    return path[-1]
+
+
 def _retro_asset_structure(core, assets, diagnostics, *, active_only):
     for issue, path in diagnostics:
+        discarded = _discarded_overlay_key(assets, path)
+        ambiguous = (issue == "invalid indentation" and path[0] == "harnesses"
+                     and isinstance(discarded, str)
+                     and (discarded.lstrip().startswith(("{", "[", "- {"))
+                          or (core._CURRENT_HARNESS and re.search(
+                              r"(?<![\w.-])" + re.escape(core._CURRENT_HARNESS)
+                              + r"(?=\.(?:preferences|retro)(?:\.|[^\w.-]|$)|[^\w.-]|$)", discarded))))
         if (active_only and path[0] == "harnesses" and len(path) > 1 and path[1] != core._CURRENT_HARNESS
                 and not (issue == "invalid indentation" and (
                     not isinstance(_diagnostic_subtree(assets, path[:2]), dict) or path[1] == "preferences"
+                    or ambiguous
                     or _retro_setting_key(path[1]) or core._CURRENT_HARNESS in path[2:]))):
             continue
-        if (_retro_asset_path(path) or (issue == "invalid indentation" and
+        if (ambiguous or (path[0] == "harnesses" and len(path) > 1 and path[1] == core._CURRENT_HARNESS)
+                or _retro_asset_path(path) or (issue == "invalid indentation" and
                 (any(_retro_setting_key(key) for key in path) or
                  _contains_retro_setting(_diagnostic_subtree(assets, path))))):
             field = ".".join(map(str, path))
             return f"fix {issue} at {field}"
     if (harnesses := assets.get("harnesses")) is not None and not isinstance(harnesses, dict):
         return "write harnesses as a map"
+    current = core._CURRENT_HARNESS
+    if current and "harnesses" in assets:
+        if current in assets or any(
+            name != current and _overlay_contains_key(scope, current) for name, scope in core._map(harnesses).items()
+        ):
+            return f"place {current} directly under harnesses"
+        if any(name == "preferences" and _misplaced_retro_setting(core._map(scope), "harnesses.preferences.")
+               for name, scope in core._map(harnesses).items()):
+            return "place preferences under a harness"
     scopes = [("", assets)]
     scopes.extend((f"harnesses.{name}.", overlay) for name, overlay in core._map(harnesses).items()
                   if not active_only or name == core._CURRENT_HARNESS)
@@ -174,6 +211,12 @@ def _retro_asset_structure(core, assets, diagnostics, *, active_only):
         if repair := (_misplaced_retro_setting(scope, prefix)
                       or _misplaced_retro_setting(core._map(preferences), f"{prefix}preferences.", preferences=True)):
             return repair
+    if active_only and current in core._map(harnesses):
+        harness = core._harness_config()
+        provider_ids = {pool["id"] for pool in harness._pool_rows(assets)}
+        errors = harness.overlay_issues({"harnesses": {current: harnesses[current]}}, provider_ids)
+        if errors:
+            return f"fix {errors[0]}"
     return None
 
 

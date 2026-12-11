@@ -394,6 +394,25 @@ def _duplicate_probe_notes(pools):
     return notes
 
 
+def overlay_issues(assets, provider_ids):
+    """Validate harness overlays against canonical provider IDs."""
+    errors = []
+    for harness, scope in _section(assets, "harnesses", "assets", errors).items():
+        if not isinstance(harness, str) or not _HARNESS_ID.fullmatch(harness):
+            errors.append("assets harnesses: expected a harness ID as a key")
+            continue
+        path = f"assets harnesses.{harness}"
+        if not isinstance(scope, dict):
+            errors.append(f"{path}: must be a map")
+            continue
+        _unknown_fields(scope, _OVERLAY_KEYS, path, errors)
+        _provider_overrides(scope, provider_ids, path, errors)
+        _preferences(scope, path, errors)
+        _routines(scope, path, errors)
+        _adapters(scope, path, errors)
+    return errors
+
+
 def configuration_issues(assets):
     """Return errors and non-blocking notes about harness settings without probing any account."""
     assets = _map(assets)
@@ -415,19 +434,7 @@ def configuration_issues(assets):
             if alias in local_aliases and len(options) > 1:
                 errors.append(f"{path}: {alias!r} points to more than one shared pool")
 
-    for harness, scope in _section(assets, "harnesses", "assets", errors).items():
-        if not isinstance(harness, str) or not _HARNESS_ID.fullmatch(harness):
-            errors.append("assets harnesses: expected a harness ID as a key")
-            continue
-        path = f"assets harnesses.{harness}"
-        if not isinstance(scope, dict):
-            errors.append(f"{path}: must be a map")
-            continue
-        _unknown_fields(scope, _OVERLAY_KEYS, path, errors)
-        _provider_overrides(scope, provider_ids, path, errors)
-        _preferences(scope, path, errors)
-        _routines(scope, path, errors)
-        _adapters(scope, path, errors)
+    errors.extend(overlay_issues(assets, provider_ids))
     notes = _duplicate_probe_notes(pools)
     for pool in pools:
         seen = {}
