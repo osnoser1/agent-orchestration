@@ -99,12 +99,15 @@ def _parse_typed_policy(core, key, raw, errors, invalid_fields, retro_unknown_op
     return None
 
 
+def _high_risk_glob_candidates(core, fields):
+    return [item for item in core._policy_parser_module._split_policy_items(fields.get("High risk", ""))
+            if (not any(c.isspace() for c in item) and not any(c in item for c in ":,{}")
+                and not core.POLICY_LINK_RE.search(item))]
+
+
 def _path_glob_errors(core, fields):
     candidates = []
-    for item in core._policy_parser_module._split_policy_items(fields.get("High risk", "")):
-        if (not any(c.isspace() for c in item) and not any(c in item for c in ":,{}")
-                and not core.POLICY_LINK_RE.search(item)):
-            candidates.append(("High risk", item))
+    candidates.extend(("High risk", item) for item in _high_risk_glob_candidates(core, fields))
     for item in core._policy_parser_module._split_policy_items(fields.get("Review-skip", "")):
         if "->" in item:
             candidates.append(("Review-skip", item.split("->", 1)[1].strip()))
@@ -116,20 +119,26 @@ def _path_glob_errors(core, fields):
         pass
     errors = [f"{field}: {glob!r}: {reason}" for field, glob in candidates
               if (reason := core._policy_parser_module._path_glob_error(glob))]
-    for field in ("High risk", "Prod"):
-        for item in core._policy_parser_module._split_policy_items(fields.get(field, "")):
-            if field == "High risk" and item.startswith("./"):
-                errors.append(f"{field}: {item!r}: leading ./ is ambiguous")
-            if field == "Prod" and core._policy_parser_module._negated_glob_class(item):
-                errors.append(f"{field}: {item!r}: negated character class; list the allowed characters instead")
+    for item in _high_risk_glob_candidates(core, fields):
+        if item.startswith("./") and not core._policy_parser_module._path_glob_error(item):
+            errors.append(f"High risk: {item!r}: leading ./ is ambiguous")
+    for item in core._policy_parser_module._split_policy_items(fields.get("Prod", "")):
+        if core._policy_parser_module._negated_glob_class(item):
+            errors.append(f"Prod: {item!r}: negated character class; list the allowed characters instead")
     return errors
 
 
 def _glob_repair_actions(core, fields, source):
     actions = []
-    for item in core._policy_parser_module._split_policy_items(fields.get("High risk", "")):
+    for item in _high_risk_glob_candidates(core, fields):
         if item.startswith("./"):
-            actions.append(f"in {source}, replace High risk {item!r} with {item.removeprefix('./')!r}")
+            normalized = item
+            while normalized.startswith("./"):
+                normalized = normalized[2:]
+            if normalized:
+                actions.append(f"in {source}, replace High risk {item!r} with {normalized!r}")
+            else:
+                actions.append(f"in {source}, remove High risk entry {item!r}")
     for item in core._policy_parser_module._split_policy_items(fields.get("Prod", "")):
         if (group := core._policy_parser_module._negated_glob_class(item)):
             actions.append(f"in {source}, replace {group!r} in Prod {item!r}: list the allowed characters instead")
