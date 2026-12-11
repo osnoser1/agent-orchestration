@@ -58,3 +58,19 @@ class TestReleaseUnreadableFiles(unittest.TestCase):
         self.assertIn(".claude-plugin/plugin.json cannot be read as UTF-8", "\n".join(lines))
         self.assertFalse(any(call[:2] in (("git", "commit"), ("git", "push"), ("git", "tag"),
                                           ("gh", "release")) for call in calls))
+
+    def test_non_utf8_skill_scripts_block_check_and_release(self):
+        for rel in (repo.ORCH_ENTRY, repo.ORCH_SCRIPTS + "orch_core.py", "tools/repo.py"):
+            with self.subTest(path=rel):
+                root, _ = self.prepare(fragments=((repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT),))
+                Path(root, rel).write_bytes(b"\xff")
+                lines = []
+                self.assertEqual(repo.cmd_check(root, None, out=lines.append), 1)
+                self.assertIn(rel, "\n".join(lines))
+                self.assertIn("action:", "\n".join(lines))
+                rc, lines, calls = self.run_release(root, publish=True)
+                self.assertEqual(rc, 1, lines)
+                self.assertIn(rel, "\n".join(lines))
+                self.assertIn("action:", "\n".join(lines))
+                self.assertFalse(any(call[:2] in (("git", "commit"), ("git", "push"), ("git", "tag"),
+                                                  ("gh", "release")) for call in calls))
