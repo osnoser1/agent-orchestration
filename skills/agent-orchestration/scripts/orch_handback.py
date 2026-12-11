@@ -74,7 +74,7 @@ def _attribution_candidate(core, row, now, hours):
     return stamp is not None and 0 <= (now - stamp).total_seconds() <= hours * 3600
 
 
-def resolve(core, a, path, repo, aliases, root, *, now, hours):
+def resolve(core, a, path, repo, aliases, root, *, now, hours, catalog=None):
     """Infer missing fields from one active receipt in the relevant repository."""
     raw_ref = core._opt_str(a, "ref")
     ref = core._review_checkout_ref(root, raw_ref) if raw_ref else None
@@ -84,7 +84,6 @@ def resolve(core, a, path, repo, aliases, root, *, now, hours):
     effective = raw_effective if core._parse_pme(raw_effective, allow_slash=True) else None
     active, matching_run = {}, {}
     recent, latest_dispatch, latest_selection = {}, {}, {}
-    catalog = None
     for _, row in core._ledger_entries(path):
         item = row.get("ref")
         if (not isinstance(item, str) or not item or (ref and item not in (ref, raw_ref.strip()))
@@ -115,7 +114,7 @@ def resolve(core, a, path, repo, aliases, root, *, now, hours):
         if event == "complete":
             if row_run:
                 active.pop((item, row_run), None)
-                if row.get("outcome") == "incomplete":
+                if row.get("outcome") in core.HANDBACK_OUTCOMES:
                     recent[(item, _rung(core, row))] = row
                     if row_run == run:
                         matching_run[(item, row_run)] = {**matching_run.get((item, row_run), {}), **row}
@@ -154,9 +153,9 @@ def resolve(core, a, path, repo, aliases, root, *, now, hours):
     return ref or None, run, effective, receipt or recent.get((ref, effective), {})
 
 
-def log_command(core, a, repo, ref, run, effective):
+def log_command(core, a, repo, ref, run, effective, outcome):
     return core._orch_command(
-        a, "log", "--event", "complete", "--role", "implementer", "--outcome", "incomplete",
+        a, "log", "--event", "complete", "--role", "implementer", "--outcome", outcome,
         "--ref", ref or "<item-ref>", "--run-id", run or "<run-id>", "--effective", effective or "<provider:model@effort>",
         "--repo", repo or "<repo>", preserve=("assets", "catalog", "ledger", "repo_dir", "now"),
     )
@@ -186,25 +185,40 @@ def report_invalid_values(core, a):
     return invalid
 
 
+def _handback_catalogs(core, status, path, assets_path):
+    if status != "blocked":
+        return None, None
+    try:
+        catalog = core.load_catalog_with_local(path, assets_path)
+    except (OSError, ValueError) as exc:
+        print(f"advisory: rung threshold unavailable ({path!r}: {type(exc).__name__})")
+        return None, {"models": []}
+    return catalog, catalog
+
+
 def handback_cmd(core, a):
     core._begin(a)
-    rerun = core._orch_command(
-        a, "handback", "--report", a.report, "--ref", a.ref, *(["--expect-pr"] if a.expect_pr else []),
-        preserve=("repo", "repo_dir", "run_id", "effective", "candidates", "assets", "catalog", "ledger", "now"),
-    )
+
+    def rerun(*flags):
+        return core._orch_command(
+            a, "handback", "--report", a.report, "--ref", a.ref, *(["--expect-pr"] if a.expect_pr else []), *flags,
+            preserve=("repo", "repo_dir", "run_id", "effective", "candidates", "assets", "catalog", "ledger", "now"),
+        )
+
+    design_flags = ("--design-block",) if a.design_block else ()
     if not a.ref.strip() or not a.ref.isprintable():
-        core._action(f"replace --ref {a.ref!r} with the single-line selection ref in {rerun}")
+        core._action(f"replace --ref {a.ref!r} with the single-line selection ref in {rerun(*design_flags)}")
         return 1
     try:
         report = Path(a.report).expanduser().read_text(encoding="utf-8", errors="replace")
     except OSError:
-        core._action(f"make {a.report!r} a readable report and rerun {rerun}")
+        core._action(f"make {a.report!r} a readable report and rerun {rerun(*design_flags)}")
         return 1
 
     ap = a.assets or core.def_assets()
     path = a.ledger or core.def_ledger(ap)
     if a.repo_dir and not Path(a.repo_dir).expanduser().is_dir():
-        core._action(f"set --repo-dir to the existing checkout in {rerun}")
+        core._action(f"set --repo-dir to the existing checkout in {rerun(*design_flags)}")
         return 1
     root = core._default_repo_dir(a.repo_dir)
     assets = core._assets_at(ap)
@@ -214,9 +228,13 @@ def handback_cmd(core, a):
     expected_repo = _expected_repo(core, a, root, repo) if a.expect_pr and not declared else None
     status = classify(report, a.expect_pr, expected_repo)
     print(f"handback: {status}")
+    if a.design_block and status != "blocked":
+        core._action(f"remove --design-block for the {status} report and run {rerun()}")
+        return 1
+    outcome = "blocked-design" if a.design_block else "incomplete"
     invalid = report_invalid_values(core, a)
     if status in ("done", "unknown") and invalid:
-        core._action(f"replace the invalid values and rerun {rerun}")
+        core._action(f"replace the invalid values and rerun {rerun()}")
         return 1
     if status == "done":
         core._action(f"review the delivery evidence for {a.ref}")
@@ -225,16 +243,44 @@ def handback_cmd(core, a):
         if declared == "escalate":
             core._action(f"use the implementer's escalation assessment at {a.report!r}:{line} (references/escalation.md)")
         else:
-            core._action(f"ask the implementer for a leading DONE, BLOCKED or INCOMPLETE status for {a.ref}, then rerun {rerun}")
+            core._action(f"ask the implementer for a leading DONE, BLOCKED or INCOMPLETE status for {a.ref}, then rerun {rerun()}")
         return 0
 
     now = core.get_now(a.now)
     handbacks = core._sibling_module("orch_dispatch_select")
     limit, hours = handbacks.early_handback_settings(core, assets)
-    ref, run, effective, receipt = resolve(core, a, path, repo, aliases, root, now=now, hours=hours)
-    command = log_command(core, a, repo, ref, run, effective)
+    catalog_path = a.catalog or core.DEF_CATALOG
+    catalog, receipt_catalog = _handback_catalogs(core, status, catalog_path, ap)
+    ref, run, effective, receipt = resolve(core, a, path, repo, aliases, root, now=now, hours=hours,
+                                          catalog=receipt_catalog)
+    if a.design_block:
+        missing = [flag for flag, value in (("--repo", repo), ("--ref", ref), ("--run-id", run),
+                                            ("--effective", effective)) if not value]
+        if missing:
+            core._action(f"supply {', '.join(missing)} and run {rerun(*design_flags)}")
+            return 1
+    command = log_command(core, a, repo, ref, run, effective, outcome)
     auto = core._process_option({}, "auto_classify", core._preference(assets, "handback.auto_classify"), True, core._BOOL)
-    if not (repo and ref and run and effective and auto):
+    recorded = bool(repo and ref and run and effective and auto)
+    if recorded:
+        log_args = core.argparse.Namespace(**(vars(a) | {
+            "repo": repo, "ref": ref, "run_id": run, "effective": effective, "role": "implementer",
+            "event": "complete", "outcome": outcome, "ui": False,
+            "complexity": receipt.get("complexity"), "risk": receipt.get("risk"),
+        }))
+        if core._sibling_module("orch_ledger_log").log_cmd(core, log_args, handback_report=True,
+                                                          catalog=receipt_catalog):
+            return 1
+
+    count = 0
+    if limit and effective and status != "blocked":
+        catalog = core.load_catalog_with_local(catalog_path, ap)
+    if limit and effective and catalog is not None:
+        resolver = core._catalog_model_resolver(catalog)
+        count = handbacks.scoped_handback_count(core, path, resolver, now, hours, assets=assets, limit=limit,
+                                               effective=effective, repo=repo, ref=core._ledger_ref_key(ref))
+
+    if not recorded:
         print(f"advisory: {a.ref}: " + ("complete the missing or ambiguous receipt fields" if auto
               else "preferences.handback.auto_classify is false; record this handback manually"))
         if status == "blocked":
@@ -242,26 +288,12 @@ def handback_cmd(core, a):
         core._action(command)
         return int(invalid)
 
-    log_args = core.argparse.Namespace(**(vars(a) | {
-        "repo": repo, "ref": ref, "run_id": run, "effective": effective, "role": "implementer",
-        "event": "complete", "outcome": "incomplete", "ui": False,
-        "complexity": receipt.get("complexity"), "risk": receipt.get("risk"),
-    }))
-    if core._sibling_module("orch_ledger_log").log_cmd(core, log_args, handback_report=True):
-        return 1
-
     escalate = _escalation_command(core, a, repo, ref, effective, receipt)
     if status == "blocked":
         print(f"advisory: run {escalate} if escalation is needed")
         core._action(f"read the blocker in {a.report!r}:{line}; then decide and continue, or run the escalation command above")
         return 0
 
-    count = 0
-    if limit:
-        catalog = core.load_catalog_with_local(a.catalog or core.DEF_CATALOG, ap)
-        resolver = core._catalog_model_resolver(catalog)
-        counts = core._early_handbacks(path, resolver, now, hours, repo=repo, ref=core._ledger_ref_key(ref))
-        count = counts.get(core._handback_rung(resolver, effective), 0)
     if handbacks.handback_limit_reached(count, limit):
         core._action(escalate)
         return 0

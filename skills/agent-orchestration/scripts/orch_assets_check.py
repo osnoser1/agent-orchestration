@@ -597,6 +597,7 @@ def _process_preference_errors(core, assets):
         ("select.measured_cost.min_items", core._preference(assets, "select.measured_cost.min_items"), core._POSITIVE_INT, "positive integer"),
         ("select.measured_cost.window_days", core._preference(assets, "select.measured_cost.window_days"), core._POSITIVE_INT, "positive integer"),
         ("handback.auto_classify", core._preference(assets, "handback.auto_classify"), core._BOOL, "boolean"),
+        ("select.count_design_blocks", core._preference(assets, "select.count_design_blocks"), core._BOOL, "boolean"),
         ("select.early_handback_limit", core._preference(assets, "select.early_handback_limit"), core._NONNEGATIVE_INT, "non-negative integer"),
         ("select.early_handback_window_hours", core._preference(assets, "select.early_handback_window_hours"), core._POSITIVE_INT, "positive integer"),
         ("refusal.patterns", core._preference(assets, "refusal.patterns"), core._valid_refusal_patterns, "map of selectors to non-empty regex lists"),

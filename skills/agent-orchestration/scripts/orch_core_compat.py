@@ -549,8 +549,6 @@ _EXPORTS = (
     ), (
         '_queue_short_reset',
         '_eval_select',
-        '_handback_rung',
-        '_early_handbacks',
         'select',
     )),
     ("_dispatch_check_module", "orch_dispatch_check", (

@@ -27,9 +27,9 @@ class HandbackTests(RetroWorkspace):
                             "--effort", effort, *args)
         self.assertEqual(rc, 0, out)
 
-    def handback(self, report, *flags, now=NOW):
+    def handback(self, report, *flags, now=NOW, ref="task"):
         self.report.write_text(report, encoding="utf-8")
-        rc, out = self.orch("handback", "--ref", "task", "--report", self.report,
+        rc, out = self.orch("handback", "--ref", ref, "--report", self.report,
                             "--candidates", self.candidates, *flags, now=now)
         self.assertEqual(rc, 0, out)
         return out, self.action(out)
@@ -111,6 +111,163 @@ class HandbackTests(RetroWorkspace):
             self.assertIn(f"--available {self.candidates}", out)
             self.assertNotIn(blocker, out)
         self.assertEqual([row["run_id"] for row in self.rows() if row["event"] == "complete"], ["first", "second"])
+
+    def test_design_blocks_count_only_when_enabled(self):
+        rung = self.rung.replace("@medium", "@high")
+        self.select("design", effort="high")
+        self.handback("STATUS: BLOCKED", "--design-block")
+        self.handback("STATUS: BLOCKED", "--design-block", "--run-id", "design")
+        self.assertEqual([row["outcome"] for row in self.rows() if row["event"] == "complete"],
+                         ["blocked-design"])
+        self.handback("STATUS: INCOMPLETE", "--run-id", "next", "--effective", rung)
+
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled):
+                self.assets.write_text(
+                    "providers: [{id: pool-a, policy: spend-first}, {id: pool-b, policy: preserve}]\n"
+                    + ("preferences: {select: {count_design_blocks: true}}\n" if enabled else ""),
+                    encoding="utf-8",
+                )
+                rc, out = self.orch("select", "--role", "implementer", "--complexity", "standard",
+                                    "--risk", "low", "--available", self.candidates)
+                self.assertEqual(rc, 0, out)
+                pool = "pool-b" if enabled else "pool-a"
+                self.assertTrue(self.action(out).startswith(f"dispatch {pool}/"), out)
+                rc, out = self.escalate_status(rung)
+                self.assertEqual(rc, 0, out)
+                self.assertIn("rerun select" if enabled else "continue (1 of 2)", self.action(out))
+
+    def test_reclassified_block_no_longer_counts(self):
+        self.assets.write_text(
+            "providers: [{id: pool-a, policy: spend-first}, {id: pool-b, policy: preserve}]\n",
+            encoding="utf-8",
+        )
+        rung = self.rung.replace("@medium", "@high")
+        self.select("design", effort="high")
+        self.handback("STATUS: BLOCKED")
+        out, _ = self.handback("STATUS: BLOCKED", "--design-block", "--run-id", "design", "--effective", rung)
+        self.assertNotIn("'<run-id>'", out)
+        self.assertNotIn("<provider:model@effort>", out)
+        self.assertEqual([row["outcome"] for row in self.rows() if row["event"] == "complete"],
+                         ["incomplete", "blocked-design"])
+
+        _, action = self.handback("STATUS: INCOMPLETE", "--run-id", "next", "--effective", rung)
+        rc, selected = self.orch("select", "--role", "implementer", "--complexity", "standard",
+                                 "--risk", "low", "--available", self.candidates)
+        self.assertEqual(rc, 0, selected)
+        rc, escalated = self.escalate_status(rung)
+        self.assertEqual(rc, 0, escalated)
+        self.assertTrue(self.action(selected).startswith("dispatch pool-a/"), selected)
+        self.assertIn("continue (1 of 2)", action)
+        self.assertIn("continue (1 of 2)", self.action(escalated))
+
+    def test_plain_handback_restores_count_and_dedupes_latest_outcome(self):
+        self.select("design")
+        flags = ("--run-id", "design", "--effective", self.rung)
+        self.handback("STATUS: INCOMPLETE", *flags)
+        self.handback("STATUS: BLOCKED", "--design-block", *flags)
+        _, restored = self.handback("STATUS: INCOMPLETE", *flags)
+        replay, repeated = self.handback("STATUS: INCOMPLETE", *flags)
+        self.assertIn("continue (1 of 2)", restored)
+        self.assertEqual(repeated, restored)
+        self.assertIn("advisory: handback design is already logged for task", replay)
+        self.assertEqual([row["outcome"] for row in self.rows() if row["event"] == "complete"],
+                         ["incomplete", "blocked-design", "incomplete"])
+
+    def test_legacy_handbacks_still_demote_after_final_completes(self):
+        self.assets.write_text(
+            "providers: [{id: pool-a, policy: spend-first}, {id: pool-b, policy: preserve}]\n",
+            encoding="utf-8",
+        )
+        with self.ledger.open("w", encoding="utf-8") as ledger:
+            for ref, final in (("one", "ok"), ("two", "rework")):
+                for outcome in ("incomplete", final):
+                    ledger.write(json.dumps({
+                        "event": "complete", "repo": self.root.name, "ref": ref, "role": "implementer",
+                        "effective": self.rung.replace("@medium", "@high"), "outcome": outcome, "ts": NOW,
+                    }) + "\n")
+        rc, out = self.orch("select", "--role", "implementer", "--complexity", "standard",
+                            "--risk", "low", "--available", self.candidates)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("2 early handbacks in 24h", out)
+        self.assertTrue(self.action(out).startswith("dispatch pool-b/"), out)
+
+    def test_design_block_names_only_unresolved_receipt_flags(self):
+        self.report.write_text("STATUS: BLOCKED", encoding="utf-8")
+        args = ("handback", "--ref", "task", "--report", self.report, "--design-block")
+        for known, missing in ((("--effective", self.rung), "--run-id"), (("--run-id", "design"), "--effective")):
+            with self.subTest(missing=missing):
+                rc, out = self.orch(*args, *known)
+                self.assertEqual(rc, 1, out)
+                action = self.action(out)
+                self.assertTrue(action.startswith(f"supply {missing} and run orch.py handback "), action)
+                self.assertIn("--design-block", action)
+                self.assertNotIn("'<run-id>'", action)
+                self.assertNotIn("<provider:model@effort>", action)
+        self.assertFalse(self.ledger.exists())
+
+    def test_blocked_report_with_unavailable_catalog_still_records(self):
+        malformed = self.root / "malformed.yaml"
+        malformed.write_bytes(b"\xff")
+        for run, path in (("missing", self.root / "missing.yaml"), ("unreadable", self.root), ("malformed", malformed)):
+            with self.subTest(run=run):
+                out, action = self.handback("STATUS: BLOCKED", "--catalog", path,
+                                            "--run-id", run, "--effective", self.rung)
+                self.assertIn("advisory: rung threshold unavailable (", out)
+                self.assertIn("read the blocker", action)
+                self.assertEqual(self.rows()[-1]["run_id"], run)
+
+    def test_design_block_manual_action_preserves_the_outcome(self):
+        with self.assets.open("a", encoding="utf-8") as assets:
+            assets.write("preferences: {handback: {auto_classify: false}}\n")
+        self.select("design")
+        _, action = self.handback("STATUS: BLOCKED", "--design-block")
+        self.assertIn("--outcome blocked-design", action)
+        rc, out = self.orch(*shlex.split(action)[1:-4])
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.rows()[-1]["outcome"], "blocked-design")
+
+    def test_design_block_on_incomplete_names_status_and_prints_corrected_command(self):
+        self.report.write_text("STATUS: INCOMPLETE", encoding="utf-8")
+        rc, out = self.orch("handback", "--ref", "task", "--report", self.report, "--design-block")
+        self.assertEqual(rc, 1, out)
+        action = self.action(out)
+        self.assertIn("remove --design-block for the incomplete report", action)
+        self.assertIn(f"run orch.py handback --report {shlex.quote(str(self.report))} --ref task", action)
+        self.assertFalse(self.ledger.exists())
+
+    def test_check_rejects_nonboolean_design_block_setting(self):
+        self.assets.write_text("preferences: {select: {count_design_blocks: maybe}}\n", encoding="utf-8")
+        rc, out = self.orch("check")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("preferences.select.count_design_blocks: expected boolean", out)
+
+    def escalate_status(self, rung):
+        return self.orch("escalate", "--role", "implementer", "--cause", "status", "--ref", "task",
+                         "--current", rung, "--complexity", "standard", "--risk", "low",
+                         "--available", self.candidates)
+
+    def test_cross_task_demotion_is_advisory_for_retries(self):
+        self.select("other-turn", ref="other", effort="high")
+        self.handback("STATUS: INCOMPLETE", ref="other")
+        self.select("current-turn", effort="high")
+        rung = self.rung.replace("@medium", "@high")
+        expected = f"advisory: select would demote {rung} (2 early handbacks in 24h)"
+        out, action = self.handback("STATUS: INCOMPLETE")
+        self.assertIn(expected, out)
+        self.assertIn("continue (1 of 2)", action)
+        rc, out = self.escalate_status(rung)
+        self.assertEqual(rc, 0, out)
+        self.assertIn(expected, out)
+        self.assertIn("continue (1 of 2)", self.action(out))
+
+    def test_plain_blocked_counts_by_default(self):
+        self.select("blocked", effort="high")
+        self.handback("STATUS: BLOCKED")
+        self.assertEqual(self.rows()[-1]["outcome"], "incomplete")
+        rung = self.rung.replace("@medium", "@high")
+        _, action = self.handback("STATUS: INCOMPLETE", "--run-id", "next", "--effective", rung)
+        self.assertTrue(action.startswith("orch.py escalate "), action)
 
     def test_new_legacy_selection_replaces_old_effective_rung(self):
         self.select(effective=self.rung)

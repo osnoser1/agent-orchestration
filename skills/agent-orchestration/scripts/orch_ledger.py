@@ -78,12 +78,18 @@ def _ledger_ref_key(ref):
     return _clean_ref(ref) if isinstance(ref, str) and ref.strip() else None
 
 
-def _append_ledger(ledger_path, entry, dedup_keys=()):
+def _append_ledger(ledger_path, entry, dedup_keys=(), *, latest_field=None):
     os.makedirs(os.path.dirname(os.path.abspath(ledger_path)), exist_ok=True)
     with _file_lock(os.path.realpath(ledger_path) + ".lock"):
-        if dedup_keys and any(all(row.get(k) == entry[k] for k in dedup_keys)
-                              for _, row in _ledger_entries(ledger_path, strict=True)):
-            return False
+        if dedup_keys:
+            latest = None
+            for _, row in _ledger_entries(ledger_path, strict=True):
+                if all(row.get(key) == entry[key] for key in dedup_keys):
+                    if latest_field is None:
+                        return False
+                    latest = row
+            if latest is not None and latest.get(latest_field) == entry[latest_field]:
+                return False
         with open(ledger_path, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(entry, separators=(",", ":")) + "\n")
     return True

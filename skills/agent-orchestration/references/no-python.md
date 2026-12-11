@@ -37,7 +37,7 @@ Evaluate rated efforts in order (`none < low < medium < high < xhigh < max < ult
    4. Require an active model or provider approval for `cost: emergency`.
    5. Exclude models with `rating: unrated` (note for one-time research).
    6. Exclude models whose eligible rated efforts fall below the tier floor.
-2. **Rank** remaining candidates. For implementers, move a rung with at least `preferences.select.early_handback_limit` distinct incomplete runs (default `2`, `0` disables) in `preferences.select.early_handback_window_hours` (default `24`) after eligible rungs without repeated handbacks. Group by exact provider instance, catalog model, and effort. Within each group, rank by:
+2. **Rank** remaining candidates. For implementers, move a rung that meets the [early handback threshold](escalation.md#early-handback-counts) across tasks after eligible rungs without repeated handbacks. Group by exact provider instance, catalog model, and effort. Within each group, rank by:
    1. **Preferred strength/family (implementer)**. `--ui` ranks `ui-ux-review` strengths first. `--prefer-family <family>` sets a task-specific family, including repo `Models:` preferences. For non-UI work without that flag, `preferences.implementer_family` ranks a catalog family first among usable, tier-meeting offers. It defaults to `null` (pool ranking). When the configured family has no eligible offer, proceed with the best eligible offer.
    2. **Quota health**: on T3+ work, `low` lowers rank. Over pace also lowers rank for `normal` and `preserve` pools. `manual_reset: true` skips both ranking penalties.
    3. **Weak score**: on T3+ work, a model with `confidence: low` or a best eligible rated score within the role's max effort less than 3 points above the tier floor sorts after the others; it stays a candidate.
@@ -97,7 +97,7 @@ Match a provider refusal before matching known infrastructure signatures. Apply 
 |---|---|---|
 | Quota error | Record the affected pool, group, or model as exhausted with its confirmed reset. For a replacement, use the switch and wakeup rules in [quota recovery](harnesses.md#quota-recovery-switch-in-place-new-child-or-scheduled-resume). | `quota` |
 | Provider refusal | Retry the same instance up to `preferences.refusal.retries` times (default `1`), with the brief reworded when `preferences.refusal.reword_first` is true (default), otherwise unchanged. Then exclude that instance and dispatch the next eligible candidate for the same role with the same accurate brief. Stop and report to the owner once refusals for the item and role span `preferences.refusal.max_families` families (default `2`; the first family still uses its retries). Repo `Refusal` overrides all three. | `failed` (`refusal`) |
-| Early implementer handback | Record the run and use [escalation](#escalation). | `incomplete` |
+| Early implementer handback | Record the run and use [escalation](#escalation). | `incomplete` or `blocked-design` for a confirmed design block |
 | Context or turn cap hit | Start a replacement ([confirm stop](supervision.md#confirm-stop-before-replacement)) with the partial results (branch, commit, last completed step) and a narrower scope covering only the remaining work. | `failed` |
 | Tool or harness error | Retry once on the same model; if it recurs, choose the next eligible candidate after excluding the failing offer. | `failed` |
 | Transient infrastructure or CI failure | Use the [single rerun](verification.md#known-infrastructure-failures-and-unstarted-pr-checks). | `ok` when the rerun passes, else `failed` |

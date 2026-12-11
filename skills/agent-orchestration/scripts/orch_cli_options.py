@@ -149,6 +149,7 @@ def _followup_and_log_options(core, n, p):
         p.add_argument("--report", metavar="FILE", required=True, help="final implementer report as text")
         p.add_argument("--ref", required=True, help="reference used for the implementer's selection")
         p.add_argument("--expect-pr", action="store_true", help="the brief required a pull request")
+        p.add_argument("--design-block", action="store_true", help="confirm a design decision blocked the turn")
         p.add_argument("--run-id", metavar="ID", help="worker turn ID if missing from the ledger")
         p.add_argument("--effective", metavar="P:M@E", help="observed rung if missing from the ledger")
         p.add_argument("--candidates", metavar="P:M,...", help="candidate pairs to pass to escalate as --available")

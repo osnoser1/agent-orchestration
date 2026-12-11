@@ -647,7 +647,7 @@ def measured_costs(core, path, catalog, complexity, now, window_days, aliases=No
             if (source_rung == attempt["rung"] and source_rung and attempt["complexity"] == complexity and stamp is not None
                     and 0 <= (now - stamp).total_seconds() <= window_days * 86400):
                 away.setdefault(key, []).append(source_rung)
-        elif event == "complete" and role == "implementer" and row.get("outcome") == "incomplete":
+        elif event == "complete" and role == "implementer" and row.get("outcome") in core.HANDBACK_OUTCOMES:
             if key in active and "effective" in row:
                 active[key]["rung"] = rung(row)
         elif event == "complete" and role == "implementer" and row.get("outcome") in ("ok", "rework"):
