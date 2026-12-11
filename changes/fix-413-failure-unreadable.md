@@ -2,4 +2,4 @@
 bump: patch
 ---
 
-- Redirect failure retries to selection when the provider's policy, groups, or model list is unreadable, and point to the assets check.
+- Redirect same-provider failure retries to selection when provider or group policy, groups, or model lists are unreadable; retain other recovery actions and report the assets check.

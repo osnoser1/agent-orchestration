@@ -75,7 +75,7 @@ class MalformedProviderFieldsTests(unittest.TestCase):
         cases = ('policy: []', 'policy: {a: 1}', 'groups: 5', 'groups: [{name: g, models: 5}]',
                  'groups: [{name: g, models: [5]}]')
         messages = ('InputValidationError: field is invalid', 'Rate limit reached on tokens per min (TPM)',
-                    'stop_reason: refusal')
+                    'unrecognized failure')
         for field in cases:
             for message in messages:
                 with self.subTest(field=field, message=message), tempfile.TemporaryDirectory() as tmp:
@@ -101,3 +101,72 @@ class MalformedProviderFieldsTests(unittest.TestCase):
                              '--assets', str(assets), cwd=tmp, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn('action: retry once on the same model', result.stdout)
+
+    def test_failure_preserves_non_retry_actions(self):
+        import json
+        cases = (
+            ('flaky-db', ('--known', 'flaky-db=>stop and ask the owner; do not rerun'),
+             ('action: stop and ask the owner; do not rerun', '--outcome <ok|failed>')),
+            ('context length exceeded', (), ('confirm the old child stopped', 'a narrower scope')),
+            ("You've hit your weekly limit", (), ('orch.py exhaust', '--outcome quota')),
+            ('503 Service Unavailable', (), ('rerun the failed job or command once', '--outcome <ok|failed>')),
+            ('tool error: boom', (), ('failing model removed from --available', '--outcome failed')),
+            ('Rate limit reached on tokens per min (TPM): Requested 300. Please try again in 3s.', (),
+             ('confirm the old child stopped', 'after 3s')),
+            ('Rate limit reached on tokens per min (TPM): Please try again in 4s.', (),
+             ('confirm the old child stopped', 'after 4s')),
+        )
+        for message, flags, expected in cases:
+            with self.subTest(message=message), tempfile.TemporaryDirectory() as tmp:
+                assets = Path(tmp) / 'assets.yaml'
+                assets.write_text('providers:\n  - id: example\n    policy: []\n    tpm_limit: 100\n')
+                ledger = Path(tmp) / 'ledger.jsonl'
+                if message == 'tool error: boom':
+                    ledger.write_text(json.dumps({'event': 'complete', 'ref': 'item', 'outcome': 'failed',
+                                                  'failure_class': 'tool'}) + '\n')
+                if '4s.' in message:
+                    ledger.write_text(json.dumps({'event': 'complete', 'ref': 'item', 'repo': Path(tmp).name,
+                                                  'role': 'implementer', 'outcome': 'failed',
+                                                  'failure_class': 'rate-limit'}) + '\n')
+                result = run_cli(ORCH, 'failure', message, '--provider', 'example', '--ref', 'item',
+                                 '--role', 'implementer', '--assets', str(assets), '--ledger', str(ledger),
+                                 *flags, cwd=tmp, capture_output=True, text=True)
+                output = result.stdout + result.stderr
+                self.assertEqual(result.returncode, 0, output)
+                for text in (*expected, 'example', 'check --assets'):
+                    self.assertIn(text, output)
+
+    def test_failure_refusal_switch_preserves_exclusions_and_original_select(self):
+        import json
+        with tempfile.TemporaryDirectory() as tmp:
+            assets = Path(tmp) / 'assets.yaml'
+            assets.write_text('providers:\n  - id: codex\n    policy: []\n')
+            ledger = Path(tmp) / 'ledger.jsonl'
+            ledger.write_text(json.dumps({'event': 'friction', 'category': 'refusal', 'repo': Path(tmp).name,
+                                          'ref': 'item', 'role': 'implementer', 'provider': 'other',
+                                          'provider_given': True, 'family': 'openai'}) + '\n')
+            result = run_cli(ORCH, 'failure', 'stop_reason=content_filter', '--provider', 'codex',
+                             '--ref', 'item', '--role', 'implementer', '--assets', str(assets),
+                             '--ledger', str(ledger), '--long-running', '--full',
+                             '--select', '--available codex:gpt-6.2-sol --complexity standard --risk low',
+                             cwd=tmp, capture_output=True, text=True)
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            for text in ('--exclude-provider codex', '--exclude-provider other', '--available codex:gpt-6.2-sol',
+                         'fresh child with a short brief', 'codex', 'check --assets'):
+                self.assertIn(text, output)
+            self.assertNotIn('retry on the same provider', output)
+
+    def test_failure_redirects_unreadable_group_policy(self):
+        for policy in ('[]', '{a: 1}'):
+            with self.subTest(policy=policy), tempfile.TemporaryDirectory() as tmp:
+                assets = Path(tmp) / 'assets.yaml'
+                assets.write_text(f'providers:\n  - id: example\n    groups: [{{name: g, models: [gpt-6.2-sol], policy: {policy}}}]\n')
+                result = run_cli(ORCH, 'failure', 'tool error: boom', '--provider', 'example',
+                                 '--model', 'gpt-6.2-sol', '--ref', 'item', '--role', 'implementer',
+                                 '--assets', str(assets), cwd=tmp, capture_output=True, text=True)
+                output = result.stdout + result.stderr
+                self.assertEqual(result.returncode, 0, output)
+                for text in ('example', 'check --assets', 'select'):
+                    self.assertIn(text, output)
+                self.assertNotIn('retry once on the same model', output)

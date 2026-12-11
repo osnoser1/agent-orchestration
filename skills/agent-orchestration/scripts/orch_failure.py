@@ -234,15 +234,27 @@ def _refusal_row_provider(row):
 
 def _unreadable_provider(core, assets, provider):
     pool = core._provider_config(assets, provider)
+    groups = pool.get('groups')
+    unreadable_policy = isinstance(groups, list) and any(
+        isinstance(group, dict) and 'policy' in group and not isinstance(group['policy'], str)
+        for group in groups
+    )
     return bool(pool) and (('policy' in pool and not isinstance(pool['policy'], str))
-                           or core._sibling_module('orch_assets').unreadable_groups(pool))
+                           or unreadable_policy or core._sibling_module('orch_assets').unreadable_groups(pool))
 
 
-def _unreadable_provider_action(core, a, provider):
+def _unreadable_provider_note(core, a, provider):
     assets_path = core._opt_str(a, "assets") or core.def_assets()
-    core._action(f"provider {shlex.quote(provider)} has unreadable configuration; "
-                 f"run orch.py check --assets {shlex.quote(assets_path)}, then rerun orch.py select "
-                 "and log its new selection before dispatch")
+    print(f"note: provider {shlex.quote(provider)} has unreadable configuration; "
+          f"run orch.py check --assets {shlex.quote(assets_path)}")
+
+
+def _refusal_step(core, assets, provider, final, attempts, limit):
+    if final:
+        return "stop"
+    if attempts >= limit or _unreadable_provider(core, assets, provider):
+        return "switch"
+    return "retry"
 
 
 def _refusal_failure(core, a, path, repo_dir, assets, now, ref, evidence, family, write_friction, *, repo, role, capped):
@@ -297,7 +309,7 @@ def _refusal_failure(core, a, path, repo_dir, assets, now, ref, evidence, family
                     unattributed += 1
             count = len(families)
             final = count >= max_families and (count > 1 or attempts >= limit)
-            step = "stop" if final else "retry" if attempts < limit else "switch"
+            step = _refusal_step(core, assets, provider, final, attempts, limit)
             if replay is None and write_friction:
                 row = {"event": "friction", "ts": now.isoformat(timespec="seconds"), "repo": repo, "ref": ref,
                        "category": "refusal", "severity": "P2", "role": role, "provider": provider,
@@ -307,14 +319,14 @@ def _refusal_failure(core, a, path, repo_dir, assets, now, ref, evidence, family
     except (OSError, UnicodeError):
         core._action("restore ledger access and rerun failure to determine whether a retry remains")
         return 1
+    if _unreadable_provider(core, assets, provider):
+        _unreadable_provider_note(core, a, provider)
     _failure_log_hint("failed", "refusal", repo, ref, role)
     core._detail(f"class: refusal; earlier refusals on this instance: {attempts}/{limit}; families refused: {count}/{max_families}"
             + (f"; unattributed refusals: {unattributed}" if unattributed else ""))
     if step == "stop":
         core._action(f"stop this task and report the refusals from {count} families to the owner with each provider and excerpt; "
                 "do not switch providers again")
-    elif step == "retry" and _unreadable_provider(core, assets, provider):
-        _unreadable_provider_action(core, a, provider)
     elif step == "retry":
         where = ("in a fresh child with a short brief, not in the blocked thread" if getattr(a, "long_running", False)
                  else "in the same thread")
@@ -376,6 +388,8 @@ def _rate_limit_action(core, a, assets, ref, text, retries):
     if oversized or retries:
         core._action("confirm the old child stopped, then resume in a fresh context with a progress summary "
                      f"after {wait}s; {RESERVE_BEFORE_RETRY} (references/supervision.md#failure-mode-retries)")
+    elif _unreadable_provider(core, assets, core._opt_str(a, "provider")):
+        core._action(f"after {wait}s, {RESERVE_BEFORE_RETRY}; if the rate limit recurs, rerun failure with the new error")
     else:
         core._action(f"retry once after {wait}s; {RESERVE_BEFORE_RETRY}; if the rate limit recurs, rerun failure with the new error")
 
@@ -465,13 +479,10 @@ def _failure_action(core, a, assets, ledger_path, repo, ref, text, cls, hit, res
     for note in core._capped(repo_notes):
         print(f"note: {note}")
     provider = core._opt_str(a, "provider")
-    if _unreadable_provider(core, assets, provider):
-        _failure_log_hint("failed", cls, repo, ref, role)
-        if n >= MAX_RETRIES:
-            _stop_retrying(ref)
-        else:
-            _unreadable_provider_action(core, a, provider)
-    elif hit:
+    unreadable = _unreadable_provider(core, assets, provider)
+    if unreadable:
+        _unreadable_provider_note(core, a, provider)
+    if hit:
         core._detail(f"known: {hit[1]}")
         _failure_log_hint("<ok|failed>", cls, repo, ref, role)
         print(f"action: {hit[2]}" + child_retry)
@@ -506,6 +517,8 @@ def _failure_action(core, a, assets, ledger_path, repo, ref, text, cls, hit, res
                       "with orch.py log --event select before dispatch")
             else:
                 print("action: rerun select with the failing model removed from --available and dispatch its candidate")
+        elif unreadable:
+            core._action(RESERVE_BEFORE_RETRY)
         elif cls == "tool":
             print("action: retry once on the same model" + reserve)
         else:
