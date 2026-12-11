@@ -297,43 +297,85 @@ def _retro_asset_structure(core, assets, diagnostics, *, active_only):
     return None
 
 
+def _preference_repair_matches(key, path, valid, registered):
+    if "." in key and key in registered:
+        return [key]
+    # A complete leaf or a partial sibling name can express intent without a typo.
+    exact = {name for name in registered if name.rsplit(".", 1)[-1] == key}
+    partial = {name for name in valid if name.startswith(key + "_") or name.endswith("_" + key)}
+    candidates = exact | {f"{path}.{name}" if path else name for name in partial}
+    if candidates:
+        return sorted(candidates)
+    return sorted(f"{path}.{name}" if path else name
+                  for name in get_close_matches(key, sorted(valid), n=len(valid), cutoff=0.75))
+
+
 def _unknown_preference_repairs(core, assets, prefix):
-    for path, unknown, valid, values in core._assets._unknown_preference_keys(assets):
-        namespace = f"{prefix}.{path}" if path else prefix
-        occupied = set(values)
-        candidates = sorted(valid)
+    registered = core._assets.PREFERENCE_KEYS
+    proposed = set()
+    for path, unknown, valid in core._assets._unknown_preference_keys(assets):
+        namespace = core._shown(f"{prefix}.{path}" if path else prefix, 75)
         for key in sorted(unknown, key=repr):
-            matches = get_close_matches(str(key), candidates, n=1)
+            shown = core._shown(repr(core._shown(str(key), 40)), 45)
+            matches = _preference_repair_matches(str(key), path, valid, registered)
             if not matches:
-                yield f"remove unknown key {key!r} under {namespace}"
+                keys = ", ".join(sorted(valid)[:3])
+                if len(valid) > 3:
+                    keys += f", +{len(valid) - 3} more"
+                yield f"remove unknown key {shown} under {namespace} (valid keys: {keys})"
+                continue
+            if len(matches) > 1:
+                yield f"resolve key {shown} under {namespace} (candidates: {', '.join(matches)})"
                 continue
             match = matches[0]
-            if match in occupied:
-                reason = "already exists" if match in values else "is set by the preceding rename"
-                yield f"remove unknown key {key!r} under {namespace} ({match!r} {reason})"
+            parent, _, leaf = match.rpartition(".")
+            target = core._shown(f"{prefix}.{parent}" if parent else prefix, 75)
+            _, _, destination = core._assets._preference_namespace_keys(assets, parent)
+            if leaf in core._map(destination) or match in proposed:
+                reason = "already exists" if match not in proposed else "is another repair's target"
+                yield f"reconcile key {shown} under {namespace} ({leaf!r} {reason})"
+            elif parent != path or str(key) == match:
+                yield f"move key {shown} to {target} as {leaf!r} (from {namespace})"
+                proposed.add(match)
+            elif get_close_matches(str(key), [leaf], cutoff=0.75):
+                yield f"rename unknown key {shown} to {leaf!r} under {namespace}"
+                proposed.add(match)
             else:
-                yield f"rename unknown key {key!r} to {match!r} under {namespace}"
-                occupied.add(match)
+                yield f"resolve key {shown} under {namespace} (candidate: {leaf!r})"
 
 
-def _report_unknown_preferences(core, a, path, assets):
+def _report_unknown_preferences(core, a, path, assets, errors):
     repairs = list(_unknown_preference_repairs(core, assets, "preferences"))
     for harness, scope in core._map(assets.get("harnesses")).items():
         repairs.extend(_unknown_preference_repairs(core, scope, f"harnesses.{harness}.preferences"))
     if not repairs:
         return False
+    _print_check_errors(core, errors)
     command = core._orch_command(a, "check", "--assets", path)
-    core._action(f"{'; '.join(repairs)} in {path} and run {command}")
+    shown_path = core._shown(str(path), 80)
+    for count in range(min(len(repairs), 3), 0, -1):
+        summary = "; ".join(repairs[:count])
+        if count < len(repairs):
+            action = f"{summary} in {shown_path} (+{len(repairs) - count} more; rerun orch.py check)"
+        else:
+            action = f"{summary} in {path} and run {command}"
+        if len("action: " + action) <= core.PLAN_LINE_MAX:
+            break
+    else:
+        suffix = f" in {shown_path} (+{len(repairs) - 1} more; rerun orch.py check)" if len(repairs) > 1 else (
+            f" in {shown_path} and rerun orch.py check with the same arguments")
+        action = core._shown(repairs[0], core.PLAN_LINE_MAX - len("action: " + suffix)) + suffix
+    core._action(action)
     return True
 
 
 def report_retro_cap_preferences(core, a, path, assets, diagnostics, *,
-                                 active_only=False, validate_values=False, check_all_preference_keys=False):
+                                 active_only=False, validate_values=False, check_errors=None):
     if repair := _retro_asset_structure(core, assets, diagnostics, active_only=active_only):
         command = core._orch_command(a, "check", "--assets", path)
         core._action(f"{repair} in {path} and run {command}")
         return True
-    if check_all_preference_keys and _report_unknown_preferences(core, a, path, assets):
+    if check_errors is not None and _report_unknown_preferences(core, a, path, assets, check_errors):
         return True
     if _report_retro_preferences(core, a, path, assets, "preferences.retro", validate_values=validate_values):
         return True
@@ -591,9 +633,14 @@ def _followup_errors(core, c, loaded_assets, errs):
                         )
 
 
+def _print_check_errors(core, errors):
+    lines = ["error: " + error for error in errors]
+    for line in core._capped(lines):
+        print(line if core._FULL else core._shown(line, core.PLAN_LINE_MAX))
+
+
 def _report_check_errors(core, path, errors):
-    for line in core._capped(["error: " + error for error in errors]):
-        print(line)
+    _print_check_errors(core, errors)
     fallback = "fix the entries above in catalog.yaml or assets.yaml and rerun check"
     action = core._assets._assets_repair_action(path, errors, fallback)
     print(f"error: {len(errors)} problem(s); action: {action}")

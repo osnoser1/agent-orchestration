@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 
 from tests._isolation import isolate_module, run_cli
+from tests._output_contract import Case, ORCH_FINAL, assert_contract, run
 from tests._orch_test_support import CATALOG_PATH, ORCH, _Args, _run, _write, orch
 
 setUpModule = isolate_module
@@ -48,22 +49,70 @@ class TestCheckExtensions(unittest.TestCase):
             contents = (
                 "preferences:\n"
                 "  ledger: {repo_aliases: {old-worktree: example/project}}\n"
-                "  select: {early_handback_limit: 3, early_handback_limt: 2, "
-                "count_design_block: true, count_design_bloks: true, xyz: true}\n"
+                "  select: {early_handback_limit: 3, early_handback_limt: 2}\n"
             )
             assets.write_text(contents, encoding="utf-8")
             result = run_cli(ORCH, "check", "--assets", str(assets), capture_output=True, text=True)
             self.assertEqual(result.returncode, 1, result)
             action = result.stdout.splitlines()[-1]
-            self.assertIn("remove unknown key 'early_handback_limt' under preferences.select", action)
+            self.assertIn("reconcile key 'early_handback_limt' under preferences.select", action)
             self.assertIn("'early_handback_limit' already exists", action)
-            self.assertIn("remove unknown key 'xyz' under preferences.select", action)
-            self.assertIn("rename unknown key 'count_design_block' to 'count_design_blocks'", action)
-            self.assertIn("remove unknown key 'count_design_bloks' under preferences.select", action)
-            fixed = contents.replace(", early_handback_limt: 2", "").replace("count_design_block:", "count_design_blocks:")
-            assets.write_text(fixed.replace(", count_design_bloks: true, xyz: true", ""), encoding="utf-8")
+            assets.write_text(contents.replace(", early_handback_limt: 2", ""), encoding="utf-8")
             repaired = run_cli(ORCH, "check", "--assets", str(assets), capture_output=True, text=True)
             self.assertEqual(repaired.returncode, 0, repaired)
+
+    def test_misplaced_and_ambiguous_preferences_preserve_values(self):
+        cases = (
+            ("max_rounds", "move key 'max_rounds' to preferences.review"),
+            ("count_design_blocks", "move key 'count_design_blocks' to preferences.select"),
+            ("usage_enabled", "move key 'usage_enabled' to preferences.ledger"),
+            ("review.max_rounds", "move key 'review.max_rounds' to preferences.review"),
+            ("approved", "approved_emergency, approved_fast"),
+            ("language", "board.language, owner_language"),
+            ("threshold", "exhausted_threshold, low_threshold"),
+            ("xyz", "valid keys:"),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            assets = Path(tmp) / "assets.yaml"
+            for key, repair in cases:
+                with self.subTest(key=key):
+                    assets.write_text(f"preferences: {{{key!r}: 3}}\n", encoding="utf-8")
+                    result = run_cli(ORCH, "check", "--assets", str(assets), capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 1, result)
+                    action = result.stdout.splitlines()[-1]
+                    self.assertIn(repair, action)
+                    if key != "xyz":
+                        self.assertNotIn("remove", action)
+                    else:
+                        self.assertIn("remove unknown key 'xyz'", action)
+
+    def test_two_typos_for_one_preference_do_not_suggest_overwriting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            assets = Path(tmp) / "assets.yaml"
+            assets.write_text(
+                "preferences: {select: {count_design_block: true, count_design_bloks: false}}\n",
+                encoding="utf-8",
+            )
+            result = run_cli(ORCH, "check", "--assets", str(assets), capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1, result)
+            action = result.stdout.splitlines()[-1]
+            self.assertIn("rename unknown key 'count_design_block' to 'count_design_blocks'", action)
+            self.assertIn("reconcile key 'count_design_bloks' under preferences.select", action)
+
+    def test_unknown_preference_action_is_bounded_and_shows_value_errors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            assets = Path(tmp) / "assets.yaml"
+            oversized_key = "aaa" + "x" * 4000
+            assets.write_text(
+                f"preferences: {{{oversized_key}: 1, bbb: 1, ccc: 1, ddd: 1, low_threshold: -1}}\n",
+                encoding="utf-8",
+            )
+            case = Case(["check", "--assets", str(assets)], 3, ORCH_FINAL, rc=1,
+                        shows=("error: assets preferences.low_threshold:", "…", "(+"))
+            compact, full = run(ORCH, case)
+            assert_contract(self, case, *compact, *full)
+            self.assertNotIn(oversized_key, compact[1][-1])
+            self.assertIn("more; rerun orch.py check)", compact[1][-1])
 
     def test_invalid_provider_shapes_report_paths_and_action(self):
         cases = (

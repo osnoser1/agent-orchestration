@@ -75,7 +75,7 @@ def check(core, a):
     else:
         loaded_assets, harness_notes, unlisted_approvals, unknown_windows = core._assets_check._check_assets(core, ap, c, now, errs, diagnostics)
     if core._assets_check.report_retro_cap_preferences(
-        core, a, ap, loaded_assets, diagnostics, check_all_preference_keys=True,
+        core, a, ap, loaded_assets, diagnostics, check_errors=errs,
     ):
         return 1
     if errs:

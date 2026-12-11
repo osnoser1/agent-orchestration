@@ -146,9 +146,9 @@ def _preference_namespace_keys(assets, path):
 
 def _unknown_preference_keys(assets):
     for path in ("", *_PREFERENCE_NAMESPACES):
-        unknown, valid, value = _preference_namespace_keys(assets, path)
+        unknown, valid, _ = _preference_namespace_keys(assets, path)
         if unknown:
-            yield path, unknown, valid, value
+            yield path, unknown, valid
 
 
 def _map(value):
