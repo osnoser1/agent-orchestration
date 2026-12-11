@@ -1,5 +1,11 @@
 # Orchestrator changelog
 
+## 0.70.10
+
+- Allow identified same-family full reviews with non-blocking follow-ups to supersede earlier findings.
+- Keep findings held when an intermediate full review omitted commits later reintroduced by a rebase; allow full reviews of the current or equivalent patch to supersede findings after squashes, rewritten rebases, or merge commits.
+- Redirect same-provider failure retries to selection when provider or group policy, groups, or model lists are unreadable; retain other recovery actions and the refusal family limit, and report the assets check.
+
 ## 0.70.9
 
 - Withhold retro cap exemptions for discarded overlay lines naming the active harness through anchors, tags, or explicit complex keys, including tested dotted keys and flow-map forms.
