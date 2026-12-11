@@ -43,7 +43,7 @@ def github_landing(request, merge_method):
         if ref["ref"] != "refs/heads/" + branch or ref["object"]["type"] != "commit":
             raise ValueError("read the exact GitHub base branch ref before landing")
         state = {"repo": canonical, "target": target, "base": ref["object"]["sha"],
-                 "base_ref": branch, "head": pull["head"]["sha"]}
+                 "base_ref": branch, "head": pull["head"]["sha"], "draft": pull["draft"]}
         if operation == "read":
             return state
         if any(state[key] != request[field] for key, field in (

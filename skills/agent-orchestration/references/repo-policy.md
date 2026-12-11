@@ -109,10 +109,18 @@ invalid selected policy holds landing. Decision-only `land-check` uses checkout 
   commit SHAs `base` (live branch tip) and `head` (item). Writes also receive `repo`,
   `expected_base_ref`, `expected_base`, and `expected_head`. Check those values before writing,
   apply forge preconditions where available, and exit zero on success.
+  When the same read supplies CI for `head`, include optional `draft` (boolean) and
+  `checks` (array). Each check has a `name` and a case-insensitive `status` of
+  `passed`, `failed`, `skipped`, or `pending`. The adapter also accepts `success`
+  as passed, `failure`, `error`, `cancelled`, and `timed_out` as failed, and
+  `neutral` as skipped. Set `required` to a boolean when known. A failed check
+  with missing or invalid `required` is reported as having unknown required status.
   For a configured review signal, the request also carries `attestation`. Verify its item,
   head, signal, author, and run from the live forge. Own live verification and available
   atomic preconditions. Return the verified attestation as the `attestation` field in the read response and recheck it before each write.
-- **Documented process**: pass `--forge-state FILE` with the five range fields above. The
+- **Documented process**: pass `--forge-state FILE` with the range and any available CI fields
+  above. Reuse the saved response with `review-round --forge-state FILE` when it has
+  a `checks` array for the reviewed item and commit. The
   repository's `Land` process verifies live signal provenance when configured, reruns
   preflight with current evidence, and compares the receipts immediately before each write.
   The consumer owns live provenance and applying the forge's available atomic preconditions.

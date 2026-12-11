@@ -1,6 +1,8 @@
 """Report head-scoped CI evidence from the existing forge read."""
 
+import json
 from pathlib import Path
+import shlex
 import unittest
 
 from tests._isolation import isolate_module
@@ -30,9 +32,34 @@ class LandingAdapterCI(LandingAdapterFixture, unittest.TestCase):
         self.assertIn("passed: Lint; failed: Build, Preview, Unit; skipped: iOS", out)
         self.assertNotIn("Android", out)
         self.assertIn("warning:", out)
-        self.assertIn("action: for failed required checks Build, Unit, fix the failures and re-review "
-                      "the delta, or rerun those checks on the reviewed head", out)
+        action = next(line for line in out.splitlines() if line.startswith("action:"))
+        self.assertIn(f"rerun Build, Unit on {self.head}", action)
+        self.assertIn("orch.py review-round", action)
+        self.assertIn(f"--delta-from {self.head}", action)
+        self.assertIn('--run-id "$REVIEW_RUN_ID"', action)
+        self.assertIn(f"--forge-state {shlex.quote(str(self.forge))}", action)
         self.assertFalse(self.calls.exists())
+
+    def test_printed_command_records_the_fixed_head_with_the_new_reviewer_run(self):
+        self.ci()
+        out = self.record_ci("red-review")
+        command = out.split("record the new review with ", 1)[1].strip()
+        report = self.root / "fixed-review.md"
+        report.write_text("VERDICT: clean\n")
+        fixed = self.advance("Fix red CI")
+        self.set_forge(head=fixed, checks=[{"name": "Build", "status": "passed", "required": True}])
+        values = {
+            "$REVIEW_HEAD": fixed,
+            "$REVIEW_RUN_ID": "fixed-review",
+            "$REVIEW_REPORT_FILE": str(report),
+            "$REVIEW_EVIDENCE": "Build:passed",
+            "$REVIEWER": "pool-b:engine-b@high",
+            "$IMPLEMENTER": "engine-a",
+        }
+        args = [values.get(value, value) for value in shlex.split(command)[1:]]
+        result = self.cli(*args)
+        self.assertIn(f"CI at {fixed}: passed: Build", result)
+        self.assertTrue(result.endswith("action: review complete\n"))
 
     def test_disabled_warning_keeps_check_summary(self):
         self.ci()
@@ -45,11 +72,58 @@ class LandingAdapterCI(LandingAdapterFixture, unittest.TestCase):
         assets.write_text("preferences: {review: {warn_red_ci_on_clean: typo}}\n")
         self.assertIn("preferences.review.warn_red_ci_on_clean", self.cli("check", rc=1))
 
-    def test_stale_or_missing_ci_is_silent(self):
-        self.ci(head=self.base)
-        self.assertNotIn("CI at ", self.record_ci("stale"))
-        self.set_forge()
-        self.assertNotIn("CI at ", self.record_ci("missing"))
+    def test_explicit_invalid_snapshot_warns_and_names_the_fix(self):
+        states = [
+            (None, f"unreadable file {str(self.forge)!r}"),
+            ("{", f"invalid JSON in {str(self.forge)!r}"),
+            ({"head": self.base}, f"head {self.base!r} does not match"),
+            ({"target": "another#7"}, "target 'another#7' does not match"),
+            ({"checks": {"wrong": True}}, "checks value {'wrong': True} is not a list"),
+            ({}, "checks value None is not a list"),
+        ]
+        for i, (state, warning) in enumerate(states):
+            with self.subTest(state=state):
+                if state is None:
+                    self.forge.unlink()
+                elif isinstance(state, str):
+                    self.forge.write_text(state)
+                else:
+                    self.set_forge(**state)
+                out = self.record_ci(f"bad-{i}")
+                self.assertNotIn("CI at ", out)
+                self.assertIn(f"warning: --forge-state ignored ({warning}", out)
+                self.assertIn(f"action: pass --forge-state {shlex.quote(str(self.forge))}", out)
+
+    def test_failed_checks_with_unknown_required_status_and_forge_aliases(self):
+        self.set_forge(checks=[
+            {"name": "Upper", "status": "FAILED"},
+            {"name": "String", "status": "failure", "required": "true"},
+            {"name": "Error", "status": "error", "required": True},
+            {"name": "Cancelled", "status": "cancelled", "required": True},
+            {"name": "Timeout", "status": "timed_out", "required": True},
+            {"name": "Lint", "status": "success"},
+            {"name": "iOS", "status": "neutral"},
+            {"name": "Unknown", "status": "NEW_CONCLUSION"},
+        ])
+        out = self.record_ci("aliases")
+        self.assertIn("passed: Lint; failed: Cancelled, Error, String, Timeout, Upper; skipped: iOS", out)
+        self.assertIn("String (required status unknown)", out)
+        self.assertIn("Upper (required status unknown)", out)
+        self.assertIn("warning: CI check 'String' has invalid required value 'true'", out)
+        self.assertIn("action: set required to a JSON boolean", out)
+        self.assertIn("warning: CI check 'Unknown' has unknown status 'NEW_CONCLUSION'", out)
+        self.assertIn("action: map CI check 'Unknown' to passed, failed, skipped, or pending", out)
+
+    def test_landing_gate_fingerprint_ignores_ci_metadata_changes(self):
+        self.ledger.unlink()
+        self.ci()
+        self.prepare(rc=3)
+        index = self.ledger.with_suffix(".jsonl.gates.json")
+        before = json.loads(index.read_text())
+        self.assertTrue(all(entry["inputs"] for entry in before.values()))
+        self.set_forge(draft=False, checks=[{"name": "Build", "status": "passed"}])
+        self.prepare(rc=3)
+        self.assertEqual(json.loads(index.read_text()), before)
 
     def test_landing_reports_only_skipped_on_draft_and_reads_once(self):
         self.ci()

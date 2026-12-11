@@ -492,10 +492,10 @@ def review_round_cmd(core, a):
         core._action("restore ledger access before reading review findings")
         return 1
     return _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, row,
-                                total, rung, core._escalation_prefs(assets)["findings"])
+                                total, rung, core._escalation_prefs(assets)["findings"], retry)
 
 
-def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, row, total, rung, threshold):
+def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, row, total, rung, threshold, retry):
     if a.self_review:
         print(f"self-review: {n}/{self_limit} for {ref}")
         description = "cross-family review" if core._review_discovery(a) is None else "independent review"
@@ -520,17 +520,17 @@ def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, r
             print(f"evidence: {delta or recorded['base']}..{recorded['head']} ({scope}{dirty})")
     if resolved := recorded.get("resolves"):
         print("resolved findings: " + ", ".join(resolved))
-    failed_checks = core._landing_preflight._review_forge_ci(
-        core, core._opt_str(a, "forge_state"), ref, recorded.get("head"),
-    )
+    forge_state = core._opt_str(a, "forge_state")
+    failed_checks = core._landing_preflight._review_forge_ci(core, forge_state, ref, recorded.get("head"))
     ci_action = None
     warn_ci = (recorded.get("result") == "clean" and failed_checks
                and core._preference(gate.assets, "review.warn_red_ci_on_clean", True) is not False)
     if warn_ci:
         failures = ", ".join(failed_checks)
-        print(f"warning: clean review at {recorded['head']} has failed required checks: {failures}")
-        ci_action = (f"for failed required checks {failures}, fix the failures and re-review the delta, "
-                     "or rerun those checks on the reviewed head")
+        print(f"warning: clean review at {recorded['head']} has failed checks: {failures}")
+        command = retry(recorded, (), fix=True) + " --forge-state " + shlex.quote(forge_state)
+        ci_action = (f"rerun {failures} on {recorded['head']}, or fix the failures, review the delta, "
+                     f"refresh the forge state for the fixed head, and record the new review with {command}")
     outcome = _review_outcome(core, recorded, n, options)
 
     def escalation(action):

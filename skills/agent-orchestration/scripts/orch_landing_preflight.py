@@ -17,51 +17,87 @@ DEFAULT_GITHUB_MERGE_METHOD = "squash"
 _RANGE_FIELDS = {"repo", "target", "base", "base_ref", "head"}
 
 
+_CHECK_STATUS_ALIASES = {
+    "success": "passed",
+    "failure": "failed",
+    "error": "failed",
+    "cancelled": "failed",
+    "timed_out": "failed",
+    "neutral": "skipped",
+}
+
+
+def _forge_range(state):
+    return {key: state[key] for key in _RANGE_FIELDS}
+
+
 def _same_forge_range(left, right):
-    return all(left[key] == right[key] for key in _RANGE_FIELDS)
+    return _forge_range(left) == _forge_range(right)
 
 
-def _report_forge_ci(state, *, draft_skips_only=False):
-    """Report optional adapter evidence for state["head"].
-
-    The read response may add a boolean draft and a checks array. Each check
-    has name, status (passed, failed, skipped or pending), and optional required.
-    Return the names of failed required checks for the clean-review advisory.
-    """
+def _report_forge_ci(core, state, *, draft_skips_only=False):
     checks = state.get("checks")
     if not isinstance(checks, list) or (draft_skips_only and state.get("draft") is not True):
         return []
     groups = {"passed": set(), "failed": set(), "skipped": set()}
-    required_failures = set()
+    failures = set()
     for check in checks:
         if not isinstance(check, dict):
             continue
-        name, status = check.get("name"), check.get("status")
+        name, raw_status = check.get("name"), check.get("status")
         if not isinstance(name, str) or not name.strip() or not name.isprintable():
             continue
-        if not isinstance(status, str) or status not in groups:
+        status = raw_status.casefold() if isinstance(raw_status, str) else None
+        status = _CHECK_STATUS_ALIASES.get(status, status)
+        required = check.get("required")
+        if "required" in check and not isinstance(required, bool):
+            print(f"warning: CI check {name!r} has invalid required value {required!r}")
+            core._action(f"set required to a JSON boolean for CI check {name!r} in the forge response")
+        if status == "pending":
+            continue
+        if status not in groups:
+            print(f"warning: CI check {name!r} has unknown status {raw_status!r}")
+            core._action(f"map CI check {name!r} to passed, failed, skipped, or pending in the forge response")
             continue
         groups[status].add(name)
-        if status == "failed" and check.get("required") is True:
-            required_failures.add(name)
+        if status == "failed" and required is not False:
+            failures.add(name if required is True else f"{name} (required status unknown)")
     if draft_skips_only:
         groups = {"skipped": groups["skipped"]}
     if any(groups.values()) or not draft_skips_only:
         summary = "; ".join(f"{status}: {', '.join(sorted(names)) or 'none'}" for status, names in groups.items())
         print(f"CI at {state['head']}: {summary}")
-    return sorted(required_failures)
+    return sorted(failures)
 
 
 def _review_forge_ci(core, path, ref, head):
-    if path is None or head is None:
+    if path is None:
         return []
     try:
-        state = core._read_json(os.path.expanduser(path))
-    except (OSError, ValueError):
+        try:
+            state = core._read_json(os.path.expanduser(path))
+        except OSError:
+            raise ValueError(f"unreadable file {path!r}") from None
+        except ValueError:
+            raise ValueError(f"invalid JSON in {path!r}") from None
+        if not isinstance(state, dict):
+            raise ValueError(f"expected a JSON object in {path!r}")
+        if head is None:
+            raise ValueError(f"no reviewed head for {path!r}")
+        if state.get("head") != head:
+            raise ValueError(f"head {state.get('head')!r} does not match reviewed head {head}")
+        if state.get("target") != ref:
+            raise ValueError(f"target {state.get('target')!r} does not match reviewed ref {ref!r}")
+        checks = state.get("checks")
+        if not isinstance(checks, list):
+            raise ValueError(f"checks value {checks!r} is not a list")
+    except ValueError as exc:
+        print(f"warning: --forge-state ignored ({exc})")
+        exact_head = head or "the commit passed with --head"
+        core._action(f"pass --forge-state {core.shlex.quote(path)} with a readable JSON object for "
+                     f"{ref!r} at {exact_head} and a checks array")
         return []
-    if not isinstance(state, dict) or state.get("head") != head or state.get("target") != ref:
-        return []
-    return _report_forge_ci(state)
+    return _report_forge_ci(core, state)
 
 
 def _landing_checkout(core, root, repo):
