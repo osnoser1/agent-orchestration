@@ -2,6 +2,8 @@
 
 Use this file at review start and for every re-review.
 
+For work requiring review before merge, set `PUBLISH_MODE` to `draft+hold` or `ready+hold`, including when repo policy selects `queue-on-publish`. Remove the hold only after the independent review and its landing decision.
+
 ## Reviewer selection
 
 - Run `scripts/orch.py probe` at review start, then `orch.py select --role reviewer --implementer MODEL --ref ITEM` and follow its `action:` line. Use the canonical forge item once it exists. Start the first review in a fresh context using the [delegation surface](harnesses.md#delegation-surface). Capability comes before independence. Prefer a cross-family reviewer among capable choices.

@@ -470,6 +470,7 @@ def _ledger_and_policy_options(core, n, p):
         p.add_argument("--repo", metavar="DIR", help="repository directory (default: the current directory)")
         mode = p.add_mutually_exclusive_group()
         mode.add_argument("--check", action="store_true", help="verify relative links and linked SKILL.md files exist")
+        mode.add_argument("--review-required", choices=("yes", "no"), help="print the item publish mode for its review requirement")
         mode.add_argument("--context-tokens", type=int, metavar="N", help="compare observed input tokens with the effective refresh threshold")
         context = p.add_mutually_exclusive_group()
         context.add_argument("--context-window", type=int, metavar="N", help="observed context-window size")
