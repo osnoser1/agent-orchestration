@@ -222,8 +222,13 @@ def _claude_spend_windows(body, active):
             active.append(cap)
         for name in ("daily", "weekly"):
             sub = extra.get(name)
-            if isinstance(sub, dict) and isinstance(sub.get("utilization"), (int, float)) and not isinstance(sub.get("utilization"), bool) and isfinite(sub["utilization"]):
-                cap = {"used_percent": float(sub["utilization"]), "window": name, "resets_at": None}
+            if not isinstance(sub, dict):
+                continue
+            used = sub.get("utilization")
+            if not (isinstance(used, (int, float)) and not isinstance(used, bool) and isfinite(used)):
+                used = 100 if sub.get("spend_limit_reached") is True else None
+            if used is not None:
+                cap = {"used_percent": float(used), "window": name, "resets_at": None}
                 if informational:
                     cap["informational"] = True
                 if sub.get("spend_limit_reached") is True:

@@ -489,7 +489,8 @@ def _merge_account_sample(core, p, result, *, ap, pid, now, threshold, exhausted
     if len(windows) > 1:
         for w in windows:
             reset = f", resets {w['resets_at']}" if w.get("resets_at") else ""
-            emit(f"  window {w['window']}: {w['status']} ({w['used_percent']}% used{reset})", False)
+            note = ", informational" if w.get("informational") else ""
+            emit(f"  window {w['window']}: {w['status']} ({w['used_percent']}% used{reset}{note})", False)
     tally[st] = tally.get(st, 0) + 1
     return worst
 

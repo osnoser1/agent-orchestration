@@ -79,6 +79,18 @@ class TestClaudeSpend(unittest.TestCase):
                 self.assertEqual(result["windows"][0]["status"], "exhausted")
                 self.assertEqual(result["used_percent"], 100)
 
+    def test_sub_cap_limit_without_valid_percent_blocks(self):
+        for name in ("daily", "weekly"):
+            for pct in (None, "100", float("nan")):
+                with self.subTest(window=name, pct=pct):
+                    self.BODY = {"five_hour": None, "seven_day": None,
+                                 "extra_usage": {"is_enabled": True, "utilization": 2,
+                                                 name: {"utilization": pct, "spend_limit_reached": True}}}
+                    (result, note), _ = self.probe(0, [self.ok()], _fresh=True)
+                    sub = next(w for w in result["windows"] if w["window"] == name)
+                    self.assertEqual(sub["status"], "exhausted")
+                    self.assertEqual(result["status"], "exhausted")
+
     def test_invalid_money_exponents_do_not_crash_or_expand(self):
         for exponent in (-1, 400):
             with self.subTest(exponent=exponent):
