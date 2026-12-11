@@ -277,7 +277,7 @@ class _ArgumentParser(argparse.ArgumentParser):
     def print_help(self, file=None):
         if not self._validating_example:
             super().print_help(file)
-            if getattr(self, "_command", None) in ("log", "failure", "retro-check"):
+            if getattr(self, "_command", None) in ("log", "failure", "retro-check") and "--full" in self._input_args:
                 print("\n" + self._severity_guidance(), file=file)
 
     def exit(self, status=0, message=None):
@@ -372,6 +372,8 @@ def build_parser(core):
             if n == "review-round"
             else f"orch.py {n} [options]"
         )
+        if n in ("log", "failure", "retro-check"):
+            usage += " (scale: --full --help)"
         p = sub.add_parser(
             n,
             usage=usage,  # the options below list everything; a wrapped usage block would repeat them

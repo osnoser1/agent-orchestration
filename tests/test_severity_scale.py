@@ -25,7 +25,7 @@ class SeverityScaleTest(unittest.TestCase):
             ])
             for command in ('log', 'failure', 'retro-check'):
                 with self.subTest(command=command):
-                    help_text = run(command, '--help').stdout
+                    help_text = run(command, '--full', '--help').stdout
                     for line in scale.stdout.splitlines():
                         self.assertIn(line, help_text)
 
@@ -37,7 +37,7 @@ class SeverityScaleTest(unittest.TestCase):
             def run(*args):
                 return subprocess.run(['python3', str(SCRIPT), *args, '--assets', str(assets)], env=env, text=True, capture_output=True)
             expected = [f'P{i}: Custom level {i}' for i in range(5)]
-            for args in [('severity',), ('log', '--help'), ('failure', '--help'), ('retro-check', '--help'),
+            for args in [('severity',), ('log', '--full', '--help'), ('failure', '--full', '--help'), ('retro-check', '--full', '--help'),
                          ('retro-check', '--severity', 'bad')]:
                 with self.subTest(args=args):
                     result = run(*args)
