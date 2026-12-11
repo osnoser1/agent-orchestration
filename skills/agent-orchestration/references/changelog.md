@@ -1,5 +1,9 @@
 # Orchestrator changelog
 
+## 0.73.0
+
+- Rank eligible implementer rungs using recent measured review, rework, and escalation costs when sufficient history is available.
+
 ## 0.72.8
 
 - Clarify repository name and checkout selectors for review and landing commands.
