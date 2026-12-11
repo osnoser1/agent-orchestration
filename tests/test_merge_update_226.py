@@ -10,6 +10,7 @@ import unittest
 from tests._isolation import isolate_module
 from tests.test_land_receipts import ReceiptFixture
 from tests._orch_test_support import orch
+import orch_merge_review
 import orch_review_ranges
 
 setUpModule = isolate_module
@@ -95,7 +96,7 @@ class MergeUpdate(ReceiptFixture, unittest.TestCase):
                 self.assertIn(newer, actions[0])
                 self.assertEqual(actions[0], output.splitlines()[-1])
                 self.assertIn(head, actions[0])
-                self.assertIn(f"git -C {self.checkout} merge --no-edit {newer} && "
+                self.assertIn(f"git -C {self.checkout} merge --no-edit --no-ff {newer} && "
                               f"git -C {self.checkout} push && orch.py land-check", actions[0])
                 self.assertIn(f"--repo {self.checkout} --ref {self.ref} --risk low --base {newer}", actions[0])
                 self.assertIn(f"--catalog {self.catalog}", actions[0])
@@ -105,6 +106,43 @@ class MergeUpdate(ReceiptFixture, unittest.TestCase):
                 self.assertNotIn("merge-review-chain", self.ledger.read_text())
             if count == 1:
                 _, base, head = self.merge_update(False, old_head=head, old_base=base, scope=False)
+
+    def test_stale_merge_base_rerun_preserves_landing_options(self):
+        _, last_base, head = self.start_chain()
+        self.git("checkout", "-q", "--detach", last_base)
+        self.git("commit", "--allow-empty", "-qm", "upstream update")
+        base = self.git("rev-parse", "HEAD")
+        options = {
+            "--repo-name": "example",
+            "--available": "pool-b:engine-b",
+            "--attestation": "attestation.json",
+            "--assets": "assets.yaml",
+            "--catalog": str(self.catalog),
+            "--ledger": str(self.ledger),
+            "--target": "github.com/example/repo#1",
+            "--merge-method": "merge",
+        }
+        for forge_options in (
+            {"--adapter": "fake adapter", "--write-receipt": "new receipt.json"},
+            {"--forge-state": "forge.json", "--write-receipt": "new receipt.json"},
+            {"--adapter": "fake adapter", "--operation": "queue", "--receipt": "receipt.json"},
+        ):
+            with self.subTest(forge_options=forge_options):
+                flags = {**options, **forge_options}
+                args = orch.build_parser().parse_args([
+                    "land-check", "--ref", self.ref, "--risk", "low", "--repo", str(self.checkout),
+                    "--base", last_base, "--head", head, "--now", "2026-01-01T00:00:00Z",
+                    *(token for pair in flags.items() for token in pair),
+                ])
+                action = orch_merge_review._stale_merge_base_action(
+                    orch, args, str(self.checkout), self.ref, (base, head), last_base, head, "review",
+                )
+                rerun = shlex.split(action.rsplit(" && ", 1)[1])
+                self.assertEqual(rerun[:2], ["orch.py", "land-check"])
+                self.assertEqual(rerun.count("--base"), 1)
+                self.assertEqual(dict(zip(rerun[2::2], rerun[3::2], strict=True)), {
+                    "--repo": str(self.checkout), "--ref": self.ref, "--risk": "low", "--base": base, **flags,
+                })
 
     def test_declared_base_already_contained_requires_full_range_review(self):
         self.scope()
