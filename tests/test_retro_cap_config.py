@@ -185,6 +185,45 @@ class TestRetroCapConfig(_OrchCliFixture):
                 for args, flags in self.commands():
                     self.assert_rejected(("--harness", "demo", *args), flags, field, "check --assets")
 
+    def test_dropped_or_tabbed_overlay_retro_settings_cannot_exempt(self):
+        for overlay in (
+            "harnesses:\n\tdemo:\n    preferences:\n      retro:\n        cap_exempt_severity: off\n",
+            "harnesses:\n  demo:\n    stray: yes\n      preferences:\n        retro:\n          cap_exempt_severity: off\n",
+            "harnesses:\n  demo:\n    stray: yes\n      other: {retro: {cap_exempt_severity: off}}\n",
+        ):
+            with self.subTest(overlay=overlay):
+                self.assets.write_text("version: 1\n" + overlay, encoding="utf-8")
+                for args, flags in self.commands()[1:]:
+                    self.assert_rejected(("--harness", "demo", *args), flags, "invalid indentation", "check --assets")
+
+    def test_ambiguous_indentation_cannot_grant_a_cap_exemption(self):
+        for overlay in (
+            "harnesses:\n  other:\n    preferences:\n      pay_per_use: ask\n     demo:\n"
+            "       preferences: {retro: {cap_exempt_severity: off}}\n",
+            "harnesses:\n  stray: yes\n    demo:\n      preferences: {retro: {cap_exempt_severity: off}}\n",
+            "harnesses:\n  demo:\n    x: 1\n preferences:\n   retro: {cap_exempt_severity: off}\n",
+            "harnesses:\n  other:\n    a: 1\n  demo:\n    preferences:\n  \t    retro:\n"
+            "        cap_exempt_severity: off\n",
+        ):
+            with self.subTest(overlay=overlay):
+                self.assets.write_text("version: 1\npreferences: {retro: {max_groups_per_day: 1}}\n" + overlay,
+                                       encoding="utf-8")
+                for args, flags in self.commands():
+                    with self.subTest(command=args):
+                        self.assert_rejected(("--harness", "demo", *args), flags,
+                                             "invalid indentation", "check --assets")
+
+    def test_valid_exemptions_remain_available_with_and_without_overlay(self):
+        for overlay in ("", "harnesses: {demo: {preferences: {retro: {cap_exempt_severity: critical}}}}\n",
+                        "harnesses:\n  demo:\n    preferences:\n      retro:\n        cap_exempt_severity: critical\n"):
+            with self.subTest(overlay=overlay):
+                self.assets.write_text("version: 1\npreferences: {retro: {max_groups_per_day: 1}}\n" + overlay,
+                                       encoding="utf-8")
+                self.seed_at_cap()
+                args, flags = self.commands()[3]
+                self.assertIn("action: dispatch #10", self.cli("--harness", "demo", *args, flags=flags))
+                self.assertEqual(self.rows()[-1]["event"], "dispatch-exempt")
+
     def test_invalid_default_lane_holds_even_with_a_valid_policy_default(self):
         (self.root / "AGENTS.md").write_text(
             '## Orchestration\n- Repo-name: demo-app\n- Retro lanes: {"default":"direct"}\n',
