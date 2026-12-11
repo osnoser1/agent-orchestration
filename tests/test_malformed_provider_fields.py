@@ -56,3 +56,16 @@ class MalformedProviderFieldsTests(unittest.TestCase):
             self.assertEqual(check.returncode, 1, check.stdout + check.stderr)
             self.assertIn('models must contain only strings', check.stdout)
             self.assertNotIn('Traceback', output)
+
+    def test_unreadable_groups_or_models_block_select(self):
+        for groups in ('5', '[{name: g, models: 5}]', '{a: 1}'):
+            with self.subTest(groups=groups), tempfile.TemporaryDirectory() as tmp:
+                assets = Path(tmp) / 'assets.yaml'
+                assets.write_text(f'providers:\n  - id: example\n    groups: {groups}\n')
+                result = run_cli(ORCH, 'select', '--available', 'example:gpt-6.2-sol', '--role', 'implementer',
+                                 '--complexity', 'standard', '--risk', 'low', '--assets', str(assets),
+                                 cwd=tmp, capture_output=True, text=True)
+                output = result.stdout + result.stderr
+                self.assertNotEqual(result.returncode, 0, output)
+                self.assertNotIn('dispatch example/', output)
+                self.assertNotIn('Traceback', output)

@@ -285,20 +285,6 @@ def _read_assets(path, *, validate=False, validation_errors=None, diagnostics=No
         return {}
     except (OSError, UnicodeError) as exc:
         raise _AssetsReadError(path) from exc
-    if validation_errors is None:
-        errors = []
-        for provider in _map(assets).get("providers", []) if isinstance(_map(assets).get("providers"), list) else ():
-            if not isinstance(provider, dict):
-                continue
-            scope = f"{path}: providers[{provider.get('id', '?')}]"
-            groups = provider.get("groups")
-            if groups is not None and not isinstance(groups, list):
-                errors.append(f"{scope}.groups: expected a list")
-            for group in groups if isinstance(groups, list) else ():
-                if isinstance(group, dict) and group.get("models") is not None and not isinstance(group["models"], list):
-                    errors.append(f"{scope}.groups[{group.get('name', '?')}].models: expected a list")
-        if errors:
-            raise _AssetsChoiceError(path, errors)
     if validate or validation_errors is not None:
         errors = []
         assets = _validated_providers(path, assets, errors)
@@ -527,13 +513,15 @@ def model_policy(p, mid=None, model_obj=None, group=None):
     if mid:
         keys = _model_keys(mid, model_obj)
         raw_groups = (p or {}).get("groups")
+        # Groups or model lists that cannot be read may cover this model: fail closed.
+        unreadable = raw_groups is not None and not isinstance(raw_groups, list)
         for candidate in raw_groups if isinstance(raw_groups, list) else ():
             if not isinstance(candidate, dict):
                 continue
             raw_models = candidate.get("models")
             models = raw_models if isinstance(raw_models, list) else []
-            if any(not isinstance(model, str) for model in models):
-                # A group whose model list cannot be read may cover this model: fail closed.
+            if (raw_models is not None and not isinstance(raw_models, list)) or any(
+                    not isinstance(model, str) for model in models):
                 unreadable = True
                 continue
             if any(norm(model) in keys for model in models) or (not models and norm(candidate.get("name")) in keys):
