@@ -502,6 +502,75 @@ def _review_fix_command(core, a, repo_dir, repo, ref, base=None, head=None, *, d
     return command
 
 
+def _front_matter(text):
+    lines = text.removeprefix("\ufeff").splitlines(keepends=True)
+    if lines[:1] not in (["---\n"], ["---"]):
+        return ()
+    for i, line in enumerate(lines[1:], 1):
+        if line.rstrip("\n") == "---":
+            return tuple(lines[:i + 1])
+    return tuple(lines)
+
+
+def _front_matter_issue(core, repo_dir, path, before, after):
+    sections = []
+    for blob in (before, after):
+        try:
+            rc, content = core._git(repo_dir, "--no-replace-objects", "cat-file", "blob", blob)
+        except UnicodeError:
+            return f"{path} (unreadable front matter)"
+        if rc:
+            return f"{path} (unreadable front matter)"
+        sections.append(_front_matter(content))
+    old, new = sections
+    if old == new:
+        return None
+    changed = set(old) ^ set(new)
+    keys = sorted({match[1] for line in changed if (match := re.match(r"^([\w.-]+):", line))})
+    return f"{path} (front matter: {', '.join(keys)})" if keys else f"{path} (front matter)"
+
+
+def _non_text_delta(core, repo_dir, prior, head, paths):
+    rc, diff = core._git(repo_dir, "--no-replace-objects", "diff", "--raw", "-z", "--no-renames", "--no-abbrev",
+                        "--no-ext-diff", "--ignore-submodules=none", prior, head, "--")
+    if rc:
+        return [f"unreadable range {prior}..{head}"]
+    changes = iter(diff.rstrip("\0").split("\0") if diff else ())
+    outside, modified = [], []
+    for header, path in zip(changes, changes):
+        old, new, before, after, _ = header[1:].split()
+        if (old not in ("000000", "100644") or new != "100644"
+                or not any(path.startswith(entry) if entry.endswith("/") else path == entry for entry in paths)):
+            outside.append(path)
+        elif old != "000000":
+            modified.append((path, before, after))
+    if not diff:
+        return outside
+    rc, stats = core._git(repo_dir, "--no-replace-objects", "diff", "--numstat", "-z", "--no-renames",
+                         "--no-ext-diff", "--no-textconv", prior, head, "--")
+    if rc:
+        return [f"unreadable text statistics for {prior}..{head}"]
+    binary = {entry[4:] for entry in stats.split("\0") if entry.startswith("-\t-\t")}
+    metadata = [issue for path, before, after in modified
+                if path not in binary and (issue := _front_matter_issue(core, repo_dir, path, before, after))]
+    return [*outside, *sorted(binary.difference(outside)), *metadata]
+
+
+def _text_only_delta(core, repo_dir, paths, examined, target):
+    if not paths or examined[0] != target[0] or not all((*examined, *target)):
+        return False
+    prior, current = examined[1], target[1]
+    return (prior != current
+            and core._git(repo_dir, "--no-replace-objects", "merge-base", "--is-ancestor", prior, current)[0] == 0
+            and not _non_text_delta(core, repo_dir, prior, current, paths))
+
+
+def _report_text_only_ranges(core, text_ranges, base, head):
+    for line in core._capped([f"review evidence: text-only delta {old_base}..{old_head} -> {base}..{head}"
+                              for old_base, old_head in sorted(text_ranges)]):
+        print(line)
+
+
 def _landing_review(core, a, repo_dir, rows, options, *, allow_empty=False, local_tip=None, local_remote=None,
                     rebase_errors, repo, fixed_repo, ref, rebase_author):
     for row in rows:
@@ -527,8 +596,12 @@ def _landing_review(core, a, repo_dir, rows, options, *, allow_empty=False, loca
             patch_ids[examined] = _review_patch_id(core, repo_dir, *examined)
         return patch_ids[examined]
 
+    text_only_delta = functools.lru_cache(maxsize=None)(functools.partial(
+        _text_only_delta, core, repo_dir, options.get("text_only_paths"),
+    ))
+
     def matches_range(examined, target):
-        return (examined == target or
+        return (examined == target or text_only_delta(examined, target) or
                 (all(isinstance(sha, str) for sha in examined) and
                  (((target_patch := patch_id(target)) and patch_id(examined) == target_patch) or
                   _automatic_merge(core, repo_dir, examined, target))))
@@ -551,6 +624,7 @@ def _landing_review(core, a, repo_dir, rows, options, *, allow_empty=False, loca
         return rc == 0 and len(paired) == len(commits.splitlines())
 
     matching, exact, equivalent_ranges = [], [], set()
+    text_ranges = set()
     last_range = invalid_match = None
     for n, row in bound:
         examined = row["base"], row.get("head")
@@ -567,8 +641,10 @@ def _landing_review(core, a, repo_dir, rows, options, *, allow_empty=False, loca
         if examined != (base, head):
             if not matches_range(examined, (base, head)):
                 continue
-            equivalent_ranges.add(examined)
+            ranges = text_ranges if text_only_delta(examined, (base, head)) else equivalent_ranges
+            ranges.add(examined)
         matching.append((n, row))
+    _report_text_only_ranges(core, text_ranges, base, head)
     return _landing_matched_review(
         core, a, repo_dir, rows, options, local_tip, local_remote, rebase_errors, repo, fixed_repo, ref, rebase_author,
         bound, base, head, matches_range, covers_range, matching, exact, equivalent_ranges, last_range, invalid_match,
@@ -633,7 +709,10 @@ def _landing_matched_review(
     if prior:
         print(f"review evidence: stale {base}..{prior['head']}")
         command = _review_fix_command(core, a, repo_dir, repo, ref, base, head, delta=prior["head"])
-        raise ValueError(f"re-review the delta {prior['head']}..{head} and record with {command}")
+        paths = options.get("text_only_paths")
+        bad = _non_text_delta(core, repo_dir, prior["head"], head, paths) if paths else []
+        details = f"{', '.join(map(repr, bad))} outside the text-only allowance; " if bad else ""
+        raise ValueError(f"{details}re-review the delta {prior['head']}..{head} and record with {command}")
     if last_range and last_range[0] != base:
         print(f"review evidence: stale {last_range[0]}..{last_range[1]}")
         earlier = [(n, row) for n, row in enumerate(rows, 1) if n not in rebase_errors]

@@ -1,8 +1,10 @@
 """Review evidence, recording, and round limits."""
 
+import json
 import os
 import re
 import shlex
+import subprocess
 
 
 def _review_relation(author_family, reviewer_family):
@@ -402,17 +404,140 @@ def _validate_resolutions(core, row, n, options, runs, rows, repo_dir, retry):
                          f"{prior['base']}..{prior['head']} and record it with {command}")
 
 
+def _text_only_paths(core, policy):
+    project = core._map(policy.get("Review-options"))
+    directory = project.get("changelog_fragment_dir")
+    return tuple(project.get("text_only_paths", [directory.rstrip("/") + "/"] if directory else []))
+
+
+def _text_review_range(core, a, repo_dir, repo, ref, path, aliases, command):
+    commits = []
+    for flag, value in (("base", a.base), ("head", a.head), ("delta-from", a.delta_from)):
+        if not value or not core.COMMIT_SHA.fullmatch(value.lower()):
+            raise ValueError(f"--{flag} {value or '(missing)'!r} needs a full commit ID; run {command}")
+        commit = core._review_commit(repo_dir, value)
+        if not commit:
+            raise ValueError(f"cannot resolve {flag} {value}; fetch that commit and run {command}")
+        commits.append(commit)
+    base, head, prior = commits
+    if head == prior:
+        raise ValueError(f"head {head} equals the prior head; supply the edited commit and run {command}")
+    if core._git(repo_dir, "--no-replace-objects", "merge-base", "--is-ancestor", prior, head)[0]:
+        raise ValueError(f"head {head} is not a descendant of {prior}; select a recorded ancestor and run {command}")
+    rows = _review_rows(core, path, repo, ref, aliases=aliases, strict=True, validate=True)
+    if not any(row.get("base") == base and row.get("head") == prior and row.get("dirty") is False for row in rows):
+        retry = core._review_fix_command(a, repo_dir, repo, ref, base, head)
+        raise ValueError(f"no prior review row for {base}..{prior} on {ref}; review the full range and run {retry}")
+    return base, head, prior
+
+
+def _text_only_round(core, a, repo_dir, repo, ref, policy, path, aliases):
+    args = ("--ref", ref, "--repo-dir", repo_dir, "--repo", repo)
+    command = core._orch_command(a, "review-round", *args, "--text-only",
+                                 preserve=("assets", "catalog", "ledger"))
+    command += ' --base "$REVIEW_BASE" --head "$REVIEW_HEAD" --delta-from "$PRIOR_HEAD"'
+    base, head, prior = _text_review_range(core, a, repo_dir, repo, ref, path, aliases, command)
+    paths = _text_only_paths(core, policy)
+    if not paths:
+        project = core._map(policy.get("Review-options"))
+        reason = ("text_only_paths is explicitly set to []" if "text_only_paths" in project
+                  else "neither text_only_paths nor a changelog fragment directory is configured")
+        retry = core._review_fix_command(a, repo_dir, repo, ref, base, head, delta=prior)
+        source = shlex.quote(os.path.join(repo_dir, ".agents/orchestration.md"))
+        raise ValueError(f"{prior}..{head}: {reason}; set Review-options to "
+                         f'{{"text_only_paths":["docs/"]}} or {{"changelog_fragment_dir":"changes"}} in {source}; '
+                         f"otherwise review the delta and run {retry}")
+    if bad := core._review_ranges._non_text_delta(core, repo_dir, prior, head, paths):
+        retry = core._review_fix_command(a, repo_dir, repo, ref, base, head, delta=prior)
+        names = ", ".join(repr(name) if not name.isprintable() else name for name in bad)
+        raise ValueError(f"{names} outside the text-only allowance for {prior}..{head}; review the delta and run {retry}")
+    core._action(f"diff-check {prior}..{head} and record the result in the PR")
+    return 0
+
+
+def _passed_github_checks(item, head):
+    host, slug = item.repo.split("/", 1)
+    try:
+        result = subprocess.run(
+            ["gh", "pr", "view", item.item_id, "--repo", f"{host}/{slug}",
+             "--json", "headRefOid,statusCheckRollup"],
+            capture_output=True, check=True, encoding="utf-8", timeout=15,
+            env={**os.environ, "GH_PROMPT_DISABLED": "1"},
+        )
+        data = json.loads(result.stdout)
+        actual = data["headRefOid"]
+        if not isinstance(actual, str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", actual):
+            return [], "invalid PR head"
+        if actual != head:
+            return [], f"stale head {actual}"
+        checks = {}
+        for run in data["statusCheckRollup"]:
+            name = run.get("name") or run.get("context")
+            if not isinstance(name, str) or not name:
+                return [], "unnamed CI check"
+            status = run.get("conclusion") if run.get("name") else run.get("state")
+            checks[name] = checks.get(name, True) and status == "SUCCESS"
+        return sorted(name for name, passed in checks.items() if passed), None
+    except subprocess.CalledProcessError as exc:
+        return [], f"gh exit {exc.returncode}"
+    except subprocess.TimeoutExpired as exc:
+        return [], f"gh timed out after {exc.timeout} seconds"
+    except OSError as exc:
+        return [], f"cannot run gh: {exc.strerror}"
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return [], "invalid gh check response"
+
+
+def _review_brief(core, a, assets, policy, repo_dir):
+    head = core._review_commit(repo_dir, a.head or "HEAD")
+    if not head:
+        retry = core._orch_command(a, "review-round", "--brief", "--ref", a.ref,
+                                   preserve=("repo", "repo_dir", "assets"))
+        raise ValueError(f"review head {a.head or 'HEAD'!r} is unavailable; run {retry}" + ' --head "$REVIEW_HEAD"')
+    project = core._map(policy.get("Review-options"))
+    rerun = core._process_option(project, "reviewer_runs_ci_suites",
+                                 core._preference(assets, "review.reviewer_runs_ci_suites"), False, core._BOOL)
+    item = core.ForgeItem.parse(a.ref)
+    checks, unavailable = (_passed_github_checks(item, head)
+                          if item and item.repo.startswith("github.com/") and item.item_id.isdecimal()
+                          else ([], f"non-GitHub PR ref {core._shown(a.ref, 120)}"))
+    print(f"review head: {head}")
+    print(f"reviewer_runs_ci_suites: {str(rerun).lower()}")
+    if unavailable:
+        print(f"advisory: CI read unavailable ({unavailable})")
+        core._action("have the reviewer run the suites in VERIFICATION; include the reviewed head in the brief")
+    else:
+        print("passed CI checks: " + json.dumps(checks))
+        core._action("include the reviewed head, passed CI checks, and the suite setting in the reviewer brief")
+    return 0
+
+
+def _pr_text_review(core, incompatible):
+    if any(incompatible):
+        core._action("use --text-only by itself or record a review run with its result and evidence")
+        return 1
+    core._action("diff-check the text and record the result in the PR")
+    return 0
+
+
+def _inspect_review(core, a, receipt_fields, repo_dir, repo, ref, assets, policy, path, aliases):
+    if any((a.run_id, a.self_review, *receipt_fields)) or (a.brief and any((a.text_only, a.base, a.delta_from))):
+        flag = "--brief" if a.brief else "--text-only"
+        raise ValueError(f"{flag} cannot record a review for {ref}; "
+                         f"run {core._review_fix_command(a, repo_dir, repo, ref)}")
+    if a.brief:
+        return _review_brief(core, a, assets, policy, repo_dir)
+    return _text_only_round(core, a, repo_dir, repo, ref, policy, path, aliases)
+
+
 def review_round_cmd(core, a):
     core._begin(a)
-    review_fields = (a.result, a.head, a.reviewer, a.implementer, a.report, a.finding_class, a.base,
-                     a.delta_from, a.rebase_from is not None, a.merge_from is not None, a.evidence, a.dirty, a.resolves, a.from_report,
-                     core._opt_str(a, "forge_state"))
-    if a.text_only:
-        if a.run_id or a.self_review or any(review_fields):
-            core._action("use --text-only by itself or record a review run with its result and evidence")
-            return 1
-        core._action("diff-check the text and record the result in the PR")
-        return 0
+    receipt_fields = (a.result, a.reviewer, a.implementer, a.report, a.finding_class,
+                      a.rebase_from is not None, a.merge_from is not None, a.evidence, a.dirty, a.resolves, a.from_report,
+                      core._opt_str(a, "forge_state"))
+    review_fields = (*receipt_fields, a.base, a.head, a.delta_from)
+    if a.text_only and not any((a.base, a.head, a.delta_from)):
+        return _pr_text_review(core, (a.run_id, a.self_review, a.brief, *receipt_fields))
     if a.self_review and a.resolves:
         pass_id = a.run_id if a.run_id and core.RUN_ID.fullmatch(a.run_id) else None
         args = ("--ref", a.ref, "--self", *(("--run-id", pass_id) if pass_id else ()))
@@ -428,7 +553,8 @@ def review_round_cmd(core, a):
     if a.self_review and any(review_fields):
         core._action("record --self with a pass ID or record the independent review with its result and evidence")
         return 1
-    if not a.run_id or not core.RUN_ID.fullmatch(a.run_id):
+    inspection = a.text_only or a.brief
+    if not inspection and not core.RUN_ID.fullmatch(a.run_id or ""):
         source = "the self-review pass" if a.self_review else "the independent reviewer run"
         core._action(f"pass --run-id from {source}")
         return 1
@@ -448,13 +574,16 @@ def review_round_cmd(core, a):
         return 1
     path = core._opt_str(a, "ledger") or core.def_ledger(ap)
     use_local_policy = a.repo_dir is not None or a.repo is None or repo == core._log_repo(None, aliases, repo_dir)
-    policy = core._project_options(repo_dir) if use_local_policy else {}
-    options = _review_options(core, assets, policy)
-    self_limit = options["max_self_passes"]
     now = core.get_now(core._opt_str(a, "now"))
     gate = core._Gate(a, "review-round", a.ref, assets=assets, repo=repo, now=now)
     try:
+        policy = core._project_options(repo_dir, strict_review=a.text_only) if use_local_policy else {}
+        options = _review_options(core, assets, policy)
+        self_limit = options["max_self_passes"]
         ref = core._review_checkout_ref(repo_dir, a.ref)
+        if inspection:
+            return _inspect_review(core, a, receipt_fields, repo_dir, repo, ref, assets, policy, path, aliases)
+
         def retry(review, runs, *, fix=False):
             return core._review_fix_command(a, repo_dir, repo, ref, review.get("base"),
                                             None if fix else review.get("head"),
@@ -529,7 +658,7 @@ def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, r
                and core._preference(gate.assets, "review.warn_red_ci_on_clean", True) is not False)
     if warn_ci:
         failures = ", ".join(failed_checks)
-        print(f"warning: clean review at {recorded['head']} has failed checks: {failures}")
+        print(f"advisory: clean review at {recorded['head']} has failed checks: {failures}")
         command = retry(recorded, (), fix=True) + " --forge-state " + shlex.quote(forge_state)
         ci_action = (f"rerun {failures} on {recorded['head']}, or fix the failures, review the delta, "
                      f"refresh the forge state for the fixed head, and record the new review with {command}")
@@ -619,6 +748,7 @@ def _review_options(core, assets, policy):
         "after_cap_nonblocking": core._process_option(project, "after_cap_nonblocking", core._preference(assets, "review.after_cap_nonblocking"),
                                                  REVIEW_NONBLOCKING_CLASSES, _review_nonblocking_classes),
         "max_self_passes": core._process_option(project, "max_self_passes", core._preference(assets, "review.max_self_passes"), 2, core._RETRY_COUNT),
+        **({"text_only_paths": paths} if (paths := _text_only_paths(core, policy)) else {}),
         "cross_family_high_risk": global_requirement if requirement is None else requirement,
         "scoped_cross_family_requirement": requirement,
         "allow_authorized_exception": core._process_option(project, "allow_authorized_exception",

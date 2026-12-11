@@ -1,0 +1,2 @@
+- Repo-name: example
+- Review-options: {"changelog_fragment_dir": "changes"}

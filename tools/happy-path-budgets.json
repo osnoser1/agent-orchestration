@@ -1,6 +1,7 @@
 {
   "default": 1,
   "overrides": {
+    "text-only-delta": 3,
     "land-after-repo-rename": 2,
     "dispatch": 3,
     "delta-land": 3,
@@ -10,6 +11,7 @@
     "retro-critical-filing-dispatch": 3
   },
   "notes": {
+    "text-only-delta": "Counts recording the initial review, checking a text-only delta and checking landing without an independent code re-review.",
     "land-after-repo-rename": "Counts recording a clean review after a repository rename and the landing check.",
     "dispatch": "Counts selection, dispatch preparation, and recording and verifying the child together. Excludes the native launch.",
     "dispatch-check": "Uses the default one-call budget to verify a dispatch outside a managed plan.",

@@ -1,5 +1,16 @@
 # Orchestrator changelog
 
+## 0.73.5
+
+- Tell reviewers which checks passed at the reviewed head so they can skip covered suites and classify findings in one pass.
+- Check committed text-only deltas against configured changelog fragment paths and preserve the existing code review across qualifying changes.
+
+## 0.73.4
+
+- Surface skipped review escalation and missing redesign links from the decision ledger.
+- Advise plan owners to log friction when an item is blocked or needs an owner decision without a matching ledger event.
+- Report available head CI evidence during review and skipped draft lanes during landing checks. Warn on failed required checks at a clean review by default.
+
 ## 0.73.3
 
 - Reject ambiguous leading `./` in high-risk globs and negated production pattern classes with repair guidance.
