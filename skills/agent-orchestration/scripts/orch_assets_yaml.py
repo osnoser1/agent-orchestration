@@ -72,20 +72,24 @@ def _unquote_key(k):
     return k[1:-1] if len(k) > 1 and k[0] in "\"'" and k[-1] == k[0] else k
 
 
+def _flow_key(k):
+    k = re.sub(r"^(?:\?\s+|(?:&\S+|!\S*)\s+)+", "", k.strip())
+    return _unquote_key(k)
+
+
 def _yaml_duplicate(mapping, key, path, diagnostics):
     if diagnostics is not None and key in mapping:
         diagnostics.append(("duplicate key", path))
 
 
-def _flow_item(s, path, diagnostics):
+def _flow_pair(s):
     s = s.strip()
     content = re.sub(r"^(?:(?:&\S+|!\S+)\s+)+", "", s)
     if not content.startswith(("[", "{")):
         key, value = _split_kv(s)
         if key != s and key.strip() and (not value or value[0].isspace()):
-            key = _unquote_key(key)
-            return {key: _value(value, (*path, key), diagnostics)}
-    return _value(s, path, diagnostics)
+            return _flow_key(key), value
+    return None
 
 
 def _value(s, path=(), diagnostics=None):
@@ -95,13 +99,21 @@ def _value(s, path=(), diagnostics=None):
         d = {}
         for p in _split(s[1:-1]):
             k, v = _split_kv(p)
-            key = _unquote_key(k)
+            key = _flow_key(k)
             child = (*path, key)
             _yaml_duplicate(d, key, child, diagnostics)
             d[key] = _value(v, child, diagnostics)
         return d
     if s.startswith("[") and s.endswith("]"):
-        return [_flow_item(p, (*path, index), diagnostics) for index, p in enumerate(_split(s[1:-1]))]
+        items = []
+        for index, part in enumerate(_split(s[1:-1])):
+            child = (*path, index)
+            if pair := _flow_pair(part):
+                key, value = pair
+                items.append({key: _value(value, (*child, key), diagnostics)})
+            else:
+                items.append(_value(part, child, diagnostics))
+        return items
     return _scalar(s)
 
 
@@ -155,19 +167,6 @@ def _flow_value(content):
     return re.sub(r"^(?:(?:&\S+|!\S+)\s+)+", "", value.strip())
 
 
-def _flow_balance(value):
-    stack = []
-    for i, c in _unquoted(value):
-        if c in "[{":
-            stack.append(c)
-        elif c in "]}":
-            if not stack or stack.pop() != {']': '[', '}': '{'}[c]:
-                return None
-            if not stack and value[i + 1:].strip():
-                return None
-    return stack
-
-
 def _own_line_flow(content, opening):
     return content.lstrip().startswith((opening, "&", "!")) and _flow_value(content).startswith(opening)
 
@@ -182,31 +181,70 @@ def _block_flow(content, index, path, diagnostics, line_number):
     return None
 
 
+def _flow_boundaries(lines, tabbed):
+    boundaries, pending = [len(lines)] * len(lines), []
+    for i in range(len(lines) - 1, -1, -1):
+        indent = -1 if i in tabbed else lines[i][0]
+        while pending and pending[-1][0] > indent:
+            pending.pop()
+        if pending:
+            boundaries[i] = pending[-1][1]
+        pending.append((indent, i))
+    return boundaries
+
+
+def _flow_closures(lines, tabbed, boundaries):
+    frames, closures, quote = [], {}, None
+    root_indent = -1
+    for index, (indent, content) in enumerate(lines):
+        if frames and (indent <= root_indent or index in tabbed):
+            frames, quote = [], None
+        flow = _flow_value(content)
+        start = len(content) - len(flow) if flow.startswith(("[", "{")) else -1
+        pos = 0 if frames else max(start, 0)
+        while pos < len(content):
+            if not frames and pos != start:
+                break
+            c = content[pos]
+            if quote == "'" and c == "'" and pos + 1 < len(content) and content[pos + 1] == "'":
+                pos += 2
+                continue
+            if quote == '"' and c == "\\":
+                pos += 2
+                continue
+            if quote:
+                if c == quote:
+                    quote = None
+            elif c in "\"'" and (pos == 0 or content[pos - 1].isspace() or content[pos - 1] in "[{,:"):
+                quote = c
+            elif c in "[{":
+                if not frames:
+                    root_indent = indent
+                frames.append((c, index if pos == start else None))
+            elif c in "]}":
+                if not frames or frames[-1][0] != {']': '[', '}': '{'}[c]:
+                    frames, quote = [], None
+                else:
+                    _, opening = frames.pop()
+                    if opening is not None and index > opening and index < boundaries[opening] and pos == len(content) - 1:
+                        closures[opening] = index
+            pos += 1
+    return closures
+
+
 def _join_flow_lines(lines, line_numbers, tabbed):
+    closures = _flow_closures(lines, tabbed, _flow_boundaries(lines, tabbed))
+    joined, numbers, new_tabbed = [], [], set()
     i = 0
     while i < len(lines):
-        indent, content = lines[i]
-        flow = _flow_value(content)
-        balance = _flow_balance(flow) if flow.startswith(("[", "{")) else None
-        if balance:
-            combined, end = content, i + 1
-            while end < len(lines) and lines[end][0] > indent:
-                if end in tabbed:
-                    break
-                combined += " " + lines[end][1]
-                balance = _flow_balance(_flow_value(combined))
-                if balance is None:
-                    break
-                if not balance:
-                    lines[i] = (indent, combined)
-                    del lines[i + 1:end + 1]
-                    del line_numbers[i + 1:end + 1]
-                    removed = end - i
-                    tabbed = {n if n <= i else n - removed for n in tabbed if n <= i or n > end}
-                    break
-                end += 1
-        i += 1
-    return tabbed
+        end = closures.get(i, i)
+        if i in tabbed:
+            new_tabbed.add(len(joined))
+        joined.append((lines[i][0], " ".join(content for _, content in lines[i:end + 1])))
+        numbers.append(line_numbers[i])
+        i = end + 1
+    lines[:], line_numbers[:] = joined, numbers
+    return new_tabbed
 
 
 def parse_assets_yaml(text, *, diagnostics=None):
