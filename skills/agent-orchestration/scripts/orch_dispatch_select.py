@@ -237,7 +237,8 @@ def _handback_rung(core, resolve, value):
 def _handback_runs(core, path, resolve, now, hours, outcomes):
     latest = {}
     for _, row in core._ledger_entries(path):
-        if row.get("event") != "complete" or core._entry_role(row) != "implementer":
+        if (row.get("event") != "complete" or core._entry_role(row) != "implementer"
+                or row.get("outcome") not in core.HANDBACK_OUTCOMES):
             continue
         if not isinstance(row.get("repo"), (str, type(None))) or not isinstance(row.get("run_id"), (str, type(None))):
             continue

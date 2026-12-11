@@ -239,7 +239,10 @@ def _write_attempt(core, a, ledger_path, entry, dedup_keys, messages, *, handbac
     event, outcome, repo, role = (entry[key] for key in ("event", "outcome", "repo", "role"))
     clean_ref = entry.get("ref")
     try:
-        appended = core._append_ledger(ledger_path, entry, dedup_keys)
+        if outcome in core.HANDBACK_OUTCOMES:
+            appended = core._append_ledger(ledger_path, entry, (*dedup_keys, "run_id"), latest_field="outcome")
+        else:
+            appended = core._append_ledger(ledger_path, entry, dedup_keys)
     except (OSError, UnicodeError):
         if outcome not in core.HANDBACK_OUTCOMES:
             raise
@@ -336,7 +339,7 @@ def log_cmd(core, a, *, handback_report=False, catalog=None):
 
     # Generated phase refs identify one selection and closure, including replay after a handback.
     keys = ("event", "repo", "ref", "role")
-    dedup_keys = (*keys, "outcome", "run_id") if outcome in core.HANDBACK_OUTCOMES else keys if managed_phase else ()
+    dedup_keys = keys if managed_phase or outcome in core.HANDBACK_OUTCOMES else ()
     if not core._ledger_writes().may_write(a):
         print(f"ok: skipped {event} write")
         return 0

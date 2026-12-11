@@ -161,6 +161,37 @@ class HandbackTests(RetroWorkspace):
         self.assertIn("continue (1 of 2)", action)
         self.assertIn("continue (1 of 2)", self.action(escalated))
 
+    def test_plain_handback_restores_count_and_dedupes_latest_outcome(self):
+        self.select("design")
+        flags = ("--run-id", "design", "--effective", self.rung)
+        self.handback("STATUS: INCOMPLETE", *flags)
+        self.handback("STATUS: BLOCKED", "--design-block", *flags)
+        _, restored = self.handback("STATUS: INCOMPLETE", *flags)
+        replay, repeated = self.handback("STATUS: INCOMPLETE", *flags)
+        self.assertIn("continue (1 of 2)", restored)
+        self.assertEqual(repeated, restored)
+        self.assertIn("advisory: handback design is already logged for task", replay)
+        self.assertEqual([row["outcome"] for row in self.rows() if row["event"] == "complete"],
+                         ["incomplete", "blocked-design", "incomplete"])
+
+    def test_legacy_handbacks_still_demote_after_final_completes(self):
+        self.assets.write_text(
+            "providers: [{id: pool-a, policy: spend-first}, {id: pool-b, policy: preserve}]\n",
+            encoding="utf-8",
+        )
+        with self.ledger.open("w", encoding="utf-8") as ledger:
+            for ref, final in (("one", "ok"), ("two", "rework")):
+                for outcome in ("incomplete", final):
+                    ledger.write(json.dumps({
+                        "event": "complete", "repo": self.root.name, "ref": ref, "role": "implementer",
+                        "effective": self.rung.replace("@medium", "@high"), "outcome": outcome, "ts": NOW,
+                    }) + "\n")
+        rc, out = self.orch("select", "--role", "implementer", "--complexity", "standard",
+                            "--risk", "low", "--available", self.candidates)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("2 early handbacks in 24h", out)
+        self.assertTrue(self.action(out).startswith("dispatch pool-b/"), out)
+
     def test_design_block_names_only_unresolved_receipt_flags(self):
         self.report.write_text("STATUS: BLOCKED", encoding="utf-8")
         args = ("handback", "--ref", "task", "--report", self.report, "--design-block")
