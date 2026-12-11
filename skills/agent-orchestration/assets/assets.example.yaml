@@ -99,6 +99,8 @@ preferences:
     notify: active-only  # active-only | all | none
   followups:
     expire_after_days: 7  # days after the later of recording or scheduled date (0 disables)
+  plans:
+    warn_blocked_without_friction: true  # advise when a blocked item has no friction or failure in its current window
   board:
     close_after_days: 2  # days after completion before suggesting plan close
     stale_hours: 24  # age marking an active plan stale

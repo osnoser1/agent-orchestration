@@ -41,6 +41,7 @@ PREFERENCE_KEYS = (
     "orchestrator.phase_effort", "orchestrator.tiers", "orchestrator.unflagged_findings", "pay_per_use", "tier_floors",
     "ui_fallback", "usage_cache_ttl_seconds", "usage.flag_unapproved_fast",
     "workspace.root", "workspace.pr_commands", "workspace.branch_prefix", "workspace.base",
+    "plans.warn_blocked_without_friction",
     "board.language", "board.stale_hours", "board.state_prefixes", "board.default_repo", "board.reconcile",
     "board.forge_cache_ttl_seconds", "board.forge_batch_size", "board.forge_timeout_seconds", "board.nudge_timezone", "board.thread_id_max_chars", "ledger.repo_aliases", "review.max_rounds", "tick.interval_minutes",
     "tick.max_quiet_ticks", "tick.pr_hold_hours", "tick.signal_timeout_seconds", "tick.signals", "tick.stall_minutes",

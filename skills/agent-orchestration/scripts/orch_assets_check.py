@@ -450,6 +450,9 @@ def _orchestrator_preference_errors(core, loaded_assets, errs):
 
 
 def _phase_and_escalation_errors(core, loaded_assets, errs):
+    warn = core._preference(loaded_assets, "plans.warn_blocked_without_friction")
+    if warn is not None and not isinstance(warn, bool):
+        errs.append(f"assets preferences.plans.warn_blocked_without_friction: bad value {warn} (expected true|false)")
     ouf, ope = core._preference(loaded_assets, "orchestrator.unflagged_findings"), core._preference(loaded_assets, "orchestrator.phase_effort")
     if ouf is not None and not (core._is_int(ouf) and ouf >= 1):
         errs.append(f"assets preferences.orchestrator.unflagged_findings: bad value {ouf} (expected int >= 1)")

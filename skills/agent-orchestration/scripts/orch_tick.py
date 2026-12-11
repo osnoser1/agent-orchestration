@@ -197,12 +197,19 @@ def _observe_tick(core, a, ap, now, options, snapshot, threads, plan_path, state
     unchanged = state.get("members") == members
     quiet = state.get("quiet", 0) if unchanged else 0
     last_at = core._ts(state) if unchanged else None
+    review_actions = core._sibling_module("orch_protocol_advisories").review_actions
+
+    entries = list(core._ledger_entries(options["ledger"]))
+    repo = core._alias_repo(snapshot["repo"], core._repo_aliases(options["tier_assets"]))
+    targets = {(repo, core._ledger_ref_key(t["ref"])) for t in threads}
+    skipped = review_actions(core, a, entries, targets, options["tier_assets"], options["review"], options["ledger"])
     options["rounds"] = {}
-    for row in core._review_rows(options["ledger"], snapshot["repo"]):
+    for row in core._review_rows(options["ledger"], snapshot["repo"], entries=entries):
         ref = core._ledger_ref_key(row.get("ref"))
         recorded = options["rounds"].setdefault(ref, [])
         recorded.append((len(recorded) + 1, row))
     active = _tick_conditions(core, snapshot, threads, options, now)
+    active.update({f"protocol:{kind}:{key}:{run}": f"action: {action}" for key, run, kind, action in skipped})
     stalls, clocks, stall_labels = _tick_stalls(core, threads, options, now, core._map(state.get("stall_clocks")))
     active.update(stalls)
     day = core._nudge_day(now, options["board"])
@@ -518,7 +525,7 @@ def tick_cmd(core, a):
         print("error: 1 problem(s); action: restore access to valid tick and thread state files")
         return 1
     for detail in core._capped(crossings):
-        print("crossing: " + detail)
+        print(detail if detail.startswith("action: ") else "crossing: " + detail)
     if tier_actions:
         core._print_tier_actions(tier_actions, then=decision if decision != "none" else None)
     else:

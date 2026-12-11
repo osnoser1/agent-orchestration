@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 
 
 def _item_owner_action(core, a, plan, options, decision="none", *, owner=None):
@@ -115,7 +116,55 @@ def _dispatch_item_update(core, a, path, *, changes, options, now, assets, ap):
     return 0
 
 
-def _print_item_update(core, a, path, *, row, changes, options, plan, ap, report, decisions, retired):
+def _blocked_item_advisory(core, a, plan, row, options, assets, ap, now):
+    changes = row["changes"]
+    before = core._state_kind(row["state"], options)
+    after = core._state_kind(changes.get("state", row["state"]), options)
+    blocked = ("blocked", "needs-owner")
+    if before not in blocked and row["owner"] == "no":
+        start = row.get("updated") or ""
+    else:
+        start = row.get("block_window", row.get("updated", ""))
+    if after not in blocked and changes.get("owner", row["owner"]) == "no" and row.get("block_window"):
+        changes["block_window"] = ""
+    if a.needs_owner is None and not ("state" in changes and after in blocked):
+        return None
+    changes["block_window"] = start
+    if core._preference(assets, "plans.warn_blocked_without_friction", True) is False:
+        return None
+    aliases = core._repo_aliases(assets)
+    forge_repo = core._plan_repo(plan, options)
+    repo = core._log_repo(None, aliases, core._default_repo_dir(a.repo))
+    repo = core._alias_repo(core._repo_key(forge_repo), aliases) if forge_repo else repo or "unknown"
+    updated_ref = changes.get("ref", row.get("ref", ""))
+    refs = {(repo, core._clean_ref(row["id"]))}
+    default_forge_repo = forge_repo or f"local/{repo}"
+    for linked in core._decision_keys(updated_ref, default_forge_repo, options):
+        if isinstance(linked, tuple):
+            name, number = linked
+            linked_repo = core._alias_repo(core._repo_key(name), aliases)
+            refs.update((linked_repo, core._clean_ref(value)) for value in (
+                f"#{number}", f"PR-{number}", f"{name}#{number}", f"github.com/{name}#{number}",
+                f"https://github.com/{name}/issues/{number}", f"https://github.com/{name}/pull/{number}",
+            ))
+        else:
+            refs.update((repo, core._clean_ref(ref)) for ref in re.split(r"[,;]", linked) if ref.strip())
+    refs.add((repo, core._ledger_ref_key(updated_ref)))
+    since = core._ts({"ts": start})
+    for _, entry in core._ledger_entries(core.def_ledger(ap)):
+        key = core._alias_repo(entry.get("repo"), aliases), core._ledger_ref_key(entry.get("ref"))
+        if key[1] and key in refs and entry.get("event") in ("friction", "failure"):
+            when = core._ts(entry)
+            if when and (since is None or since <= when) and when <= now:
+                return None
+    repo_args = ("--repo", repo) if repo else ()
+    command = core._orch_command(a, "log", "--event", "friction", "--ref", row["id"], *repo_args, preserve=("assets",))
+    return (f"item {row['id']} is blocked/needs-owner with no friction logged for its refs",
+            f'log it: {command} --note "${{FRICTION_NOTE:?set a one-line obstacle summary}}"; '
+            "if the obstacle is a repo or tool gap, file a separate issue and use its linked ref")
+
+
+def _print_item_update(core, a, path, *, row, changes, options, plan, ap, report, decisions, retired, advisory):
     state = changes.get("state", row["state"])
     written = row.get("changes", {})
     threads = core._after_ids(written["threads"]) if "threads" in written else row.get("threads", [])
@@ -144,12 +193,21 @@ def _print_item_update(core, a, path, *, row, changes, options, plan, ap, report
     if report is not None:
         decision = "report" if report else "silent"
     decision = _item_owner_action(core, a, plan, options, decision)
+    if advisory:
+        warning, action = advisory
+        if a.json or decision == "none":
+            decision = action if decision == "none" else f"{action}; then {decision}"
+        if not a.json:
+            print("warning: " + warning)
+            if decision != action:
+                core._action(action)
     if a.json:
         harnesses = (json.loads(written["thread_harnesses"] or "{}") if "thread_harnesses" in written
                      else row.get("thread_harnesses", {}))
         print(json.dumps({"id": row["id"], "title": row["title"], "state": state, "threads": threads,
                           **({"thread_harnesses": harnesses} if harnesses else {}),
                           **({"decisions": decisions} if decisions else {}),
+                          **({"warning": warning} if advisory else {}),
                           "decision": "action: " + decision}, ensure_ascii=False))
         return 0
     if retired:
@@ -174,6 +232,7 @@ def item_cmd(core, a):
     options = core._board_options(assets, policy)
     now = core.get_now(a.now)
     path = core._item_path(a, a.item if mode else a.plan, ap)
+    advisory = None
     try:
         changes, retired, report = _item_update_fields(core, a, mode, options)
         if mode:
@@ -218,6 +277,7 @@ def item_cmd(core, a):
                     raise ValueError("use an open plan with a Current state section")
                 row = core._apply_item(plan, a.item.strip(), changes, options, new=a.new, replace_thread=a.replace_thread,
                                   thread_harness=a.thread_harness)
+                advisory = _blocked_item_advisory(core, a, plan, row, options, assets, ap, now)
                 decisions = core._item_decisions(row) if not changes or a.json else []
                 if a.needs_owner is not None and (row["owner"] != changes["owner"] or not row.get("asked_at")):
                     row["changes"].update(asked_at=now.isoformat(timespec="microseconds"), rejected_decisions="")
@@ -245,4 +305,4 @@ def item_cmd(core, a):
         core._action(str(exc))
         return 1
     return _print_item_update(core, a, path, row=row, changes=changes, options=options, plan=plan, ap=ap,
-                              report=report, decisions=decisions, retired=retired)
+                              report=report, decisions=decisions, retired=retired, advisory=advisory)

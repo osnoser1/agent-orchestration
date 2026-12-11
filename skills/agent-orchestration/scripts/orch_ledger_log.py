@@ -397,6 +397,9 @@ def _log_retro_row(core, a, event, now, ledger_path, root):
         print("note: used friction defaults for missing or invalid flags: " + ", ".join(defaults))
     note, changed = core._clean_note(core._opt_str(a, "note"))
     entry.update(ref=core._clean_ref(core._opt_str(a, "ref")), category=cat, severity=sev, note=note)
+    run_id = core._opt_str(a, "run_id")
+    if run_id and core.RUN_ID.fullmatch(run_id):
+        entry["run_id"] = run_id
     if changed:
         print("note: --note redacted to one line without paths, secrets, or prompt text; write a one-line summary")
     return core._ledger_writes().record_friction(a, ledger_path, entry, core._shown(repo), core._append_ledger)

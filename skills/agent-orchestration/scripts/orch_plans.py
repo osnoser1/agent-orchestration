@@ -38,7 +38,7 @@ _ITEM_COLS = (("owner", r"needs owner"), ("id", r"^(?:id|item id)$"), ("item", r
               ("what", r"what|change"), ("state", r"state|status"), ("ref", r"pr|issue|ref|link"),
               ("note", r"^notes?$"), ("after", r"^(?:after|depends on)$"), ("updated", r"^(?:updated|updated at)$"),
               ("threads", r"^threads?$"), ("thread_harnesses", r"^thread harnesses$"), ("decisions", r"^decisions$"),
-              ("failure_class", r"^failure class$"),
+              ("failure_class", r"^failure class$"), ("block_window", r"^block window$"),
               ("asked_at", r"^asked at$"), ("rejected_decisions", r"^rejected decisions$"))
 _THREAD_HARNESS = re.compile(r"[a-z0-9][a-z0-9._-]*")
 _ITEM_HEADERS = {"id": "ID", "item": "Item", "state": "State", "ref": "PR / issue", "owner": "Needs owner",
@@ -381,7 +381,7 @@ def _apply_item(core, plan, selector, changes, options, *, new, replace_thread=N
 def _item_table_columns(rows, head, columns):
     headers = dict(_ITEM_HEADERS)
     for key, label in (("threads", "Threads"), ("thread_harnesses", "Thread harnesses"),
-                       ("decisions", "Decisions"), ("failure_class", "Failure class"),
+                       ("decisions", "Decisions"), ("failure_class", "Failure class"), ("block_window", "Block window"),
                        ("asked_at", "Asked at"), ("rejected_decisions", "Rejected decisions")):
         if any(key in (r.get("changes") or {}) for r in rows):
             headers[key] = label

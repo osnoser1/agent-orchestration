@@ -73,6 +73,12 @@ def land_check_cmd(core, a):
     policy = _landing_policy(core, a, preflight)
     if isinstance(policy, int):
         return policy
+    review_actions = core._sibling_module("orch_protocol_advisories").review_actions
+
+    targets = {(policy.repo, core._ledger_ref_key(policy.ref))} if policy.repo else set()
+    for _, _, _, action in review_actions(core, a, core._ledger_entries(policy.ledger_path), targets,
+                                         policy.assets, policy.options, policy.ledger_path):
+        core._action(action)
     evidence = _landing_review_evidence(core, a, preflight, policy)
     if isinstance(evidence, int):
         return evidence

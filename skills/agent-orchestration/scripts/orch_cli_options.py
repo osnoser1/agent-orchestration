@@ -227,6 +227,7 @@ def _usage_and_history_options(core, n, p):
 
 def _escalation_and_landing_options(core, n, p):
     if n == "escalate":
+        p.add_argument("--repo-name", metavar="NAME", help="repository name used in the review ledger")
         p.add_argument("--role", required=True, choices=list(core.VALID_ROLES))
         p.add_argument("--ref", required=True, help="short item label (no paths)")
         p.add_argument("--current", required=True, metavar="P:M@E", help="the rung that fell short")
