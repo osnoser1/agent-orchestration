@@ -113,7 +113,7 @@ def _range_diff_pair(core, repo_dir, old, current):
 
 
 def _range_diff_prerequisites(core, old, current, earlier, repo_dir, catalog, author_for, options, *, merge=False,
-                              allow_same_family=None, implementer_runs=(), command_args=None):
+                              allow_same_family=None, implementer_runs=(), command_args=None, review_row=None):
     merge_review = core._sibling_module("orch_merge_review")
     chaining_merge = merge and options.get("chain_automatic_merges")
     if (old[0] == old[1] or current[0] == current[1] or old[1] == current[1]
@@ -127,15 +127,7 @@ def _range_diff_prerequisites(core, old, current, earlier, repo_dir, catalog, au
         raise ValueError(message)
     prefix_heads = set()
     if chaining_merge:
-        route, trailing = merge_review._merge_chain(core, repo_dir, old, current)
-        if not route or route[-1] != current or trailing:
-            raise ValueError(f"use --merge-from only when HEAD {current[1]} merges the reviewed "
-                             f"head {old[1]} or its automatic updates and current base {current[0]}")
-        for _, sha in route[:-1]:
-            prefix_heads.add(sha)
-            if not merge_review._remerge_empty(core, repo_dir, sha):
-                raise ValueError(f"review merge resolution {sha} before recording {current[1]}")
-        merge_review._remerge_empty(core, repo_dir, current[1])
+        prefix_heads = merge_review._verify_review_merge_chain(core, repo_dir, old, current, command_args, review_row)
     old_reviews = [(n, prior) for n, prior in earlier
                    if (prior.get("base"), prior.get("head")) == old and prior.get("dirty") is False]
     if not old_reviews:
@@ -223,7 +215,7 @@ def _check_range_diff(core, row, earlier, repo_dir, catalog, author_for, options
     author, family = _range_diff_prerequisites(core, old, current, earlier, repo_dir, models, author_for, options,
                                                merge=row.get("scope") == "merge-resolution",
                                                allow_same_family=allow_same_family, implementer_runs=implementer_runs,
-                                               command_args=command_args)
+                                               command_args=command_args, review_row=row)
     if row.get("implementer") != author["model"] or row.get("author_family") != family:
         raise ValueError(f"pass --implementer {author['model']} from the rebased range's scope receipt")
     same_family = allow_same_family is None or allow_same_family(family)
