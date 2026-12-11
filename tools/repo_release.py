@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import re
+import shlex
 import sys
 import tempfile
 from .repo_checks import run_checks
@@ -228,6 +229,8 @@ def release_notice_lines(root, full):
     orch = load_orch()
     try:
         threads = orch.release_notification_threads(root)
+    except orch._policy_module.PolicyReadError:
+        return [f"note: release recipients unavailable; run orch.py policy --check --repo-dir {shlex.quote(str(root))} and repair the policy"]
     except (orch._AssetsReadError, orch._AssetsChoiceError) as exc:
         return [f"note: release recipients unavailable; fix {exc.args[0]} before sending notices"]
     except (OSError, ValueError):
