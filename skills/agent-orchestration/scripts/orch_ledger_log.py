@@ -78,7 +78,7 @@ def _log_attempt_inputs(core, a, event, outcome, root, ap, ledger_path):
         legacy = core._clean_ref(clean_ref)
         if legacy != clean_ref:
             prior = core._ledger_attempt(ledger_path, repo, legacy, role, aliases)
-            if prior.get("select") and core._map(prior.get("complete")).get("outcome", "incomplete") == "incomplete":
+            if prior.get("select") and core._map(prior.get("complete")).get("outcome", "incomplete") in core.HANDBACK_OUTCOMES:
                 # Keep the key of the original attempt. This completion cannot confer forge identity.
                 clean_ref, attempt = legacy, prior
     prior_select, prior_complete = attempt.get("select"), attempt.get("complete")
@@ -178,17 +178,17 @@ def _log_attempt_rungs(core, a, entry, role, event, outcome, prior_select, raw_t
             core._action("rerun log with --effective provider:model@effort")
             return 1
         entry["effective"] = canon_eff
-    elif event == "complete" and (role == "orchestrator" or outcome == "incomplete") and core._map(prior_select).get("effective"):
+    elif event == "complete" and (role == "orchestrator" or outcome in core.HANDBACK_OUTCOMES) and core._map(prior_select).get("effective"):
         entry["effective"] = prior_select["effective"]
     run_id = core._opt_str(a, "run_id")
-    if outcome == "incomplete":
+    if outcome in core.HANDBACK_OUTCOMES:
         entry["run_id"] = run_id
     elif event == "select" and run_id and role == "implementer" and core.RUN_ID.fullmatch(run_id):
         entry["run_id"] = run_id
     elif run_id is not None:
         if not core.RUN_ID.fullmatch(run_id):
             print(f"error: invalid --run-id {run_id!r}; expected a turn ID matching {core.RUN_ID.pattern}")
-        core._action("use a valid --run-id on an implementer select or an incomplete complete")
+        core._action("use a valid --run-id on an implementer select or a handback")
         return 1
     if raw_tier is None and event == "complete" and "quota_multiplier" in core._map(prior_select):
         multiplier = prior_select["quota_multiplier"]
@@ -205,7 +205,7 @@ def _anchor_implementer(core, entry, role, root):
         entry["checkout_head"] = head
 
 
-def _incomplete_log_args(core, a, event, root, ap, ledger_path):
+def _handback_log_args(core, a, event, root, ap, ledger_path):
     handback_module = core._sibling_module("orch_handback")
     assets = core._assets_at(ap)
     aliases = _repo_aliases(core, assets)
@@ -228,8 +228,8 @@ def _incomplete_log_args(core, a, event, root, ap, ledger_path):
     if invalid or missing_identity or not (repo and ref and run and effective):
         missing = [flag for flag, value in (("--repo", repo), ("--ref", ref), ("--run-id", run),
                                              ("--effective", effective)) if (not value or flag[2:].replace("-", "_") in missing_identity) and flag not in invalid]
-        print("error: incomplete implementer receipt needs corrections to " + ", ".join(invalid + missing))
-        core._action(handback_module.log_command(core, a, repo, ref, run, effective))
+        print("error: implementer handback receipt needs corrections to " + ", ".join(invalid + missing))
+        core._action(handback_module.log_command(core, a, repo, ref, run, effective, a.outcome))
         return None
     return core.argparse.Namespace(**(vars(a) | {"repo": repo, "ref": ref, "run_id": run, "effective": effective,
                                             "role": "implementer"}))
@@ -241,14 +241,14 @@ def _write_attempt(core, a, ledger_path, entry, dedup_keys, messages, *, handbac
     try:
         appended = core._append_ledger(ledger_path, entry, dedup_keys)
     except (OSError, UnicodeError):
-        if outcome != "incomplete":
+        if outcome not in core.HANDBACK_OUTCOMES:
             raise
         handback_module = core._sibling_module("orch_handback")
-        command = handback_module.log_command(core, a, repo, clean_ref, entry["run_id"], entry["effective"])
+        command = handback_module.log_command(core, a, repo, clean_ref, entry["run_id"], entry["effective"], outcome)
         core._action(f"restore ledger access at {ledger_path!r} and rerun {command}")
         return 1
     if not appended:
-        if outcome == "incomplete":
+        if outcome in core.HANDBACK_OUTCOMES:
             if handback_report:
                 print(f"advisory: handback {entry['run_id']} is already logged for {clean_ref}")
             else:
@@ -295,8 +295,8 @@ def log_cmd(core, a, *, handback_report=False):
     root = None if missing_checkout else core._default_repo_dir(repo_dir)
     if event in ("friction", "retro"):
         return _log_retro_row(core, a, event, now, ledger_path, root)
-    if outcome == "incomplete":
-        a = _incomplete_log_args(core, a, event, root, ap, ledger_path)
+    if outcome in core.HANDBACK_OUTCOMES:
+        a = _handback_log_args(core, a, event, root, ap, ledger_path)
         if a is None:
             return 1
     inputs = _log_attempt_inputs(core, a, event, outcome, root, ap, ledger_path)
@@ -323,7 +323,7 @@ def log_cmd(core, a, *, handback_report=False):
             warnings.append(f'warning: --outcome {outcome} logged without --failure-class; rerun orch.py failure "<error>" --ref {clean_ref or "<ref>"} --role {role if role in core.VALID_ROLES else "<role>"} --repo <item checkout> for the flags')
     if entry.get("select_missing") and clean_ref:
         warnings.append(f"warning: complete for {clean_ref} ({role}) has no earlier select; run ledger-check")
-    if event == "complete" and clean_ref and prior_complete and prior_complete.get("outcome") != "incomplete":
+    if event == "complete" and clean_ref and prior_complete and prior_complete.get("outcome") not in core.HANDBACK_OUTCOMES:
         warnings.append(f"warning: {clean_ref} ({role}) already has a complete for this attempt (outcome {prior_complete.get('outcome')}); "
                         "history keeps the latest — log one complete per attempt, after the review gate")
     if ("requested" in entry and "effective" in entry and entry["effective"] != entry["requested"]
@@ -336,7 +336,7 @@ def log_cmd(core, a, *, handback_report=False):
 
     # Generated phase refs identify one selection and closure, including replay after a handback.
     keys = ("event", "repo", "ref", "role")
-    dedup_keys = (*keys, "outcome", "run_id") if outcome == "incomplete" else keys if managed_phase else ()
+    dedup_keys = (*keys, "outcome", "run_id") if outcome in core.HANDBACK_OUTCOMES else keys if managed_phase else ()
     if not core._ledger_writes().may_write(a):
         print(f"ok: skipped {event} write")
         return 0

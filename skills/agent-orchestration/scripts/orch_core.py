@@ -146,7 +146,8 @@ tick_cmd = _compat["tick_cmd"]
 usage_cmd = _compat["usage_cmd"]
 del _compat
 
-VALID_OUTCOMES = ("ok", "failed", "quota", "stall", "rework", "incomplete")
+HANDBACK_OUTCOMES = ("incomplete", "blocked-design")
+VALID_OUTCOMES = ("ok", "failed", "quota", "stall", "rework", *HANDBACK_OUTCOMES)
 VALID_SURFACES = ("subagent", "conversation")
 VALID_PHASES = ("plan", "review", "supervise")  # orchestrator per-phase effort (references/orchestrator.md)
 VALID_FAILURE_CLASSES = ("quota", "rate-limit", "infra", "refusal", "context-cap", "tool", "unknown")

@@ -27,9 +27,9 @@ class HandbackTests(RetroWorkspace):
                             "--effort", effort, *args)
         self.assertEqual(rc, 0, out)
 
-    def handback(self, report, *flags, now=NOW):
+    def handback(self, report, *flags, now=NOW, ref="task"):
         self.report.write_text(report, encoding="utf-8")
-        rc, out = self.orch("handback", "--ref", "task", "--report", self.report,
+        rc, out = self.orch("handback", "--ref", ref, "--report", self.report,
                             "--candidates", self.candidates, *flags, now=now)
         self.assertEqual(rc, 0, out)
         return out, self.action(out)
@@ -111,6 +111,83 @@ class HandbackTests(RetroWorkspace):
             self.assertIn(f"--available {self.candidates}", out)
             self.assertNotIn(blocker, out)
         self.assertEqual([row["run_id"] for row in self.rows() if row["event"] == "complete"], ["first", "second"])
+
+    def test_design_blocks_count_only_when_enabled(self):
+        rung = self.rung.replace("@medium", "@high")
+        self.select("design", effort="high")
+        self.handback("STATUS: BLOCKED", "--design-block")
+        self.handback("STATUS: BLOCKED", "--design-block", "--run-id", "design")
+        self.assertEqual([row["outcome"] for row in self.rows() if row["event"] == "complete"],
+                         ["blocked-design"])
+        self.handback("STATUS: INCOMPLETE", "--run-id", "next", "--effective", rung)
+
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled):
+                self.assets.write_text(
+                    "providers: [{id: pool-a, policy: spend-first}, {id: pool-b, policy: preserve}]\n"
+                    + ("preferences: {select: {count_design_blocks: true}}\n" if enabled else ""),
+                    encoding="utf-8",
+                )
+                rc, out = self.orch("select", "--role", "implementer", "--complexity", "standard",
+                                    "--risk", "low", "--available", self.candidates)
+                self.assertEqual(rc, 0, out)
+                pool = "pool-b" if enabled else "pool-a"
+                self.assertTrue(self.action(out).startswith(f"dispatch {pool}/"), out)
+                rc, out = self.escalate_status(rung)
+                self.assertEqual(rc, 0, out)
+                self.assertIn("rerun select" if enabled else "continue (1 of 2)", self.action(out))
+
+    def test_design_block_manual_action_preserves_the_outcome(self):
+        with self.assets.open("a", encoding="utf-8") as assets:
+            assets.write("preferences: {handback: {auto_classify: false}}\n")
+        self.select("design")
+        _, action = self.handback("STATUS: BLOCKED", "--design-block")
+        self.assertIn("--outcome blocked-design", action)
+        rc, out = self.orch(*shlex.split(action)[1:-4])
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.rows()[-1]["outcome"], "blocked-design")
+
+    def test_design_block_on_incomplete_names_status_and_prints_corrected_command(self):
+        self.report.write_text("STATUS: INCOMPLETE", encoding="utf-8")
+        rc, out = self.orch("handback", "--ref", "task", "--report", self.report, "--design-block")
+        self.assertEqual(rc, 1, out)
+        action = self.action(out)
+        self.assertIn("remove --design-block for the incomplete report", action)
+        self.assertIn(f"run orch.py handback --report {shlex.quote(str(self.report))} --ref task", action)
+        self.assertFalse(self.ledger.exists())
+
+    def test_check_rejects_nonboolean_design_block_setting(self):
+        self.assets.write_text("preferences: {select: {count_design_blocks: maybe}}\n", encoding="utf-8")
+        rc, out = self.orch("check")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("preferences.select.count_design_blocks: expected boolean", out)
+
+    def escalate_status(self, rung):
+        return self.orch("escalate", "--role", "implementer", "--cause", "status", "--ref", "task",
+                         "--current", rung, "--complexity", "standard", "--risk", "low",
+                         "--available", self.candidates)
+
+    def test_cross_task_demotion_is_advisory_for_retries(self):
+        self.select("other-turn", ref="other", effort="high")
+        self.handback("STATUS: INCOMPLETE", ref="other")
+        self.select("current-turn", effort="high")
+        rung = self.rung.replace("@medium", "@high")
+        expected = f"advisory: select would demote {rung} (2 early handbacks in 24h)"
+        out, action = self.handback("STATUS: INCOMPLETE")
+        self.assertIn(expected, out)
+        self.assertIn("continue (1 of 2)", action)
+        rc, out = self.escalate_status(rung)
+        self.assertEqual(rc, 0, out)
+        self.assertIn(expected, out)
+        self.assertIn("continue (1 of 2)", self.action(out))
+
+    def test_plain_blocked_counts_by_default(self):
+        self.select("blocked", effort="high")
+        self.handback("STATUS: BLOCKED")
+        self.assertEqual(self.rows()[-1]["outcome"], "incomplete")
+        rung = self.rung.replace("@medium", "@high")
+        _, action = self.handback("STATUS: INCOMPLETE", "--run-id", "next", "--effective", rung)
+        self.assertTrue(action.startswith("orch.py escalate "), action)
 
     def test_new_legacy_selection_replaces_old_effective_rung(self):
         self.select(effective=self.rung)

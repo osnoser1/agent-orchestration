@@ -234,21 +234,35 @@ def _handback_rung(core, resolve, value):
     return None
 
 
-def _early_handbacks(core, path, resolve, now, hours, *, repo=None, ref=None):
-    counts = {}
+def _handback_runs(core, path, resolve, now, hours, outcomes):
+    runs = {}
     for _, row in core._ledger_entries(path):
-        if row.get("event") != "complete" or row.get("outcome") != "incomplete" or core._entry_role(row) != "implementer":
+        if row.get("event") != "complete" or row.get("outcome") not in outcomes or core._entry_role(row) != "implementer":
             continue
         if not isinstance(row.get("repo"), (str, type(None))) or not isinstance(row.get("run_id"), (str, type(None))):
-            continue
-        if ref is not None and (row.get("repo"), core._ledger_ref_key(row.get("ref"))) != (repo, ref):
             continue
         stamp = core._ts(row)
         if stamp is None or not 0 <= (now - stamp).total_seconds() <= hours * 3600:
             continue
         if rung := _handback_rung(core, resolve, row.get("effective")):
-            counts.setdefault(rung, set()).add((row.get("repo"), core._ledger_ref_key(row.get("ref")), row.get("run_id")))
-    return {rung: len(runs) for rung, runs in counts.items()}
+            runs.setdefault(rung, set()).add((row.get("repo"), core._ledger_ref_key(row.get("ref")), row.get("run_id")))
+    return runs
+
+
+def _counted_outcomes(core, assets):
+    enabled = core._preference(assets, "select.count_design_blocks") is True
+    return core.HANDBACK_OUTCOMES if enabled else ("incomplete",)
+
+
+def scoped_handback_count(core, path, resolve, now, hours, *, assets, limit, effective, repo, ref):
+    if not limit:
+        return 0
+    rung = _handback_rung(core, resolve, effective)
+    runs = _handback_runs(core, path, resolve, now, hours, _counted_outcomes(core, assets)).get(rung, ())
+    if handback_limit_reached(len(runs), limit):
+        provider, model, effort = rung
+        print(f"advisory: select would demote {provider}:{model}@{effort} ({len(runs)} early handbacks in {hours}h)")
+    return sum((run_repo, run_ref) == (repo, ref) for run_repo, run_ref, _ in runs)
 
 
 def early_handback_settings(core, assets):
@@ -270,10 +284,8 @@ def handback_continuation(count, limit):
 def _rank_handbacks(core, a, catalog, assets, ap, now):
     limit, hours = early_handback_settings(core, assets)
     counts = (
-        _early_handbacks(
-            core=core, path=core._opt_str(a, "ledger") or core.def_ledger(ap),
-            resolve=core._catalog_model_resolver(catalog), now=now, hours=hours,
-        )
+        _handback_runs(core, core._opt_str(a, "ledger") or core.def_ledger(ap),
+                       core._catalog_model_resolver(catalog), now, hours, _counted_outcomes(core, assets))
         if limit else {}
     )
 
@@ -281,7 +293,7 @@ def _rank_handbacks(core, a, catalog, assets, ap, now):
         demoted = {}
         for row in rows:
             rung = (row["provider"], row["model"]["id"], row["effort"])
-            if handback_limit_reached(count := counts.get(rung, 0), limit):
+            if handback_limit_reached(count := len(counts.get(rung, ())), limit):
                 demoted[rung] = count
         for row in rows:
             row["handback_demoted"] = (row["provider"], row["model"]["id"], row["effort"]) in demoted

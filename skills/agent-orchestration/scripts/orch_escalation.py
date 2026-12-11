@@ -322,8 +322,8 @@ def _status_handback_action(core, a, inputs, assets, ledger_path, now, ref):
     if not limit:
         return None
     repo = _escalation_repo(core, a, core._repo_aliases(assets))
-    counts = core._early_handbacks(ledger_path, inputs.resolve, now, hours, repo=repo, ref=ref)
-    count = counts.get(core._handback_rung(inputs.resolve, inputs.here), 0)
+    count = policy.scoped_handback_count(core, ledger_path, inputs.resolve, now, hours, assets=assets,
+                                         limit=limit, effective=inputs.here, repo=repo, ref=ref)
     if not count:
         return None
     if not policy.handback_limit_reached(count, limit):
