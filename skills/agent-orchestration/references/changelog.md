@@ -1,5 +1,10 @@
 # Orchestrator changelog
 
+## 0.71.0
+
+- Show the active P0–P4 scale in `severity`, full help, and invalid-severity guidance; validate base and harness definitions in assets checks, and use defaults for malformed definitions or unreadable help inputs.
+- `review-round` prints the exact `orch.py escalate` command once blocking findings attributed to one implementer on one item (`--ref`) in the same repository, counted since that implementer's last escalation, reach `preferences.escalation.findings`, and prints a `--cause rework` command for a redesign below that threshold; clean rounds print none. `escalate --cause findings --role implementer` without `--findings` derives the count from the same rounds.
+
 ## 0.70.10
 
 - Allow identified same-family full reviews with non-blocking follow-ups to supersede earlier findings.
