@@ -108,7 +108,7 @@ class RepoSelectorTests(unittest.TestCase):
                         self.assertEqual(result.stdout, "")
                         corrected = result.stderr.splitlines()[-1].removeprefix("action: " if command == "land-check" else "corrected example: ")
                         self.assertEqual(shlex.split(corrected),
-                                         ["python3", str(ORCH), *args, "--repo-dir", "." if command == "land-check" else "<checkout>"])
+                                         ["python3", str(ORCH), *args, *(["--repo-name", bad] if command == "land-check" and option == "--repo" else []), "--repo-dir", "<checkout>"])
                         self.assertEqual(ledger.read_bytes(), b'{"event":"friction"}\n')
                         self.assertEqual(list(root.iterdir()), [ledger])
 
@@ -145,14 +145,9 @@ class RepoSelectorTests(unittest.TestCase):
                     self.assertEqual(rejected.returncode, 2, rejected.stdout + rejected.stderr)
                     example = rejected.stderr.split("action: ", 1)[1].splitlines()[0]
                     argv = shlex.split(example)[2:]
-                    replay = run_cli(ORCH, *argv, cwd=checkout, env=env, capture_output=True, text=True)
-                    self.assertEqual(replay.returncode, baseline.returncode, replay.stdout + replay.stderr)
-                    if "/" not in wrong_path:
-                        self.assertIn("repo_aliases", replay.stdout)
-                        self.assertEqual(argv, [*land, "--repo-name", wrong_path, "--repo-dir", "."])
-                    else:
-                        self.assertEqual(replay.stdout, baseline.stdout)
-                        self.assertEqual(argv, [*land, "--repo-dir", "."])
+                    self.assertEqual(argv, [*land, "--repo-name", wrong_path, "--repo-dir", "<checkout>"])
+                    self.assertIn("fix the path", rejected.stderr)
+                    self.assertNotIn("--repo-dir .", example)
 
     def test_landing_rejects_override_of_inferred_identity_with_findings(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -251,13 +246,20 @@ class RepoSelectorTests(unittest.TestCase):
             legacy = invoke("--repo", "example", "--ledger", str(root / "legacy"))
             explicit = invoke("--repo-name", "example", "--ledger", str(root / "explicit"))
             self.assertEqual((legacy.returncode, legacy.stdout), (explicit.returncode, explicit.stdout))
-            wrong = invoke("--repo", str(checkout), "--ledger", str(root / "corrected"))
-            self.assertEqual(wrong.returncode, 2, wrong.stderr)
-            self.assertIn(str(checkout), wrong.stderr)
-            command = shlex.split(wrong.stderr.split("action: ", 1)[1].splitlines()[0])
-            self.assertIn("--repo-dir", command)
-            replay = run_cli(ORCH, *command[2:], cwd=checkout, env=env, capture_output=True, text=True)
-            self.assertEqual(replay.returncode, 0, replay.stdout + replay.stderr)
+            # An existing directory does not change the legacy option's name semantics.
+            named = invoke("--repo", checkout.name, "--repo-dir", str(checkout), "--ledger", str(root / "named"))
+            explicit_named = invoke("--repo-name", checkout.name, "--repo-dir", str(checkout), "--ledger", str(root / "explicit-named"))
+            self.assertEqual((named.returncode, named.stdout), (explicit_named.returncode, explicit_named.stdout))
+
+    def test_landing_recovery_preserves_other_arguments(self):
+        with tempfile.TemporaryDirectory() as directory:
+            env = behaviour.fixture_env(Path(directory))
+            args = ["land-check", "--ref", "PR-42", "--repo-dir", ".", "--risk", "low",
+                    "--repo", "other-name", "--ledger", "ledger with spaces"]
+            result = run_cli(ORCH, *args, cwd=directory, env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            command = shlex.split(result.stderr.split("action: ", 1)[1].splitlines()[0])[2:]
+            self.assertEqual(command, [*args[:7], "--repo-name", "other-name", "--repo-dir", "<checkout>", *args[9:]])
 
     def test_legacy_abbreviation_and_last_option_win(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -358,7 +360,7 @@ class RepoSelectorTests(unittest.TestCase):
                 with self.subTest(path=path):
                     rejected = cli(*land, path)
                     self.assertEqual(rejected.returncode, 2, rejected.stdout + rejected.stderr)
-                    self.assertIn("use --repo-dir for the checkout", rejected.stderr)
+                    self.assertIn("fix the path", rejected.stderr)
                     self.assertEqual(ledger.read_bytes(), before)
 
     def test_empty_checkout_selectors_name_the_flag_used(self):
