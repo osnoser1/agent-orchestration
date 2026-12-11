@@ -9,6 +9,30 @@ setUpModule = isolate_module
 
 
 class SupersedeReview(ReceiptFixture, unittest.TestCase):
+    def test_late_predecessor_finding_requires_resolution_after_delta(self):
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+        original = self.head
+        self.record("original", original)
+        current = self.advance("Update the index")
+        self.record("full-current", current)
+        self.record("late", original, "--finding-class", "security", result="findings")
+        self.record("delta", current, "--delta-from", original)
+        for risk in ("low", "medium", "high"):
+            for explicit_base in (False, True):
+                with self.subTest(risk=risk, explicit_base=explicit_base):
+                    args = ("--base", self.base) if explicit_base else ()
+                    held = self.cli("land-check", "--repo", str(self.checkout), "--ref", self.ref,
+                                    "--risk", risk, *args, rc=3)
+                    self.assertIn("hold landing", held)
+                    self.assertIn("late", held)
+        pending = self.ledger.read_bytes()
+        self.record("resolved", current, "--delta-from", original, "--resolves", "late")
+        self.assert_lands_all_risks()
+        self.ledger.write_bytes(pending)
+        self.record("full-after-finding", current)
+        self.assert_lands_all_risks()
+
     def test_same_family_follow_up_full_review_supersedes(self):
         self.policy.write_text("- Repo-name: example\n")
         original = self.head

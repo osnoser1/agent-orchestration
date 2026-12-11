@@ -294,7 +294,7 @@ def _delta_review_requirements(core, rows, n, row, options, rebase_errors, *, hi
             and prior["run_id"] not in resolved}
 
 
-def _delta_predecessors(core, bound, matching, by_range, options, rebase_errors):
+def _delta_predecessors(core, bound, matching, by_range, options, rebase_errors, cutoff):
     pending = [(n, row, True) for n, row in matching]
     seen, predecessors = set(), {}
     while pending:
@@ -314,7 +314,7 @@ def _delta_predecessors(core, bound, matching, by_range, options, rebase_errors)
         if established or not has_findings:
             required = _delta_review_requirements(core, bound, n, row, options, rebase_errors, historical=True)
             if required.difference(row.get("resolves", ())):
-                if not has_findings:
+                if not has_findings and n < cutoff:
                     continue
                 established = False
         predecessors[source] = predecessors.get(source, False) or established
@@ -331,7 +331,7 @@ def _inherited_delta_findings(core, bound, groups, rebase_errors, matches_range,
     rows_by_number = dict(bound)
     related, established_related, coverage = {}, {}, []
     for matching, destination, cutoff in groups:
-        predecessors = _delta_predecessors(core, bound, matching, by_range, options, rebase_errors)
+        predecessors = _delta_predecessors(core, bound, matching, by_range, options, rebase_errors, cutoff)
         if not predecessors:
             continue
         has_established_coverage = any(predecessors.values())
