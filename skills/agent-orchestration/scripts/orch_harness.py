@@ -14,7 +14,8 @@ _SNAPSHOT_ADAPTERS = ("codex", "t3")
 DISPATCH_ADAPTERS = ("t3", "claude", "codex", "normalized")
 def restrictive_policy(policies):
     ranks = {"ending": 0, "spend-first": 1, "normal": 2, "preserve": 3, "avoid": 4}
-    return max(policies, key=lambda policy: ranks.get(policy, 2))
+    return max((policy if isinstance(policy, str) else "avoid" for policy in policies),
+               key=lambda policy: ranks.get(policy, 2))
 
 
 def group_policy(pool, group=None):
@@ -352,7 +353,8 @@ def infer_probe(pool):
         return None
     if isinstance(pool.get("probe"), dict) and pool["probe"].get("kind"):
         return pool["probe"]
-    groups = [g for g in pool.get("groups") or [] if isinstance(g, dict)]
+    raw_groups = pool.get("groups")
+    groups = [g for g in raw_groups if isinstance(g, dict)] if isinstance(raw_groups, list) else []
     if pool.get("pay_per_use") or (group_policy(pool) == "avoid" and not any(
         group_policy(pool, g) != "avoid" for g in groups
     )):
@@ -439,7 +441,8 @@ def configuration_issues(assets):
     for pool in pools:
         seen = {}
         group_names = set()
-        for group in pool.get("groups") or []:
+        groups = pool.get("groups")
+        for group in groups if isinstance(groups, list) else ():
             if not isinstance(group, dict):
                 continue
             name = re.sub(r"[^a-z0-9]+", "-", str(group.get("name") or "").lower()).strip("-")
@@ -450,7 +453,8 @@ def configuration_issues(assets):
                 key in group for key in ("status", "used_percent", "window", "windows", "exhausted_until", "resets_at")
             ):
                 continue
-            for model in group.get("models") or []:
+            models = group.get("models")
+            for model in models if isinstance(models, list) else ():
                 key = re.sub(r"[^a-z0-9]+", "-", str(model).lower()).strip("-")
                 policy = group.get("policy", pool.get("policy", "normal"))
                 if key in seen and seen[key] != policy:

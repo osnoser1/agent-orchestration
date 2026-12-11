@@ -509,17 +509,29 @@ def model_group(p, mid, model_obj=None):
 
 def model_policy(p, mid=None, model_obj=None, group=None):
     groups = []
+    unreadable = False
     if mid:
         keys = _model_keys(mid, model_obj)
-        for candidate in (p or {}).get("groups") or []:
+        raw_groups = (p or {}).get("groups")
+        # Groups or model lists that cannot be read may cover this model: fail closed.
+        unreadable = raw_groups is not None and not isinstance(raw_groups, list)
+        for candidate in raw_groups if isinstance(raw_groups, list) else ():
             if not isinstance(candidate, dict):
+                unreadable = True
                 continue
-            models = candidate.get("models") or []
+            raw_models = candidate.get("models")
+            models = raw_models if isinstance(raw_models, list) else []
+            if (raw_models is not None and not isinstance(raw_models, list)) or any(
+                    not isinstance(model, str) for model in models):
+                unreadable = True
+                continue
             if any(norm(model) in keys for model in models) or (not models and norm(candidate.get("name")) in keys):
                 groups.append(candidate)
     if group is not None:
         groups.append(group)
     policies = [_harness_config().group_policy(p, candidate) for candidate in groups] or [_harness_config().group_policy(p)]
+    if unreadable:
+        policies.append("avoid")
     return _harness_config().restrictive_policy(policies)
 
 
