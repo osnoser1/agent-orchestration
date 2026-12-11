@@ -354,3 +354,18 @@ class CodexScheduling(unittest.TestCase):
         self.spec.write_text(spec.replace("strategy: root", "strategy: worktree, base: main"))
         self.assertIn("existing_worktree", self.run_orch(*self.launch_args(), expected=1)[-1])
         self.assertFalse(self.payload.exists())
+
+    def test_schedule_rejects_duplicate_provider_ids_before_rendering_timer(self):
+        self.assets.write_text('providers:\n  - id: claude\n  - id: Claude\n')
+        original = self.assets.read_bytes()
+        for job, options in (
+            ('tick', ()),
+            ('tick', ('--calendar', 'hourly')),
+            ('resume', ('--spec', self.spec, '--session', SESSION, '--at', '2026-11-21T00:02:00Z')),
+        ):
+            with self.subTest(job=job):
+                lines = self.run_orch('schedule-codex', job, 'example', *options, expected=1, home=self.root)
+                output = '\n'.join(lines)
+                self.assertIn("duplicate canonical provider ID 'Claude' in assets.yaml; merge entries, keep the most restrictive state, and retry", output)
+                self.assertNotIn('timer:', output)
+                self.assertEqual(self.assets.read_bytes(), original)
