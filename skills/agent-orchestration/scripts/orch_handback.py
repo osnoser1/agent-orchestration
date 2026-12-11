@@ -54,11 +54,6 @@ def _expected_repo(core, a, root, repo):
     return explicit or repo
 
 
-def _window(core, assets):
-    return core._process_option({}, "early_handback_window_hours", core._preference(assets, "select.early_handback_window_hours"),
-                                core.EARLY_HANDBACK_WINDOW_HOURS)
-
-
 def _run_id(core, value):
     return value if isinstance(value, str) and core.RUN_ID.fullmatch(value) else None
 
@@ -234,7 +229,8 @@ def handback_cmd(core, a):
         return 0
 
     now = core.get_now(a.now)
-    hours = _window(core, assets)
+    handbacks = core._sibling_module("orch_dispatch_select")
+    limit, hours = handbacks.early_handback_settings(core, assets)
     ref, run, effective, receipt = resolve(core, a, path, repo, aliases, root, now=now, hours=hours)
     command = log_command(core, a, repo, ref, run, effective)
     auto = core._process_option({}, "auto_classify", core._preference(assets, "handback.auto_classify"), True, core._BOOL)
@@ -260,18 +256,15 @@ def handback_cmd(core, a):
         core._action(f"read the blocker in {a.report!r}:{line}; then decide and continue, or run the escalation command above")
         return 0
 
-    catalog = core.load_catalog_with_local(a.catalog or core.DEF_CATALOG, ap)
-    resolver = core._catalog_model_resolver(catalog)
-    limit = core._process_option({}, "early_handback_limit", core._preference(assets, "select.early_handback_limit"),
-                                 core._sibling_module("orch_dispatch_select").EARLY_HANDBACK_LIMIT, core._NONNEGATIVE_INT)
-    continuation = "continue"
+    count = 0
     if limit:
+        catalog = core.load_catalog_with_local(a.catalog or core.DEF_CATALOG, ap)
+        resolver = core._catalog_model_resolver(catalog)
         counts = core._early_handbacks(path, resolver, now, hours, repo=repo, ref=core._ledger_ref_key(ref))
         count = counts.get(core._handback_rung(resolver, effective), 0)
-        if count >= limit:
-            core._action(escalate)
-            return 0
-        if limit > 1:
-            continuation += f" ({count} of {limit})"
+    if handbacks.handback_limit_reached(count, limit):
+        core._action(escalate)
+        return 0
+    continuation = handbacks.handback_continuation(count, limit)
     core._action(f"{continuation} on {effective} for {ref}; submit the next report with its distinct --run-id")
     return 0

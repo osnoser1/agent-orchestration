@@ -251,11 +251,24 @@ def _early_handbacks(core, path, resolve, now, hours, *, repo=None, ref=None):
     return {rung: len(runs) for rung, runs in counts.items()}
 
 
-def _rank_handbacks(core, a, catalog, assets, ap, now):
+def early_handback_settings(core, assets):
     limit = core._process_option({}, "early_handback_limit", core._preference(assets, "select.early_handback_limit"),
                             EARLY_HANDBACK_LIMIT, core._NONNEGATIVE_INT)
     hours = core._process_option({}, "early_handback_window_hours", core._preference(assets, "select.early_handback_window_hours"),
                             EARLY_HANDBACK_WINDOW_HOURS)
+    return limit, hours
+
+
+def handback_limit_reached(count, limit):
+    return 0 < limit <= count
+
+
+def handback_continuation(count, limit):
+    return f"continue ({count} of {limit})" if limit > 1 else "continue"
+
+
+def _rank_handbacks(core, a, catalog, assets, ap, now):
+    limit, hours = early_handback_settings(core, assets)
     counts = (
         _early_handbacks(
             core=core, path=core._opt_str(a, "ledger") or core.def_ledger(ap),
@@ -268,7 +281,7 @@ def _rank_handbacks(core, a, catalog, assets, ap, now):
         demoted = {}
         for row in rows:
             rung = (row["provider"], row["model"]["id"], row["effort"])
-            if (count := counts.get(rung, 0)) and count >= limit:
+            if handback_limit_reached(count := counts.get(rung, 0), limit):
                 demoted[rung] = count
         for row in rows:
             row["handback_demoted"] = (row["provider"], row["model"]["id"], row["effort"]) in demoted
