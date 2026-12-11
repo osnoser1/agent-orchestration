@@ -295,13 +295,13 @@ def _delta_review_requirements(core, rows, n, row, options, rebase_errors, *, hi
 
 
 def _delta_predecessors(core, bound, matching, by_range, options, rebase_errors, cutoff):
-    pending = [(n, row, True) for n, row in matching]
+    pending = [(n, row, True, False) for n, row in matching]
     seen, predecessors = set(), {}
     while pending:
-        n, row, established = pending.pop()
-        if (n, established) in seen:
+        n, row, established, later_delta = pending.pop()
+        if (n, established, later_delta) in seen:
             continue
-        seen.add((n, established))
+        seen.add((n, established, later_delta))
         delta = row.get("delta_from")
         if not delta or delta == row.get("head") or not core._review_row_shape(row):
             continue
@@ -314,11 +314,11 @@ def _delta_predecessors(core, bound, matching, by_range, options, rebase_errors,
         if established or not has_findings:
             required = _delta_review_requirements(core, bound, n, row, options, rebase_errors, historical=True)
             if required.difference(row.get("resolves", ())):
-                if not has_findings and n < cutoff:
+                if not has_findings and n < cutoff and not later_delta:
                     continue
                 established = False
         predecessors[source] = predecessors.get(source, False) or established
-        pending.extend((m, prior, established) for m, prior in earlier)
+        pending.extend((m, prior, established, later_delta or n > cutoff) for m, prior in earlier)
     return predecessors
 
 
