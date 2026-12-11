@@ -582,6 +582,7 @@ _EXPORTS = (
         '_review_nonblocking_classes',
     ), (
         '_review_rows',
+        '_finding_total',
         '_review_commit',
         '_review_row_shape',
         '_receipt_family',

@@ -36,7 +36,6 @@ def assert_hold_action(output, parser):
 # Exact legacy outputs tracked by #201. Changed hold text must pass the assertion.
 LEGACY_HOLDS = {
     "action: hold production changes; pass an existing checkout with --repo",
-    "action: stop-and-redesign; report the finding and round evidence to the orchestrator",
     "action: queue item-cap for the next batch (pool claude at cap 2/2); treat as a batch cap, not a quota wait",
     "action: queue only this step until 2026-11-20T22:02:00+00:00 (short quota reset for subscription-b); schedule a retry and continue other work",
     "action: hold until 2026-11-23T08:02:00+00:00; follow-up recorded: schedule its wakeup",
@@ -83,6 +82,17 @@ def assert_gate_action(command, rc, output, parser, *, input_validation=False):
     if input_validation:
         if rc != 1 or not line.startswith("action: "):
             raise AssertionError(f"input validation must exit 1 and end with a correction: {line}")
+        return None
+    if command == "review-round" and "; run orch.py escalate " in line:
+        command_line = line.rsplit("; run ", 1)[1]
+        for placeholder, value in (("<provider:model@effort>", "pool:model@high"),
+                                   ("<provider:model,...>", "pool:model"),
+                                   ("<complexity>", "standard"), ("<risk>", "low")):
+            command_line = command_line.replace(placeholder, value)
+        with redirect_stderr(StringIO()):
+            parsed = parser.parse_args(shlex.split(command_line)[1:])
+        if parsed.cmd != "escalate" or parsed.cause != "findings":
+            raise AssertionError(f"invalid review escalation command: {line}")
         return None
     if line in LEGACY_HOLDS:
         return line

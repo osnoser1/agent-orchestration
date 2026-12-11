@@ -2,6 +2,7 @@
 
 import os
 import re
+import shlex
 
 
 def _review_relation(author_family, reviewer_family):
@@ -27,6 +28,28 @@ def _review_rows(core, path, repo, ref=None, *, event="review-round", aliases=No
             key = (str(row_ref), str(row.get("run_id")) if row.get("run_id") else pos)
             rounds[key] = row  # an evidence update preserves the round's original position
     return list(rounds.values())
+
+
+def _finding_total(core, path, ref, implementer):
+    rounds = {}
+    for pos, row in core._ledger_entries(path, strict=True):
+        if row.get("event") == "review-round" and row.get("ref") == ref:
+            rounds[(row.get("repo"), row.get("run_id") or pos)] = row
+    return sum(value for row in rounds.values() if row.get("implementer") == implementer
+               for kind, value in (row.get("finding_classes") or {}).items()
+               if kind in REVIEW_BLOCKING_CLASSES and type(value) is int and value > 0)
+
+
+def _selected_rung(core, path, repo, ref, implementer, aliases):
+    rung = None
+    for _, row in core._ledger_entries(path, strict=True):
+        if (row.get("event") == "select" and core._entry_role(row) == "implementer"
+                and core._alias_repo(row.get("repo"), aliases) == repo and row.get("ref") == ref):
+            candidate = row.get("effective") or row.get("requested")
+            parsed = core._parse_pme(candidate, allow_slash=True) if isinstance(candidate, str) else None
+            if parsed and (not implementer or parsed[1] == implementer):
+                rung = candidate
+    return rung or "<provider:model@effort>"
 
 
 def _review_identity(core, a, assets_path):
@@ -292,10 +315,17 @@ def review_round_cmd(core, a):
     except ValueError as exc:
         core._action(str(exc))
         return 1
-    return _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, row)
+    try:
+        total = _finding_total(core, path, ref, recorded.get("implementer"))
+        rung = _selected_rung(core, path, repo, ref, recorded.get("implementer"), aliases)
+    except (OSError, UnicodeError, ValueError):
+        core._action("restore ledger access before reading review findings")
+        return 1
+    return _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, row,
+                                total, rung, core._escalation_prefs(assets)["findings"])
 
 
-def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, row):
+def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, row, total, rung, threshold):
     if a.self_review:
         print(f"self-review: {n}/{self_limit} for {ref}")
         description = "cross-family review" if core._review_discovery(a) is None else "independent review"
@@ -319,9 +349,17 @@ def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, r
         else:
             print(f"evidence: {delta or recorded['base']}..{recorded['head']} ({scope}{dirty})")
     outcome = _review_outcome(core, recorded, n, options)
+
+    def escalation(action):
+        if outcome == "redesign" or total >= threshold:
+            quoted_rung = shlex.quote(rung) if not rung.startswith("<") else rung
+            action += (f"; run orch.py escalate --role implementer --ref {shlex.quote(ref)} "
+                       f"--current {quoted_rung} --cause findings --findings {total} "
+                       "--available <provider:model,...> --complexity <complexity> --risk <risk>")
+        return action
     gate.inputs = {"review": row, "options": options, "round": n}
     if recorded.get("dirty") and outcome in ("clean", "nonblocking"):
-        gate.hold("dirty-range", "review the committed range from a clean tree before landing")
+        gate.hold("dirty-range", escalation("review the committed range from a clean tree before landing"))
         return 0
     if outcome == "nonblocking":
         gate.passed(manual="override" if recorded["finding_classes"].get("accepted-risk")
@@ -330,7 +368,7 @@ def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, r
         accepted = counts.get("accepted-risk", 0) if "accepted-risk" in options["after_cap_nonblocking"] else 0
         issues = sum(counts.values()) - accepted
         next_step = "run land-check" if options["cross_family_high_risk"] else "land"
-        core._action(f"file {issues} follow-up issue(s) and add {accepted} line(s) to Accepted risk in the PR body, then {next_step}")
+        core._action(escalation(f"file {issues} follow-up issue(s) and add {accepted} line(s) to Accepted risk in the PR body, then {next_step}"))
         return 0
     actions = {
         "clean": "review complete",
@@ -342,7 +380,7 @@ def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, r
         gate.passed()
     else:
         gate.hold(outcome)
-    core._action(actions[outcome])
+    core._action(escalation(actions[outcome]))
     return 0
 
 

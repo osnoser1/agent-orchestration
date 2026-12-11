@@ -184,8 +184,6 @@ def _escalation_inputs(*, core, a, catalog, role, cause, findings, approved, to_
     ref = core._opt_str(a, "ref")
     if role not in core.VALID_ROLES or cause not in VALID_CAUSES or not ref:
         return fix("--role, --cause and --ref are required", "--role implementer|reviewer|orchestrator, --cause rework|findings|status and --ref ITEM")
-    if cause == "findings" and findings is None:
-        return fix("--findings N is required for --cause findings", "--findings (required for --cause findings)")
     to = core._parse_pme(to_raw, allow_slash=True) if to_raw else None
     m_to = resolve(to[1])[0] if to else None
     if approved != bool(to_raw) or (to_raw and not m_to):
@@ -370,6 +368,13 @@ def escalate_cmd(core, a):
 
     oprefs, eprefs = core._orchestrator_prefs(assets)[0], core._escalation_prefs(assets)
     threshold = oprefs["unflagged_findings"] if role == "orchestrator" else eprefs["findings"]
+    if cause == "findings" and findings is None:
+        ledger_path = core._opt_str(a, "ledger") or core.def_ledger(ap)
+        try:
+            findings = core._finding_total(ledger_path, ref, m_cur["id"])
+        except (OSError, UnicodeError, ValueError):
+            core._action("restore ledger access before reading review findings")
+            return 1
     if cause == "findings" and findings < threshold:
         core._action(f"no escalation (findings below threshold: {findings} < {threshold}); continue on {here}")
         return 0
