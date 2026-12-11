@@ -14,6 +14,54 @@ if TYPE_CHECKING:
 
 
 DEFAULT_GITHUB_MERGE_METHOD = "squash"
+_RANGE_FIELDS = {"repo", "target", "base", "base_ref", "head"}
+
+
+def _same_forge_range(left, right):
+    return all(left[key] == right[key] for key in _RANGE_FIELDS)
+
+
+def _report_forge_ci(state, *, draft_skips_only=False):
+    """Report optional adapter evidence for state["head"].
+
+    The read response may add a boolean draft and a checks array. Each check
+    has name, status (passed, failed, skipped or pending), and optional required.
+    Return the names of failed required checks for the clean-review advisory.
+    """
+    checks = state.get("checks")
+    if not isinstance(checks, list) or (draft_skips_only and state.get("draft") is not True):
+        return []
+    groups = {"passed": set(), "failed": set(), "skipped": set()}
+    required_failures = set()
+    for check in checks:
+        if not isinstance(check, dict):
+            continue
+        name, status = check.get("name"), check.get("status")
+        if not isinstance(name, str) or not name.strip() or not name.isprintable():
+            continue
+        if not isinstance(status, str) or status not in groups:
+            continue
+        groups[status].add(name)
+        if status == "failed" and check.get("required") is True:
+            required_failures.add(name)
+    if draft_skips_only:
+        groups = {"skipped": groups["skipped"]}
+    if any(groups.values()) or not draft_skips_only:
+        summary = "; ".join(f"{status}: {', '.join(sorted(names)) or 'none'}" for status, names in groups.items())
+        print(f"CI at {state['head']}: {summary}")
+    return sorted(required_failures)
+
+
+def _review_forge_ci(core, path, ref, head):
+    if path is None or head is None:
+        return []
+    try:
+        state = core._read_json(os.path.expanduser(path))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(state, dict) or state.get("head") != head or state.get("target") != ref:
+        return []
+    return _report_forge_ci(state)
 
 
 def _landing_checkout(core, root, repo):
@@ -95,8 +143,8 @@ def _landing_forge_call(core, a, operation, current=None, *, attestation=None):
     if attestation is not None:
         if not isinstance(current, dict) or current.pop("attestation", None) != attestation:
             raise ValueError("verify the live review attestation for this forge item with the trusted executable adapter")
-    if (not isinstance(current, dict) or set(current) != {"repo", "target", "base", "base_ref", "head"}
-            or not all(isinstance(value, str) and value for value in current.values())
+    if (not isinstance(current, dict) or set(current) - {"draft", "checks"} != _RANGE_FIELDS
+            or not all(isinstance(current[key], str) and current[key] for key in _RANGE_FIELDS)
             or current["target"] != a.target
             or not all(re.fullmatch(r"[^\s]+", current[key]) for key in ("repo", "base_ref"))
             or not all(core.COMMIT_SHA.fullmatch(current[key]) for key in ("base", "head"))):
@@ -166,7 +214,7 @@ def _finish_landing(core, a, prepared: LandingPreflight, repo, inputs, evidence,
         else:
             if saved != decision:
                 raise ValueError("receipt does not match current policy or evidence; rerun land-check --write-receipt")
-            if _landing_forge_call(core, a, "read", attestation=adapter_attestation) != current:
+            if not _same_forge_range(_landing_forge_call(core, a, "read", attestation=adapter_attestation), current):
                 raise ValueError("forge range changed before execution; rerun land-check --write-receipt")
             _landing_forge_call(core, a, a.operation, current, attestation=adapter_attestation)
             final_action = ("queued" if a.operation == "queue" else "merged") + suffix
