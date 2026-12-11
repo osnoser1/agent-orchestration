@@ -130,6 +130,34 @@ def _ignored_diagnostics(content, path):
         yield from (("invalid indentation", child) for child in _nested_paths(_value(value), path))
 
 
+def _flow_continuation(lines, start, indent):
+    depth, quote, parts = 0, None, []
+    for index in range(start, len(lines)):
+        line_indent, content = lines[index]
+        if index > start and line_indent < indent:
+            break
+        parts.append(content)
+        for char in content:
+            if quote:
+                if char == quote:
+                    quote = None
+            elif char in "\"'":
+                quote = char
+            elif char in "[{":
+                depth += 1
+            elif char in "]}":
+                depth -= 1
+        if depth <= 0:
+            break
+    return " ".join(parts) if len(parts) > 1 else None
+
+
+def _diagnose_flow(lines, index, indent, path, diagnostics, *, standalone=False):
+    if (diagnostics is not None and (not standalone or lines[index][1].startswith("["))
+            and (flow := _flow_continuation(lines, index, indent))):
+        diagnostics.append(("discarded line", (*path, flow)))
+
+
 def parse_assets_yaml(text, *, diagnostics=None):
     lines = []
     tabbed, ignored, line_numbers = set(), {}, []
@@ -143,6 +171,7 @@ def parse_assets_yaml(text, *, diagnostics=None):
             line_numbers.append(line_number)
 
     def block(i, ind, path):
+        _diagnose_flow(lines, i, ind, path, diagnostics, standalone=True)
         if lines[i][1].startswith("{"):
             if diagnostics is not None:
                 diagnostics.append(("unsupported flow map", (*path, f"line {line_numbers[i]}")))
@@ -162,6 +191,7 @@ def parse_assets_yaml(text, *, diagnostics=None):
         d = {}
         child = path
         while i < len(lines) and lines[i][0] == ind and not lines[i][1].startswith("- "):
+            _diagnose_flow(lines, i, ind, path, diagnostics)
             k, v = _split_kv(lines[i][1])
             k, v = _unquote_key(k), v.strip()
             child = (*path, k)
