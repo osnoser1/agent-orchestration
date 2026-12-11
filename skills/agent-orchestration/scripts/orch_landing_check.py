@@ -292,19 +292,6 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
     )
 
 
-def _landing_implementer_runs(core, policy, strict):
-    ref_key = core._ledger_ref_key(policy.ref)
-    return {
-        run for _, row in core._ledger_entries(policy.ledger_path, strict=strict)
-        if isinstance(run := row.get("run_id"), str)
-        and (row.get("event") == "self-review" or (
-            row.get("event") in ("complete", "select") and core._entry_role(row) == "implementer"
-        ))
-        and core._ledger_ref_key(row.get("ref")) == ref_key
-        and core._repo_identity.matches_row(core, row, policy.names, policy.aliases)
-    }
-
-
 def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _LandingPolicy) -> _LandingReviewEvidence | int:
     gate, prepared, repo_dir = preflight.gate, preflight.prepared, preflight.repo_dir
     repo, ref, options = policy.repo, policy.ref, policy.options
@@ -357,25 +344,23 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
 
         trusted_rows = read_rows(policy.trusted_names)
         all_rows = read_rows(policy.names, hold_only=True)
+        implementer_runs = (core._implementer_review_runs(policy.ledger_path, ref, policy.names, policy.aliases,
+                                                          strict=strict) if all_rows else set())
         # Inferred-only rows may add holds; approval state comes from the trusted pass, evaluated last.
-        for rows in (all_rows, trusted_rows) if policy.names != policy.trusted_names else (all_rows,):
+        for recorded in (all_rows, trusted_rows) if policy.names != policy.trusted_names else (all_rows,):
+            rows = core._review_resolution_rows(recorded, options, implementer_runs)
             rebase_errors = {}
             if any(core._has_range_diff(row) for row in rows):
                 _, rebase_errors = core._checked_range_diffs(rows, repo_dir, model_catalog, author_for, options)
-            implementer_runs = _landing_implementer_runs(core, policy, strict) if rows else set()
-            classified = [
-                {**row, "_implementer_run": isinstance(run := row.get("run_id"), str) and run in implementer_runs}
-                for row in rows
-            ]
             reviews, head, inherited_findings = core._landing_review(
-                a, repo_dir, classified, options, allow_empty=(policy.required or preflight.local_tip is not None) and policy.signal == "none",
+                a, repo_dir, rows, options, allow_empty=(policy.required or preflight.local_tip is not None) and policy.signal == "none",
                 local_tip=preflight.local_tip, local_remote=preflight.local_remote, rebase_errors=rebase_errors,
                 repo=repo, fixed_repo=policy.fixed_repo, ref=ref, rebase_author=rebase_author,
             )
             ready, blocked = [], []
             for n, row in reviews:
                 if core._review_outcome(row, n, options) in ("clean", "nonblocking"):
-                    if rows[n - 1].get("run_id") not in implementer_runs:
+                    if not row["_implementer_run"]:
                         ready.append(rows[n - 1])
                 else:
                     blocked.append(row)
@@ -387,15 +372,14 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
                              for row in blocked if id(row) not in inherited_ids)
                 for line in core._capped(lines):
                     print(line)
-                affected = {}
-                for row in (*inherited_findings, *blocked):
-                    if row.get("base") and row.get("run_id"):
-                        affected.setdefault((row["base"], row["head"]), set()).add(row["run_id"])
-                if affected:
-                    commands = [
-                        core._review_fix_command(a, repo_dir, repo, ref, base, reviewed_head, resolves=sorted(runs))
-                        for (base, reviewed_head), runs in affected.items()
-                    ]
+                if blocked:
+                    commands = _finding_review_commands(core, a, repo_dir, repo, ref, blocked, fix=True)
+                    action = "hold landing; follow review-round for the findings on this range; fix the findings and re-review the delta"
+                    if commands:
+                        action += "; record with " + "; then ".join(commands)
+                    return gate.hold("review-findings", action)
+                commands = _finding_review_commands(core, a, repo_dir, repo, ref, inherited_findings)
+                if commands:
                     return gate.hold("review-findings", "hold landing; verify the listed fixes and record each review with "
                                      + "; then ".join(commands))
                 return gate.hold("review-findings", "hold landing; follow review-round for the findings on this range")
@@ -407,6 +391,18 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
     return _LandingReviewEvidence(
         available=available, catalog=catalog, rebase_errors=rebase_errors, rows=rows, head=head, ready=ready,
     )
+
+
+def _finding_review_commands(core, a, repo_dir, repo, ref, rows, *, fix=False):
+    affected = {}
+    for row in rows:
+        if row.get("base") and row.get("run_id"):
+            affected.setdefault((row["base"], row["head"]), set()).add(row["run_id"])
+    return [
+        core._review_fix_command(a, repo_dir, repo, ref, base, None if fix else head,
+                                 delta=head if fix else None, resolves=sorted(runs))
+        for (base, head), runs in affected.items()
+    ]
 
 
 def _landing_review_approval(

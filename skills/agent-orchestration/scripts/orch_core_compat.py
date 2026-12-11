@@ -583,6 +583,8 @@ _EXPORTS = (
         '_review_nonblocking_classes',
     ), (
         '_review_rows',
+        '_implementer_review_runs',
+        '_review_resolution_rows',
         '_finding_total',
         '_review_commit',
         '_review_row_shape',
@@ -601,7 +603,6 @@ _EXPORTS = (
         '_range_diff_prerequisites',
         '_check_range_diff',
         '_checked_range_diffs',
-        '_delta_auto_resolves',
         '_review_fix_command',
         '_landing_review',
     )),

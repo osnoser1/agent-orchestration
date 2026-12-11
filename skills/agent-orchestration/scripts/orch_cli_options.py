@@ -407,7 +407,7 @@ def _review_command_options(core, n, p):
         p.add_argument("--delta-from", metavar="SHA", help="previous head with a round already recorded on this base")
         p.add_argument("--rebase-from", metavar="SHA|BASE..HEAD", help="previous range for a range-diff review")
         p.add_argument("--merge-from", metavar="SHA|BASE..HEAD", help="previous range for a merge resolution review")
-        p.add_argument("--resolves", action="append", default=[], metavar="RUN_ID", help="earlier findings verified by this clean or non-blocking review (repeatable)")
+        p.add_argument("--resolves", action="append", default=[], metavar="RUN_ID", help="verified earlier findings (repeatable, same run ID adds resolutions)")
         p.add_argument("--evidence", action="append", default=[], metavar="RESULT", help="command result label or URL (repeatable)")
         p.add_argument("--dirty", action="store_true", help="mark evidence from an uncommitted tree")
         p.add_argument("--reviewer", metavar="P:M@E", help="reviewer's effective instance, model, and effort")

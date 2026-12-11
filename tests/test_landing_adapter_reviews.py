@@ -83,7 +83,7 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
                     self.assertIn("thread review-7", result)
                     self.assertIn("recorded at 2026-12-04T10:00:00Z", result)
 
-    def test_delta_requires_prior_evidence_and_resolves_its_findings(self):
+    def test_delta_requires_prior_evidence_and_explicit_resolution(self):
         previous = self.head
         self.ledger.unlink()
         (self.checkout / "index.txt").write_text("fixed\n")
@@ -97,7 +97,9 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
         self.assertIn(f"record the review of {previous} first", self.cli("review-round", *delta, rc=1))
         self.cli("review-round", *evidence, "--base", self.base, "--head", previous,
                  "--run-id", "findings", "--finding-class", "security")
-        self.assertIn("resolved findings: findings", self.cli("review-round", *delta))
+        self.cli("review-round", *delta)
+        self.assertIn("--resolves findings", self.land(rc=3))
+        self.assertIn("resolved findings: findings", self.cli("review-round", *delta, "--resolves", "findings"))
         self.assertIn("run clean", self.land())
 
     def test_board_joins_forge_ref_selections_with_normalized_threads(self):
@@ -181,16 +183,22 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
         self.scope()
         self.set_forge(head=self.head)
         clean = ("--result", "clean", "--delta-from", second)
-        resolved = record("verified", self.head, *clean, "--resolves", "second")
-        self.assertIn("resolved findings: first, second", resolved)
+        record("verified", self.head, *clean, "--resolves", "second")
+        self.assertIn("--resolves first", self.prepare(rc=3))
+        record("verified", self.head, *clean, "--resolves", "first")
         self.prepare()
         record("late", first, "--finding-class", "security")
         held = self.prepare(rc=3)
         self.assertIn("--resolves late", self.land(rc=3))
         command = shlex.split(held.split("record with ")[-1])
         self.assertEqual(command[:2], ["orch.py", "review-round"])
+        self.assertNotIn("--result", command)
+        self.assertEqual({command[i + 1] for i, flag in enumerate(command) if flag == "--resolves"},
+                         {"first", "second", "late"})
+        report = self.root / "review.txt"
+        report.write_text("VERDICT: clean\n", encoding="utf-8")
         values = {"$REVIEW_RUN_ID": "late-fix", "$REVIEW_EVIDENCE": "tests:green",
-                  "$REVIEWER": "pool-b:engine-b@high", "$IMPLEMENTER": "engine-a"}
+                  "$REVIEWER": "pool-b:engine-b@high", "$IMPLEMENTER": "engine-a", "$REVIEW_REPORT_FILE": str(report)}
         self.cli(*(values.get(arg, arg) for arg in command[1:]))
         self.prepare()
 

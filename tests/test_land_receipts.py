@@ -73,11 +73,11 @@ class ReceiptFixture:
         return run(["git", "-C", str(self.checkout), *args], env=self.env,
                    capture_output=True, text=True, check=True).stdout.strip()
 
-    def record(self, run, head, *options, base=None, result="clean", reviewer="pool-b:engine-b@high"):
+    def record(self, run, head, *options, base=None, result="clean", reviewer="pool-b:engine-b@high", rc=0):
         return self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
                         "--run-id", run, "--result", result, "--evidence", "checks:green",
                         "--base", base or self.base, "--head", head, *options,
-                        *(("--implementer", "engine-a", "--reviewer", reviewer) if reviewer else ()))
+                        *(("--implementer", "engine-a", "--reviewer", reviewer) if reviewer else ()), rc=rc)
 
     def advance(self, description):
         (self.checkout / "index.txt").write_text(description + "\n", encoding="utf-8")
@@ -411,6 +411,17 @@ class DeltaReview(ReceiptFixture, unittest.TestCase):
                 self.assertIn(f"repair the malformed review round original; {key} must be a commit SHA",
                               self.land(risk="low", rc=3))
 
+    def test_invalid_delta_does_not_block_a_later_full_review(self):
+        previous = self.head
+        self.record("f1", previous, "--finding-class", "security", result="findings")
+        current = self.advance("Update the index")
+        self.record("delta", current, "--delta-from", previous)
+        self.assertIn("--resolves f1", self.land(rc=3))
+        self.record("full-current", current)
+        self.assertIn("action: land now", self.land())
+        self.record("later", previous, "--finding-class", "security", result="findings")
+        self.assertIn("action: land now", self.land())
+
     def test_hold_lists_current_and_predecessor_findings(self):
         previous = self.head
         self.record("original", previous)
@@ -434,7 +445,7 @@ class DeltaReview(ReceiptFixture, unittest.TestCase):
         self.record("rebased", rebased_head, "--rebase-from", f"{self.base}..{current}", base=rebased_base)
         self.assertIn("action: land now", self.land())
         self.record("late", previous, "--finding-class", "security", result="findings")
-        self.assertIn(f"--delta-from {previous} --resolves late", self.land(rc=3))
+        self.assertIn('--from-report "$REVIEW_REPORT_FILE" --resolves late', self.land(rc=3))
         self.record("fixed", current, "--delta-from", previous, "--resolves", "late")
         self.assertIn("action: land now", self.land())
 
@@ -579,7 +590,7 @@ class RebaseReview(ReceiptFixture, unittest.TestCase):
                  "--evidence", "checks:green", "--implementer", "engine-a",
                  "--reviewer", "pool-b:engine-b@high", "--base", self.base, "--head", self.head)
         self.record("--result", "findings")
-        self.assertIn("--result clean --resolves", self.land(rc=3))
+        self.assertIn("fix the findings and re-review the delta", self.land(rc=3))
 
     def test_requires_cross_family_receipts_for_both_ranges(self):
         self.scope()
@@ -609,16 +620,16 @@ class RebaseReview(ReceiptFixture, unittest.TestCase):
         self.rebase()
         self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
                  "--run-id", "new-findings", "--result", "findings", "--evidence", "checks:green", *self.range)
-        self.assertIn("--result clean --resolves", self.land(rc=3))
+        self.assertIn("fix the findings and re-review the delta", self.land(rc=3))
         self.assertIn("--resolves", self.record("--resolves", "new-findings", rc=1))
         self.record()
         self.assertIn("--resolves", self.cli(
             "review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
             "--run-id", "range-diff", "--resolves", "new-findings", rc=1,
         ))
-        self.assertIn("--result clean --resolves", self.land(rc=3))
+        self.assertIn("fix the findings and re-review the delta", self.land(rc=3))
         self.change_last_review(resolves=["new-findings"])
-        self.assertIn("--result clean --resolves", self.land(rc=3))
+        self.assertIn("fix the findings and re-review the delta", self.land(rc=3))
 
     def change_last_review(self, **changes):
         rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
@@ -770,8 +781,10 @@ class RebaseReview(ReceiptFixture, unittest.TestCase):
         self.range = ["--base", self.base, "--head", self.head]
         self.scope()
         delta = (*review, "--head", self.head, "--result", "clean", "--delta-from", predecessor)
-        self.assertIn("resolved findings: earlier-findings", self.cli("review-round", *delta, "--run-id", "verified-delta"))
+        self.cli("review-round", *delta, "--run-id", "verified-delta")
         self.rebase()
+        self.assertIn("--resolves earlier-findings", self.record(rc=1))
+        self.cli("review-round", *delta, "--run-id", "verified-delta", "--resolves", "earlier-findings")
         self.record()
         self.assertIn("action: land now", self.land())
 

@@ -143,9 +143,7 @@ def _range_diff_prerequisites(core, old, current, earlier, repo_dir, catalog, au
            for _, prior in old_reviews):
         raise ValueError("repair the malformed review evidence on the previously reviewed range")
     try:
-        historical = _legacy_clean_delta_resolutions(core, earlier, options, {})
-        unresolved = _landing_delta_reviews(core, list(historical.items()),
-                                            [(n, historical[n]) for n, _ in old_reviews], options, {})
+        unresolved = _landing_delta_reviews(core, earlier, old_reviews, options, {})
     except ValueError as exc:
         raise ValueError(f"resolve all findings on {old[0]}..{old[1]} before using --rebase-from; {exc}") from exc
     if any(core._review_outcome(prior, n, options) not in ("clean", "nonblocking") for n, prior in unresolved):
@@ -258,7 +256,7 @@ def _last_full_review(core, reviews, options, *, require_identified_run=False):
                       and not row.get("_implementer_run")
                       and (not require_identified_run or _identified_review_run(core, row))) or
                      (_identified_review_run(core, row) and not row.get("_implementer_run")
-                      and row.get("result") == "findings"
+                      and row.get("result") == "findings" and n >= options["max_rounds"]
                       and core._review_outcome(row, n, options) == "nonblocking"
                       and set(row["finding_classes"]) == {"follow-up"}))), default=0)
 
@@ -336,28 +334,6 @@ def _delta_review_requirements(core, rows, n, row, options, rebase_errors, *, hi
             and prior.get("dirty") is False and prior.get("run_id")
             and core._review_outcome(prior, i, options) not in ("clean", "nonblocking")
             and prior["run_id"] not in resolved}
-
-
-def _delta_auto_resolves(core, rows, n, row, options, rebase_errors):
-    required = _delta_review_requirements(core, rows, n, row, options, rebase_errors, historical=True)
-    if row.get("result") != "clean":
-        required.difference_update(prior.get("run_id") for m, prior in rows if m < n
-                                   and "regression-vs-base" in (prior.get("finding_classes") or {}))
-    return required
-
-
-def _legacy_clean_delta_resolutions(core, bound, options, rebase_errors):
-    """Read older clean delta records with the same historical coverage as new records."""
-    earlier = []
-    for n, row in bound:
-        if (n not in rebase_errors and row.get("result") == "clean" and row.get("delta_from")
-                and row.get("dirty") is False and not row.get("_implementer_run") and core._review_row_shape(row)):
-            resolved = set(row.get("resolves", ()))
-            missing = _delta_auto_resolves(core, earlier, n, row, options, rebase_errors) - resolved
-            if missing:
-                row = {**row, "resolves": sorted(resolved | missing)}
-        earlier.append((n, row))
-    return dict(earlier)
 
 
 def _delta_predecessors(core, bound, matching, by_range, options, rebase_errors, cutoff):
@@ -447,31 +423,42 @@ def _landing_delta_reviews(core, rows, matching, options, rebase_errors, *, reco
             continue
         # Include findings from concurrent reviews recorded after this delta.
         required = _delta_review_requirements(core, rows, n, row, options, rebase_errors)
-        if missing := required.difference(row.get("resolves", ())):
-            pending = row, missing
+        if required.difference(row.get("resolves", ())):
+            pending = n, row, required
         else:
             eligible.append((n, row))
     if not eligible and pending:
-        row, runs = pending
+        n_pending, row, runs = pending
         if record_delta is not None:
-            raise ValueError(record_delta(row, sorted(runs)))
+            raise ValueError(record_delta(n_pending, row, sorted(runs)))
         flags = " ".join(f"--resolves {core.shlex.quote(run)}" for run in sorted(runs))
         raise ValueError(f"re-review from --delta-from {row['delta_from']} and record a clean round with {flags}")
     return core._unresolved_reviews(eligible)
 
 
-def _review_fix_command(core, a, repo_dir, repo, ref, base, head, *, delta=None, resolves=()):
-    args = ["--repo-dir", repo_dir, "--repo", repo, "--ref", ref, "--base", base, "--head", head]
-    if resolves:
-        args.extend(("--result", "clean"))
-    if delta:
-        args.extend(("--delta-from", delta))
-    for run in resolves:
-        args.extend(("--resolves", run))
+def _review_fix_command(core, a, repo_dir, repo, ref, base=None, head=None, *, delta=None, resolves=(), amend=None):
+    args = ["--repo-dir", repo_dir, "--repo", repo, "--ref", ref]
+    if amend:
+        args.extend(("--run-id", amend))
+    else:
+        if base:
+            args.extend(("--base", base))
+        if head:
+            args.extend(("--head", head))
+        if delta:
+            args.extend(("--delta-from", delta))
     command = core._orch_command(a, "review-round", *args, preserve=("assets", "catalog", "ledger"))
-    if not resolves:
+    if not amend:
+        if not base:
+            command += ' --base "$REVIEW_BASE"'
+        if not head:
+            command += ' --head "$REVIEW_HEAD"'
         command += ' --from-report "$REVIEW_REPORT_FILE"'
-    return command + ' --run-id "$REVIEW_RUN_ID" --evidence "$REVIEW_EVIDENCE" --reviewer "$REVIEWER" --implementer "$IMPLEMENTER"'
+    for run in resolves:
+        command += " --resolves " + core.shlex.quote(run)
+    if not amend:
+        command += ' --run-id "$REVIEW_RUN_ID" --evidence "$REVIEW_EVIDENCE" --reviewer "$REVIEWER" --implementer "$IMPLEMENTER"'
+    return command
 
 
 def _landing_review(core, a, repo_dir, rows, options, *, allow_empty=False, local_tip=None, local_remote=None,
@@ -547,6 +534,20 @@ def _landing_review(core, a, repo_dir, rows, options, *, allow_empty=False, loca
     )
 
 
+def _delta_review_action(core, a, repo_dir, repo, ref, bound, n, row, runs):
+    delta = row["delta_from"]
+    command = _review_fix_command(core, a, repo_dir, repo, ref, row["base"], row["head"],
+                                  delta=delta, resolves=runs)
+    action = f"re-review {delta}..{row['head']} for {', '.join(runs)} and record with {command}"
+    missing = sorted(set(runs).difference(row.get("resolves", ())))
+    if row.get("result") == "clean" and row.get("run_id") and not row.get("_implementer_run"):
+        earlier = {prior.get("run_id") for m, prior in bound if m < n}
+        if set(missing).issubset(earlier):
+            amend = _review_fix_command(core, a, repo_dir, repo, ref, resolves=missing, amend=row["run_id"])
+            return f"if review {row['run_id']} verified {', '.join(missing)}, amend with {amend}; otherwise {action}"
+    return action
+
+
 def _landing_matched_review(
     core, a, repo_dir, rows, options, local_tip, local_remote, rebase_errors, repo, fixed_repo, ref, rebase_author,
     bound, base, head, matches_range, covers_range, matching, exact, equivalent_ranges, last_range, invalid_match,
@@ -566,16 +567,7 @@ def _landing_matched_review(
         for line in core._capped([f"review evidence: {'automatic merge' if _automatic_merge(core, repo_dir, (old_base, old_head), (base, head)) else 'equivalent patch'} {old_base}..{old_head}"
                              for old_base, old_head in sorted(equivalent_ranges)]):
             print(line)
-        historical = _legacy_clean_delta_resolutions(core, bound, options, rebase_errors)
-        bound = list(historical.items())
-        matching = [(n, historical[n]) for n, _ in matching]
-
-        def record_delta(row, runs):
-            delta = row["delta_from"]
-            command = _review_fix_command(core, a, repo_dir, repo, ref, row["base"], row["head"],
-                                          delta=delta, resolves=runs)
-            return f"re-review {delta}..{row['head']} for {', '.join(runs)} and record with {command}"
-
+        record_delta = functools.partial(_delta_review_action, core, a, repo_dir, repo, ref, bound)
         inherited = _inherited_review_findings(core, bound, matching, rebase_errors, matches_range, options,
                                                covers_range, record_delta=record_delta)
         return _landing_delta_reviews(core, bound, matching, options, rebase_errors, record_delta=record_delta), head, inherited
