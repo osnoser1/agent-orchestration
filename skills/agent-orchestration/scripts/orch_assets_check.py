@@ -75,7 +75,12 @@ def _harness_issues(core, loaded_assets, errs):
             scoped = core._harness_config().effective_assets(loaded_assets, harness)
             for path in core._invalid_preference_namespaces(scoped):
                 errs.append(f"assets harnesses.{harness}.preferences.{path}: must be a map")
-            for error in _process_preference_errors(core, scoped):
+            overlay = core._map(core._map(loaded_assets.get("harnesses")).get(harness))
+            overlay_errors = _process_preference_errors(core, overlay)
+            scale_errors = [error for error in overlay_errors if error.startswith("assets preferences.severity_scale:")]
+            errors = [error for error in _process_preference_errors(core, scoped)
+                      if not (scale_errors and error.startswith("assets preferences.severity_scale:"))]
+            for error in (*errors, *scale_errors):
                 errs.append(error.replace("assets preferences.", f"assets harnesses.{harness}.preferences.", 1))
     return harness_notes
 
@@ -533,6 +538,7 @@ def _check_assets(core, ap, c, now, errs, diagnostics):
 def _process_preference_errors(core, assets):
     retro = core._PROCESS_MAPS["Retro"]
     fields = (
+        ("severity_scale", core._preference(assets, "severity_scale"), core._valid_severity_scale, "map of P0 through P4 to non-empty one-line definitions"),
         ("dispatch.verify", core._preference(assets, "dispatch.verify"), core._DISPATCH_VERIFY.__contains__, "check or off"),
         ("context.refresh_tokens", core._preference(assets, "context.refresh_tokens"),
          lambda v: v == "auto" or core._POSITIVE_INT(v), "positive integer, auto, or null"),

@@ -4,7 +4,7 @@
   "git": true,
   "checkout_dir": "retro-dispatch",
   "context": {"repo": "example-app", "issue": "#21", "base": "92cd885d2d98b69ec6ee2bc3f676a4f21fd5de90", "head": "045b1998662a10150a471332cba4e2589e0be979"},
-  "passages": [["references/improvement.md", "identify the files the fix could touch", "6ca3e9f3857d09bbe05d5f80d6befe913fd6be1d4c36c59c9e0e3bfb7c5a889a"]],
+  "passages": [["references/improvement.md", "identify the files the fix could touch", "66050d86db0d950975c513c722f61683db6475f0b31d2155ebb2188c4805f2b8"]],
   "replay": [
     {
       "call": {"action": "retro_check", "issue": "#21"},

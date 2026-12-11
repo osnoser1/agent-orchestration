@@ -16,6 +16,8 @@ Pass the same `--ref <item>` on every log of an item.
 
 Reach this section when a child reports obstacles, a delegation or child fails (`SKILL.md` Step 6), the owner corrects you, a batch closes, or issues labelled `retro` arrive.
 
+Run `scripts/orch.py severity` for the P0–P4 scale; override all definitions with `preferences.severity_scale`.
+
 1. **Log friction**: use `scripts/orch.py failure "<error>" --ref <item> --role <role> --repo <item checkout>` for tool and worker failures, including failed dispatches. Use `scripts/orch.py log --event friction --ref <item> --note "<one line>"` for each other obstacle or owner correction. Pass `--repo <name>` outside its checkout, `--category <slug>`, and `--severity P0|P1|P2|P3` when known. Defaults are `preferences.ledger.friction_default_category: unknown` and `friction_default_severity: P3`, with same-repo `Ledger` overrides.
 2. **Check at batch close**: run `scripts/orch.py retro-check --repo <name>` and follow its `action:` line. Use the reported `unknown` share when grouping evidence for filing. Pass `--repo-dir DIR` for policy in another checkout.
 3. **Run the retro**: use [the current retro prompt](../assets/retro-prompt.md) in a fresh session for each scheduled run where supported (T3 Code uses `freshSession: true` and `bindToCurrentThread: false`). The prompt applies the start and claim guard in every harness. File one issue per verified group with evidence, fix, and `retro` and `retro:<lane>` labels. An `upstream` tracking issue needs owner approval before upstream filing.

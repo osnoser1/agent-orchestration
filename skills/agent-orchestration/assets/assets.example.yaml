@@ -3,6 +3,7 @@
 version: 1
 updated: 2026-11-20T09:00:00+00:00
 preferences:
+  severity_scale: null  # null uses the default; override with all P0–P4 definitions
   pay_per_use: never  # never | ask (ask once before spending pay-per-use APIs)
   low_threshold: 85  # usage percentage that marks a pool low
   exhausted_threshold: 98  # usage percentage for exhaustion, subject to manual reset settings
