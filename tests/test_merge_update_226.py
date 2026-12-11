@@ -56,6 +56,14 @@ class MergeUpdate(ReceiptFixture, unittest.TestCase):
         self.record("approved-resolution", evil, "--merge-from", f"{self.base}..{old}", base=base2)
         self.assertIn(f"advisory: chained merge {evil}", self.land(risk="low"))
 
+    def test_review_round_requests_the_resolution_of_an_evil_prefix(self):
+        self.scope()
+        self.review("approved", "pool-b", "engine-b")
+        old, base, evil = self.merge_update(False, evil=True, scope=False)
+        _, latest, head = self.merge_update(False, old_head=evil, old_base=base, scope=False)
+        output = self.record("retry", head, "--merge-from", f"{self.base}..{old}", base=latest, rc=1)
+        self.assertEqual(output.splitlines(), [f"action: review merge resolution {evil} before recording {head}"])
+
     def test_two_automatic_merges_reuse_original_scope_and_record_one_audit_row(self):
         old, base, first = self.start_chain()
         self.assertIn(f"advisory: chained merge {first}", self.land())
@@ -85,10 +93,40 @@ class MergeUpdate(ReceiptFixture, unittest.TestCase):
                 self.assertEqual(len(actions), 1)
                 self.assertIn(base, actions[0])
                 self.assertIn(newer, actions[0])
-                self.assertIn(f"--base {newer} --head {head}", actions[0])
+                self.assertEqual(actions[0], output.splitlines()[-1])
+                self.assertIn(head, actions[0])
+                self.assertIn(f"git -C {self.checkout} merge --no-edit {newer} && "
+                              f"git -C {self.checkout} push && orch.py land-check", actions[0])
+                self.assertIn(f"--repo {self.checkout} --ref {self.ref} --risk low --base {newer}", actions[0])
+                self.assertIn(f"--catalog {self.catalog}", actions[0])
+                self.assertNotIn("--head", actions[0])
+                self.assertNotIn("git merge-base", output)
+                self.assertNotIn("advisory:", output)
                 self.assertNotIn("merge-review-chain", self.ledger.read_text())
             if count == 1:
                 _, base, head = self.merge_update(False, old_head=head, old_base=base, scope=False)
+
+    def test_declared_base_already_contained_requires_full_range_review(self):
+        self.scope()
+        self.review("approved", "pool-b", "engine-b")
+        self.git("checkout", "-q", "--detach", self.base)
+        self.git("commit", "--allow-empty", "-qm", "earlier upstream")
+        earlier = self.git("rev-parse", "HEAD")
+        _, base, first = self.merge_update(False, old_head=self.head, old_base=earlier, scope=False)
+        tree = self.git("rev-parse", f"{first}^{{tree}}")
+        head = self.git("commit-tree", tree, "-p", first, "-p", earlier, "-m", "merge earlier upstream")
+        self.git("checkout", "-q", "--detach", head)
+        self.range = ["--base", base, "--head", head]
+        output = self.land(risk="low", rc=3)
+        action = output.splitlines()[-1]
+        self.assertIn(f"merge {head} incorporated base {earlier}", action)
+        self.assertIn(f"review the full range {base}..{head} with orch.py review-round", action)
+        self.assertIn(f"--base {base} --head {head}", action)
+        self.assertNotIn("advisory:", output)
+        self.cli("scope", "--repo", str(self.checkout), "--base", base, "--ref", self.ref,
+                 "--author", "pool-a:engine-a@high", "--author-role", "orchestrator")
+        self.record("full-review", head, base=base)
+        self.assertIn("action: land now", self.land(risk="low"))
 
     def test_scope_of_audit_row_uses_canonical_base_sha(self):
         _, base, _ = self.start_chain()
@@ -98,7 +136,7 @@ class MergeUpdate(ReceiptFixture, unittest.TestCase):
         rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
         self.assertEqual([r["base"] for r in rows if r["event"] == "merge-review-chain"], [base])
 
-    def test_union_merge_driver_cannot_hide_a_content_conflict(self):
+    def union_merge(self):
         self.git("checkout", "-q", "--detach", self.base)
         (self.checkout / ".gitattributes").write_text("index.txt merge=union\n")
         self.git("add", ".gitattributes")
@@ -118,16 +156,33 @@ class MergeUpdate(ReceiptFixture, unittest.TestCase):
         head = self.git("rev-parse", "HEAD")
         self.assertEqual(self.git("show", "--remerge-diff", "--format=", head), "")
         self.range = ["--base", base, "--head", head]
+        return base, head
+
+    def test_union_merge_driver_cannot_hide_a_content_conflict(self):
+        base, head = self.union_merge()
         action = self.land(risk="low", rc=3).splitlines()[-1]
         self.assertIn(head, action)
         self.assertIn("conflict", action)
         self.assertIn(f"--base {base} --head {head}", action)
         self.assertNotIn("merge-review-chain", self.ledger.read_text())
 
-    def test_empty_git_show_cannot_hide_a_merge_tree_mismatch(self):
-        self.scope()
-        self.review("approved", "pool-b", "engine-b")
-        _, base, head = self.merge_update(False, evil=True)
+    def test_review_round_recovers_from_union_conflict_in_merge_prefix(self):
+        base, union = self.union_merge()
+        _, latest, head = self.merge_update(False, old_head=union, old_base=base, scope=False)
+        before = self.ledger.read_text()
+        lines = self.record("retry", head, "--merge-from", f"{self.base}..{self.head}",
+                            base=latest, rc=1).splitlines()
+        self.assertEqual([line for line in lines if line.startswith("action:")], [lines[-1]])
+        self.assertIn(union, lines[-1])
+        self.assertIn(f"review the full range {latest}..{head}", lines[-1])
+        self.assertIn("orch.py review-round ", lines[-1])
+        self.assertIn(f"--base {latest} --head {head}", lines[-1])
+        self.assertIn('--from-report "$REVIEW_REPORT_FILE"', lines[-1])
+        self.assertNotIn("--merge-from", lines[-1])
+        self.assertTrue(any(line.startswith("advisory: merge-tree found conflicts") for line in lines))
+        self.assertEqual(self.ledger.read_text(), before)
+
+    def suppress_remerge_diff(self):
         fakebin = self.root / "fakebin"
         fakebin.mkdir()
         fakegit = fakebin / "git"
@@ -136,11 +191,29 @@ class MergeUpdate(ReceiptFixture, unittest.TestCase):
             f'exec {shlex.quote(shutil.which("git"))} "$@"\n', encoding="utf-8")
         fakegit.chmod(0o755)
         self.env["PATH"] = str(fakebin) + os.pathsep + self.env["PATH"]
+
+    def test_empty_git_show_cannot_hide_a_merge_tree_mismatch(self):
+        self.scope()
+        self.review("approved", "pool-b", "engine-b")
+        _, base, head = self.merge_update(False, evil=True)
+        self.suppress_remerge_diff()
         self.assertEqual(self.git("show", "--remerge-diff", "--format=", head), "")
         action = self.land(risk="low", rc=3).splitlines()[-1]
         self.assertIn(head, action)
         self.assertIn("does not match tree", action)
         self.assertIn(f"--base {base} --head {head}", action)
+        self.assertNotIn("merge-review-chain", self.ledger.read_text())
+
+    def test_landing_revalidates_a_stored_merge_review_without_advisory(self):
+        self.scope()
+        self.review("approved", "pool-b", "engine-b")
+        old, base, head = self.merge_update(False, evil=True)
+        self.record("resolution", head, "--merge-from", f"{self.base}..{old}", base=base)
+        self.suppress_remerge_diff()
+
+        output = self.land(risk="low", rc=3)
+        self.assertIn("does not match tree", output.splitlines()[-1])
+        self.assertNotIn("advisory:", output)
         self.assertNotIn("merge-review-chain", self.ledger.read_text())
 
     def test_manual_resolution_can_chain_to_later_automatic_merge(self):
@@ -429,19 +502,21 @@ class MergeUpdate(ReceiptFixture, unittest.TestCase):
     def test_old_git_holds_with_upgrade_instruction(self):
         self.scope()
         self.review("approved", "pool-b", "engine-b")
-        self.merge_update(True)
+        _, _, head = self.merge_update(False)
         fakebin = self.root / "fakebin"
         fakebin.mkdir()
         executable = fakebin / "git"
         executable.write_text(
             '#!/bin/sh\n'
-            'if [ "$1" = "--version" ]; then echo "git version 2.35.8"; exit 0; fi\n'
-            'case " $* " in *" --remerge-diff "*) echo "unknown option" >&2; exit 129;; esac\n'
+            'if [ "$1" = "--version" ]; then echo "git version 2.37.8"; exit 0; fi\n'
+            'case " $* " in *" --write-tree "*) echo "unknown option" >&2; exit 129;; esac\n'
             f'exec {shlex.quote(shutil.which("git"))} "$@"\n', encoding="utf-8")
         executable.chmod(0o755)
         self.env["PATH"] = str(fakebin) + os.pathsep + self.env["PATH"]
         action = self.land(risk="low", rc=3)
-        self.assertIn("2.36", action)
+        self.assertIn(head, action)
+        self.assertIn("git version 2.37.8", action)
+        self.assertIn("Git 2.38", action)
         self.assertIn("upgrade", action)
         self.assertIn("hold landing", action)
         self.assertNotIn("record with", action)

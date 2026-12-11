@@ -84,6 +84,13 @@ def _merge_chain(core, repo_dir, old, current):
     return merges, trailing
 
 
+def _require_merge_chain_git(core, repo_dir, sha):
+    rc, version = core._git(repo_dir, "--version")
+    parsed = re.match(r"git version (\d+)\.(\d+)", version) if rc == 0 else None
+    if parsed and tuple(map(int, parsed.groups())) < (2, 38):
+        raise ValueError(f"cannot verify merge {sha} with {version.strip()}; upgrade to Git 2.38 or newer")
+
+
 def _verify_merge_tree(core, repo_dir, sha):
     rc, output = core._git(repo_dir, "--no-replace-objects", "rev-parse", f"{sha}^1", f"{sha}^2", f"{sha}^{{tree}}")
     objects_rc, objects = core._git(repo_dir, "rev-parse", "--path-format=absolute", "--git-path", "objects")
@@ -118,6 +125,7 @@ def _verify_merge_tree(core, repo_dir, sha):
     if result.returncode == 1:
         raise ValueError(f"merge-tree found conflicts between {first} and {second} for merge {sha}")
     if result.returncode:
+        _require_merge_chain_git(core, repo_dir, sha)
         raise ValueError(f"cannot compute the tree of merge {sha} from {first} and {second}; "
                          "use Git 2.38 or newer with both parent histories available")
     if result.stdout.strip() != recorded.encode("ascii"):
@@ -132,16 +140,41 @@ def _remerge_empty(core, repo_dir, sha):
     except UnicodeError:
         rc, diff = 1, ""
     if rc:
-        version_rc, version = core._git(repo_dir, "--version")
-        parsed = re.match(r"git version (\d+)\.(\d+)", version) if version_rc == 0 else None
-        if parsed and tuple(map(int, parsed.groups())) < (2, 36):
-            raise ValueError(f"cannot verify merge {sha}; upgrade Git to version 2.36 or newer")
+        _require_merge_chain_git(core, repo_dir, sha)
         raise ValueError(f"cannot verify merge {sha} in {repo_dir}; restore its Git objects "
                          f"and rerun {core.shlex.join(command)}")
     if diff:
         return False
     _verify_merge_tree(core, repo_dir, sha)
     return True
+
+
+class MergeChainVerificationError(ValueError):
+    def __init__(self, action, diagnostic):
+        super().__init__(action)
+        self.diagnostic = diagnostic
+
+
+def _verify_review_merge_chain(core, repo_dir, old, current, command_args, review_row):
+    route, trailing = _merge_chain(core, repo_dir, old, current)
+    if not route or route[-1] != current or trailing:
+        raise ValueError(f"use --merge-from only when HEAD {current[1]} merges the reviewed "
+                         f"head {old[1]} or its automatic updates and current base {current[0]}")
+    prefix_heads = {sha for _, sha in route[:-1]}
+    for _, sha in route:
+        try:
+            automatic = _remerge_empty(core, repo_dir, sha)
+        except ValueError as exc:
+            if review_row is None:
+                raise
+            full = core._review_fix_command(command_args, repo_dir, review_row["repo"], review_row["ref"], *current)
+            raise MergeChainVerificationError(
+                f"cannot verify merge {sha}; review the full range {current[0]}..{current[1]} and record it with {full}",
+                str(exc),
+            ) from exc
+        if not automatic and sha in prefix_heads:
+            raise ValueError(f"review merge resolution {sha} before recording {current[1]}")
+    return prefix_heads
 
 
 def _merge_chain_review_action(core, a, repo_dir, repo, ref, old, merge_range, target, earlier, rebase_author):
@@ -196,6 +229,26 @@ def _stale_linear_review(core, repo_dir, old, target):
     return rc == 0 and not merges.strip()
 
 
+def _stale_merge_base_action(core, a, repo_dir, ref, target, last_base, last_merge, full):
+    base, head = target
+    reason = f"merge {last_merge} incorporated base {last_base}, but the declared base is {base}"
+    ancestry = ("--no-replace-objects", "merge-base", "--is-ancestor", base, head)
+    rc, _ = core._git(repo_dir, *ancestry)
+    if rc == 0:
+        return f"{reason}; review the full range {base}..{head} with {full}"
+    git = ("git", "-C", repo_dir)
+    if rc != 1:
+        return f"{reason}; restore Git history and verify ancestry with {core.shlex.join((*git, *ancestry))}"
+
+    verify_head = core.shlex.join((*git, "rev-parse", "HEAD"))
+    update = core.shlex.join((*git, "merge", "--no-edit", base))
+    push = core.shlex.join((*git, "push"))
+    retry = core._orch_command(a, "land-check", "--repo", repo_dir, "--ref", ref, "--risk", a.risk, "--base", base,
+                               preserve=("repo_name", "available", "attestation", "assets", "catalog", "ledger"))
+    return (f'{reason}; on the branch at {head}, run test "$({verify_head})" = {head} '
+            f"&& {update} && {push} && {retry}")
+
+
 def _landing_merge_chain(core, a, repo_dir, repo, ref, target, bound, rebase_errors, rebase_author):
     full = core._review_fix_command(a, repo_dir, repo, ref, *target)
     clean = [row for n, row in bound if n not in rebase_errors and row.get("dirty") is False
@@ -232,8 +285,7 @@ def _landing_merge_chain(core, a, repo_dir, repo, ref, target, bound, rebase_err
         return (), {}
     last_base, last_merge = merges[-1]
     if last_base != target[0]:
-        raise ValueError(f"merge {last_merge} incorporated base {last_base}, but the declared base is {target[0]}; "
-                         f"review the full range {target[0]}..{target[1]} with {full}")
+        raise ValueError(_stale_merge_base_action(core, a, repo_dir, ref, target, last_base, last_merge, full))
     # Prefer a verified resolution on the path even if the original range was reviewed again later.
     resolutions = {(row["base"], row["head"]): row for row in clean if row.get("scope") == "merge-resolution"}
     for index in range(len(merges) - 1, -1, -1):
