@@ -155,6 +155,82 @@ class IdentityLandingTests(RetroWorkspace):
                 self.assertEqual(rc, 3, out)
                 self.assertIn("review findings: old", out)
 
+    def test_added_name_preserves_unranged_findings_after_force_push(self):
+        for mode in ("branch", "main"):
+            with self.subTest(mode=mode):
+                root = self.root / mode
+                root.mkdir()
+                checkout = root / "web"
+                checkout.mkdir()
+                self.git("init", "-q", "-b", "main", cwd=checkout)
+                self.review_commit(checkout, "initial")
+                self.git("checkout", "-b", "feature", cwd=checkout)
+                self.review_commit(checkout, "feature")
+                ref = "PR-" + mode
+                rc, out = self.orch("review-round", "--repo-dir", checkout, "--ref", ref,
+                                    "--run-id", mode, "--result", "findings", "--finding-class", "security")
+                self.assertEqual(rc, 0, out)
+                old = self.git("rev-parse", "HEAD", cwd=checkout)
+                remote = root / "remote.git"
+                self.git("init", "-q", "--bare", str(remote))
+                self.git("remote", "add", "origin", str(remote), cwd=checkout)
+                self.git("push", "origin", "feature", cwd=checkout)
+                if mode == "main":
+                    self.git("checkout", "main", cwd=checkout)
+                policy = checkout / "AGENTS.md"
+                policy.write_text("## Orchestration\n- Repo-name: alpha\n")
+                self.git("add", "AGENTS.md", cwd=checkout)
+                if mode == "main":
+                    self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                             "-c", "commit.gpgsign=false", "commit", "-m", "add name", cwd=checkout)
+                    self.git("checkout", "feature", cwd=checkout)
+                    self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "rebase", "main", cwd=checkout)
+                self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false",
+                         "commit", "--amend", "-m", "amended", cwd=checkout)
+                self.git("push", "--force", "origin", "feature", cwd=checkout)
+                clone = root / "fresh" / "web"
+                clone.parent.mkdir()
+                self.git("clone", "-q", "--no-local", "-b", "feature", str(remote), str(clone))
+                self.git("remote", "set-url", "origin", "https://example.invalid/org/web.git", cwd=clone)
+                self.assertNotEqual(orch._git(clone, "cat-file", "-e", old)[0], 0)
+                for risk in ("low", "medium", "high"):
+                    rc, out = self.orch("land-check", "--repo", clone, "--ref", ref, "--risk", risk)
+                    self.assertEqual(rc, 3, out)
+                    self.assertIn("review findings: " + mode, out)
+
+    def test_declared_from_first_commit_ignores_inferred_collisions(self):
+        import json
+
+        for variant in ("directory", "remote"):
+            for anchored in (False, True):
+                with self.subTest(variant=variant, anchored=anchored):
+                    root = self.root / (variant + str(anchored))
+                    first = root / "a" / ("web" if variant == "directory" else "alpha-checkout")
+                    second = root / "b" / "web"
+                    first.mkdir(parents=True)
+                    second.mkdir(parents=True)
+                    for checkout in (first, second):
+                        self.git("init", "-q", cwd=checkout)
+                    (first / "AGENTS.md").write_text("## Orchestration\n- Repo-name: alpha\n")
+                    self.git("add", "AGENTS.md", cwd=first)
+                    base = self.review_commit(first, "first")
+                    head = self.review_commit(first, "second")
+                    other = self.review_commit(second, "unrelated")
+                    remote = "web" if variant == "remote" else "different"
+                    self.git("remote", "add", "origin", f"https://example.invalid/org1/{remote}.git", cwd=first)
+                    ref = "PR-collision"
+                    row = {"event": "review-round", "repo": "web", "ref": ref, "run_id": "other",
+                           "result": "findings", "role": "reviewer", "finding_classes": ["security"]}
+                    if anchored:
+                        row["checkout_head"] = other
+                    self.ledger.write_text(json.dumps(row) + "\n")
+                    rc, out = self.orch("land-check", "--repo", first, "--ref", ref, "--risk", "low")
+                    self.assertEqual(rc, 0, out)
+                    rc, out = self.orch("review-round", "--repo-dir", first, "--ref", ref, "--run-id", "ours",
+                                        "--result", "clean", "--base", base, "--head", head, "--evidence", "unit:passed")
+                    self.assertEqual(rc, 0, out)
+                    self.assertIn("round: 1/3", out)
+
     def test_policy_history_preserves_unanchored_legacy_findings(self):
         import json
 
