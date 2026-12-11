@@ -356,6 +356,9 @@ def escalate_cmd(core, a):
             return fix("--to is the current model at the same or a lower effort", "--to (a higher effort or another model)")
         target_provider, _, target_mid = to_offer.partition(":")
         pool, _, _ = core.provider_state(assets, target_provider, now)
+        if core.unreadable_groups(pool) or not isinstance(pool.get("policy", "normal"), str):
+            core._action(f"repair unreadable groups or policy for {core._show_entry(target_provider)}; run check --assets <path> and rerun escalate")
+            return 1
         if core._resolve_offer_model(resolve, target_mid, pool)[0] is None:
             return fix(f"--to pair {to_offer} needs a provider entry in assets.yaml", "assets.yaml and --to")
         if impl and m_to["id"] == impl["id"]:
