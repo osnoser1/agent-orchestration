@@ -396,6 +396,7 @@ def _review_command_options(core, n, p):
         p.add_argument("--repo-dir", metavar="DIR", help="target checkout for review policy")
         p.add_argument("--ref", required=True, help="stable item or PR label across rounds")
         p.add_argument("--run-id", help="reviewer run ID or unique self-review pass ID")
+        p.add_argument("--forge-state", metavar="FILE", help="existing landing adapter JSON with checks for the reviewed head")
         p.add_argument("--result", choices=core.REVIEW_RESULTS, metavar="RESULT", help=f"default: {core.DEFAULT_REVIEW_RESULT}")
         p.add_argument("--finding-class", action="append", default=[], metavar="CLASS[=COUNT]",
                        help=", ".join(core.REVIEW_FINDING_CLASSES) + " (repeatable)")

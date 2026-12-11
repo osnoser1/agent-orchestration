@@ -403,7 +403,8 @@ def _validate_resolutions(core, row, n, options, runs, rows, repo_dir, retry):
 def review_round_cmd(core, a):
     core._begin(a)
     review_fields = (a.result, a.head, a.reviewer, a.implementer, a.report, a.finding_class, a.base,
-                     a.delta_from, a.rebase_from is not None, a.merge_from is not None, a.evidence, a.dirty, a.resolves, a.from_report)
+                     a.delta_from, a.rebase_from is not None, a.merge_from is not None, a.evidence, a.dirty, a.resolves, a.from_report,
+                     core._opt_str(a, "forge_state"))
     if a.text_only:
         if a.run_id or a.self_review or any(review_fields):
             core._action("use --text-only by itself or record a review run with its result and evidence")
@@ -491,10 +492,10 @@ def review_round_cmd(core, a):
         core._action("restore ledger access before reading review findings")
         return 1
     return _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, row,
-                                total, rung, core._escalation_prefs(assets)["findings"])
+                                total, rung, core._escalation_prefs(assets)["findings"], retry)
 
 
-def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, row, total, rung, threshold):
+def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, row, total, rung, threshold, retry):
     if a.self_review:
         print(f"self-review: {n}/{self_limit} for {ref}")
         description = "cross-family review" if core._review_discovery(a) is None else "independent review"
@@ -519,6 +520,17 @@ def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, r
             print(f"evidence: {delta or recorded['base']}..{recorded['head']} ({scope}{dirty})")
     if resolved := recorded.get("resolves"):
         print("resolved findings: " + ", ".join(resolved))
+    forge_state = core._opt_str(a, "forge_state")
+    failed_checks = core._landing_preflight._review_forge_ci(core, forge_state, ref, recorded.get("head"))
+    ci_action = None
+    warn_ci = (recorded.get("result") == "clean" and failed_checks
+               and core._preference(gate.assets, "review.warn_red_ci_on_clean", True) is not False)
+    if warn_ci:
+        failures = ", ".join(failed_checks)
+        print(f"warning: clean review at {recorded['head']} has failed checks: {failures}")
+        command = retry(recorded, (), fix=True) + " --forge-state " + shlex.quote(forge_state)
+        ci_action = (f"rerun {failures} on {recorded['head']}, or fix the failures, review the delta, "
+                     f"refresh the forge state for the fixed head, and record the new review with {command}")
     outcome = _review_outcome(core, recorded, n, options)
 
     def escalation(action):
@@ -531,7 +543,8 @@ def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, r
         return action
     gate.inputs = {"review": row, "options": options, "round": n}
     if recorded.get("dirty") and outcome in ("clean", "nonblocking"):
-        gate.hold("dirty-range", escalation("review the committed range from a clean tree before landing"))
+        action = "review the committed range from a clean tree before landing"
+        gate.hold("dirty-range", f"{action}; {ci_action}" if ci_action else escalation(action))
         return 0
     if outcome == "nonblocking":
         gate.passed(manual="override" if recorded["finding_classes"].get("accepted-risk")
@@ -559,7 +572,7 @@ def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, r
         gate.passed()
     else:
         gate.hold(outcome)
-    core._action(escalation(actions[outcome]))
+    core._action(ci_action or escalation(actions[outcome]))
     return 0
 
 

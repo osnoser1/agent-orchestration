@@ -19,6 +19,7 @@ WAITING: one wait, one turn. For any wait over a minute, use <the orchestrator p
 VERIFICATION: <exact commands and evidence from the [verification gate](verification.md#evidence-proportional-to-user-priorities)>
 REPORT (short): STATUS: DONE | BLOCKED | ESCALATE — on ESCALATE stop and report ASSESSMENT (your re-score: size, uncertainty, deps, consequences, verification), Goal, Findings, Attempts (what you tried and why it failed) · what changed · exact command + output/visual evidence · doc review-loop passes when agent-facing docs changed · commit/PR (link back to originating conversation if launched as a new top-level conversation) · closing `## Obstacles / not verified` section
 REVIEWER ONLY: Check descriptions of changed user-visible text or behavior for surface, trigger, and limits on its effects. Flag wording that could imply blocking, navigation, or a forced action the behavior does not perform.
+- Before `VERDICT: clean`, read CI state once for the reviewed head and list each skipped lane under `## Obstacles / not verified`.
 IF BLOCKED: stop before irreversible work and report STATUS: BLOCKED. For a quota-blocked peer, immediately tell the coordinator BLOCKED-ON-PEER <thread> <reset time or unknown>, with the error and remaining work. Stop with STATUS: ESCALATE if the task proves harder or riskier than briefed.
 ```
 
