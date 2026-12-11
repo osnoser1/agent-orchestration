@@ -179,9 +179,9 @@ def _retro_asset_structure(core, assets, diagnostics, *, active_only):
         ambiguous = (issue == "invalid indentation" and path[0] == "harnesses"
                      and isinstance(discarded, str)
                      and any(name and (re.search(
-                         r"(?:^|[\[{,]\s*|-\s+)(?:[&!]\S+\s+)*[\"']?(?:harnesses\.)?" + re.escape(name)
+                         r"(?:^|[\[{,]\s*|-\s+)(?:\?\s+)?(?:(?:&\S+|!\S*)\s+)*[\"']?(?:harnesses\.)?" + re.escape(name)
                          + r"(?:[\"']?\s*:|\.(?:preferences|retro|retros|cap_exempt_severity)\b)"
-                         + r"|(?:^|[\[{,]\s*|-\s+)\?\s+[\"']?(?:harnesses\.)?" + re.escape(name)
+                         + r"|(?:^|[\[{,]\s*|-\s+)\?\s+(?:(?:&\S+|!\S*)\s+)*[\"']?(?:harnesses\.)?" + re.escape(name)
                          + r"[\"']?(?:\s*(?::|$))", discarded)
                          if raw_line else re.match(
                              r"^(?:-\s*|[\[{]\s*)*[\"']?(?:harnesses\.)?" + re.escape(name)

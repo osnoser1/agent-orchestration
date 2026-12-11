@@ -14,7 +14,10 @@ class TestRetroOverlayPrecision(_OrchCliFixture):
 
     def test_discarded_yaml_key_properties_and_complex_key_cannot_exempt(self):
         setting = "{preferences: {retro: {cap_exempt_severity: off}}}"
-        for form in (f"- &p demo: {setting}", f"!!map demo: {setting}", "? demo"):
+        for form in (f"- &p demo: {setting}", f"!!map demo: {setting}", "? demo",
+                     f"! demo: {setting}", f"? &p demo\n      : {setting}",
+                     f"? !!str demo\n      : {setting}", f"? demo.retro\n      : {setting}",
+                     f'? "demo.preferences"\n      : {setting}', f"{{? &p demo: {setting}}}"):
             with self.subTest(form=form):
                 self.assets.write_text(
                     "version: 1\npreferences: {retro: {max_groups_per_day: 1}}\n"
@@ -26,7 +29,9 @@ class TestRetroOverlayPrecision(_OrchCliFixture):
 
     def test_unrelated_discarded_lines_keep_exemption(self):
         for other in ("a: 1\n      measured with demo today", "a: 1\n      vendor/demo: value",
-                      "items: [first,\n      demo]", "items: [first,\n      {a: 1}]"):
+                      "items: [first,\n      demo]", "items: [first,\n      {a: 1}]",
+                      "a: 1\n      &demo another: value", "a: 1\n      !demo another: value",
+                      "a: 1\n      &p another: value", "a: 1\n      !!str another: value"):
             with self.subTest(other=other):
                 self.assets.write_text(
                     "version: 1\npreferences: {retro: {max_groups_per_day: 1}}\n"
