@@ -1,5 +1,10 @@
 # Orchestrator changelog
 
+## 0.74.0
+
+- Carry clean review evidence across consecutive automatic base merges and audit the merge SHAs in the ledger. Review resolutions and later commits separately when needed.
+- Add opt-in GitHub check evidence for the exact pull request head in the built-in landing adapter.
+
 ## 0.73.7
 
 - Include forge CI evidence repairs in the final review-round action and suppress repeated draft landing advisories for the same head.
