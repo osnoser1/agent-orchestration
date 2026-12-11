@@ -196,7 +196,21 @@ def _rebase_review_range(core, value, row, earlier, *, flag="--rebase-from"):
     return {"scope": "range-diff", "old_base": old_base, "old_head": old_head}
 
 
-def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, rebase_from, merge_from, catalog, options):
+def _range_same_family_allowed(core, command_args, options, catalog):
+    available = core._review_discovery(command_args)
+
+    def allowed(family):
+        if available is None or not options["cross_family_high_risk"]:
+            return True
+        assets = core._assets_at(core._opt_str(command_args, "assets") or core.def_assets())
+        families = core._review_families(core._exposed_review_models(catalog(), assets, available))
+        return not (families - {family})
+
+    return allowed
+
+
+def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, rebase_from, merge_from, catalog, options,
+                   command_args):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with core._file_lock(os.path.realpath(path) + ".reviews.lock"):
         event, run_id = record["event"], record["run_id"]
@@ -238,8 +252,25 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
                 def author_for(base, head):
                     return core._implementation_receipt(path, record["repo"], record["ref"], aliases, base, head)
 
-                verified, _ = core._checked_range_diffs(rows[:n - 1], repo_dir, catalog, author_for, options)
-                core._check_range_diff(effective, verified, repo_dir, catalog, author_for, options)
+                implementer_runs = {
+                    row.get("run_id") for _, row in core._ledger_entries(path, strict=True)
+                    if row.get("run_id") and core._ledger_ref_key(row.get("ref")) == core._ledger_ref_key(record["ref"])
+                    and core._repo_identity.matches_row(core, row, names, aliases)
+                    and (row.get("event") == "self-review" or
+                         (row.get("event") in ("select", "complete")
+                          and core._entry_role(row) in ("implementer", "orchestrator")))
+                }
+                verified, _ = core._checked_range_diffs(rows[:n - 1], repo_dir, catalog, author_for, options,
+                                                        implementer_runs=implementer_runs, command_args=command_args)
+                command = core._rebase_review_command(command_args, repo_dir, record["repo"], record["ref"],
+                                                       (effective["old_base"], effective["old_head"]),
+                                                       effective["base"], effective["head"],
+                                                       {"model": effective.get("implementer", "MODEL")},
+                                                       merge=effective["scope"] == "merge-resolution")
+                core._check_range_diff(effective, verified, repo_dir, catalog, author_for, options,
+                                       allow_same_family=_range_same_family_allowed(core, command_args, options, catalog),
+                                       implementer_runs=implementer_runs,
+                                       retry_command=command, command_args=command_args)
             if resolves := effective.get("resolves"):
                 ancestors, _ = core._review_delta_history(rows[:n - 1], effective.get("base"), delta) if delta else (set(), [])
                 examined = effective.get("base"), effective.get("head")
@@ -329,7 +360,7 @@ def review_round_cmd(core, a):
                 row["resolves"] = list(dict.fromkeys(a.resolves))
         n, recorded = _record_review(
             core, path, row, now, self_limit, aliases, repo_dir,
-            rebase_from=a.rebase_from, merge_from=a.merge_from, options=options,
+            rebase_from=a.rebase_from, merge_from=a.merge_from, options=options, command_args=a,
             catalog=lambda: core._range_diff_catalog(core._opt_str(a, "catalog") or core.DEF_CATALOG, ap),
         )
     except (OSError, UnicodeError):
