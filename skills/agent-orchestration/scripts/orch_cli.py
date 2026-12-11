@@ -75,6 +75,11 @@ class _ArgumentHelp(argparse.RawDescriptionHelpFormatter):
         return super()._split_lines(text, width)
 
 
+class _ReviewRoundHelp(_ArgumentHelp):
+    def format_help(self):
+        return super().format_help().replace("\n\nexample:", "\nexample:", 1)
+
+
 def _recover_checkout(expanded, normalized):
     """Cancel missing directory components while respecting existing links and their parents."""
     if not os.path.isdir(normalized):
@@ -386,7 +391,7 @@ def build_parser(core):
         p = sub.add_parser(
             n,
             usage=usage,  # the options below list everything; a wrapped usage block would repeat them
-            formatter_class=_ArgumentHelp,
+            formatter_class=_ReviewRoundHelp if n == "review-round" else _ArgumentHelp,
             epilog="example: python3 scripts/orch.py " + EXAMPLES[n],
         )
         p._parent_parser = ap

@@ -336,9 +336,9 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
             catalog = core._range_diff_catalog(preflight.catalog_path, preflight.assets_path)
         return catalog
 
-    def rebase_author(old, current, earlier):
+    def rebase_author(old, current, earlier, *, merge=False):
         models = model_catalog()
-        author, family = core._range_diff_prerequisites(old, current, earlier, repo_dir, models, author_for, options)
+        author, family = core._range_diff_prerequisites(old, current, earlier, repo_dir, models, author_for, options, merge=merge)
         exposed = core._exposed_review_models(models, policy.assets, available)
         if exposed is not None and not (core._review_families(exposed) - {family}):
             raise ValueError("range-diff review needs an available reviewer outside the rebase author's family")

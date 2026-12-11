@@ -154,6 +154,22 @@ def fixture_rebase(cwd, env, base, head, *, suffix=""):
     return new_base, fixture_git(cwd, env, "rev-parse", "HEAD")
 
 
+
+def fixture_merge(cwd, env, base, head):
+    fixture_git(cwd, env, "checkout", "--quiet", "--detach", base)
+    (cwd / "index.txt").write_text("upstream\n", encoding="utf-8")
+    fixture_git(cwd, env, "commit", "--quiet", "-am", "upstream")
+    new_base = fixture_git(cwd, env, "rev-parse", "HEAD")
+    fixture_git(cwd, env, "checkout", "--quiet", "--detach", head)
+    merge = subprocess.run(["git", "merge", "--no-ff", "--no-commit", new_base], cwd=cwd, env=env,
+                           capture_output=True, text=True, timeout=GIT_COMMAND_TIMEOUT)
+    if merge.returncode != 1:
+        raise ValueError("expected a conflict in the merge review fixture")
+    (cwd / "index.txt").write_text("resolved\n", encoding="utf-8")
+    fixture_git(cwd, env, "add", "index.txt")
+    fixture_git(cwd, env, "commit", "--quiet", "-m", "merge upstream")
+    return new_base, fixture_git(cwd, env, "rev-parse", "HEAD")
+
 def normalize_skill_update(output):
     """Mask release-dependent notice text while retaining its placement and action."""
     return re.sub(
@@ -198,6 +214,9 @@ def replay_rows(case, skill, inputs, cli=call_orch, *, extra_inputs=None):
                 remote_main = "refs/remotes/origin/main"
                 for args in (["update-ref", remote_main, base], ["symbolic-ref", "refs/remotes/origin/HEAD", remote_main]):
                     subprocess.run([*checkout, *args], env=env, check=True, timeout=GIT_COMMAND_TIMEOUT)
+            if case.get("merge"):
+                if fixture_merge(checkout_dir, env, base, head) != (case["context"]["new_base"], case["context"]["new_head"]):
+                    raise ValueError("merge fixture commit IDs do not match")
             if case.get("rebase"):
                 new_range = fixture_rebase(cwd / "checkout", env, base, head)
                 if new_range != (case["context"]["new_base"], case["context"]["new_head"]):
