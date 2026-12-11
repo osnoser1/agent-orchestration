@@ -1,5 +1,6 @@
 """Report head-scoped CI evidence from the existing forge read."""
 
+from hashlib import sha256
 import json
 from pathlib import Path
 import shlex
@@ -25,6 +26,12 @@ class LandingAdapterCI(LandingAdapterFixture, unittest.TestCase):
     def record_ci(self, run, **kwargs):
         return self.record(run, self.head, "--forge-state", str(self.forge), **kwargs)
 
+    def final_action(self, out):
+        lines = out.splitlines()
+        actions = [line for line in lines if line.startswith("action:")]
+        self.assertEqual(actions, lines[-1:])
+        return actions[0]
+
     def test_clean_reports_checks_and_names_each_required_failure_in_action(self):
         self.ci()
         out = self.record_ci("ci")
@@ -32,9 +39,7 @@ class LandingAdapterCI(LandingAdapterFixture, unittest.TestCase):
         self.assertIn("passed: Lint; failed: Build, Preview, Unit; skipped: iOS", out)
         self.assertNotIn("Android", out)
         self.assertIn(f"advisory: clean review at {self.head} has failed checks:", out)
-        actions = [line for line in out.splitlines() if line.startswith("action:")]
-        self.assertEqual(actions, out.splitlines()[-1:])
-        action = actions[0]
+        action = self.final_action(out)
         self.assertIn(f"rerun Build, Unit on {self.head}", action)
         self.assertIn("orch.py review-round", action)
         self.assertIn(f"--delta-from {self.head}", action)
@@ -93,8 +98,8 @@ class LandingAdapterCI(LandingAdapterFixture, unittest.TestCase):
                     self.set_forge(**state)
                 out = self.record_ci(f"bad-{i}")
                 self.assertNotIn("CI at ", out)
-                self.assertIn(f"warning: --forge-state ignored ({warning}", out)
-                self.assertIn(f"action: pass --forge-state {shlex.quote(str(self.forge))}", out)
+                self.assertIn(f"advisory: --forge-state ignored ({warning}", out)
+                self.assertIn(f"pass --forge-state {shlex.quote(str(self.forge))}", self.final_action(out))
 
     def test_failed_checks_with_unknown_required_status_and_forge_aliases(self):
         self.set_forge(checks=[
@@ -111,10 +116,12 @@ class LandingAdapterCI(LandingAdapterFixture, unittest.TestCase):
         self.assertIn("passed: Lint; failed: Cancelled, Error, String, Timeout, Upper; skipped: iOS", out)
         self.assertIn("String (required status unknown)", out)
         self.assertIn("Upper (required status unknown)", out)
-        self.assertIn("warning: CI check 'String' has invalid required value 'true'", out)
-        self.assertIn("action: set required to a JSON boolean", out)
-        self.assertIn("warning: CI check 'Unknown' has unknown status 'NEW_CONCLUSION'", out)
-        self.assertIn("action: map CI check 'Unknown' to passed, failed, skipped, or pending", out)
+        self.assertIn("advisory: CI check 'String' has invalid required value 'true'", out)
+        action = self.final_action(out)
+        self.assertIn("set required to a JSON boolean", action)
+        self.assertIn("advisory: CI check 'Unknown' has unknown status 'NEW_CONCLUSION'", out)
+        self.assertIn("map CI check 'Unknown' to passed, failed, skipped, or pending", action)
+        self.assertIn("rerun Cancelled, Error", action)
 
     def test_landing_gate_fingerprint_ignores_ci_metadata_changes(self):
         self.ledger.unlink()
@@ -136,3 +143,65 @@ class LandingAdapterCI(LandingAdapterFixture, unittest.TestCase):
         self.ci(draft=False)
         self.assertNotIn("CI at ", self.prepare())
         self.assertEqual(self.operations(), ["read", "read"])
+
+    def test_landing_shows_only_new_malformed_fields_unless_full(self):
+        malformed = {"name": "Build", "status": "new", "required": "yes"}
+        self.set_forge(draft=True, checks=[malformed, malformed])
+        first = self.prepare()
+        decision = self.final_action(first)
+        self.assertIn("land", decision)
+        self.assertEqual(first.count("has unknown status 'new'"), 1)
+        self.assertEqual(first.count("has invalid required value 'yes'"), 1)
+        repeated = self.prepare()
+        self.assertNotIn("advisory: CI check", repeated)
+        self.assertEqual(self.final_action(repeated), decision)
+        self.set_forge(draft=True, checks=[{**malformed, "required": "no"}])
+        changed = self.prepare()
+        self.assertNotIn("has unknown status", changed)
+        self.assertIn("has invalid required value 'no'", changed)
+        self.assertEqual(self.final_action(changed), decision)
+        full = self.prepare("--full")
+        self.assertIn("has unknown status 'new'", full)
+        self.assertIn("has invalid required value 'no'", full)
+        self.assertEqual(self.final_action(full), decision)
+
+        self.rebase()
+        self.review("new-head", "pool-b", "engine-b")
+        self.set_forge(draft=True, head=self.head, checks=[malformed])
+        self.assertIn("has unknown status 'new'", self.prepare())
+
+    def test_unwritable_advisory_cache_preserves_landing_decision(self):
+        decision = self.final_action(self.prepare())
+        self.ledger.with_suffix(".jsonl.ci-advisories.json.lock").mkdir()
+        self.set_forge(draft=True, checks=[{"name": "Build", "status": "new"}])
+        out = self.prepare()
+        self.assertIn("map CI check 'Build' to passed, failed, skipped, or pending", out)
+        self.assertEqual(self.final_action(out), decision)
+
+    def test_advisory_cache_keeps_only_the_newest_fingerprints(self):
+        limit = 500
+        self.env.pop("AGENT_ORCHESTRATION_CI_ADVISORY_CACHE_LIMIT", None)
+        checks = [{"name": f"Check {number}", "status": "new"} for number in range(limit + 10)]
+        cache = self.ledger.with_suffix(".jsonl.ci-advisories.json")
+        self.set_forge(draft=True, checks=checks[:limit])
+        self.prepare()
+        self.set_forge(draft=True, checks=checks[limit:])
+        self.prepare()
+        expected = [
+            sha256(json.dumps([self.ref, self.head, f"CI check {check['name']!r} has unknown status 'new'"])
+                   .encode()).hexdigest()
+            for check in checks[-limit:]
+        ]
+        self.assertEqual(json.loads(cache.read_text()), expected)
+
+        self.env["AGENT_ORCHESTRATION_CI_ADVISORY_CACHE_LIMIT"] = "5"
+        self.prepare()
+        self.assertEqual(json.loads(cache.read_text()), expected[-5:])
+
+    def test_redesign_stops_before_repairing_an_invalid_snapshot(self):
+        self.forge.write_text("{")
+        out = self.record_ci("redesign", result="design-gap")
+        self.assertIn("advisory: --forge-state ignored", out)
+        action = self.final_action(out)
+        self.assertTrue(action.startswith("action: stop-and-redesign"), action)
+        self.assertIn(f"pass --forge-state {shlex.quote(str(self.forge))}", action)

@@ -163,7 +163,7 @@ def _landing_inputs(core, a) -> _LandingInputs | int:
     try:
         if receipt_mode:
             prepared = core._prepare_landing(a, repo_dir)
-            core._landing_preflight._report_forge_ci(core, prepared.state, draft_skips_only=True)
+            core._landing_preflight._report_landing_forge_ci(core, prepared.state, gate.path)
         elif core._opt_str(a, "base") is None:
             local_tip, local_remote = core._local_landing_range(a, repo_dir)
         base_tip = prepared.state["base"] if prepared is not None else local_tip
