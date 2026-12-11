@@ -674,7 +674,8 @@ def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, r
         return action
 
     def with_ci_fixes(action):
-        return "; ".join((*ci_fixes, action))
+        steps = (action, *ci_fixes) if outcome == "redesign" else (*ci_fixes, action)
+        return "; ".join(steps)
 
     gate.inputs = {"review": row, "options": options, "round": n}
     if recorded.get("dirty") and outcome in ("clean", "nonblocking"):

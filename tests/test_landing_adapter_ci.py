@@ -1,5 +1,6 @@
 """Report head-scoped CI evidence from the existing forge read."""
 
+from hashlib import sha256
 import json
 from pathlib import Path
 import shlex
@@ -176,3 +177,31 @@ class LandingAdapterCI(LandingAdapterFixture, unittest.TestCase):
         out = self.prepare()
         self.assertIn("map CI check 'Build' to passed, failed, skipped, or pending", out)
         self.assertEqual(self.final_action(out), decision)
+
+    def test_advisory_cache_keeps_only_the_newest_fingerprints(self):
+        limit = 500
+        self.env.pop("AGENT_ORCHESTRATION_CI_ADVISORY_CACHE_LIMIT", None)
+        checks = [{"name": f"Check {number}", "status": "new"} for number in range(limit + 10)]
+        cache = self.ledger.with_suffix(".jsonl.ci-advisories.json")
+        self.set_forge(draft=True, checks=checks[:limit])
+        self.prepare()
+        self.set_forge(draft=True, checks=checks[limit:])
+        self.prepare()
+        expected = [
+            sha256(json.dumps([self.ref, self.head, f"CI check {check['name']!r} has unknown status 'new'"])
+                   .encode()).hexdigest()
+            for check in checks[-limit:]
+        ]
+        self.assertEqual(json.loads(cache.read_text()), expected)
+
+        self.env["AGENT_ORCHESTRATION_CI_ADVISORY_CACHE_LIMIT"] = "5"
+        self.prepare()
+        self.assertEqual(json.loads(cache.read_text()), expected[-5:])
+
+    def test_redesign_stops_before_repairing_an_invalid_snapshot(self):
+        self.forge.write_text("{")
+        out = self.record_ci("redesign", result="design-gap")
+        self.assertIn("advisory: --forge-state ignored", out)
+        action = self.final_action(out)
+        self.assertTrue(action.startswith("action: stop-and-redesign"), action)
+        self.assertIn(f"pass --forge-state {shlex.quote(str(self.forge))}", action)

@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 
 
 DEFAULT_GITHUB_MERGE_METHOD = "squash"
+DEFAULT_CI_ADVISORY_CACHE_LIMIT = 500
 _RANGE_FIELDS = {"repo", "target", "base", "base_ref", "head"}
 
 
@@ -75,6 +76,12 @@ def _report_forge_ci(state, *, draft_skips_only=False):
 def _new_forge_ci_advisories(core, ledger_path, state, advisories):
     """Remember advisory fingerprints outside the landing gate and receipt."""
     path = os.path.realpath(ledger_path) + ".ci-advisories.json"
+    try:
+        limit = int(os.environ.get("AGENT_ORCHESTRATION_CI_ADVISORY_CACHE_LIMIT", DEFAULT_CI_ADVISORY_CACHE_LIMIT))
+    except ValueError:
+        limit = DEFAULT_CI_ADVISORY_CACHE_LIMIT
+    if limit < 1:
+        limit = DEFAULT_CI_ADVISORY_CACHE_LIMIT
     fingerprints = {
         sha256(json.dumps([state["target"], state["head"], message]).encode()).hexdigest(): message
         for message in advisories
@@ -85,13 +92,14 @@ def _new_forge_ci_advisories(core, ledger_path, state, advisories):
                 cached = core._read_json(path)
             except (OSError, ValueError, RecursionError):
                 cached = []
-            seen = {entry for entry in cached if isinstance(entry, str)} if isinstance(cached, list) else set()
-            new = fingerprints.keys() - seen
-            if new:
-                core._atomic_text(path, json.dumps(sorted(seen | new)) + "\n", mode=0o600)
-            return [message for digest, message in fingerprints.items() if digest in new or core._FULL]
+            seen = dict.fromkeys(entry for entry in cached if isinstance(entry, str)) if isinstance(cached, list) else {}
+            new = [digest for digest in fingerprints if digest not in seen]
+            updated = [*seen, *new][-limit:]
+            if updated != cached:
+                core._atomic_text(path, json.dumps(updated) + "\n", mode=0o600)
+            return [message for digest, message in fingerprints.items() if digest not in seen or core._FULL]
     except OSError:
-        return advisories
+        return list(advisories)
 
 
 def _report_landing_forge_ci(core, state, ledger_path):
