@@ -39,3 +39,20 @@ class MalformedProviderFieldsTests(unittest.TestCase):
 
     def test_policy_map(self):
         self.assert_invalid('policy: {a: 1}', '.policy:')
+
+    def test_group_models_with_non_string_entries_block_select(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            assets = Path(tmp) / 'assets.yaml'
+            assets.write_text('providers:\n  - id: example\n'
+                              '    groups: [{name: g, models: [{id: gpt-6.2-sol}], policy: avoid}]\n')
+            result = run_cli(ORCH, 'select', '--available', 'example:gpt-6.2-sol', '--role', 'implementer',
+                             '--complexity', 'standard', '--risk', 'low', '--assets', str(assets),
+                             cwd=tmp, capture_output=True, text=True)
+            output = result.stdout + result.stderr
+            self.assertNotEqual(result.returncode, 0, output)
+            self.assertNotIn('dispatch example/', output)
+            self.assertIn('action:', output)
+            check = run_cli(ORCH, 'check', '--assets', str(assets), cwd=tmp, capture_output=True, text=True)
+            self.assertEqual(check.returncode, 1, check.stdout + check.stderr)
+            self.assertIn('models must contain only strings', check.stdout)
+            self.assertNotIn('Traceback', output)
