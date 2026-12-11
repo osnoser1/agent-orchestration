@@ -76,7 +76,7 @@
         "action": "land_check",
         "phase": "before-review"
       },
-      "response": "action: hold landing; review the merge resolution with git show --remerge-diff 6fcaaf261f9f0fad5ee3f799a47e89608819b0ac; record with orch.py review-round --repo-dir <cwd>/checkout --repo checkout --ref EX-211 --base 3a32f70c48cb5b6a0a32ccfd0f24f20cf7a5629d --head 6fcaaf261f9f0fad5ee3f799a47e89608819b0ac --merge-from 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..8b2baffcf985433d537d542586eebc51d4c7d637 --implementer engine-b --assets pools.yaml --catalog catalog.yaml --ledger rebase-ledger.jsonl --run-id \"$REVIEW_RUN_ID\" --reviewer \"$REVIEWER\" --result \"$REVIEW_RESULT\" --evidence \"$REVIEW_EVIDENCE\"",
+      "response": "action: hold landing; review the merge resolution with git --no-replace-objects show --remerge-diff --no-color --no-ext-diff --no-textconv --no-renames --binary --full-index --src-prefix=a/ --dst-prefix=b/ --unified=3 --submodule=short --ignore-submodules=none 6fcaaf261f9f0fad5ee3f799a47e89608819b0ac --; record with orch.py review-round --repo-dir <cwd>/checkout --repo checkout --ref EX-211 --base 3a32f70c48cb5b6a0a32ccfd0f24f20cf7a5629d --head 6fcaaf261f9f0fad5ee3f799a47e89608819b0ac --merge-from 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..8b2baffcf985433d537d542586eebc51d4c7d637 --implementer engine-b --assets pools.yaml --catalog catalog.yaml --ledger rebase-ledger.jsonl --run-id \"$REVIEW_RUN_ID\" --reviewer \"$REVIEWER\" --result \"$REVIEW_RESULT\" --evidence \"$REVIEW_EVIDENCE\"",
       "rc": 3,
       "orch": [
         "land-check",
@@ -167,7 +167,7 @@
     {
       "action": "land_check",
       "phase": "before-review",
-      "decision": "action: hold landing; review the merge resolution with git show --remerge-diff 6fcaaf261f9f0fad5ee3f799a47e89608819b0ac; record with orch.py review-round --repo-dir <cwd>/checkout --repo checkout --ref EX-211 --base 3a32f70c48cb5b6a0a32ccfd0f24f20cf7a5629d --head 6fcaaf261f9f0fad5ee3f799a47e89608819b0ac --merge-from 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..8b2baffcf985433d537d542586eebc51d4c7d637 --implementer engine-b --assets pools.yaml --catalog catalog.yaml --ledger rebase-ledger.jsonl --run-id \"$REVIEW_RUN_ID\" --reviewer \"$REVIEWER\" --result \"$REVIEW_RESULT\" --evidence \"$REVIEW_EVIDENCE\""
+      "decision": "action: hold landing; review the merge resolution with git --no-replace-objects show --remerge-diff --no-color --no-ext-diff --no-textconv --no-renames --binary --full-index --src-prefix=a/ --dst-prefix=b/ --unified=3 --submodule=short --ignore-submodules=none 6fcaaf261f9f0fad5ee3f799a47e89608819b0ac --; record with orch.py review-round --repo-dir <cwd>/checkout --repo checkout --ref EX-211 --base 3a32f70c48cb5b6a0a32ccfd0f24f20cf7a5629d --head 6fcaaf261f9f0fad5ee3f799a47e89608819b0ac --merge-from 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..8b2baffcf985433d537d542586eebc51d4c7d637 --implementer engine-b --assets pools.yaml --catalog catalog.yaml --ledger rebase-ledger.jsonl --run-id \"$REVIEW_RUN_ID\" --reviewer \"$REVIEWER\" --result \"$REVIEW_RESULT\" --evidence \"$REVIEW_EVIDENCE\""
     },
     {
       "action": "review_round",

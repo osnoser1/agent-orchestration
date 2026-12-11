@@ -1,5 +1,9 @@
 """Review coverage for merge-commit branch updates."""
 
+import json
+import os
+import shlex
+import shutil
 import subprocess
 import unittest
 
@@ -123,6 +127,99 @@ class MergeUpdate(ReceiptFixture, unittest.TestCase):
                             "--base", base, "--head", later, "--merge-from", f"{self.base}..{old}",
                             "--implementer", "engine-a", "--reviewer", "pool-b:engine-b@high", rc=1)
         self.assertIn("--merge-from", rejected)
+
+    def assert_submodule_resolution_needs_review(self, ignore):
+        self.git("reset", "--hard", self.base)
+        config = '[submodule "sub"]\n\tpath = sub\n\turl = https://example.invalid/sub.git\n'
+        if ignore == "gitmodules":
+            config += "\tignore = all\n"
+        (self.checkout / ".gitmodules").write_text(config, encoding="utf-8")
+        self.git("add", ".gitmodules")
+        self.git("update-index", "--add", "--cacheinfo", "160000," + "1" * 40 + ",sub")
+        self.git("commit", "-qm", "base with gitlink")
+        self.base = self.git("rev-parse", "HEAD")
+        (self.checkout / "index.txt").write_text("PR change\n", encoding="utf-8")
+        self.git("commit", "-qam", "PR change")
+        old = self.git("rev-parse", "HEAD")
+        self.head = old
+        self.range = ["--base", self.base, "--head", old]
+        self.scope()
+        self.review("approved", "pool-b", "engine-b")
+        self.git("checkout", "-q", "--detach", self.base)
+        (self.checkout / "upstream.txt").write_text("upstream\n", encoding="utf-8")
+        self.git("add", "upstream.txt")
+        self.git("commit", "-qm", "upstream")
+        base = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "--detach", old)
+        self.git("merge", "--no-ff", "--no-commit", base)
+        self.git("update-index", "--add", "--cacheinfo", "160000," + "2" * 40 + ",sub")
+        self.git("commit", "-qm", "merge with gitlink resolution")
+        head = self.git("rev-parse", "HEAD")
+        if ignore != "gitmodules":
+            self.git("config", ignore, "all")
+        self.range = ["--base", base, "--head", head]
+        self.cli("scope", "--repo", str(self.checkout), "--base", base, "--ref", self.ref,
+                 "--author", "pool-a:engine-a@high", "--author-role", "orchestrator")
+        action = self.land(risk="low", rc=3).splitlines()[-1]
+        command = action.split(" with ", 1)[1].split("; record with ", 1)[0]
+        shown = subprocess.run(shlex.split(command), cwd=self.checkout, env=self.env,
+                               capture_output=True, text=True, check=True).stdout
+        self.assertIn("--ignore-submodules=none", command)
+        self.assertIn("--submodule=short", command)
+        self.assertIn("diff --git a/sub b/sub", shown)
+        self.assertIn("2" * 40, shown)
+        self.record("resolution", head, "--merge-from", f"{self.base}..{old}", base=base)
+        self.assertIn("action: land now", self.land(risk="low"))
+
+    def test_gitmodules_cannot_hide_gitlink_resolution(self):
+        self.assert_submodule_resolution_needs_review("gitmodules")
+
+    def test_diff_config_cannot_hide_gitlink_resolution(self):
+        self.assert_submodule_resolution_needs_review("diff.ignoreSubmodules")
+
+    def test_submodule_config_cannot_hide_gitlink_resolution(self):
+        self.assert_submodule_resolution_needs_review("submodule.sub.ignore")
+
+    def test_old_git_holds_with_upgrade_instruction(self):
+        self.scope()
+        self.review("approved", "pool-b", "engine-b")
+        self.merge_update(True)
+        fakebin = self.root / "fakebin"
+        fakebin.mkdir()
+        executable = fakebin / "git"
+        executable.write_text(
+            '#!/bin/sh\n'
+            'if [ "$1" = "--version" ]; then echo "git version 2.35.8"; exit 0; fi\n'
+            'case " $* " in *" --remerge-diff "*) echo "unknown option" >&2; exit 129;; esac\n'
+            f'exec {shlex.quote(shutil.which("git"))} "$@"\n', encoding="utf-8")
+        executable.chmod(0o755)
+        self.env["PATH"] = str(fakebin) + os.pathsep + self.env["PATH"]
+        action = self.land(risk="low", rc=3)
+        self.assertIn("2.36", action)
+        self.assertIn("upgrade", action)
+        self.assertIn("hold landing", action)
+        self.assertNotIn("record with", action)
+
+    def test_merge_from_has_its_own_help_entry(self):
+        help_text = self.cli("review-round", "--help")
+        self.assertRegex(help_text, r"(?m)^\s+--merge-from\s+SHA\|BASE\.\.HEAD\s")
+        self.assertLessEqual(len(help_text.splitlines()), 25)
+
+    def test_late_finding_blocks_delta_at_resolution_layer(self):
+        old = self.head
+        self.record("original", old)
+        current = self.advance("Update the index")
+        self.record("full-current", current)
+        self.record("late", old, "--finding-class", "security", result="findings")
+        self.record("delta", current, "--delta-from", old)
+        rows = [(n, row) for n, row in enumerate(
+            (json.loads(line) for line in self.ledger.read_text().splitlines()), 1)
+                if row.get("event") == "review-round"]
+        delta = [(n, row) for n, row in rows if row.get("run_id") == "delta"]
+        with self.assertRaisesRegex(ValueError, r"--resolves late"):
+            orch_review_ranges._landing_delta_reviews(orch, rows, delta, orch._review_options({}, {}), {})
+        self.record("resolved", current, "--delta-from", old, "--resolves", "late")
+        self.assertIn("action: land now", self.land(risk="low"))
 
     def test_late_finding_on_predecessor_is_not_resolved_by_clean_delta(self):
         original = self.head

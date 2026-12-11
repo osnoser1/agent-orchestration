@@ -6,6 +6,13 @@ import re
 import subprocess
 
 
+_REMERGE_FLAGS = (
+    "--remerge-diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--binary",
+    "--full-index", "--src-prefix=a/", "--dst-prefix=b/", "--unified=3",
+    "--submodule=short", "--ignore-submodules=none",
+)
+
+
 def _review_range(core, a, repo_dir):
     if sum(value is not None for value in (a.rebase_from, a.merge_from, a.delta_from)) > 1:
         raise ValueError("choose one of --rebase-from, --merge-from or --delta-from")
@@ -166,8 +173,7 @@ def _merge_update(core, repo_dir, old, current):
 def _automatic_merge(core, repo_dir, old, current):
     if not _merge_update(core, repo_dir, old, current):
         return False
-    rc, diff = core._git(repo_dir, "--no-replace-objects", "show", "--remerge-diff", "--format=",
-                         "--no-color", "--no-ext-diff", "--no-textconv", current[1], "--")
+    rc, diff = core._git(repo_dir, "--no-replace-objects", "show", *_REMERGE_FLAGS, "--format=", current[1], "--")
     return rc == 0 and not diff.strip()
 
 
@@ -541,7 +547,14 @@ def _landing_matched_review(
             raise ValueError(f"re-review the full range {base}..{head}; {exc}") from exc
         command = _rebase_review_command(core, a, repo_dir, repo, ref, last_range, base, head, author, merge=merge)
         if merge:
-            raise ValueError(f"review the merge resolution with git show --remerge-diff {head}; record with {command}")
+            rc, version = core._git(repo_dir, "--version")
+            parsed = re.match(r"git version (\d+)\.(\d+)", version) if rc == 0 else None
+            if not parsed:
+                raise ValueError("restore a readable git --version before reviewing the merge resolution; landing remains held")
+            if tuple(map(int, parsed.groups())) < (2, 36):
+                raise ValueError("upgrade Git to version 2.36 or newer to review the merge resolution; landing remains held")
+            show = core.shlex.join(("git", "--no-replace-objects", "show", *_REMERGE_FLAGS, head, "--"))
+            raise ValueError(f"review the merge resolution with {show}; record with {command}")
         raise ValueError(f"re-review the changed patch with git range-diff {last_range[0]}..{last_range[1]} "
                          f"{base}..{head}; record with {command}")
     print("review evidence: stale for the current range")
