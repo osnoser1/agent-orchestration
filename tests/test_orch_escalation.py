@@ -191,10 +191,10 @@ class TestQualityEscalation(unittest.TestCase):
                              role="orchestrator", cause="findings", findings=2, assets=ap, ref="PR-9")
         self.assertEqual(rc, 0, lines)
         self.assertIn("-> antigravity/gemini-4-neon @ medium", lines[0])
-        # validation
+        # With no review rows, the derived count is zero.
         rc, lines = self.esc(cur, avail, cause="findings")
-        self.assertEqual(rc, 1, lines)
-        self.assertIn("--findings", lines[-1])
+        self.assertEqual(rc, 0, lines)
+        self.assertIn("findings below threshold: 0 < 3", lines[-1])
 
     def test_cap_counts_earlier_escalations_per_ref_and_role(self):
         row = {"event": "escalate", "from": "codex:gpt-6-2-sol@low", "to": "codex:gpt-6-2-sol@medium", "cause": "rework"}
