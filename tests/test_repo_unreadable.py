@@ -1,0 +1,60 @@
+import os
+from pathlib import Path
+import unittest
+from unittest.mock import patch
+
+from tests import test_repo
+from tests._isolation import isolate_module
+
+setUpModule = isolate_module
+repo = test_repo.repo
+
+
+class TestReleaseUnreadableFiles(unittest.TestCase):
+    """Unreadable or non-UTF-8 files stop `check` and `release` with a named file (#403)."""
+
+    prepare = test_repo.TestRelease.prepare
+    run_release = test_repo.TestRelease.run_release
+
+    def test_unreadable_markdown_blocks_check_and_release(self):
+        for failure in ("permission", "encoding"):
+            with self.subTest(failure=failure):
+                root, _ = self.prepare(fragments=((repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT),))
+                path = Path(root, "AGENTS.md")
+                if failure == "encoding":
+                    path.write_bytes(b"\xff")
+                original_open = open
+
+                def guarded_open(file, *args, failure=failure, path=path, original_open=original_open, **kwargs):
+                    if failure == "permission" and os.fspath(file) == str(path):
+                        raise PermissionError(13, "Permission denied", str(path))
+                    return original_open(file, *args, **kwargs)
+
+                with patch("builtins.open", side_effect=guarded_open):
+                    lines = []
+                    self.assertEqual(repo.cmd_check(root, None, out=lines.append), 1)
+                    output = "\n".join(lines)
+                    self.assertIn("AGENTS.md", output)
+                    self.assertIn("action:", output)
+                    rc, lines, calls = self.run_release(root, publish=True)
+                self.assertEqual(rc, 1, lines)
+                output = "\n".join(lines)
+                self.assertIn("error: release:", output)
+                self.assertIn("AGENTS.md", output)
+                self.assertIn("action:", output)
+                self.assertFalse(any(call[:2] in (("git", "commit"), ("git", "push"), ("git", "tag"),
+                                                  ("gh", "release")) for call in calls))
+
+    def test_non_utf8_version_file_is_named_by_check_and_release(self):
+        root, _ = self.prepare(fragments=((repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT),))
+        Path(root, ".claude-plugin/plugin.json").write_bytes(b"\xff")
+        lines = []
+        self.assertEqual(repo.cmd_check(root, None, out=lines.append), 1)
+        output = "\n".join(lines)
+        self.assertIn(".claude-plugin/plugin.json cannot be read as UTF-8", output)
+        self.assertNotIn("action: read,", output)
+        rc, lines, calls = self.run_release(root, publish=True)
+        self.assertEqual(rc, 1, lines)
+        self.assertIn(".claude-plugin/plugin.json cannot be read as UTF-8", "\n".join(lines))
+        self.assertFalse(any(call[:2] in (("git", "commit"), ("git", "push"), ("git", "tag"),
+                                          ("gh", "release")) for call in calls))
