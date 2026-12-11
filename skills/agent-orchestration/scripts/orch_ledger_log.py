@@ -383,6 +383,8 @@ def _log_retro_row(core, a, event, now, ledger_path, root):
         cat = default_cat
         defaults.append(f"--category {cat}")
     if sev not in core.SEVERITIES:
+        if sev is not None:
+            print("invalid --severity; active scale:\n" + core._severity_text(core._opt_str(a, "assets") or core.def_assets()))
         sev = default_sev
         defaults.append(f"--severity {sev}")
     if defaults:

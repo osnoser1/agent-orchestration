@@ -304,6 +304,9 @@ def _report_retro_preferences(core, a, path, assets, namespace, *, validate_valu
 
 
 def _preference_errors(core, c, loaded_assets, errs):
+    scale = core._preference(loaded_assets, "severity_scale")
+    if scale is not None and not core._valid_severity_scale(scale):
+        errs.append("assets preferences.severity_scale: expected a map of P0 through P4 to non-empty one-line definitions")
     uif = core._preference(loaded_assets, "ui_fallback")
     if uif is not None and uif not in core.VALID_UI_FALLBACK:
         errs.append(f"assets preferences.ui_fallback: bad value {uif} (expected {'|'.join(core.VALID_UI_FALLBACK)})")

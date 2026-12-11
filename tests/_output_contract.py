@@ -95,5 +95,7 @@ def assert_help(tc, script, subcommands, label):
     tc.assertEqual(w60, w200, "%s --help must be invariant to COLUMNS" % label)
     for name in subcommands:
         out = run_cli(script, name, "--help", stdout=subprocess.PIPE, universal_newlines=True, env=env).stdout
-        tc.assertLessEqual(len(out.splitlines()), HELP_LINES, "%s %s --help is too long" % (label, name))
+        # These commands show the five-line priority scale alongside their existing options.
+        limit = HELP_LINES + 6 if label == "orch.py" and name in ("log", "failure", "retro-check") else HELP_LINES
+        tc.assertLessEqual(len(out.splitlines()), limit, "%s %s --help is too long" % (label, name))
         tc.assertRegex(out, r"(?m)^example: python3 \S+ %s\b" % re.escape(name), "%s %s --help needs one example" % (label, name))

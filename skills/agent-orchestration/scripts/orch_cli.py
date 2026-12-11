@@ -9,6 +9,7 @@ import stat
 
 
 EXAMPLES = {  # one example per subcommand, shown at the end of `<command> --help`
+    "severity": "severity",
     "check": "check --available claude:claude-opus-5-5",
     "probe": "probe --available claude:claude-opus-5-5",
     "surface": "surface --phases 3 --children 4",
@@ -189,6 +190,8 @@ class _ArgumentParser(argparse.ArgumentParser):
             corrected = self._correct_choice(action, value, replacement)
             if corrected is not None and _valid_example(self._core, corrected):
                 message += "\ncorrected example: " + _command_example(corrected)
+        if action.dest == "severity" and getattr(self, "_command", None) == "retro-check":
+            message += "\n" + self._severity_guidance()
         raise argparse.ArgumentError(action, message)
 
     def _correct_choice(self, action, value, replacement):
@@ -258,9 +261,24 @@ class _ArgumentParser(argparse.ArgumentParser):
                 return corrected
         return None
 
+    def _severity_guidance(self):
+        args = self._input_args
+        path = self._core.def_assets()
+        for i, token in enumerate(args):
+            if token == "--assets" and i + 1 < len(args):
+                path = args[i + 1]
+            elif token.startswith("--assets="):
+                path = token.partition("=")[2]
+        try:
+            return self._core._severity_text(path)
+        except self._core._AssetsReadError:
+            return "\n".join(f"{k}: {v}" for k, v in self._core.SEVERITY_SCALE.items())
+
     def print_help(self, file=None):
         if not self._validating_example:
             super().print_help(file)
+            if getattr(self, "_command", None) in ("log", "failure", "retro-check"):
+                print("\n" + self._severity_guidance(), file=file)
 
     def exit(self, status=0, message=None):
         if self._validating_example:
