@@ -1,0 +1,118 @@
+"""CLI coverage for malformed harness overlay diagnostics and cap exemptions."""
+
+from tests import test_retro_cap_config as cap_config
+from tests._isolation import isolate_module
+from tests._orch_test_support import _OrchCliFixture
+
+setUpModule = isolate_module
+
+
+class TestRetroOverlayPrecision(_OrchCliFixture):
+    commands = cap_config.TestRetroCapConfig.commands
+    seed_at_cap = cap_config.TestRetroCapConfig.seed_at_cap
+    assert_rejected = cap_config.TestRetroCapConfig.assert_rejected
+
+    def test_unrelated_discarded_lines_keep_exemption(self):
+        for other in ("a: 1\n      measured with demo today", "a: 1\n      vendor/demo: value",
+                      "items: [first,\n      demo]", "items: [first,\n      {a: 1}]"):
+            with self.subTest(other=other):
+                self.assets.write_text(
+                    "version: 1\npreferences: {retro: {max_groups_per_day: 1}}\n"
+                    "harnesses:\n  demo: {preferences: {retro: {cap_exempt_severity: critical}}}\n"
+                    f"  other:\n    {other}\n", encoding="utf-8")
+                for args, flags in self.commands()[2:]:
+                    with self.subTest(command=args):
+                        self.seed_at_cap()
+                        self.assertIn("exempt from the daily cap", self.cli("--harness", "demo", *args, flags=flags))
+                        row = self.rows()[-1]
+                        if "--file" in args:
+                            self.assertEqual(row["event"], "filing")
+                            self.assertTrue(row["cap_exempt"])
+                        else:
+                            self.assertEqual(row["event"], "dispatch-exempt")
+
+    def test_prefixed_harness_key_is_reported_and_cannot_exempt(self):
+        for key in ("harnesses.demo", "harnesses.demo.preferences.retro"):
+            value = ("{preferences: {retro: {cap_exempt_severity: off}}}"
+                     if key == "harnesses.demo" else "{cap_exempt_severity: off}")
+            with self.subTest(key=key):
+                self.assets.write_text(
+                    "version: 1\npreferences: {retro: {max_groups_per_day: 1}}\n"
+                    "harnesses:\n  demo: {preferences: {retro: {cap_exempt_severity: critical}}}\n"
+                    f"  {key}: {value}\n", encoding="utf-8")
+                args, flags = self.commands()[0]
+                repair = f"drop the harnesses. prefix from harness key {key}"
+                if key != "harnesses.demo":
+                    repair += " and move the key into nested mappings"
+                self.assertIn(repair, self.cli("--harness", "demo", *args, flags=flags, want=1))
+                for args, flags in self.commands()[2:]:
+                    self.assert_rejected(("--harness", "demo", *args), flags, "check --assets")
+
+    def test_flow_diagnostic_uses_path_and_original_line_number(self):
+        for flow in ("{retro: {cap_exempt_severity: off}}", "{retro:\n        {cap_exempt_severity: off}}"):
+            with self.subTest(flow=flow):
+                self.assets.write_text(
+                    "version: 1\n\npreferences: {retro: {max_groups_per_day: 1}}\n"
+                    "harnesses:\n  demo:\n    preferences:\n      " + flow + "\n", encoding="utf-8")
+                args, flags = self.commands()[0]
+                out = self.cli("--harness", "demo", *args, flags=flags, want=1)
+                self.assertIn("harnesses.demo.preferences", out)
+                self.assertIn("line 7", out)
+                self.assertNotIn("harnesses.demo.preferences.{", out)
+                for args, flags in self.commands()[2:]:
+                    self.assert_rejected(("--harness", "demo", *args), flags, "check --assets")
+
+    def test_dotted_key_repair_without_harness(self):
+        self.assets.write_text("version: 1\nharnesses:\n  demo.retro: {}\n", encoding="utf-8")
+        args, flags = self.commands()[0]
+        out = self.cli(*args, flags=flags, want=1)
+        self.assertIn("move dotted harness key harnesses.demo.retro", out)
+        self.assertNotIn("demo.retro.preferences.retro", out)
+
+    def test_discarded_flows_with_active_harness_cannot_exempt(self):
+        setting = "{preferences: {retro: {cap_exempt_severity: off}}}"
+        forms = (
+            f"{{x: 1, demo: {setting}}}",
+            f"- {{x: 1, demo: {setting}}}",
+            f"[x, {{demo: {setting}}}]",
+            f"[{{x: 1}}, {{demo: {setting}}}]",
+            "{x: 1, demo.retro: {cap_exempt_severity: off}}",
+            f"items: [first,\n      {{x: 1, demo: {setting}}}]",
+            '- "demo.retro": {cap_exempt_severity: off}',
+            "- 'demo.preferences': {retro: {cap_exempt_severity: off}}",
+            '- "demo.cap_exempt_severity": off',
+            '{"demo.retro": {cap_exempt_severity: off}}',
+            '[{"demo.retro": {cap_exempt_severity: off}}]',
+        )
+        for form in forms:
+            for parent in ("a: 1\n      ", "items:\n      - name: first\n          "):
+                with self.subTest(form=form, parent=parent):
+                    self.assets.write_text(
+                        "version: 1\npreferences: {retro: {max_groups_per_day: 1}}\n"
+                        "harnesses:\n  demo: {preferences: {retro: {cap_exempt_severity: critical}}}\n"
+                        f"  other:\n    {parent}{form}\n", encoding="utf-8")
+                    for args, flags in self.commands()[2:]:
+                        with self.subTest(command=args):
+                            self.assert_rejected(("--harness", "demo", *args), flags, "check --assets")
+
+    def test_discarded_multiline_flow_continuations_cannot_exempt(self):
+        setting = "{preferences: {retro: {cap_exempt_severity: off}}}"
+        lines = (
+            f"{{y: 1, demo: {setting}}},\n{{indent}}last]",
+            f"x, {{demo: {setting}}}]",
+            "x, {demo.retro: {cap_exempt_severity: off}}]",
+            f"{{x: 1}}, {{demo: {setting}}}]",
+            f"[x, {{demo: {setting}}}]]",
+        )
+        for line in lines:
+            for parent, indent in (("a: 1\n      ", "        "),
+                                   ("items:\n      - name: first\n          ", "            ")):
+                with self.subTest(line=line, parent=parent):
+                    content = line.replace("{indent}", indent)
+                    self.assets.write_text(
+                        "version: 1\npreferences: {retro: {max_groups_per_day: 1}}\n"
+                        "harnesses:\n  demo: {preferences: {retro: {cap_exempt_severity: critical}}}\n"
+                        f"  other:\n    {parent}items: [first,\n{indent}{content}\n", encoding="utf-8")
+                    for args, flags in self.commands()[2:]:
+                        with self.subTest(command=args):
+                            self.assert_rejected(("--harness", "demo", *args), flags, "check --assets")

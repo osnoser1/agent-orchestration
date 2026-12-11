@@ -373,14 +373,17 @@ class TestRetroCapConfig(_OrchCliFixture):
              "  other:\n    preferences:\n      approved_fast:\n        - name: first\n"
              "            demo.preferences.retro: {cap_exempt_severity: off}\n", "approved_fast"),
             ("flow map", "harnesses:\n  demo:\n    preferences:\n"
-             "      {retro: {cap_exempt_severity: off}}\n", "retro"),
+             "      {retro: {cap_exempt_severity: off}}\n", "line 6"),
         )
         for name, overlay, line in forms:
             with self.subTest(form=name):
                 self.assets.write_text("version: 1\npreferences: {retro: {max_groups_per_day: 1}}\n" + overlay,
                                        encoding="utf-8")
                 args, flags = self.commands()[0]
-                self.assertIn(line, self.cli(*args, flags=flags, want=1))
+                check = self.cli("--harness", "demo", *args, flags=flags, want=1)
+                self.assertIn(line, check)
+                if name.startswith("demo.") and "  " + name in overlay.splitlines():
+                    self.assertIn("move dotted harness key", check)
                 for args, flags in self.commands()[2:]:
                     with self.subTest(command=args):
                         self.assert_rejected(("--harness", "demo", *args), flags, "check --assets")

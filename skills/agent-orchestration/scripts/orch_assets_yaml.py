@@ -122,21 +122,30 @@ def _nested_paths(value, path):
             yield from _nested_paths(child, (*path, index))
 
 
+def _ignored_diagnostics(content, path):
+    yield "invalid indentation", path
+    yield "discarded line", (*path[:-1], content)
+    if re.match(r"^[\w.-]+\s*:", content):
+        _, value = _split_kv(content)
+        yield from (("invalid indentation", child) for child in _nested_paths(_value(value), path))
+
+
 def parse_assets_yaml(text, *, diagnostics=None):
     lines = []
-    tabbed, ignored = set(), {}
-    for raw in text.removeprefix("\ufeff").splitlines():
+    tabbed, ignored, line_numbers = set(), {}, []
+    for line_number, raw in enumerate(text.removeprefix("\ufeff").splitlines(), 1):
         line = _strip(raw)
         content = line.strip()
         if content and not content.startswith(("#", "%YAML ")) and content not in ("---", "..."):
             if diagnostics is not None and "\t" in line[:len(line) - len(line.lstrip())]:
                 tabbed.add(len(lines))
             lines.append((len(line) - len(line.lstrip(" ")), content))
+            line_numbers.append(line_number)
 
     def block(i, ind, path):
         if lines[i][1].startswith("{"):
             if diagnostics is not None:
-                diagnostics.append(("unsupported flow map", (*path, lines[i][1])))
+                diagnostics.append(("unsupported flow map", (*path, f"line {line_numbers[i]}")))
             return _value(lines[i][1], path, diagnostics), i + 1
         if lines[i][1].startswith("- "):
             res = []
@@ -184,7 +193,5 @@ def parse_assets_yaml(text, *, diagnostics=None):
         _yaml_ignored_lines(lines, end, -1, (), ignored)
         for index in sorted(ignored):
             path = ignored[index]
-            diagnostics.append(("invalid indentation", path))
-            _, value = _split_kv(lines[index][1])
-            diagnostics.extend(("invalid indentation", child) for child in _nested_paths(_value(value), path))
+            diagnostics.extend(_ignored_diagnostics(lines[index][1], path))
     return result
