@@ -1,5 +1,9 @@
 # Orchestrator changelog
 
+## 0.72.3
+
+- Read Claude spend caps as quota windows, including explicit exhaustion and optional reset-day notes.
+
 ## 0.72.2
 
 - Preserve findings recorded under inferred repository names when policy history was previously unnamed.
