@@ -308,7 +308,7 @@ class TestRetroOverlayPrecision(_OrchCliFixture):
     def test_unrelated_flow_and_plain_scalars_keep_exemption(self):
         overlays = (
             *(f"  demo:\n    preferences:\n      retro: {{cap_exempt_severity: critical}}\n"
-              f"      note: {value}\n      language: en\n" for value in (
+              f"      evidence:\n        note: {value}\n      owner_language: en\n" for value in (
                   "see [section", "use {name", "[don't, stop]", '[5" pipe, x]',
                   "[the '90s, music]", "[rock 'n roll, x]", "{a: say 'tis}", "['a'', [', x]", "['a'', ]', x]", "{a: 'b'', }'}",
                   "['it''s [', x]")),

@@ -74,7 +74,9 @@ def check(core, a):
         core._detail(f"[note] no assets file at {ap}: defaults apply (all discovered providers ok, policy normal)")
     else:
         loaded_assets, harness_notes, unlisted_approvals, unknown_windows = core._assets_check._check_assets(core, ap, c, now, errs, diagnostics)
-    if core._assets_check.report_retro_cap_preferences(core, a, ap, loaded_assets, diagnostics):
+    if core._assets_check.report_retro_cap_preferences(
+        core, a, ap, loaded_assets, diagnostics, check_errors=errs,
+    ):
         return 1
     if errs:
         return core._assets_check._report_check_errors(core, ap, errs)
