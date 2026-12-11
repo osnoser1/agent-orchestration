@@ -32,6 +32,8 @@ preferences:
   land_hold_hours: 4  # hours `land-check` holds a high-risk landing for a renewing cross-family review (0 disables)
   evidence: null                                  # optional user evidence priorities, e.g. "red-green tests; browser screenshots on UI changes"
   tier_floors: {T1: 20, T2: 40, T3: 50, T4: 57}
+  handback:
+    auto_classify: true  # false prints the recording command for manual execution
   select:
     early_handback_limit: 2  # 0 disables implementer demotion
     early_handback_window_hours: 24  # lookback for distinct incomplete runs

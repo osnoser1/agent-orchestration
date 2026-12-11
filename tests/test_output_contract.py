@@ -124,6 +124,8 @@ class OrchContract(unittest.TestCase):
             ],
         }
         cases["select"] += self.select_scenarios(w)
+        cases["handback"] = [Case(["handback", "--ref", "work", "--report", w.write("STATUS: INCOMPLETE\n", "handback.txt"),
+                                   *w.common(assets)], 3, ORCH_FINAL, env=env, cwd=w.dir, shows=("--run-id '<run-id>'",))]
         cases["dispatch-check"] = [
             Case(["dispatch-check", "--ref", "work", "--expected", "claude:claude-opus-5-5@high",
                   "--provider", "claude", "--model", "claude-opus-5-5", "--effort", "medium",

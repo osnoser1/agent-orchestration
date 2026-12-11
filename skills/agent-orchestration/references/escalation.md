@@ -10,11 +10,17 @@ On `STATUS: ESCALATE`, first rerun `orch.py classify` with the child's `ASSESSME
 
 After the switch, log the new rung with `log --event select` (`references/improvement.md`; an orchestrator switching itself verifies and logs per `references/orchestrator.md`, Orchestrator's own quota, step 3) and re-review the change as a delta (`references/review.md`, Re-reviews).
 
-**Early implementer handback**. When an implementer ends without delivering the required result or reporting an error, run `orch.py log --event complete --role implementer --outcome incomplete --ref <item> --run-id <run-id>`. Pass `--effective <provider:model@effort>` when the recorded selection lacks the actual rung or it changed. Run `escalate --cause status` and follow its `action:` line. If the continuation also ends early, use its distinct turn ID as the next `--run-id`.
-
 Use a `--current` pair from discovery so the script can compare it against valid switch targets. If the pair has disappeared, run `select` with current discovery.
 
 *Done when*: every trigger went through `orch.py escalate`, its `action:` line was followed, and any rung change has a recorded cause and delta re-review.
+
+### Early implementer handback
+
+Save the final report as text and run `orch.py handback --ref <item> --report <file>`. Add `--expect-pr` when the brief required a PR and `--candidates` with the pairs from selection to populate the escalation command. Use the selection's repo and ref. Bind each turn to its run ID using `orch.py log --event select --run-id <turn-id>` with the selection fields, or the [verified dispatch receipt](supervision.md#dispatch-receipt) with `--worker-run`. When the ledger cannot identify the turn, pass `--run-id` to `handback`; add `--effective` if the selection lacks the observed rung or it changed.
+
+Follow the final `action:`. For a blocked report, read the indicated line, resolve the blocker as needed, then continue or use the printed escalation command. Use the continuation's distinct run ID on the next report. Set `preferences.handback.auto_classify: false` to print the recording command for manual execution (default `true` records incomplete and blocked reports automatically when the receipt is unambiguous). Attribution and recurrence use `preferences.select.early_handback_window_hours` (default `24`). The recurrence threshold uses `preferences.select.early_handback_limit` (default `2`, `0` disables the threshold).
+
+*Done when*: delivery evidence has gone to verification, or the incomplete turn is recorded and its continuation, escalation, or design decision is routed.
 
 ## Rules without Python
 
