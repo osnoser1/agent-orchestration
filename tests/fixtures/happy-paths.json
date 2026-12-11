@@ -76,6 +76,7 @@
     {
       "git": true,
       "checkout_dir": "gate-telemetry",
+      "checkout_remote": "https://example.invalid/repo.git",
       "checkout_default_branch": true,
       "context": {"base": "d44d3c3ebf776acd8f748fbcdffea54e108af090", "head": "f2c353586982206f81405da08e6bcbcb8b7e91fb"},
       "steps": {

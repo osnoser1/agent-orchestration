@@ -31,6 +31,7 @@ class GateTelemetryFixture:
         def git(*args):
             subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True)
         git("init", "-q")
+        git("remote", "add", "origin", "https://example.invalid/repo.git")
         git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "base")
         git("update-ref", "refs/remotes/origin/main", "HEAD")
         git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")

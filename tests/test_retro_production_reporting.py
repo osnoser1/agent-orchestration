@@ -17,6 +17,7 @@ class ProductionReportingRetroTests(RetroWorkspace):
     def setUp(self):
         super().setUp()
         self.git("init", "-q")
+        self.git("remote", "add", "origin", "https://example.invalid/repo.git")
         self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "base")
         self.git("update-ref", "refs/remotes/origin/main", "HEAD")
         self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")

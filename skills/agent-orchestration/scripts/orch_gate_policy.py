@@ -82,15 +82,30 @@ def _is_production_target(target, patterns):
 
 
 def _landed_revision(core, root, revision):
+    rc, inside = core._git(root, "rev-parse", "--is-inside-work-tree")
+    if rc or inside.strip() != "true":
+        return "pass a Git checkout containing the landed commit with --repo"
+    rc, remotes = core._git(root, "remote")
+    if rc or not remotes.strip():
+        return "add a Git remote with git remote add <remote> <url>, then run git fetch <remote> and git remote set-head <remote> --auto"
+    refs = []
+    for remote in remotes.splitlines():
+        prefix = f"refs/remotes/{remote}/"
+        rc, ref = core._git(root, "symbolic-ref", "--quiet", prefix + "HEAD")
+        ref = ref.strip()
+        if not rc and ref.startswith(prefix) and ref != prefix + "HEAD":
+            rc, tip = core._git(root, "--no-replace-objects", "rev-parse", "--verify", ref + "^{commit}")
+            if not rc and core.COMMIT_SHA.fullmatch(tip.strip()):
+                refs.append(tip.strip())
+    if not refs:
+        return "run git fetch <remote> and git remote set-head <remote> --auto for the target remote"
     commit = core._review_commit(root, revision)
-    rc, ref = core._git(root, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")
-    ref = ref.strip()
-    if not commit or rc or not ref.startswith("refs/remotes/origin/") or ref == "refs/remotes/origin/HEAD":
-        return False
-    rc, tip = core._git(root, "--no-replace-objects", "rev-parse", "--verify", ref + "^{commit}")
-    if rc or not core.COMMIT_SHA.fullmatch(tip.strip()):
-        return False
-    return core._git(root, "--no-replace-objects", "merge-base", "--is-ancestor", commit, tip.strip())[0] == 0
+    if commit and any(core._git(root, "--no-replace-objects", "merge-base", "--is-ancestor", commit, tip)[0] == 0 for tip in refs):
+        return None
+    rc, shallow = core._git(root, "rev-parse", "--is-shallow-repository")
+    if not rc and shallow.strip() == "true":
+        return "run git fetch --unshallow (or deepen the clone), then rerun with --revision set to the commit that landed on the default branch"
+    return "run git fetch <remote>, then rerun with --revision set to the commit that landed on the default branch"
 
 
 def prod_check_cmd(core, a):
@@ -129,8 +144,8 @@ def prod_check_cmd(core, a):
         ("exception", a.plan_exception), ("override", a.window_approved or a.change_approved)) if enabled}
     if not (a.landed or a.plan_exception or incident):
         return gate.hold("pending-land", "wait for the carrying PR to land or record an explicit plan exception")
-    if a.landed and not _landed_revision(core, repo_dir, getattr(a, "revision", "HEAD")):
-        return gate.hold("landed-unverified", "land the revision on the default branch, then run git fetch origin and git remote set-head origin --auto; rerun prod-check with --revision SHA")
+    if a.landed and (action := _landed_revision(core, repo_dir, getattr(a, "revision", "HEAD"))):
+        return gate.hold("landed-unverified", action)
     if until and now < until and window_override == "ask" and not a.window_approved:
         return gate.hold("observation-window",
                          f"observe until {until.isoformat(timespec='seconds')} or ask the owner to shorten the window")

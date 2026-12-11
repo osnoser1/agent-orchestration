@@ -1,6 +1,6 @@
 ---
 bump: patch
 ---
-- Reject review report URLs with credentials, query strings or fragments.
-- Verify production revisions against the fetched default branch before accepting landed status.
+- Reject credentials and query strings in new review report links while preserving fragments and existing evidence.
+- Verify production revisions against fetched remote default branches, with recovery guidance for shallow checkouts and missing remotes.
 - Report changes to blocked item reasons.
