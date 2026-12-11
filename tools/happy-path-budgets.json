@@ -1,6 +1,7 @@
 {
   "default": 1,
   "overrides": {
+    "chain-automatic-merges": 3,
     "text-only-delta": 3,
     "land-after-repo-rename": 2,
     "dispatch": 3,
@@ -11,6 +12,7 @@
     "retro-critical-filing-dispatch": 3
   },
   "notes": {
+    "chain-automatic-merges": "Counts one initial review and a landing check after each of two automatic base merges.",
     "text-only-delta": "Counts recording the initial review, checking a text-only delta and checking landing without an independent code re-review.",
     "land-after-repo-rename": "Counts recording a clean review after a repository rename and the landing check.",
     "dispatch": "Counts selection, dispatch preparation, and recording and verifying the child together. Excludes the native launch.",

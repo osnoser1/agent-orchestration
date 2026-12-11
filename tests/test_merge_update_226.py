@@ -16,10 +16,10 @@ setUpModule = isolate_module
 
 
 class MergeUpdate(ReceiptFixture, unittest.TestCase):
-    def merge_update(self, conflict):
-        old_head = self.head
-        self.git("checkout", "-qb", "upstream", self.base)
-        target = self.checkout / ("index.txt" if conflict else "upstream.txt")
+    def merge_update(self, conflict, *, old_head=None, old_base=None, evil=False, scope=True):
+        old_head = old_head or self.head
+        self.git("checkout", "-q", "--detach", old_base or self.base)
+        target = self.checkout / ("index.txt" if conflict else f"upstream-{old_base or self.base}.txt")
         target.write_text("b-main\n", encoding="utf-8")
         self.git("add", target.name)
         self.git("commit", "-qm", "upstream update")
@@ -31,12 +31,186 @@ class MergeUpdate(ReceiptFixture, unittest.TestCase):
         if conflict:
             (self.checkout / "index.txt").write_text("EVIL\n", encoding="utf-8")
             self.git("add", "index.txt")
+        if evil:
+            (self.checkout / "review-check.txt").write_text("checked during merge\n")
+            self.git("add", "review-check.txt")
         self.git("commit", "-qm", "merge upstream")
         head = self.git("rev-parse", "HEAD")
         self.range = ["--base", new_base, "--head", head]
-        self.cli("scope", "--repo", str(self.checkout), "--base", new_base, "--ref", self.ref,
-                 "--author", "pool-a:engine-a@high", "--author-role", "orchestrator")
+        if scope:
+            self.cli("scope", "--repo", str(self.checkout), "--base", new_base, "--ref", self.ref,
+                     "--author", "pool-a:engine-a@high", "--author-role", "orchestrator")
         return old_head, new_base, head
+
+    def start_chain(self):
+        self.scope()
+        self.review("approved", "pool-b", "engine-b")
+        return self.merge_update(False, scope=False)
+
+    def test_evil_merge_after_automatic_merge_needs_exact_resolution_review(self):
+        old, base1, first = self.start_chain()
+        _, base2, evil = self.merge_update(False, old_head=first, old_base=base1, evil=True)
+        action = self.land(risk="low", rc=3).splitlines()[-1]
+        self.assertIn(f"{evil} --; record with", action)
+        self.assertIn(f"--head {evil} --merge-from {self.base}..{old}", action)
+        self.record("approved-resolution", evil, "--merge-from", f"{self.base}..{old}", base=base2)
+        self.assertIn(f"advisory: chained merge {evil}", self.land(risk="low"))
+
+    def test_two_automatic_merges_reuse_original_scope_and_record_one_audit_row(self):
+        old, base, first = self.start_chain()
+        self.assertIn(f"advisory: chained merge {first}", self.land())
+        _, _, second = self.merge_update(False, old_head=first, old_base=base, scope=False)
+        for _ in range(2):
+            output = self.land()
+            for sha in (first, second):
+                self.assertIn(f"advisory: chained merge {sha}", output)
+        rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
+        self.assertEqual([r["run_id"] for r in rows if r["event"] == "review-round"], ["approved"])
+        audit = [r for r in rows if r["event"] == "merge-review-chain" and r["head"] == second]
+        self.assertEqual(len(audit), 1)
+        self.assertEqual(audit[0]["merges"], [first, second])
+        self.assertEqual(audit[0]["review_head"], old)
+
+    def test_manual_resolution_can_chain_to_later_automatic_merge(self):
+        old, base, first = self.start_chain()
+        _, base, manual = self.merge_update(True, old_head=first, old_base=base)
+        action = self.land(risk="low", rc=3).splitlines()[-1]
+        self.assertIn(f"{manual} --; record with", action)
+        self.record("approved-resolution", manual, "--merge-from", f"{self.base}..{old}", base=base)
+        self.record("original-rereview", old)
+        _, _, automatic = self.merge_update(False, old_head=manual, old_base=base, scope=False)
+        self.assertIn(f"advisory: chained merge {automatic}", self.land())
+        self.record("late", first, "--finding-class", "security", base=self.git("rev-parse", f"{first}^2"),
+                    result="findings")
+        self.assertIn("late", self.land(risk="low", rc=3))
+
+    def test_merge_plus_later_commit_prints_both_review_commands(self):
+        self.scope()
+        self.review("approved", "pool-b", "engine-b")
+        old, base, merge = self.merge_update(False, scope=False)
+        (self.checkout / "index.txt").write_text("after the merge\n")
+        self.git("commit", "-qam", "after merge")
+        later = self.git("rev-parse", "HEAD")
+        self.range = ["--base", base, "--head", later]
+        action = self.land(risk="low", rc=3).splitlines()[-1]
+        self.assertIn(f"switch --detach {merge}", action)
+        self.assertIn(f"--head {merge} --merge-from {self.base}..{old}", action)
+        self.assertIn(f"--head {later} --delta-from {merge}", action)
+        self.git("checkout", "-q", "--detach", merge)
+        self.cli("scope", "--repo", str(self.checkout), "--base", base, "--ref", self.ref,
+                 "--author", "pool-a:engine-a@high", "--author-role", "orchestrator")
+        self.record("merge-review", merge, "--merge-from", f"{self.base}..{old}", base=base)
+        self.git("checkout", "-q", "--detach", later)
+        self.record("delta-review", later, "--delta-from", merge, base=base)
+        self.cli("scope", "--repo", str(self.checkout), "--base", base, "--ref", self.ref,
+                 "--author", "pool-a:engine-a@high", "--author-role", "orchestrator")
+        self.assertIn("action: land now", self.land(risk="low"))
+
+    def test_rebase_that_drops_a_reviewed_resolution_still_needs_full_review(self):
+        self.scope()
+        self.review("approved", "pool-b", "engine-b")
+        old, base, resolved = self.merge_update(False, evil=True)
+        self.record("merge-review", resolved, "--merge-from", f"{self.base}..{old}", base=base)
+        self.git("checkout", "-q", "--detach", base)
+        self.git("commit", "--allow-empty", "-qm", "further upstream update")
+        latest = self.git("rev-parse", "HEAD")
+        self.git("cherry-pick", old)
+        rebased = self.git("rev-parse", "HEAD")
+        summary = self.git("range-diff", "--no-patch", f"{base}..{resolved}", f"{latest}..{rebased}")
+        self.assertRegex(summary, r"^1: +[0-9a-f]+ = +1:")
+        self.assertFalse((self.checkout / "review-check.txt").exists())
+        self.range = ["--base", latest, "--head", rebased]
+        action = self.land(risk="low", rc=3).splitlines()[-1]
+        self.assertIn(f"review the full range {latest}..{rebased}", action)
+        self.assertIn(f"--head {rebased}", action)
+        self.assertNotIn("--rebase-from", action)
+
+        # Losing the merge's scope receipt cannot let the unchanged linear patch bypass the hold.
+        rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
+        rows = [row for row in rows if not (row["event"] == "implementation" and row.get("head") == resolved)]
+        self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        self.assertIn(f"review the full range {latest}..{rebased}", self.land(risk="low", rc=3))
+
+    def test_rebase_cannot_reuse_resolution_through_a_delta_record(self):
+        self.scope()
+        self.review("approved", "pool-b", "engine-b")
+        old, base, resolved = self.merge_update(False, evil=True)
+        self.record("merge-review", resolved, "--merge-from", f"{self.base}..{old}", base=base)
+        self.git("checkout", "-q", "--detach", base)
+        self.git("cherry-pick", old)
+        rebased = self.git("rev-parse", "HEAD")
+        self.record("partial-rebase-review", rebased, "--delta-from", resolved, base=base)
+        self.range = ["--base", base, "--head", rebased]
+        self.assertIn(f"review the full range {base}..{rebased}", self.land(risk="low", rc=3))
+        self.record("full-review", rebased, base=base)
+        self.cli("scope", "--repo", str(self.checkout), "--base", base, "--ref", self.ref,
+                 "--author", "pool-a:engine-a@high", "--author-role", "orchestrator")
+        self.assertIn("action: land now", self.land(risk="low"))
+
+    def test_shallow_checkout_holds_with_unshallow_command(self):
+        _, _, head = self.start_chain()
+        self.git("branch", "fixture-head", head)
+        shallow = self.root / "shallow"
+        self.git("clone", "-q", "--depth=2", "--branch", "fixture-head", self.checkout.as_uri(), str(shallow))
+        self.checkout = shallow
+        self.assertIn("fetch --unshallow", self.land(risk="low", rc=3))
+
+    def test_missing_reviewed_commit_holds_with_fetch_command(self):
+        old, _, _ = self.start_chain()
+        (self.checkout / ".git" / "objects" / old[:2] / old[2:]).unlink()
+        action = self.land(risk="low", rc=3).splitlines()[-1]
+        self.assertIn(old, action)
+        self.assertIn("fetch --all", action)
+
+    def test_blocking_findings_on_automatic_intermediate_head_hold(self):
+        _, base, first = self.start_chain()
+        self.record("intermediate", first, "--finding-class", "security", base=base, result="findings")
+        self.merge_update(False, old_head=first, old_base=base, scope=False)
+        self.assertIn("intermediate", self.land(risk="low", rc=3))
+        self.assertNotIn("merge-review-chain", self.ledger.read_text())
+
+    def test_merge_with_second_parent_outside_declared_base_holds(self):
+        _, _, merge = self.start_chain()
+        self.range = ["--base", self.base, "--head", merge]
+        action = self.land(risk="low", rc=3).splitlines()[-1]
+        self.assertIn(f"cannot chain merge {merge}", action)
+        self.assertIn(f"not reachable from {self.base}", action)
+
+    def test_rewound_base_cannot_turn_upstream_code_into_reviewed_code(self):
+        earlier_base = self.base
+        self.git("checkout", "-q", "--detach", earlier_base)
+        (self.checkout / "upstream.txt").write_text("upstream-only change\n")
+        self.git("add", "upstream.txt")
+        self.git("commit", "-qm", "new upstream base")
+        self.base = self.git("rev-parse", "HEAD")
+        self.git("cherry-pick", self.head)
+        self.head = self.git("rev-parse", "HEAD")
+        self.range = ["--base", self.base, "--head", self.head]
+        self.scope()
+        self.review("approved", "pool-b", "engine-b")
+        tree = self.git("rev-parse", "HEAD^{tree}")
+        merge = self.git("commit-tree", tree, "-p", self.head, "-p", earlier_base, "-m", "merge rewound base")
+        self.assertFalse(self.git("show", "--remerge-diff", "--format=", merge))
+        self.range = ["--base", earlier_base, "--head", merge]
+        self.assertIn(f"its base {self.base} is not reachable from {earlier_base}", self.land(risk="low", rc=3))
+
+    def test_merge_with_reviewed_head_as_second_parent_holds(self):
+        old, base, _ = self.start_chain()
+        self.git("checkout", "-q", "--detach", base)
+        self.git("merge", "--no-ff", "-qm", "merge with reversed parents", old)
+        merge = self.git("rev-parse", "HEAD")
+        self.range = ["--base", base, "--head", merge]
+        action = self.land(risk="low", rc=3).splitlines()[-1]
+        self.assertIn("cannot chain merge history", action)
+        self.assertIn(old, action)
+
+    def test_opt_out_uses_previous_landing_behavior(self):
+        self.policy.write_text('- Repo-name: example\n- Review-options: {"chain_automatic_merges": false}\n')
+        _, base, first = self.start_chain()
+        self.assertNotIn("advisory: chained merge", self.land(risk="low"))
+        self.merge_update(False, old_head=first, old_base=base, scope=False)
+        self.assertIn("equivalent patch", self.land(risk="low"))
+        self.assertNotIn("merge-review-chain", self.ledger.read_text())
 
     def test_rebase_evidence_cannot_hide_unpaired_merge(self):
         old, base, head = self.merge_update(True)

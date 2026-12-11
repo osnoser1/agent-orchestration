@@ -57,6 +57,7 @@ class _LandingReviewEvidence(NamedTuple):
     rows: list[dict]
     head: str
     ready: list[dict]
+    chain: dict
 
 
 class _LandingReviewApproval(NamedTuple):
@@ -98,6 +99,20 @@ def land_check_cmd(core, a):
         if preflight.clearing:
             return gate.hold("followup-clear-missing", "hold landing; no unscoped follow-up blocks this decision; "
                              "rerun without --clear-followup")
+        if evidence.chain:
+            entry = {"event": "merge-review-chain", "repo": policy.repo, "ref": policy.ref,
+                     "base": core._opt_str(a, "base"), "head": evidence.head, **evidence.chain}
+            selected_review = qualifying.get("review") if qualifying else None
+            if "review_run" in entry and selected_review:
+                entry["review_run"] = selected_review["run_id"]
+            try:
+                core._append_ledger(policy.ledger_path, {**entry, "ts": policy.now.isoformat(timespec="seconds")},
+                                    tuple(entry))
+            except (OSError, UnicodeError, ValueError):
+                return gate.hold("merge-chain-ledger", f"hold landing; restore write access to {policy.ledger_path}, "
+                                 "then rerun land-check with the same range")
+            for sha in evidence.chain["merges"]:
+                print(f"advisory: chained merge {sha}")
         if prepared is None:
             gate.passed()
             core._action(action)
@@ -120,6 +135,8 @@ def land_check_cmd(core, a):
             "selected": selected, "rounds": evidence.rows,
             "attestations": [approval.attested[id(row)] for row in approval.ready if id(row) in approval.attested],
         }
+        if evidence.chain:
+            receipt_evidence["merge_chain"] = evidence.chain
         return core._finish_landing(
             a, prepared, policy.repo, inputs, receipt_evidence, action, policy.adapter_attestation, gate,
         )
@@ -356,6 +373,7 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
                                            merge=row.get("scope") == "merge-resolution")
 
     rebase_errors = {}
+    chain = {}
     try:
         def read_rows(names, *, hold_only=False):
             return core._review_rows(
@@ -386,7 +404,7 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
             reviews, head, inherited_findings = core._landing_review(
                 a, repo_dir, classified, options, allow_empty=(policy.required or preflight.local_tip is not None) and policy.signal == "none",
                 local_tip=preflight.local_tip, local_remote=preflight.local_remote, rebase_errors=rebase_errors,
-                repo=repo, fixed_repo=policy.fixed_repo, ref=ref, rebase_author=rebase_author,
+                repo=repo, fixed_repo=policy.fixed_repo, ref=ref, rebase_author=rebase_author, chain=chain,
             )
             ready, blocked = [], []
             for n, row in reviews:
@@ -403,7 +421,7 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
         return gate.hold("review-evidence", f"hold landing; {exc}")
     gate.inputs.update(rows=rows, reviewed_head=head)
     return _LandingReviewEvidence(
-        available=available, catalog=catalog, rebase_errors=rebase_errors, rows=rows, head=head, ready=ready,
+        available=available, catalog=catalog, rebase_errors=rebase_errors, rows=rows, head=head, ready=ready, chain=chain,
     )
 
 
@@ -480,7 +498,7 @@ def _landing_review_approval(
                 core, a, policy.repo, policy.ref, policy.ledger_path, policy.aliases, catalog, assets,
                 policy.options, verified_rows, ready, evidence.head, required, signal, available,
                 explicit_cross_family=core._map(policy.parsed.get("Review-options")).get("cross_family_high_risk") is True,
-                approvals=approvals, legacy_item=policy.legacy_item, legacy=item is None,
+                approvals=approvals, legacy_item=policy.legacy_item, legacy=item is None, chain=evidence.chain,
                 emit=(lambda *args: None) if preflight.clearing else print,
             )
         except (OSError, UnicodeError):
@@ -567,14 +585,17 @@ def _qualifying_review(core, rows, ready, catalog, author, author_family, *, sam
 
 
 def _landing_receipt(core, a, repo, ref, path, aliases, catalog, assets, options, rows, ready, head, required, signal,
-                     available, *, approvals, legacy_item, legacy, explicit_cross_family=False, emit=print):
+                     available, *, approvals, legacy_item, legacy, chain=None, explicit_cross_family=False, emit=print):
     base = core._opt_str(a, "base")
     base = base.lower() if base else base
-    author = core._implementation_receipt(path, repo, ref, aliases, base, head, legacy=legacy)
+    reviewed = ((chain["review_base"], chain["review_head"])
+                if chain and "review_run" in chain else (base, head))
+    author = core._implementation_receipt(path, repo, ref, aliases, *reviewed, legacy=legacy)
     author_family = core._receipt_family(catalog, author)
     if not author_family or author.get("role") not in ("implementer", "orchestrator"):
         if required:
-            raise ValueError(f"record scope --base {base} --ref {ref} --author P:M@E --author-role ROLE at {head}")
+            raise ValueError(f"record scope --base {reviewed[0]} --ref {ref} "
+                             f"--author P:M@E --author-role ROLE at {reviewed[1]}")
         return
     exposed = core._exposed_review_models(catalog, assets, available)
     families = core._review_families(exposed)
@@ -582,7 +603,7 @@ def _landing_receipt(core, a, repo, ref, path, aliases, catalog, assets, options
     allow_same_family = not (required and (options["scoped_cross_family_requirement"] is True
                                           or (explicit_cross_family and not only_author_family)))
     qualifying = _qualifying_review(core, rows, ready, catalog, author, author_family,
-                                   same_family_range=(base, head) if allow_same_family else None)
+                                   same_family_range=reviewed if allow_same_family else None)
     if qualifying:
         relation = core._review_relation(author_family, qualifying["family"])
         label = f"{relation} {author_family} -> {qualifying['family']}" if available is None else relation

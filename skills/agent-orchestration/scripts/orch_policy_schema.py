@@ -255,6 +255,7 @@ def policy_bindings(core):
                     for key, default in core.SURFACE_DEFAULTS.items()},
         "Review-options": {"max_rounds": _POSITIVE_INT, "stop_on_regression": _bool,
                            "block_followups_before_cap": _bool, "reviewer_runs_ci_suites": _bool,
+                           "chain_automatic_merges": _bool,
                            "changelog_fragment_dir": _review_text_path,
                            "text_only_paths": lambda v: isinstance(v, list) and all(map(_review_text_path, v)),
                            "after_cap_blocking": core._review_blocking_classes,
