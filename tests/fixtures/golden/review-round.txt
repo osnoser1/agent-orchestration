@@ -17,19 +17,19 @@ action: fix the findings and re-review the delta
 === review-round --repo workers --ref PR-2 --run-id review-1 --result regression --ledger <TMP>/ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
 round: 1/3 for PR-2
-action: stop-and-redesign; report the finding and round evidence to the orchestrator; run orch.py escalate --role implementer --ref PR-2 --current <provider:model@effort> --cause findings --findings 0 --available <provider:model,...> --complexity <complexity> --risk <risk>
+action: stop-and-redesign; report the finding and round evidence to the orchestrator; run orch.py escalate --role implementer --ref PR-2 --current <provider:model@effort> --cause rework --available <provider:model,...> --complexity <complexity> --risk <risk>
 === review-round --repo workers --ref PR-2 --run-id review-1 --result regression --ledger <TMP>/ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
 round: 1/3 for PR-2
-action: stop-and-redesign; report the finding and round evidence to the orchestrator; run orch.py escalate --role implementer --ref PR-2 --current <provider:model@effort> --cause findings --findings 0 --available <provider:model,...> --complexity <complexity> --risk <risk>
+action: stop-and-redesign; report the finding and round evidence to the orchestrator; run orch.py escalate --role implementer --ref PR-2 --current <provider:model@effort> --cause rework --available <provider:model,...> --complexity <complexity> --risk <risk>
 === review-round --repo workers --ref PR-2 --run-id review-1 --result design-gap --ledger <TMP>/ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
 round: 1/3 for PR-2
-action: stop-and-redesign; report the finding and round evidence to the orchestrator; run orch.py escalate --role implementer --ref PR-2 --current <provider:model@effort> --cause findings --findings 0 --available <provider:model,...> --complexity <complexity> --risk <risk>
+action: stop-and-redesign; report the finding and round evidence to the orchestrator; run orch.py escalate --role implementer --ref PR-2 --current <provider:model@effort> --cause rework --available <provider:model,...> --complexity <complexity> --risk <risk>
 === review-round --repo workers --ref PR-2 --run-id review-1 --result design-gap --ledger <TMP>/ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
 round: 1/3 for PR-2
-action: stop-and-redesign; report the finding and round evidence to the orchestrator; run orch.py escalate --role implementer --ref PR-2 --current <provider:model@effort> --cause findings --findings 0 --available <provider:model,...> --complexity <complexity> --risk <risk>
+action: stop-and-redesign; report the finding and round evidence to the orchestrator; run orch.py escalate --role implementer --ref PR-2 --current <provider:model@effort> --cause rework --available <provider:model,...> --complexity <complexity> --risk <risk>
 === review-round --ref PR-2 --text-only --ledger <TMP>/ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
 action: diff-check the text and record the result in the PR
@@ -53,11 +53,11 @@ action: file 2 follow-up issue(s) and add 0 line(s) to Accepted risk in the PR b
 === review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --finding-class regression-vs-base
 rc: 0
 round: 1/1 for PR-2
-action: stop-and-redesign; report the finding and round evidence to the orchestrator; run orch.py escalate --role implementer --ref PR-2 --current <provider:model@effort> --cause findings --findings 1 --available <provider:model,...> --complexity <complexity> --risk <risk>
+action: stop-and-redesign; report the finding and round evidence to the orchestrator; run orch.py escalate --role implementer --ref PR-2 --current <provider:model@effort> --cause rework --available <provider:model,...> --complexity <complexity> --risk <risk>
 === review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --finding-class regression-vs-base --full
 rc: 0
 round: 1/1 for PR-2
-action: stop-and-redesign; report the finding and round evidence to the orchestrator; run orch.py escalate --role implementer --ref PR-2 --current <provider:model@effort> --cause findings --findings 1 --available <provider:model,...> --complexity <complexity> --risk <risk>
+action: stop-and-redesign; report the finding and round evidence to the orchestrator; run orch.py escalate --role implementer --ref PR-2 --current <provider:model@effort> --cause rework --available <provider:model,...> --complexity <complexity> --risk <risk>
 === review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --finding-class follow-up=2 --finding-class accepted-risk
 rc: 0
 round: 1/1 for PR-2
@@ -77,19 +77,19 @@ action: file 0 follow-up issue(s) and add 2 line(s) to Accepted risk in the PR b
 === review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --result design-gap
 rc: 0
 round: 1/1 for PR-2
-action: stop-and-redesign; report the finding and round evidence to the orchestrator; run orch.py escalate --role implementer --ref PR-2 --current <provider:model@effort> --cause findings --findings 0 --available <provider:model,...> --complexity <complexity> --risk <risk>
+action: stop-and-redesign; report the finding and round evidence to the orchestrator; run orch.py escalate --role implementer --ref PR-2 --current <provider:model@effort> --cause rework --available <provider:model,...> --complexity <complexity> --risk <risk>
 === review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --result design-gap --full
 rc: 0
 round: 1/1 for PR-2
-action: stop-and-redesign; report the finding and round evidence to the orchestrator; run orch.py escalate --role implementer --ref PR-2 --current <provider:model@effort> --cause findings --findings 0 --available <provider:model,...> --complexity <complexity> --risk <risk>
+action: stop-and-redesign; report the finding and round evidence to the orchestrator; run orch.py escalate --role implementer --ref PR-2 --current <provider:model@effort> --cause rework --available <provider:model,...> --complexity <complexity> --risk <risk>
 === review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --result regression --finding-class accepted-risk
 rc: 0
 round: 1/1 for PR-2
-action: stop-and-redesign; report the finding and round evidence to the orchestrator; run orch.py escalate --role implementer --ref PR-2 --current <provider:model@effort> --cause findings --findings 0 --available <provider:model,...> --complexity <complexity> --risk <risk>
+action: stop-and-redesign; report the finding and round evidence to the orchestrator; run orch.py escalate --role implementer --ref PR-2 --current <provider:model@effort> --cause rework --available <provider:model,...> --complexity <complexity> --risk <risk>
 === review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --result regression --finding-class accepted-risk --full
 rc: 0
 round: 1/1 for PR-2
-action: stop-and-redesign; report the finding and round evidence to the orchestrator; run orch.py escalate --role implementer --ref PR-2 --current <provider:model@effort> --cause findings --findings 0 --available <provider:model,...> --complexity <complexity> --risk <risk>
+action: stop-and-redesign; report the finding and round evidence to the orchestrator; run orch.py escalate --role implementer --ref PR-2 --current <provider:model@effort> --cause rework --available <provider:model,...> --complexity <complexity> --risk <risk>
 === review-round --repo workers --ref PR-2 --run-id review-2 --ledger <TMP>/ledger.jsonl --assets <TMP>/review-caps.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --self
 rc: 0
 self-review: 1/1 for PR-2

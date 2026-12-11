@@ -30,11 +30,17 @@ def _review_rows(core, path, repo, ref=None, *, event="review-round", aliases=No
     return list(rounds.values())
 
 
-def _finding_total(core, path, ref, implementer):
+def _finding_total(core, path, repo, ref, implementer, aliases):
+    if not implementer or not repo:
+        return 0
     rounds = {}
     for pos, row in core._ledger_entries(path, strict=True):
-        if row.get("event") == "review-round" and row.get("ref") == ref:
-            rounds[(row.get("repo"), row.get("run_id") or pos)] = row
+        if core._alias_repo(row.get("repo"), aliases) != repo or core._ledger_ref_key(row.get("ref")) != core._ledger_ref_key(ref):
+            continue
+        if row.get("event") == "escalate" and core._entry_role(row) == "implementer":
+            rounds.clear()
+        elif row.get("event") == "review-round":
+            rounds[row.get("run_id") or pos] = row
     return sum(value for row in rounds.values() if row.get("implementer") == implementer
                for kind, value in (row.get("finding_classes") or {}).items()
                if kind in REVIEW_BLOCKING_CLASSES and type(value) is int and value > 0)
@@ -316,7 +322,7 @@ def review_round_cmd(core, a):
         core._action(str(exc))
         return 1
     try:
-        total = _finding_total(core, path, ref, recorded.get("implementer"))
+        total = _finding_total(core, path, repo, ref, recorded.get("implementer"), aliases)
         rung = _selected_rung(core, path, repo, ref, recorded.get("implementer"), aliases)
     except (OSError, UnicodeError, ValueError):
         core._action("restore ledger access before reading review findings")
@@ -351,10 +357,11 @@ def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, r
     outcome = _review_outcome(core, recorded, n, options)
 
     def escalation(action):
-        if outcome == "redesign" or total >= threshold:
+        if outcome != "clean" and (outcome == "redesign" or total >= threshold):
             quoted_rung = shlex.quote(rung) if not rung.startswith("<") else rung
+            cause = f"findings --findings {total}" if total >= threshold else "rework"
             action += (f"; run orch.py escalate --role implementer --ref {shlex.quote(ref)} "
-                       f"--current {quoted_rung} --cause findings --findings {total} "
+                       f"--current {quoted_rung} --cause {cause} "
                        "--available <provider:model,...> --complexity <complexity> --risk <risk>")
         return action
     gate.inputs = {"review": row, "options": options, "round": n}

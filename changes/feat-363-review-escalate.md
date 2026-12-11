@@ -2,4 +2,4 @@
 bump: minor
 ---
 
-- Print escalation commands when review findings reach the configured threshold or require redesign, and derive omitted findings counts from review history.
+- Print escalation commands for blocking findings attributed to an implementer in the same repository since the last implementer escalation, or for a redesign; derive omitted implementer finding counts from that history.

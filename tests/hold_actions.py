@@ -91,7 +91,7 @@ def assert_gate_action(command, rc, output, parser, *, input_validation=False):
             command_line = command_line.replace(placeholder, value)
         with redirect_stderr(StringIO()):
             parsed = parser.parse_args(shlex.split(command_line)[1:])
-        if parsed.cmd != "escalate" or parsed.cause != "findings":
+        if parsed.cmd != "escalate" or parsed.cause not in ("findings", "rework"):
             raise AssertionError(f"invalid review escalation command: {line}")
         return None
     if line in LEGACY_HOLDS:
