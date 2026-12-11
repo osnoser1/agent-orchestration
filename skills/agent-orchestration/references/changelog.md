@@ -1,5 +1,9 @@
 # Orchestrator changelog
 
+## 0.72.2
+
+- Preserve findings recorded under inferred repository names when policy history was previously unnamed.
+
 ## 0.72.1
 
 - Preserve implementer identity across repository names when checking review evidence.
