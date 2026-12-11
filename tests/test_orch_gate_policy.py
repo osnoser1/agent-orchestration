@@ -3,8 +3,8 @@ import tempfile
 from pathlib import Path
 import unittest
 
-from tests._isolation import isolate_module
-from tests.test_gate_telemetry import END, START, GateTelemetryFixture
+from tests._isolation import isolate_module, run_cli
+from tests.test_gate_telemetry import END, ORCH, START, GateTelemetryFixture
 
 setUpModule = isolate_module
 
@@ -144,6 +144,31 @@ class TestGatePolicy(GateTelemetryFixture, unittest.TestCase):
         self.cli("prod-check", "--target", "prod.example", "--landed", "--remote", "origin")
         self.cli("prod-check", "--target", "prod.example", "--landed", "--remote", "upstream", rc=3)
         self.cli("prod-check", "--target", "prod.example", "--landed", "--remote", "upstream", "--revision", canonical)
+
+    def test_remote_precedence_and_source(self):
+        args = ("prod-check", "--target", "prod.example", "--landed")
+        policy = self.root / "AGENTS.md"
+        self.assertIn("remote: origin (source: default)", self.cli(*args))
+        self.assets.write_text("preferences: {prod_remote: global-missing}\n")
+        out = self.cli(*args, rc=3)
+        self.assertIn("remote: global-missing (source: preferences.prod_remote)", out)
+        self.assertIn("action:", out)
+        with policy.open("a") as handle:
+            handle.write("- Prod-remote: repo-missing\n")
+        out = self.cli(*args, rc=3)
+        self.assertIn("remote: repo-missing (source: Prod-remote)", out)
+        self.assertIn("git remote -v", out)
+        self.assertIn("remote: origin (source: --remote)", self.cli(*args, "--remote", "origin"))
+
+    def test_invalid_repo_remote_is_rejected_by_policy_check(self):
+        with (self.root / "AGENTS.md").open("a") as handle:
+            handle.write("- Prod-remote: bad remote\n")
+        result = run_cli(ORCH, "policy", "--check", "--repo-dir", self.root, cwd=self.root, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        out = result.stdout
+        self.assertIn("Prod-remote", out)
+        self.assertIn("bad remote", out)
+        self.assertIn("action:", out)
 
     def test_invalid_explicit_or_configured_remote_holds(self):
         args = ("prod-check", "--target", "prod.example", "--landed")

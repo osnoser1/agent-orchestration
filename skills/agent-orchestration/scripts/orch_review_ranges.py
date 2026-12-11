@@ -503,7 +503,7 @@ def _review_fix_command(core, a, repo_dir, repo, ref, base=None, head=None, *, d
 
 
 def _front_matter(text):
-    lines = text.splitlines(keepends=True)
+    lines = text.removeprefix("\ufeff").splitlines(keepends=True)
     if lines[:1] not in (["---\n"], ["---"]):
         return ()
     for i, line in enumerate(lines[1:], 1):

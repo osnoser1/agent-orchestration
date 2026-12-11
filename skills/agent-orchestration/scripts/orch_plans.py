@@ -392,7 +392,49 @@ def _item_table_columns(rows, head, columns):
     return head, columns
 
 
-def _write_items(core, plan, rows, now, *, close_note=None):
+_UNBLOCK_MARKER = re.compile(r"<!-- orch:unblocked (.+) -->")
+
+
+def _item_blocked(state, owner, options):
+    question = _OWNER_RE.fullmatch(owner)
+    return _state_kind(state, options) in ("blocked", "needs-owner") or bool(question and question[2])
+
+
+def _unblock_times(core, plan):
+    start, end = plan["span"]
+    if plan["layout"]:
+        end = plan["layout"]["start"]
+    for index in range(start + 1, end):
+        if match := _UNBLOCK_MARKER.fullmatch(plan["plain"][index].rstrip()):
+            with suppress(ValueError):
+                return index, core._map(json.loads(match[1]))
+            return index, {}
+    return None, {}
+
+
+def _record_unblocks(core, plan, rows, options, result, stamp, eol):
+    unblocked = []
+    for row in rows:
+        changes = row.get("changes", {})
+        state, owner = row["state"], row["owner"]
+        if (_item_blocked(state, owner, options)
+                and not _item_blocked(changes.get("state", state), changes.get("owner", owner), options)):
+            unblocked.append(row["id"])
+    if not unblocked:
+        return
+    # Keep the cutoff with the plan and commit it in the same atomic write as the state change.
+    at, times = _unblock_times(core, plan)
+    times.update(dict.fromkeys(unblocked, stamp))
+    data = json.dumps(times, separators=(",", ":")).replace("--", r"--")
+    marker = f"<!-- orch:unblocked {data} -->{eol}"
+    if at is None:
+        result.insert(plan["span"][0] + 1, marker)
+    else:
+        # The marker lives before the table, so rebuilding the table preserves its index.
+        result[at] = marker
+
+
+def _write_items(core, plan, rows, now, *, options=None, close_note=None):
     layout, lines = plan["layout"], plan["lines"]
     if layout:
         start, end = layout["start"], layout["end"]
@@ -449,6 +491,8 @@ def _write_items(core, plan, rows, now, *, close_note=None):
     if end < len(lines) and not layout:
         rendered.append(eol)
     result = lines[:start] + rendered + lines[end:]
+    if options and options["warn_blocked_without_friction"]:
+        _record_unblocks(core, plan, rows, options, result, stamp, eol)
     if close_note is not None:
         at = plan["span"][0] + 1
         result[at:at] = [f"<!-- orch:closed {stamp} -->{eol}", f"- Closure note: {close_note}{eol}"]
@@ -534,7 +578,7 @@ def plan_cmd(core, a):
                         if _state_kind(row["state"], options) != "done":
                             row["changes"]["state"] = ("dropped" if (a.outcome or DEFAULT_PLAN_CLOSE_OUTCOME) == "dropped" else
                                                        options["state_prefixes"]["done"][0])
-                _write_items(core, plan, rows, core.get_now(a.now), close_note=note)
+                _write_items(core, plan, rows, core.get_now(a.now), options=options, close_note=note)
             core._retire_item_dispatches(path, {row["id"] for row in rows})
     except (OSError, UnicodeError):
         core._action("restore read and write access to the plan and its receipts")

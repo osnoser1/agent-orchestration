@@ -21,6 +21,7 @@ REPORT (short): STATUS: DONE | BLOCKED | ESCALATE — on ESCALATE stop and repor
 REVIEWER ONLY: Reviewed head <full SHA>. Passed CI checks at this head <names or none>. Suite override <reviewer_runs_ci_suites>. With passed checks and the override off, run focused tests for changed code and reproduce findings. Skip suites those checks covered. With no verified checks or the override on, follow VERIFICATION for suites. Use property or fuzz checks only for grant/reject logic and size them to the change.
 REVIEWER ONLY: Report every finding you can see in the first pass and classify each one. On a delta, block on the classes the repo review policy treats as blocking (defaults: regression-vs-base, security, data-loss). Keep the original class of any unresolved prior blocking finding. Classify other findings as follow-up or accepted-risk and give a reason.
 REVIEWER ONLY: Check descriptions of changed user-visible text or behavior for surface, trigger, and limits on its effects. Flag wording that could imply blocking, navigation, or a forced action the behavior does not perform.
+- Before `VERDICT: clean`, read CI state once for the reviewed head and list each skipped lane under `## Obstacles / not verified`.
 IF BLOCKED: stop before irreversible work and report STATUS: BLOCKED. For a quota-blocked peer, immediately tell the coordinator BLOCKED-ON-PEER <thread> <reset time or unknown>, with the error and remaining work. Stop with STATUS: ESCALATE if the task proves harder or riskier than briefed.
 ```
 

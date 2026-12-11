@@ -73,6 +73,13 @@ def land_check_cmd(core, a):
     policy = _landing_policy(core, a, preflight)
     if isinstance(policy, int):
         return policy
+    review_actions = core._sibling_module("orch_protocol_advisories").review_actions
+
+    targets = {(policy.repo, core._ledger_ref_key(policy.ref))} if policy.repo else set()
+    advisories = review_actions(core, a, core._ledger_entries(policy.ledger_path), targets,
+                                policy.assets, policy.options, policy.ledger_path)
+    for advisory in core._capped("advisory: " + message for _, _, _, message in advisories):
+        print(advisory)
     evidence = _landing_review_evidence(core, a, preflight, policy)
     if isinstance(evidence, int):
         return evidence
@@ -156,6 +163,7 @@ def _landing_inputs(core, a) -> _LandingInputs | int:
     try:
         if receipt_mode:
             prepared = core._prepare_landing(a, repo_dir)
+            core._landing_preflight._report_forge_ci(core, prepared.state, draft_skips_only=True)
         elif core._opt_str(a, "base") is None:
             local_tip, local_remote = core._local_landing_range(a, repo_dir)
         base_tip = prepared.state["base"] if prepared is not None else local_tip
@@ -217,7 +225,8 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
         if adapter_attestation.get("signal") != signal:
             return gate.hold("adapter-attestation", "hold landing; supply a current review attestation for the configured signal to the trusted executable adapter")
         try:
-            if core._landing_forge_call(a, "read", attestation=adapter_attestation) != preflight.prepared.state:
+            attested_state = core._landing_forge_call(a, "read", attestation=adapter_attestation)
+            if not core._landing_preflight._same_forge_range(attested_state, preflight.prepared.state):
                 raise ValueError("forge range changed while verifying the live review attestation; rerun land-check")
         except ValueError as exc:
             return gate.hold("forge-attestation", f"hold landing; {exc}")
@@ -299,7 +308,7 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
     gate.inputs = {
         "operation": core._opt_str(a, "operation"), "risk": a.risk, "required": policy.required,
         "base": core._opt_str(a, "base"), "head": core._opt_str(a, "head"),
-        "forge": prepared.state if prepared is not None else None,
+        "forge": core._landing_preflight._forge_range(prepared.state) if prepared is not None else None,
         "receipt": prepared.saved if prepared is not None else None,
         "signal": policy.signal, "options": options, "attestation": policy.attestation,
         "available": available, "association": policy.legacy_item,

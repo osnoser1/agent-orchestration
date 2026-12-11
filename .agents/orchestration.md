@@ -2,7 +2,6 @@
   For implementation probes of `orch.py`, set `AGENT_ORCHESTRATION_ASSETS` to an assets file path inside a temporary directory.
 - Review: Check Generality, Configurability (keys/defaults), Determinism (scripts) against diff. Cross-family for ordinary changes. Mechanical releases use `python3 tools/repo.py check-pr` as the review. [Output tests](../tests/test_output_contract.py), [doc loop](skills/agent-doc-review-loop/SKILL.md).
   For review probes of `orch.py`, set `AGENT_ORCHESTRATION_ASSETS` to an assets file path inside a temporary directory.
-- Review-options: {"changelog_fragment_dir": "changes"}
 - PR: use the [PR template](../.github/pull_request_template.md), including Verification and Not verified. Squash merge.
 - Land: after checks pass, run the [landing adapter](../skills/agent-orchestration/references/repo-policy.md#landing-adapter) with `--adapter github` and follow its `action:` line.
 - Retro lanes: {"default": "reviewed-pr", ".github/workflows/**": "owner-decision", "tools/pinned-rules.json": "owner-decision", "tools/repo.py": "owner-decision", "skills/agent-orchestration/catalog.yaml": "owner-decision", "skills/agent-orchestration/scripts/orch_dispatch_*.py": "owner-decision", ".agents/orchestration.md": "owner-decision",

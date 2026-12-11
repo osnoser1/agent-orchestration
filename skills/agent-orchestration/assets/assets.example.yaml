@@ -99,6 +99,8 @@ preferences:
     notify: active-only  # active-only | all | none
   followups:
     expire_after_days: 7  # days after the later of recording or scheduled date (0 disables)
+  plans:
+    warn_blocked_without_friction: true  # advise when a blocked item has no friction or failure in its current window
   board:
     close_after_days: 2  # days after completion before suggesting plan close
     stale_hours: 24  # age marking an active plan stale
@@ -131,6 +133,7 @@ preferences:
     stop_on_regression: true  # stop on a regression introduced by the previous fix
     reviewer_runs_ci_suites: false  # skip suites already passed at the reviewed head
     block_followups_before_cap: false
+    warn_red_ci_on_clean: true
     after_cap_blocking: [regression-vs-base, security, data-loss]
     after_cap_nonblocking: [follow-up, accepted-risk]  # use [follow-up] to require issues
     max_self_passes: 2

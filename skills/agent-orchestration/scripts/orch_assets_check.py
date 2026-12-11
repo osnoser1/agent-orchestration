@@ -450,6 +450,9 @@ def _orchestrator_preference_errors(core, loaded_assets, errs):
 
 
 def _phase_and_escalation_errors(core, loaded_assets, errs):
+    warn = core._preference(loaded_assets, "plans.warn_blocked_without_friction")
+    if warn is not None and not isinstance(warn, bool):
+        errs.append(f"assets preferences.plans.warn_blocked_without_friction: bad value {warn} (expected true|false)")
     ouf, ope = core._preference(loaded_assets, "orchestrator.unflagged_findings"), core._preference(loaded_assets, "orchestrator.phase_effort")
     if ouf is not None and not (core._is_int(ouf) and ouf >= 1):
         errs.append(f"assets preferences.orchestrator.unflagged_findings: bad value {ouf} (expected int >= 1)")
@@ -638,6 +641,7 @@ def _process_preference_errors(core, assets):
         ("review.max_rounds", core._preference(assets, "review.max_rounds"), core._POSITIVE_INT, "positive integer"),
         ("review.stop_on_regression", core._preference(assets, "review.stop_on_regression"), core._BOOL, "boolean"),
         ("review.reviewer_runs_ci_suites", core._preference(assets, "review.reviewer_runs_ci_suites"), core._BOOL, "boolean"),
+        ("review.warn_red_ci_on_clean", core._preference(assets, "review.warn_red_ci_on_clean"), core._BOOL, "boolean"),
         ("review.block_followups_before_cap", core._preference(assets, "review.block_followups_before_cap"), core._BOOL, "boolean"),
         ("review.after_cap_blocking", core._preference(assets, "review.after_cap_blocking"), core._review_blocking_classes,
          "list of distinct regression-vs-base, security, or data-loss classes"),

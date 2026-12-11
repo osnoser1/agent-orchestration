@@ -227,6 +227,7 @@ def _usage_and_history_options(core, n, p):
 
 def _escalation_and_landing_options(core, n, p):
     if n == "escalate":
+        p.add_argument("--repo-name", metavar="NAME", help="repository name used in the review ledger")
         p.add_argument("--role", required=True, choices=list(core.VALID_ROLES))
         p.add_argument("--ref", required=True, help="short item label (no paths)")
         p.add_argument("--current", required=True, metavar="P:M@E", help="the rung that fell short")
@@ -396,6 +397,7 @@ def _review_command_options(core, n, p):
         p.add_argument("--repo-dir", metavar="DIR", help="target checkout for review policy")
         p.add_argument("--ref", required=True, help="stable item or PR label across rounds")
         p.add_argument("--run-id", help="reviewer run ID or unique self-review pass ID")
+        p.add_argument("--forge-state", metavar="FILE", help="existing landing adapter JSON with checks for the reviewed head")
         p.add_argument("--result", choices=core.REVIEW_RESULTS, metavar="RESULT", help=f"default: {core.DEFAULT_REVIEW_RESULT}")
         p.add_argument("--finding-class", action="append", default=[], metavar="CLASS[=COUNT]",
                        help=", ".join(core.REVIEW_FINDING_CLASSES) + " (repeatable)")

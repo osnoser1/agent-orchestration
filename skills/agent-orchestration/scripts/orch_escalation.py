@@ -1,5 +1,6 @@
 """Quality escalation decisions and recovery rungs."""
 
+import argparse
 import os
 from typing import Callable, NamedTuple, Optional
 
@@ -283,7 +284,7 @@ def _finish_escalation(*, core, a, inputs, catalog, assets, floors, now, role, c
                 return 2
             return 3
     dry_run = core._opt_bool(a, "dry_run")
-    repo = None if dry_run else core._log_repo(None, core._repo_aliases(assets), core._default_repo_dir(core._opt_str(a, "repo")))
+    repo = None if dry_run else _escalation_repo(core, a, core._repo_aliases(assets))
     if not dry_run and not repo:
         core._action("set Repo-name in repo policy or rerun escalate from the target checkout")
         return 1
@@ -308,6 +309,11 @@ def _finish_escalation(*, core, a, inputs, catalog, assets, floors, now, role, c
     core._action(("at this phase boundary " if cross else "") + f"switch the {role} in place to {target_ref} "
             "(references/harnesses.md, Switch model in place) and continue; re-review after the change")
     return 0
+
+
+def _escalation_repo(core, a, aliases):
+    return core._log_repo(argparse.Namespace(repo=core._opt_str(a, "repo_name")), aliases,
+                          core._default_repo_dir(core._opt_str(a, "repo")))
 
 
 def escalate_cmd(core, a):
@@ -374,7 +380,7 @@ def escalate_cmd(core, a):
         ledger_path = core._opt_str(a, "ledger") or core.def_ledger(ap)
         try:
             aliases = core._repo_aliases(assets)
-            repo = core._log_repo(None, aliases, core._default_repo_dir(core._opt_str(a, "repo")))
+            repo = _escalation_repo(core, a, aliases)
             findings = core._finding_total(ledger_path, repo, ref, m_cur["id"], aliases)
         except (OSError, UnicodeError, ValueError):
             core._action("restore ledger access before reading review findings")
@@ -386,7 +392,7 @@ def escalate_cmd(core, a):
     ref = core._clean_ref(ref)
     ledger_path = core._opt_str(a, "ledger") or core.def_ledger(ap)
     if role == "implementer" and cause == "status" and not approved:
-        repo = core._log_repo(None, core._repo_aliases(assets), core._default_repo_dir(core._opt_str(a, "repo")))
+        repo = _escalation_repo(core, a, core._repo_aliases(assets))
         hours = core._process_option({}, "early_handback_window_hours", core._preference(assets, "select.early_handback_window_hours"),
                                 core.EARLY_HANDBACK_WINDOW_HOURS)
         counts = core._early_handbacks(ledger_path, resolve, now, hours, repo=repo, ref=ref)
@@ -397,8 +403,11 @@ def escalate_cmd(core, a):
         if handbacks > 1 and any(pair != cur_offer for pair in avail):
             core._action(f"remove {cur_offer} from --available and rerun select --role implementer for the next candidate")
             return 0
+    aliases = core._repo_aliases(assets)
+    explicit_repo = _escalation_repo(core, a, aliases) if core._opt_str(a, "repo_name") else None
     done = sum(1 for _, e in core._ledger_entries(ledger_path)
-               if e.get("event") == "escalate" and isinstance(e.get("ref"), str) and core._clean_ref(e["ref"]) == ref and core._entry_role(e) == role)
+               if e.get("event") == "escalate" and isinstance(e.get("ref"), str) and core._clean_ref(e["ref"]) == ref and core._entry_role(e) == role
+               and (not explicit_repo or core._alias_repo(e.get("repo"), aliases) == explicit_repo))
     if done >= cap:
         core._action(f"escalation cap reached ({cap} of {cap}) for {ref}: report it to the user with the evidence")
         return 3

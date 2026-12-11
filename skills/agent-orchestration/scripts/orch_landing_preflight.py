@@ -14,6 +14,90 @@ if TYPE_CHECKING:
 
 
 DEFAULT_GITHUB_MERGE_METHOD = "squash"
+_RANGE_FIELDS = {"repo", "target", "base", "base_ref", "head"}
+
+
+_CHECK_STATUS_ALIASES = {
+    "success": "passed",
+    "failure": "failed",
+    "error": "failed",
+    "cancelled": "failed",
+    "timed_out": "failed",
+    "neutral": "skipped",
+}
+
+
+def _forge_range(state):
+    return {key: state[key] for key in _RANGE_FIELDS}
+
+
+def _same_forge_range(left, right):
+    return _forge_range(left) == _forge_range(right)
+
+
+def _report_forge_ci(core, state, *, draft_skips_only=False):
+    checks = state.get("checks")
+    if not isinstance(checks, list) or (draft_skips_only and state.get("draft") is not True):
+        return []
+    groups = {"passed": set(), "failed": set(), "skipped": set()}
+    failures = set()
+    for check in checks:
+        if not isinstance(check, dict):
+            continue
+        name, raw_status = check.get("name"), check.get("status")
+        if not isinstance(name, str) or not name.strip() or not name.isprintable():
+            continue
+        status = raw_status.casefold() if isinstance(raw_status, str) else None
+        status = _CHECK_STATUS_ALIASES.get(status, status)
+        required = check.get("required")
+        if "required" in check and not isinstance(required, bool):
+            print(f"warning: CI check {name!r} has invalid required value {required!r}")
+            core._action(f"set required to a JSON boolean for CI check {name!r} in the forge response")
+        if status == "pending":
+            continue
+        if status not in groups:
+            print(f"warning: CI check {name!r} has unknown status {raw_status!r}")
+            core._action(f"map CI check {name!r} to passed, failed, skipped, or pending in the forge response")
+            continue
+        groups[status].add(name)
+        if status == "failed" and required is not False:
+            failures.add(name if required is True else f"{name} (required status unknown)")
+    if draft_skips_only:
+        groups = {"skipped": groups["skipped"]}
+    if any(groups.values()) or not draft_skips_only:
+        summary = "; ".join(f"{status}: {', '.join(sorted(names)) or 'none'}" for status, names in groups.items())
+        print(f"CI at {state['head']}: {summary}")
+    return sorted(failures)
+
+
+def _review_forge_ci(core, path, ref, head):
+    if path is None:
+        return []
+    try:
+        try:
+            state = core._read_json(os.path.expanduser(path))
+        except OSError:
+            raise ValueError(f"unreadable file {path!r}") from None
+        except ValueError:
+            raise ValueError(f"invalid JSON in {path!r}") from None
+        if not isinstance(state, dict):
+            raise ValueError(f"expected a JSON object in {path!r}")
+        if head is None:
+            raise ValueError(f"no reviewed head for {path!r}")
+        if state.get("head") != head:
+            raise ValueError(f"head {state.get('head')!r} does not match reviewed head {head}")
+        if state.get("target") != ref:
+            raise ValueError(f"target {state.get('target')!r} does not match reviewed ref {ref!r}")
+        checks = state.get("checks")
+        if not isinstance(checks, list):
+            raise ValueError(f"checks value {checks!r} is not a list")
+    except ValueError as exc:
+        print(f"warning: --forge-state ignored ({exc})")
+        exact_head = head or "the commit passed with --head"
+        core._action(f"pass --forge-state {core.shlex.quote(path)} with a readable JSON object for "
+                     f"{ref!r} at {exact_head} and a checks array")
+        return []
+    return _report_forge_ci(core, state)
 
 
 def _landing_checkout(core, root, repo):
@@ -95,8 +179,8 @@ def _landing_forge_call(core, a, operation, current=None, *, attestation=None):
     if attestation is not None:
         if not isinstance(current, dict) or current.pop("attestation", None) != attestation:
             raise ValueError("verify the live review attestation for this forge item with the trusted executable adapter")
-    if (not isinstance(current, dict) or set(current) != {"repo", "target", "base", "base_ref", "head"}
-            or not all(isinstance(value, str) and value for value in current.values())
+    if (not isinstance(current, dict) or set(current) - {"draft", "checks"} != _RANGE_FIELDS
+            or not all(isinstance(current[key], str) and current[key] for key in _RANGE_FIELDS)
             or current["target"] != a.target
             or not all(re.fullmatch(r"[^\s]+", current[key]) for key in ("repo", "base_ref"))
             or not all(core.COMMIT_SHA.fullmatch(current[key]) for key in ("base", "head"))):
@@ -166,7 +250,7 @@ def _finish_landing(core, a, prepared: LandingPreflight, repo, inputs, evidence,
         else:
             if saved != decision:
                 raise ValueError("receipt does not match current policy or evidence; rerun land-check --write-receipt")
-            if _landing_forge_call(core, a, "read", attestation=adapter_attestation) != current:
+            if not _same_forge_range(_landing_forge_call(core, a, "read", attestation=adapter_attestation), current):
                 raise ValueError("forge range changed before execution; rerun land-check --write-receipt")
             _landing_forge_call(core, a, a.operation, current, attestation=adapter_attestation)
             final_action = ("queued" if a.operation == "queue" else "merged") + suffix

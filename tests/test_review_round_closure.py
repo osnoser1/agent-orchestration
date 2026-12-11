@@ -46,20 +46,26 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
         self.assertIn('--from-report "$REVIEW_REPORT_FILE"', out)
 
     def test_fragment_front_matter_requires_normal_delta_review(self):
+        self.check_fragment_front_matter("")
+
+    def test_fragment_front_matter_with_bom_requires_normal_delta_review(self):
+        self.check_fragment_front_matter("\ufeff")
+
+    def check_fragment_front_matter(self, prefix):
         self.policy.write_text('- Repo-name: example\n- Review-options: {"text_only_paths": ["changes/"]}\n')
         fragment = self.checkout / "changes" / "note.md"
         fragment.parent.mkdir()
-        fragment.write_text("---\nbump: patch\n---\n- Initial text.\n")
+        fragment.write_text(prefix + "---\nbump: patch\n---\n- Initial text.\n")
         self.git("add", "changes")
         self.git("commit", "-qm", "Add fragment")
         prior = self.git("rev-parse", "HEAD")
         self.record("initial", prior)
         args = ("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref, "--text-only",
                 "--base", self.base, "--delta-from", prior, "--head")
-        fragment.write_text("---\nbump: patch\n---\n- Clarified text.\n")
+        fragment.write_text(prefix + "---\nbump: patch\n---\n- Clarified text.\n")
         self.git("commit", "-qam", "Clarify fragment")
         self.assertIn("action: diff-check", self.cli(*args, self.git("rev-parse", "HEAD")))
-        fragment.write_text("---\nbump: minor\n---\n- Clarified text.\n")
+        fragment.write_text(prefix + "---\nbump: minor\n---\n- Clarified text.\n")
         self.git("commit", "-qam", "Change bump")
         head = self.git("rev-parse", "HEAD")
         command = f"--base {self.base} --head {head} --delta-from {prior}"
@@ -95,7 +101,8 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
         args = ("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref, "--brief")
         out = self.cli(*args)
         self.assertIn(f"review head: {self.head}", out)
-        self.assertIn("CI read unavailable (non-GitHub PR ref EX-7)", out)
+        self.assertIn("advisory: CI read unavailable (non-GitHub PR ref EX-7)", out)
+        self.assertEqual(out.count("action:"), 1)
         self.assertIn("action: have the reviewer run the suites", out)
         self.assertIn("reviewer_runs_ci_suites: false", out)
         Path(self.env["AGENT_ORCHESTRATION_ASSETS"]).write_text(

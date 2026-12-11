@@ -431,7 +431,14 @@ def _export_board(core, a, pdir, *, view, records, assets, ap, nudges, skipped, 
             threads.setdefault(key, []).append(thread)
     if threads:
         selections = {}
-        for _, entry in core._ledger_entries(core.def_ledger(ap)):
+        review_actions = core._sibling_module("orch_protocol_advisories").review_actions
+
+        ledger = core.def_ledger(ap)
+        entries = list(core._ledger_entries(ledger))
+        for _, _, _, action in review_actions(core, a, entries, {key[:2] for key in threads}, assets,
+                                             core._review_options(assets, core._project_options(a.repo)), ledger):
+            notes.append("advisory: " + action)
+        for _, entry in entries:
             key = core._alias_repo(entry.get("repo"), aliases), core._ledger_ref_key(entry.get("ref")), core._entry_role(entry)
             if key in threads and entry.get("event") == "select":
                 selections[key] = entry.get("surface_rule")

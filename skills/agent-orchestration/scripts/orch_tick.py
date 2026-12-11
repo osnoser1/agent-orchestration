@@ -197,8 +197,14 @@ def _observe_tick(core, a, ap, now, options, snapshot, threads, plan_path, state
     unchanged = state.get("members") == members
     quiet = state.get("quiet", 0) if unchanged else 0
     last_at = core._ts(state) if unchanged else None
+    review_actions = core._sibling_module("orch_protocol_advisories").review_actions
+
+    entries = list(core._ledger_entries(options["ledger"]))
+    repo = core._alias_repo(snapshot["repo"], core._repo_aliases(options["tier_assets"]))
+    targets = {(repo, core._ledger_ref_key(t["ref"])) for t in threads}
+    skipped = review_actions(core, a, entries, targets, options["tier_assets"], options["review"], options["ledger"])
     options["rounds"] = {}
-    for row in core._review_rows(options["ledger"], snapshot["repo"]):
+    for row in core._review_rows(options["ledger"], snapshot["repo"], entries=entries):
         ref = core._ledger_ref_key(row.get("ref"))
         recorded = options["rounds"].setdefault(ref, [])
         recorded.append((len(recorded) + 1, row))
@@ -232,6 +238,12 @@ def _observe_tick(core, a, ap, now, options, snapshot, threads, plan_path, state
     elif not last_at or now - last_at >= quiet_spacing:
         quiet, last_at = min(quiet + 1, options["quiet"]), now
     new_state = {"ts": last_at.isoformat(), "members": members, "quiet": quiet, "active": list(active)}
+    advisories = {f"{kind}:{key}:{run}": message for key, run, kind, message in skipped}
+    seen = state.get("protocol_advisories")
+    unseen = [key for key in advisories if not isinstance(seen, list) or key not in seen]
+    shown = core._capped("advisory: " + advisories[key] for key in unseen)
+    if advisories:
+        new_state["protocol_advisories"] = list(advisories)
     if clocks:
         new_state["stall_clocks"] = clocks
     if stale_reminded or (plan_reason == "stale" and plan_key in crossings):
@@ -240,6 +252,8 @@ def _observe_tick(core, a, ap, now, options, snapshot, threads, plan_path, state
         core, state_path=state_path, options=options, plan=plan, snapshot=snapshot,
         crossings=crossings, stall_labels=stall_labels, now=now, day=day, state=state, new_state=new_state,
     )
+    for advisory in shown:
+        print(advisory)
     ready = bool(crossings.pop(ready_key, None))
     plan_hint = "; " + core._plan_refresh_action(a, plan_path, plan_reason) if plan_key in crossings else ""
     actions = []

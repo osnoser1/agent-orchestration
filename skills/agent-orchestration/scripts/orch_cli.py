@@ -77,7 +77,7 @@ class _ArgumentHelp(argparse.RawDescriptionHelpFormatter):
 
 class _ReviewRoundHelp(_ArgumentHelp):
     def format_help(self):
-        return super().format_help().replace("\n\nexample:", "\nexample:", 1)
+        return super().format_help().replace("\n\noptions:", "\noptions:", 1).replace("\n\nexample:", "\nexample:", 1)
 
 
 def _recover_checkout(expanded, normalized):

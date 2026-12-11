@@ -306,7 +306,7 @@ def decide_cmd(core, a):
                 row["changes"] = {"owner": "no", "decisions": json.dumps(decisions, ensure_ascii=False)}
                 if core._state_kind(row["state"], options) == "needs-owner":
                     row["changes"]["state"] = options["state_prefixes"]["blocked"][0]
-                core._write_items(plan, core._item_rows(plan), now)
+                core._write_items(plan, core._item_rows(plan), now, options=options)
                 owner_action = core._item_owner_action(None, plan, options, owner=owner)
     except (OSError, UnicodeError):
         problem = "the decision could not be saved to the plan"
