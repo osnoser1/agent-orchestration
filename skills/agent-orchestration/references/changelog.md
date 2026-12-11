@@ -1,5 +1,9 @@
 # Orchestrator changelog
 
+## 0.72.4
+
+- Accept independent fresh-context reviews from any model unless a repo or scoped policy requires another family; exclude implementer runs.
+
 ## 0.72.3
 
 - Read Claude spend caps as quota windows, including explicit exhaustion and optional reset-day notes.
