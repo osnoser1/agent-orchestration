@@ -175,19 +175,6 @@ class IdentityLandingTests(RetroWorkspace):
         rc, out = self.orch("land-check", "--repo", checkout, "--ref", "PR-80", "--risk", "low")
         self.assertEqual(rc, 3, out)
 
-    def test_inferred_name_still_reads_legacy_unanchored_findings(self):
-        import json
-
-        checkout = self.review_checkout()
-        (checkout / "AGENTS.md").write_text("## Orchestration\n- Repo-name: new-app\n")
-        self.review_commit(checkout, "base")
-        legacy = {"event": "review-round", "repo": "example", "ref": "PR-legacy", "run_id": "old",
-                  "result": "findings", "role": "reviewer", "finding_classes": ["security"]}
-        self.ledger.write_text(json.dumps(legacy) + "\n")
-        rc, out = self.orch("land-check", "--repo", checkout, "--ref", "PR-legacy", "--risk", "low")
-        self.assertEqual(rc, 3, out)
-        self.assertIn("review findings: old", out)
-
     def test_cycle_warns_and_resolves_to_one_name(self):
         self.assets.write_text("preferences: {ledger: {repo_aliases: {a: b, b: a}}}\n")
         rc, out = self.orch("check")

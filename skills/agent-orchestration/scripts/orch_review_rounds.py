@@ -195,8 +195,7 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with core._file_lock(os.path.realpath(path) + ".reviews.lock"):
         event, run_id = record["event"], record["run_id"]
-        names = core._repo_identity.checkout_identity(core, repo_dir, explicit=record["repo"],
-                                                       base_tip=None, item=None, aliases=aliases)
+        names = core._repo_identity.checkout_identity(core, repo_dir, base_tip=None, aliases=aliases)
         names.add(record["repo"])
         core._repo_identity.ref_rows(core, path, record["ref"], names, repo_dir, None, strict=True)
         names.update(core._alias_repo(name, aliases) for name in tuple(names))

@@ -1,12 +1,6 @@
 """Repository-name equivalence for ledger readers."""
 
 
-class IdentityNames(set):
-    def __init__(self):
-        super().__init__()
-        self.inferred = set()
-
-
 def matches_row(core, row, names, aliases):
     name = core._alias_repo(row.get("repo"), aliases)
     return name in names
@@ -54,42 +48,21 @@ def ref_rows(core, path, ref, names, repo_dir, events, *, strict=False):
     return rows
 
 
-def checkout_identity(core, repo_dir, *, explicit, base_tip, item, aliases):
-    """Collect declared and inferred names without using them to choose the primary."""
-    from urllib.parse import unquote, urlsplit
+def checkout_identity(core, repo_dir, *, base_tip, aliases):
+    """Collect the names this checkout declared in its policy history."""
     import os
-    import re
     import subprocess
 
-    names = IdentityNames()
+    names = set()
 
     def add(name):
         if isinstance(name, str) and name:
             names.add(core._alias_repo(core._repo_key(name), aliases))
 
-    def infer(name):
-        name = core._repo_key(name).removesuffix(".git") if name else ""
-        if name and (name in aliases or not core._suspicious_repo(name)):
-            names.inferred.add(core._alias_repo(name, aliases))
-
     try:
         add(core._project_options(repo_dir).get("Repo-name"))
     except core._policy_module.PolicyReadError:
         pass
-    if item is not None:
-        infer(item.repo.rsplit("/", 1)[-1])
-    rc, remote = core._git(repo_dir, "config", "--get", "remote.origin.url")
-    if rc == 0:
-        raw = remote.strip()
-        try:
-            path = urlsplit(raw).path if "://" in raw else re.sub(r"^[^/\\]+?:(?![/\\])", "", raw)
-            infer(unquote(path))
-        except ValueError:
-            pass
-    rc, common = core._git(repo_dir, "rev-parse", "--git-common-dir")
-    if rc == 0:
-        path = os.path.realpath(os.path.join(repo_dir, common.strip()))
-        infer(os.path.dirname(path) if os.path.basename(path).startswith(".") else path)
     revisions = ["HEAD"] + ([base_tip] if base_tip else [])
     try:
         log = subprocess.run(["git", "--no-replace-objects", "log", "-G", "Repo-name", "--format=%H %P", *revisions,

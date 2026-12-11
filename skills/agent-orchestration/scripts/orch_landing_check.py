@@ -235,9 +235,7 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
         name = core._log_repo(None, aliases, preflight.repo_dir)
     expected_repo = core._alias_repo(name, aliases)
     base_tip = preflight.prepared.state["base"] if preflight.prepared is not None else preflight.local_tip
-    names = core._repo_identity.checkout_identity(core, preflight.repo_dir, explicit=explicit,
-                                                 base_tip=base_tip, item=item, aliases=aliases)
-    names.update(names.inferred)
+    names = core._repo_identity.checkout_identity(core, preflight.repo_dir, base_tip=base_tip, aliases=aliases)
     names.update([expected_repo] if expected_repo else [])
     path = core._opt_str(a, "ledger") or core.def_ledger(preflight.assets_path)
     try:
