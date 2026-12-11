@@ -7,7 +7,7 @@
     "new_ref": "PR-62"
   },
   "passages": [
-    ["references/supervision.md", "## Completion notices", "0dba3eeebda83146f00404d6c5bd84af5b4d6148458260144192e220c891678a"]
+    ["references/supervision.md", "## Completion notices", "7d1f865d7f2c52ae3401700234743ebd6139f3e61cecd1a542bc9d10cb0a0137"]
   ],
   "replay": [
     {"call": {"action": "prepare_worker"}, "orch": ["item", "shopping-example.md", "EX-51", "--dispatch", "implementation", "--now", "2026-11-20T21:00:00Z"], "response": "action: dispatch with the printed request ID; fill the selection and returned values (omit unavailable run or observation), then run orch.py item <cwd>/shopping-example.md EX-51 --dispatch implementation '--thread=<child-id>' '--thread-harness=<harness>' '--worker-run=<run-id>' '--expected=<P:M@E,tier>' '--observed=<file>'", "rc": 0},

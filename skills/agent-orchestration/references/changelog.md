@@ -1,5 +1,10 @@
 # Orchestrator changelog
 
+## 0.73.6
+
+- Classify final implementer reports, record incomplete turns, and route the first retry or repeat escalation from the ledger.
+- Print a single corrected logging command when an incomplete-turn receipt needs more fields.
+
 ## 0.73.5
 
 - Tell reviewers which checks passed at the reviewed head so they can skip covered suites and classify findings in one pass.

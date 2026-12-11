@@ -1,0 +1,246 @@
+"""Regression coverage for implementer handback triage and recording."""
+
+import json
+import shlex
+
+from tests._isolation import isolate_module, run_cli
+from tests.test_retro_stack import NOW, ORCH, RetroWorkspace
+
+setUpModule = isolate_module
+
+
+class HandbackTests(RetroWorkspace):
+    rung = "pool-a:claude-sonnet-5-5@medium"
+    candidates = "pool-a:claude-sonnet-5-5,pool-b:claude-sonnet-5-5"
+
+    def setUp(self):
+        super().setUp()
+        self.report = self.root / "child report.txt"
+        self.assets.write_text("providers: [{id: pool-a}, {id: pool-b}]\n", encoding="utf-8")
+
+    def select(self, run=None, ref="task", *, provider="pool-a", effort="medium", effective=None):
+        args = ("--run-id", run) if run else ()
+        if effective:
+            args += ("--effective", effective)
+        rc, out = self.orch("log", "--event", "select", "--ref", ref, "--complexity", "standard",
+                            "--risk", "low", "--provider", provider, "--model", "claude-sonnet-5-5",
+                            "--effort", effort, *args)
+        self.assertEqual(rc, 0, out)
+
+    def handback(self, report, *flags, now=NOW):
+        self.report.write_text(report, encoding="utf-8")
+        rc, out = self.orch("handback", "--ref", "task", "--report", self.report,
+                            "--candidates", self.candidates, *flags, now=now)
+        self.assertEqual(rc, 0, out)
+        return out, self.action(out)
+
+    def action(self, out):
+        lines = out.splitlines()
+        self.assertEqual([line for line in lines if line.startswith("action: ")], lines[-1:], out)
+        self.assertTrue(lines[-1].startswith("action: "), out)
+        return lines[-1].removeprefix("action: ")
+
+    def test_classification_uses_leading_status_and_delivery_evidence(self):
+        cases = (
+            ("STATUS: DONE\nStill looking", True, "done"),
+            ("STATUS: ESCALATE\nAssessment", True, "unknown"),
+            ("Partial changes", False, "unknown"),
+            ("Partial changes\nSTATUS: DONE", True, "incomplete"),
+            ("PR https://forge.example/team/repo/pull/17", True, "unknown"),
+            ("PR https://forge.example/team/repo/-/merge_requests/17", True, "unknown"),
+            ("Commit 123abcd", True, "unknown"),
+            ("Commit SHA: abc1234", True, "unknown"),
+            ("Committed as ABC1234", True, "unknown"),
+            ("HEAD is now abc1234", True, "unknown"),
+            ("Changes are in abc1234", True, "unknown"),
+            ("Bounded by non-hex letters: gabc1234g", True, "unknown"),
+            ("Commit " + "a" * 39 + "1", True, "unknown"),
+            ("HEAD: deadbeef1", True, "unknown"),
+            ("Pushed commit deadbeef1", True, "unknown"),
+            ("PR https://forge.example/team/repo/pull/17, head deadbeef1", True, "unknown"),
+            ("Pushed 1258037 bytes", True, "incomplete"),
+            ("Date: 20261211", True, "incomplete"),
+            ("UUID: b0a020d9-e88c-4f6e-b1c7-f2df85301cca", True, "unknown"),
+            ("pid 1234567", True, "incomplete"),
+            ("Trace deadbeef1", True, "unknown"),
+            ("commit: abc was reverted", True, "incomplete"),
+            ("commit: deadbeef1 was reverted", True, "unknown"),
+            ("PR https://forge.example/foreign/repo/pull/17", True, "incomplete"),
+            ("PR https://forge.example/foreign/repo/pull/17, head deadbeef1", True, "unknown"),
+            ("Commit abc123", True, "incomplete"),
+            ("Commit " + "a" * 40, True, "incomplete"),
+            ("Commit " + "a" * 40 + "1", True, "incomplete"),
+        )
+        for report, expect_pr, expected in cases:
+            with self.subTest(report=report, expect_pr=expect_pr):
+                out, _ = self.handback(report, "--repo", "forge.example/team/repo", *(("--expect-pr",) if expect_pr else ()))
+                self.assertIn(f"handback: {expected}\n", out)
+        self.assertFalse(self.ledger.exists())
+
+    def test_repeated_url_prefixes_in_a_long_report_finish_quickly(self):
+        # The old search scanned the remaining line at each of these 25,000 prefixes.
+        self.report.write_text("http://a/" * 25_000, encoding="utf-8")
+        result = run_cli(ORCH, "handback", "--ref", "task", "--report", str(self.report),
+                         "--expect-pr", "--assets", str(self.assets), "--now", NOW,
+                         cwd=self.root, capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("handback: incomplete", result.stdout)
+
+    def test_records_selection_and_continued_turn_then_escalates(self):
+        self.select("first")
+        _, action = self.handback("Partial changes", "--expect-pr")
+        self.assertIn(f"continue (1 of 2) on {self.rung}", action)
+        _, action = self.handback("STATUS: INCOMPLETE\nPR https://forge.example/team/repo/pull/17",
+                                  "--run-id", "second", "--effective", self.rung)
+        command = shlex.split(action)
+        self.assertEqual(command[:2], ["orch.py", "escalate"])
+        self.assertEqual(command[command.index("--cause") + 1], "status")
+        self.assertEqual(command[command.index("--available") + 1], self.candidates)
+        rc, out = self.orch(*command[1:-4])
+        self.assertEqual(rc, 0, out)
+        self.assertIn("rerun select --role implementer", out)
+        self.assertEqual([row["run_id"] for row in self.rows() if row["event"] == "complete"], ["first", "second"])
+
+    def test_blocked_reports_offer_escalation_without_copying_child_text(self):
+        self.select("first")
+        self.handback("STATUS: INCOMPLETE")
+        for blocker in ("Cannot progress", "Trace: private child text?"):
+            out, action = self.handback(f"STATUS: BLOCKED\n{blocker}", "--run-id", "second", "--effective", self.rung)
+            self.assertIn(f"read the blocker in {str(self.report)!r}:1", action)
+            self.assertIn("advisory: run orch.py escalate --role implementer --ref task", out)
+            self.assertIn(f"--available {self.candidates}", out)
+            self.assertNotIn(blocker, out)
+        self.assertEqual([row["run_id"] for row in self.rows() if row["event"] == "complete"], ["first", "second"])
+
+    def test_new_legacy_selection_replaces_old_effective_rung(self):
+        self.select(effective=self.rung)
+        self.select(provider="pool-b", effort="low")
+        self.handback("STATUS: INCOMPLETE", "--run-id", "turn")
+        self.assertEqual(self.rows()[-1]["provider"], "pool-b")
+        self.assertEqual(self.rows()[-1]["effective"], "pool-b:claude-sonnet-5-5@low")
+
+    def test_limit_controls_when_incomplete_reports_offer_escalation(self):
+        cases = (
+            (0, ("continue on", "continue on")),
+            (1, ("orch.py escalate",)),
+            (3, ("continue (1 of 3)", "continue (2 of 3)", "orch.py escalate")),
+        )
+        for limit, prefixes in cases:
+            with self.subTest(limit=limit):
+                self.ledger.unlink(missing_ok=True)
+                self.assets.write_text(f"preferences: {{select: {{early_handback_limit: {limit}}}}}\n")
+                for count, prefix in enumerate(prefixes, 1):
+                    self.select(f"turn-{count}")
+                    _, action = self.handback("STATUS: INCOMPLETE")
+                    self.assertTrue(action.startswith(prefix), action)
+
+    def test_attribution_excludes_old_selections_and_dispatches(self):
+        self.assets.write_text("preferences: {select: {early_handback_window_hours: 1}}\n")
+        self.select("old-selection")
+        self.dispatch("old-dispatch")
+        _, action = self.handback("STATUS: INCOMPLETE", now="2026-11-20T23:00:00Z")
+        self.assertIn("--run-id '<run-id>' --effective '<provider:model@effort>'", action)
+        self.assertEqual(len(self.rows()), 2)
+
+    def test_completed_latest_dispatch_does_not_route_replay_to_older_run(self):
+        self.dispatch("older")
+        self.dispatch("latest")
+        self.handback("STATUS: INCOMPLETE", "--run-id", "latest")
+        _, action = self.handback("STATUS: INCOMPLETE")
+        self.assertIn("--run-id '<run-id>' --effective '<provider:model@effort>'", action)
+        self.assertEqual([row["run_id"] for row in self.rows() if row["event"] == "complete"], ["latest"])
+
+    def test_escalate_uses_first_nonblank_line_after_bom(self):
+        for prefix in ("", "\n  \n", "\ufeff\n"):
+            out, action = self.handback(prefix + "STATUS: ESCALATE\nAssessment", "--expect-pr")
+            self.assertIn("handback: unknown", out)
+            self.assertIn(f"escalation assessment at {str(self.report)!r}:{prefix.count(chr(10)) + 1}", action)
+        self.assertFalse(self.ledger.exists())
+
+    def test_reports_invalid_flags_and_decodes_non_utf8(self):
+        self.report.write_bytes(b"STATUS: INCOMPLETE\n\xff")
+        args = ("handback", "--ref", "task", "--report", self.report)
+        rc, out = self.orch(*args, "--run-id", "bad run", "--effective", "bad-rung")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("handback: incomplete", out)
+        self.assertIn("invalid --run-id 'bad run'; expected", out)
+        self.assertIn("invalid --effective 'bad-rung'; expected", out)
+        self.action(out)
+        self.assertFalse(self.ledger.exists())
+
+    def test_distinct_recent_turns_use_the_configured_window(self):
+        with self.assets.open("a", encoding="utf-8") as assets:
+            assets.write("preferences: {select: {early_handback_window_hours: 1}}\n")
+        self.select("first")
+        self.handback("STATUS: BLOCKED")
+        _, action = self.handback("STATUS: INCOMPLETE", "--run-id", "second", "--effective", self.rung,
+                                  now="2026-11-20T23:00:00Z")
+        self.assertTrue(action.startswith("continue (1 of 2)"), action)
+
+    def test_disabled_auto_recording_prints_runnable_command(self):
+        with self.assets.open("a", encoding="utf-8") as assets:
+            assets.write("preferences: {handback: {auto_classify: false}}\n")
+        self.select("first")
+        _, action = self.handback("STATUS: INCOMPLETE")
+        self.assertEqual(len(self.rows()), 1)
+        rc, out = self.orch(*shlex.split(action)[1:-4])
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.rows()[-1]["run_id"], "first")
+
+    def test_ambiguity_never_picks_a_run_or_rung(self):
+        self.select("first")
+        self.select("parallel")
+        _, action = self.handback("STATUS: INCOMPLETE")
+        self.assertIn("--run-id '<run-id>' --effective '<provider:model@effort>'", action)
+        self.assertEqual(len(self.rows()), 2)
+        _, action = self.handback("STATUS: INCOMPLETE", "--run-id", "parallel")
+        self.assertTrue(action.startswith("continue (1 of 2)"), action)
+        self.assertEqual(self.rows()[-1]["run_id"], "parallel")
+
+    def dispatch(self, run):
+        with self.ledger.open("a", encoding="utf-8") as ledger:
+            ledger.write(json.dumps({"event": "dispatch", "repo": self.root.name, "role": "implementer", "ref": "task",
+                                     "run_id": run, "effective": self.rung, "ts": NOW}) + "\n")
+
+    def test_dispatch_receipt_supplies_run_and_effective(self):
+        self.select(ref="task")
+        self.dispatch("dispatched")
+        _, action = self.handback("STATUS: INCOMPLETE")
+        self.assertTrue(action.startswith("continue (1 of 2)"), action)
+        self.assertEqual(self.rows()[-1]["run_id"], "dispatched")
+
+    def test_verified_managed_dispatch_binds_its_run_to_the_selection(self):
+        self.git("init", "-q")
+        self.git("remote", "add", "origin", f"https://github.com/org/{self.root.name}.git")
+        self.select()
+        plan = self.root / "work.md"
+        plan.write_text(f"Repo: org/{self.root.name}\n\n## Current state\n- Owner thread: owner-a\n\n"
+                        "| ID | Item | State | Needs owner |\n|---|---|---|---|\n"
+                        "| task | Work | pending | no |\n", encoding="utf-8")
+        dispatch = ("item", plan, "task", "--dispatch", "implementation")
+        rc, out = self.orch(*dispatch)
+        self.assertEqual(rc, 0, out)
+        rc, out = self.orch(*dispatch, "--thread", "worker-a", "--thread-harness", "t3", "--worker-run", "run-a",
+                            "--expected", self.rung, "--provider", "pool-a", "--model", "claude-sonnet-5-5",
+                            "--effort", "medium", "--service-tier", "default")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("dispatch-check: ok", out)
+        _, action = self.handback("STATUS: INCOMPLETE")
+        self.assertTrue(action.startswith("continue (1 of 2)"), action)
+        self.assertEqual(self.rows()[-1]["run_id"], "run-a")
+
+    def test_log_corrects_all_missing_flags_in_one_action(self):
+        args = ("log", "--event", "complete", "--outcome", "incomplete", "--handback")
+        rc, out = self.orch(*args)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("--handback, --ref, --run-id, --effective", out)
+        action = self.action(out)
+        self.assertIn("--role implementer --outcome incomplete --ref '<item-ref>'", action)
+        self.assertIn("--run-id '<run-id>' --effective '<provider:model@effort>'", action)
+        self.select("first")
+        self.select("other", ref="unrelated")
+        rc, out = self.orch(*args, "--run-id", "first")
+        self.assertEqual(rc, 1, out)
+        action = self.action(out)
+        self.assertIn(f"--ref task --run-id first --effective {self.rung}", action)
+        self.assertEqual(len(self.rows()), 2)

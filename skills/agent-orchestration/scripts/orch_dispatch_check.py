@@ -215,6 +215,10 @@ def _dispatch_result(core, *, a, ap, assets, now, check, ref, request=None, repo
            "ref": core._clean_ref(ref), "result": result, "mismatches": mismatches, "missing": missing}
     if request:
         row["request"] = request
+    # Managed dispatch provides the actual turn ID. Store settings only for verified observations.
+    if result == "ok" and (run := core._opt_str(a, "worker_run")) and core.RUN_ID.fullmatch(run):
+        reported = gate_inputs["reported"]
+        row.update(run_id=run, effective="{provider}:{model}@{effort}".format(**reported))
     retry = "restore ledger access and rerun the same check"
     recorded = True
     try:

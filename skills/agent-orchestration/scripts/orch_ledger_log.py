@@ -182,15 +182,13 @@ def _log_attempt_rungs(core, a, entry, role, event, outcome, prior_select, raw_t
         entry["effective"] = prior_select["effective"]
     run_id = core._opt_str(a, "run_id")
     if outcome == "incomplete":
-        if event != "complete" or role != "implementer" or fclass or not clean_ref or not core.RUN_ID.fullmatch(run_id or ""):
-            core._action("log incomplete implementer handbacks with --event complete --role implementer --ref ITEM --run-id ID")
-            return 1
-        if "effective" not in entry:
-            core._action("pass the observed implementer rung with --effective provider:model@effort")
-            return 1
         entry["run_id"] = run_id
-    elif run_id:
-        core._action("use log --run-id with --outcome incomplete")
+    elif event == "select" and run_id and role == "implementer" and core.RUN_ID.fullmatch(run_id):
+        entry["run_id"] = run_id
+    elif run_id is not None:
+        if not core.RUN_ID.fullmatch(run_id):
+            print(f"error: invalid --run-id {run_id!r}; expected a turn ID matching {core.RUN_ID.pattern}")
+        core._action("use a valid --run-id on an implementer select or an incomplete complete")
         return 1
     if raw_tier is None and event == "complete" and "quota_multiplier" in core._map(prior_select):
         multiplier = prior_select["quota_multiplier"]
@@ -207,7 +205,63 @@ def _anchor_implementer(core, entry, role, root):
         entry["checkout_head"] = head
 
 
-def log_cmd(core, a):
+def _incomplete_log_args(core, a, event, root, ap, ledger_path):
+    handback_module = core._sibling_module("orch_handback")
+    assets = core._assets_at(ap)
+    aliases = _repo_aliases(core, assets)
+    repo = _log_repo(core, a, aliases, root)
+    now = core.get_now(core._opt_str(a, "now"))
+    ref, run, effective, _ = handback_module.resolve(
+        core, a, ledger_path, repo, aliases, root, now=now, hours=handback_module._window(core, assets))
+    handback_module.report_invalid_values(core, a)
+    invalid = [flag for flag, value in (
+        ("--event", event if event != "complete" else None),
+        ("--role", core._opt_str(a, "role") if core._opt_str(a, "role") != "implementer" else None),
+        ("--handback", core._opt_bool(a, "handback")),
+        ("--failure-class", core._opt_str(a, "failure_class")),
+        ("--ref", core._opt_str(a, "ref") if not ref else None),
+        ("--run-id", core._opt_str(a, "run_id") is not None and not run),
+        ("--effective", core._opt_str(a, "effective") is not None and not effective),
+    ) if value]
+    missing_identity = [flag for flag in ("ref", "run_id") if not core._opt_str(a, flag)]
+    if invalid or missing_identity or not (repo and ref and run and effective):
+        missing = [flag for flag, value in (("--repo", repo), ("--ref", ref), ("--run-id", run),
+                                             ("--effective", effective)) if (not value or flag[2:].replace("-", "_") in missing_identity) and flag not in invalid]
+        print("error: incomplete implementer receipt needs corrections to " + ", ".join(invalid + missing))
+        core._action(handback_module.log_command(core, a, repo, ref, run, effective))
+        return None
+    return core.argparse.Namespace(**(vars(a) | {"repo": repo, "ref": ref, "run_id": run, "effective": effective,
+                                            "role": "implementer"}))
+
+
+def _write_attempt(core, a, ledger_path, entry, dedup_keys, messages, *, handback_report):
+    event, outcome, repo, role = (entry[key] for key in ("event", "outcome", "repo", "role"))
+    clean_ref = entry.get("ref")
+    try:
+        appended = core._append_ledger(ledger_path, entry, dedup_keys)
+    except (OSError, UnicodeError):
+        if outcome != "incomplete":
+            raise
+        handback_module = core._sibling_module("orch_handback")
+        command = handback_module.log_command(core, a, repo, clean_ref, entry["run_id"], entry["effective"])
+        core._action(f"restore ledger access at {ledger_path!r} and rerun {command}")
+        return 1
+    if not appended:
+        if outcome == "incomplete":
+            if handback_report:
+                print(f"advisory: handback {entry['run_id']} is already logged for {clean_ref}")
+            else:
+                core._action("this handback is already logged; use a new --run-id for a different turn before rerunning escalate")
+        else:
+            print(f"ok: {event} already logged for {clean_ref} ({role})")
+        return 0
+    for line in messages:
+        print(line)
+    print(f"logged {event} ({repo}) -> {ledger_path}")
+    return 0
+
+
+def log_cmd(core, a, *, handback_report=False):
     core._begin(a)
     now = core.get_now(core._opt_str(a, "now"))
     ap = core._opt_str(a, "assets") or core.def_assets()
@@ -240,6 +294,10 @@ def log_cmd(core, a):
     root = None if missing_checkout else core._default_repo_dir(repo_dir)
     if event in ("friction", "retro"):
         return _log_retro_row(core, a, event, now, ledger_path, root)
+    if outcome == "incomplete":
+        a = _incomplete_log_args(core, a, event, root, ap, ledger_path)
+        if a is None:
+            return 1
     inputs = _log_attempt_inputs(core, a, event, outcome, root, ap, ledger_path)
     if inputs is None:
         return 1
@@ -281,16 +339,8 @@ def log_cmd(core, a):
     if not core._ledger_writes().may_write(a):
         print(f"ok: skipped {event} write")
         return 0
-    if not core._append_ledger(ledger_path, entry, dedup_keys):
-        if outcome == "incomplete":
-            core._action("this handback is already logged; use a new --run-id for a different turn before rerunning escalate")
-        else:
-            print(f"ok: {event} already logged for {clean_ref} ({role})")
-        return 0
-    for line in (*warnings, *notes):
-        print(line)
-    print(f"logged {event} ({repo}) -> {ledger_path}")
-    return 0
+    return _write_attempt(core, a, ledger_path, entry, dedup_keys, (*warnings, *notes),
+                          handback_report=handback_report)
 
 
 def _repo_aliases(core, assets):

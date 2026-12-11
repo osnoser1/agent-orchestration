@@ -31,6 +31,7 @@ EXAMPLES = {  # one example per subcommand, shown at the end of `<command> --hel
     "scope": "scope --base origin/main --max-files 20 --expect 'src/**'",
     "land-check": "land-check --ref PR-42 --risk high --available claude:claude-opus-5-5,antigravity:gemini-4-neon",
     "policy": "policy --check",
+    "handback": "handback --ref task-42 --report report.txt --expect-pr",
     "item": 'item queue.md "Check dependency" --state pending --repo-dir .',
     "plan": 'plan close queue --note "Batch complete"',
     "plan-check": "plan-check ~/.config/agent-orchestration/plans/queue.md",
