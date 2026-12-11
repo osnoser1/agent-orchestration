@@ -251,6 +251,7 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
                          "in preferences.ledger.repo_aliases")
     repo = (requested_repo or expected_repo or core._alias_repo(policy.get("Repo-name"), aliases)
             or core._log_repo(None, aliases, preflight.repo_dir))
+    names.update([repo] if repo else [])
     legacy_item = None
     approval_assets = assets
     gate.repo, gate.now = repo, now
@@ -281,7 +282,7 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
     return _LandingPolicy(
         parsed=policy, raw_assets=raw_assets, assets=assets, signal=signal, attestation=attestation,
         adapter_attestation=adapter_attestation, ref=ref, now=now, aliases=aliases, repo=repo,
-        fixed_repo=expected_repo is not None, names=names | ({repo} if repo else set()), legacy_item=legacy_item,
+        fixed_repo=expected_repo is not None, names=names, legacy_item=legacy_item,
         approval_assets=approval_assets, by_label=by_label if item is not None else None,
         ledger_path=path, options=options, required=required,
     )
@@ -296,7 +297,7 @@ def _landing_implementer_runs(core, policy, strict):
             row.get("event") in ("complete", "select") and core._entry_role(row) == "implementer"
         ))
         and core._ledger_ref_key(row.get("ref")) == ref_key
-        and core._alias_repo(row.get("repo"), policy.aliases) in policy.names
+        and core._repo_identity.matches_row(core, row, policy.names, policy.aliases)
     }
 
 

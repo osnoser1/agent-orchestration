@@ -71,6 +71,37 @@ class IdentityLandingTests(RetroWorkspace):
         rc, out = self.orch("land-check", "--repo", first, "--ref", "PR-79", "--risk", "low")
         self.assertEqual(rc, 0, out)
 
+    def test_declared_name_isolates_inferred_directory_and_remote_collisions(self):
+        for variant in ("directory", "remote"):
+            with self.subTest(variant=variant):
+                root = self.root / variant
+                first = root / "a" / ("web" if variant == "directory" else "alpha-checkout")
+                second = root / "b" / "web"
+                first.mkdir(parents=True)
+                second.mkdir(parents=True)
+                for checkout in (first, second):
+                    self.git("init", "-q", cwd=checkout)
+                (first / "AGENTS.md").write_text("## Orchestration\n- Repo-name: alpha\n")
+                remote_name = "different" if variant == "directory" else "web"
+                self.git("remote", "add", "origin", f"https://example.invalid/org1/{remote_name}.git", cwd=first)
+                self.git("remote", "add", "origin", "https://example.invalid/org2/web.git", cwd=second)
+                base = self.review_commit(first, variant + " base")
+                head = self.review_commit(first, variant + " head")
+                self.review_commit(second, variant + " unrelated")
+                ref = "PR-" + variant
+                for number in range(3):
+                    rc, out = self.orch("review-round", "--repo-dir", second, "--ref", ref,
+                                        "--run-id", f"other-{number}", "--result", "findings",
+                                        "--finding-class", "security")
+                    self.assertEqual(rc, 0, out)
+                rc, out = self.orch("review-round", "--repo-dir", first, "--ref", ref, "--run-id", "ours",
+                                    "--result", "clean", "--base", base, "--head", head,
+                                    "--evidence", "unit:passed")
+                self.assertEqual(rc, 0, out)
+                self.assertIn("round: 1/3", out)
+                rc, out = self.orch("land-check", "--repo", first, "--ref", ref, "--risk", "low", "--base", base)
+                self.assertEqual(rc, 0, out)
+
     def test_policy_history_preserves_unanchored_legacy_findings(self):
         import json
 
@@ -91,6 +122,19 @@ class IdentityLandingTests(RetroWorkspace):
         rc, out = self.orch("land-check", "--repo", checkout, "--ref", "PR-80", "--risk", "low")
         self.assertEqual(rc, 3, out)
 
+    def test_inferred_name_still_reads_legacy_unanchored_findings(self):
+        import json
+
+        checkout = self.review_checkout()
+        (checkout / "AGENTS.md").write_text("## Orchestration\n- Repo-name: new-app\n")
+        self.review_commit(checkout, "base")
+        legacy = {"event": "review-round", "repo": "example", "ref": "PR-legacy", "run_id": "old",
+                  "result": "findings", "role": "reviewer", "finding_classes": ["security"]}
+        self.ledger.write_text(json.dumps(legacy) + "\n")
+        rc, out = self.orch("land-check", "--repo", checkout, "--ref", "PR-legacy", "--risk", "low")
+        self.assertEqual(rc, 3, out)
+        self.assertIn("review findings: old", out)
+
     def test_cycle_warns_and_resolves_to_one_name(self):
         self.assets.write_text("preferences: {ledger: {repo_aliases: {a: b, b: a}}}\n")
         rc, out = self.orch("check")
@@ -99,6 +143,12 @@ class IdentityLandingTests(RetroWorkspace):
         self.assertIn("preferences.ledger.repo_aliases", out)
         aliases = orch._repo_aliases({"preferences": {"ledger": {"repo_aliases": {"a": "b", "b": "a"}}}})
         self.assertEqual(aliases["a"], aliases["b"])
+
+    def test_cycle_warning_normalizes_alias_paths(self):
+        self.assets.write_text("preferences: {ledger: {repo_aliases: {path/a: b, path/b: a}}}\n")
+        rc, out = self.orch("check")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("warning: repo alias cycle; point a", out)
 
     def test_delta_resolves_findings_recorded_before_rename(self):
         checkout = self.review_checkout()

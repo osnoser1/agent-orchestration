@@ -1,6 +1,17 @@
 """Repository-name equivalence for ledger readers."""
 
 
+class IdentityNames(set):
+    def __init__(self):
+        super().__init__()
+        self.inferred = set()
+
+
+def matches_row(core, row, names, aliases):
+    name = core._alias_repo(row.get("repo"), aliases)
+    return name in names or (not row.get("checkout_head") and name in getattr(names, "inferred", ()))
+
+
 def alias_closure(aliases):
     """Resolve chains and assign a deterministic representative to each cycle."""
     result = {}
@@ -20,6 +31,7 @@ def alias_closure(aliases):
 
 def ref_rows(core, path, ref, names, repo_dir, events, *, strict=False):
     """Expand identity from rows whose full commit IDs exist in this object store."""
+    import os
     import subprocess
 
     rows = [(pos, row) for pos, row in core._ledger_entries(path, strict=strict)
@@ -32,7 +44,7 @@ def ref_rows(core, path, ref, names, repo_dir, events, *, strict=False):
         try:
             proc = subprocess.run(["git", "--no-replace-objects", "cat-file", "--batch-check=%(objectname) %(objecttype)"],
                                   cwd=repo_dir, input="".join(f"{value}\n" for value in commits),
-                                  capture_output=True, text=True, check=False)
+                                  capture_output=True, text=True, check=False, env={**os.environ, "GIT_NO_LAZY_FETCH": "1"})
             present = {line.split()[0] for line in proc.stdout.splitlines() if line.endswith(" commit")}
         except OSError:
             present = set()
@@ -47,8 +59,9 @@ def checkout_identity(core, repo_dir, *, explicit, base_tip, item, aliases):
     from urllib.parse import unquote, urlsplit
     import os
     import re
+    import subprocess
 
-    names = set()
+    names = IdentityNames()
 
     def add(name):
         if isinstance(name, str) and name:
@@ -57,7 +70,7 @@ def checkout_identity(core, repo_dir, *, explicit, base_tip, item, aliases):
     def infer(name):
         name = core._repo_key(name).removesuffix(".git") if name else ""
         if name and (name in aliases or not core._suspicious_repo(name)):
-            add(name)
+            names.inferred.add(core._alias_repo(name, aliases))
 
     try:
         add(core._project_options(repo_dir).get("Repo-name"))
@@ -78,10 +91,14 @@ def checkout_identity(core, repo_dir, *, explicit, base_tip, item, aliases):
         path = os.path.realpath(os.path.join(repo_dir, common.strip()))
         infer(os.path.dirname(path) if os.path.basename(path).startswith(".") else path)
     revisions = ["HEAD"] + ([base_tip] if base_tip else [])
-    rc, log = core._git(repo_dir, "log", "-G", "Repo-name", "--format=%H %P", *revisions,
-                        "--", ".agents/orchestration.md", "AGENTS.md")
-    if rc == 0:
-        for commit in set(log.split()):
+    try:
+        log = subprocess.run(["git", "log", "-G", "Repo-name", "--format=%H %P", *revisions,
+                              "--", ".agents/orchestration.md", "AGENTS.md"], cwd=repo_dir,
+                             capture_output=True, text=True, check=False, env={**os.environ, "GIT_NO_LAZY_FETCH": "1"})
+    except OSError:
+        log = None
+    if log is not None and log.returncode == 0:
+        for commit in set(log.stdout.split()):
             policy = core._load_repo_policy(repo_dir, check_fs=False, base_tip=commit)
             add(policy["parsed"].get("Repo-name"))
     return names

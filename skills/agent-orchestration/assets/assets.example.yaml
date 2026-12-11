@@ -54,7 +54,7 @@ preferences:
     usage_live_seconds: 300  # maximum age of a live transcript tail (0 disables)
     context_unknown_window_ratio: 0.5  # warn when the missing-window share exceeds this fraction
     rotate_bytes: 0  # 0 disables rotation during a ledger audit
-    repo_aliases: {}  # old worktree basename -> canonical repo
+    repo_aliases: {}  # old worktree basename -> canonical repo; aliases resolve transitively
     daily_min_ratio: 0.5  # compare with yesterday at the same local time; 0 disables
     daily_min_baseline_rows: 20  # minimum prior-day rows per metric for drop detection
     daily_timezone: local  # local | IANA time zone, e.g. UTC

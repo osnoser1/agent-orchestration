@@ -21,7 +21,7 @@ def _review_rows(core, path, repo, ref=None, *, event="review-round", aliases=No
     rounds = {}
     for pos, row in core._ledger_entries(path, strict=strict, validate=validate):
         row_ref = core._ledger_ref_key(row.get("ref")) if legacy else row.get("ref")
-        if row.get("event") == event and core._alias_repo(row.get("repo"), aliases or {}) in (names if names is not None else {repo}) and (ref is None or row_ref == ref):
+        if row.get("event") == event and core._repo_identity.matches_row(core, row, names if names is not None else {repo}, aliases or {}) and (ref is None or row_ref == ref):
             validate_row = not defer_range_diff_validation if _has_range_diff(row) else validate
             if validate_row and not _review_row_shape(core, row):
                 raise ValueError("repair the malformed review round in the review ledger")

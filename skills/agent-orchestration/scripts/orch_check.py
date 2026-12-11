@@ -78,7 +78,9 @@ def check(core, a):
         return 1
     if errs:
         return core._assets_check._report_check_errors(core, ap, errs)
-    mapping = core._map(core._preference(loaded_assets, "ledger.repo_aliases"))
+    mapping = {core._repo_key(old): core._repo_key(new)
+               for old, new in core._map(core._preference(loaded_assets, "ledger.repo_aliases")).items()
+               if core._ledger._valid_repo_alias(old, new)}
     for start in mapping:
         path, current = [], start
         while current in mapping and current not in path:
