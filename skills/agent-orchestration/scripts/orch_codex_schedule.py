@@ -7,9 +7,10 @@ from datetime import timezone
 
 def _validate_scheduled_codex_assets(core, path):
     if os.path.isfile(path):
+        assets = core._assets_at(path)
         with open(path, encoding="utf-8") as fh:
             lines = fh.read().splitlines()
-        if core._providers_span(lines)[0] is None and core._assets_at(path).get("providers"):
+        if core._providers_span(lines)[0] is None and assets.get("providers"):
             raise ValueError("use the block-form providers list from assets.example.yaml for a writable quota probe")
 
 
@@ -81,6 +82,8 @@ def schedule_codex_cmd(core, a):
             return 1
         command, workdir, trigger, codex_home = schedule
         timer = _codex_timer_argv(command, unit=a.unit, workdir=workdir, codex_home=codex_home, **trigger)
+    except core._harness_config().DuplicateProviderId:
+        raise
     except (ValueError, OSError) as exc:
         message = str(exc) if type(exc) is ValueError else "provide a readable launch payload and working directory"
         print("error: 1 problem(s); action: " + message)
@@ -176,6 +179,7 @@ def _codex_schedule(core, a):
     if a.job == "board":
         command.append("--reconcile")
     else:
+        core._assets_at(ap)
         sessions = a.sessions or os.path.join(codex_home or "~/.codex", "sessions")
         command.extend(("--from", "codex", os.path.abspath(os.path.expanduser(sessions))))
     if a.mine:

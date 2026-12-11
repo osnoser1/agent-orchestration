@@ -45,3 +45,22 @@ class DuplicateProviderCli(unittest.TestCase):
             with self.subTest(command=args, state='merged'):
                 result = self.run_command(*args)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_followup_edits_reject_duplicates_without_writes(self):
+        original = 'providers:\n  - id: claude\n  - id: Claude\nfollowups:\n  - kind: resume\n    ref: item\n    needs: any\n'
+        self.assets.write_text(original)
+        for args in (('--done', 'item'), ('--stale',), ('--expire',), ('--restore', 'item')):
+            with self.subTest(args=args):
+                result = self.run_command('followups', *args)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("duplicate canonical provider ID 'Claude' in assets.yaml; merge entries, keep the most restrictive state, and retry", result.stdout)
+                self.assertEqual(self.assets.read_text(), original)
+                self.assertFalse((self.assets.parent / 'followups-archive.jsonl').exists())
+                self.assertFalse((self.assets.parent / 'ledger.jsonl').exists())
+
+    def test_followup_edit_reports_invalid_archive(self):
+        self.assets.write_text('providers:\n  - id: claude\n')
+        (self.assets.parent / 'followups-archive.jsonl').write_text('invalid JSON\n')
+        result = self.run_command('followups', '--restore', 'item')
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn('fix invalid YAML', result.stdout)

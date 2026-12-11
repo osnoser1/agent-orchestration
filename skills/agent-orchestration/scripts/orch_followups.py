@@ -447,6 +447,8 @@ def _apply_followup_edit(core, a, *, ap, now, done_ref, restore_ref, rekey, targ
     except _FollowupEditError as exc:
         core._action(str(exc))
         return 1
+    except core._harness_config().DuplicateProviderId:
+        raise
     except (OSError, TypeError, ValueError):
         core._action("check access and fix invalid YAML in the assets file or follow-up archive, then retry")
         return 1
