@@ -357,7 +357,8 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
 
         trusted_rows = read_rows(policy.trusted_names)
         all_rows = read_rows(policy.names, hold_only=True)
-        for rows in (trusted_rows, all_rows) if policy.names != policy.trusted_names else (all_rows,):
+        # Inferred-only rows may add holds; approval state comes from the trusted pass, evaluated last.
+        for rows in (all_rows, trusted_rows) if policy.names != policy.trusted_names else (all_rows,):
             rebase_errors = {}
             if any(core._has_range_diff(row) for row in rows):
                 _, rebase_errors = core._checked_range_diffs(rows, repo_dir, model_catalog, author_for, options)
