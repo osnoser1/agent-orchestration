@@ -127,12 +127,32 @@ class TestRepoPolicy(_RepoPolicyFixture, unittest.TestCase):
                                  capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_policy_rejects_ambiguous_high_risk_and_prod_patterns(self):
+        from tests._isolation import run_cli
+        from tests._orch_test_support import ORCH
+
+        for field, pattern in (("High risk", "./src/**"), ("Prod", "prod-[!d]*.example.com"),
+                               ("Prod", "prod-[^d]*.example.com")):
+            with self.subTest(field=field, pattern=pattern):
+                self.put("AGENTS.md", f"## Orchestration\n- {field}: {pattern}\n")
+                for command in ("policy", "check"):
+                    args = ("policy", "--check") if command == "policy" else ("check",)
+                    result = run_cli(ORCH, *args, "--assets", self.assets, cwd=self.repo,
+                                     capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertIn(pattern, result.stdout)
+                    self.assertIn("action:", result.stdout)
+                    if field == "High risk":
+                        self.assertIn("src/**", result.stdout)
+                    else:
+                        self.assertIn("list the allowed characters", result.stdout)
+
     def test_host_patterns_and_positive_bracket_class_are_accepted(self):
         from tests._isolation import run_cli
         from tests._orch_test_support import ORCH
 
-        self.put("AGENTS.md", "## Orchestration\n- Prod: prod-[!d]*.example.com; prod-[^x]*.example.com\n"
-                 "- High risk: a/[[!x]]\n")
+        self.put("AGENTS.md", "## Orchestration\n- Prod: prod-[ab]*.example.com\n"
+                 "- High risk: src/[ab]/**; a/[[!x]]\n")
         rc, out = self.run_policy(check=True)
         self.assertEqual(rc, 0, out)
         result = run_cli(ORCH, "check", "--assets", self.assets, cwd=self.repo,

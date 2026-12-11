@@ -116,7 +116,24 @@ def _path_glob_errors(core, fields):
         pass
     errors = [f"{field}: {glob!r}: {reason}" for field, glob in candidates
               if (reason := core._policy_parser_module._path_glob_error(glob))]
+    for field in ("High risk", "Prod"):
+        for item in core._policy_parser_module._split_policy_items(fields.get(field, "")):
+            if field == "High risk" and item.startswith("./"):
+                errors.append(f"{field}: {item!r}: leading ./ is ambiguous")
+            if field == "Prod" and core._policy_parser_module._negated_glob_class(item):
+                errors.append(f"{field}: {item!r}: negated character class; list the allowed characters instead")
     return errors
+
+
+def _glob_repair_actions(core, fields, source):
+    actions = []
+    for item in core._policy_parser_module._split_policy_items(fields.get("High risk", "")):
+        if item.startswith("./"):
+            actions.append(f"in {source}, replace High risk {item!r} with {item.removeprefix('./')!r}")
+    for item in core._policy_parser_module._split_policy_items(fields.get("Prod", "")):
+        if (group := core._policy_parser_module._negated_glob_class(item)):
+            actions.append(f"in {source}, replace {group!r} in Prod {item!r}: list the allowed characters instead")
+    return actions
 
 
 def _load_repo_policy(core, repo_dir, catalog=None, check_links=False, check_fs=True, decode_errors="replace", *, base_tip=None):
@@ -383,6 +400,8 @@ def _report_policy_result(core, a, repo_dir, res):
             print(line)
         for line in core._capped([f"error: {issue}" for issue in res["glob_errors"]]):
             print(line)
+        for repair in core._capped(_glob_repair_actions(core, res["fields"], res["source_rel"])):
+            core._action(repair)
         core._action("repair the policy globs: list the allowed characters instead of negated classes and use normalized repo-relative paths, then rerun policy --check")
         return 1
     for line in core._capped([f"error: {e}" for e in errs]):
