@@ -1,5 +1,10 @@
 # Orchestrator changelog
 
+## 0.72.8
+
+- Clarify repository name and checkout selectors for review and landing commands.
+- Set explicit publish modes in worker briefs and preserve independent review when nested reviewers are unavailable.
+
 ## 0.72.7
 
 - Reject credentials and query strings in new review report links while preserving fragments and existing evidence.
