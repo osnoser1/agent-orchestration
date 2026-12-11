@@ -88,11 +88,11 @@ def _landed_revision(core, root, revision, selected_remote):
     rc, output = core._git(root, "remote")
     remotes = output.splitlines() if rc == 0 else []
     if not remotes:
-        return "remotes: none; add a target with git remote add <name> <url>, then rerun the same prod-check with --remote <name>"
+        return f"remote {selected_remote!r} unavailable; run git remote -v, then add it with git remote add <name> <url> or rerun the same prod-check with --remote <name>"
     remote = selected_remote if selected_remote is not None else "origin"
     remote_list = ", ".join(core.shlex.quote(name) for name in remotes)
     if not isinstance(remote, str) or remote not in remotes:
-        return f"remotes: {remote_list}; target remote unavailable; rerun the same prod-check with --remote <name>"
+        return f"remote {remote!r} unavailable; remotes: {remote_list}; run git remote -v, then rerun the same prod-check with --remote <name>"
     shown = core.shlex.quote(remote)
     prefix = f"refs/remotes/{remote}/"
     rc, ref = core._git(root, "symbolic-ref", "--quiet", prefix + "HEAD")
@@ -154,11 +154,13 @@ def prod_check_cmd(core, a):
         ("exception", a.plan_exception), ("override", a.window_approved or a.change_approved)) if enabled}
     if not (a.landed or a.plan_exception or incident):
         return gate.hold("pending-land", "wait for the carrying PR to land or record an explicit plan exception")
-    selected_remote = getattr(a, "remote", None)
-    if selected_remote is None:
-        selected_remote = core._preference(assets, "prod_remote")
-    if a.landed and (action := _landed_revision(core, repo_dir, getattr(a, "revision", "HEAD"), selected_remote)):
-        return gate.hold("landed-unverified", action)
+    if a.landed:
+        choices = ((getattr(a, "remote", None), "--remote"), (policy.get("Prod-remote"), "Prod-remote"),
+                   (core._preference(assets, "prod_remote"), "preferences.prod_remote"), ("origin", "default"))
+        selected_remote, source = next((value, source) for value, source in choices if value is not None)
+        print(f"remote: {selected_remote} (source: {source})")
+        if action := _landed_revision(core, repo_dir, getattr(a, "revision", "HEAD"), selected_remote):
+            return gate.hold("landed-unverified", action)
     if until and now < until and window_override == "ask" and not a.window_approved:
         return gate.hold("observation-window",
                          f"observe until {until.isoformat(timespec='seconds')} or ask the owner to shorten the window")

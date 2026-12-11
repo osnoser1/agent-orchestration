@@ -587,6 +587,8 @@ def _unique_retro_options(pairs):
 
 
 def _typed_process_field(core, key, raw, *, invalid_options=None):
+    if key == "Prod-remote":
+        return raw if re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", raw) and ".." not in raw and not raw.endswith(".") else None
     if key == "Repo-name":
         return raw if re.fullmatch(r"[\w.-]+", raw) and raw not in (".", "..") else None
     if key == "Review-signal":

@@ -95,7 +95,8 @@ def _parse_typed_policy(core, key, raw, errors, invalid_fields, retro_unknown_op
             invalid_fields.add(RETRO_CAP_EXEMPT_FIELD)
             errors.append(_retro_cap_exemption_error(core))
             return None
-    errors.append(f"{key}: invalid value (see references/repo-policy.md)")
+    errors.append(f"{key}: invalid value {raw!r} (see references/repo-policy.md)" if key == "Prod-remote"
+                  else f"{key}: invalid value (see references/repo-policy.md)")
     return None
 
 
@@ -177,7 +178,7 @@ def _load_repo_policy(core, repo_dir, catalog=None, check_links=False, check_fs=
             if parsed[key] is None:
                 errors.append(f"{key}: invalid value (see references/repo-policy.md)")
                 invalid_fields.add(key)
-        elif key in ("Repo-name", "Review-signal", "Review-skip", "Prod", "Owner-language", "Report-acks") or key in core._PROCESS_MAPS or key in core._PROCESS_CHOICES:
+        elif key in ("Repo-name", "Review-signal", "Review-skip", "Prod", "Prod-remote", "Owner-language", "Report-acks") or key in core._PROCESS_MAPS or key in core._PROCESS_CHOICES:
             parsed[key] = _parse_typed_policy(core, key, val, errors, invalid_fields, retro_unknown_options)
         else:
             parsed[key] = val
