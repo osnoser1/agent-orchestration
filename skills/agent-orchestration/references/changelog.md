@@ -1,5 +1,9 @@
 # Orchestrator changelog
 
+## 0.73.1
+
+- Allow eligible same-family range-diff reviews while preserving configured cross-family requirements and independent reviewer runs.
+
 ## 0.73.0
 
 - Rank eligible implementer rungs using recent measured review, rework, and escalation costs when sufficient history is available.
