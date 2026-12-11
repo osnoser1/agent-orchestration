@@ -42,6 +42,36 @@ class LandReviewRunAttribution(ReceiptFixture, unittest.TestCase):
                     self.record("independent", current, reviewer="pool-a:engine-a@high")
                     self.assertIn("action: land now", self.land(risk="low"))
 
+    def test_alternate_name_implementer_cannot_supersede_findings(self):
+        self.policy.write_text("- Repo-name: example\n")
+        original = self.head
+        self.record("original", original)
+        current = self.advance("Update the index")
+        self.record("delta", current, "--delta-from", original)
+        self.record("late", original, "--finding-class", "security", result="findings")
+        self.cli("log", "--outcome", "incomplete", "--role", "implementer", "--run-id", "worker",
+                 "--effective", "pool-a:engine-a@high", "--provider", "pool-a", "--model", "engine-a",
+                 "--effort", "high", "--complexity", "standard", "--risk", "low",
+                 "--ref", self.ref, "--repo", "alternate", "--repo-dir", str(self.checkout))
+        row = json.loads(self.ledger.read_text().splitlines()[-1])
+        self.record("worker", current, reviewer="pool-a:engine-a@high")
+        for risk in ("low", "medium", "high"):
+            with self.subTest(risk=risk):
+                self.assertIn(f"review findings: late on {self.base}..{original}", self.land(risk=risk, rc=3))
+        self.assertEqual(row["checkout_head"], current)
+
+    def test_select_records_checkout_and_resolved_findings_still_land(self):
+        self.policy.write_text("- Repo-name: example\n")
+        self.cli("log", "--event", "select", "--role", "implementer", "--repo-dir", str(self.checkout),
+                 "--ref", self.ref, "--provider", "pool-a", "--model", "engine-a", "--effort", "high",
+                 "--complexity", "standard", "--risk", "low")
+        self.assertEqual(json.loads(self.ledger.read_text().splitlines()[-1])["checkout_head"], self.head)
+        original = self.head
+        self.record("findings", original, "--finding-class", "security", result="findings")
+        current = self.advance("Fix finding")
+        self.record("fixed", current, "--delta-from", original, "--resolves", "findings")
+        self.assertIn("action: land now", self.land(risk="low"))
+
     def test_implementer_run_attribution_is_scoped_to_repo_ref_and_role(self):
         self.policy.write_text("- Repo-name: example\n")
         Path(self.env["AGENT_ORCHESTRATION_ASSETS"]).write_text(
