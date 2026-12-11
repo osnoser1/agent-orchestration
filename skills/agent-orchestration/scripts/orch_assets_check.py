@@ -174,45 +174,15 @@ def _discarded_overlay_key(assets, path):
     return path[-1]
 
 
-def _mask_quoted_values(text):
-    """Blank quoted scalars that are not keys so their text never reads as a harness key."""
-    out, pos, last = [], 0, ""
-    while pos < len(text):
-        char = text[pos]
-        token = (text[:pos].split() or [""])[-1].lstrip("[{,-?")
-        if char in "\"'" and (last in ("", "[", "{", ",", ":", "-", "?")
-                               or (text[pos - 1:pos].isspace() and token[:1] in ("!", "&"))):
-            end = pos + 1
-            while end < len(text):
-                if char == '"' and text[end] == "\\":
-                    end += 2
-                elif text[end] == char and char == "'" and text[end + 1:end + 2] == "'":
-                    end += 2
-                elif text[end] == char:
-                    break
-                else:
-                    end += 1
-            quoted = text[pos:end + 1]
-            key = last == "?" or re.match(r"\s*:", text[end + 1:])  # complex (`? "k"`) or plain key
-            out.append(quoted if key else char * 2)
-            pos, last = end + 1, char
-            continue
-        out.append(char)
-        if not char.isspace():
-            last = char
-        pos += 1
-    return "".join(out)
-
-
-def _unrelated_flow(flow_line, ambiguous, path, current):
-    return flow_line and not ambiguous and not (len(path) > 2 and path[:2] == ("harnesses", current))
+def _unrelated_split_key(split_line, ambiguous, path, current):
+    return split_line and not ambiguous and not (len(path) > 2 and path[:2] == ("harnesses", current))
 
 
 def _retro_asset_structure(core, assets, diagnostics, *, active_only):
     names = (core._CURRENT_HARNESS,) if active_only else core._map(assets.get("harnesses"))
     for issue, path in diagnostics:
-        flow_line = issue == "flow continuation"
-        raw_line = issue in ("discarded line", "flow continuation")
+        split_line = issue == "split key"
+        raw_line = issue in ("discarded line", "split key")
         discarded = path[-1] if raw_line else _discarded_overlay_key(assets, path)
         if raw_line:
             issue = "invalid indentation"
@@ -222,12 +192,12 @@ def _retro_asset_structure(core, assets, diagnostics, *, active_only):
                          r"(?:^|[\[{,]\s*|-\s+)(?:\?\s+)?(?:(?:&\S+|!\S*)\s+)*[\"']?(?:harnesses\.)?" + re.escape(name)
                          + r"(?:[\"']?\s*:|\.(?:preferences|retro|retros|cap_exempt_severity)\b)"
                          + r"|(?:^|[\[{,]\s*|-\s+)\?\s+(?:(?:&\S+|!\S*)\s+)*[\"']?(?:harnesses\.)?" + re.escape(name)
-                         + r"[\"']?(?:\s*(?::|$))", _mask_quoted_values(discarded))
+                         + r"[\"']?(?:\s*(?::|$))", discarded)
                          if raw_line else re.match(
                              r"^(?:-\s*|[\[{]\s*)*[\"']?(?:harnesses\.)?" + re.escape(name)
                              + r"(?:[\"']?$|\.(?:preferences|retro|retros|cap_exempt_severity)(?:\.|[\"']?$))", discarded))
                              for name in names if isinstance(name, str)))
-        if (_unrelated_flow(flow_line, ambiguous, path, core._CURRENT_HARNESS) or
+        if (_unrelated_split_key(split_line, ambiguous, path, core._CURRENT_HARNESS) or
                 (active_only and path[0] == "harnesses" and len(path) > 1 and path[1] != core._CURRENT_HARNESS
                 and not (issue == "invalid indentation" and (
                     not isinstance(_diagnostic_subtree(assets, path[:2]), dict) or path[1] == "preferences"

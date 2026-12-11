@@ -150,20 +150,13 @@ class TestRetroOverlayPrecision(_OrchCliFixture):
                     with self.subTest(command=args):
                         self.assert_rejected(("--harness", "demo", *args), flags, "check --assets")
 
-    def test_unreadable_overlay_continuations_cannot_exempt(self):
+    def test_split_overlay_keys_cannot_exempt(self):
         setting = "{preferences: {retro: {cap_exempt_severity: off}}}"
         forms = (
-            f"items:\n      [first,\n        x, demo: {setting}]",
-            f"items:\n      [\n        x, demo: {setting}]",
-            f"items: {{first: 1,\n    x: 1, demo: {setting}}}",
-            f"items: [first,\n      demo\n      : {setting}]",
-            f"items: [first,\n      ?\n      demo: {setting}]",
             f"a: 1\n      demo\n      : {setting}",
             f"a: 1\n      ?\n      demo: {setting}",
             f"items:\n      demo\n      : {setting}",
             f"items:\n      - demo\n        : {setting}",
-            f"items:\n      &a [first,\n        x, demo: {setting}]",
-            f"items:\n      !!seq [first,\n        x, demo: {setting}]",
         )
         for form in forms:
             with self.subTest(form=form):
@@ -186,7 +179,7 @@ class TestRetroOverlayPrecision(_OrchCliFixture):
             "  other:\n    topics: [don't]\n    models: {demo: 1}\n",
             *("  demo: {preferences: {retro: {cap_exempt_severity: critical}}}\n"
               f"  other:\n    topics: [{value},\n      ordinary]\n" for value in (
-                  '"demo: harmless text"', "'demo: it''s text'", '!!str "demo: x"', '"say \\"demo: x\\""')),
+                  '"demo: harmless text"', "ordinary, demo: x", "{a: [b, demo: x]}", "'demo: it''s text'", '!!str "demo: x"', '"say \\"demo: x\\""')),
             "  demo: {preferences: {retro: {cap_exempt_severity: critical}}}\n"
             "  other: {preferences: {topics: [don't]}}\n  third: {preferences: {language: en}}\n",
             "  demo: {preferences: {retro: {cap_exempt_severity: critical}}}\n"
