@@ -319,9 +319,9 @@ class ReviewConvergenceTests(RetroWorkspace):
         rc, out = self.orch(*args, "--finding-class", "follow-up=2", "--finding-class", "accepted-risk",
                             "--finding-class", "accepted-risk=2")
         self.assertEqual(rc, 0, out)
-        action = "action: file 2 follow-up issue(s) and add 3 line(s) to Accepted risk in the PR body, then land"
-        self.assertEqual(out.splitlines()[-1], action)
-        self.assertEqual(self.orch(*args)[1].splitlines()[-1], action)
+        action = "action: file 2 follow-up issue(s) and add 3 line(s) to Accepted risk in the PR body for PR-7"
+        self.assertIn(action + ", then run orch.py land-check --ref PR-7", out)
+        self.assertEqual(self.orch(*args)[1].splitlines()[-1], out.splitlines()[-1])
         self.assertEqual([r["finding_classes"] for r in self.rows()], [{"follow-up": 2, "accepted-risk": 3}])
 
         other = ("review-round", "--ref", "PR-8", "--run-id", "review-2", "--finding-class", "accepted-risk=2")

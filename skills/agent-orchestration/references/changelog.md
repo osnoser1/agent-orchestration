@@ -1,5 +1,23 @@
 # Orchestrator changelog
 
+## 0.73.2
+
+- Let follow-up-only review rounds clear the findings gate before the cap. Set `preferences.review.block_followups_before_cap` or the repo's `Review-options` override to retain the pre-cap hold.
+- Amend explicit findings resolutions on the same reviewer run. Landing holds print commands that import the actual review verdict.
+
+## 0.73.1
+
+- Allow eligible same-family range-diff reviews while preserving configured cross-family requirements and independent reviewer runs.
+
+## 0.73.0
+
+- Rank eligible implementer rungs using recent measured review, rework, and escalation costs when sufficient history is available.
+
+## 0.72.8
+
+- Clarify repository name and checkout selectors for review and landing commands.
+- Set explicit publish modes in worker briefs and preserve independent review when nested reviewers are unavailable.
+
 ## 0.72.7
 
 - Reject credentials and query strings in new review report links while preserving fragments and existing evidence.

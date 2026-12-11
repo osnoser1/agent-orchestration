@@ -61,9 +61,15 @@
       },
       "steps": {
         "delta-land": [
-          {"orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-219", "--run-id", "previous", "--result", "clean", "--evidence", "checks:green", "--base", "9e8c866ba61c2ea36d9e8212df8652cbca07a4ca", "--head", "f97a836e556d429fdcfd6aa507353cf608e10297", "--ledger", "delta-ledger.jsonl"], "response": "action: review complete"},
-          {"orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-219", "--run-id", "delta", "--result", "clean", "--evidence", "checks:green", "--base", "9e8c866ba61c2ea36d9e8212df8652cbca07a4ca", "--head", "ec7c43aba6f2d6964b38ae1f72b9aecf3ee929d0", "--delta-from", "f97a836e556d429fdcfd6aa507353cf608e10297", "--ledger", "delta-ledger.jsonl"], "response": "action: review complete"},
+          {"orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-219", "--run-id", "previous", "--result", "findings", "--finding-class", "security", "--evidence", "checks:green", "--base", "9e8c866ba61c2ea36d9e8212df8652cbca07a4ca", "--head", "f97a836e556d429fdcfd6aa507353cf608e10297", "--ledger", "delta-ledger.jsonl"], "response": "action: fix the findings and re-review the delta"},
+          {"orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-219", "--run-id", "delta", "--result", "clean", "--evidence", "checks:green", "--base", "9e8c866ba61c2ea36d9e8212df8652cbca07a4ca", "--head", "ec7c43aba6f2d6964b38ae1f72b9aecf3ee929d0", "--delta-from", "f97a836e556d429fdcfd6aa507353cf608e10297", "--resolves", "previous", "--ledger", "delta-ledger.jsonl"], "response": "action: review complete"},
           {"orch": ["land-check", "--repo", "checkout", "--ref", "EX-219", "--risk", "low", "--base", "9e8c866ba61c2ea36d9e8212df8652cbca07a4ca", "--head", "ec7c43aba6f2d6964b38ae1f72b9aecf3ee929d0", "--ledger", "delta-ledger.jsonl"], "response": "action: land now"}
+        ],
+        "delta-land-amend": [
+          {"orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-219", "--run-id", "previous", "--result", "findings", "--finding-class", "security", "--evidence", "checks:green", "--base", "9e8c866ba61c2ea36d9e8212df8652cbca07a4ca", "--head", "f97a836e556d429fdcfd6aa507353cf608e10297", "--ledger", "amend-ledger.jsonl"], "response": "action: fix the findings and re-review the delta"},
+          {"orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-219", "--run-id", "delta", "--result", "clean", "--evidence", "checks:green", "--base", "9e8c866ba61c2ea36d9e8212df8652cbca07a4ca", "--head", "ec7c43aba6f2d6964b38ae1f72b9aecf3ee929d0", "--delta-from", "f97a836e556d429fdcfd6aa507353cf608e10297", "--ledger", "amend-ledger.jsonl"], "response": "action: review complete"},
+          {"orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-219", "--run-id", "delta", "--resolves", "previous", "--ledger", "amend-ledger.jsonl"], "response": "action: review complete"},
+          {"orch": ["land-check", "--repo", "checkout", "--ref", "EX-219", "--risk", "low", "--base", "9e8c866ba61c2ea36d9e8212df8652cbca07a4ca", "--head", "ec7c43aba6f2d6964b38ae1f72b9aecf3ee929d0", "--ledger", "amend-ledger.jsonl"], "response": "action: land now"}
         ]
       }
     },

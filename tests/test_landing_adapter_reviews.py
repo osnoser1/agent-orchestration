@@ -99,7 +99,7 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
                  "--run-id", "findings", "--finding-class", "security")
         self.cli("review-round", *delta)
         self.assertIn("--resolves findings", self.land(rc=3))
-        self.cli("review-round", *delta, "--resolves", "findings")
+        self.assertIn("resolved findings: findings", self.cli("review-round", *delta, "--resolves", "findings"))
         self.assertIn("run clean", self.land())
 
     def test_board_joins_forge_ref_selections_with_normalized_threads(self):
@@ -183,17 +183,23 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
         self.scope()
         self.set_forge(head=self.head)
         clean = ("--result", "clean", "--delta-from", second)
-        record("incomplete", self.head, *clean, "--resolves", "second")
+        record("verified", self.head, *clean, "--resolves", "second")
         self.assertIn("--resolves first", self.prepare(rc=3))
-        both = (*clean, "--resolves", "second", "--resolves", "first")
-        record("resolved", self.head, *both)
+        record("verified", self.head, *clean, "--resolves", "first")
         self.prepare()
         record("late", first, "--finding-class", "security")
         held = self.prepare(rc=3)
         self.assertIn("--resolves late", self.land(rc=3))
-        flags = shlex.split(held.split("record a clean round with ")[-1])
-        self.assertEqual(set(flags[1::2]), {"first", "second", "late"})
-        record("all-resolved", self.head, *clean, *flags)
+        command = shlex.split(held.split("record with ")[-1])
+        self.assertEqual(command[:2], ["orch.py", "review-round"])
+        self.assertNotIn("--result", command)
+        self.assertEqual({command[i + 1] for i, flag in enumerate(command) if flag == "--resolves"},
+                         {"first", "second", "late"})
+        report = self.root / "review.txt"
+        report.write_text("VERDICT: clean\n", encoding="utf-8")
+        values = {"$REVIEW_RUN_ID": "late-fix", "$REVIEW_EVIDENCE": "tests:green",
+                  "$REVIEWER": "pool-b:engine-b@high", "$IMPLEMENTER": "engine-a", "$REVIEW_REPORT_FILE": str(report)}
+        self.cli(*(values.get(arg, arg) for arg in command[1:]))
         self.prepare()
 
     def test_stale_fetched_tip_suggests_fetch_and_historical_labels_still_work(self):

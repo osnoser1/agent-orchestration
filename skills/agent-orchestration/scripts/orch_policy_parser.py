@@ -389,17 +389,23 @@ def _parse_models_field(val, known_families):
     return parsed, warnings, errors
 
 
-def _path_glob_error(glob):
+def _negated_glob_class(glob):
     i = 0
     while i < len(glob):
         if glob[i] == "[":
             end = glob.find("]", i + 1)
             if end > i + 1:
                 if glob[i + 1] in "!^":
-                    return "negated character class; list the allowed characters instead"
+                    return glob[i:end + 1]
                 if "/" not in glob[i + 1:end]:
                     i = end
         i += 1
+    return None
+
+
+def _path_glob_error(glob):
+    if _negated_glob_class(glob):
+        return "negated character class; list the allowed characters instead"
     normalized = glob.removeprefix("./")
     parts = normalized.split("/")
     if not normalized or glob.startswith("!") or "//" in glob or "." in parts:

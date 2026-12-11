@@ -35,6 +35,10 @@ preferences:
   select:
     early_handback_limit: 2  # 0 disables implementer demotion
     early_handback_window_hours: 24  # lookback for distinct incomplete runs
+    measured_cost:
+      enabled: true
+      min_items: 5
+      window_days: 30
   escalation:
     findings: 3
     max: 2
@@ -125,6 +129,7 @@ preferences:
     legacy_item_refs: {}  # see references/repo-policy.md under Legacy review state
     max_rounds: 3
     stop_on_regression: true  # stop on a regression introduced by the previous fix
+    block_followups_before_cap: false
     after_cap_blocking: [regression-vs-base, security, data-loss]
     after_cap_nonblocking: [follow-up, accepted-risk]  # use [follow-up] to require issues
     max_self_passes: 2

@@ -147,7 +147,7 @@ def _landing_inputs(core, a) -> _LandingInputs | int:
         return gate.hold("followup-arguments", "hold landing; clear a stale follow-up during preflight before consuming a receipt")
     blocking_followups = []
     if not os.path.isdir(repo_dir):
-        return gate.hold("checkout-unreadable", "hold landing; pass a readable checkout with --repo")
+        return gate.hold("checkout-unreadable", "hold landing; pass a readable checkout with --repo-dir")
     repo_dir = core._default_repo_dir(repo_dir)
     prepared = None
     receipt_mode = any(core._opt_str(a, option) for option in (
@@ -232,7 +232,7 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
     if requested_repo and not name:
         rc, inside = core._git(preflight.repo_dir, "rev-parse", "--is-inside-work-tree")
         if rc != 0 or inside.strip() != "true":
-            return gate.hold("checkout-unreadable", "hold landing; pass a git checkout with --repo")
+            return gate.hold("checkout-unreadable", "hold landing; pass a git checkout with --repo-dir")
         name = core._log_repo(None, aliases, preflight.repo_dir)
     expected_repo = core._alias_repo(name, aliases)
     base_tip = preflight.prepared.state["base"] if preflight.prepared is not None else preflight.local_tip
@@ -292,19 +292,6 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
     )
 
 
-def _landing_implementer_runs(core, policy, strict):
-    ref_key = core._ledger_ref_key(policy.ref)
-    return {
-        run for _, row in core._ledger_entries(policy.ledger_path, strict=strict)
-        if isinstance(run := row.get("run_id"), str)
-        and (row.get("event") == "self-review" or (
-            row.get("event") in ("complete", "select") and core._entry_role(row) == "implementer"
-        ))
-        and core._ledger_ref_key(row.get("ref")) == ref_key
-        and core._repo_identity.matches_row(core, row, policy.names, policy.aliases)
-    }
-
-
 def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _LandingPolicy) -> _LandingReviewEvidence | int:
     gate, prepared, repo_dir = preflight.gate, preflight.prepared, preflight.repo_dir
     repo, ref, options = policy.repo, policy.ref, policy.options
@@ -338,11 +325,26 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
 
     def rebase_author(old, current, earlier, *, merge=False):
         models = model_catalog()
-        author, family = core._range_diff_prerequisites(old, current, earlier, repo_dir, models, author_for, options, merge=merge)
-        exposed = core._exposed_review_models(models, policy.assets, available)
-        if exposed is not None and not (core._review_families(exposed) - {family}):
-            raise ValueError("range-diff review needs an available reviewer outside the rebase author's family")
+        author, _ = core._range_diff_prerequisites(old, current, earlier, repo_dir, models, author_for, options,
+                                                   merge=merge, allow_same_family=allow_same_family,
+                                                   implementer_runs=range_author_runs, command_args=a)
         return author
+
+    def allow_same_family(family):
+        exposed = core._exposed_review_models(model_catalog(), policy.assets, available)
+        only_author_family = core._review_families(exposed) == {family}
+        explicit = core._map(policy.parsed.get("Review-options")).get("cross_family_high_risk") is True
+        full_review_allowed = not (policy.required and (options["scoped_cross_family_requirement"] is True
+                                                       or (explicit and not only_author_family)))
+        return full_review_allowed
+
+    def retry_for_row(row):
+        if not all(isinstance(row.get(key), str)
+                   for key in ("base", "head", "old_base", "old_head", "implementer")):
+            return None
+        return core._rebase_review_command(a, repo_dir, repo, ref, (row["old_base"], row["old_head"]),
+                                           row["base"], row["head"], {"model": row["implementer"]},
+                                           merge=row.get("scope") == "merge-resolution")
 
     rebase_errors = {}
     try:
@@ -357,16 +359,21 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
 
         trusted_rows = read_rows(policy.trusted_names)
         all_rows = read_rows(policy.names, hold_only=True)
+        implementer_runs, range_author_runs = set(), set()
+        if all_rows:
+            implementer_runs = core._review_author_runs(policy.ledger_path, ref, policy.names, policy.aliases, strict=strict)
+            range_author_runs = implementer_runs | core._review_author_runs(
+                policy.ledger_path, ref, policy.names, policy.aliases, strict=strict, roles=("orchestrator",),
+            )
         # Inferred-only rows may add holds; approval state comes from the trusted pass, evaluated last.
         for rows in (all_rows, trusted_rows) if policy.names != policy.trusted_names else (all_rows,):
+            classified = core._review_resolution_rows(rows, options, implementer_runs)
             rebase_errors = {}
             if any(core._has_range_diff(row) for row in rows):
-                _, rebase_errors = core._checked_range_diffs(rows, repo_dir, model_catalog, author_for, options)
-            implementer_runs = _landing_implementer_runs(core, policy, strict) if rows else set()
-            classified = [
-                {**row, "_implementer_run": isinstance(run := row.get("run_id"), str) and run in implementer_runs}
-                for row in rows
-            ]
+                _, rebase_errors = core._checked_range_diffs(classified, repo_dir, model_catalog, author_for, options,
+                                                            allow_same_family=allow_same_family,
+                                                            implementer_runs=range_author_runs,
+                                                            retry_for_row=retry_for_row, command_args=a)
             reviews, head, inherited_findings = core._landing_review(
                 a, repo_dir, classified, options, allow_empty=(policy.required or preflight.local_tip is not None) and policy.signal == "none",
                 local_tip=preflight.local_tip, local_remote=preflight.local_remote, rebase_errors=rebase_errors,
@@ -375,22 +382,12 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
             ready, blocked = [], []
             for n, row in reviews:
                 if core._review_outcome(row, n, options) in ("clean", "nonblocking"):
-                    if rows[n - 1].get("run_id") not in implementer_runs:
+                    if not row["_implementer_run"]:
                         ready.append(rows[n - 1])
                 else:
                     blocked.append(row)
             if inherited_findings or blocked:
-                inherited_ids = {id(row) for row in inherited_findings}
-                lines = [f"review findings: {core._shown(row.get('run_id') or 'unrecorded', 100)} "
-                         f"on {row['base']}..{row['head']}" for row in inherited_findings]
-                lines.extend(f"review findings: {core._shown(row.get('run_id') or 'unrecorded', 100)}"
-                             for row in blocked if id(row) not in inherited_ids)
-                for line in core._capped(lines):
-                    print(line)
-                if inherited_findings:
-                    return gate.hold("review-findings", "hold landing; verify the fixes with a review on each affected range "
-                                     "or its equivalent patch and record --resolves for the listed findings")
-                return gate.hold("review-findings", "hold landing; follow review-round for the findings on this range")
+                return _hold_review_findings(core, a, repo_dir, repo, ref, gate, blocked, inherited_findings)
     except (OSError, UnicodeError):
         return gate.hold("review-ledger", "hold landing; restore access to the review ledger")
     except ValueError as exc:
@@ -399,6 +396,39 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
     return _LandingReviewEvidence(
         available=available, catalog=catalog, rebase_errors=rebase_errors, rows=rows, head=head, ready=ready,
     )
+
+
+def _hold_review_findings(core, a, repo_dir, repo, ref, gate, blocked, inherited):
+    inherited_ids = {id(row) for row in inherited}
+    lines = [f"review findings: {core._shown(row.get('run_id') or 'unrecorded', 100)} "
+             f"on {row['base']}..{row['head']}" for row in inherited]
+    lines.extend(f"review findings: {core._shown(row.get('run_id') or 'unrecorded', 100)}"
+                 for row in blocked if id(row) not in inherited_ids)
+    for line in core._capped(lines):
+        print(line)
+    fallback = "hold landing; follow review-round for the findings on this range"
+    if blocked:
+        action = fallback + "; fix the findings and re-review the delta"
+        commands = _finding_review_commands(core, a, repo_dir, repo, ref, blocked, fix=True)
+        if commands:
+            action += "; record with " + "; then ".join(commands)
+    else:
+        commands = _finding_review_commands(core, a, repo_dir, repo, ref, inherited)
+        action = ("hold landing; verify the listed fixes and record each review with " + "; then ".join(commands)
+                  if commands else fallback)
+    return gate.hold("review-findings", action)
+
+
+def _finding_review_commands(core, a, repo_dir, repo, ref, rows, *, fix=False):
+    affected = {}
+    for row in rows:
+        if row.get("base") and row.get("run_id"):
+            affected.setdefault((row["base"], row["head"]), set()).add(row["run_id"])
+    return [
+        core._review_fix_command(a, repo_dir, repo, ref, base, None if fix else head,
+                                 delta=head if fix else None, resolves=sorted(runs))
+        for (base, head), runs in affected.items()
+    ]
 
 
 def _landing_review_approval(

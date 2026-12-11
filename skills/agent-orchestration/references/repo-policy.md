@@ -2,7 +2,7 @@
 
 Run `python3 scripts/orch.py policy --check` (add `--repo-dir DIR` outside the checkout) to validate the policy and follow its final line.
 
-Use `--repo-dir DIR` on any command that accepts a checkout. Existing `--repo DIR` invocations still work. For repository names, use `--repo-name NAME` on `land-check` and `--repo NAME` on commands such as `review-round`.
+Use `--repo-dir DIR` on any command that accepts a checkout. For repository names, use `--repo-name NAME` on `land-check` and `review-round`.
 
 ## Contract
 
@@ -24,10 +24,11 @@ Use one `- Key: value` bullet per field. Follow the [example](#example), then ru
 | `Supervision` | JSON object with optional `report_progress` (`on-state-change` or `always`) | Use [completion notices](supervision.md#completion-notices). |
 | `Release` | JSON object with optional `notify` (`active-only`, `all`, or `none`) | Choose who receives release notices. |
 | `Board` | JSON object with the optional [board settings](#board-settings) below | Configure [board settings](#board-settings). |
-| `Review-options` | JSON object with optional positive integer `max_rounds`, boolean `stop_on_regression`, `after_cap_blocking` array of distinct `regression-vs-base`, `security`, or `data-loss` values, `after_cap_nonblocking` array containing `follow-up` and optionally `accepted-risk`, and non-negative integer `max_self_passes` | Include `cross_family_high_risk` or `allow_authorized_exception` as booleans, or scope the reviewer requirement with `by_harness: {"harness-id": {"cross_family_high_risk": true}}`. See [harness precedence](harness-settings.md#review-requirement). |
+| `Review-options` | JSON object with optional positive integer `max_rounds`, booleans `stop_on_regression` and `block_followups_before_cap`, `after_cap_blocking` array of distinct `regression-vs-base`, `security`, or `data-loss` values, `after_cap_nonblocking` array containing `follow-up` and optionally `accepted-risk`, and non-negative integer `max_self_passes` | Include `cross_family_high_risk` or `allow_authorized_exception` as booleans, or scope the reviewer requirement with `by_harness: {"harness-id": {"cross_family_high_risk": true}}`. See [harness precedence](harness-settings.md#review-requirement). |
 | `Refusal` | JSON object with optional nonnegative integer `retries`, boolean `reword_first`, and positive integer `max_families` | Use [failure classification](supervision.md#failure-mode-retries). |
 | `Review-skip` | `;`-separated `provider-instance -> repo-relative-glob` entries | Pass changed paths at reviewer selection. |
 | `Rebalance` | `auto`, `suggest`, or `off` | Verify the target is idle before moving it. |
+| `Publish-mode` | `draft+hold`, `ready+hold`, or `queue-on-publish` | Default: `ready+hold` when the item requires review before merge, otherwise `queue-on-publish`. `queue-on-publish` applies only when review before merge is not required. Run `orch.py policy --review-required yes` or `--review-required no` for the brief; apply the [review hold rule](review.md). |
 | `Worker-self-review` | `none`, `cheap`, or `full` | Set the pass depth in the worker brief. |
 | `Review-signal` | `status:<context>`, `label:<name>`, or `none` | Defaults to `preferences.review.signal` (`none`). See [review attestation](review.md#review-attestation). |
 | `Review-attest` | `reviewer` or `orchestrator-with-run-id` | See [review attestation](review.md#review-attestation). |

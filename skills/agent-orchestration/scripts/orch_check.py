@@ -112,6 +112,8 @@ def check(core, a):
     if policy.get("glob_errors"):
         for line in core._capped([f"error: {issue}" for issue in policy["glob_errors"]]):
             print(line)
+        for action in core._capped(core._policy_module._glob_repair_actions(core, policy["fields"], policy["source_rel"])):
+            core._action(action)
         repair = (f"repair policy globs in {policy['source_rel']}: list allowed characters instead of negated classes "
                   "and use normalized repo-relative paths, then rerun check")
         if fast_defaults:
