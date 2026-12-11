@@ -202,6 +202,11 @@ def _log_attempt_rungs(core, a, entry, role, event, outcome, prior_select, raw_t
     entry.update(service_tier=service_tier, quota_multiplier=multiplier)
 
 
+def _anchor_implementer(core, entry, role, root):
+    if role == "implementer" and (head := core._sibling_module("orch_review_rounds")._review_commit(core, root, "HEAD")):
+        entry["checkout_head"] = head
+
+
 def log_cmd(core, a):
     core._begin(a)
     now = core.get_now(core._opt_str(a, "now"))
@@ -246,6 +251,7 @@ def log_cmd(core, a):
     if attempt is None:
         return 1
     entry, role, managed_phase, inherited, vals = attempt
+    _anchor_implementer(core, entry, role, root)
     if _log_attempt_rungs(core, a, entry, role, event, outcome, prior_select, raw_tier,
                           ap, assets, now, fclass, clean_ref, vals):
         return 1
