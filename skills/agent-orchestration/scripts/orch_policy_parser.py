@@ -389,6 +389,15 @@ def _parse_models_field(val, known_families):
     return parsed, warnings, errors
 
 
+def _path_glob_error(glob):
+    if re.search(r"\[[!^][^]]*\]", glob):
+        return "negated character class; list the allowed characters instead"
+    parts = glob.removeprefix("./").split("/")
+    if glob.startswith("!") or "//" in glob or "." in parts:
+        return "glob cannot match normalized paths; write a normalized repo-relative glob without a leading !"
+    return None
+
+
 def _parse_high_risk_field(core, val, repo_dir, check_fs=True):
     items = _split_policy_items(val)
     parsed, warnings, errors = [], [], []

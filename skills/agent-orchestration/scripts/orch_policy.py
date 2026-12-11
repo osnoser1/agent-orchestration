@@ -1,5 +1,6 @@
 """Effective repository policy and reporting."""
 
+import json
 import os
 import re
 
@@ -98,6 +99,28 @@ def _parse_typed_policy(core, key, raw, errors, invalid_fields, retro_unknown_op
     return None
 
 
+def _path_glob_errors(core, fields):
+    candidates = []
+    for item in core._policy_parser_module._split_policy_items(fields.get("High risk", "")):
+        if not item.startswith(("source:", "class:")):
+            candidates.append(("High risk", item))
+    for item in core._policy_parser_module._split_policy_items(fields.get("Review-skip", "")):
+        if "->" in item:
+            candidates.append(("Review-skip", item.split("->", 1)[1].strip()))
+    try:
+        lanes = json.loads(fields.get("Retro lanes", "{}"))
+        if isinstance(lanes, dict):
+            candidates.extend(("Retro lanes", glob) for glob in lanes if glob != "default")
+    except (ValueError, RecursionError):
+        pass
+    errors = [f"{field}: {glob!r}: {reason}" for field, glob in candidates
+              if (reason := core._policy_parser_module._path_glob_error(glob))]
+    for glob in core._policy_parser_module._split_policy_items(fields.get("Prod", "")):
+        if re.search(r"\[[!^][^]]*\]", glob):
+            errors.append(f"Prod: {glob!r}: negated character class; list the allowed characters instead")
+    return errors
+
+
 def _load_repo_policy(core, repo_dir, catalog=None, check_links=False, check_fs=True, decode_errors="replace", *, base_tip=None):
     reader = core._base_policy_reader(repo_dir, base_tip) if base_tip is not None else None
     located = core._locate_repo_policy(repo_dir, decode_errors=decode_errors, read_file=reader)
@@ -117,6 +140,7 @@ def _load_repo_policy(core, repo_dir, catalog=None, check_links=False, check_fs=
             "read_error": read_err,
         }
     fields, bullet_warns, errors, invalid_fields = core._parse_policy_bullets(sec_lines)
+    glob_errors = _path_glob_errors(core, fields)
     families = {str(m.get("family")).lower() for m in (catalog or {}).get("models", []) if m.get("family")}
     parsed, warnings = {}, list(loc_warnings) + bullet_warns
     retro_unknown_options = set()
@@ -172,6 +196,7 @@ def _load_repo_policy(core, repo_dir, catalog=None, check_links=False, check_fs=
         "errors": errors,
         "invalid_fields": invalid_fields,
         "retro_unknown_options": retro_unknown_options,
+        "glob_errors": glob_errors,
     }
 
 
@@ -355,6 +380,13 @@ def _report_policy_result(core, a, repo_dir, res):
     for line in core._capped([f"warn: {w}" for w in res["warnings"]]):
         print(line)
     errs = res["errors"]
+    if res.get("glob_errors"):
+        for line in core._capped([f"error: {e}" for e in errs]):
+            print(line)
+        for issue in res["glob_errors"]:
+            print(f"error: {issue}")
+        core._action("repair the policy globs: list the allowed characters instead of negated classes and use normalized repo-relative paths, then rerun policy --check")
+        return 1
     for line in core._capped([f"error: {e}" for e in errs]):
         print(line)
     if report_retro_cap_config(core, a, repo_dir, res, show_error=False):

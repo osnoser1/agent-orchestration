@@ -43,6 +43,11 @@ class TestRetroDispatchLanes(_OrchCliFixture):
                 self.assertIn(f"lane {lane}", self.cli(*args, "--paths", path))
         self.assertIn("run `make verify-retro` on the final revision", self.cli(*args, "--paths", "docs/guide.md"))
 
+    def test_glob_matching_is_case_sensitive(self):
+        args = self.policy({"default": "owner-decision", "src/**": "direct"})
+        self.assertIn("lane direct", self.cli(*args, "--paths", "src/file.py"))
+        self.assertIn("lane owner-decision", self.cli(*args, "--paths", "Src/file.py"))
+
     def test_most_restrictive_match_wins(self):
         args = self.policy({"src/**": "direct", "src/api.py": "reviewed-pr", "security/**": "owner-decision"})
         reviewed = self.cli(*args, "--paths", "src/api.py")

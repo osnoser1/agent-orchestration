@@ -92,6 +92,11 @@ def check(core, a):
             break
     root = core._default_repo_dir()
     policy = core._load_repo_policy(root, check_fs=False)
+    if policy.get("glob_errors"):
+        for issue in policy["glob_errors"]:
+            print(f"error: {issue}")
+        core._action("repair the policy globs: list the allowed characters instead of negated classes and use normalized repo-relative paths, then rerun check")
+        return 1
     if core._policy_module.report_retro_cap_config(core, a, root, policy, warn_exemption=True):
         return 1
     items = []

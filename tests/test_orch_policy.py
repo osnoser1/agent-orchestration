@@ -88,6 +88,46 @@ class TestRepoPolicy(_RepoPolicyFixture, unittest.TestCase):
         self.assertIn("invalid glob '***'", out)
         self.assertIn("High risk: db/migrations/**; source:<path>; class:<phrase>", out)
 
+    def test_unsafe_path_globs_are_rejected_with_repair(self):
+        import json
+        from tests._isolation import run_cli
+        from tests._orch_test_support import ORCH
+
+        for glob in ("src/[!x]/**", "src/[^x]/**", "src//**", "././x", "!src/**"):
+            for field in ("High risk", "Review-skip", "Retro lanes"):
+                with self.subTest(glob=glob, field=field):
+                    value = {"High risk": glob, "Review-skip": "pool-a -> " + glob,
+                             "Retro lanes": json.dumps({glob: "owner-decision"})}[field]
+                    self.put("AGENTS.md", "## Orchestration\n- " + field + ": " + value + "\n")
+                    rc, out = self.run_policy(check=True)
+                    self.assertEqual(rc, 1, out)
+                    self.assertIn("error:", out)
+                    self.assertIn("action:", out)
+                    if "[!" in glob or "[^" in glob:
+                        self.assertIn("list the allowed characters", out)
+                    result = run_cli(ORCH, "check", "--assets", self.assets, cwd=self.repo,
+                                     capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertIn("error:", result.stdout)
+                    self.assertIn("action:", result.stdout)
+                    if "[!" in glob or "[^" in glob:
+                        self.assertIn("list the allowed characters", result.stdout)
+
+    def test_prod_rejects_negated_classes(self):
+        from tests._isolation import run_cli
+        from tests._orch_test_support import ORCH
+
+        for glob in ("prod[!x].example.com", "prod[^x].example.com"):
+            with self.subTest(glob=glob):
+                self.put("AGENTS.md", "## Orchestration\n- Prod: " + glob + "\n")
+                rc, out = self.run_policy(check=True)
+                self.assertEqual(rc, 1, out)
+                self.assertIn("list the allowed characters", out)
+                result = run_cli(ORCH, "check", "--assets", self.assets, cwd=self.repo,
+                                 capture_output=True, text=True)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("list the allowed characters", result.stdout)
+
     def test_brace_globs_are_not_treated_as_free_text(self):
         self.put("AGENTS.md", "## Orchestration\n- High risk: apps/{web,api}/**\n")
         rc, out = self.run_policy()

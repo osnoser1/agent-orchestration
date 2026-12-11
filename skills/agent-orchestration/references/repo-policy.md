@@ -39,6 +39,10 @@ Use one `- Key: value` bullet per field. Follow the [example](#example), then ru
 | `Retro lanes` | JSON object mapping repo-relative globs and optional `default` to `direct`, `reviewed-pr`, or `owner-decision` | See [retro policy](#retro-policy) for the minimum version, matching, and defaults. |
 | `Retro` | JSON object with `max_groups_per_day` (positive integer), `min_gap_hours` (nonnegative integer), `bypass_severity` (`critical`, `high`, `medium`, `low`, `off`), `cap_exempt_severity` (`off`, `critical`, `high`), `hold_dedupe_minutes` (nonnegative integer, default 60, zero disables cross-second dedupe), `gate_manual_clear_ratio` (0–1), and `gate_min_resolved` (positive integer), all optional | Configure the [retro loop](improvement.md#friction-and-the-retro-loop) and [gate friction](improvement.md#gate-friction). |
 
+### Repository path globs
+
+`High risk`, `Review-skip`, and `Retro lanes` match paths case-sensitively on every platform. Write normalized repo-relative patterns; a trailing `/` is supported. Avoid repeated separators, `.` path segments, and a leading `!`. Negated character classes (`[!…]`, `[^…]`) are rejected in these fields and `Prod`; list allowed characters instead. Run `orch.py policy --check` or `orch.py check` to validate these rules.
+
 ### Descriptive fields
 
 | Field | Effect |

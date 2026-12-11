@@ -20,6 +20,13 @@
     },
     {
       "steps": {
+        "policy-valid-globs": [
+          {"orch": ["policy", "--check", "--repo-dir", "policy-globs"], "response": "ok: policy valid (4 fields)"}
+        ]
+      }
+    },
+    {
+      "steps": {
         "land-check-with-repo-alias": [
           {"orch": ["land-check", "--repo-dir", "gate-repo-identity", "--repo-name", "old-app", "--ref", "EX-1", "--risk", "low", "--assets", "gate-repo-identity/pools.yaml"], "response": "action: land now"}
         ]
