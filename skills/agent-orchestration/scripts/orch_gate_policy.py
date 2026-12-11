@@ -99,7 +99,8 @@ def prod_check_cmd(core, a):
     gate.root = repo_dir
     policy = {k: v for k, v in loaded["parsed"].items() if v is not None}
     if loaded["errors"]:
-        return gate.hold("prod-policy", "repair repo policy with orch.py policy --check before classifying this target")
+        return gate.hold("prod-policy", "repair repo policy with "
+                         f"{core._orch_command(a, 'policy', '--check', '--repo-dir', repo_dir)} before classifying this target")
     gate.inputs = {"policy": policy.get("Prod", [])}
     if not _is_production_target(a.target, policy.get("Prod", [])):
         gate.passed()

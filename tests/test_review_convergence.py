@@ -730,6 +730,22 @@ class ReviewConvergenceTests(RetroWorkspace):
             with self.subTest(role=role):
                 self._assert_subdirectory_launch(role, spec, payload)
 
+    def test_launch_without_repo_uses_root_policy_from_subdirectory(self):
+        target = self.review_checkout()
+        (target / "AGENTS.md").write_text("## Orchestration\n- Review-skip: claudeAgent -> auth/**\n")
+        nested = target / "nested"
+        nested.mkdir()
+        (nested / "AGENTS.md").write_text("## Orchestration\n- Worker-self-review: cheap\n")
+        spec = self.root / "example.launch.yaml"
+        (self.root / "brief.md").write_text("A brief.\n")
+        spec.write_text("version: 1\nrole: reviewer\ntitle: Example\nbrief: brief.md\nimplementer: gpt-6-2-sol\n"
+                        "rubric: {size: 0, uncertainty: 0, deps: 0, consequences: 0, verification: 0, coordination: 0}\n")
+        rc, out = self.orch("launch", spec, "--out", self.root / "payload.json", "--no-probe", "--available",
+                            "codex:gpt-6-2-sol,claudeAgent:claude-sonnet-5-5", "--exclude-provider", "codex",
+                            "--paths", "auth/file.py", cwd=nested)
+        # Without an explicit checkout, the repository root's policy applies, as policy and prod-check show.
+        self.assertEqual(rc, 3, out)
+
     def _assert_subdirectory_launch(self, role, spec, payload):
         spec.write_text(f"version: 1\nrole: {role}\ntitle: Example\nrepo: example/nested\nbrief: brief.md\n"
                         "rubric: {size: 0, uncertainty: 0, deps: 0, consequences: 0, verification: 0, coordination: 0}\n"

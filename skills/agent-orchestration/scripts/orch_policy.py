@@ -45,7 +45,7 @@ def _signal_map(core, value):
 
 
 def _project_options(core, repo_dir=None):
-    _, loaded = _selected_repo_policy(core, repo_dir or os.getcwd(), check_fs=False)
+    _, loaded = _selected_repo_policy(core, repo_dir or core._default_repo_dir(), check_fs=False)
     fields = loaded["parsed"]
     return {key: val for key, val in fields.items() if val is not None}
 
