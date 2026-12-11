@@ -269,9 +269,18 @@ class _ArgumentParser(argparse.ArgumentParser):
                 path = args[i + 1]
             elif token.startswith("--assets="):
                 path = token.partition("=")[2]
+        parent_args = getattr(getattr(self, "_parent_parser", None), "_input_args", [])
+        explicit = None
+        for i, token in enumerate(parent_args):
+            if token == "--harness" and i + 1 < len(parent_args):
+                explicit = parent_args[i + 1]
+            elif token.startswith("--harness="):
+                explicit = token.partition("=")[2]
+        harness = self._core._harness_config().detect_harness(explicit, os.environ)
         try:
-            return self._core._severity_text(path)
-        except self._core._AssetsReadError:
+            return self._core._severity_text(path, harness=harness)
+        except (self._core._AssetsReadError, self._core._AssetsChoiceError,
+                self._core._harness_config().ProviderConfigurationError):
             return "\n".join(f"{k}: {v}" for k, v in self._core.SEVERITY_SCALE.items())
 
     def print_help(self, file=None):

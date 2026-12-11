@@ -281,8 +281,13 @@ def _valid_severity_scale(value):
             and all(isinstance(v, str) and v.strip() and "\n" not in v and "\r" not in v for v in value.values()))
 
 
-def _severity_text(path):
-    value = _assets._preference(_assets_at(path), "severity_scale")
+def _severity_text(path, *, harness=...):
+    active = _CURRENT_HARNESS if harness is ... else harness
+    raw = _read_assets(path)
+    view = _assets.effective_asset_view(raw, active)
+    overlay = _assets._map(_assets._map(raw.get("harnesses")).get(active))
+    scoped = _assets._preference(overlay, "severity_scale")
+    value = scoped if scoped is not None and not _valid_severity_scale(scoped) else _assets._preference(view, "severity_scale")
     scale = value if _valid_severity_scale(value) else SEVERITY_SCALE
     return "\n".join(f"{level}: {scale[level]}" for level in SEVERITY_SCALE)
 
