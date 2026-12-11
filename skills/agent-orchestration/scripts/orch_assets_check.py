@@ -172,12 +172,18 @@ def _discarded_overlay_key(assets, path):
 def _retro_asset_structure(core, assets, diagnostics, *, active_only):
     names = (core._CURRENT_HARNESS,) if active_only else core._map(assets.get("harnesses"))
     for issue, path in diagnostics:
-        discarded = _discarded_overlay_key(assets, path)
+        raw_line = issue == "discarded line"
+        discarded = path[-1] if raw_line else _discarded_overlay_key(assets, path)
+        if raw_line:
+            issue = "invalid indentation"
         ambiguous = (issue == "invalid indentation" and path[0] == "harnesses"
                      and isinstance(discarded, str)
-                     and any(name and re.match(
-                         r"^(?:-\s*|[\[{]\s*)*[\"']?(?:harnesses\.)?" + re.escape(name)
-                         + r"(?:[\"']?$|\.(?:preferences|retro|retros|cap_exempt_severity)(?:\.|[\"']?$))", discarded)
+                     and any(name and (re.search(
+                         r"(?:^|[\[{,]\s*|-\s+)[\"']?(?:harnesses\.)?" + re.escape(name)
+                         + r"(?:[\"']?\s*:|\.(?:preferences|retro|retros|cap_exempt_severity)\b)", discarded)
+                         if raw_line else re.match(
+                             r"^(?:-\s*|[\[{]\s*)*[\"']?(?:harnesses\.)?" + re.escape(name)
+                             + r"(?:[\"']?$|\.(?:preferences|retro|retros|cap_exempt_severity)(?:\.|[\"']?$))", discarded))
                              for name in names if isinstance(name, str)))
         if (active_only and path[0] == "harnesses" and len(path) > 1 and path[1] != core._CURRENT_HARNESS
                 and not (issue == "invalid indentation" and (
@@ -205,7 +211,8 @@ def _retro_asset_structure(core, assets, diagnostics, *, active_only):
         dotted = len(parts) > 1 and parts[1] in ("preferences", "retro", "retros", "cap_exempt_severity")
         if (prefixed or dotted) and (not active_only or parts[0] == current):
             if prefixed:
-                return f"drop the harnesses. prefix from harness key {name}"
+                suffix = " and move the key into nested mappings" if dotted else ""
+                return f"drop the harnesses. prefix from harness key {name}{suffix}"
             return f"move dotted harness key harnesses.{name} into nested mappings"
     if current and "harnesses" in assets:
         if current in assets or any(

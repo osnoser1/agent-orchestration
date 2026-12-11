@@ -41,8 +41,10 @@ class TestRetroOverlayPrecision(_OrchCliFixture):
                     "harnesses:\n  demo: {preferences: {retro: {cap_exempt_severity: critical}}}\n"
                     f"  {key}: {value}\n", encoding="utf-8")
                 args, flags = self.commands()[0]
-                self.assertIn(f"drop the harnesses. prefix from harness key {key}",
-                              self.cli("--harness", "demo", *args, flags=flags, want=1))
+                repair = f"drop the harnesses. prefix from harness key {key}"
+                if key != "harnesses.demo":
+                    repair += " and move the key into nested mappings"
+                self.assertIn(repair, self.cli("--harness", "demo", *args, flags=flags, want=1))
                 for args, flags in self.commands()[2:]:
                     self.assert_rejected(("--harness", "demo", *args), flags, "check --assets")
 
@@ -89,6 +91,28 @@ class TestRetroOverlayPrecision(_OrchCliFixture):
                         "version: 1\npreferences: {retro: {max_groups_per_day: 1}}\n"
                         "harnesses:\n  demo: {preferences: {retro: {cap_exempt_severity: critical}}}\n"
                         f"  other:\n    {parent}{form}\n", encoding="utf-8")
+                    for args, flags in self.commands()[2:]:
+                        with self.subTest(command=args):
+                            self.assert_rejected(("--harness", "demo", *args), flags, "check --assets")
+
+    def test_discarded_multiline_flow_continuations_cannot_exempt(self):
+        setting = "{preferences: {retro: {cap_exempt_severity: off}}}"
+        lines = (
+            f"{{y: 1, demo: {setting}}},\n{{indent}}last]",
+            f"x, {{demo: {setting}}}]",
+            "x, {demo.retro: {cap_exempt_severity: off}}]",
+            f"{{x: 1}}, {{demo: {setting}}}]",
+            f"[x, {{demo: {setting}}}]]",
+        )
+        for line in lines:
+            for parent, indent in (("a: 1\n      ", "        "),
+                                   ("items:\n      - name: first\n          ", "            ")):
+                with self.subTest(line=line, parent=parent):
+                    content = line.replace("{indent}", indent)
+                    self.assets.write_text(
+                        "version: 1\npreferences: {retro: {max_groups_per_day: 1}}\n"
+                        "harnesses:\n  demo: {preferences: {retro: {cap_exempt_severity: critical}}}\n"
+                        f"  other:\n    {parent}items: [first,\n{indent}{content}\n", encoding="utf-8")
                     for args, flags in self.commands()[2:]:
                         with self.subTest(command=args):
                             self.assert_rejected(("--harness", "demo", *args), flags, "check --assets")
