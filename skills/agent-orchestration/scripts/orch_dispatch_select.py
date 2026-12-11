@@ -1,6 +1,7 @@
 """Selection policy, fallbacks and command output."""
 
 import os
+import shlex
 from copy import copy
 
 
@@ -238,6 +239,8 @@ def _early_handbacks(core, path, resolve, now, hours, *, repo=None, ref=None):
     for _, row in core._ledger_entries(path):
         if row.get("event") != "complete" or row.get("outcome") != "incomplete" or core._entry_role(row) != "implementer":
             continue
+        if not isinstance(row.get("repo"), (str, type(None))) or not isinstance(row.get("run_id"), (str, type(None))):
+            continue
         if ref is not None and (row.get("repo"), core._ledger_ref_key(row.get("ref"))) != (repo, ref):
             continue
         stamp = core._ts(row)
@@ -267,10 +270,64 @@ def _rank_handbacks(core, a, catalog, assets, ap, now):
             rung = (row["provider"], row["model"]["id"], row["effort"])
             if (count := counts.get(rung, 0)) and count >= limit:
                 demoted[rung] = count
-        rows.sort(key=lambda row: ((row["provider"], row["model"]["id"], row["effort"]) in demoted, key(row)))
+        for row in rows:
+            row["handback_demoted"] = (row["provider"], row["model"]["id"], row["effort"]) in demoted
+        rows.sort(key=lambda row: (row["handback_demoted"], key(row)))
         return core._capped(f"note: demoted {provider}:{model}@{effort} ({count} early handbacks in {hours}h)"
                        for (provider, model, effort), count in sorted(demoted.items()))
 
+    return rank
+
+
+def _rank_measured_cost(core, a, catalog, assets, ap, now, complexity, rows, detail):
+    enabled = core._process_option({}, "enabled", core._preference(assets, "select.measured_cost.enabled"), True, core._BOOL)
+    if not enabled:
+        return
+    minimum = core._process_option({}, "min_items", core._preference(assets, "select.measured_cost.min_items"), 5)
+    days = core._process_option({}, "window_days", core._preference(assets, "select.measured_cost.window_days"), 30)
+    stats = core._sibling_module("orch_ledger_reports").measured_costs(
+        core, core._opt_str(a, "ledger") or core.def_ledger(ap), catalog, complexity, now, days, core._repo_aliases(assets),
+    )
+    groups = {}
+    for i, row in enumerate(rows):
+        st = stats.get((row["provider"], row["model"]["id"], row["effort"]))
+        if not st or st["items"] < minimum:
+            continue
+        n = st["items"]
+        row["measured_cost"] = (st["rounds"] / n, st["rework"] / n, st["escalations"] / n)
+        detail(f"measured {row['provider']}:{row['model']['id']}@{row['effort']}: "
+               f"{n} finished; review rounds/item {st['rounds'] / n:.2f}; "
+               f"rework {st['rework'] / n:.2%}; escalations/item {st['escalations'] / n:.2f}")
+        groups.setdefault((row.get("handback_demoted", False), *row["key"][:6]), []).append(i)
+    for positions in groups.values():
+        if len(positions) < 2:
+            continue
+        ranked = sorted((rows[i] for i in positions), key=lambda row: (row["measured_cost"], row["key"]))
+        old = [rows[i] for i in positions]
+        if old != ranked:
+            changed = next((new, prior) for new, prior in zip(ranked, old) if new is not prior)
+            winner, prior = changed
+            a_cost, b_cost = winner["measured_cost"], prior["measured_cost"]
+            metric = next((name for name, x, y in zip(("review rounds/item", "rework rate", "escalations/item"), a_cost, b_cost) if x != y), None)
+            if metric:
+                detail(f"measured ranking decided by {metric}: {winner['pair']}@{winner['effort']}")
+        for i, row in zip(positions, ranked):
+            rows[i] = row
+
+
+def _rank_implementers(core, a, catalog, assets, ap, now, complexity, rows, lines, detail):
+    rank = _rank_handbacks(core=core, a=a, catalog=catalog, assets=assets, ap=ap, now=now)
+    lines.extend(rank(rows, lambda row: row["key"]))
+    original, measured_lines = list(rows), []
+    try:
+        _rank_measured_cost(core, a, catalog, assets, ap, now, complexity, rows, measured_lines.append)
+    except Exception:  # Selection remains usable if optional historical measurements fail.
+        rows[:] = original
+        path = core._opt_str(a, "ledger") or core.def_ledger(ap)
+        lines.append(f"note: measured cost unavailable for ledger {path}; run orch.py ledger-check --ledger {shlex.quote(path)}")
+    else:
+        for line in measured_lines:
+            detail(line)
     return rank
 
 
@@ -536,8 +593,7 @@ def _eval_selection(core, a, catalog, assets, now, ap, assets_exists, record_fol
         prefer_family=rank_family,
         fail_on_low=bool(a.fail_on_low),
     )
-    rank = _rank_handbacks(core=core, a=a, catalog=catalog, assets=assets, ap=ap, now=now)
-    lines.extend(rank(cands, lambda c: c["key"]))
+    rank = _rank_implementers(core, a, catalog, assets, ap, now, complexity, cands, lines, detail)
     detail(f"tier {tier} (>= {floors[tier]})")
     native_review = len(core._review_families(core._exposed_review_models(catalog, assets, core._review_discovery(a)))) == 1
     if not cands:

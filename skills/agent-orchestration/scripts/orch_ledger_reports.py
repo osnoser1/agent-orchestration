@@ -586,3 +586,84 @@ def history_by(core, a, ledger_path, ap, role):
     else:
         print(f"ok: {len(lines)} combination(s) for role {role}")
     return 0
+
+
+def _measured_rung(core, resolve, row):
+    effective = row.get("effective")
+    if effective is not None:
+        parsed = core._parse_pme(effective, allow_slash=True) if isinstance(effective, str) else None
+        if not parsed:
+            return None
+        provider, model, effort = parsed
+    else:
+        provider, model, effort = (row.get(k) for k in ("provider", "model", "effort"))
+    if not all(isinstance(v, str) and v for v in (provider, model, effort)):
+        return None
+    entry, _ = resolve(model)
+    return provider, entry["id"] if entry else core.norm(model), effort.lower()
+
+
+def _measured_finish(core, row, attempt, rung, complexity, now, window_days):
+    if not attempt:
+        return None
+    if "effective" in row:
+        attempt["rung"] = rung(row)
+    stamp = core._ts(row)
+    if (not attempt["rung"] or attempt["complexity"] != complexity or stamp is None
+            or not 0 <= (now - stamp).total_seconds() <= window_days * 86400):
+        return None
+    return attempt["rung"], len(attempt["rounds"]), row["outcome"] == "rework"
+
+
+def measured_costs(core, path, catalog, complexity, now, window_days, aliases=None):
+    """Aggregate finished implementer attempts and their review work by exact rung."""
+    resolve = core._catalog_model_resolver(catalog)
+    active, finished, away = {}, {}, {}
+
+    rung = lambda row: _measured_rung(core, resolve, row)  # noqa: E731
+
+    for _, row in core._ledger_entries(path):
+        ref = core._ledger_ref_key(row.get("ref"))
+        if not ref:
+            continue
+        repo = row.get("repo")
+        if repo is not None and not isinstance(repo, str):
+            continue
+        key = (core._alias_repo(repo, aliases or {}), ref)
+        event = row.get("event")
+        role = core._entry_role(row)
+        if event == "select" and role == "implementer":
+            active[key] = {"rung": rung(row), "complexity": row.get("complexity"), "rounds": set()}
+        elif key in active and event == "review-round":
+            run_id = row.get("run_id")
+            if not isinstance(run_id, str):
+                continue
+            active[key]["rounds"].add(run_id or _)
+        elif key in active and event == "escalate" and role == "implementer":
+            attempt = active[key]
+            stamp = core._ts(row)
+            source = core._parse_pme(row.get("from"), allow_unknown=True) if isinstance(row.get("from"), str) else None
+            source_rung = rung(dict(zip(("provider", "model", "effort"), source))) if source else None
+            if (source_rung == attempt["rung"] and source_rung and attempt["complexity"] == complexity and stamp is not None
+                    and 0 <= (now - stamp).total_seconds() <= window_days * 86400):
+                away.setdefault(key, []).append(source_rung)
+        elif event == "complete" and role == "implementer" and row.get("outcome") == "incomplete":
+            if key in active and "effective" in row:
+                active[key]["rung"] = rung(row)
+        elif event == "complete" and role == "implementer" and row.get("outcome") in ("ok", "rework"):
+            result = _measured_finish(core, row, active.pop(key, None), rung, complexity, now, window_days)
+            if result:
+                finished[(key, result[0])] = result[1:]
+    stats = {}
+    for (_, rung_key), (rounds, rework) in finished.items():
+        st = stats.setdefault(rung_key, {"items": 0, "rounds": 0, "rework": 0, "escalations": 0})
+        st["items"] += 1
+        st["rounds"] += rounds
+        st["rework"] += rework
+    finished_refs = {key for key, _ in finished}
+    for key, rungs in away.items():
+        if key in finished_refs:
+            for rung_key in rungs:
+                if rung_key in stats:
+                    stats[rung_key]["escalations"] += 1
+    return stats
