@@ -369,6 +369,9 @@ class TestRetroCapConfig(_OrchCliFixture):
                 "demo.preferences: {retro: {cap_exempt_severity: off}}",
                 "demo.retro: {cap_exempt_severity: off}",
                 "demo.preferences.retro.cap_exempt_severity: off")),
+            ("other preferences list", "harnesses:\n  demo: {preferences: {retro: {cap_exempt_severity: critical}}}\n"
+             "  other:\n    preferences:\n      approved_fast:\n        - name: first\n"
+             "            demo.preferences.retro: {cap_exempt_severity: off}\n", "approved_fast"),
             ("flow map", "harnesses:\n  demo:\n    preferences:\n"
              "      {retro: {cap_exempt_severity: off}}\n", "retro"),
         )

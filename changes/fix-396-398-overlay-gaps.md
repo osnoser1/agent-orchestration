@@ -2,4 +2,4 @@
 bump: patch
 ---
 
-- Withhold retro cap exemptions when malformed active harness overlays hide settings in lists, dotted keys, or flow maps.
+- Withhold retro cap exemptions when a harness overlay line may set the active harness's settings but is misplaced or unreadable: lines inside lists of maps in other overlays, leaf-less or dotted keys under `harnesses`, and flow maps below `preferences`; `check --assets` now also flags flow maps that carry retro settings, including in inactive overlays.
