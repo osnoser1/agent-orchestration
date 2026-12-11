@@ -194,6 +194,7 @@ PROVIDER_LEVEL_NOTES = (  # notes about a whole provider: group by provider; any
     "provider exhausted",
     "pay-per-use/avoid, skipped",
     "unreadable groups; run check --assets <path> to repair",
+    "unreadable policy; run check --assets <path> to repair",
     "previous exhaustion expired -> treating provider as ok",
     "provider low (blocked by pre-flight threshold)",
 )

@@ -199,6 +199,8 @@ def _eval_select_reviewer(
         impl_effort=impl_effort,
     )
     if pick:
+        if core._FULL:
+            lines.extend(core._note_lines([note for note in notes if ': unreadable groups;' in note or ': unreadable policy;' in note]))
         target = None
         if not pick[2]:
             lines.extend(core._note_lines(core._candidate_pace_notes(meet)))
