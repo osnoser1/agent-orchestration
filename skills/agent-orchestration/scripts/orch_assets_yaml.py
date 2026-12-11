@@ -131,8 +131,8 @@ def _ignored_diagnostics(content, path):
 
 
 def _flow_continuation(lines, start, indent):
-    depth, quote, parts = 0, None, []
-    first = lines[start][1]
+    depth, quote, parts, last = 0, None, [], ""
+    first = re.sub(r"^(?:(?:&\S+|!\S*)\s+)+", "", lines[start][1])
     value = first if first.startswith("[") else _split_kv(first)[1].strip()
     value = re.sub(r"^(?:(?:&\S+|!\S*)\s+)*", "", value)
     if not value.startswith(("[", "{")):
@@ -142,23 +142,27 @@ def _flow_continuation(lines, start, indent):
         if index > start and line_indent < indent:
             break
         parts.append(content)
-        for offset, char in enumerate(content):
+        text = value if index == start else content
+        for char in re.sub(r"\\.|''(?=[^,\]}])", "", text):
             if quote:
                 if char == quote:
-                    quote = None
-            elif char in "\"'" and (offset == 0 or content[offset - 1] in " [{,:"):
+                    quote, last = None, char
+                continue
+            if char in "\"'" and last in ("", "[", "{", ",", ":"):
                 quote = char
             elif char in "[{":
                 depth += 1
             elif char in "]}":
                 depth -= 1
+            if not char.isspace():
+                last = char
         if depth <= 0:
             break
     return " ".join(parts) if len(parts) > 1 else None
 
 
 def _diagnose_flow(lines, index, indent, path, diagnostics, *, standalone=False):
-    if (diagnostics is not None and (not standalone or lines[index][1].startswith("["))
+    if (diagnostics is not None and (not standalone or re.sub(r"^(?:(?:&\S+|!\S*)\s+)+", "", lines[index][1]).startswith("["))
             and (flow := _flow_continuation(lines, index, indent))):
         diagnostics.append(("flow continuation", (*path, flow)))
 

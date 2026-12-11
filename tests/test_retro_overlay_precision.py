@@ -162,6 +162,8 @@ class TestRetroOverlayPrecision(_OrchCliFixture):
             f"a: 1\n      ?\n      demo: {setting}",
             f"items:\n      demo\n      : {setting}",
             f"items:\n      - demo\n        : {setting}",
+            f"items:\n      &a [first,\n        x, demo: {setting}]",
+            f"items:\n      !!seq [first,\n        x, demo: {setting}]",
         )
         for form in forms:
             with self.subTest(form=form):
@@ -177,7 +179,9 @@ class TestRetroOverlayPrecision(_OrchCliFixture):
         overlays = (
             *(f"  demo:\n    preferences:\n      retro: {{cap_exempt_severity: critical}}\n"
               f"      note: {value}\n      language: en\n" for value in (
-                  "see [section", "use {name", "[don't, stop]", '[5" pipe, x]')),
+                  "see [section", "use {name", "[don't, stop]", '[5" pipe, x]',
+                  "[the '90s, music]", "[rock 'n roll, x]", "{a: say 'tis}",
+                  "['it''s [', x]")),
             "  demo: {preferences: {retro: {cap_exempt_severity: critical}}}\n"
             "  other:\n    topics: [don't]\n    models: {demo: 1}\n",
             "  demo: {preferences: {retro: {cap_exempt_severity: critical}}}\n"
