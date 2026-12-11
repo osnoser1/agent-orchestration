@@ -40,6 +40,7 @@ class _LandingPolicy(NamedTuple):
     aliases: dict[str, str]
     repo: Optional[str]
     fixed_repo: bool
+    names: set[str]
     legacy_item: Optional[dict[str, str]]
     approval_assets: dict
     by_label: Optional[dict[str, ForgeItem]]
@@ -226,18 +227,28 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
     if explicit is not None and not core._typed_process_field("Repo-name", explicit.strip()):
         return gate.hold("repo-name", "hold landing; pass a canonical repository name or alias with --repo-name")
     requested_repo = core._alias_repo(core._repo_key(explicit), aliases) if explicit else None
-    name, source = _landing_repo_identity(core, preflight)
+    name, _ = _landing_repo_identity(core, preflight)
     if requested_repo and not name:
         rc, inside = core._git(preflight.repo_dir, "rev-parse", "--is-inside-work-tree")
         if rc != 0 or inside.strip() != "true":
             return gate.hold("checkout-unreadable", "hold landing; pass a git checkout with --repo")
-        name, source = core._log_repo(None, aliases, preflight.repo_dir), "inferred repository name"
+        name = core._log_repo(None, aliases, preflight.repo_dir)
     expected_repo = core._alias_repo(name, aliases)
+    base_tip = preflight.prepared.state["base"] if preflight.prepared is not None else preflight.local_tip
+    names = core._repo_identity.checkout_identity(core, preflight.repo_dir, explicit=explicit,
+                                                 base_tip=base_tip, item=item, aliases=aliases)
+    names.update([expected_repo] if expected_repo else [])
+    path = core._opt_str(a, "ledger") or core.def_ledger(preflight.assets_path)
+    try:
+        core._repo_identity.ref_rows(core, path, ref, names, preflight.repo_dir,
+                                    None, strict=signal != "none" or core._opt_str(a, "base") is not None)
+    except (OSError, UnicodeError, ValueError):
+        return gate.hold("review-ledger", "hold landing; restore access to the review ledger")
+    names.update(core._alias_repo(value, aliases) for value in tuple(names))
     if requested_repo and expected_repo and requested_repo != expected_repo:
         gate.repo, gate.now = expected_repo, now
-        # Never suggest the declared name: evidence recorded under the requested name would stay hidden.
-        return gate.hold("repo-identity", f"hold landing; --repo-name {explicit.strip()} differs from {source} {name}; "
-                         f"map the requested and recorded names to {expected_repo} in preferences.ledger.repo_aliases")
+        return gate.hold("repo-identity", f"ask the owner to decide whether to map {explicit.strip()} to {expected_repo} "
+                         "in preferences.ledger.repo_aliases")
     repo = (requested_repo or expected_repo or core._alias_repo(policy.get("Repo-name"), aliases)
             or core._log_repo(None, aliases, preflight.repo_dir))
     legacy_item = None
@@ -270,7 +281,7 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
     return _LandingPolicy(
         parsed=policy, raw_assets=raw_assets, assets=assets, signal=signal, attestation=attestation,
         adapter_attestation=adapter_attestation, ref=ref, now=now, aliases=aliases, repo=repo,
-        fixed_repo=expected_repo is not None, legacy_item=legacy_item,
+        fixed_repo=expected_repo is not None, names=names | ({repo} if repo else set()), legacy_item=legacy_item,
         approval_assets=approval_assets, by_label=by_label if item is not None else None,
         ledger_path=path, options=options, required=required,
     )
@@ -285,7 +296,7 @@ def _landing_implementer_runs(core, policy, strict):
             row.get("event") in ("complete", "select") and core._entry_role(row) == "implementer"
         ))
         and core._ledger_ref_key(row.get("ref")) == ref_key
-        and core._alias_repo(row.get("repo"), policy.aliases) == policy.repo
+        and core._alias_repo(row.get("repo"), policy.aliases) in policy.names
     }
 
 
@@ -333,7 +344,8 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
         rows = core._review_rows(
             policy.ledger_path, repo, ref, aliases=policy.aliases, strict=strict,
             validate=policy.required, legacy=preflight.item is None, defer_range_diff_validation=True,
-        ) if repo else []
+            names=policy.names,
+        )
         if any(core._has_range_diff(row) for row in rows):
             _, rebase_errors = core._checked_range_diffs(rows, repo_dir, model_catalog, author_for, options)
         implementer_runs = _landing_implementer_runs(core, policy, strict) if rows else set()
@@ -355,7 +367,7 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
     for n, row in reviews:
         if core._review_outcome(row, n, options) in ("clean", "nonblocking"):
             ready.append(rows[n - 1])
-        elif row.get("base"):
+        else:
             blocked.append(row)
     if inherited_findings or blocked:
         inherited_ids = {id(row) for row in inherited_findings}

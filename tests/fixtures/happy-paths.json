@@ -105,6 +105,59 @@
           {"orch": ["launch", "policy-launch/task.launch.yaml", "--assets", "policy-launch/pools.yaml", "--no-probe"], "response": "action: call t3_thread_launch with the JSON in <cwd>/policy-launch/task.payload.json; then run dispatch-check with the launch observation and requested selection"}
         ]
       }
+    },
+    {
+      "git": true,
+      "rename_repo": true,
+      "checkout_dir": "rename-checkout",
+      "checkout_remote": "https://forge.example/example/old-app.git",
+      "checkout_default_branch": true,
+      "context": {
+        "base": "5a8c75571d469ecccb30a96bedf04355854a6676",
+        "head": "77f9fe447db991e4c4a3586de5b211747e97dc8f",
+        "new_base": "ec5eecdc7a2882a63ce5a24ed2697b0b53125e71",
+        "new_head": "ca3b9175936b66f33886b73a7ccc92f0101f07b9"
+      },
+      "steps": {
+        "land-after-repo-rename": [
+          {
+            "orch": [
+              "review-round",
+              "--repo-dir",
+              "rename-checkout",
+              "--ref",
+              "EX-351",
+              "--run-id",
+              "review-351",
+              "--result",
+              "clean",
+              "--evidence",
+              "checks:green",
+              "--base",
+              "ec5eecdc7a2882a63ce5a24ed2697b0b53125e71",
+              "--head",
+              "ca3b9175936b66f33886b73a7ccc92f0101f07b9",
+              "--ledger",
+              "rename-ledger.jsonl"
+            ],
+            "response": "action: review complete"
+          },
+          {
+            "orch": [
+              "land-check",
+              "--repo",
+              "rename-checkout",
+              "--ref",
+              "EX-351",
+              "--risk",
+              "low",
+              "--ledger",
+              "rename-ledger.jsonl"
+            ],
+            "response": "action: land now"
+          }
+        ]
+      }
     }
   ]
 }

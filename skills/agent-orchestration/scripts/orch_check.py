@@ -78,6 +78,16 @@ def check(core, a):
         return 1
     if errs:
         return core._assets_check._report_check_errors(core, ap, errs)
+    mapping = core._map(core._preference(loaded_assets, "ledger.repo_aliases"))
+    for start in mapping:
+        path, current = [], start
+        while current in mapping and current not in path:
+            path.append(current)
+            current = mapping[current]
+        if current in path:
+            name = min(path[path.index(current):])
+            print(f"warning: repo alias cycle; point {name} in preferences.ledger.repo_aliases to a name that is not itself aliased")
+            break
     root = core._default_repo_dir()
     policy = core._load_repo_policy(root, check_fs=False)
     if core._policy_module.report_retro_cap_config(core, a, root, policy, warn_exemption=True):

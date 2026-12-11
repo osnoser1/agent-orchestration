@@ -488,7 +488,7 @@ def _landing_matched_review(
         if fixed_repo:
             raise ValueError(f"record a full review of {base}..{head} for ledger repository {repo}; "
                              f"if already recorded under another name, map it to {repo} in preferences.ledger.repo_aliases")
-        raise ValueError(f"record a full review of {base}..{head}; if already recorded, pass --repo-name or set Repo-name")
+        raise ValueError(f"record a full review of {base}..{head}")
     prior = next((row for n, row in reversed(bound) if n not in rebase_errors
                   and row["base"] == base and row.get("dirty") is False and core._review_commit(repo_dir, row.get("head"))), None)
     if prior:

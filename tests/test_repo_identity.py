@@ -1,0 +1,225 @@
+"""Repository identity alias resolution."""
+
+import unittest
+
+from tests._isolation import isolate_module
+from tests._orch_test_support import orch
+
+setUpModule = isolate_module
+
+
+class RepoIdentityTests(unittest.TestCase):
+    def test_aliases_resolve_transitively(self):
+        assets = {"preferences": {"ledger": {"repo_aliases": {
+            "legacy": "old-app", "old-app": "new-app"}}}}
+        aliases = orch._repo_aliases(assets)
+        self.assertEqual(aliases["legacy"], "new-app")
+        self.assertEqual(aliases["old-app"], "new-app")
+
+
+from tests.test_retro_stack import NOW, RetroWorkspace  # noqa: E402
+
+
+class IdentityLandingTests(RetroWorkspace):
+    def review_checkout(self):
+        checkout = self.root / "example"
+        checkout.mkdir()
+        self.git("init", "-q", cwd=checkout)
+        return checkout
+
+    def review_commit(self, checkout, text):
+        (checkout / "file.txt").write_text(text, encoding="utf-8")
+        self.git("add", "file.txt", cwd=checkout)
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false",
+                 "-c", "core.hooksPath=/dev/null", "commit", "--date", NOW, "-m", text, cwd=checkout)
+        return self.git("rev-parse", "HEAD", cwd=checkout)
+
+    def test_short_repo_findings_are_anchored_to_checkout(self):
+        checkout = self.review_checkout()
+        (checkout / "AGENTS.md").write_text("## Orchestration\n- Repo-name: example-app\n")
+        base = self.review_commit(checkout, "base")
+        head = self.review_commit(checkout, "change")
+        rc, out = self.orch("review-round", "--repo-dir", checkout, "--repo", "short", "--ref", "PR-77",
+                            "--run-id", "review-77", "--result", "findings", "--finding-class", "security",
+                            "--base", base, "--head", head, "--evidence", "unit:passed")
+        self.assertEqual(rc, 0, out)
+        rc, out = self.orch("land-check", "--repo", checkout, "--ref", "PR-77", "--risk", "low")
+        self.assertEqual(rc, 3, out)
+
+    def test_rangeless_review_records_checkout_anchor(self):
+        checkout = self.review_checkout()
+        (checkout / "AGENTS.md").write_text("## Orchestration\n- Repo-name: example-app\n")
+        head = self.review_commit(checkout, "base")
+        rc, out = self.orch("review-round", "--repo-dir", checkout, "--repo", "short", "--ref", "PR-78",
+                            "--run-id", "review-78", "--result", "findings", "--finding-class", "security")
+        self.assertEqual(rc, 0, out)
+        rows = [row for row in self.rows() if row["event"] == "review-round"]
+        self.assertEqual(rows[0]["checkout_head"], head)
+        rc, out = self.orch("land-check", "--repo", checkout, "--ref", "PR-78", "--risk", "low")
+        self.assertEqual(rc, 3, out)
+
+    def test_unrelated_checkout_with_same_ref_stays_isolated(self):
+        first = self.review_checkout()
+        self.review_commit(first, "first")
+        second = self.root / "second"
+        second.mkdir()
+        self.git("init", "-q", cwd=second)
+        self.review_commit(second, "second")
+        rc, out = self.orch("review-round", "--repo-dir", second, "--ref", "PR-79", "--run-id", "other",
+                            "--result", "findings", "--finding-class", "security")
+        self.assertEqual(rc, 0, out)
+        rc, out = self.orch("land-check", "--repo", first, "--ref", "PR-79", "--risk", "low")
+        self.assertEqual(rc, 0, out)
+
+    def test_policy_history_preserves_unanchored_legacy_findings(self):
+        import json
+
+        checkout = self.review_checkout()
+        policy = checkout / "AGENTS.md"
+        policy.write_text("## Orchestration\n- Repo-name: old-app\n")
+        self.git("add", "AGENTS.md", cwd=checkout)
+        self.review_commit(checkout, "before rename")
+        rc, out = self.orch("review-round", "--repo-dir", checkout, "--ref", "PR-80", "--run-id", "old",
+                            "--result", "findings", "--finding-class", "security")
+        self.assertEqual(rc, 0, out)
+        rows = [row for row in self.rows() if row["event"] == "review-round"]
+        rows[0].pop("checkout_head")
+        self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        policy.write_text("## Orchestration\n- Repo-name: new-app\n")
+        self.git("add", "AGENTS.md", cwd=checkout)
+        self.review_commit(checkout, "after rename")
+        rc, out = self.orch("land-check", "--repo", checkout, "--ref", "PR-80", "--risk", "low")
+        self.assertEqual(rc, 3, out)
+
+    def test_cycle_warns_and_resolves_to_one_name(self):
+        self.assets.write_text("preferences: {ledger: {repo_aliases: {a: b, b: a}}}\n")
+        rc, out = self.orch("check")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("warning: repo alias cycle", out)
+        self.assertIn("preferences.ledger.repo_aliases", out)
+        aliases = orch._repo_aliases({"preferences": {"ledger": {"repo_aliases": {"a": "b", "b": "a"}}}})
+        self.assertEqual(aliases["a"], aliases["b"])
+
+    def test_delta_resolves_findings_recorded_before_rename(self):
+        checkout = self.review_checkout()
+        policy = checkout / "AGENTS.md"
+        policy.write_text("## Orchestration\n- Repo-name: old-app\n")
+        self.git("add", "AGENTS.md", cwd=checkout)
+        base = self.review_commit(checkout, "base")
+        first = self.review_commit(checkout, "first")
+        common = ("review-round", "--repo-dir", checkout, "--ref", "PR-81", "--base", base,
+                  "--evidence", "checks:green")
+        rc, out = self.orch(*common, "--head", first, "--run-id", "finding", "--result", "findings",
+                            "--finding-class", "security")
+        self.assertEqual(rc, 0, out)
+        policy.write_text("## Orchestration\n- Repo-name: new-app\n")
+        self.git("add", "AGENTS.md", cwd=checkout)
+        fixed = self.review_commit(checkout, "fix")
+        rc, out = self.orch(*common, "--head", fixed, "--run-id", "fix-review", "--result", "clean",
+                            "--delta-from", first, "--resolves", "finding")
+        self.assertEqual(rc, 0, out)
+        rc, out = self.orch("land-check", "--repo", checkout, "--ref", "PR-81", "--risk", "low", "--base", base)
+        self.assertEqual(rc, 0, out)
+
+    def test_transitive_aliases_hold_findings_for_each_requested_name(self):
+        checkout = self.review_checkout()
+        (checkout / "AGENTS.md").write_text("## Orchestration\n- Repo-name: new-app\n")
+        self.review_commit(checkout, "base")
+        self.assets.write_text("preferences: {ledger: {repo_aliases: {legacy: old-app, old-app: new-app}}}\n")
+        rc, out = self.orch("review-round", "--repo-dir", checkout, "--repo", "legacy", "--ref", "PR-82",
+                            "--run-id", "finding", "--result", "findings", "--finding-class", "security")
+        self.assertEqual(rc, 0, out)
+        for name in (None, "legacy", "old-app", "new-app"):
+            with self.subTest(name=name):
+                args = ("--repo-name", name) if name else ()
+                rc, out = self.orch("land-check", "--repo", checkout, "--ref", "PR-82", "--risk", "low", *args)
+                self.assertEqual(rc, 3, out)
+        rc, out = self.orch("review-round", "--repo-dir", checkout, "--ref", "PR-82", "--run-id", "clean",
+                            "--result", "clean")
+        self.assertEqual(rc, 0, out)
+        for name in (None, "legacy", "old-app", "new-app"):
+            args = ("--repo-name", name) if name else ()
+            rc, out = self.orch("land-check", "--repo", checkout, "--ref", "PR-82", "--risk", "low", *args)
+            self.assertEqual(rc, 0, out)
+
+    def test_suspicious_worktree_finds_anchored_review(self):
+        checkout = self.review_checkout()
+        self.review_commit(checkout, "base")
+        worktree = self.root / "t3-abcdef12"
+        self.git("worktree", "add", "--detach", str(worktree), cwd=checkout)
+        rc, out = self.orch("review-round", "--repo-dir", checkout, "--repo", "short", "--ref", "PR-83",
+                            "--run-id", "finding", "--result", "findings", "--finding-class", "security")
+        self.assertEqual(rc, 0, out)
+        rc, out = self.orch("land-check", "--repo", worktree, "--ref", "PR-83", "--risk", "low")
+        self.assertEqual(rc, 3, out)
+        self.assertIn("review findings: finding", out)
+
+    def test_identity_action_is_replayable_without_hiding_findings(self):
+        from tests.hold_actions import assert_hold_action
+
+        checkout = self.review_checkout()
+        (checkout / "AGENTS.md").write_text("## Orchestration\n- Repo-name: example-app\n")
+        self.review_commit(checkout, "base")
+        rc, out = self.orch("review-round", "--repo-dir", checkout, "--ref", "PR-84", "--run-id", "finding",
+                            "--result", "findings", "--finding-class", "security")
+        self.assertEqual(rc, 0, out)
+        land = ("land-check", "--repo", checkout, "--ref", "PR-84", "--risk", "low", "--repo-name", "other")
+        rc, out = self.orch(*land)
+        self.assertEqual(rc, 3, out)
+        assert_hold_action(out, orch.build_parser())
+        self.assertIn("map other to example-app", out)
+        self.assertNotIn("pass --repo-name", out)
+        self.assets.write_text("preferences: {ledger: {repo_aliases: {other: example-app}}}\n")
+        rc, out = self.orch(*land)
+        self.assertEqual(rc, 3, out)
+        self.assertIn("review findings: finding", out)
+
+    def test_nameless_checkout_keeps_anchored_findings_for_all_risks_and_ranges(self):
+        checkout = self.root / "t3-abcdef12"
+        checkout.mkdir()
+        self.git("init", "-q", cwd=checkout)
+        base = self.review_commit(checkout, "base")
+        self.review_commit(checkout, "head")
+        self.git("remote", "add", "origin", "https://example.invalid/team/t3-abcdef12.git", cwd=checkout)
+        self.git("update-ref", "refs/remotes/origin/main", base, cwd=checkout)
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main", cwd=checkout)
+        rc, out = self.orch("review-round", "--repo-dir", checkout, "--repo", "short", "--ref", "PR-85",
+                            "--run-id", "finding", "--result", "findings", "--finding-class", "security")
+        self.assertEqual(rc, 0, out)
+        for risk in ("low", "medium", "high"):
+            for name in (None, "other"):
+                for ranged in (False, True):
+                    with self.subTest(risk=risk, name=name, ranged=ranged):
+                        options = (("--repo-name", name) if name else ()) + (("--base", base) if ranged else ())
+                        rc, out = self.orch("land-check", "--repo", checkout, "--ref", "PR-85", "--risk", risk, *options)
+                        self.assertEqual(rc, 3, out)
+                        self.assertNotIn("land now", out)
+                        rc, out = self.orch("land-check", "--repo", checkout, "--ref", "PR-empty", "--risk", risk, *options)
+                        self.assertEqual(rc, 3 if ranged else 0, out)
+
+    def test_fork_recording_is_seen_after_fetching_shared_commits(self):
+        checkout = self.review_checkout()
+        self.review_commit(checkout, "base")
+        fork = self.root / "fork"
+        self.git("clone", "-q", str(checkout), str(fork), cwd=self.root)
+        self.git("remote", "set-url", "origin", "https://example.invalid/fork/fork.git", cwd=fork)
+        rc, out = self.orch("review-round", "--repo-dir", fork, "--ref", "PR-86", "--run-id", "finding",
+                            "--result", "findings", "--finding-class", "security")
+        self.assertEqual(rc, 0, out)
+        rc, out = self.orch("land-check", "--repo", checkout, "--ref", "PR-86", "--risk", "low")
+        self.assertEqual(rc, 3, out)
+        self.assertIn("review findings: finding", out)
+
+    def test_updating_a_legacy_review_adds_checkout_head(self):
+        import json
+
+        checkout = self.review_checkout()
+        head = self.review_commit(checkout, "base")
+        legacy = {"event": "review-round", "repo": "example", "ref": "PR-87", "run_id": "old",
+                  "result": "findings", "role": "reviewer", "finding_classes": None}
+        self.ledger.write_text(json.dumps(legacy) + "\n")
+        rc, out = self.orch("review-round", "--repo-dir", checkout, "--ref", "PR-87", "--run-id", "old",
+                            "--result", "findings", "--finding-class", "security")
+        self.assertEqual(rc, 0, out)
+        rows = [row for row in self.rows() if row["event"] == "review-round"]
+        self.assertEqual(rows[-1]["checkout_head"], head)

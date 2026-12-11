@@ -62,6 +62,7 @@ class LandReviewRunAttribution(ReceiptFixture, unittest.TestCase):
             ({**attempt, "event": "select"}, True),
             ({**complete, "ref": "EX-999"}, False),
             ({**complete, "repo": "other"}, False),
+            ({**complete, "repo": "other", "checkout_head": self.head}, True),
             ({**complete, "role": "reviewer"}, False),
         ):
             with self.subTest(row=row):

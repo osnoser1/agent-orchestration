@@ -181,6 +181,15 @@ def replay_rows(case, skill, inputs, cli=call_orch, *, extra_inputs=None):
             base, head = fixture_checkout(checkout_dir, env)
             if (base, head) != (case["context"]["base"], case["context"]["head"]):
                 raise ValueError("fixture commit IDs do not match")
+            if case.get("rename_repo"):
+                fixture_git(checkout_dir, env, "reset", "--hard", base)
+                (checkout_dir / "AGENTS.md").write_text("## Orchestration\n- Repo-name: new-app\n", encoding="utf-8")
+                fixture_git(checkout_dir, env, "commit", "--quiet", "-am", "rename repository")
+                base = fixture_git(checkout_dir, env, "rev-parse", "HEAD")
+                fixture_git(checkout_dir, env, "cherry-pick", head)
+                head = fixture_git(checkout_dir, env, "rev-parse", "HEAD")
+                if (base, head) != (case["context"]["new_base"], case["context"]["new_head"]):
+                    raise ValueError("renamed fixture commit IDs do not match")
             if remote := case.get("checkout_remote"):
                 subprocess.run(["git", "-C", str(checkout_dir), "remote", "add", "origin", remote],
                                env=env, check=True, timeout=GIT_COMMAND_TIMEOUT)

@@ -52,8 +52,7 @@ class ReviewConvergenceTests(RetroWorkspace):
                 self.assertEqual(rc, 3, out)
                 actions = [line for line in out.splitlines() if line.startswith("action:")]
                 self.assertEqual(len(actions), 1, out)
-                self.assertIn("--repo-name other", actions[0])
-                self.assertIn("checkout Repo-name example-app", actions[0])
+                self.assertIn("map other to example-app", actions[0])
                 self.assertNotIn("--repo-name=", actions[0])
                 self.assertIn("repo_aliases", actions[0])
 
@@ -133,7 +132,7 @@ class ReviewConvergenceTests(RetroWorkspace):
                      "--base", base, "--head", head, "--evidence", "unit:passed")
         self.assertEqual(self.orch(*unaliased, "--run-id", "angle-c", "--result", "clean")[0], 0)
         named_land = ("land-check", "--ref", "PR-8", "--repo", checkout, "--risk", "low", "--base", base)
-        self.assertIn("set Repo-name", self.orch(*named_land)[1])
+        self.assertEqual(self.orch(*named_land)[0], 0)
         self.assertEqual(self.orch(*named_land, "--repo-name", "explicit-name")[0], 3)
         self.assets.write_text("preferences: {ledger: {repo_aliases: {old-name: example, explicit-name: example}}}\n")
         self.assertEqual(self.orch(*named_land, "--repo-name", "explicit-name")[0], 0)
