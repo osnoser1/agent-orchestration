@@ -111,7 +111,7 @@ def _review_row_shape(core, row):
     if not isinstance(resolves, list) or not all(isinstance(run, str) and core.RUN_ID.fullmatch(run) for run in resolves):
         return False
     if _has_range_diff(row) and not (
-        row.get("scope") == "range-diff" and sha(row.get("old_base")) and sha(row.get("old_head"))
+        row.get("scope") in ("range-diff", "merge-resolution") and sha(row.get("old_base")) and sha(row.get("old_head"))
         and row.get("base") and row["old_base"] not in (row["base"], row["old_head"])
         and row["old_head"] != row.get("head") and row.get("delta_from") is None
     ):
@@ -176,22 +176,22 @@ def _review_report_result(path):
     return result, counts
 
 
-def _rebase_review_range(core, value, row, earlier):
+def _rebase_review_range(core, value, row, earlier, *, flag="--rebase-from"):
     old_base, sep, old_head = value.lower().partition("..")
     if not sep:
         old_head = old_base
     if not core.COMMIT_SHA.fullmatch(old_head) or old_head == row["head"]:
-        raise ValueError("pass a distinct full old head SHA or OLD_BASE..OLD_HEAD with --rebase-from")
+        raise ValueError(f"pass a distinct full old head SHA or OLD_BASE..OLD_HEAD with {flag}")
     bases = {prior["base"] for prior in earlier if prior.get("head") == old_head
              and prior.get("base") not in (None, row["base"])}
     if not sep:
         if len(bases) != 1:
-            raise ValueError("pass the earlier reviewed OLD_BASE..OLD_HEAD with --rebase-from, or use --delta-from on the same base")
+            raise ValueError(f"pass the earlier reviewed OLD_BASE..OLD_HEAD with {flag}, or use --delta-from on the same base")
         old_base = next(iter(bases))
     return {"scope": "range-diff", "old_base": old_base, "old_head": old_head}
 
 
-def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, rebase_from, catalog, options):
+def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, rebase_from, merge_from, catalog, options):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with core._file_lock(os.path.realpath(path) + ".reviews.lock"):
         event, run_id = record["event"], record["run_id"]
@@ -207,10 +207,13 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
         previous = rows[n - 1] if n <= len(rows) else {}
         if not previous.get("checkout_head") and (checkout_head := _review_commit(core, repo_dir, "HEAD")):
             record["checkout_head"] = checkout_head
-        if rebase_from is not None:
-            if previous and previous.get("scope") != "range-diff":
-                raise ValueError("pass a new reviewer turn ID for the range-diff")
-            record.update(_rebase_review_range(core, rebase_from, record, rows[:n - 1]))
+        if rebase_from is not None or merge_from is not None:
+            scope = "merge-resolution" if merge_from is not None else "range-diff"
+            if previous and previous.get("scope") != scope:
+                raise ValueError(f"pass a new reviewer turn ID for the {scope}")
+            record.update(_rebase_review_range(core, merge_from if merge_from is not None else rebase_from,
+                                               record, rows[:n - 1], flag="--merge-from" if merge_from is not None else "--rebase-from"))
+            record["scope"] = scope
         if any(previous.get(k) not in (None, val) for k, val in record.items() if k != "repo"):
             raise ValueError("use the original result and evidence or pass a new reviewer turn ID")
         effective = {**previous, **record}
@@ -263,7 +266,7 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
 def review_round_cmd(core, a):
     core._begin(a)
     review_fields = (a.result, a.head, a.reviewer, a.implementer, a.report, a.finding_class, a.base,
-                     a.delta_from, a.rebase_from is not None, a.evidence, a.dirty, a.resolves, a.from_report)
+                     a.delta_from, a.rebase_from is not None, a.merge_from is not None, a.evidence, a.dirty, a.resolves, a.from_report)
     if a.text_only:
         if a.run_id or a.self_review or any(review_fields):
             core._action("use --text-only by itself or record a review run with its result and evidence")
@@ -321,7 +324,7 @@ def review_round_cmd(core, a):
                 row["resolves"] = list(dict.fromkeys(a.resolves))
         n, recorded = _record_review(
             core, path, row, now, self_limit, aliases, repo_dir,
-            rebase_from=a.rebase_from, options=options,
+            rebase_from=a.rebase_from, merge_from=a.merge_from, options=options,
             catalog=lambda: core._range_diff_catalog(core._opt_str(a, "catalog") or core.DEF_CATALOG, ap),
         )
     except (OSError, UnicodeError):
@@ -358,9 +361,9 @@ def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, r
         delta = recorded.get("delta_from")
         scope = "delta" if delta else "full"
         dirty = ", dirty tree" if recorded.get("dirty") else ""
-        if recorded.get("scope") == "range-diff":
+        if recorded.get("scope") in ("range-diff", "merge-resolution"):
             print(f"evidence: {recorded['old_base']}..{recorded['old_head']} -> "
-                  f"{recorded['base']}..{recorded['head']} (range-diff)")
+                  f"{recorded['base']}..{recorded['head']} ({recorded['scope']})")
         else:
             print(f"evidence: {delta or recorded['base']}..{recorded['head']} ({scope}{dirty})")
     outcome = _review_outcome(core, recorded, n, options)
