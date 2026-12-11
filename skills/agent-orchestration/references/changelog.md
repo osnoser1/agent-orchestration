@@ -1,5 +1,10 @@
 # Orchestrator changelog
 
+## 0.72.6
+
+- Parse continued flow collections in assets so retro cap checks detect misplaced active-harness overlays without confusing quoted or unrelated nested values.
+- Withhold retro exemptions for misplaced active-harness settings in block YAML and single-line lists; parse flow-list key-value items as single-pair maps.
+
 ## 0.72.5
 
 - Verify merge update resolutions, including gitlink changes even when submodules are ignored, and carry review evidence through clean automatic merges.
