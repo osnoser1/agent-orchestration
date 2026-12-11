@@ -83,6 +83,22 @@ class PolicyReadErrorsCLI(unittest.TestCase):
         rows = [json.loads(line) for line in ledger.read_text().splitlines()]
         self.assertIn(('land-check', 'policy-unreadable'), [(r.get('gate'), r.get('reason')) for r in rows])
 
+    def test_land_check_identity_ignores_unreadable_checkout_policy(self):
+        git = ['git', '-C', str(self.root), '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+               '-c', 'commit.gpgsign=false']
+        policy = self.root / 'AGENTS.md'
+        policy.write_text('## Orchestration\n')
+        subprocess.run([*git, 'add', 'AGENTS.md'], check=True)
+        subprocess.run([*git, 'commit', '-qm', 'init'], check=True)
+        subprocess.run([*git, 'update-ref', 'refs/remotes/origin/main', 'HEAD'], check=True)
+        subprocess.run([*git, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main'], check=True)
+        policy.chmod(0)
+        self.addCleanup(policy.chmod, 0o644)
+        # The base-tip policy decides landing; an unreadable worktree copy only loses the Repo-name hint.
+        result = self.cli('land-check', '--repo-dir', self.root, '--ref', 'ITEM-1', '--risk', 'high')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('action: land now', result.stdout)
+
     def test_latin1_agents_without_section_and_missing_policy_do_not_hold(self):
         (self.root / 'AGENTS.md').write_bytes(b'# Caf\xe9\n')
         for sub_policy in (False, True):
