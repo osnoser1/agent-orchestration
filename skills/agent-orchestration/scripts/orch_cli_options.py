@@ -401,9 +401,11 @@ def _review_command_options(core, n, p):
                        help=", ".join(core.REVIEW_FINDING_CLASSES) + " (repeatable)")
         p.add_argument("--from-report", metavar="FILE", help="read VERDICT: RESULT and FINDINGS: CLASS=COUNT ...")
         p.add_argument("--self", dest="self_review", action="store_true", help="record an implementer's self-review pass")
-        p.add_argument("--text-only", action="store_true", help="use a diff check for a text-only change")
+        p.add_argument("--text-only", action="store_true",
+                       help="check PR text, or check a committed delta with --base, --head and --delta-from")
+        p.add_argument("--brief", action="store_true", help=argparse.SUPPRESS)
         p.add_argument("--base", metavar="SHA", help="full reviewed merge-base")
-        p.add_argument("--head", metavar="SHA", help="exact reviewed commit")
+        p.add_argument("--head", metavar="SHA", help="exact reviewed commit; use with --brief to print verification inputs")
         p.add_argument("--delta-from", metavar="SHA", help="previous head with a round already recorded on this base")
         p.add_argument("--rebase-from", metavar="SHA|BASE..HEAD", help="previous range for a range-diff review")
         p.add_argument("--merge-from", metavar="SHA|BASE..HEAD", help="previous range for a merge resolution review")

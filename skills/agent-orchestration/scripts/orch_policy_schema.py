@@ -111,6 +111,12 @@ def _names(v):
     return isinstance(v, list) and all(isinstance(name, str) and re.fullmatch(r"[\w.-]+", name) for name in v)
 
 
+def _review_text_path(value):
+    return (isinstance(value, str)
+            and all(re.fullmatch(r"[\w.-]+", part) and part not in (".", "..")
+                    for part in value.rstrip("/").split("/")))
+
+
 def _language(v):
     return isinstance(v, str) and bool(re.fullmatch(r"[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*", v))
 
@@ -247,7 +253,9 @@ def policy_bindings(core):
         "Surface": {key: _bool if isinstance(default, bool) else _POSITIVE_INT
                     for key, default in core.SURFACE_DEFAULTS.items()},
         "Review-options": {"max_rounds": _POSITIVE_INT, "stop_on_regression": _bool,
-                           "block_followups_before_cap": _bool,
+                           "block_followups_before_cap": _bool, "reviewer_runs_ci_suites": _bool,
+                           "changelog_fragment_dir": _review_text_path,
+                           "text_only_paths": lambda v: isinstance(v, list) and all(map(_review_text_path, v)),
                            "after_cap_blocking": core._review_blocking_classes,
                            "after_cap_nonblocking": core._review_nonblocking_classes, "max_self_passes": _RETRY_COUNT,
                            "cross_family_high_risk": _bool, "allow_authorized_exception": _bool, "by_harness": _review_harness_scopes},

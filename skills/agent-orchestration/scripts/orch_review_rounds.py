@@ -1,8 +1,10 @@
 """Review evidence, recording, and round limits."""
 
+import json
 import os
 import re
 import shlex
+import subprocess
 
 
 def _review_relation(author_family, reviewer_family):
@@ -400,16 +402,116 @@ def _validate_resolutions(core, row, n, options, runs, rows, repo_dir, retry):
                          f"{prior['base']}..{prior['head']} and record it with {command}")
 
 
+def _text_only_paths(core, policy):
+    project = core._map(policy.get("Review-options"))
+    directory = project.get("changelog_fragment_dir")
+    return tuple(project.get("text_only_paths", [directory.rstrip("/") + "/"] if directory else []))
+
+
+def _non_text_delta(core, repo_dir, prior, head, paths):
+    rc, diff = core._git(repo_dir, "--no-replace-objects", "diff", "--raw", "-z", "--no-renames",
+                        "--no-ext-diff", "--ignore-submodules=none", prior, head, "--")
+    if rc:
+        return [f"unreadable range {prior}..{head}"]
+    changes = iter(diff.rstrip("\0").split("\0") if diff else ())
+    outside = [path for header, path in zip(changes, changes)
+               if not set(header[1:].split()[:2]) <= {"000000", "100644"}
+               or not any(path.startswith(entry) if entry.endswith("/") else path == entry for entry in paths)]
+    if outside or not diff:
+        return outside
+    rc, stats = core._git(repo_dir, "--no-replace-objects", "diff", "--numstat", "-z", "--no-renames",
+                         "--no-ext-diff", "--no-textconv", prior, head, "--")
+    if rc:
+        return [f"unreadable text statistics for {prior}..{head}"]
+    return [entry[4:] for entry in stats.split("\0") if entry.startswith("-\t-\t")]
+
+
+def _text_only_round(core, a, repo_dir, repo, ref, policy, path, aliases):
+    args = ("--ref", ref, "--repo-dir", repo_dir, "--repo", repo)
+    command = core._orch_command(a, "review-round", *args, "--text-only",
+                                 preserve=("assets", "catalog", "ledger"))
+    command += ' --base "$REVIEW_BASE" --head "$REVIEW_HEAD" --delta-from "$PRIOR_HEAD"'
+    supplied = (a.base, a.head, a.delta_from)
+    if any(not value or not core.COMMIT_SHA.fullmatch(value.lower()) for value in supplied):
+        raise ValueError(f"text-only range {supplied!r} requires full commit IDs; run {command}")
+    base, head, prior = (core._review_commit(repo_dir, value) for value in supplied)
+    rows = _review_rows(core, path, repo, ref, aliases=aliases, strict=True, validate=True)
+    if (not all((base, head, prior)) or head == prior
+            or core._git(repo_dir, "--no-replace-objects", "merge-base", "--is-ancestor", prior, head)[0]
+            or not any(row.get("base") == base and row.get("head") == prior and row.get("dirty") is False
+                       for row in rows)):
+        raise ValueError(f"text-only range {supplied!r} needs a recorded predecessor on the same base "
+                         f"and a descendant head; run {command}")
+    if bad := _non_text_delta(core, repo_dir, prior, head, _text_only_paths(core, policy)):
+        retry = core._review_fix_command(a, repo_dir, repo, ref, base, head, delta=prior)
+        names = ", ".join(repr(name) if not name.isprintable() else name for name in bad)
+        raise ValueError(f"{names} outside the text-only allowance for {prior}..{head}; review the delta and run {retry}")
+    core._action(f"diff-check {prior}..{head} and record the result in the PR")
+    return 0
+
+
+def _passed_github_checks(item, head):
+    host, slug = item.repo.split("/", 1)
+    try:
+        result = subprocess.run(
+            ["gh", "pr", "view", item.item_id, "--repo", f"{host}/{slug}",
+             "--json", "headRefOid,statusCheckRollup"],
+            capture_output=True, check=True, encoding="utf-8", timeout=15,
+            env={**os.environ, "GH_PROMPT_DISABLED": "1"},
+        )
+        data = json.loads(result.stdout)
+        if data["headRefOid"] == head:
+            return sorted({check.get("name") or check["context"] for check in data["statusCheckRollup"]
+                           if check.get("conclusion") == "SUCCESS" or check.get("state") == "SUCCESS"})
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        pass
+    return []
+
+
+def _review_brief(core, a, assets, policy, repo_dir):
+    head = core._review_commit(repo_dir, a.head or "HEAD")
+    if not head:
+        retry = core._orch_command(a, "review-round", "--brief", "--ref", a.ref,
+                                   preserve=("repo", "repo_dir", "assets"))
+        raise ValueError(f"review head {a.head or 'HEAD'!r} is unavailable; run {retry}" + ' --head "$REVIEW_HEAD"')
+    project = core._map(policy.get("Review-options"))
+    rerun = core._process_option(project, "reviewer_runs_ci_suites",
+                                 core._preference(assets, "review.reviewer_runs_ci_suites"), False, core._BOOL)
+    item = core.ForgeItem.parse(a.ref)
+    checks = (_passed_github_checks(item, head)
+              if item and item.repo.startswith("github.com/") and item.item_id.isdecimal() else [])
+    print(f"review head: {head}")
+    print("passed CI checks: " + json.dumps(checks))
+    print(f"reviewer_runs_ci_suites: {str(rerun).lower()}")
+    core._action("include the reviewed head, any verified passed CI checks, and the suite setting in the reviewer brief")
+    return 0
+
+
+def _pr_text_review(core, incompatible):
+    if any(incompatible):
+        core._action("use --text-only by itself or record a review run with its result and evidence")
+        return 1
+    core._action("diff-check the text and record the result in the PR")
+    return 0
+
+
+def _inspect_review(core, a, receipt_fields, repo_dir, repo, ref, assets, policy, path, aliases):
+    if any((a.run_id, a.self_review, *receipt_fields)) or (a.brief and any((a.text_only, a.base, a.delta_from))):
+        flag = "--brief" if a.brief else "--text-only"
+        raise ValueError(f"{flag} cannot record a review for {ref}; "
+                         f"run {core._review_fix_command(a, repo_dir, repo, ref)}")
+    if a.brief:
+        return _review_brief(core, a, assets, policy, repo_dir)
+    return _text_only_round(core, a, repo_dir, repo, ref, policy, path, aliases)
+
+
 def review_round_cmd(core, a):
     core._begin(a)
-    review_fields = (a.result, a.head, a.reviewer, a.implementer, a.report, a.finding_class, a.base,
-                     a.delta_from, a.rebase_from is not None, a.merge_from is not None, a.evidence, a.dirty, a.resolves, a.from_report)
-    if a.text_only:
-        if a.run_id or a.self_review or any(review_fields):
-            core._action("use --text-only by itself or record a review run with its result and evidence")
-            return 1
-        core._action("diff-check the text and record the result in the PR")
-        return 0
+    receipt_fields = (a.result, a.reviewer, a.implementer, a.report, a.finding_class,
+                      a.rebase_from is not None, a.merge_from is not None, a.evidence, a.dirty, a.resolves, a.from_report)
+    review_fields = (*receipt_fields, a.base, a.head, a.delta_from)
+    if a.text_only and not any((a.base, a.head, a.delta_from)):
+        return _pr_text_review(core, (a.run_id, a.self_review, a.brief, *receipt_fields))
     if a.self_review and a.resolves:
         pass_id = a.run_id if a.run_id and core.RUN_ID.fullmatch(a.run_id) else None
         args = ("--ref", a.ref, "--self", *(("--run-id", pass_id) if pass_id else ()))
@@ -425,7 +527,8 @@ def review_round_cmd(core, a):
     if a.self_review and any(review_fields):
         core._action("record --self with a pass ID or record the independent review with its result and evidence")
         return 1
-    if not a.run_id or not core.RUN_ID.fullmatch(a.run_id):
+    inspection = a.text_only or a.brief
+    if not inspection and not core.RUN_ID.fullmatch(a.run_id or ""):
         source = "the self-review pass" if a.self_review else "the independent reviewer run"
         core._action(f"pass --run-id from {source}")
         return 1
@@ -452,6 +555,9 @@ def review_round_cmd(core, a):
     gate = core._Gate(a, "review-round", a.ref, assets=assets, repo=repo, now=now)
     try:
         ref = core._review_checkout_ref(repo_dir, a.ref)
+        if inspection:
+            return _inspect_review(core, a, receipt_fields, repo_dir, repo, ref, assets, policy, path, aliases)
+
         def retry(review, runs, *, fix=False):
             return core._review_fix_command(a, repo_dir, repo, ref, review.get("base"),
                                             None if fix else review.get("head"),
@@ -604,6 +710,7 @@ def _review_options(core, assets, policy):
         "after_cap_nonblocking": core._process_option(project, "after_cap_nonblocking", core._preference(assets, "review.after_cap_nonblocking"),
                                                  REVIEW_NONBLOCKING_CLASSES, _review_nonblocking_classes),
         "max_self_passes": core._process_option(project, "max_self_passes", core._preference(assets, "review.max_self_passes"), 2, core._RETRY_COUNT),
+        **({"text_only_paths": paths} if (paths := _text_only_paths(core, policy)) else {}),
         "cross_family_high_risk": global_requirement if requirement is None else requirement,
         "scoped_cross_family_requirement": requirement,
         "allow_authorized_exception": core._process_option(project, "allow_authorized_exception",

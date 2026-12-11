@@ -1,6 +1,19 @@
 {
   "workflows": [
     {
+      "git": true,
+      "checkout_dir": "text-review",
+      "context": {"base": "5a0bc32500033d479bfa1248db88706ad2fb7d7c", "head": "7d3f49c52cad2979051a0309d09bf6a3322cd627"},
+      "text_only_head": "4beb5b96905a91643c3049d9c8ff4f8c60ee4ba3",
+      "steps": {
+        "text-only-delta": [
+          {"orch": ["review-round", "--repo-dir", "text-review", "--ref", "EX-444", "--run-id", "initial", "--result", "clean", "--evidence", "checks:green", "--base", "5a0bc32500033d479bfa1248db88706ad2fb7d7c", "--head", "7d3f49c52cad2979051a0309d09bf6a3322cd627", "--ledger", "text-review.jsonl"], "response": "action: review complete"},
+          {"orch": ["review-round", "--repo-dir", "text-review", "--ref", "EX-444", "--text-only", "--base", "5a0bc32500033d479bfa1248db88706ad2fb7d7c", "--delta-from", "7d3f49c52cad2979051a0309d09bf6a3322cd627", "--head", "4beb5b96905a91643c3049d9c8ff4f8c60ee4ba3", "--ledger", "text-review.jsonl"], "response": "action: diff-check 7d3f49c52cad2979051a0309d09bf6a3322cd627..4beb5b96905a91643c3049d9c8ff4f8c60ee4ba3 and record the result in the PR"},
+          {"orch": ["land-check", "--repo-dir", "text-review", "--ref", "EX-444", "--risk", "low", "--base", "5a0bc32500033d479bfa1248db88706ad2fb7d7c", "--head", "4beb5b96905a91643c3049d9c8ff4f8c60ee4ba3", "--ledger", "text-review.jsonl"], "response": "action: land now"}
+        ]
+      }
+    },
+    {
       "steps": {
         "dispatch": [
           {"orch": ["select", "--ui", "--prefer-family", "family-b", "--complexity", "hard", "--risk", "medium", "--available", "pool-a:engine-a,pool-b:engine-b", "--assets", "pools.yaml", "--now", "2026-11-20T21:00:00Z", "--catalog", "catalog.yaml"], "response": "action: dispatch pool-b/engine-b @ high (service_tier=default) now; choose the reviewer when its step starts"},

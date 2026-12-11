@@ -197,6 +197,13 @@ def replay_rows(case, skill, inputs, cli=call_orch, *, extra_inputs=None):
             base, head = fixture_checkout(checkout_dir, env)
             if (base, head) != (case["context"]["base"], case["context"]["head"]):
                 raise ValueError("fixture commit IDs do not match")
+            if text_head := case.get("text_only_head"):
+                (checkout_dir / "changes").mkdir()
+                (checkout_dir / "changes/note.md").write_text("Clarify the release note.\n", encoding="utf-8")
+                fixture_git(checkout_dir, env, "add", "changes")
+                fixture_git(checkout_dir, env, "commit", "--quiet", "-m", "Clarify release note")
+                if fixture_git(checkout_dir, env, "rev-parse", "HEAD") != text_head:
+                    raise ValueError("text-only fixture commit ID does not match")
             if case.get("rename_repo"):
                 fixture_git(checkout_dir, env, "reset", "--hard", base)
                 (checkout_dir / "AGENTS.md").write_text("## Orchestration\n- Repo-name: new-app\n", encoding="utf-8")

@@ -502,6 +502,21 @@ def _review_fix_command(core, a, repo_dir, repo, ref, base=None, head=None, *, d
     return command
 
 
+def _text_only_delta(core, repo_dir, paths, examined, target):
+    if not paths or examined[0] != target[0] or not all((*examined, *target)):
+        return False
+    prior, current = examined[1], target[1]
+    return (prior != current
+            and core._git(repo_dir, "--no-replace-objects", "merge-base", "--is-ancestor", prior, current)[0] == 0
+            and not core._review_rounds._non_text_delta(core, repo_dir, prior, current, paths))
+
+
+def _report_text_only_ranges(core, text_ranges, base, head):
+    for line in core._capped([f"review evidence: text-only delta {old_base}..{old_head} -> {base}..{head}"
+                              for old_base, old_head in sorted(text_ranges)]):
+        print(line)
+
+
 def _landing_review(core, a, repo_dir, rows, options, *, allow_empty=False, local_tip=None, local_remote=None,
                     rebase_errors, repo, fixed_repo, ref, rebase_author):
     for row in rows:
@@ -527,8 +542,12 @@ def _landing_review(core, a, repo_dir, rows, options, *, allow_empty=False, loca
             patch_ids[examined] = _review_patch_id(core, repo_dir, *examined)
         return patch_ids[examined]
 
+    text_only_delta = functools.lru_cache(maxsize=None)(functools.partial(
+        _text_only_delta, core, repo_dir, options.get("text_only_paths"),
+    ))
+
     def matches_range(examined, target):
-        return (examined == target or
+        return (examined == target or text_only_delta(examined, target) or
                 (all(isinstance(sha, str) for sha in examined) and
                  (((target_patch := patch_id(target)) and patch_id(examined) == target_patch) or
                   _automatic_merge(core, repo_dir, examined, target))))
@@ -551,6 +570,7 @@ def _landing_review(core, a, repo_dir, rows, options, *, allow_empty=False, loca
         return rc == 0 and len(paired) == len(commits.splitlines())
 
     matching, exact, equivalent_ranges = [], [], set()
+    text_ranges = set()
     last_range = invalid_match = None
     for n, row in bound:
         examined = row["base"], row.get("head")
@@ -567,8 +587,10 @@ def _landing_review(core, a, repo_dir, rows, options, *, allow_empty=False, loca
         if examined != (base, head):
             if not matches_range(examined, (base, head)):
                 continue
-            equivalent_ranges.add(examined)
+            ranges = text_ranges if text_only_delta(examined, (base, head)) else equivalent_ranges
+            ranges.add(examined)
         matching.append((n, row))
+    _report_text_only_ranges(core, text_ranges, base, head)
     return _landing_matched_review(
         core, a, repo_dir, rows, options, local_tip, local_remote, rebase_errors, repo, fixed_repo, ref, rebase_author,
         bound, base, head, matches_range, covers_range, matching, exact, equivalent_ranges, last_range, invalid_match,
