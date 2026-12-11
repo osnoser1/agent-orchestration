@@ -63,7 +63,11 @@ def release_state(root, run=sh, check_fn=run_checks):
     problems, notes = [], []
     state = {"repo": None, "steps": [], "notes": notes, "problems": problems, "plan": None}
     report = Report()
-    cfg, version = check_versions(root, report)
+    try:
+        cfg, version = check_versions(root, report)
+    except (OSError, UnicodeDecodeError) as exc:
+        problems.append(f"cannot read a version file: {exc}; action: restore read access and valid UTF-8")
+        cfg, version = None, None
     if version is None:
         problems.append("versions are not in sync: " + "; ".join(report.errors or ["unreadable"]))
     rc, out = run(["git", "status", "--porcelain"], root)
@@ -96,9 +100,13 @@ def release_state(root, run=sh, check_fn=run_checks):
             problems.append("cannot derive owner/repo from the origin URL (gh needs --repo)")
     except (OSError, ValueError) as exc:
         problems.append(str(exc))
-    checked = check_fn(root)
-    if checked.errors:
-        problems.append("check has %d error(s); run: python3 tools/repo.py check" % len(checked.errors))
+    try:
+        checked = check_fn(root)
+        if checked.errors:
+            problems.extend(error for error in checked.errors if error.startswith("read: "))
+            problems.append("check has %d error(s); run: python3 tools/repo.py check" % len(checked.errors))
+    except (OSError, UnicodeDecodeError) as exc:
+        problems.append(f"check could not read a file: {exc}; action: restore read access and valid UTF-8")
     if problems:
         return state
 

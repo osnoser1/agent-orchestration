@@ -301,6 +301,35 @@ class TestRelease(unittest.TestCase):
             rc = repo.cmd_release(root, publish, run, check_fn, out=lines.append)
         return rc, lines, calls
 
+    def test_unreadable_markdown_blocks_check_and_release(self):
+        for failure in ("permission", "encoding"):
+            with self.subTest(failure=failure):
+                root, _ = self.prepare(fragments=((repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT),))
+                path = Path(root, "AGENTS.md")
+                if failure == "encoding":
+                    path.write_bytes(b"\xff")
+                original_open = open
+
+                def guarded_open(file, *args, failure=failure, path=path, original_open=original_open, **kwargs):
+                    if failure == "permission" and os.fspath(file) == str(path):
+                        raise PermissionError(13, "Permission denied", str(path))
+                    return original_open(file, *args, **kwargs)
+
+                with patch("builtins.open", side_effect=guarded_open):
+                    lines = []
+                    self.assertEqual(repo.cmd_check(root, None, out=lines.append), 1)
+                    output = "\n".join(lines)
+                    self.assertIn("AGENTS.md", output)
+                    self.assertIn("action:", output)
+                    rc, lines, calls = self.run_release(root, publish=True)
+                self.assertEqual(rc, 1, lines)
+                output = "\n".join(lines)
+                self.assertIn("error: release:", output)
+                self.assertIn("AGENTS.md", output)
+                self.assertIn("action:", output)
+                self.assertFalse(any(call[:2] in (("git", "commit"), ("git", "push"), ("git", "tag"),
+                                                  ("gh", "release")) for call in calls))
+
     def test_missing_or_invalid_fragments_block_publish(self):
         cases = (
             ((), "action: merge a valid changes/<branch-slug>.md"),
