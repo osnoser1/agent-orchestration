@@ -1,5 +1,10 @@
 # Orchestrator changelog
 
+## 0.73.2
+
+- Let follow-up-only review rounds clear the findings gate before the cap. Set `preferences.review.block_followups_before_cap` or the repo's `Review-options` override to retain the pre-cap hold.
+- Amend explicit findings resolutions on the same reviewer run. Landing holds print commands that import the actual review verdict.
+
 ## 0.73.1
 
 - Allow eligible same-family range-diff reviews while preserving configured cross-family requirements and independent reviewer runs.
