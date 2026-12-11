@@ -1,5 +1,9 @@
 # Orchestrator changelog
 
+## 0.70.6
+
+- Preserve retro cap exemptions for unrelated inactive overlay lines, withhold them for `harnesses.`-prefixed keys naming the active harness, and improve `check` diagnostics for malformed flow maps and dotted keys, including flow key paths and line numbers and repairs without an active harness.
+
 ## 0.70.5
 
 - Withhold retro cap exemptions when a harness overlay line may set the active harness's retro settings but is misplaced or unreadable: lines inside lists of maps in other overlays, leaf-less keys naming the active harness, or its dotted `preferences` or retro keys, under `harnesses`, and flow maps below `preferences`; `check --assets` now also flags flow maps that carry retro settings, including in inactive overlays.
