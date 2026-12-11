@@ -211,8 +211,9 @@ def _incomplete_log_args(core, a, event, root, ap, ledger_path):
     aliases = _repo_aliases(core, assets)
     repo = _log_repo(core, a, aliases, root)
     now = core.get_now(core._opt_str(a, "now"))
+    _, hours = core._sibling_module("orch_dispatch_select").early_handback_settings(core, assets)
     ref, run, effective, _ = handback_module.resolve(
-        core, a, ledger_path, repo, aliases, root, now=now, hours=handback_module._window(core, assets))
+        core, a, ledger_path, repo, aliases, root, now=now, hours=hours)
     handback_module.report_invalid_values(core, a)
     invalid = [flag for flag, value in (
         ("--event", event if event != "complete" else None),

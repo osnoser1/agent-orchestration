@@ -316,6 +316,25 @@ def _escalation_repo(core, a, aliases):
                           core._default_repo_dir(core._opt_str(a, "repo")))
 
 
+def _status_handback_action(core, a, inputs, assets, ledger_path, now, ref):
+    policy = core._sibling_module("orch_dispatch_select")
+    limit, hours = policy.early_handback_settings(core, assets)
+    if not limit:
+        return None
+    repo = _escalation_repo(core, a, core._repo_aliases(assets))
+    counts = core._early_handbacks(ledger_path, inputs.resolve, now, hours, repo=repo, ref=ref)
+    count = counts.get(core._handback_rung(inputs.resolve, inputs.here), 0)
+    if not count:
+        return None
+    if not policy.handback_limit_reached(count, limit):
+        continuation = policy.handback_continuation(count, limit)
+        return (f"{continuation} on {inputs.here}; if it hands back early again, "
+                "log the continued turn with a new --run-id and rerun escalate")
+    if any(pair != inputs.cur_offer for pair in inputs.avail):
+        return f"remove {inputs.cur_offer} from --available and rerun select --role implementer for the next candidate"
+    return None
+
+
 def escalate_cmd(core, a):
     """Quality escalation for any role: on rework, too many findings, or a child's `STATUS: ESCALATE`, the next rung strictly
     above --current (effort, then model; never down), capped per item and role, logged with its cause. An ask (unknown
@@ -344,7 +363,6 @@ def escalate_cmd(core, a):
     to = inputs.to
     m_to = inputs.m_to
     impl = inputs.impl
-    cur_offer = inputs.cur_offer
     here = inputs.here
     cur_sc = inputs.cur_sc
     resolve = inputs.resolve
@@ -392,16 +410,8 @@ def escalate_cmd(core, a):
     ref = core._clean_ref(ref)
     ledger_path = core._opt_str(a, "ledger") or core.def_ledger(ap)
     if role == "implementer" and cause == "status" and not approved:
-        repo = _escalation_repo(core, a, core._repo_aliases(assets))
-        hours = core._process_option({}, "early_handback_window_hours", core._preference(assets, "select.early_handback_window_hours"),
-                                core.EARLY_HANDBACK_WINDOW_HOURS)
-        counts = core._early_handbacks(ledger_path, resolve, now, hours, repo=repo, ref=ref)
-        handbacks = counts.get(core._handback_rung(resolve, here), 0)
-        if handbacks == 1:
-            core._action(f"continue once on {here}; if it hands back early again, log the continued turn with a new --run-id and rerun escalate")
-            return 0
-        if handbacks > 1 and any(pair != cur_offer for pair in avail):
-            core._action(f"remove {cur_offer} from --available and rerun select --role implementer for the next candidate")
+        if action := _status_handback_action(core, a, inputs, assets, ledger_path, now, ref):
+            core._action(action)
             return 0
     aliases = core._repo_aliases(assets)
     explicit_repo = _escalation_repo(core, a, aliases) if core._opt_str(a, "repo_name") else None

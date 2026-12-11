@@ -119,20 +119,50 @@ class HandbackTests(RetroWorkspace):
         self.assertEqual(self.rows()[-1]["provider"], "pool-b")
         self.assertEqual(self.rows()[-1]["effective"], "pool-b:claude-sonnet-5-5@low")
 
-    def test_limit_controls_when_incomplete_reports_offer_escalation(self):
-        cases = (
-            (0, ("continue on", "continue on")),
-            (1, ("orch.py escalate",)),
-            (3, ("continue (1 of 3)", "continue (2 of 3)", "orch.py escalate")),
-        )
-        for limit, prefixes in cases:
+    def test_commands_apply_the_recent_handback_limit(self):
+        available = ("--available", self.candidates)
+        rung = self.rung.replace("@medium", "@high")
+        selection = ("select", "--role", "implementer", "--complexity", "standard", "--risk", "low")
+        escalation = ("escalate", "--role", "implementer", "--cause", "status", "--ref", "task",
+                      "--current", rung, "--complexity", "standard", "--risk", "low")
+        for limit, prefixes in (
+            (0, ("continue", "continue", "continue")),
+            (1, (None,)),
+            (2, ("continue (1 of 2)", None)),
+            (3, ("continue (1 of 3)", "continue (2 of 3)", None)),
+        ):
             with self.subTest(limit=limit):
                 self.ledger.unlink(missing_ok=True)
-                self.assets.write_text(f"preferences: {{select: {{early_handback_limit: {limit}}}}}\n")
+                limit_setting = "" if limit == 2 else f", early_handback_limit: {limit}"
+                self.assets.write_text(
+                    "providers: [{id: pool-a, policy: spend-first}, {id: pool-b, policy: preserve}]\n"
+                    f"preferences: {{select: {{early_handback_window_hours: 1{limit_setting}}}, escalation: {{max: 3}}}}\n",
+                    encoding="utf-8",
+                )
+                self.select("expired", effort="high")
+                self.handback("STATUS: INCOMPLETE")
                 for count, prefix in enumerate(prefixes, 1):
-                    self.select(f"turn-{count}")
-                    _, action = self.handback("STATUS: INCOMPLETE")
-                    self.assertTrue(action.startswith(prefix), action)
+                    flags = ("--run-id", f"turn-{count}", "--effective", rung)
+                    now = "2026-11-20T23:00:00Z"
+                    _, handback = self.handback("STATUS: INCOMPLETE", *flags, now=now)
+                    rc, out = self.orch(*selection, *available, now=now)
+                    self.assertEqual(rc, 0, out)
+                    selected = self.action(out)
+                    rc, out = self.orch(*escalation, *available, now=now)
+                    self.assertEqual(rc, 0, out)
+                    escalated = self.action(out)
+                    if prefix is None:
+                        self.assertTrue(handback.startswith("orch.py escalate "), handback)
+                        self.assertTrue(selected.startswith("dispatch pool-b/"), selected)
+                        self.assertIn("rerun select --role implementer", escalated)
+                        continue
+                    self.assertTrue(handback.startswith(f"{prefix} on {rung}"), handback)
+                    self.assertTrue(selected.startswith("dispatch pool-a/"), selected)
+                    if limit == 0:
+                        self.assertTrue(escalated.startswith("switch the implementer in place"), escalated)
+                        self.assertEqual(self.rows()[-1]["event"], "escalate")
+                    else:
+                        self.assertTrue(escalated.startswith(f"{prefix} on pool-a/claude-sonnet-5-5 @ high"), escalated)
 
     def test_attribution_excludes_old_selections_and_dispatches(self):
         self.assets.write_text("preferences: {select: {early_handback_window_hours: 1}}\n")
