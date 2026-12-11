@@ -1,5 +1,11 @@
 # Orchestrator changelog
 
+## 0.72.7
+
+- Reject credentials and query strings in new review report links while preserving fragments and existing evidence.
+- Verify production revisions against one selected remote default branch, with recovery guidance for shallow or single-branch checkouts and missing remotes.
+- Report changes to blocked item reasons.
+
 ## 0.72.6
 
 - Parse continued flow collections in assets so retro cap checks detect misplaced active-harness overlays without confusing quoted or unrelated nested values.
