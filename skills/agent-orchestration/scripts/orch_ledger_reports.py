@@ -586,3 +586,57 @@ def history_by(core, a, ledger_path, ap, role):
     else:
         print(f"ok: {len(lines)} combination(s) for role {role}")
     return 0
+
+
+def measured_costs(core, path, catalog, complexity, now, window_days):
+    """Aggregate finished implementer attempts and their review work by exact rung."""
+    resolve = core._catalog_model_resolver(catalog)
+    active, finished, away = {}, {}, {}
+
+    def rung(row):
+        provider, model, effort = (row.get(k) for k in ("provider", "model", "effort"))
+        if not all(isinstance(v, str) and v for v in (provider, model, effort)):
+            return None
+        entry, _ = resolve(model)
+        return (provider, entry["id"] if entry else core.norm(model), effort.lower())
+
+    for _, row in core._ledger_entries(path):
+        ref = core._ledger_ref_key(row.get("ref"))
+        if not ref:
+            continue
+        key = (row.get("repo"), ref)
+        event = row.get("event")
+        role = core._entry_role(row)
+        if event == "select" and role == "implementer":
+            active[key] = {"rung": rung(row), "complexity": row.get("complexity"), "rounds": set()}
+        elif key in active and event == "review-round":
+            active[key]["rounds"].add(row.get("run_id") or _)
+        elif key in active and event == "escalate" and role == "implementer":
+            attempt = active[key]
+            stamp = core._ts(row)
+            source = core._parse_pme(row.get("from"), allow_unknown=True) if isinstance(row.get("from"), str) else None
+            source_rung = rung(dict(zip(("provider", "model", "effort"), source))) if source else None
+            if (source_rung == attempt["rung"] and source_rung and attempt["complexity"] == complexity and stamp is not None
+                    and 0 <= (now - stamp).total_seconds() <= window_days * 86400):
+                away.setdefault(key, []).append(source_rung)
+        elif event == "complete" and role == "implementer":
+            attempt = active.pop(key, None)
+            stamp = core._ts(row)
+            if (not attempt or not attempt["rung"] or attempt["complexity"] != complexity
+                    or row.get("outcome") not in ("ok", "rework") or stamp is None
+                    or not 0 <= (now - stamp).total_seconds() <= window_days * 86400):
+                continue
+            finished[(key, attempt["rung"])] = (len(attempt["rounds"]), row["outcome"] == "rework")
+    stats = {}
+    for (_, rung_key), (rounds, rework) in finished.items():
+        st = stats.setdefault(rung_key, {"items": 0, "rounds": 0, "rework": 0, "escalations": 0})
+        st["items"] += 1
+        st["rounds"] += rounds
+        st["rework"] += rework
+    finished_refs = {key for key, _ in finished}
+    for key, rungs in away.items():
+        if key in finished_refs:
+            for rung_key in rungs:
+                if rung_key in stats:
+                    stats[rung_key]["escalations"] += 1
+    return stats

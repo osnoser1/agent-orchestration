@@ -43,9 +43,10 @@ Evaluate rated efforts in order (`none < low < medium < high < xhigh < max < ult
    3. **Weak score**: on T3+ work, a model with `confidence: low` or a best eligible rated score within the role's max effort less than 3 points above the tier floor sorts after the others; it stays a candidate.
    4. **Policy**: `ending` > `spend-first` > `normal` > `preserve`.
    5. **Sooner reset/renewal**: earliest future timestamp from `renews` (when `policy: ending`) or the model group's `resets_at` (when present) / provider `resets_at` / `resets` / `renews` (ISO time, date-only as end of day, or cadence `5h`/`daily`/`weekly`/`monthly`).
-   6. **Lower cost class**: `cheap` < `normal` < `expensive` < `emergency`.
-   7. **Lower effort** in the order above, then lower score.
-   8. **Direct catalog match** breaks a tie between offers for the same model in one provider pool. Discovery order breaks ties across pools.
+   6. **Measured cost (implementer)**: among rungs with at least `preferences.select.measured_cost.min_items` finished items (default `5`) at this complexity in the last `preferences.select.measured_cost.window_days` days (default `30`), compare review rounds per item, rework rate, then escalations per item. Set `preferences.select.measured_cost.enabled: false` to disable (default `true`). Rungs without enough history retain their existing positions.
+   7. **Lower cost class**: `cheap` < `normal` < `expensive` < `emergency`.
+   8. **Lower effort** in the order above, then lower score.
+   9. **Direct catalog match** breaks a tie between offers for the same model in one provider pool. Discovery order breaks ties across pools.
 
 **Pace and short resets**: use a [quota reading](assets-updates.md) from the current window with its reset still ahead. Count a `monthly` window from the same date in the previous month, capped at its last day. Over pace means at least 25% used and usage greater than 1.5 times the percentage elapsed. For a short quota reset, remaining offers must be same-family `preserve` pools that are over pace or lack pace data; the renewing offer must meet the same tier and constraints. A sampled window requires a `spend-first` renewing pool and over-pace remaining offers. A confirmed quota error counts for any policy without a matching sample. Queue only if all confirmed limits clear within 90 minutes. Retry two minutes after the last blocking reset.
 
