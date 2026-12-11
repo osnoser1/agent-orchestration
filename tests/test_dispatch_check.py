@@ -189,6 +189,9 @@ class DispatchCheckTests(unittest.TestCase):
         self.assertEqual(len(self.rows()), 1)
         raw["options"]["reasoningEffort"] = "high"
         self.assertIn("dispatch-check: ok", self.cli(*record, data=raw))
-        self.assertEqual([row["result"] for row in self.rows()], ["mismatch", "ok"])
+        mismatch, verified = self.rows()
+        self.assertEqual([mismatch["result"], verified["result"]], ["mismatch", "ok"])
+        self.assertNotIn("run_id", mismatch)
+        self.assertEqual((verified["run_id"], verified["effective"]), ("run-a", "pool-a:gpt-6-2-sol@high"))
         self.assets.write_text("preferences: {dispatch: {verify: off}}\n")
         self.assertTrue(self.cli(*record, data=raw).endswith("action: none; dispatch already recorded\n"))

@@ -145,6 +145,16 @@ def _followup_and_log_options(core, n, p):
             help="resume: also due as soon as the needed pool is usable again (quota waits)",
         )
         p.add_argument("--available")
+    if n == "handback":
+        p.add_argument("--report", metavar="FILE", required=True, help="final implementer report as UTF-8 text")
+        p.add_argument("--ref", required=True, help="reference used for the implementer's selection")
+        p.add_argument("--expect-pr", action="store_true", help="the brief required a pull request")
+        p.add_argument("--run-id", metavar="ID", help="worker turn ID if missing from the ledger")
+        p.add_argument("--effective", metavar="P:M@E", help="observed rung if missing from the ledger")
+        p.add_argument("--candidates", metavar="P:M,...", help="candidate pairs to pass to escalate as --available")
+        p.add_argument("--repo", help="canonical ledger repository name")
+        p.add_argument("--repo-dir", metavar="DIR", help="checkout for repository and ref resolution")
+        p.add_argument("--ledger", metavar="FILE")
     if n == "log":
         p.add_argument("--ledger", help=argparse.SUPPRESS)
         p.add_argument("--catalog", help=argparse.SUPPRESS)
