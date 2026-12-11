@@ -9,7 +9,7 @@ class IdentityNames(set):
 
 def matches_row(core, row, names, aliases):
     name = core._alias_repo(row.get("repo"), aliases)
-    return name in names or (not row.get("checkout_head") and name in getattr(names, "inferred", ()))
+    return name in names
 
 
 def alias_closure(aliases):
@@ -92,7 +92,7 @@ def checkout_identity(core, repo_dir, *, explicit, base_tip, item, aliases):
         infer(os.path.dirname(path) if os.path.basename(path).startswith(".") else path)
     revisions = ["HEAD"] + ([base_tip] if base_tip else [])
     try:
-        log = subprocess.run(["git", "log", "-G", "Repo-name", "--format=%H %P", *revisions,
+        log = subprocess.run(["git", "--no-replace-objects", "log", "-G", "Repo-name", "--format=%H %P", *revisions,
                               "--", ".agents/orchestration.md", "AGENTS.md"], cwd=repo_dir,
                              capture_output=True, text=True, check=False, env={**os.environ, "GIT_NO_LAZY_FETCH": "1"})
     except OSError:

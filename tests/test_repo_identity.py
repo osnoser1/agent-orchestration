@@ -71,7 +71,7 @@ class IdentityLandingTests(RetroWorkspace):
         rc, out = self.orch("land-check", "--repo", first, "--ref", "PR-79", "--risk", "low")
         self.assertEqual(rc, 0, out)
 
-    def test_declared_name_isolates_inferred_directory_and_remote_collisions(self):
+    def test_review_round_isolates_inferred_directory_and_remote_collisions(self):
         for variant in ("directory", "remote"):
             with self.subTest(variant=variant):
                 root = self.root / variant
@@ -101,6 +101,59 @@ class IdentityLandingTests(RetroWorkspace):
                 self.assertIn("round: 1/3", out)
                 rc, out = self.orch("land-check", "--repo", first, "--ref", ref, "--risk", "low", "--base", base)
                 self.assertEqual(rc, 0, out)
+
+    def test_review_round_ignores_legacy_inferred_name_collision(self):
+        import json
+
+        checkout = self.root / "a" / "web"
+        checkout.mkdir(parents=True)
+        self.git("init", "-q", cwd=checkout)
+        (checkout / "AGENTS.md").write_text("## Orchestration\n- Repo-name: alpha\n")
+        self.git("add", "AGENTS.md", cwd=checkout)
+        self.git("remote", "add", "origin", "https://example.invalid/org1/different.git", cwd=checkout)
+        base = self.review_commit(checkout, "base")
+        head = self.review_commit(checkout, "head")
+        legacy = {"event": "review-round", "repo": "web", "ref": "PR-legacy-collision",
+                  "result": "findings", "role": "reviewer", "finding_classes": ["security"]}
+        self.ledger.write_text("".join(json.dumps(legacy) + "\n" for _ in range(3)))
+        rc, out = self.orch("review-round", "--repo-dir", checkout, "--ref", "PR-legacy-collision",
+                            "--run-id", "ours", "--result", "findings", "--finding-class", "regression-vs-base",
+                            "--base", base, "--head", head, "--evidence", "unit:passed")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("round: 1/3", out)
+        self.assertNotIn("stop-and-redesign", out)
+
+    def test_inferred_name_holds_when_recorded_checkout_head_is_unreachable(self):
+        checkout = self.root / "web"
+        checkout.mkdir()
+        self.git("init", "-q", cwd=checkout)
+        policy = checkout / "AGENTS.md"
+        policy.write_text("## Orchestration\n- Repo-name: alpha\n")
+        self.git("add", "AGENTS.md", cwd=checkout)
+        self.review_commit(checkout, "main")
+        self.git("checkout", "-b", "feat", cwd=checkout)
+        policy.write_text("## Orchestration\n")
+        self.git("add", "AGENTS.md", cwd=checkout)
+        old_head = self.review_commit(checkout, "before amend")
+        rc, out = self.orch("review-round", "--repo-dir", checkout, "--ref", "PR-removed-name",
+                            "--run-id", "old", "--result", "findings", "--finding-class", "security")
+        self.assertEqual(rc, 0, out)
+        row = next(row for row in self.rows() if row.get("event") == "review-round")
+        self.assertEqual(row["checkout_head"], old_head)
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false",
+                 "-c", "core.hooksPath=/dev/null", "commit", "--amend", "-m", "amended", cwd=checkout)
+        clone = self.root / "fresh" / "web"
+        clone.parent.mkdir()
+        self.git("clone", "-q", "--no-local", str(checkout), str(clone), cwd=self.root)
+        self.git("symbolic-ref", "--delete", "refs/remotes/origin/HEAD", cwd=clone)
+        self.git("remote", "set-url", "origin", "https://example.invalid/org/web.git", cwd=clone)
+        rc, _ = orch._git(clone, "cat-file", "-e", old_head)
+        self.assertNotEqual(rc, 0)
+        for risk in ("low", "high"):
+            with self.subTest(risk=risk):
+                rc, out = self.orch("land-check", "--repo", clone, "--ref", "PR-removed-name", "--risk", risk)
+                self.assertEqual(rc, 3, out)
+                self.assertIn("review findings: old", out)
 
     def test_policy_history_preserves_unanchored_legacy_findings(self):
         import json
