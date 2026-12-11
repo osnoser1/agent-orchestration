@@ -70,3 +70,34 @@ class MalformedProviderFieldsTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0, output)
                 self.assertNotIn('dispatch example/', output)
                 self.assertNotIn('Traceback', output)
+
+    def test_failure_redirects_unreadable_provider_to_select(self):
+        cases = ('policy: []', 'policy: {a: 1}', 'groups: 5', 'groups: [{name: g, models: 5}]',
+                 'groups: [{name: g, models: [5]}]')
+        messages = ('InputValidationError: field is invalid', 'Rate limit reached on tokens per min (TPM)',
+                    'stop_reason: refusal')
+        for field in cases:
+            for message in messages:
+                with self.subTest(field=field, message=message), tempfile.TemporaryDirectory() as tmp:
+                    assets = Path(tmp) / 'assets.yaml'
+                    assets.write_text(f'providers:\n  - id: example\n    {field}\n')
+                    result = run_cli(ORCH, 'failure', message, '--provider', 'example', '--model', 'gpt-6.2-sol',
+                                     '--ref', 'item', '--role', 'implementer', '--assets', str(assets),
+                                     cwd=tmp, capture_output=True, text=True)
+                    output = result.stdout + result.stderr
+                    self.assertEqual(result.returncode, 0, output)
+                    self.assertIn('example', output)
+                    self.assertIn('check --assets', output)
+                    self.assertIn('select', output)
+                    self.assertNotIn('retry on the same provider', output)
+                    self.assertNotIn('retry once', output)
+
+    def test_failure_readable_provider_keeps_same_model_retry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            assets = Path(tmp) / 'assets.yaml'
+            assets.write_text('providers:\n  - id: example\n    policy: normal\n    groups: [{name: g, models: [gpt-6.2-sol]}]\n')
+            result = run_cli(ORCH, 'failure', 'InputValidationError: field is invalid', '--provider', 'example',
+                             '--model', 'gpt-6.2-sol', '--ref', 'item', '--role', 'implementer',
+                             '--assets', str(assets), cwd=tmp, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('action: retry once on the same model', result.stdout)

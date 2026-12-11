@@ -232,6 +232,19 @@ def _refusal_row_provider(row):
     return value if given is True or (given is None and value != "unknown") else None
 
 
+def _unreadable_provider(core, assets, provider):
+    pool = core._provider_config(assets, provider)
+    return bool(pool) and (('policy' in pool and not isinstance(pool['policy'], str))
+                           or core._sibling_module('orch_assets').unreadable_groups(pool))
+
+
+def _unreadable_provider_action(core, a, provider):
+    assets_path = core._opt_str(a, "assets") or core.def_assets()
+    core._action(f"provider {shlex.quote(provider)} has unreadable configuration; "
+                 f"run orch.py check --assets {shlex.quote(assets_path)}, then rerun orch.py select "
+                 "and log its new selection before dispatch")
+
+
 def _refusal_failure(core, a, path, repo_dir, assets, now, ref, evidence, family, write_friction, *, repo, role, capped):
     provider, run = core._opt_str(a, "provider"), core._opt_str(a, "run_id")
     if (provider is not None and not core.RUN_ID.fullmatch(provider)) or (run and not core.RUN_ID.fullmatch(run)):
@@ -300,6 +313,8 @@ def _refusal_failure(core, a, path, repo_dir, assets, now, ref, evidence, family
     if step == "stop":
         core._action(f"stop this task and report the refusals from {count} families to the owner with each provider and excerpt; "
                 "do not switch providers again")
+    elif step == "retry" and _unreadable_provider(core, assets, provider):
+        _unreadable_provider_action(core, a, provider)
     elif step == "retry":
         where = ("in a fresh child with a short brief, not in the blocked thread" if getattr(a, "long_running", False)
                  else "in the same thread")
@@ -449,7 +464,14 @@ def _failure_action(core, a, assets, ledger_path, repo, ref, text, cls, hit, res
     core._detail(f"retries: {n}/{MAX_RETRIES}")
     for note in core._capped(repo_notes):
         print(f"note: {note}")
-    if hit:
+    provider = core._opt_str(a, "provider")
+    if _unreadable_provider(core, assets, provider):
+        _failure_log_hint("failed", cls, repo, ref, role)
+        if n >= MAX_RETRIES:
+            _stop_retrying(ref)
+        else:
+            _unreadable_provider_action(core, a, provider)
+    elif hit:
         core._detail(f"known: {hit[1]}")
         _failure_log_hint("<ok|failed>", cls, repo, ref, role)
         print(f"action: {hit[2]}" + child_retry)
