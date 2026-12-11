@@ -5,6 +5,8 @@ import os
 import sys
 import unittest
 
+from pathlib import Path
+
 from tests._isolation import isolate_module
 from tests._landing_adapter_fixture import LandingAdapterFixture
 
@@ -24,13 +26,21 @@ import sys
 from urllib.parse import quote
 
 args = sys.argv[1:]
-assert args[:3] == ["api", "--hostname", "forge.example"]
-args = args[3:]
+rollup = ["pr", "view", "7", "--repo", "forge.example/team/example",
+          "--json", "headRefOid,statusCheckRollup"]
+if args != rollup:
+    assert args[:3] == ["api", "--hostname", "forge.example"]
+    args = args[3:]
 with Path("github-calls.jsonl").open("a") as calls:
     calls.write(json.dumps(args) + "\\n")
 path = Path("forge.json")
 state = json.loads(path.read_text())
-if args == ["repos/team/example/pulls/7"]:
+if args == rollup:
+    response = state["rollup"]
+    if response == "fail":
+        sys.exit(1)
+    print(json.dumps(response))
+elif args == ["repos/team/example/pulls/7"]:
     print(json.dumps(dict(number=7, state="open", draft=False,
                           base=dict(repo=dict(full_name="team/example"), sha=state["pr_base"], ref=state["base_ref"]),
                           head=dict(repo=dict(full_name="fork/example"), sha=state["head"]))))
@@ -50,6 +60,62 @@ else:
         self.env["PATH"] = str(self.root) + os.pathsep + self.env["PATH"]
         self.set_forge(pr_base=self.base)
         self.github_calls = self.root / "github-calls.jsonl"
+
+    def check_evidence(self, enabled):
+        Path(self.env["AGENT_ORCHESTRATION_ASSETS"]).write_text(
+            "preferences: {landing: {github_check_evidence: " + json.dumps(enabled) + "}}\n")
+
+    def rollup_calls(self):
+        return sum(json.loads(line)[:2] == ["pr", "view"]
+                   for line in self.github_calls.read_text().splitlines())
+
+    def test_check_evidence_disabled_by_default(self):
+        self.install_github_double()
+        options = ("--write-receipt", str(self.receipt))
+        default = self.github_gate(*options)
+        receipt = self.receipt.read_bytes()
+        self.check_evidence(False)
+        self.assertEqual(self.github_gate(*options), default)
+        self.assertEqual(self.receipt.read_bytes(), receipt)
+        self.assertEqual(self.rollup_calls(), 0)
+
+    def test_opted_in_rollup_uses_exact_head_once_and_keeps_failed_duplicates(self):
+        self.install_github_double()
+        self.check_evidence(True)
+        self.set_forge(pr_base=self.base, rollup={"headRefOid": self.head, "statusCheckRollup": [
+            {"name": "Unit", "conclusion": "SUCCESS"},
+            {"context": "Lint", "state": "SUCCESS"},
+            {"name": "Lint", "conclusion": "FAILURE"},
+            {"name": "Optional", "conclusion": "SKIPPED"},
+            {"name": "In progress", "status": "IN_PROGRESS", "conclusion": ""},
+        ]})
+        out = self.github_gate("--write-receipt", str(self.receipt))
+        self.assertIn(f"CI at {self.head}: passed: Unit; failed: Lint; skipped: Optional", out)
+        self.assertEqual(self.rollup_calls(), 1)
+        self.github_gate("--receipt", str(self.receipt), "--operation", "merge")
+        self.assertEqual(self.rollup_calls(), 2)
+
+    def test_unavailable_rollup_does_not_change_decision_or_receipt(self):
+        self.install_github_double()
+        options = ("--write-receipt", str(self.receipt))
+        default = self.github_gate(*options)
+        receipt = self.receipt.read_bytes()
+        self.check_evidence(True)
+        cases = [
+            ({"headRefOid": self.base, "statusCheckRollup": []}, f"stale head {self.base}"),
+            ("fail", "gh exit 1"),
+            ({"headRefOid": self.head, "statusCheckRollup": {}}, "invalid gh check response"),
+        ]
+        for response, reason in cases:
+            with self.subTest(reason=reason):
+                self.set_forge(pr_base=self.base, rollup=response)
+                out = self.github_gate(*options)
+                [advisory] = [line for line in out.splitlines() if line.startswith("advisory: GitHub CI")]
+                self.assertIn(self.ref, advisory)
+                self.assertIn(reason, advisory)
+                self.assertEqual(out.replace(advisory + "\n", ""), default)
+                self.assertEqual(self.receipt.read_bytes(), receipt)
+        self.assertEqual(self.rollup_calls(), len(cases))
 
     def test_github_direct_merge_reads_the_exact_base_ref_in_the_base_repo(self):
         self.install_github_double()
@@ -82,9 +148,10 @@ else:
     def test_github_native_queue_is_refused_before_writes(self):
         self.install_github_double()
         self.github_gate("--write-receipt", str(self.receipt))
+        self.check_evidence(True)
         self.assertIn("direct merge only", self.github_gate("--receipt", str(self.receipt), "--operation", "queue", rc=3))
         self.assertNotIn('"PUT"', self.github_calls.read_text())
-        self.assertNotIn('"graphql"', self.github_calls.read_text())
+        self.assertEqual(self.rollup_calls(), 0)
 
     def test_github_rejects_unverified_configured_signal_at_preflight_and_merge(self):
         self.install_github_double()

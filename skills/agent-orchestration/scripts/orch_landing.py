@@ -1,12 +1,80 @@
 """GitHub transport for the forge-neutral land-check adapter protocol."""
 
 import json
+import os
 import re
 import subprocess
 from urllib.parse import quote
 
 
 _TARGET = re.compile(r"([a-zA-Z0-9][a-zA-Z0-9.-]*)/([\w.-]+/[\w.-]+)#([1-9][0-9]*)", re.ASCII)
+
+
+_CHECK_STATUS = {
+    "SUCCESS": "passed",
+    "NEUTRAL": "skipped",
+    "SKIPPED": "skipped",
+    "ACTION_REQUIRED": "failed",
+    "CANCELLED": "failed",
+    "ERROR": "failed",
+    "FAILURE": "failed",
+    "STALE": "failed",
+    "STARTUP_FAILURE": "failed",
+    "TIMED_OUT": "failed",
+    "EXPECTED": "pending",
+    "PENDING": "pending",
+    "": "pending",
+    None: "pending",
+}
+_CHECK_PRIORITY = {"passed": 0, "skipped": 1, "pending": 2, "failed": 3}
+
+
+def _normalize_checks(runs):
+    if not isinstance(runs, list):
+        raise TypeError("expected a GitHub check list")
+    checks = {}
+    for run in runs:
+        name = run.get("name") or run.get("context")
+        if not isinstance(name, str) or not name.strip() or not name.isprintable():
+            raise ValueError("invalid check name")
+        status = _CHECK_STATUS[run.get("conclusion") if run.get("name") else run.get("state")]
+        required = run.get("isRequired")
+        check = {"name": name, "status": status}
+        if previous := checks.get(name):
+            if _CHECK_PRIORITY[previous["status"]] > _CHECK_PRIORITY[status]:
+                check["status"] = previous["status"]
+            prior_required = previous.get("required")
+            required = True if prior_required is True or required is True else (
+                False if prior_required is False and required is False else None)
+        if isinstance(required, bool):
+            check["required"] = required
+        checks[name] = check
+    return [checks[name] for name in sorted(checks)]
+
+
+def github_check_evidence(item, head):
+    try:
+        result = subprocess.run(
+            ["gh", "pr", "view", item.item_id, "--repo", item.repo,
+             "--json", "headRefOid,statusCheckRollup"],
+            capture_output=True, check=True, encoding="utf-8", timeout=15,
+            env={**os.environ, "GH_PROMPT_DISABLED": "1"},
+        )
+        data = json.loads(result.stdout)
+        actual = data["headRefOid"]
+        if not isinstance(actual, str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", actual):
+            return [], "invalid PR head"
+        if actual != head:
+            return [], f"stale head {actual}"
+        return _normalize_checks(data["statusCheckRollup"]), None
+    except subprocess.CalledProcessError as exc:
+        return [], f"gh exit {exc.returncode}"
+    except subprocess.TimeoutExpired as exc:
+        return [], f"gh timed out after {exc.timeout} seconds"
+    except OSError as exc:
+        return [], f"cannot run gh: {exc.strerror}"
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return [], "invalid gh check response"
 
 
 def _gh(host, *args):

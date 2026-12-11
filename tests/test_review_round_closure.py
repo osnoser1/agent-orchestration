@@ -114,8 +114,8 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
     def test_github_checks_use_only_success_from_the_review_head(self):
         data = {"headRefOid": self.head, "statusCheckRollup": [
             {"name": "Unit tests", "conclusion": "SUCCESS"},
-            {"context": "Build", "state": "SUCCESS"},
-            {"name": "Integration tests", "conclusion": "SKIPPED"},
+            {"context": "Build", "state": "SUCCESS", "isRequired": True},
+            {"name": "Integration tests", "conclusion": "SKIPPED", "isRequired": False},
             {"context": "Lint", "state": "FAILURE"},
             {"name": "Lint", "conclusion": "SUCCESS"},
             {"name": "Unknown", "conclusion": "SUCCESS"},
@@ -123,17 +123,25 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
             {"name": "Unit tests", "conclusion": "SUCCESS"},
         ]}
         item = orch.ForgeItem("github.com/example/project", "42")
-        with mock.patch.object(orch._review_rounds.subprocess, "run") as gh:
+        adapter = orch._sibling_module("orch_landing")
+        with mock.patch.object(adapter.subprocess, "run") as gh:
             gh.return_value.stdout = json.dumps(data)
             read = orch._review_rounds._passed_github_checks
-            self.assertEqual(read(item, self.head), (["Build", "Unit tests"], None))
-            self.assertEqual(read(item, self.base), ([], f"stale head {self.head}"))
+            self.assertEqual(read(orch, item, self.head), (["Build", "Unit tests"], None))
+            self.assertEqual(adapter.github_check_evidence(item, self.head), ([
+                {"name": "Build", "status": "passed", "required": True},
+                {"name": "Integration tests", "status": "skipped", "required": False},
+                {"name": "Lint", "status": "failed"},
+                {"name": "Unit tests", "status": "passed"},
+                {"name": "Unknown", "status": "pending"},
+            ], None))
+            self.assertEqual(read(orch, item, self.base), ([], f"stale head {self.head}"))
             gh.return_value.stdout = json.dumps({"headRefOid": self.head, "statusCheckRollup": []})
-            self.assertEqual(read(item, self.head), ([], None))
+            self.assertEqual(read(orch, item, self.head), ([], None))
             gh.side_effect = subprocess.CalledProcessError(1, "gh")
-            self.assertEqual(read(item, self.head), ([], "gh exit 1"))
+            self.assertEqual(read(orch, item, self.head), ([], "gh exit 1"))
             gh.side_effect = subprocess.TimeoutExpired("gh", 15)
-            self.assertEqual(read(item, self.head), ([], "gh timed out after 15 seconds"))
+            self.assertEqual(read(orch, item, self.head), ([], "gh timed out after 15 seconds"))
 
     def test_round_one_follow_ups_allow_landing(self):
         self.scope()

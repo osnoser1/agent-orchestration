@@ -7,7 +7,6 @@ import os
 import re
 import subprocess
 from hashlib import sha256
-from importlib.util import module_from_spec, spec_from_file_location
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -202,9 +201,7 @@ def _landing_forge_call(core, a, operation, current=None, *, attestation=None):
         except (OSError, ValueError):
             raise ValueError("supply a readable --forge-state JSON file") from None
     elif a.adapter == "github":
-        spec = spec_from_file_location("orch_landing", os.path.join(core.HERE, "orch_landing.py"))
-        module = module_from_spec(spec)
-        spec.loader.exec_module(module)
+        module = core._sibling_module("orch_landing")
         current = module.github_landing(request, a.merge_method or DEFAULT_GITHUB_MERGE_METHOD)
     else:
         try:
