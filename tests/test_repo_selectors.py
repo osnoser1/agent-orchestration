@@ -108,7 +108,7 @@ class RepoSelectorTests(unittest.TestCase):
                         self.assertEqual(result.stdout, "")
                         corrected = result.stderr.splitlines()[-1].removeprefix("action: " if command == "land-check" else "corrected example: ")
                         self.assertEqual(shlex.split(corrected),
-                                         ["python3", str(ORCH), *args, *(["--repo-name", bad] if command == "land-check" and option == "--repo" else []), "--repo-dir", "<checkout>"])
+                                         ["python3", str(ORCH), *args, *(["--repo-name", bad] if command == "land-check" and option == "--repo" and "--repo-name" not in arguments else []), "--repo-dir", "<checkout>"])
                         self.assertEqual(ledger.read_bytes(), b'{"event":"friction"}\n')
                         self.assertEqual(list(root.iterdir()), [ledger])
 
@@ -260,6 +260,15 @@ class RepoSelectorTests(unittest.TestCase):
             self.assertEqual(result.returncode, 2, result.stderr)
             command = shlex.split(result.stderr.split("action: ", 1)[1].splitlines()[0])[2:]
             self.assertEqual(command, [*args[:7], "--repo-name", "other-name", "--repo-dir", "<checkout>", *args[9:]])
+
+    def test_landing_recovery_keeps_explicit_repository_name(self):
+        with tempfile.TemporaryDirectory() as directory:
+            env = behaviour.fixture_env(Path(directory))
+            args = ["land-check", "--ref", "PR-42", "--risk", "low", "--repo-name", "Named", "--repo", "nodir"]
+            result = run_cli(ORCH, *args, cwd=directory, env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            command = shlex.split(result.stderr.split("action: ", 1)[1].splitlines()[0])[2:]
+            self.assertEqual(command, [*args[:-2], "--repo-dir", "<checkout>"])
 
     def test_legacy_abbreviation_and_last_option_win(self):
         with tempfile.TemporaryDirectory() as directory:

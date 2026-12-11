@@ -169,7 +169,7 @@ class _ArgumentParser(argparse.ArgumentParser):
                 selectors.append((index, end, flag, value))
         index, end, flag, value = selectors[-1]
         replacement = ["--repo-dir", "<checkout>"]
-        if for_landing and flag == "--repo":
+        if for_landing and flag == "--repo" and getattr(parsed, "repo_name", None) is None:
             replacement = ["--repo-name", value, *replacement]
         corrected = [*self._input_args[:index], *replacement, *self._input_args[end:]]
         parent_args = self._parent_parser._input_args
