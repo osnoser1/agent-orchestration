@@ -317,18 +317,19 @@ def _escalation_repo(core, a, aliases):
 
 
 def _status_handback_action(core, a, inputs, assets, ledger_path, now, ref):
-    repo = _escalation_repo(core, a, core._repo_aliases(assets))
     policy = core._sibling_module("orch_dispatch_select")
     limit, hours = policy.early_handback_settings(core, assets)
+    if not limit:
+        return None
+    repo = _escalation_repo(core, a, core._repo_aliases(assets))
     counts = core._early_handbacks(ledger_path, inputs.resolve, now, hours, repo=repo, ref=ref)
     count = counts.get(core._handback_rung(inputs.resolve, inputs.here), 0)
     if not count:
         return None
     if not policy.handback_limit_reached(count, limit):
-        continuation = f"{policy.handback_continuation(count, limit)} on {inputs.here}"
-        if limit:
-            continuation += "; if it hands back early again, log the continued turn with a new --run-id and rerun escalate"
-        return continuation
+        continuation = policy.handback_continuation(count, limit)
+        return (f"{continuation} on {inputs.here}; if it hands back early again, "
+                "log the continued turn with a new --run-id and rerun escalate")
     if any(pair != inputs.cur_offer for pair in inputs.avail):
         return f"remove {inputs.cur_offer} from --available and rerun select --role implementer for the next candidate"
     return None
@@ -389,7 +390,7 @@ def escalate_cmd(core, a):
     cross_role = {"implementer": ("coordination", "implementer"), "reviewer": ("coordination",), "orchestrator": ("complexity", "risk", "implementer")}
     ignored = [f"--{k}" for k in cross_role[role] if (core._opt_int(a, k) is not None if k == "coordination" else core._opt_str(a, k))]
     if ignored:
-        print(f"advisory: ignored for --role {role}: {', '.join(ignored)}")
+        print(f"note: ignored for --role {role}: {', '.join(ignored)}")
 
     oprefs, eprefs = core._orchestrator_prefs(assets)[0], core._escalation_prefs(assets)
     threshold = oprefs["unflagged_findings"] if role == "orchestrator" else eprefs["findings"]

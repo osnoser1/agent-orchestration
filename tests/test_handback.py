@@ -119,7 +119,7 @@ class HandbackTests(RetroWorkspace):
         self.assertEqual(self.rows()[-1]["provider"], "pool-b")
         self.assertEqual(self.rows()[-1]["effective"], "pool-b:claude-sonnet-5-5@low")
 
-    def test_commands_agree_on_the_recent_handback_limit(self):
+    def test_commands_apply_the_recent_handback_limit(self):
         available = ("--available", self.candidates)
         rung = self.rung.replace("@medium", "@high")
         selection = ("select", "--role", "implementer", "--complexity", "standard", "--risk", "low")
@@ -136,7 +136,7 @@ class HandbackTests(RetroWorkspace):
                 limit_setting = "" if limit == 2 else f", early_handback_limit: {limit}"
                 self.assets.write_text(
                     "providers: [{id: pool-a, policy: spend-first}, {id: pool-b, policy: preserve}]\n"
-                    f"preferences: {{select: {{early_handback_window_hours: 1{limit_setting}}}}}\n",
+                    f"preferences: {{select: {{early_handback_window_hours: 1{limit_setting}}}, escalation: {{max: 3}}}}\n",
                     encoding="utf-8",
                 )
                 self.select("expired", effort="high")
@@ -155,9 +155,13 @@ class HandbackTests(RetroWorkspace):
                         self.assertTrue(handback.startswith("orch.py escalate "), handback)
                         self.assertTrue(selected.startswith("dispatch pool-b/"), selected)
                         self.assertIn("rerun select --role implementer", escalated)
+                        continue
+                    self.assertTrue(handback.startswith(f"{prefix} on {rung}"), handback)
+                    self.assertTrue(selected.startswith("dispatch pool-a/"), selected)
+                    if limit == 0:
+                        self.assertTrue(escalated.startswith("switch the implementer in place"), escalated)
+                        self.assertEqual(self.rows()[-1]["event"], "escalate")
                     else:
-                        self.assertTrue(handback.startswith(f"{prefix} on {rung}"), handback)
-                        self.assertTrue(selected.startswith("dispatch pool-a/"), selected)
                         self.assertTrue(escalated.startswith(f"{prefix} on pool-a/claude-sonnet-5-5 @ high"), escalated)
 
     def test_attribution_excludes_old_selections_and_dispatches(self):
