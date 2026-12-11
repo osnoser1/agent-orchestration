@@ -3,8 +3,8 @@
 import json
 import shlex
 
-from tests._isolation import isolate_module
-from tests.test_retro_stack import NOW, RetroWorkspace
+from tests._isolation import isolate_module, run_cli
+from tests.test_retro_stack import NOW, ORCH, RetroWorkspace
 
 setUpModule = isolate_module
 
@@ -49,18 +49,27 @@ class HandbackTests(RetroWorkspace):
             ("PR https://forge.example/team/repo/pull/17", True, "unknown"),
             ("PR https://forge.example/team/repo/-/merge_requests/17", True, "unknown"),
             ("Commit 123abcd", True, "unknown"),
+            ("Commit SHA: abc1234", True, "unknown"),
+            ("Committed as ABC1234", True, "unknown"),
+            ("HEAD is now abc1234", True, "unknown"),
+            ("Changes are in abc1234", True, "unknown"),
+            ("Bounded by non-hex letters: gabc1234g", True, "unknown"),
+            ("Commit " + "a" * 39 + "1", True, "unknown"),
             ("HEAD: deadbeef1", True, "unknown"),
             ("Pushed commit deadbeef1", True, "unknown"),
             ("PR https://forge.example/team/repo/pull/17, head deadbeef1", True, "unknown"),
             ("Pushed 1258037 bytes", True, "incomplete"),
             ("Date: 20261211", True, "incomplete"),
-            ("UUID: b0a020d9-e88c-4f6e-b1c7-f2df85301cca", True, "incomplete"),
+            ("UUID: b0a020d9-e88c-4f6e-b1c7-f2df85301cca", True, "unknown"),
             ("pid 1234567", True, "incomplete"),
-            ("Trace deadbeef1", True, "incomplete"),
+            ("Trace deadbeef1", True, "unknown"),
             ("commit: abc was reverted", True, "incomplete"),
-            ("commit: deadbeef1 was reverted", True, "incomplete"),
-            ("PR https://forge.example/foreign/repo/pull/17, head deadbeef1", True, "incomplete"),
-            ("Commit " + "a" * 40, True, "unknown"),
+            ("commit: deadbeef1 was reverted", True, "unknown"),
+            ("PR https://forge.example/foreign/repo/pull/17", True, "incomplete"),
+            ("PR https://forge.example/foreign/repo/pull/17, head deadbeef1", True, "unknown"),
+            ("Commit abc123", True, "incomplete"),
+            ("Commit " + "a" * 40, True, "incomplete"),
+            ("Commit " + "a" * 40 + "1", True, "incomplete"),
         )
         for report, expect_pr, expected in cases:
             with self.subTest(report=report, expect_pr=expect_pr):
@@ -68,10 +77,19 @@ class HandbackTests(RetroWorkspace):
                 self.assertIn(f"handback: {expected}\n", out)
         self.assertFalse(self.ledger.exists())
 
+    def test_repeated_url_prefixes_in_a_long_report_finish_quickly(self):
+        # The old search scanned the remaining line at each of these 25,000 prefixes.
+        self.report.write_text("http://a/" * 25_000, encoding="utf-8")
+        result = run_cli(ORCH, "handback", "--ref", "task", "--report", str(self.report),
+                         "--expect-pr", "--assets", str(self.assets), "--now", NOW,
+                         cwd=self.root, capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("handback: incomplete", result.stdout)
+
     def test_records_selection_and_continued_turn_then_escalates(self):
         self.select("first")
         _, action = self.handback("Partial changes", "--expect-pr")
-        self.assertIn(f"continue once on {self.rung}", action)
+        self.assertIn(f"continue (1 of 2) on {self.rung}", action)
         _, action = self.handback("STATUS: INCOMPLETE\nPR https://forge.example/team/repo/pull/17",
                                   "--run-id", "second", "--effective", self.rung)
         command = shlex.split(action)
@@ -102,13 +120,19 @@ class HandbackTests(RetroWorkspace):
         self.assertEqual(self.rows()[-1]["effective"], "pool-b:claude-sonnet-5-5@low")
 
     def test_limit_controls_when_incomplete_reports_offer_escalation(self):
-        for limit in (0, 1, 3):
+        cases = (
+            (0, ("continue on", "continue on")),
+            (1, ("orch.py escalate",)),
+            (3, ("continue (1 of 3)", "continue (2 of 3)", "orch.py escalate")),
+        )
+        for limit, prefixes in cases:
             with self.subTest(limit=limit):
                 self.ledger.unlink(missing_ok=True)
                 self.assets.write_text(f"preferences: {{select: {{early_handback_limit: {limit}}}}}\n")
-                self.select(f"turn-{limit}")
-                _, action = self.handback("STATUS: INCOMPLETE")
-                self.assertTrue(action.startswith("orch.py escalate" if limit == 1 else "continue once"), action)
+                for count, prefix in enumerate(prefixes, 1):
+                    self.select(f"turn-{count}")
+                    _, action = self.handback("STATUS: INCOMPLETE")
+                    self.assertTrue(action.startswith(prefix), action)
 
     def test_attribution_excludes_old_selections_and_dispatches(self):
         self.assets.write_text("preferences: {select: {early_handback_window_hours: 1}}\n")
@@ -151,7 +175,7 @@ class HandbackTests(RetroWorkspace):
         self.handback("STATUS: BLOCKED")
         _, action = self.handback("STATUS: INCOMPLETE", "--run-id", "second", "--effective", self.rung,
                                   now="2026-11-20T23:00:00Z")
-        self.assertTrue(action.startswith("continue once"), action)
+        self.assertTrue(action.startswith("continue (1 of 2)"), action)
 
     def test_disabled_auto_recording_prints_runnable_command(self):
         with self.assets.open("a", encoding="utf-8") as assets:
@@ -170,7 +194,7 @@ class HandbackTests(RetroWorkspace):
         self.assertIn("--run-id '<run-id>' --effective '<provider:model@effort>'", action)
         self.assertEqual(len(self.rows()), 2)
         _, action = self.handback("STATUS: INCOMPLETE", "--run-id", "parallel")
-        self.assertTrue(action.startswith("continue once"), action)
+        self.assertTrue(action.startswith("continue (1 of 2)"), action)
         self.assertEqual(self.rows()[-1]["run_id"], "parallel")
 
     def dispatch(self, run):
@@ -182,7 +206,7 @@ class HandbackTests(RetroWorkspace):
         self.select(ref="task")
         self.dispatch("dispatched")
         _, action = self.handback("STATUS: INCOMPLETE")
-        self.assertTrue(action.startswith("continue once"), action)
+        self.assertTrue(action.startswith("continue (1 of 2)"), action)
         self.assertEqual(self.rows()[-1]["run_id"], "dispatched")
 
     def test_verified_managed_dispatch_binds_its_run_to_the_selection(self):
@@ -202,7 +226,7 @@ class HandbackTests(RetroWorkspace):
         self.assertEqual(rc, 0, out)
         self.assertIn("dispatch-check: ok", out)
         _, action = self.handback("STATUS: INCOMPLETE")
-        self.assertTrue(action.startswith("continue once"), action)
+        self.assertTrue(action.startswith("continue (1 of 2)"), action)
         self.assertEqual(self.rows()[-1]["run_id"], "run-a")
 
     def test_log_corrects_all_missing_flags_in_one_action(self):

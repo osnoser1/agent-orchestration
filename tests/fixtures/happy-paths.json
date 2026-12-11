@@ -27,7 +27,7 @@
           {"orch": ["item", "lifecycle", "shopping-example.md", "--event-file", "search-milestone.json", "--now", "2026-11-20T21:00:00Z"], "response": "action: run the listed report commands"}
         ],
         "implementer-handback": [
-          {"orch": ["handback", "--ref", "api", "--repo", "example", "--report", "incomplete-handback.txt", "--ledger", "handback-selection.jsonl", "--assets", "pools.yaml", "--catalog", "catalog.yaml", "--now", "2026-11-20T21:00:00Z"], "response": "action: continue once on pool-a:engine-a@medium for api; submit the next report with its distinct --run-id"}
+          {"orch": ["handback", "--ref", "api", "--repo", "example", "--report", "incomplete-handback.txt", "--ledger", "handback-selection.jsonl", "--assets", "pools.yaml", "--catalog", "catalog.yaml", "--now", "2026-11-20T21:00:00Z"], "response": "action: continue (1 of 2) on pool-a:engine-a@medium for api; submit the next report with its distinct --run-id"}
         ],
         "item-update": [
           {"orch": ["item", "happy-path-plan.md", "api", "--state", "review", "--ref", "#42"], "response": "action: none"}

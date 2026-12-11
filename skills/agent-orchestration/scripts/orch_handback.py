@@ -4,11 +4,10 @@ import re
 from pathlib import Path
 
 _STATUS = re.compile(r"STATUS: (DONE|BLOCKED|INCOMPLETE|ESCALATE)(?:\s+.*)?")
-_PR = re.compile(r"https?://(?P<repo>[^\s<>/]+/[^\s<>]+?)/(?:-\/)?"
-                 r"(?:pull|pulls|merge_requests|pull-requests|pullrequest)/[1-9][0-9]*(?![\w-])", re.I)
-_SHA = re.compile(r"\b(?:head|commit|pushed)\b(?:[ :\t=]+(?:commit[ :\t=]+)?)"
-                  r"`?([0-9a-f]{7,40})(?![\w-]|[ \t]+(?:bytes?|[kmgt]i?b)\b)", re.I)
-_RETRACTED = re.compile(r"\b(?:revert(?:ed|ing|s)?|rollback|rolled back|not|never|unpushed|failed)\b", re.I)
+# Bound URL matching and stop the path at a colon so a repeated scheme cannot extend it.
+_PR = re.compile(r"https?://(?P<repo>[^\s<>/?#]{1,255}/[^\s<>:?#]{1,1024}?)/(?:-/)?"
+                 r"(?:pull|pulls|merge_requests|pull-requests|pullrequest)/[1-9][0-9]{0,18}(?![\w-])", re.I)
+_SHA = re.compile(r"(?<![0-9a-f])(?=[0-9a-f]{0,39}[a-f])(?=[0-9a-f]{0,39}[0-9])[0-9a-f]{7,40}(?![0-9a-f])", re.I)
 
 
 def _report_status(report):
@@ -30,16 +29,7 @@ def _repo_matches(url_repo, expected):
 
 
 def _has_delivery(report, expected_repo):
-    for line in report.splitlines():
-        prs = list(_PR.finditer(line))
-        if prs:
-            if any(_repo_matches(pr["repo"], expected_repo) for pr in prs):
-                return True
-            # The head on a standard PR handback line belongs to the linked repository.
-            continue
-        if _SHA.search(line) and not _RETRACTED.search(line):
-            return True
-    return False
+    return bool(_SHA.search(report)) or any(_repo_matches(pr["repo"], expected_repo) for pr in _PR.finditer(report))
 
 
 def classify(report, expect_pr, expected_repo=None):
@@ -274,9 +264,14 @@ def handback_cmd(core, a):
     resolver = core._catalog_model_resolver(catalog)
     limit = core._process_option({}, "early_handback_limit", core._preference(assets, "select.early_handback_limit"),
                                  core._sibling_module("orch_dispatch_select").EARLY_HANDBACK_LIMIT, core._NONNEGATIVE_INT)
-    counts = core._early_handbacks(path, resolver, now, hours, repo=repo, ref=core._ledger_ref_key(ref))
-    if not limit or counts.get(core._handback_rung(resolver, effective), 0) < limit:
-        core._action(f"continue once on {effective} for {ref}; submit the next report with its distinct --run-id")
-    else:
-        core._action(escalate)
+    continuation = "continue"
+    if limit:
+        counts = core._early_handbacks(path, resolver, now, hours, repo=repo, ref=core._ledger_ref_key(ref))
+        count = counts.get(core._handback_rung(resolver, effective), 0)
+        if count >= limit:
+            core._action(escalate)
+            return 0
+        if limit > 1:
+            continuation += f" ({count} of {limit})"
+    core._action(f"{continuation} on {effective} for {ref}; submit the next report with its distinct --run-id")
     return 0
