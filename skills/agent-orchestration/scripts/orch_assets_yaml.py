@@ -3,18 +3,31 @@
 import re
 
 
-def _strip(line):
-    out, q = [], None
-    for i, c in enumerate(line):
+def _unquoted(s):
+    q, i = None, 0
+    while i < len(s):
+        c = s[i]
+        if q == "'" and c == "'" and i + 1 < len(s) and s[i + 1] == "'":
+            i += 2
+            continue
+        if q == '"' and c == "\\":
+            i += 2
+            continue
         if q:
             if c == q:
                 q = None
-        elif c in "\"'" and (i == 0 or line[i - 1] in " [{,:"):
+        elif c in "\"'" and (i == 0 or s[i - 1].isspace() or s[i - 1] in "[{,:"):
             q = c
-        elif c == "#" and (i == 0 or line[i - 1] == " "):
-            break
-        out.append(c)
-    return "".join(out).rstrip()
+        else:
+            yield i, c
+        i += 1
+
+
+def _strip(line):
+    for i, c in _unquoted(line):
+        if c == "#" and (i == 0 or line[i - 1].isspace()):
+            return line[:i].rstrip()
+    return line.rstrip()
 
 
 def _scalar(s):
@@ -33,40 +46,23 @@ def _scalar(s):
 
 
 def _split(s):
-    parts, depth, cur, q = [], 0, "", None
-    for c in s:
-        if q:
-            cur += c
-            if c == q:
-                q = None
-        elif c in "\"'":
-            q = c
-            cur += c
-        elif c in "[{":
+    parts, depth, start = [], 0, 0
+    for i, c in _unquoted(s):
+        if c in "[{":
             depth += 1
-            cur += c
         elif c in "]}":
             depth -= 1
-            cur += c
         elif c == "," and depth == 0:
-            parts.append(cur)
-            cur = ""
-        else:
-            cur += c
-    if cur.strip():
-        parts.append(cur)
+            parts.append(s[start:i])
+            start = i + 1
+    if s[start:].strip():
+        parts.append(s[start:])
     return parts
 
 
 def _split_kv(p):
-    q = None
-    for i, c in enumerate(p):
-        if q:
-            if c == q:
-                q = None
-        elif c in "\"'":
-            q = c
-        elif c == ":":
+    for i, c in _unquoted(p):
+        if c == ":":
             return p[:i], p[i + 1 :]
     return p, ""
 
@@ -81,8 +77,20 @@ def _yaml_duplicate(mapping, key, path, diagnostics):
         diagnostics.append(("duplicate key", path))
 
 
+def _flow_item(s, path, diagnostics):
+    s = s.strip()
+    content = re.sub(r"^(?:(?:&\S+|!\S+)\s+)+", "", s)
+    if not content.startswith(("[", "{")):
+        key, value = _split_kv(s)
+        if key != s and key.strip() and (not value or value[0].isspace()):
+            key = _unquote_key(key)
+            return {key: _value(value, (*path, key), diagnostics)}
+    return _value(s, path, diagnostics)
+
+
 def _value(s, path=(), diagnostics=None):
     s = s.strip()
+    s = re.sub(r"^(?:(?:&\S+|!\S+)\s+)+(?=[\[{])", "", s)
     if s.startswith("{") and s.endswith("}"):
         d = {}
         for p in _split(s[1:-1]):
@@ -93,7 +101,7 @@ def _value(s, path=(), diagnostics=None):
             d[key] = _value(v, child, diagnostics)
         return d
     if s.startswith("[") and s.endswith("]"):
-        return [_value(p, (*path, index), diagnostics) for index, p in enumerate(_split(s[1:-1]))]
+        return [_flow_item(p, (*path, index), diagnostics) for index, p in enumerate(_split(s[1:-1]))]
     return _scalar(s)
 
 
@@ -138,6 +146,69 @@ def _diagnose_split_key(lines, index, indent, path, diagnostics):
         diagnostics.append(("split key", (*path, content)))
 
 
+def _flow_value(content):
+    body = content.removeprefix("- ").strip()
+    candidate = re.sub(r"^(?:(?:&\S+|!\S+)\s+)+", "", body)
+    if candidate.startswith(("[", "{")):
+        return candidate
+    _, value = _split_kv(body)
+    return re.sub(r"^(?:(?:&\S+|!\S+)\s+)+", "", value.strip())
+
+
+def _flow_balance(value):
+    stack = []
+    for i, c in _unquoted(value):
+        if c in "[{":
+            stack.append(c)
+        elif c in "]}":
+            if not stack or stack.pop() != {']': '[', '}': '{'}[c]:
+                return None
+            if not stack and value[i + 1:].strip():
+                return None
+    return stack
+
+
+def _own_line_flow(content, opening):
+    return content.lstrip().startswith((opening, "&", "!")) and _flow_value(content).startswith(opening)
+
+
+def _block_flow(content, index, path, diagnostics, line_number):
+    if _own_line_flow(content, "["):
+        return _value(content, path, diagnostics), index + 1
+    if _own_line_flow(content, "{"):
+        if diagnostics is not None:
+            diagnostics.append(("unsupported flow map", (*path, f"line {line_number}")))
+        return _value(content, path, diagnostics), index + 1
+    return None
+
+
+def _join_flow_lines(lines, line_numbers, tabbed):
+    i = 0
+    while i < len(lines):
+        indent, content = lines[i]
+        flow = _flow_value(content)
+        balance = _flow_balance(flow) if flow.startswith(("[", "{")) else None
+        if balance:
+            combined, end = content, i + 1
+            while end < len(lines) and lines[end][0] > indent:
+                if end in tabbed:
+                    break
+                combined += " " + lines[end][1]
+                balance = _flow_balance(_flow_value(combined))
+                if balance is None:
+                    break
+                if not balance:
+                    lines[i] = (indent, combined)
+                    del lines[i + 1:end + 1]
+                    del line_numbers[i + 1:end + 1]
+                    removed = end - i
+                    tabbed = {n if n <= i else n - removed for n in tabbed if n <= i or n > end}
+                    break
+                end += 1
+        i += 1
+    return tabbed
+
+
 def parse_assets_yaml(text, *, diagnostics=None):
     lines = []
     tabbed, ignored, line_numbers = set(), {}, []
@@ -150,12 +221,12 @@ def parse_assets_yaml(text, *, diagnostics=None):
             lines.append((len(line) - len(line.lstrip(" ")), content))
             line_numbers.append(line_number)
 
+    tabbed = _join_flow_lines(lines, line_numbers, tabbed)
+
     def block(i, ind, path):
         _diagnose_split_key(lines, i, ind, path, diagnostics)
-        if lines[i][1].startswith("{"):
-            if diagnostics is not None:
-                diagnostics.append(("unsupported flow map", (*path, f"line {line_numbers[i]}")))
-            return _value(lines[i][1], path, diagnostics), i + 1
+        if flow := _block_flow(lines[i][1], i, path, diagnostics, line_numbers[i]):
+            return flow
         if lines[i][1].startswith("- "):
             res = []
             while i < len(lines) and lines[i][0] == ind and lines[i][1].startswith("- "):

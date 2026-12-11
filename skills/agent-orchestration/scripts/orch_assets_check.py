@@ -154,9 +154,18 @@ def _diagnostic_subtree(assets, path):
     return value
 
 
+def _nested_overlay_contains_retro(value, key):
+    if isinstance(value, dict):
+        return ((key in value and _contains_retro_setting(value[key]))
+                or any(_nested_overlay_contains_retro(child, key) for child in value.values()))
+    if isinstance(value, list):
+        return any(_nested_overlay_contains_retro(child, key) for child in value)
+    return False
+
+
 def _overlay_contains_key(value, key):
     if isinstance(value, dict):
-        return key in value
+        return key in value or any(_nested_overlay_contains_retro(child, key) for child in value.values())
     if isinstance(value, list):
         return any(_overlay_contains_key(child, key) for child in value)
     return False
