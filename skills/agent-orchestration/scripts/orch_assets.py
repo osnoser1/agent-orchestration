@@ -32,36 +32,40 @@ SURFACE_DEFAULTS = {
     "orchestrator_on_owner_steers": True,
 }
 PREFERENCE_KEYS = (
-    "severity_scale",
     "surface.orchestrator_min_phases", "surface.orchestrator_min_children", "surface.orchestrator_min_hours",
     "surface.delegate_high_risk", "surface.orchestrator_on_stacked", "surface.orchestrator_on_other_repo", "surface.orchestrator_on_owner_steers",
     "approved_emergency", "approved_fast", "below_tier", "design_checkpoints", "dispatch.verify", "escalation.findings", "escalation.max",
-    "context.refresh_tokens", "context.refresh_percent", "evidence", "exhausted_threshold", "implementer_family", "land_hold_hours", "low_threshold", "new_conversations",
-    "orchestrator.defaults", "orchestrator.ladder", "orchestrator.max_effort", "orchestrator.max_escalations",
-    "orchestrator.phase_effort", "orchestrator.tiers", "orchestrator.unflagged_findings", "pay_per_use", "tier_floors",
+    "context.refresh_tokens", "context.refresh_percent", "exhausted_threshold", "implementer_family", "land_hold_hours", "low_threshold", "new_conversations",
+    "orchestrator.ladder", "orchestrator.max_effort", "orchestrator.max_escalations",
+    "orchestrator.phase_effort", "orchestrator.unflagged_findings", "pay_per_use",
     "ui_fallback", "usage_cache_ttl_seconds", "usage.flag_unapproved_fast",
-    "workspace.root", "workspace.pr_commands", "workspace.branch_prefix", "workspace.base",
+    "workspace.root", "workspace.branch_prefix", "workspace.base",
     "plans.warn_blocked_without_friction",
-    "board.language", "board.stale_hours", "board.state_prefixes", "board.default_repo", "board.reconcile",
-    "board.forge_cache_ttl_seconds", "board.forge_batch_size", "board.forge_timeout_seconds", "board.nudge_timezone", "board.thread_id_max_chars", "ledger.repo_aliases", "review.max_rounds", "tick.interval_minutes",
-    "tick.max_quiet_ticks", "tick.pr_hold_hours", "tick.signal_timeout_seconds", "tick.signals", "tick.stall_minutes",
-    "tick.stall_minutes_by_work_type",
+    "board.language", "board.stale_hours", "board.default_repo", "board.reconcile",
+    "board.forge_cache_ttl_seconds", "board.forge_batch_size", "board.forge_timeout_seconds", "board.nudge_timezone", "board.thread_id_max_chars", "review.max_rounds", "tick.interval_minutes",
+    "tick.max_quiet_ticks", "tick.pr_hold_hours", "tick.signal_timeout_seconds", "tick.stall_minutes",
     "ledger.daily_min_baseline_rows", "ledger.daily_min_ratio", "ledger.daily_timezone", "tick.jitter_seconds",
     "ledger.friction_default_category", "ledger.friction_default_severity", "ledger.rotate_bytes",
     "ledger.usage_enabled", "ledger.usage_source_bytes", "ledger.usage_max_rows",
     "ledger.usage_live_seconds", "ledger.context_unknown_window_ratio", "ledger.session_export_skip_ratio",
-    "history.quality_window_minutes", "history.quality_min_turns", "history.quality_signals", "history.quality_events",
+    "history.quality_window_minutes", "history.quality_min_turns", "history.quality_events",
     "handback.auto_classify", "select.count_design_blocks", "select.early_handback_limit", "select.early_handback_window_hours",
     "select.measured_cost.enabled", "select.measured_cost.min_items", "select.measured_cost.window_days",
-    "rebalance", "refusal.retries", "refusal.reword_first", "refusal.max_families", "refusal.patterns", "refusal.text_patterns", "review.attest", "review.signal", "review.stop_on_regression", "worker_self_review",
+    "rebalance", "refusal.retries", "refusal.reword_first", "refusal.max_families", "review.attest", "review.signal", "review.stop_on_regression", "worker_self_review",
     "landing.github_check_evidence",
     "review.reviewer_runs_ci_suites", "review.warn_red_ci_on_clean",
     "review.block_followups_before_cap", "review.after_cap_blocking", "review.after_cap_nonblocking", "review.max_self_passes",
-    "review.cross_family_high_risk", "review.allow_authorized_exception", "review.authorized_exceptions", "review.legacy_item_refs",
+    "review.cross_family_high_risk", "review.allow_authorized_exception", "review.authorized_exceptions",
     "owner_language", "prod_changes", "prod_remote", "prod_window_override", "report_acks",
     "retro.default_lane", "retro.upstream_auto", "retro.gate_manual_clear_ratio", "retro.gate_min_resolved", "retro.bypass_severity", "retro.cap_exempt_severity", "retro.max_groups_per_day", "retro.min_gap_hours",
     "relative_reset_lag_minutes", "quota_reset_timezone",
     "board.close_after_days", "supervision.report_progress", "release.notify", "followups.expire_after_days",
+    # Map-valued leaves are opaque to namespace checks. Their value readers
+    # and validators own the keys (such as provider IDs, labels, or tiers).
+    "board.state_prefixes", "evidence", "history.quality_signals", "ledger.repo_aliases",
+    "orchestrator.defaults", "orchestrator.tiers", "refusal.patterns", "refusal.text_patterns",
+    "review.legacy_item_refs", "severity_scale", "tick.signals", "tick.stall_minutes_by_work_type",
+    "tier_floors", "workspace.pr_commands",
 )
 COST = {"cheap": 0, "normal": 1, "expensive": 2, "emergency": 3}
 POLICY = {"ending": 0, "spend-first": 1, "normal": 2, "preserve": 3}
@@ -120,20 +124,31 @@ def _preference_value(assets, key, default=None):
     return value
 
 
+_PREFERENCE_NAMESPACES = tuple(sorted({
+    key.rsplit(".", i)[0] for key in PREFERENCE_KEYS for i in range(1, key.count(".") + 1)
+}))
+
+
 def _invalid_preference_namespaces(assets):
-    paths = {key.rsplit(".", i)[0] for key in PREFERENCE_KEYS for i in range(1, key.count(".") + 1)}
-    return [path for path in sorted(paths) if (v := _preference_value(assets, path)) is not None and not isinstance(v, dict)]
+    return [path for path in _PREFERENCE_NAMESPACES if (v := _preference_value(assets, path)) is not None and not isinstance(v, dict)]
 
 
 def _preference_namespace_keys(assets, path):
     """Compare the keys of a closed preference namespace to its registered keys."""
-    prefix = path + "."
+    prefix = path + "." if path else ""
     valid = {key.removeprefix(prefix).partition(".")[0] for key in PREFERENCE_KEYS if key.startswith(prefix)}
     if not valid:
         raise KeyError(f"unregistered preference namespace {path!r}")
-    value = _preference_value(assets, path)
+    value = _preference_value(assets, path) if path else _preference_container(assets)
     value = {} if value is None else value
-    return (value.keys() - valid if isinstance(value, dict) else None), valid
+    return (value.keys() - valid if isinstance(value, dict) else None), valid, value
+
+
+def _unknown_preference_keys(assets):
+    for path in ("", *_PREFERENCE_NAMESPACES):
+        unknown, valid, value = _preference_namespace_keys(assets, path)
+        if unknown:
+            yield path, unknown, valid, value
 
 
 def _map(value):

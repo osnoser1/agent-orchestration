@@ -51,8 +51,12 @@ class TestRetroCapConfig(_OrchCliFixture):
                     expected = "Retro"
                 for args, flags in self.commands():
                     with self.subTest(command=args):
-                        self.assert_rejected(args, flags, expected, "'cap_exempt_severty'",
-                                             "valid keys", "cap_exempt_severity", "max_groups_per_day")
+                        if source == "assets" and args == ("check",):
+                            self.assert_rejected(args, flags, expected,
+                                                 "rename unknown key 'cap_exempt_severty' to 'cap_exempt_severity'")
+                        else:
+                            self.assert_rejected(args, flags, expected, "'cap_exempt_severty'",
+                                                 "valid keys", "cap_exempt_severity", "max_groups_per_day")
 
     def test_invalid_assets_exemption_blocks_even_with_a_valid_policy_override(self):
         self.write_policy('{"cap_exempt_severity": "high"}')

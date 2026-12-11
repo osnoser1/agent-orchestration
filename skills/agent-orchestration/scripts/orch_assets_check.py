@@ -1,5 +1,6 @@
 """Validate the catalog and assets used by the check command."""
 
+from difflib import get_close_matches
 import re
 
 
@@ -296,10 +297,43 @@ def _retro_asset_structure(core, assets, diagnostics, *, active_only):
     return None
 
 
-def report_retro_cap_preferences(core, a, path, assets, diagnostics, *, active_only=False, validate_values=False):
+def _unknown_preference_repairs(core, assets, prefix):
+    for path, unknown, valid, values in core._assets._unknown_preference_keys(assets):
+        namespace = f"{prefix}.{path}" if path else prefix
+        occupied = set(values)
+        candidates = sorted(valid)
+        for key in sorted(unknown, key=repr):
+            matches = get_close_matches(str(key), candidates, n=1)
+            if not matches:
+                yield f"remove unknown key {key!r} under {namespace}"
+                continue
+            match = matches[0]
+            if match in occupied:
+                reason = "already exists" if match in values else "is set by the preceding rename"
+                yield f"remove unknown key {key!r} under {namespace} ({match!r} {reason})"
+            else:
+                yield f"rename unknown key {key!r} to {match!r} under {namespace}"
+                occupied.add(match)
+
+
+def _report_unknown_preferences(core, a, path, assets):
+    repairs = list(_unknown_preference_repairs(core, assets, "preferences"))
+    for harness, scope in core._map(assets.get("harnesses")).items():
+        repairs.extend(_unknown_preference_repairs(core, scope, f"harnesses.{harness}.preferences"))
+    if not repairs:
+        return False
+    command = core._orch_command(a, "check", "--assets", path)
+    core._action(f"{'; '.join(repairs)} in {path} and run {command}")
+    return True
+
+
+def report_retro_cap_preferences(core, a, path, assets, diagnostics, *,
+                                 active_only=False, validate_values=False, check_all_preference_keys=False):
     if repair := _retro_asset_structure(core, assets, diagnostics, active_only=active_only):
         command = core._orch_command(a, "check", "--assets", path)
         core._action(f"{repair} in {path} and run {command}")
+        return True
+    if check_all_preference_keys and _report_unknown_preferences(core, a, path, assets):
         return True
     if _report_retro_preferences(core, a, path, assets, "preferences.retro", validate_values=validate_values):
         return True
@@ -330,7 +364,7 @@ def _invalid_retro_values(core, assets):
 
 
 def _report_retro_preferences(core, a, path, assets, namespace, *, validate_values):
-    unknown, valid_keys = core._assets._preference_namespace_keys(assets, "retro")
+    unknown, valid_keys, _ = core._assets._preference_namespace_keys(assets, "retro")
     if unknown is None:
         repair = f"write {namespace} as a map"
     elif unknown:

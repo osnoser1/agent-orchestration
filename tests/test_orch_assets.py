@@ -15,6 +15,56 @@ setUpModule = isolate_module
 
 
 class TestCheckExtensions(unittest.TestCase):
+    def test_unknown_preference_keys_report_a_single_repair(self):
+        cases = (
+            ("preferences: {low_treshold: 85}", "preferences", "low_treshold", "low_threshold"),
+            ("preferences: {select: {early_handback_limt: 2}}",
+             "preferences.select", "early_handback_limt", "early_handback_limit"),
+            ("harnesses: {local: {preferences: {select: {count_design_block: true}}}}",
+             "harnesses.local.preferences.select", "count_design_block", "count_design_blocks"),
+            ("preferences: {select: {measured_cost: {min_item: 5}}}",
+             "preferences.select.measured_cost", "min_item", "min_items"),
+            ("preferences: {retro: {min_gap_hour: 6}}",
+             "preferences.retro", "min_gap_hour", "min_gap_hours"),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            assets = Path(tmp) / "assets.yaml"
+            for contents, namespace, key, correction in cases:
+                with self.subTest(key=key):
+                    assets.write_text(contents + "\n", encoding="utf-8")
+                    result = run_cli(ORCH, "check", "--assets", str(assets), capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 1, result)
+                    actions = [line for line in result.stdout.splitlines() if line.startswith("action:")]
+                    self.assertEqual(actions, [result.stdout.splitlines()[-1]])
+                    self.assertIn(f"rename unknown key {key!r} to {correction!r} under {namespace} in {assets}",
+                                  actions[0])
+                    assets.write_text(contents.replace(key, correction) + "\n", encoding="utf-8")
+                    repaired = run_cli(ORCH, "check", "--assets", str(assets), capture_output=True, text=True)
+                    self.assertEqual(repaired.returncode, 0, repaired)
+
+    def test_unknown_preferences_preserve_registered_values_and_free_form_keys(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            assets = Path(tmp) / "assets.yaml"
+            contents = (
+                "preferences:\n"
+                "  ledger: {repo_aliases: {old-worktree: example/project}}\n"
+                "  select: {early_handback_limit: 3, early_handback_limt: 2, "
+                "count_design_block: true, count_design_bloks: true, xyz: true}\n"
+            )
+            assets.write_text(contents, encoding="utf-8")
+            result = run_cli(ORCH, "check", "--assets", str(assets), capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1, result)
+            action = result.stdout.splitlines()[-1]
+            self.assertIn("remove unknown key 'early_handback_limt' under preferences.select", action)
+            self.assertIn("'early_handback_limit' already exists", action)
+            self.assertIn("remove unknown key 'xyz' under preferences.select", action)
+            self.assertIn("rename unknown key 'count_design_block' to 'count_design_blocks'", action)
+            self.assertIn("remove unknown key 'count_design_bloks' under preferences.select", action)
+            fixed = contents.replace(", early_handback_limt: 2", "").replace("count_design_block:", "count_design_blocks:")
+            assets.write_text(fixed.replace(", count_design_bloks: true, xyz: true", ""), encoding="utf-8")
+            repaired = run_cli(ORCH, "check", "--assets", str(assets), capture_output=True, text=True)
+            self.assertEqual(repaired.returncode, 0, repaired)
+
     def test_invalid_provider_shapes_report_paths_and_action(self):
         cases = (
             ("{foo: {}}", ("providers: expected a list",)),
