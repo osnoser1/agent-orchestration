@@ -7,7 +7,6 @@ import os
 import re
 import subprocess
 from hashlib import sha256
-from importlib.util import module_from_spec, spec_from_file_location
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -37,12 +36,14 @@ def _same_forge_range(left, right):
     return _forge_range(left) == _forge_range(right)
 
 
-def _report_forge_ci(state, *, draft_skips_only=False):
+def _report_forge_ci(state, *, draft_skips_only=False, landing_advisory=False):
     checks = state.get("checks")
     if not isinstance(checks, list) or (draft_skips_only and state.get("draft") is not True):
         return [], {}
     advisories = {}
     groups = {"passed": set(), "failed": set(), "skipped": set()}
+    if landing_advisory:
+        groups["pending"] = set()
     failures = set()
     for check in checks:
         if not isinstance(check, dict):
@@ -56,7 +57,7 @@ def _report_forge_ci(state, *, draft_skips_only=False):
         if "required" in check and not isinstance(required, bool):
             advisories[f"CI check {name!r} has invalid required value {required!r}"] = (
                 f"set required to a JSON boolean for CI check {name!r} in the forge response (got {required!r})")
-        if status == "pending":
+        if status == "pending" and not landing_advisory:
             continue
         if status not in groups:
             advisories[f"CI check {name!r} has unknown status {raw_status!r}"] = (
@@ -70,6 +71,8 @@ def _report_forge_ci(state, *, draft_skips_only=False):
     if any(groups.values()) or not draft_skips_only:
         summary = "; ".join(f"{status}: {', '.join(sorted(names)) or 'none'}" for status, names in groups.items())
         print(f"CI at {state['head']}: {summary}")
+    if landing_advisory and (failed := groups.get("failed")):
+        print(f"advisory: CI failed for {', '.join(sorted(failed))} at {state['head']}")
     return sorted(failures), advisories
 
 
@@ -107,6 +110,26 @@ def _report_landing_forge_ci(core, state, ledger_path):
     if advisories:
         for message in _new_forge_ci_advisories(core, ledger_path, state, advisories):
             print(f"advisory: CI at {state['head']}: {message}; {advisories[message]}")
+
+
+def _report_github_landing_ci(core, replay, prepared):
+    item, state = prepared.item, prepared.state
+    head = state["head"]
+    cached = getattr(replay, "_github_check_rollup", None)
+    if cached is not None:
+        prior_item, prior_head, checks = cached
+        if (prior_item, prior_head) == (item, head) and checks is not None:
+            state["checks"] = checks
+        return
+
+    checks, unavailable = core._sibling_module("orch_landing").github_check_evidence(item, head)
+    replay._github_check_rollup = (item, head, None if unavailable else checks)
+    if unavailable:
+        print(f"advisory: GitHub CI for {item.ref} at {head} unavailable ({unavailable}); "
+              "check the PR's Checks tab for that head")
+    else:
+        state["checks"] = checks
+        _report_forge_ci(state, landing_advisory=True)
 
 
 def _review_forge_ci(core, path, ref, head):
@@ -202,9 +225,7 @@ def _landing_forge_call(core, a, operation, current=None, *, attestation=None):
         except (OSError, ValueError):
             raise ValueError("supply a readable --forge-state JSON file") from None
     elif a.adapter == "github":
-        spec = spec_from_file_location("orch_landing", os.path.join(core.HERE, "orch_landing.py"))
-        module = module_from_spec(spec)
-        spec.loader.exec_module(module)
+        module = core._sibling_module("orch_landing")
         current = module.github_landing(request, a.merge_method or DEFAULT_GITHUB_MERGE_METHOD)
     else:
         try:

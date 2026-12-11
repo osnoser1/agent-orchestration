@@ -639,6 +639,7 @@ def _process_preference_errors(core, assets):
         ("workspace.root", core._preference(assets, "workspace.root"), core._workspace_root, "absolute or ~/ path, or null"),
         ("workspace.pr_commands", core._preference(assets, "workspace.pr_commands", {}),
          core._workspace_pr_commands, "map of forge hosts to PR command argv"),
+        ("landing.github_check_evidence", core._preference(assets, "landing.github_check_evidence"), core._BOOL, "boolean"),
         ("review.max_rounds", core._preference(assets, "review.max_rounds"), core._POSITIVE_INT, "positive integer"),
         ("review.stop_on_regression", core._preference(assets, "review.stop_on_regression"), core._BOOL, "boolean"),
         ("review.reviewer_runs_ci_suites", core._preference(assets, "review.reviewer_runs_ci_suites"), core._BOOL, "boolean"),

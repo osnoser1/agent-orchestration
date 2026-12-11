@@ -102,6 +102,16 @@ invalid selected policy holds landing. Decision-only `land-check` uses checkout 
   and can be set with `--merge-method`. GitHub.com fetch URLs can use SSH over `ssh.github.com:443`.
   The adapter reads the exact base ref at preflight and before merge. GitHub enforces the
   expected head. The base branch or tip can still change between the final read and the write.
+  Set `preferences.landing.github_check_evidence: true` in assets to read the PR's
+  GraphQL check rollup as advisory evidence for its exact head. The default (`false`) adds
+  zero requests. Opting in adds one read per eligible `land-check` invocation, including merge
+  with a receipt and any internal replay after clearing a follow-up. The built-in adapter
+  rejects queue operations before contacting GitHub.
+  `CI at <head>` lists passed, failed, skipped, and pending checks. An `advisory: CI failed`
+  line names failures. An unavailable or stale rollup produces an advisory. Landing decisions
+  are independent of this evidence. Checks include `required` only when the source provides
+  a boolean `isRequired`, which the `gh` status rollup typically omits. A failed run takes
+  precedence over other runs with the same name.
 - **Executable adapter**: pass a trusted executable path outside the candidate checkout as
   `--adapter`. Use the same
   preflight inputs with `--receipt FILE --operation queue|merge` for a write. The executable

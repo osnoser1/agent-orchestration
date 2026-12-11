@@ -4,7 +4,6 @@ import json
 import os
 import re
 import shlex
-import subprocess
 
 
 def _review_relation(author_family, reviewer_family):
@@ -455,37 +454,9 @@ def _text_only_round(core, a, repo_dir, repo, ref, policy, path, aliases):
     return 0
 
 
-def _passed_github_checks(item, head):
-    host, slug = item.repo.split("/", 1)
-    try:
-        result = subprocess.run(
-            ["gh", "pr", "view", item.item_id, "--repo", f"{host}/{slug}",
-             "--json", "headRefOid,statusCheckRollup"],
-            capture_output=True, check=True, encoding="utf-8", timeout=15,
-            env={**os.environ, "GH_PROMPT_DISABLED": "1"},
-        )
-        data = json.loads(result.stdout)
-        actual = data["headRefOid"]
-        if not isinstance(actual, str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", actual):
-            return [], "invalid PR head"
-        if actual != head:
-            return [], f"stale head {actual}"
-        checks = {}
-        for run in data["statusCheckRollup"]:
-            name = run.get("name") or run.get("context")
-            if not isinstance(name, str) or not name:
-                return [], "unnamed CI check"
-            status = run.get("conclusion") if run.get("name") else run.get("state")
-            checks[name] = checks.get(name, True) and status == "SUCCESS"
-        return sorted(name for name, passed in checks.items() if passed), None
-    except subprocess.CalledProcessError as exc:
-        return [], f"gh exit {exc.returncode}"
-    except subprocess.TimeoutExpired as exc:
-        return [], f"gh timed out after {exc.timeout} seconds"
-    except OSError as exc:
-        return [], f"cannot run gh: {exc.strerror}"
-    except (ValueError, KeyError, TypeError, AttributeError):
-        return [], "invalid gh check response"
+def _passed_github_checks(core, item, head):
+    checks, unavailable = core._sibling_module("orch_landing").github_check_evidence(item, head)
+    return [check["name"] for check in checks if check["status"] == "passed"], unavailable
 
 
 def _review_brief(core, a, assets, policy, repo_dir):
@@ -498,7 +469,7 @@ def _review_brief(core, a, assets, policy, repo_dir):
     rerun = core._process_option(project, "reviewer_runs_ci_suites",
                                  core._preference(assets, "review.reviewer_runs_ci_suites"), False, core._BOOL)
     item = core.ForgeItem.parse(a.ref)
-    checks, unavailable = (_passed_github_checks(item, head)
+    checks, unavailable = (_passed_github_checks(core, item, head)
                           if item and item.repo.startswith("github.com/") and item.item_id.isdecimal()
                           else ([], f"non-GitHub PR ref {core._shown(a.ref, 120)}"))
     print(f"review head: {head}")

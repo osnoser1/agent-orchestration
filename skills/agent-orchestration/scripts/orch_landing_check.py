@@ -73,6 +73,9 @@ def land_check_cmd(core, a):
     policy = _landing_policy(core, a, preflight)
     if isinstance(policy, int):
         return policy
+    if (preflight.prepared is not None and a.adapter == "github" and not a.forge_state
+            and core._preference(policy.assets, "landing.github_check_evidence", False) is True):
+        core._landing_preflight._report_github_landing_ci(core, preflight.replay, preflight.prepared)
     review_actions = core._sibling_module("orch_protocol_advisories").review_actions
 
     targets = {(policy.repo, core._ledger_ref_key(policy.ref))} if policy.repo else set()
