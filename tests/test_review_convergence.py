@@ -716,6 +716,34 @@ class ReviewConvergenceTests(RetroWorkspace):
                 if role == "implementer":
                     self.assertIn("worker self-review: full", data["message"])
 
+    def test_launch_uses_subdirectory_policy_over_root(self):
+        target = self.review_checkout()
+        (target / "AGENTS.md").write_text("## Orchestration\n- Worker-self-review: cheap\n")
+        nested = target / "nested"
+        nested.mkdir()
+        (nested / "AGENTS.md").write_text(
+            "## Orchestration\n- Worker-self-review: full\n- Review-skip: claudeAgent -> auth/**\n")
+        spec = self.root / "example.launch.yaml"
+        (self.root / "brief.md").write_text("A brief.\n")
+        payload = self.root / "payload.json"
+        for role in ("implementer", "reviewer"):
+            with self.subTest(role=role):
+                self._assert_subdirectory_launch(role, spec, payload)
+
+    def _assert_subdirectory_launch(self, role, spec, payload):
+        spec.write_text(f"version: 1\nrole: {role}\ntitle: Example\nrepo: example/nested\nbrief: brief.md\n"
+                        "rubric: {size: 0, uncertainty: 0, deps: 0, consequences: 0, verification: 0, coordination: 0}\n"
+                        + ("implementer: gpt-6-2-sol\n" if role == "reviewer" else ""))
+        args = ("launch", spec, "--out", payload, "--no-probe", "--available",
+                "codex:gpt-6-2-sol,claudeAgent:claude-sonnet-5-5", "--exclude-provider", "codex")
+        if role == "implementer":
+            rc, out = self.orch(*args)
+            self.assertEqual(rc, 0, out)
+            self.assertIn("worker self-review: full", json.loads(payload.read_text())["message"])
+        else:
+            rc, out = self.orch(*args, "--paths", "auth/file.py")
+            self.assertEqual(rc, 3, out)
+
     def test_rebalance_preserves_effort_and_matches_exact_model(self):
         self.assets.write_text("providers:\n  - id: reserve\n    policy: preserve\n  - id: first\n    policy: spend-first\n")
         snapshot = self.plans / "work.threads.json"

@@ -45,8 +45,8 @@ def _signal_map(core, value):
 
 
 def _project_options(core, repo_dir=None):
-    root = core._default_repo_dir(repo_dir)
-    fields = _load_repo_policy(core, root, check_fs=False)["parsed"]
+    _, loaded = _selected_repo_policy(core, repo_dir or os.getcwd(), check_fs=False)
+    fields = loaded["parsed"]
     return {key: val for key, val in fields.items() if val is not None}
 
 
@@ -169,6 +169,15 @@ def _load_repo_policy(core, repo_dir, catalog=None, check_links=False, check_fs=
     }
 
 
+def _selected_repo_policy(core, repo_dir, **options):
+    """Prefer the selected directory's policy, falling back to the repository root."""
+    loaded = _load_repo_policy(core, repo_dir, **options)
+    root = core._default_repo_dir(repo_dir)
+    if not loaded["found"] and os.path.realpath(root) != os.path.realpath(repo_dir):
+        return root, _load_repo_policy(core, root, **options)
+    return repo_dir, loaded
+
+
 def _load_repo_known_failures(core, repo_dir, explicit_repo=False):
     """Load typed `Known failures` from repo policy; keep valid entries even if others fail."""
     notes = []
@@ -224,7 +233,7 @@ def _context_refresh_action(core, a, repo_dir, assets_path, input_tokens):
     if input_tokens < 0 or (window is not None and window <= 0):
         core._action("pass a non-negative input-token count and a positive context-window size")
         return 1
-    policy = _load_repo_policy(core, repo_dir, check_fs=False)
+    _, policy = _selected_repo_policy(core, repo_dir, check_fs=False)
     if "Context" in policy["invalid_fields"] or policy.get("read_error"):
         print("warn: context policy unavailable; check it with orch.py policy --check")
     assets = core._assets_at(assets_path)
@@ -268,7 +277,6 @@ def policy_cmd(core, a):
         print(f"error: repo directory not found: {repo_dir}")
         print("error: 1 problem(s); action: proceed with skill defaults and pass an existing path with --repo DIR")
         return 1
-    repo_dir = core._default_repo_dir(repo_dir)
     ap = core._opt_str(a, "assets") or core.def_assets()
     if (input_tokens := core._opt_int(a, "context_tokens")) is not None:
         return _context_refresh_action(core, a, repo_dir, ap, input_tokens)
@@ -282,7 +290,7 @@ def policy_cmd(core, a):
             return 1
     cat_path = core._opt_str(a, "catalog") or core.DEF_CATALOG
     catalog = core.load_catalog_with_local(cat_path, ap) if os.path.exists(cat_path) else {"models": []}
-    res = _load_repo_policy(
+    repo_dir, res = _selected_repo_policy(
         core, repo_dir,
         catalog=catalog,
         check_links=core._opt_bool(a, "check"),

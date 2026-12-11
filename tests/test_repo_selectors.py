@@ -58,6 +58,22 @@ class RepoSelectorTests(unittest.TestCase):
                 (checkout / "AGENTS.md").chmod(0o644)
             self.assertEqual(unreadable.returncode, 3, unreadable.stdout + unreadable.stderr)
 
+    def test_policy_check_reports_invalid_subdirectory_override(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            env = behaviour.fixture_env(root)
+            checkout = root / "checkout"
+            checkout.mkdir()
+            (checkout / "AGENTS.md").write_text("## Orchestration\n- Rebalance: suggest\n", encoding="utf-8")
+            behaviour.fixture_checkout(checkout, env)
+            nested = checkout / "nested"
+            nested.mkdir()
+            (nested / "AGENTS.md").write_text("## Orchestration\n- Rebalance: bogus\n", encoding="utf-8")
+            result = run_cli(ORCH, "policy", "--check", "--repo-dir", str(nested), cwd=root,
+                             env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("error: Rebalance: invalid value", result.stdout)
+
     def test_all_checkout_commands_accept_repo_dir(self):
         parsers = orch.build_parser()._command_parsers
         expected = {
