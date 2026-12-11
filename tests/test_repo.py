@@ -508,6 +508,15 @@ class TestRelease(unittest.TestCase):
                 self.assertEqual(lines[-2], f"note: release recipients unavailable; fix {assets} before sending notices")
                 self.assertEqual(lines[-1], "ok: released v1.0.1")
 
+    def test_release_notice_reports_unreadable_repository_policy(self):
+        root = Path(fixture_dir(self))
+        (root / "AGENTS.md").unlink()
+        (root / "AGENTS.md").mkdir()
+        lines = repo.repo_release.release_notice_lines(root, False)
+        self.assertEqual(lines, [
+            f"note: release recipients unavailable; run orch.py policy --check --repo-dir {root} and repair the policy"
+        ])
+
     def test_release_lists_only_in_progress_owners_by_default(self):
         root = Path(fixture_dir(self))
         assets, plans = root / "assets.yaml", root / "plans"
