@@ -7,8 +7,8 @@ import shutil
 import subprocess
 import unittest
 
-from tests._isolation import isolate_module
-from tests.test_land_receipts import ReceiptFixture
+from tests._isolation import isolate_module, run_orch
+from tests.test_land_receipts import ReceiptFixture, SKILL
 from tests._orch_test_support import orch
 import orch_review_ranges
 
@@ -95,7 +95,7 @@ class MergeUpdate(ReceiptFixture, unittest.TestCase):
                 self.assertIn(newer, actions[0])
                 self.assertEqual(actions[0], output.splitlines()[-1])
                 self.assertIn(head, actions[0])
-                self.assertIn(f"git -C {self.checkout} merge --no-edit {newer} && "
+                self.assertIn(f"git -C {self.checkout} merge --no-edit --no-ff {newer} && "
                               f"git -C {self.checkout} push && orch.py land-check", actions[0])
                 self.assertIn(f"--repo {self.checkout} --ref {self.ref} --risk low --base {newer}", actions[0])
                 self.assertIn(f"--catalog {self.catalog}", actions[0])
@@ -105,6 +105,12 @@ class MergeUpdate(ReceiptFixture, unittest.TestCase):
                 self.assertNotIn("merge-review-chain", self.ledger.read_text())
             if count == 1:
                 _, base, head = self.merge_update(False, old_head=head, old_base=base, scope=False)
+
+        rerun = shlex.split(actions[0].rsplit(" && ", 1)[1])
+        self.git("merge", "--no-edit", "--no-ff", newer)
+        rc, output = run_orch(orch, str(SKILL / "scripts/orch.py"), rerun[1:], self.root, self.env)
+        self.assertEqual(rc, 0, output)
+        self.assertTrue(output.endswith("action: land now\n"), output)
 
     def test_declared_base_already_contained_requires_full_range_review(self):
         self.scope()

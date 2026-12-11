@@ -177,8 +177,7 @@ def _landing_inputs(core, a) -> _LandingInputs | int:
         return gate.hold("checkout-unreadable", "hold landing; pass a readable checkout with --repo-dir")
     repo_dir = core._default_repo_dir(repo_dir)
     prepared = None
-    receipt_mode = any(core._opt_str(a, option) for option in (
-        "adapter", "forge_state", "target", "operation", "receipt", "write_receipt", "merge_method"))
+    receipt_mode = core._uses_landing_forge(a)
     local_tip = local_remote = None
     try:
         if receipt_mode:
