@@ -81,31 +81,43 @@ def _is_production_target(target, patterns):
     return False
 
 
-def _landed_revision(core, root, revision):
+def _landed_revision(core, root, revision, selected_remote):
     rc, inside = core._git(root, "rev-parse", "--is-inside-work-tree")
     if rc or inside.strip() != "true":
         return "pass a Git checkout containing the landed commit with --repo"
-    rc, remotes = core._git(root, "remote")
-    if rc or not remotes.strip():
+    rc, output = core._git(root, "remote")
+    remotes = output.splitlines() if rc == 0 else []
+    if not remotes:
         return "add a Git remote with git remote add <remote> <url>, then run git fetch <remote> and git remote set-head <remote> --auto"
-    refs = []
-    for remote in remotes.splitlines():
-        prefix = f"refs/remotes/{remote}/"
-        rc, ref = core._git(root, "symbolic-ref", "--quiet", prefix + "HEAD")
-        ref = ref.strip()
-        if not rc and ref.startswith(prefix) and ref != prefix + "HEAD":
-            rc, tip = core._git(root, "--no-replace-objects", "rev-parse", "--verify", ref + "^{commit}")
-            if not rc and core.COMMIT_SHA.fullmatch(tip.strip()):
-                refs.append(tip.strip())
-    if not refs:
-        return "run git fetch <remote> and git remote set-head <remote> --auto for the target remote"
+    if selected_remote is not None:
+        if not isinstance(selected_remote, str) or selected_remote not in remotes:
+            return "pass an existing target remote with --remote or fix preferences.prod_remote"
+        remote = selected_remote
+    elif "origin" in remotes:
+        remote = "origin"
+    else:
+        candidates = [name for name in remotes if core._git(root, "symbolic-ref", "--quiet", f"refs/remotes/{name}/HEAD")[0] == 0]
+        if len(candidates) != 1:
+            return "pass the target remote with --remote <name> and fetch its default branch"
+        remote = candidates[0]
+    shown = core.shlex.quote(remote)
+    prefix = f"refs/remotes/{remote}/"
+    rc, ref = core._git(root, "symbolic-ref", "--quiet", prefix + "HEAD")
+    ref = ref.strip()
+    if rc or not ref.startswith(prefix) or ref == prefix + "HEAD":
+        return (f"run git remote set-branches {shown} '*' && git fetch {shown}, then git remote set-head {shown} --auto; "
+                "or pass a full clone with --repo")
+    rc, tip = core._git(root, "--no-replace-objects", "rev-parse", "--verify", ref + "^{commit}")
+    if rc or not core.COMMIT_SHA.fullmatch(tip.strip()):
+        return (f"run git remote set-branches {shown} '*' && git fetch {shown}, then git remote set-head {shown} --auto; "
+                "or pass a full clone with --repo")
     commit = core._review_commit(root, revision)
-    if commit and any(core._git(root, "--no-replace-objects", "merge-base", "--is-ancestor", commit, tip)[0] == 0 for tip in refs):
+    if commit and core._git(root, "--no-replace-objects", "merge-base", "--is-ancestor", commit, tip.strip())[0] == 0:
         return None
     rc, shallow = core._git(root, "rev-parse", "--is-shallow-repository")
     if not rc and shallow.strip() == "true":
         return "run git fetch --unshallow (or deepen the clone), then rerun with --revision set to the commit that landed on the default branch"
-    return "run git fetch <remote>, then rerun with --revision set to the commit that landed on the default branch"
+    return f"run git fetch {shown}, then rerun with --revision set to the commit that landed on the default branch"
 
 
 def prod_check_cmd(core, a):
@@ -144,7 +156,10 @@ def prod_check_cmd(core, a):
         ("exception", a.plan_exception), ("override", a.window_approved or a.change_approved)) if enabled}
     if not (a.landed or a.plan_exception or incident):
         return gate.hold("pending-land", "wait for the carrying PR to land or record an explicit plan exception")
-    if a.landed and (action := _landed_revision(core, repo_dir, getattr(a, "revision", "HEAD"))):
+    selected_remote = getattr(a, "remote", None)
+    if selected_remote is None:
+        selected_remote = core._preference(assets, "prod_remote")
+    if a.landed and (action := _landed_revision(core, repo_dir, getattr(a, "revision", "HEAD"), selected_remote)):
         return gate.hold("landed-unverified", action)
     if until and now < until and window_override == "ask" and not a.window_approved:
         return gate.hold("observation-window",

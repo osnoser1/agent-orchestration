@@ -31,11 +31,41 @@ class TestGatePolicy(GateTelemetryFixture, unittest.TestCase):
     def test_landed_uses_non_origin_remote_default(self):
         def git(*args):
             return subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True, text=True).stdout.strip()
-        git("symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
+        git("remote", "remove", "origin")
         git("remote", "add", "upstream", "https://example.invalid/repo.git")
         git("update-ref", "refs/remotes/upstream/main", "HEAD")
         git("symbolic-ref", "refs/remotes/upstream/HEAD", "refs/remotes/upstream/main")
         self.cli("prod-check", "--target", "prod.example", "--landed")
+
+    def test_origin_without_default_does_not_fall_back_to_another_remote(self):
+        def git(*args):
+            return subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True, text=True).stdout.strip()
+        git("symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
+        git("remote", "add", "upstream", "https://example.invalid/repo.git")
+        git("update-ref", "refs/remotes/upstream/main", "HEAD")
+        git("symbolic-ref", "refs/remotes/upstream/HEAD", "refs/remotes/upstream/main")
+        self.cli("prod-check", "--target", "prod.example", "--landed", rc=3)
+        self.cli("prod-check", "--target", "prod.example", "--landed", "--remote", "upstream")
+
+    def test_single_branch_recovery_fetches_default_ref(self):
+        def git(*args, cwd=None):
+            return subprocess.run(["git", *args], cwd=cwd or self.root, check=True, capture_output=True, text=True).stdout.strip()
+        canonical = git("rev-parse", "HEAD")
+        default = git("branch", "--show-current")
+        git("checkout", "-qb", "topic")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "topic")
+        git("checkout", "-q", default)
+        remote = self.root / "remote.git"
+        checkout = self.root / "single"
+        git("clone", "-q", "--bare", str(self.root), str(remote))
+        git("clone", "-q", "--single-branch", "-b", "topic", remote.as_uri(), str(checkout))
+        (checkout / "AGENTS.md").write_text("## Orchestration\n- Prod: prod.example\n")
+        args = ("prod-check", "--repo", str(checkout), "--target", "prod.example", "--landed", "--revision", canonical)
+        self.assertIn("git remote set-branches", self.cli(*args, rc=3))
+        git("remote", "set-branches", "origin", "*", cwd=checkout)
+        git("fetch", "-q", "origin", cwd=checkout)
+        git("remote", "set-head", "origin", "--auto", cwd=checkout)
+        self.cli(*args)
 
     def test_missing_revision_action_mentions_landed_commit(self):
         out = self.cli("prod-check", "--target", "prod.example", "--landed", "--revision", "a" * 40, rc=3)
@@ -61,6 +91,58 @@ class TestGatePolicy(GateTelemetryFixture, unittest.TestCase):
         subprocess.run(["git", "remote", "remove", "origin"], cwd=self.root, check=True, capture_output=True)
         out = self.cli("prod-check", "--target", "prod.example", "--landed", rc=3)
         self.assertIn("add a Git remote", out)
+
+    def test_fork_only_commit_is_not_landed_on_origin(self):
+        def git(*args):
+            return subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True, text=True).stdout.strip()
+        git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "fork-only")
+        fork = self.root / "fork.git"
+        git("clone", "--bare", "-q", str(self.root), str(fork))
+        git("remote", "add", "contrib", str(fork))
+        git("fetch", "-q", "contrib")
+        git("symbolic-ref", "refs/remotes/contrib/HEAD", "refs/remotes/contrib/" + git("branch", "--show-current"))
+        self.cli("prod-check", "--target", "prod.example", "--landed", rc=3)
+        self.cli("prod-check", "--target", "prod.example", "--landed", "--remote", "contrib")
+
+    def test_fork_origin_and_canonical_upstream_require_explicit_target(self):
+        def git(*args):
+            return subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True, text=True).stdout.strip()
+        git("remote", "add", "upstream", "https://example.invalid/canonical.git")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "canonical")
+        canonical = git("rev-parse", "HEAD")
+        git("update-ref", "refs/remotes/upstream/main", canonical)
+        git("symbolic-ref", "refs/remotes/upstream/HEAD", "refs/remotes/upstream/main")
+        self.cli("prod-check", "--target", "prod.example", "--landed", rc=3)
+        self.cli("prod-check", "--target", "prod.example", "--landed", "--remote", "upstream")
+        self.assets.write_text("preferences: {prod_remote: upstream}\n")
+        self.cli("prod-check", "--target", "prod.example", "--landed")
+        self.cli("prod-check", "--target", "prod.example", "--landed", "--remote", "origin", rc=3)
+        git("checkout", "-q", "--detach", "HEAD^")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "fork")
+        self.cli("prod-check", "--target", "prod.example", "--landed", "--remote", "upstream", rc=3)
+        self.cli("prod-check", "--target", "prod.example", "--landed", "--remote", "upstream", "--revision", canonical)
+
+    def test_invalid_explicit_or_configured_remote_holds(self):
+        args = ("prod-check", "--target", "prod.example", "--landed")
+        self.cli(*args, "--remote", "", rc=3)
+        self.assets.write_text("preferences: {prod_remote: missing}\n")
+        self.cli(*args, rc=3)
+        self.cli(*args, "--remote", "origin")
+
+    def test_ambiguous_remotes_without_origin_hold(self):
+        def git(*args):
+            return subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True, text=True).stdout.strip()
+        git("remote", "remove", "origin")
+        for remote in ("upstream", "contrib"):
+            git("remote", "add", remote, "https://example.invalid/repo.git")
+            git("update-ref", f"refs/remotes/{remote}/main", "HEAD")
+            git("symbolic-ref", f"refs/remotes/{remote}/HEAD", f"refs/remotes/{remote}/main")
+        self.assertIn("--remote", self.cli("prod-check", "--target", "prod.example", "--landed", rc=3))
+
+    def test_missing_default_ref_names_single_branch_recovery(self):
+        subprocess.run(["git", "symbolic-ref", "--delete", "refs/remotes/origin/HEAD"], cwd=self.root, check=True)
+        out = self.cli("prod-check", "--target", "prod.example", "--landed", rc=3)
+        self.assertIn("git remote set-branches", out)
 
     def test_duplicate_conversations_field_still_holds(self):
         with (self.root / "AGENTS.md").open("a") as policy:

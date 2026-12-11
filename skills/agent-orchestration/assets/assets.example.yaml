@@ -139,6 +139,7 @@ preferences:
   rebalance: suggest
   worker_self_review: cheap
   prod_changes: delegate  # delegate | direct-on-incident | ask
+  prod_remote: null  # target Git remote for prod-check; null uses origin or the sole remote with HEAD
   prod_window_override: ask
   owner_language: null
   report_acks: false

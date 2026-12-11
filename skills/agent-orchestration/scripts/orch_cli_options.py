@@ -418,6 +418,7 @@ def _review_command_options(core, n, p):
         p.add_argument("--target", required=True, metavar="PATH_OR_HOST", help="production path or host")
         p.add_argument("--landed", action="store_true", help="verify the change is on the fetched default branch")
         p.add_argument("--revision", default="HEAD", metavar="SHA", help="landed commit to verify (default: HEAD)")
+        p.add_argument("--remote", metavar="NAME", help="target remote for the landed revision (default: origin)")
         p.add_argument("--active-incident", metavar="ID", help="active scoped incident named in the plan")
         p.add_argument("--plan-exception", action="store_true", help="the plan records an explicit landing exception")
         p.add_argument("--observation-until", metavar="ISO", help="observation window's end from the plan")
