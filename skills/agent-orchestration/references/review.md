@@ -2,7 +2,7 @@
 
 Use this file at review start and for every re-review.
 
-For work requiring review before merge, set `PUBLISH_MODE` to `draft+hold` or `ready+hold`, including when repo policy selects `queue-on-publish`. Remove the hold only after the independent review and its landing decision.
+For work requiring review before merge, set `PUBLISH_MODE` to `draft+hold` or `ready+hold`, including when repo policy selects `queue-on-publish`. A hold is the repository mechanism that keeps a ready PR out of the landing queue. Remove it only after the independent review and its landing decision; for `draft+hold`, mark the PR ready first, then remove the hold.
 
 ## Reviewer selection
 

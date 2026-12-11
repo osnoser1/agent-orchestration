@@ -35,3 +35,23 @@ class PublishModeTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         for expected in ('invalid', 'AGENTS.md', 'action:', 'Publish-mode', 'policy --check'):
             self.assertIn(expected, result.stdout)
+
+    def test_queue_override_when_review_required(self):
+        (self.root / 'AGENTS.md').write_text('## Orchestration\n- Publish-mode: queue-on-publish\n')
+        result = self.run_policy('yes')
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn('PUBLISH_MODE: ready+hold', result.stdout)
+        self.assertIn('note:', result.stdout)
+        self.assertIn('queue-on-publish', result.stdout)
+        self.assertIn('PUBLISH_MODE: queue-on-publish', self.run_policy('no').stdout)
+
+    def test_empty_and_duplicate_values_explain_repair(self):
+        for policy, reason in [('- Publish-mode:\n', 'empty value'),
+                               ('- Publish-mode: draft+hold\n- Publish-mode: ready+hold\n', 'duplicate policy key')]:
+            with self.subTest(reason=reason):
+                (self.root / 'AGENTS.md').write_text('## Orchestration\n' + policy)
+                result = self.run_policy('yes')
+                self.assertNotEqual(result.returncode, 0)
+                for expected in (reason, 'AGENTS.md', 'action:', 'policy --check', str(self.root)):
+                    self.assertIn(expected, result.stdout)
+                self.assertNotIn('Traceback', result.stderr)

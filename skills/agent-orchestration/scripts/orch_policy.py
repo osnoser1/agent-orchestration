@@ -306,14 +306,19 @@ def _context_refresh_action(core, a, repo_dir, assets_path, input_tokens):
 
 def _publish_mode(core, a, repo_dir, res, requirement):
     if "Publish-mode" in res.get("invalid_fields", set()):
-        raw = res["fields"]["Publish-mode"]
-        print(f"error: {res['source_rel']}: Publish-mode {raw!r} is invalid")
+        reasons = [error for error in res["errors"] if "Publish-mode" in error]
+        for reason in reasons:
+            print(f"error: {res['source_rel']}: {reason}")
         command = core._orch_command(a, "policy", "--check", "--repo", repo_dir)
-        core._action(f"edit {res['source_rel']}: set Publish-mode to draft+hold, ready+hold, or queue-on-publish; then run {command}")
+        fix = "remove duplicate Publish-mode entries and keep one" if any("duplicate" in reason for reason in reasons) else "set Publish-mode to draft+hold, ready+hold, or queue-on-publish"
+        core._action(f"edit {res['source_rel']}: {fix}; then run {command}")
         return 1
     if res.get("read_error"):
         return _report_policy_result(core, a, repo_dir, res)
     mode = res["parsed"].get("Publish-mode", "ready+hold" if requirement == "yes" else "queue-on-publish")
+    if requirement == "yes" and mode == "queue-on-publish":
+        mode = "ready+hold"
+        print("note: Publish-mode queue-on-publish overridden because review is required before merge")
     print(f"PUBLISH_MODE: {mode}")
     if res["errors"]:
         return _report_policy_result(core, a, repo_dir, res)
@@ -413,7 +418,8 @@ def _report_policy_result(core, a, repo_dir, res):
         return 1
     if "Publish-mode" in res["invalid_fields"]:
         command = core._orch_command(a, "policy", "--check", "--repo", repo_dir)
-        core._action(f"edit {res['source_rel']}: set Publish-mode to draft+hold, ready+hold, or queue-on-publish; then run {command}")
+        fix = "remove duplicate Publish-mode entries and keep one" if any("duplicate policy key 'Publish-mode'" in error for error in errs) else "set Publish-mode to draft+hold, ready+hold, or queue-on-publish"
+        core._action(f"edit {res['source_rel']}: {fix}; then run {command}")
         return 1
     if "Retro" in res["invalid_fields"]:
         command = core._orch_command(a, "policy", "--check", "--repo", repo_dir)
