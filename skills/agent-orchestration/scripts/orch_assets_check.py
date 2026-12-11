@@ -1,5 +1,7 @@
 """Validate the catalog and assets used by the check command."""
 
+import re
+
 
 def _catalog_quirk_errors(core, c, errs):
     if "quirks" in c:
@@ -168,9 +170,11 @@ def _retro_asset_structure(core, assets, diagnostics, *, active_only):
     for issue, path in diagnostics:
         discarded = _discarded_overlay_key(assets, path)
         ambiguous = (issue == "invalid indentation" and path[0] == "harnesses"
-                     and (not isinstance(discarded, str)
-                          or not core._harness_config()._HARNESS_ID.fullmatch(discarded)
-                          or ".retro." in discarded))
+                     and isinstance(discarded, str)
+                     and (discarded.lstrip().startswith(("{", "[", "- {"))
+                          or (core._CURRENT_HARNESS and re.search(
+                              r"(?<![\w.-])" + re.escape(core._CURRENT_HARNESS)
+                              + r"(?=\.(?:preferences|retro)(?:\.|[^\w.-]|$)|[^\w.-]|$)", discarded))))
         if (active_only and path[0] == "harnesses" and len(path) > 1 and path[1] != core._CURRENT_HARNESS
                 and not (issue == "invalid indentation" and (
                     not isinstance(_diagnostic_subtree(assets, path[:2]), dict) or path[1] == "preferences"

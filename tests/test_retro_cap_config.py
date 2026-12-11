@@ -299,6 +299,49 @@ class TestRetroCapConfig(_OrchCliFixture):
                     with self.subTest(command=args):
                         self.assert_rejected(('--harness', 'demo', *args), flags, 'invalid indentation', 'check --assets')
 
+    def test_unrelated_discarded_lines_preserve_active_exemption(self):
+        for other in (
+            "preferences:\n      evidence: x\n        - y",
+            "preferences:\n      evidence: [a,\n        b]",
+            "a: 1\n      over-indented prose",
+            "a: 1\n      provider/model: value",
+            "a: 1\n      key with space: value",
+            "items:\n      - name: first\n          detail: value",
+            "a: 1\n      demo.v2: {stray: 1}",
+            "a: 1\n      demo.nightly: {stray: 1}",
+        ):
+            with self.subTest(other=other):
+                self.assets.write_text(
+                    "version: 1\npreferences: {retro: {max_groups_per_day: 1}}\n"
+                    "harnesses:\n  demo: {preferences: {retro: {cap_exempt_severity: critical}}}\n"
+                    f"  other:\n    {other}\n", encoding="utf-8",
+                )
+                args, flags = self.commands()[1]
+                self.cli("--harness", "demo", *args, flags=flags)
+                for args, flags in self.commands()[2:]:
+                    with self.subTest(command=args):
+                        self.seed_at_cap()
+                        out = self.cli("--harness", "demo", *args, flags=flags)
+                        self.assertIn("exempt from the daily cap", out)
+
+    def test_discarded_dotted_overlay_namespaces_block_exemption(self):
+        for line in (
+            "demo.preferences.retro:\n        cap_exempt_severity: off",
+            "demo.preferences.retro: {cap_exempt_severity: off}",
+            "demo.preferences: {retro: {cap_exempt_severity: off}}",
+            "demo.retro: {cap_exempt_severity: off}",
+        ):
+            with self.subTest(line=line):
+                self.assets.write_text(
+                    "version: 1\npreferences: {retro: {max_groups_per_day: 1}}\n"
+                    "harnesses:\n  demo: {preferences: {retro: {cap_exempt_severity: critical}}}\n"
+                    "  other:\n    a: 1\n      " + line + "\n", encoding="utf-8",
+                )
+                for args, flags in self.commands()[1:]:
+                    with self.subTest(command=args):
+                        self.assert_rejected(("--harness", "demo", *args), flags,
+                                             "invalid indentation", "check --assets")
+
     def test_dotted_inactive_overlay_does_not_block_exemption(self):
         for inactive in ('demo.v2', 'demo.nightly'):
             with self.subTest(inactive=inactive):
