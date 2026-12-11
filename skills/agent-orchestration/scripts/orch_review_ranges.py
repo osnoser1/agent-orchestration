@@ -230,7 +230,8 @@ def _inherited_review_findings(core, bound, matching, rebase_errors, matches_ran
         delta_groups.extend(_rebase_predecessor_groups(
             core, bound, matching, rebase_errors, matches_range, options, cutoff, findings,
         ))
-    findings.update(_inherited_delta_findings(core, bound, delta_groups, rebase_errors, matches_range, options, covers_range))
+    findings.update(_inherited_delta_findings(core, bound, delta_groups, rebase_errors, matches_range, options, covers_range,
+                                              {n for n, _ in matching}))
     return [findings[n] for n in sorted(findings)]
 
 
@@ -321,7 +322,7 @@ def _delta_predecessors(core, bound, matching, by_range, options, rebase_errors)
     return predecessors
 
 
-def _inherited_delta_findings(core, bound, groups, rebase_errors, matches_range, options, covers_range):
+def _inherited_delta_findings(core, bound, groups, rebase_errors, matches_range, options, covers_range, current_reviews):
     by_range = {}
     for n, row in bound:
         if n not in rebase_errors and row.get("dirty") is False:
@@ -355,7 +356,8 @@ def _inherited_delta_findings(core, bound, groups, rebase_errors, matches_range,
                 continue
             reviewed = rows_by_number.get(cutoff, {})
             covered = (n <= cutoff and not clean and outcome != "nonblocking"
-                       and covers_range(source, (reviewed.get("base"), reviewed.get("head"))))
+                       and (cutoff in current_reviews
+                            or covers_range(source, (reviewed.get("base"), reviewed.get("head")))))
             if clean or (outcome != "nonblocking" and not covered):
                 related[n] = row
                 if established:
