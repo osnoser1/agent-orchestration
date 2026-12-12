@@ -215,3 +215,27 @@ class CapacityBackoffTests(unittest.TestCase):
                                          "provider": "claude", "model": "claude-opus-5-5", "outcome": "ok"})
             rc, output = _run(orch.select, _sel(ap, "claude:claude-opus-5-5", now="2026-11-20T21:02:00Z"))
             self.assertEqual(rc, 0, output)
+
+    def test_cached_history_keeps_calibration_and_capacity_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = os.path.join(tmp, "ledger.jsonl")
+            rows = [
+                {"event": "select", "ts": "2026-11-20T20:59:00Z", "provider": "claude", "model": "claude-opus-5-5",
+                 "executed_model": "claude-opus-5-5", "verified": True},
+                {"event": "review-round", "ts": "2026-11-20T20:59:30Z", "red_ci": True},
+                {"event": "capacity", "ts": "2026-11-20T21:00:00Z", "provider": "claude",
+                 "model": "claude-opus-5-5", "step": 0, "until": "2026-11-20T21:05:00Z"},
+                {"event": "complete", "role": "reviewer", "ts": "2026-11-20T21:01:00Z", "provider": "claude",
+                 "model": "claude-opus-5-5", "outcome": "ok"},
+            ]
+            for row in rows:
+                orch._append_ledger(ledger, row)
+            history = orch._sibling_module("orch_selection_history")
+            cold = history.ranking_rows(orch, ledger)
+            self.assertEqual(history.ranking_rows(orch, ledger), cold)
+            values = [row for _, row in cold]
+            self.assertTrue(values[0]["verified"])
+            self.assertEqual(values[0]["executed_model"], "claude-opus-5-5")
+            self.assertTrue(values[1]["red_ci"])
+            self.assertEqual([row["event"] for row in values[2:]], ["capacity", "capacity-success"])
+            self.assertGreaterEqual(history._SUMMARY_FORMAT, 7)

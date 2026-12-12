@@ -11,9 +11,9 @@ from time import time_ns
 _COMMON_FIELDS = ("event", "repo", "ref", "ts")
 _FIELDS = {
     "capacity": ("provider", "model", "step", "until", "run_id"),
-    "select": ("provider", "model", "effort", "effective", "complexity", "risk", "run_id", "worker_run"),
+    "select": ("provider", "model", "effort", "effective", "complexity", "risk", "run_id", "worker_run", "executed_model", "verified"),
     "review-round": ("run_id", "implementer", "implementer_run", "implementer_effort",
-                     "complexity", "risk", "result", "finding_classes", "scope", "head"),
+                     "complexity", "risk", "result", "finding_classes", "scope", "head", "red_ci"),
     "escalate": ("from", "to", "run_id", "cause"),
     "complete": ("outcome", "effective", "run_id", "provider", "model", "effort",
                  "complexity", "risk", "failure_class"),
@@ -26,7 +26,7 @@ _FIELDS = {
     "quota-sample": None,
 }
 # Bump when parsing, summarization, or the cached entry layout changes.
-_SUMMARY_FORMAT = 5
+_SUMMARY_FORMAT = 7
 _ANCHOR_BYTES = 4096
 _VERIFY_EVERY_READS = 32
 _VERIFY_MAX_AGE_NS = 24 * 60 * 60 * 10**9
@@ -91,6 +91,7 @@ def _latest_usage(entries, key, observation):
 class _LedgerSummary:
     def __init__(self, usage_until):
         self.rows = []
+        self.segments = []
         self.usage_until = usage_until
         self.usage = {} if usage_until is not None else None
         self.next_usage = None
@@ -121,15 +122,18 @@ class _LedgerSummary:
 
     def extend(self, entry):
         self.rows.extend(entry["rows"])
+        self.segments.append((len(entry["rows"]), entry.get("evidence_digest")))
         if self.usage is not None:
             for key, observation in entry["usage"].items():
                 _latest_usage(self.usage, key, observation)
             if next_usage := entry.get("next_usage"):
                 self.next_usage = min(self.next_usage or next_usage, next_usage)
 
-    def payload(self):
+    def payload(self, resumed_digest=None):
         fields = {"rows": self.rows}
-        if self.usage is not None:
+        if self.usage is None:
+            fields["evidence_digest"] = resumed_digest or sha256(json.dumps(self.rows, separators=(",", ":")).encode()).hexdigest()
+        else:
             fields.update(usage=self.usage, next_usage=self.next_usage)
         return fields
 
@@ -174,6 +178,8 @@ def _valid_cached_entry(entry, include_usage):
     if not isinstance(entry, dict):
         return False
     rows = entry.get("rows")
+    if not include_usage and not isinstance(entry.get("evidence_digest"), str):
+        return False
     if not isinstance(rows, list) or not all(isinstance(row, dict) and _is_ranking_event(row.get("event")) for row in rows):
         return False
     if not include_usage:
@@ -267,11 +273,12 @@ def _active_summary(core, stream, previous, summary):
         stream.seek(offset or 0)
         _summarize(core, stream, segment, pending=pending)
         next_offset = stream.tell() - sum(map(len, pending))
+        unchanged = offset is not None and len(segment.rows) == len(previous["rows"])
         entry = {
             "identity": identity,
             "offset": next_offset,
             "anchor": _anchor(stream, next_offset),
-            **segment.payload(),
+            **segment.payload(previous.get("evidence_digest") if unchanged else None),
             **verification,
         }
     summary.extend(entry)
@@ -287,6 +294,16 @@ def _within_window(core, rows, since):
     return [(pos, row) for pos, row in rows if (stamp := core._ts(row)) is not None and stamp >= since]
 
 
+class _RankingRows(list):
+    """Rows and the ordered digests of the complete segments that produced them."""
+
+    def __init__(self, rows, summary):
+        super().__init__(rows)
+        segments = summary.segments
+        self.fingerprint = (tuple(digest for count, digest in segments if count)
+                            if segments and len(self) == sum(count for count, _ in segments) else None)
+
+
 def _ledger_read_result(core, rows, summary, since, usage, *, legacy=False):
     if legacy:
         def compact_rows():
@@ -297,7 +314,7 @@ def _ledger_read_result(core, rows, summary, since, usage, *, legacy=False):
                     yield pos, compact
         rows = _within_window(core, compact_rows(), since)
     else:
-        rows = _within_window(core, rows, since)
+        rows = _RankingRows(rows, summary) if since is None and usage is None else _within_window(core, rows, since)
     if usage is not None:
         usage.update(summary.usage)
     return rows

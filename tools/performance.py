@@ -120,10 +120,15 @@ def write_large_ledger(root, *, archived=True):
                 stream.write(_usage_fixture_rows(usage_index, 197))
                 usage_index += 197
                 common = {"ref": f"item-{item}", "repo": "example", "ts": NOW}
+                rework = item % 5 == 0
+                provider, model, effort = (("claudeAgent", "claude-opus-5-5", "medium") if item % 5 == 1 else
+                                           ("codex", "gpt-6.2-sol", "low"))
                 for row in (
-                    {"event": "select", "provider": "codex", "model": "gpt-6.2-sol", "effort": "low", "complexity": "standard"},
-                    {"event": "review-round", "run_id": f"review-{item}"},
-                    {"event": "complete", "outcome": "ok"},
+                    {"event": "select", "provider": provider, "model": model, "effort": effort,
+                     "complexity": "standard", "risk": "low"},
+                    {"event": "review-round", "run_id": f"review-{item}", "implementer": model,
+                     "result": "findings" if rework else "clean"},
+                    {"event": "complete", "outcome": "rework" if rework else "ok"},
                 ):
                     stream.write(json.dumps({**common, **row}) + "\n")
 

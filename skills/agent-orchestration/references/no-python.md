@@ -48,6 +48,8 @@ Evaluate rated efforts in order (`none < low < medium < high < xhigh < max < ult
    8. **Lower effort** in the order above, then lower score.
    9. **Direct catalog match** breaks a tie between offers for the same model in one provider pool. Discovery order breaks ties across pools.
 
+**Calibration**: apply the ranking above in manual mode. Use [implementer calibration](selection.md#implementer-calibration) when the script is available.
+
 **Pace and short resets**: use a [quota reading](assets-updates.md) from the current window with its reset still ahead. Count a `monthly` window from the same date in the previous month, capped at its last day. Over pace means at least 25% used and usage greater than 1.5 times the percentage elapsed. For a short quota reset, remaining offers must be same-family `preserve` pools that are over pace or lack pace data; the renewing offer must meet the same tier and constraints. A sampled window requires a `spend-first` renewing pool and over-pace remaining offers. A confirmed quota error counts for any policy without a matching sample. Queue only if all confirmed limits clear within 90 minutes. Retry two minutes after the last blocking reset.
 
 *Done when*: the candidate meets the required tier and approvals, or one fallback applies.

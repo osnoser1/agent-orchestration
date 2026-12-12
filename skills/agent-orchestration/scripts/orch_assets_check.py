@@ -65,6 +65,8 @@ def _catalog_model_errors(core, c, errs):
             errs.append(f"{m.get('id')}: context_window must be a positive integer")
         if "usage_usd_per_million" in m and not core._usage_module().valid_prices(m["usage_usd_per_million"]):
             errs.append(f"{m.get('id')}: usage_usd_per_million must have non-negative uncached, cached, and output rates")
+        if "prior_epoch" in m and core._sibling_module("orch_calibration").epoch_date(m["prior_epoch"]) is None:
+            errs.append(f"model {m.get('id')}: prior_epoch must be YYYY-MM-DD")
         coord = m.get("coordinator")
         if coord is not None and not isinstance(coord, bool):
             errs.append(f"{m.get('id')}: coordinator must be true or false")
@@ -692,14 +694,9 @@ def _process_preference_errors(core, assets):
     fields = (
         ("severity_scale", core._preference(assets, "severity_scale"), core._valid_severity_scale, "map of P0 through P4 to non-empty one-line definitions"),
         ("selection.receipt_ttl_hours", core._preference(assets, "selection.receipt_ttl_hours"), core._POSITIVE_INT, "a positive integer"),
-        ("dispatch.verify", core._preference(assets, "dispatch.verify"), core._DISPATCH_VERIFY.__contains__, "check or off"),
-        ("context.refresh_tokens", core._preference(assets, "context.refresh_tokens"),
-         lambda v: v == "auto" or core._POSITIVE_INT(v), "positive integer, auto, or null"),
-        ("context.refresh_percent", core._preference(assets, "context.refresh_percent"), core._CONTEXT_PERCENT, "integer from 1 to 100 or null"),
-        *core._sibling_module("orch_quota_pacing").preference_fields(core, assets), *core._sibling_module("orch_capacity").capacity_preference_fields(core, assets),
-        ("select.measured_cost.enabled", core._preference(assets, "select.measured_cost.enabled"), core._BOOL, "boolean"),
-        ("select.measured_cost.min_items", core._preference(assets, "select.measured_cost.min_items"), core._POSITIVE_INT, "positive integer"),
-        ("select.measured_cost.window_days", core._preference(assets, "select.measured_cost.window_days"), core._POSITIVE_INT, "positive integer"),
+        *core._sibling_module("orch_quota_pacing").preference_fields(core, assets),
+        *core._sibling_module("orch_assets_check_selection").selection_preference_fields(core, assets),
+        *core._sibling_module("orch_capacity").capacity_preference_fields(core, assets),
         ("handback.auto_classify", core._preference(assets, "handback.auto_classify"), core._BOOL, "boolean"),
         ("select.count_design_blocks", core._preference(assets, "select.count_design_blocks"), core._BOOL, "boolean"),
         ("select.early_handback_limit", core._preference(assets, "select.early_handback_limit"), core._NONNEGATIVE_INT, "non-negative integer"),

@@ -1,5 +1,10 @@
 # Orchestrator changelog
 
+## 0.80.0
+
+- Add bounded advisory calibration for implementer selection and launch, with an opt-in evidence ranking and a snapshot discount.
+- Report calibration coverage and chronological predictive checks with `history --calibration --check`.
+
 ## 0.79.0
 
 - Compare implementer outcomes across matched complexity and risk strata with `history --compare`, including review-only attempts, elapsed time, token use, and evidence coverage.

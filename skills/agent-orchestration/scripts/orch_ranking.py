@@ -3,7 +3,8 @@
 import shlex
 from dataclasses import KW_ONLY, dataclass, replace
 from functools import cache, partial
-from itertools import groupby
+from itertools import groupby, takewhile
+from math import isfinite, isnan
 from typing import NamedTuple
 
 _POLICY_PREFIX = 5
@@ -34,7 +35,20 @@ class Adjustment(NamedTuple):
 
 
 def bounded_adjustment(row, ctx, *, role, complexity, risk, cost_class, pool):
-    return Adjustment(calibration=0.0, pacing=row.get("quota_surplus", 0.0) if row.get("apply_quota_pacing") else 0.0)
+    options = row.get("calibration_options")
+    max_cal = options.max_points if options else 5.
+    total_cap = options.total_cap if options else 7.
+    raw = row.get("calibration_points", 0.)
+    calibration = max(-max_cal, min(max_cal, raw)) if role == "implementer" and not isnan(raw) else 0.
+    surplus = row.get("quota_surplus", 0.) if row.get("apply_quota_pacing") else 0.
+    if cost_class == "emergency" or row.get("emergency") or row.get("metered") or row.get("service_tier", "default") != "default":
+        surplus = 0.
+    pacing = max(0., min(2.5, surplus)) if isfinite(surplus) else 0.
+    total = max(-total_cap, min(total_cap, calibration + pacing))
+    # Remove overflow from pacing first and retain both signed contributions for audit.
+    calibration = max(-total_cap - pacing, min(total_cap, calibration))
+    pacing = min(pacing, total - calibration)
+    return Adjustment(calibration, pacing)
 
 
 def _ranking_context(core, catalog, assets, now, *, role, complexity, risk, notes):
@@ -80,28 +94,190 @@ def _ranking_history(core, a, ap):
     return path, cache(partial(_ranking_rows, core, path))
 
 
-def _rank_evidence_bands(rows, key, order, margin):
-    def prefix(row):
-        score = (-row["score"],) if order == "score" else ()
-        return row.get("handback_demoted", False), score, row["key"][:_POLICY_PREFIX]
+def _anchored_bands(rows, margin):
+    bands = []
+    for row in rows:
+        evidence = -sum(row["adjustment"])
+        if not bands or evidence + sum(bands[-1][0]["adjustment"]) > margin:
+            bands.append([])
+        bands[-1].append(row)
+    return bands
 
+
+def _calibration_bands(group, margin, emergency_margin):
+    regular = [row for row in group if not row["emergency"]]
+    if not regular or len(regular) == len(group):
+        return _anchored_bands(group, margin)
+    bands = _anchored_bands(regular, margin)
+    ahead, behind = [], []
+    for row in group:
+        if not row["emergency"]:
+            continue
+        evidence = sum(row["adjustment"])
+        if evidence - sum(regular[0]["adjustment"]) > emergency_margin:
+            ahead.append(row)
+            continue
+        for band in bands:
+            leader = band[0]
+            if sum(leader["adjustment"]) - evidence <= margin:
+                row["secondary"] = max(row["secondary"], leader["secondary"])
+                band.append(row)
+                break
+        else:
+            behind.append(row)
+    return [*_anchored_bands(ahead, margin), *bands, *_anchored_bands(behind, margin)]
+
+
+def _evidence_group(row, order):
+    score = (-row["score"],) if order == "score" else ()
+    return row.get("handback_demoted", False), score, row["key"][:_POLICY_PREFIX]
+
+
+def _rank_evidence_bands(rows, key, order, margin, *, emergency_margin=None):
+    prefix = partial(_evidence_group, order=order)
+
+    def prior_tail(row):
+        tail = row["key"][_POLICY_PREFIX + 1:]
+        return (*tail, row["provider"]) if order == "provider" else tail
+
+    rows.sort(key=lambda row: (prefix(row), -sum(row["adjustment"]), prior_tail(row)))
     ranked = []
     for _, group in groupby(rows, key=prefix):
-        anchor = None
-        band = 0
-        members = []
-        for row in group:
-            precedence = row["key"]
-            evidence = precedence[_POLICY_PREFIX]
-            if anchor is None or evidence - anchor > margin:
-                ranked.extend(sorted(members, key=key))
-                members = []
-                anchor = evidence
-                band += 1
-            row["key"] = (*precedence[:_POLICY_PREFIX], band, *precedence[_POLICY_PREFIX + 1:])
-            members.append(row)
-        ranked.extend(sorted(members, key=key))
+        members = list(group)
+        bands = (_anchored_bands(members, margin) if emergency_margin is None else
+                 _calibration_bands(members, margin, emergency_margin))
+        for band, band_members in enumerate(bands):
+            for row in band_members:
+                precedence = row["key"]
+                evidence_key = (band, row["secondary"]) if emergency_margin is not None else band + 1
+                row["key"] = (*precedence[:_POLICY_PREFIX], evidence_key, *precedence[_POLICY_PREFIX + 1:])
+            ranked.extend(sorted(band_members, key=key))
     rows[:] = ranked
+
+
+def _adjustment(core, row, ctx):
+    return core.bounded_adjustment(
+        row, ctx, role=ctx.role, complexity=ctx.complexity, risk=ctx.risk, cost_class=row["model"]["cost"],
+        pool=core._pool_id(ctx.assets, row["provider"]),
+    )
+
+
+def _has_calibration_signals(rows):
+    """Skip joins on ledgers with no quality signals."""
+    return any((row["event"] == "review-round" and row.get("result") in ("clean", "findings"))
+               or (row["event"] == "complete" and row.get("outcome") in ("failed", "stall", "incomplete", "rework"))
+               or row["event"] in ("escalate", "revert", "stalled-tick", "friction") for _, row in rows)
+
+
+
+def _calibration_fit(core, ctx, history, rows):
+    if not rows or ctx.role != "implementer" or not ctx.complexity or not ctx.risk or history is None:
+        return None
+    mode = core._preference(ctx.assets, "selection.calibration")
+    if mode == "off" or (mode is None and core._preference(ctx.assets, "select.measured_cost.enabled") is False):
+        return None
+    ledger = history[1]()
+    if not _has_calibration_signals(ledger):
+        return None
+    module = core._sibling_module("orch_calibration")
+    cached = core._sibling_module("orch_calibration_cache")
+    return cached.selection_fit(core, module, history[0], ledger, ctx.catalog, ctx.assets, ctx.now)
+
+
+def _pacing_tie_margin(core, assets):
+    configured = core._preference(assets, "select.tie_margin")
+    return core._process_option({}, "tie_margin", configured, _DEFAULT_TIE_MARGIN,
+                                core._sibling_module("orch_quota_pacing").nonnegative_number)
+
+
+def _calibrated_rows(core, ctx, rows, fit, options, key, order, *, winner_only=False):
+    trial = []
+    quality = core._sibling_module("orch_calibration").quality
+    estimates = {}
+    for original in rows:
+        row = original.copy()
+        model, effort = row["model"]["id"], row["effort"]
+        if (model, effort) not in estimates:
+            estimates[model, effort] = fit.estimate(model, effort, (ctx.complexity, ctx.risk))
+        estimate = estimates[model, effort]
+        excluded = any(selector in (model, row["pair"], f"{core._pool_id(ctx.assets, row['provider'])}:{model}")
+                       for selector in options.exclude)
+        row["calibration_options"] = options
+        row["calibration_estimate"] = estimate
+        row["calibration_points"] = ((100 * (estimate.score - quality(estimate.baseline))) * options.scale
+                                     if not excluded else 0.)
+        row["secondary"] = estimate.secondary if not excluded else (
+            round(estimate.baseline[2] / .05), round(estimate.baseline[1] / .02))
+        row["adjustment"] = _adjustment(core, row, ctx)
+        trial.append(row)
+    changed = (any(row["adjustment"].calibration != 0. for row in trial)
+               or len({row["secondary"] for row in trial}) > 1)
+    if changed:
+        pacing = any(row["adjustment"].pacing for row in trial)
+        margin = _pacing_tie_margin(core, ctx.assets) if pacing else options.margin
+        emergency_margin = margin + (options.emergency_margin - options.margin)
+        competing = trial
+        if winner_only:
+            first = _evidence_group(trial[0], order)
+            competing = list(takewhile(lambda row: _evidence_group(row, order) == first, trial))
+        _rank_evidence_bands(competing, key, order, margin, emergency_margin=emergency_margin)
+        if winner_only:
+            trial[:len(competing)] = competing
+    return trial, changed
+
+
+def _calibration_note(core, ctx, trial, actual, fit, lines):
+    def rung(row):
+        return core._shown(f"{row['provider']}:{row['model']['id']}@{row['effort']}", 100)
+
+    winner = trial[0]
+    adjustment = winner["adjustment"].calibration
+    if not any(round(row["adjustment"].calibration, 1)
+               or (row["provider"], row["model"]["id"]) in fit.discounts for row in trial):
+        return
+    module = core._sibling_module("orch_calibration")
+    active = fit.dataset.options.mode == "on"
+    detail = module.explain(core, winner, ctx, adjustment, fit) if active or core._FULL else None
+    if active:
+        note = detail
+    elif (old := rung(actual)) == (new := rung(winner)):
+        note = f"note: calibration would keep {old} ({adjustment:+.1f} pts)"
+    else:
+        prior = next(row for row in trial if (row["pair"], row["effort"]) == (actual["pair"], actual["effort"]))
+        note = f"note: calibration would pick {new} over {old} ({adjustment:+.1f} vs {prior['adjustment'].calibration:+.1f} pts)"
+    if core._FULL:
+        if note != detail:
+            note += f"; evidence: {detail.removeprefix(module.ADVISORY_PREFIX)}"
+        note += f"; scale {fit.dataset.options.scale:g} points per quality percentage point"
+    elif note != detail and (discounted := fit.discounts.get((winner["provider"], winner["model"]["id"]))):
+        note += f"; snapshot discount on {discounted} attempt(s)"
+    lines.append(note)
+
+
+def _apply_calibration(core, ctx, history, rows, lines, key, order):
+    fit = _calibration_fit(core, ctx, history, rows) if key is not None else None
+    if fit is None:
+        return None, [], False
+    if not fit.covered:
+        lines.append("note: calibration coverage below minimum; run orch.py ledger-check to inspect missing context")
+        return None, [], False
+    options = fit.dataset.options
+    trial, calibrated = _calibrated_rows(core, ctx, rows, fit, options, key, order, winner_only=options.mode != "on")
+    return fit, trial, calibrated
+
+
+def _finish_ranking(core, ctx, history, rows, lines, key, order, measured_cost, detail):
+    fit, trial, calibrated = _apply_calibration(core, ctx, history, rows, lines, key, order)
+    applied = calibrated and fit.dataset.options.mode == "on"
+    if applied:
+        rows[:] = trial
+    elif measured_cost:
+        path, ledger_rows = history
+        _apply_measured_cost(core, ctx.catalog, ctx.assets, ctx.now, ctx.complexity, rows, lines, detail, path, ledger_rows)
+    if trial:
+        if not calibrated:
+            trial = [next(row for row in trial if (row["pair"], row["effort"]) == (rows[0]["pair"], rows[0]["effort"]))]
+        _calibration_note(core, ctx, trial, rows[0], fit, lines)
 
 
 def rank_candidates(core, cands, ctx, *, floor, floors, order="precedence", ui_primary=False, prefer_family=None,
@@ -129,10 +305,17 @@ def rank_candidates(core, cands, ctx, *, floor, floors, order="precedence", ui_p
     if task_tier is None and ctx.role is not None and effective_floor == floors.get("T4", core.FLOORS["T4"]):
         task_tier = "T4"
     high_risk = ctx.risk == "high" or task_tier == "T4"
+    config = (core._sibling_module("orch_calibration").calibration_settings(core, assets)
+              if options.mode == "on" and core._preference(assets, "selection.total_max_points") is not None else None)
+    emergency_efforts = core._emergency_efforts(catalog)
     rows = []
     for row, manual_reset, pace_penalty, top_score, reset in offers:
+        row["emergency"] = row["model"]["cost"] == "emergency" or row["effort"] in emergency_efforts
+        if config:
+            row["calibration_options"] = config
         if options.mode != "legacy":
             pool = core._provider_config(assets, row["provider"])
+            row["metered"] = bool(pool.get("pay_per_use"))
             group = core.model_group(pool, row["pair"].partition(":")[2], row["model"])
             windows = quota_pacing.projections(core, pool, group, now, options)
             row["apply_quota_pacing"] = options.mode == "on"
@@ -140,12 +323,11 @@ def rank_candidates(core, cands, ctx, *, floor, floors, order="precedence", ui_p
                                        quota_pacing.budget_penalty(windows))
             row["quota_surplus"] = quota_pacing.surplus(
                 windows, cost_class=row["model"]["cost"], effort=row["effort"],
-                emergency_efforts=core._emergency_efforts(catalog), service_tier=row["service_tier"], pool=pool,
+                emergency_efforts=emergency_efforts, service_tier=row["service_tier"], pool=pool,
             )
-        row["adjustment"] = core.bounded_adjustment(
-            row, ctx, role=ctx.role, complexity=ctx.complexity, risk=ctx.risk, cost_class=row["model"]["cost"],
-            pool=core._pool_id(assets, row["provider"]),
-        )
+        row["adjustment"] = _adjustment(core, row, ctx)
+        if order == "precedence" and ctx.role == "implementer" and history is not None:
+            row["base_pacing"] = row["adjustment"].pacing
         row["key"] = _precedence_key(
             core, row, row["adjustment"], manual_reset, pace_penalty, top_score, reset,
             ui_primary=ui_primary, prefer_family=preferred, tier_pacing=tier_pacing,
@@ -168,13 +350,8 @@ def rank_candidates(core, cands, ctx, *, floor, floors, order="precedence", ui_p
     elif key is not None:
         rows.sort(key=key)
     if key is not None and any(sum(row["adjustment"]) != 0 for row in rows):
-        configured = core._preference(assets, "select.tie_margin")
-        margin = core._process_option({}, "tie_margin", configured, _DEFAULT_TIE_MARGIN,
-                                      quota_pacing.nonnegative_number)
-        _rank_evidence_bands(rows, key, order, margin)
-    if measured_cost:
-        path, ledger_rows = history
-        _apply_measured_cost(core, catalog, assets, now, ctx.complexity, rows, lines, detail, path, ledger_rows)
+        _rank_evidence_bands(rows, key, order, _pacing_tie_margin(core, assets))
+    _finish_ranking(core, ctx, history, rows, lines, key, order, measured_cost, detail)
     return rows, notes, reasons
 
 

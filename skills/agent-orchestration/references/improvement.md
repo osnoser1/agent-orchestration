@@ -74,7 +74,9 @@ Run `scripts/orch.py history --role <role> --by model,effort`. Evaluate each com
 - **Lower the start rung** when its rework rate (and, for the orchestrator, unflagged findings) stays near 0.
 - **Raise it** when rework exceeds about 30% or escalations from it are frequent.
 
-Apply an orchestrator change in `preferences.orchestrator.defaults` or `ladder`; for a worker combination, record the evidence in the model's catalog `notes` and file it as a wrong model/effort choice (below). Turn on `preferences.orchestrator.phase_effort` after about 10 orchestrator runs per combination (`references/orchestrator.md`). This is calibration against budget in the spirit of [RouteLLM](https://github.com/lm-sys/RouteLLM) and C3PO; learned routers stay out of scope.
+Apply an orchestrator change in `preferences.orchestrator.defaults` or `ladder`; for a worker combination, record the evidence in the model's catalog `notes` and file it as a wrong model/effort choice (below). Turn on `preferences.orchestrator.phase_effort` after about 10 orchestrator runs per combination (`references/orchestrator.md`).
+
+**Implementer quality.** Use [calibration](selection.md#implementer-calibration) to review outcome evidence before changing selection preferences.
 
 ## Comparing implementer outcomes
 
