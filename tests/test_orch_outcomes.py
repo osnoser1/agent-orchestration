@@ -168,6 +168,81 @@ class CompareAttempts(unittest.TestCase):
         self.assertIn("median wall min 60.00; p75 wall min 60.00; median tokens 320.00", output)
         self.assertNotIn("risk=low engine-a@low", output)
 
+    def test_same_rung_selection_after_handback_binds_the_continuation(self):
+        ref = {"ref": "item-a"}
+        rung = {"provider": "pool-a", "model": "engine-a", "effort": "high"}
+        self.write(
+            {"event": "select", **ref, **rung, "ts": EARLY, "run_id": "worker-1", "complexity": "hard", "risk": "low"},
+            {"event": "complete", **ref, "ts": MID, "run_id": "worker-1", "outcome": "incomplete"},
+            {"event": "select", **ref, **rung, "ts": MID, "run_id": "worker-2"},
+            {"event": "dispatch-check", **ref, "ts": MID, "run_id": "worker-2", "result": "ok",
+             "effective": "pool-a:engine-a@high"},
+            {"event": "complete", **ref, "ts": LATE, "run_id": "worker-2", "outcome": "ok"},
+            self.usage_row("worker-1", MID, 100),
+            self.usage_row("worker-2", LATE, 200),
+        )
+        output = self.compare()
+        self.assertIn("risk=low engine-a@high: recorded 1; derived 0", output)
+        self.assertIn("median wall min 45.00; p75 wall min 45.00; median tokens 320.00", output)
+        attempt, = self.evidence().attempts
+        self.assertEqual(attempt.context(), {"implementer_effort": "high", "implementer_run": "worker-2",
+                                             "complexity": "hard", "risk": "low"})
+
+    def test_findings_link_fix_turns_before_first_completion(self):
+        ref = {"ref": "item-a"}
+        rung = {"provider": "pool-a", "model": "engine-a", "effort": "high"}
+        selection = {"event": "select", **ref, **rung, "ts": LATE, "run_id": "worker-4"}
+        for selected in (False, True):
+            with self.subTest(selected=selected):
+                self.write(
+                    {"event": "select", **ref, **rung, "ts": EARLY, "run_id": "worker-3",
+                     "complexity": "hard", "risk": "low"},
+                    {"event": "review-round", **ref, "ts": MID, "run_id": "review-1", "implementer_run": "worker-3",
+                     "implementer": "engine-a", "head": "head-1", "result": "findings", "finding_classes": {"security": 1}},
+                    *((selection,) if selected else ()),
+                    {"event": "complete", **ref, **rung, "ts": LATE, "run_id": "worker-4", "outcome": "ok"},
+                    {"event": "review-round", **ref, "ts": NOW, "run_id": "review-2", "implementer_run": "worker-4",
+                     "implementer": "engine-a", "head": "head-2", "result": "clean"},
+                )
+                output = self.compare()
+                self.assertIn("risk=low engine-a@high: recorded 1; derived 0; first clean 0.00", output)
+                self.assertIn("blocking/item 1.00; extra rounds 1.00; rework 1.00", output)
+                attempt, = self.evidence().attempts
+                self.assertEqual(attempt.worker_runs, {"worker-3", "worker-4"})
+
+    def test_same_rung_selection_after_final_ok_starts_a_new_attempt(self):
+        ref = {"ref": "item-a"}
+        rung = {"provider": "pool-a", "model": "engine-a", "effort": "high"}
+        self.write(
+            {"event": "select", **ref, **rung, "ts": EARLY, "run_id": "worker-1"},
+            {"event": "complete", **ref, "ts": MID, "run_id": "worker-1", "outcome": "ok"},
+            {"event": "review-round", **ref, "ts": MID, "run_id": "review-1", "implementer_run": "worker-1",
+             "implementer": "engine-a", "result": "findings", "finding_classes": {"security": 1}},
+            {"event": "select", **ref, **rung, "ts": LATE, "run_id": "worker-2"},
+            {"event": "complete", **ref, "ts": NOW, "run_id": "worker-2", "outcome": "ok"},
+        )
+        output = self.compare()
+        self.assertIn("engine-a@high: recorded 2; derived 0", output)
+        self.assertIn("median wall min 15.00; p75 wall min 15.00", output)
+        self.assertEqual([attempt.worker_runs for attempt in self.evidence().attempts], [{"worker-1"}, {"worker-2"}])
+
+    def test_missing_selector_qualifiers_are_counted_once_and_only_for_possible_matches(self):
+        ref = {"ref": "item-a"}
+        self.write(
+            {"event": "select", **ref, "ts": EARLY, "provider": "pool-a", "model": "engine-a", "effort": "high",
+             "run_id": "worker-1"},
+            {"event": "complete", **ref, "ts": MID, "run_id": "worker-1", "outcome": "ok"},
+            {"event": "complete", **ref, "ts": LATE, "model": "engine-a", "run_id": "worker-2", "outcome": "ok"},
+            {"event": "complete", "ref": "item-b", "ts": LATE, "model": "engine-a", "effort": "low", "outcome": "ok"},
+            {"event": "complete", "ref": "item-c", "ts": LATE, "model": "engine-other", "outcome": "ok"},
+        )
+        output = self.compare("pool-a:engine-a@high,pool-b:engine-a@high")
+        self.assertIn("advisory: 1 completion(s) lack effort/provider for --compare", output)
+        self.assertIn("pool-a:engine-a@high: recorded 1; derived 0", output)
+        self.assertIn("lack effort for --compare", self.compare("engine-a@high,engine-b"))
+        self.assertNotIn("lack effort", self.compare("engine-a,engine-b"))
+        self.assertNotIn("lack effort", self.compare("engine-a@high,engine-b", "--since", NOW))
+
     def test_model_less_completion_recovers_a_bound_review_or_reports_missing_identity(self):
         self.write(
             {"event": "select", "ref": "item-a", "ts": EARLY, "model": "engine-a", "run_id": "worker-1"},

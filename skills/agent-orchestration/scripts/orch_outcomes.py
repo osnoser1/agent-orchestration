@@ -60,6 +60,7 @@ class Attempt:
     rework: bool = False
     censored: datetime | None = None
     worker_runs: set[str] = field(default_factory=set)
+    initial_run: str | None = None
     order: int = -1
     activity: datetime | None = None
 
@@ -108,6 +109,18 @@ def _compatible_rung(attempt, rung):
     return all(value is None or value == known for value, known in zip(rung, attempt.rung()))
 
 
+def _can_continue(core, attempt, stamp, *, selected=False):
+    if stamp < attempt.activity:
+        return False
+    if attempt.complete:
+        return attempt.complete[1].get("outcome") in core.HANDBACK_OUTCOMES
+    if not attempt.reviews:
+        return False
+    results = core._sibling_module("orch_review_rounds").REVIEW_RESULTS
+    return any(reviewed_at <= stamp and (selected or row.get("result") in results and row["result"] != "clean")
+               for reviewed_at, row in attempt.reviews.values())
+
+
 class Evidence:
     def __init__(self, core, aliases, canonical, rows, now):
         self.attempts = []
@@ -145,6 +158,8 @@ class Evidence:
 
     def bind(self, item, attempt, run):
         if run:
+            if attempt.initial_run is None and not (attempt.complete or attempt.reviews):
+                attempt.initial_run = run
             attempt.worker_runs.add(run)
             self.by_run[item, run] = attempt
 
@@ -177,11 +192,29 @@ class Evidence:
             return None
         if not run or not candidate.worker_runs:
             return candidate
-        if row["event"] == "complete" and candidate.complete and _compatible_rung(candidate, rung):
-            last_outcome = candidate.complete[1].get("outcome")
-            if last_outcome in core.HANDBACK_OUTCOMES and stamp >= candidate.complete[0]:
-                return candidate
+        if row["event"] == "complete" and _compatible_rung(candidate, rung) and _can_continue(core, candidate, stamp):
+            return candidate
         return None
+
+    def record_selection(self, core, item, row, rung, run, stamp):
+        provider, model, effort = rung
+        receipt = row["event"] == "select-receipt"
+        worker = _text(row, "worker_run") or (None if receipt else run)
+        attempt = self.latest_model(item, model, rung) if worker else None
+        complexity, risk = _text(row, "complexity"), _text(row, "risk")
+        if attempt is None or not _can_continue(core, attempt, stamp, selected=True):
+            self.open_attempt(item, Attempt(provider, model, effort, complexity, risk, worker,
+                                            run if receipt else None, start=stamp), stamp)
+            return
+        attempt.run = worker
+        attempt.activity = stamp
+        attempt.complexity = attempt.complexity or complexity
+        attempt.risk = attempt.risk or risk
+        self.by_item[item] = attempt
+        self.bind(item, attempt, worker)
+        if receipt and run:
+            attempt.selection = run
+            self.by_run[item, run] = attempt
 
     def fold(self, core, item, row, pos, stamp):
         event = row["event"]
@@ -193,11 +226,7 @@ class Evidence:
         provider, model, effort = rung
         if event in ("select", "select-receipt"):
             if core._entry_role(row) == "implementer" and model:
-                self.open_attempt(item, Attempt(
-                    provider, model, effort, _text(row, "complexity"), _text(row, "risk"),
-                    _text(row, "worker_run") or (run if event == "select" else None),
-                    run if event == "select-receipt" else None, start=stamp,
-                ), stamp)
+                self.record_selection(core, item, row, rung, run, stamp)
             return
         attempt = self.matching_attempt(core, item, row, rung, run, stamp)
         if event == "complete":
@@ -209,9 +238,10 @@ class Evidence:
             return
         if (event == "dispatch-check" and core._entry_role(row) == "implementer"
                 and row.get("result") == "ok" and run and model is not None and _compatible_rung(attempt, rung)):
-            attempt.run = run
-            attempt.dispatch = min(attempt.dispatch or stamp, stamp)
+            attempt.run = attempt.run or run
             self.bind(item, attempt, run)
+            if run == attempt.initial_run:
+                attempt.dispatch = min(attempt.dispatch or stamp, stamp)
         if event == "escalate" and _compatible_rung(attempt, rung):
             attempt.escalations += 1
             attempt.rework |= row.get("cause") == "rework"
@@ -444,6 +474,21 @@ def _selectors(raw, canonical):
     return arms
 
 
+def _comparison_arm(attempt, selectors):
+    missing = set()
+    for arm, (_, provider, model, effort) in enumerate(selectors):
+        if model != attempt.model:
+            continue
+        qualifiers = (("provider", provider, attempt.provider), ("effort", effort, attempt.effort))
+        if any(wanted and known is not None and wanted != known for _, wanted, known in qualifiers):
+            continue
+        unavailable = {name for name, wanted, known in qualifiers if wanted and known is None}
+        if not unavailable:
+            return arm, set()
+        missing.update(unavailable)
+    return None, missing
+
+
 def compare_outcomes(core, a, path, aliases, catalog):
     canonical = _outcome_resolver(core, catalog)
     selectors = _selectors(a.compare, canonical)
@@ -465,17 +510,19 @@ def compare_outcomes(core, a, path, aliases, catalog):
     groups = defaultdict(lambda: ([], []))
     usage = {}
     evidence = _evidence(core, path, aliases, canonical, now, usage=usage)
-    unattributed = 0
+    unattributed, unqualified = 0, 0
+    missing_qualifiers = set()
     for attempt in evidence.attempts:
         if (a.complexity and a.complexity != attempt.complexity) or (a.risk and a.risk != attempt.risk):
             continue
-        if attempt.model is None and attempt.complete and (since is None or attempt.complete[0] >= since):
-            unattributed += 1
-        for arm, (_, provider, model, effort) in enumerate(selectors):
-            if model != attempt.model or (provider and provider != attempt.provider) or (effort and effort != attempt.effort):
-                continue
+        arm, missing = _comparison_arm(attempt, selectors)
+        if arm is not None:
             if (outcome := _outcome(core, usage, canonical, attempt)) and (since is None or outcome[0] >= since):
                 groups[attempt.complexity or "unknown", attempt.risk or "unknown"][arm].append(outcome[1])
+        elif attempt.complete and (since is None or attempt.complete[0] >= since):
+            unattributed += attempt.model is None
+            unqualified += bool(missing)
+            missing_qualifiers.update(missing)
     lines, shared = [], []
     for (complexity, risk), arms in sorted(groups.items()):
         if all(arms) and "unknown" not in (complexity, risk):
@@ -490,6 +537,9 @@ def compare_outcomes(core, a, path, aliases, catalog):
         print(line)
     if unattributed:
         print(f"advisory: {unattributed} completion(s) lack an attributable implementer model")
+    if unqualified:
+        fields = "/".join(sorted(missing_qualifiers))
+        print(f"advisory: {unqualified} completion(s) lack {fields} for --compare")
     print(f"ok: {len(groups)} stratum/strata")
     return 0
 
