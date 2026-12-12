@@ -275,9 +275,12 @@ def log_cmd(core, a, *, handback_report=False, catalog=None):
 
     outcome = core._opt_str(a, "outcome")
     event = core._opt_str(a, "event") or ("complete" if outcome else "select")
-    if event not in ("select", "complete", "friction", "retro"):
+    if event not in core.LOG_EVENTS:
         print(f"error: invalid event: {event}")
-        core._action("rerun log with a valid --event select|complete|friction|retro")
+        core._action(f"rerun log with a valid --event {'|'.join(core.LOG_EVENTS)}")
+        return 1
+    if event != "revert" and any(core._opt_str(a, k) is not None for k in ("pr_head", "revert_sha")):
+        core._action("use --pr-head and --revert-sha with log --event revert")
         return 1
     if event != "friction" and core._opt_str(a, "component") is not None:
         core._action("use --component with log --event friction")
@@ -298,8 +301,8 @@ def log_cmd(core, a, *, handback_report=False, catalog=None):
         core._action("pass an existing checkout with --repo-dir")
         return 1
     root = None if missing_checkout else core._default_repo_dir(repo_dir)
-    if event in ("friction", "retro"):
-        return _log_retro_row(core, a, event, now, ledger_path, root)
+    if event in ("friction", "retro", "revert"):
+        return _log_non_attempt(core, a, event, now, ledger_path, root)
     if outcome in core.HANDBACK_OUTCOMES:
         a = _handback_log_args(core, a, event, root, ap, ledger_path, catalog=catalog)
         if a is None:
@@ -386,9 +389,8 @@ def _log_repo(core, a, aliases, root=None):
     return None
 
 
-def _log_retro_row(core, a, event, now, ledger_path, root):
-    """`log --event friction|retro`: one friction row, or a retro start/finish marker."""
-    need = ("ref", "note") if event == "friction" else ("repo",)
+def _log_non_attempt(core, a, event, now, ledger_path, root):
+    need = {"friction": ("ref", "note"), "retro": ("repo",), "revert": ("ref",)}[event]
     missing = [f"--{k}" for k in need if not (core._opt_str(a, k) or "").strip()]
     if missing:
         print(f"error: {event} requires {', '.join(missing)}")
@@ -402,6 +404,8 @@ def _log_retro_row(core, a, event, now, ledger_path, root):
         repo = "unknown"
         print("note: set Repo-name or pass --repo with the canonical repo name for future rows")
     entry = {"ts": now.isoformat(timespec="seconds"), "event": event, "repo": repo}
+    if event == "revert":
+        return _log_revert(core, a, ledger_path, entry)
     if event == "retro":
         cfg = core._retro_config(a, assets, repo, aliases)
         if cfg is None:
@@ -451,14 +455,32 @@ def _log_retro_row(core, a, event, now, ledger_path, root):
         defaults.append(f"--severity {sev}")
     if defaults:
         print("note: used friction defaults for missing or invalid flags: " + ", ".join(defaults))
-    note, changed = core._clean_note(core._opt_str(a, "note"))
+    note = _redacted_note(core, core._opt_str(a, "note"))
     entry.update(ref=core._clean_ref(core._opt_str(a, "ref")), category=cat, severity=sev, note=note)
     run_id = core._opt_str(a, "run_id")
     if run_id and core.RUN_ID.fullmatch(run_id):
         entry["run_id"] = run_id
+    return core._ledger_writes().record_note_event(a, ledger_path, entry, core._shown(repo), core._append_ledger)
+
+
+def _log_revert(core, a, ledger_path, entry):
+    entry["ref"] = core._clean_ref(core._opt_str(a, "ref"))
+    for key in ("pr_head", "revert_sha"):
+        if (value := core._opt_str(a, key)) is not None:
+            if not re.fullmatch(r"[0-9a-fA-F]{7,64}", value):
+                core._action(f"pass a commit SHA with --{key.replace('_', '-')}")
+                return 1
+            entry[key] = value.lower()
+    if (note := core._opt_str(a, "note")) is not None:
+        entry["note"] = _redacted_note(core, note)
+    return core._ledger_writes().record_note_event(a, ledger_path, entry, core._shown(entry["repo"]), core._append_ledger)
+
+
+def _redacted_note(core, text):
+    note, changed = core._clean_note(text)
     if changed:
         print("note: --note redacted to one line without paths, secrets, or prompt text; write a one-line summary")
-    return core._ledger_writes().record_friction(a, ledger_path, entry, core._shown(repo), core._append_ledger)
+    return note
 
 
 def _log_retro_marker(core, ledger_path, entry, now, starting, claim, if_due, cfg, deferred, closed, *, write, routes, approved):

@@ -6,12 +6,13 @@ import os
 import re
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from decimal import Decimal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
 SKILL_COMPONENT = "skill:agent-orchestration"
 
-LOG_EVENTS = ("select", "complete", "friction", "retro")
+LOG_EVENTS = ("select", "complete", "friction", "retro", "revert")
 
 
 MEASURED_FINISH_OUTCOMES = ("ok", "rework")
@@ -23,7 +24,7 @@ VALID_ROLES = ("implementer", "reviewer", "orchestrator")
 QUALITY_CLAIM_EVENTS = ("stalled-tick", "board-nudge")
 
 
-NON_ATTEMPT_EVENTS = (*QUALITY_CLAIM_EVENTS, "escalate", "friction", "retro", "retro-upstream", "dispatch", "dispatch-check", "dispatch-exempt", "dispatch-hold", "instance-hold", "filing", "review-round", "merge-review-chain", "self-review", "report", "implementation", "usage", "gate")
+NON_ATTEMPT_EVENTS = (*QUALITY_CLAIM_EVENTS, "escalate", "friction", "retro", "retro-upstream", "dispatch", "dispatch-check", "dispatch-exempt", "dispatch-hold", "instance-hold", "filing", "review-round", "merge-review-chain", "self-review", "report", "implementation", "usage", "gate", "quota-sample", "revert")
 
 
 NOTE_MAX = 160
@@ -96,6 +97,38 @@ def _append_ledger(ledger_path, entry, dedup_keys=(), *, latest_field=None):
         with open(ledger_path, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(entry, separators=(",", ":")) + "\n")
     return True
+
+
+def append_quota_samples(core, path, samples, now, min_minutes):
+    def scope(row):
+        return row.get("provider"), row.get("group"), row.get("window")
+
+    path = os.path.realpath(path)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with _file_lock(path + ".lock"):
+        latest = {}
+        for _, row in _ledger_entries(path, strict=True):
+            if row.get("event") != "quota-sample":
+                continue
+            if not all(isinstance(key, str) or key is None for key in scope(row)):
+                continue
+            if (stamp := core.parse_time(row.get("ts"), now)) and core._dispatch_quota_module._window_usage(row) is not None:
+                latest[scope(row)] = stamp, row
+        new = []
+        for sample in samples:
+            key = scope(sample)
+            if key in latest:
+                stamp, previous = latest[key]
+                delta = abs(Decimal(str(sample["used_percent"])) - Decimal(str(previous["used_percent"])))
+                if (0 <= (now - stamp).total_seconds() < 60 * min_minutes and delta < 2
+                        and core.parse_time(previous.get("resets_at"), now) == core.parse_time(sample.get("resets_at"), now)):
+                    continue
+            row = {"event": "quota-sample", "ts": now.isoformat(timespec="seconds"), **sample}
+            new.append(row)
+            latest[key] = now, row
+        if new:
+            with open(path, "a", encoding="utf-8") as fh:
+                fh.writelines(json.dumps(row, separators=(",", ":")) + "\n" for row in new)
 
 
 def _append_usage(ledger, entries, limit, timestamp):

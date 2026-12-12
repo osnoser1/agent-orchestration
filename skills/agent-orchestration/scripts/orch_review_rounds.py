@@ -240,8 +240,10 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
         rows = _review_rows(core, path, record["repo"], record["ref"], event=event, aliases=aliases,
                             strict=True, names=names)
         n = next((i for i, row in enumerate(rows, 1) if row.get("run_id") == run_id), len(rows) + 1)
+        ci_lines = []
+        failed_checks, ci_fixes = None, []
         if event == "self-review" and (n <= len(rows) or len(rows) >= self_limit):
-            return len(rows), record
+            return len(rows), record, (ci_lines, failed_checks, ci_fixes)
         previous = rows[n - 1] if n <= len(rows) else {}
         earlier = rows[:n - 1]
         if not previous.get("checkout_head") and (checkout_head := _review_commit(core, repo_dir, "HEAD")):
@@ -299,6 +301,12 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
                 core, effective, n, rows, explicit, repo_dir, catalog, options, path, names,
                 aliases, implementer_runs, command_args, retry, requested,
             )
+            failed_checks, ci_fixes = core._landing_preflight._review_forge_ci(
+                core, core._opt_str(command_args, "forge_state"), effective["ref"], effective.get("head"),
+                emit=ci_lines.append,
+            )
+            if failed_checks is not None:
+                effective["red_ci"] = bool(failed_checks)
             if explicit:
                 effective["resolves"] = [*saved, *added]
             if result != "clean":
@@ -312,7 +320,7 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
                 effective["resolves_added"] = added
                 effective["resolves_amended_at"] = now.isoformat(timespec="seconds")
             core._append_ledger(path, effective)
-        return n, effective
+        return n, effective, (ci_lines, failed_checks, ci_fixes)
 
 
 def _valid_finding_classes(core, counts):
@@ -545,7 +553,7 @@ def review_round_cmd(core, a):
                 row["finding_classes"] = counts
             if a.resolves:
                 row["resolves"] = list(dict.fromkeys(a.resolves))
-        n, recorded = _record_review(
+        n, recorded, ci = _record_review(
             core, path, row, now, self_limit, aliases, repo_dir,
             rebase_from=a.rebase_from, merge_from=a.merge_from, options=options, command_args=a, retry=retry,
             catalog=lambda: core._range_diff_catalog(core._opt_str(a, "catalog") or core.DEF_CATALOG, ap),
@@ -562,10 +570,10 @@ def review_round_cmd(core, a):
         core._action("restore ledger access before reading review findings")
         return 1
     return _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, row,
-                                total, rung, core._escalation_prefs(assets)["findings"], retry)
+                                total, rung, core._escalation_prefs(assets)["findings"], retry, ci)
 
 
-def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, row, total, rung, threshold, retry):
+def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, row, total, rung, threshold, retry, ci):
     if a.self_review:
         print(f"self-review: {n}/{self_limit} for {ref}")
         description = "cross-family review" if core._review_discovery(a) is None else "independent review"
@@ -595,7 +603,9 @@ def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, r
     if resolved := recorded.get("resolves"):
         print("resolved findings: " + ", ".join(resolved))
     forge_state = core._opt_str(a, "forge_state")
-    failed_checks, ci_fixes = core._landing_preflight._review_forge_ci(core, forge_state, ref, recorded.get("head"))
+    ci_lines, failed_checks, ci_fixes = ci
+    for line in ci_lines:
+        print(line)
     ci_action = None
     warn_ci = (recorded.get("result") == "clean" and failed_checks
                and core._preference(gate.assets, "review.warn_red_ci_on_clean", True) is not False)

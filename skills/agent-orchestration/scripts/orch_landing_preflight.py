@@ -36,7 +36,7 @@ def _same_forge_range(left, right):
     return _forge_range(left) == _forge_range(right)
 
 
-def _report_forge_ci(state, *, draft_skips_only=False, landing_advisory=False):
+def _report_forge_ci(state, *, draft_skips_only=False, landing_advisory=False, emit=print):
     checks = state.get("checks")
     if not isinstance(checks, list) or (draft_skips_only and state.get("draft") is not True):
         return [], {}
@@ -70,7 +70,7 @@ def _report_forge_ci(state, *, draft_skips_only=False, landing_advisory=False):
         groups = {"skipped": groups["skipped"]}
     if any(groups.values()) or not draft_skips_only:
         summary = "; ".join(f"{status}: {', '.join(sorted(names)) or 'none'}" for status, names in groups.items())
-        print(f"CI at {state['head']}: {summary}")
+        emit(f"CI at {state['head']}: {summary}")
     if landing_advisory and (failed := groups.get("failed")):
         print(f"advisory: CI failed for {', '.join(sorted(failed))} at {state['head']}")
     return sorted(failures), advisories
@@ -132,9 +132,9 @@ def _report_github_landing_ci(core, replay, prepared):
         _report_forge_ci(state, landing_advisory=True)
 
 
-def _review_forge_ci(core, path, ref, head):
+def _review_forge_ci(core, path, ref, head, *, emit):
     if path is None:
-        return [], []
+        return None, []
     try:
         try:
             state = core._read_json(os.path.expanduser(path))
@@ -154,13 +154,13 @@ def _review_forge_ci(core, path, ref, head):
         if not isinstance(checks, list):
             raise ValueError(f"checks value {checks!r} is not a list")
     except ValueError as exc:
-        print(f"advisory: --forge-state ignored ({exc})")
+        emit(f"advisory: --forge-state ignored ({exc})")
         exact_head = head or "the commit passed with --head"
-        return [], [f"pass --forge-state {core.shlex.quote(path)} with a readable JSON object for "
+        return None, [f"pass --forge-state {core.shlex.quote(path)} with a readable JSON object for "
                     f"{ref!r} at {exact_head} and a checks array"]
-    failures, advisories = _report_forge_ci(state)
+    failures, advisories = _report_forge_ci(state, emit=emit)
     for message in advisories:
-        print(f"advisory: {message}")
+        emit(f"advisory: {message}")
     return failures, list(advisories.values())
 
 

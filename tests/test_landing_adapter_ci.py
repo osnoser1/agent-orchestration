@@ -26,6 +26,10 @@ class LandingAdapterCI(LandingAdapterFixture, unittest.TestCase):
     def record_ci(self, run, **kwargs):
         return self.record(run, self.head, "--forge-state", str(self.forge), **kwargs)
 
+    def review_row(self, run):
+        return next(row for row in map(json.loads, reversed(self.ledger.read_text().splitlines()))
+                    if row.get("event") == "review-round" and row.get("run_id") == run)
+
     def final_action(self, out):
         lines = out.splitlines()
         actions = [line for line in lines if line.startswith("action:")]
@@ -46,6 +50,7 @@ class LandingAdapterCI(LandingAdapterFixture, unittest.TestCase):
         self.assertIn('--run-id "$REVIEW_RUN_ID"', action)
         self.assertIn(f"--forge-state {shlex.quote(str(self.forge))}", action)
         self.assertFalse(self.calls.exists())
+        self.assertIs(self.review_row("ci")["red_ci"], True)
 
     def test_printed_command_records_the_fixed_head_with_the_new_reviewer_run(self):
         self.ci()
@@ -67,6 +72,7 @@ class LandingAdapterCI(LandingAdapterFixture, unittest.TestCase):
         result = self.cli(*args)
         self.assertIn(f"CI at {fixed}: passed: Build", result)
         self.assertTrue(result.endswith("action: review complete\n"))
+        self.assertIs(self.review_row("fixed-review")["red_ci"], False)
 
     def test_disabled_warning_keeps_check_summary(self):
         self.ci()
@@ -97,6 +103,7 @@ class LandingAdapterCI(LandingAdapterFixture, unittest.TestCase):
                 else:
                     self.set_forge(**state)
                 out = self.record_ci(f"bad-{i}")
+                self.assertNotIn("red_ci", self.review_row(f"bad-{i}"))
                 self.assertNotIn("CI at ", out)
                 self.assertIn(f"advisory: --forge-state ignored ({warning}", out)
                 self.assertIn(f"pass --forge-state {shlex.quote(str(self.forge))}", self.final_action(out))

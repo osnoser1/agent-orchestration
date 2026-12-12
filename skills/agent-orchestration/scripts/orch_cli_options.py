@@ -164,6 +164,8 @@ def _followup_and_log_options(core, n, p):
         p.add_argument("--ledger", help=argparse.SUPPRESS)
         p.add_argument("--catalog", help=argparse.SUPPRESS)
         p.add_argument("--event", choices=core.LOG_EVENTS, help=argparse.SUPPRESS)
+        p.add_argument("--pr-head", metavar="SHA", help="revert: head of the original pull request")
+        p.add_argument("--revert-sha", metavar="SHA", help="revert: commit that reverted the change")
         p.add_argument("--phase", choices=["start"], help=argparse.SUPPRESS)
         p.add_argument("--if-due", action="store_true", help=argparse.SUPPRESS)
         p.add_argument("--claim", help=argparse.SUPPRESS)
@@ -193,7 +195,7 @@ def _followup_and_log_options(core, n, p):
         p.add_argument("--rubric", metavar="K=N,...")
         p.add_argument("--requested", metavar="P:M@E")
         p.add_argument("--effective", metavar="P:M@E")
-        for k in ("category", "severity", "note", "component"):  # friction only: listed in the usage line (references/improvement.md)
+        for k in ("category", "severity", "note", "component"):
             p.add_argument(f"--{k}", help=argparse.SUPPRESS)
 
 

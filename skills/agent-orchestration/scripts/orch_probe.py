@@ -3,6 +3,9 @@
 import os, shutil, tempfile
 
 
+DEFAULT_QUOTA_SAMPLE_MIN_MINUTES = 15
+
+
 def _probe_window_statuses(core, sample, low, exhausted, manual_reset):
     windows = [{**w, "status": "ok" if w.get("informational") else "exhausted" if w.get("status") == "exhausted" else core._quota_status(w["used_percent"], low, exhausted)} for w in core._sampled_windows(sample)]
     blocking = [w for w in windows if w["status"] == "exhausted"]
@@ -147,10 +150,21 @@ def _probe(core, a, ap, cache_home=None, unsaved=False):
         if core._CURRENT_HARNESS != "codex" or core._map(core._infer_probe(fallback)).get("kind") == "codex":
             targets = [fallback]
 
-    worst, observed = _sample_providers(
+    worst, observed, samples = _sample_providers(
         core, a, targets=targets, assets=assets, now=now, ap=ap, cache_home=cache_home,
         catalog=catalog, threshold=threshold, exhausted_threshold=exhausted_threshold, emit=emit, tally=tally,
     )
+
+    if samples and not unsaved and core._ledger_writes().may_write(a):
+        ledger = core._opt_str(a, "ledger") or core.def_ledger(ap)
+        fallback = DEFAULT_QUOTA_SAMPLE_MIN_MINUTES
+        minutes = core._preference(assets, "ledger.quota_sample_min_minutes", fallback)
+        try:
+            core._ledger.append_quota_samples(
+                core, ledger, samples, now, minutes if core._NONNEGATIVE_INT(minutes) else fallback,
+            )
+        except (OSError, UnicodeError):
+            emit("advisory: quota history could not be saved; restore ledger access and rerun probe")
 
     for line in core._refresh_approvals(ap, catalog, now, bind_resets=True, preserve_fast=preserve_fast, observed=observed):
         emit(line)
@@ -285,6 +299,7 @@ def _clear_expired_providers(core, providers, ap, now, emit):
 def _sample_providers(core, a, *, targets, assets, now, ap, cache_home, catalog, threshold, exhausted_threshold, emit, tally):
     worst = 0
     observed = set()
+    samples = []
     probers = {"codex": core.probe_codex, "claude": core.probe_claude, "antigravity": core.probe_antigravity}
     for p in targets:
         pid = p.get("id")
@@ -310,6 +325,7 @@ def _sample_providers(core, a, *, targets, assets, now, ap, cache_home, catalog,
             continue
 
         observed.add(pid)
+        samples.extend(_quota_samples(core, pid, result))
         # Keep the sampled threshold for recovery checks, but cap threshold-only exhaustion on resettable pools.
         manual_reset = p.get("manual_reset") is True
         if "groups" in result:
@@ -323,7 +339,21 @@ def _sample_providers(core, a, *, targets, assets, now, ap, cache_home, catalog,
             core, p, result, ap=ap, pid=pid, now=now, threshold=threshold,
             exhausted_threshold=exhausted_threshold, manual_reset=manual_reset, worst=worst, emit=emit, tally=tally,
         )
-    return worst, observed
+    return worst, observed, samples
+
+
+def _quota_samples(core, provider, result):
+    grouped = "groups" in result
+    for scope in result["groups"] if grouped else (result,):
+        for reading in core._sampled_windows(scope) or (scope,):
+            percent = core._dispatch_quota_module._window_usage(reading)
+            if percent is None:
+                continue
+            row = {"provider": provider, "window": reading.get("window"), "used_percent": percent,
+                   "resets_at": reading.get("resets_at")}
+            if grouped:
+                row["group"] = scope["name"]
+            yield row
 
 
 def _keep_unprobed_policies(core, existing_groups, persisted_groups):
