@@ -537,7 +537,13 @@ def select(core, a):
             return 1
     if rule := core._opt_str(a, "surface_rule"):
         print(f"surface: {core._rule_surface(rule)} ({rule})")
+    pacing_prefix = core._sibling_module("orch_quota_pacing").ADVISORY_PREFIX
+    pacing_shown = False
     for line in res["lines"]:
+        if line.startswith(pacing_prefix):
+            if pacing_shown:
+                continue
+            pacing_shown = True
         print(line)
     if (not ref
             and any(line.startswith(("followup recorded:", "followup updated:")) and "] current-task (" in line

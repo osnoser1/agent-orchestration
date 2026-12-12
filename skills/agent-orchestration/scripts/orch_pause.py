@@ -219,7 +219,7 @@ def _print_unreadable(core, paths):
         print("note: " + line)
 
 
-def partition_followups(core, a, ap, entries):
+def partition_paused_work(core, a, ap, entries):
     if not entries:
         return [], []
     unreadable = set()

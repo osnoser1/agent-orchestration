@@ -143,6 +143,7 @@ Use supervision for orchestrator quota recovery and children without automatic w
 **Progress**: set ISO `progress_at` on milestones and when a known wait clears. While awaiting a command, owner approval, or provider reset, set `wait_kind` to `command`, `approval`, or `provider-reset`. Omit it when the wait clears. Set `notifies: true` for harness-native completion delivery and `pending_work: false` for idle threads without work. Use `work_type` (lowercase slug, defaults to `role`) to select an inactivity bound.
 
 **Rebalance**: at each observation and completion, run `scripts/orch.py rebalance <snapshot> --available <pairs>` with effective `current` (`provider:model@effort`) and `can_switch` in the snapshot. Follow `action:`. In `auto`, apply only `move` entries for idle threads and verify the instance afterward. `preferences.rebalance` defaults to `suggest`.
+Rebalance ranks pools without task context or history and skips threads covered by an owner pause.
 
 - `action: none`: leave the run quiet. On `wake orchestrator`, send one idempotent message with the crossings. Use the harness's completion or verification flow for stage transitions and completions, including `scripts/orch.py scope` with the saved inputs when required.
 - `action: recover orchestrator quota`: use [quota recovery](orchestrator.md#quota-recovery-from-a-tick) in the tick itself. Retry pending recoveries from the plan on later ticks.

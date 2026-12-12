@@ -239,8 +239,12 @@ def _detail(text):
 
 def _note_lines(notes):
     """`note:` lines for select's candidate notes: grouped by reason (compact) or one per candidate (--full)."""
+    pacing_prefix = _sibling_module("orch_quota_pacing").ADVISORY_PREFIX
+    notes = list(notes)
+    advisories = [note for note in notes if note.startswith(pacing_prefix)]
+    notes = [note for note in notes if not note.startswith(pacing_prefix)]
     if _FULL:
-        return ["  note: " + n for n in notes]
+        return advisories + ["  note: " + n for n in notes]
     groups = {}
     for n in notes:
         pair, sep, reason = n.partition(": ")
@@ -253,7 +257,7 @@ def _note_lines(notes):
     for reason, counts in groups.items():
         items = [f"{k} ({v})" if v > 1 else k for k, v in counts.items() if k]
         lines.append(f"note: {reason}" + (": " + ", ".join(_capped(items)) if items else ""))
-    return _capped(lines)
+    return advisories + _capped(lines)
 
 
 def _print_notes(notes):

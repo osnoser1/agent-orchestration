@@ -192,32 +192,36 @@ def candidate_next_reset(core, p, g, now):
     return min(times) if times else None
 
 
+def _pacing_windows(core, p, g):
+    scopes = (g,) if g and partitions_quota(core, p) and not _sampled_windows(p) else (p, g)
+    for scope in filter(None, scopes):
+        for window in _sampled_windows(scope) or [scope]:
+            if not window.get("informational"):
+                yield scope, window
+
+
 def _quota_pace(core, p, g, now):
     if p.get("manual_reset") is True:
         return None, None
-    scopes = (g,) if g and partitions_quota(core, p) and not _sampled_windows(p) else (p, g)
     over_pace = []
     complete = False
-    for scope in filter(None, scopes):
-        for w in _sampled_windows(scope) or [scope]:
-            if w.get("informational"):
-                continue
-            used = _window_usage(w)
-            label = w.get("window")
-            reset = core.parse_time(w.get("resets_at"), now)
-            duration = _window_seconds(label, reset)
-            observed = core.parse_time(w.get("observed_at", scope.get("observed_at")), now)
-            if not duration or not reset or not observed or used is None:
-                continue
-            remaining = reset.timestamp() - now.timestamp()
-            window_start = reset.timestamp() - duration
-            if remaining <= 0 or not window_start <= observed.timestamp() <= now.timestamp():
-                continue
-            complete = True
-            elapsed = 100 * (duration - remaining) / duration
-            excess = used - PACE_MARGIN * elapsed
-            if used >= PACE_MIN_USED and excess > 0:
-                over_pace.append((excess, f"over pace: {core._fmt_pct(used)}% used, {elapsed:.0f}% of {label} elapsed"))
+    for scope, w in _pacing_windows(core, p, g):
+        used = _window_usage(w)
+        label = w.get("window")
+        reset = core.parse_time(w.get("resets_at"), now)
+        duration = _window_seconds(label, reset)
+        observed = core.parse_time(w.get("observed_at", scope.get("observed_at")), now)
+        if not duration or not reset or not observed or used is None:
+            continue
+        remaining = reset.timestamp() - now.timestamp()
+        window_start = reset.timestamp() - duration
+        if remaining <= 0 or not window_start <= observed.timestamp() <= now.timestamp():
+            continue
+        complete = True
+        elapsed = 100 * (duration - remaining) / duration
+        excess = used - PACE_MARGIN * elapsed
+        if used >= PACE_MIN_USED and excess > 0:
+            over_pace.append((excess, f"over pace: {core._fmt_pct(used)}% used, {elapsed:.0f}% of {label} elapsed"))
     if over_pace:
         return max(over_pace)[1], None
     if not complete and (p or g):

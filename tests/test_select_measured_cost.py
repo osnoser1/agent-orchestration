@@ -473,17 +473,28 @@ class MeasuredCostTest(unittest.TestCase):
         with open(output, encoding="utf-8") as f:
             return json.load(f)["modelSelection"]["instanceId"]
 
+    def measured_cost_and_handbacks(self):
+        self.history()
+        rows = self.read_rows()
+        for row in rows:
+            if row["event"] == "select":
+                row["provider"] = {"first": "second", "second": "first"}[row["provider"]]
+        self.write_rows(rows + self.handbacks())
+
     def test_launch_matches_select_for_measured_cost_and_handbacks(self):
         self.assertIn("dispatch first/", self.select()[1])
-        for name, setup, note in (
-            ("measured cost", self.history, "measured ranking decided by review rounds/item"),
-            ("handback demotion", lambda: self.write_rows(self.handbacks()), "note: demoted first:"),
+        for name, setup, notes in (
+            ("measured cost", self.history, ("measured ranking decided by review rounds/item",)),
+            ("handback demotion", lambda: self.write_rows(self.handbacks()), ("note: demoted first:",)),
+            ("both", self.measured_cost_and_handbacks,
+             ("note: demoted first:", "measured first:gpt-6-2-sol@low:", "measured second:gpt-6-2-sol@low:")),
         ):
             with self.subTest(history=name):
                 setup()
                 rc, out = self.select()
                 self.assertEqual(rc, 0, out)
-                self.assertIn(note, out)
+                for note in notes:
+                    self.assertIn(note, out)
                 self.assertIn("dispatch second/gpt-6-2-sol @ low", out)
                 for full in (False, True):
                     self.assertEqual(self.launch(full=full), "second")

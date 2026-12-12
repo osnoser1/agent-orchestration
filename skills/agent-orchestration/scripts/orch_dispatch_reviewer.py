@@ -96,11 +96,11 @@ def choose_reviewer(core, catalog, assets, avail, floors, rt, now, impl_model, f
     ctx = core.RankingContext(catalog, assets, now, role="reviewer", complexity=complexity, risk=risk)
     meet = []
     ranked, _, _ = core.rank_candidates(
-        avail, ctx, floor=floor, floors=floors, fail_on_low=fail_on_low, discovery=meet,
+        avail, ctx, floor=floor, floors=floors, task_tier=rt, fail_on_low=fail_on_low, discovery=meet,
     )
     anyc, notes, reasons = core.rank_candidates(
         avail, ctx, floor=0, floors=floors, fail_on_low=fail_on_low,
-        pick_top=True, task_floor=floor, order="score",
+        pick_top=True, task_floor=floor, task_tier=rt, order="score",
     )
     if risk == "high" and (below_tier_mode == "stage" or (below_tier_mode == "proceed" and impl_below_tier)):
         pick = _pick_reviewer(
@@ -199,8 +199,11 @@ def _eval_select_reviewer(
         impl_effort=impl_effort, complexity=a.complexity,
     )
     if pick:
-        if core._FULL:
-            lines.extend(core._note_lines([note for note in notes if ': unreadable groups;' in note or ': unreadable policy;' in note]))
+        pacing_prefix = core._sibling_module("orch_quota_pacing").ADVISORY_PREFIX
+        lines.extend(core._note_lines([
+            note for note in notes if note.startswith(pacing_prefix)
+            or (core._FULL and (": unreadable groups;" in note or ": unreadable policy;" in note))
+        ]))
         target = None
         if not pick[2]:
             lines.extend(core._note_lines(core._candidate_pace_notes(meet)))
