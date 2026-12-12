@@ -71,3 +71,12 @@ class LandingStaleBase(LandingAdapterFixture, unittest.TestCase):
     def test_passing_merged_result_check_allows_receipt(self):
         self.set_base_policy(self.base_policy() + '- Merged-result check: ["python3", "-c", "pass"]\n')
         self.assertIn("pass the receipt", self.prepare())
+
+    def test_explicit_review_base_does_not_hide_advanced_remote_tip(self):
+        self.set_base_policy(self.base_policy())
+        self.git("update-ref", "refs/remotes/origin/main", self.target["base"])
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+        result = self.cli("land-check", "--repo", str(self.checkout), "--ref", self.ref,
+                          "--risk", "high", "--base", self.base, "--head", self.head, rc=3)
+        self.assertIn("merge --no-edit --no-ff", result)
+        self.assertIn(self.target["base"], result)
