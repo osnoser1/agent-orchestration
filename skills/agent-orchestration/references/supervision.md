@@ -4,7 +4,7 @@ Reach this file when coordinating multiple work items, acting on a child's compl
 
 ## Conflict-aware batching
 
-Before launching items in parallel, compare each item's expected target paths, modules, schemas, lockfiles, and shared entrypoints:
+Follow the backlog order unless an owner decision or deadline changes the sequence. Before launching items in parallel, compare each item's expected target paths, modules, schemas, lockfiles, and shared entrypoints:
 
 1. **Detect overlap**: when repo policy (`references/repo-policy.md`) or repo scripts provide overlap tooling, run that tool; otherwise compare target paths and coupled modules directly.
 2. **Partition into batches**:

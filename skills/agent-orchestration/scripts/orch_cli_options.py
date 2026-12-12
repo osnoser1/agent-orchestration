@@ -195,6 +195,9 @@ def _followup_and_log_options(core, n, p):
         p.add_argument("--effective", metavar="P:M@E")
         for k in ("category", "severity", "note", "component"):  # friction only: listed in the usage line (references/improvement.md)
             p.add_argument(f"--{k}", help=argparse.SUPPRESS)
+        issue_link = p.add_mutually_exclusive_group()
+        issue_link.add_argument("--issue", help=argparse.SUPPRESS)
+        issue_link.add_argument("--unlinked", action="store_true", help=argparse.SUPPRESS)
 
 
 def _usage_and_history_options(core, n, p):
@@ -469,6 +472,11 @@ def _ledger_and_policy_options(core, n, p):
         p.add_argument("--repo", metavar="NAME", help="limit the audit to one canonical repo")
         p.add_argument("--repo-dir", metavar="DIR", help="repository policy for daily thresholds")
         p.add_argument("--migrate", action="store_true", help="rewrite mapped repo aliases in the entire ledger")
+    if n == "backlog":
+        p.add_argument("--repo", required=True, metavar="NAME", help="repository name or alias")
+        p.add_argument("--plan", metavar="PLAN", help="limit candidates to a plan file or slug")
+        p.add_argument("--ledger", metavar="FILE", help="use a local decision ledger")
+        p.add_argument("--plans-dir", metavar="DIR", help="plan files (default: plans/ next to assets.yaml)")
     if n == "retro-check":
         p.add_argument("--repo", required=True, help="repository name, as logged with --repo")
         p.add_argument("--repo-dir", metavar="DIR", help="checkout containing the retro policy")
