@@ -1,6 +1,7 @@
 """Approval targets, quota windows and expiry."""
 
 from ast import literal_eval
+from collections import Counter
 from datetime import timedelta
 
 
@@ -27,7 +28,7 @@ def _valid_percent(value):
 
 
 def _scope_key(core, value):
-    # Persisted scope keys use repr((provider ID, group name, normalized window)).
+    # Persisted scope keys use repr((provider ID, group name, window key)).
     try:
         key = literal_eval(value) if isinstance(value, str) and len(value) <= 4096 else None
     except (SyntaxError, TypeError, ValueError, RecursionError):
@@ -183,9 +184,13 @@ def _reading_samples(core, assets, target, model, observed=None):
             continue
         if scope is pool and core.partitions_quota(pool):
             continue  # The provider summary can switch between groups.
-        for sample in core._sampled_windows(scope) or [scope]:
-            window = _approval_window_key(core, sample.get("window"))
-            group = scope.get("name") if scope is not pool else None
+        group = scope.get("name") if scope is not pool else None
+        samples = [(_approval_window_key(core, sample.get("window")), sample)
+                   for sample in core._sampled_windows(scope) or [scope] if not sample.get("informational")]
+        counts = Counter(key for key, _ in samples)
+        for key, sample in samples:
+            # Keep aliases interchangeable unless the provider reports both at once.
+            window = str(sample.get("window") or "") if counts[key] > 1 else key
             yield (pool.get("id"), group, window), sample
 
 

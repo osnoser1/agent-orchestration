@@ -374,6 +374,44 @@ class TestManualResetAndApprovedEmergency(unittest.TestCase):
         self.config = orch.load_file(self.assets)
         return notes
 
+    def test_next_reset_ignores_informational_weekly_spend(self):
+        self.config["providers"] = [{"id": "claudeAgent", "probe": {"kind": "claude"}}]
+        self.config["preferences"] = {"approved_fast": [{"target": "claudeAgent", "until": "next-reset"}]}
+        self.write_config()
+        now = orch.get_now(self.NOW)
+        for quota, spend in ((60, 80), (60, 5), (40, 5)):
+            windows = [
+                {"window": "5h", "used_percent": 30, "resets_at": "2026-11-21T02:00:00Z"},
+                {"window": "7d", "used_percent": quota, "resets_at": "2026-11-27T21:00:00Z"},
+                {"window": "weekly", "used_percent": spend, "informational": True},
+            ]
+            result = {**windows[1], "windows": windows}
+            with mock.patch.object(orch, "probe_claude", return_value=(result, None)), contextlib.redirect_stdout(io.StringIO()) as out:
+                orch.probe(orch.build_parser().parse_args(["probe", "--assets", self.assets, "--now", self.NOW]))
+            self.config = orch.load_file(self.assets)
+            grants = self.config["preferences"]["approved_fast"]
+            if quota == 40:
+                self.assertEqual(grants, [])
+                self.assertIn("grant claudeAgent ended at observed reset", out.getvalue())
+            else:
+                rc, check = self.cli("check")
+                self.assertEqual(rc, 0, check)
+                self.assertEqual(len(grants[0]["bound"]), 2)
+                self.assertEqual(orch._active_approvals(self.catalog, self.config, "approved_fast", now), {"claudeAgent"})
+
+    def test_next_reset_distinguishes_real_windows_with_the_same_duration(self):
+        self.config["preferences"] = {"approved_emergency": [{"target": "pool:*", "until": "next-reset"}]}
+        seven_day = {"window": "7d", "used_percent": 80}
+        weekly = {"window": "weekly", "used_percent": 10}
+        self.refresh_sample(self.NOW, [seven_day, weekly])
+        rc, out = self.cli("check")
+        self.assertEqual(rc, 0, out)
+        bound = self.config["preferences"]["approved_emergency"][0]["bound"]
+        self.assertEqual({row["scope"] for row in bound}, {repr(("pool", None, w)) for w in ("7d", "weekly")})
+        self.assertFalse(self.refresh_sample(self.NOW, [weekly, seven_day]))
+        self.assertTrue(self.refresh_sample(self.NOW, [weekly, {**seven_day, "used_percent": 60}]))
+        self.assertEqual(self.config["preferences"]["approved_emergency"], [])
+
     def test_synthetic_reset_from_codex_probe(self):
         self.config["providers"] = [{"id": "codex"}]
         self.config["preferences"] = {"approved_emergency": [{"target": "codex:*", "until": "next-reset"}]}

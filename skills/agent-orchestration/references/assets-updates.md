@@ -31,9 +31,12 @@ Claude spend-cap probes record a monthly window and any daily or weekly sub-caps
 
 Use a target string or a map with `target` and optional `until`. For a fixed deadline, use an ISO 8601 timestamp with an offset. Use `reset` or a window selector like `reset:7d` for a quota-window grant. For either selector, `orch.py probe` saves the next scheduled reset as a fixed deadline.
 
-Use `until: next-reset` to wait for an observed reset. All reset grants stay inactive until probe binds them. Probe saves the initial readings in `bound` and ends the grant when a matching window's reset moves later by more than 60 seconds or usage falls by at least `preferences.approvals.reset_drop_margin` percentage points (default `20`). After the recorded deadline, even a smaller usage drop or a disappearing window can signal a reset. Add `backstop: "<ISO 8601 timestamp with offset>"` to set a hard deadline.
+Use `until: next-reset` to wait for an observed reset. All reset grants stay inactive until probe binds them. Add `backstop: "<ISO 8601 timestamp with offset>"` to set a hard deadline.
 
-Only probe writes `bound`. If `check` reports an invalid binding, remove the grant and ask the owner for a new approval.
+- **Early reset.** Probe ends the grant as soon as a matching window's `resets_at` moves later by more than 60 seconds or usage falls by at least `preferences.approvals.reset_drop_margin` percentage points (default `20`) from the initial reading.
+- **Delayed reset.** The grant can stay active past the scheduled reset only while the probe keeps reporting the window. If the probe drops the expired window and emits a `reset` sample, the grant ends at the first probe at or after the scheduled time. Even a smaller usage drop then signals a reset.
+
+Let probe record the initial quota readings in `bound`. If `check` reports an invalid binding, remove the grant and ask the owner for a new approval.
 
 For `approved_fast`, omitted `tier` means `fast` (provider `priority`). A grant sets the maximum speed. Use the `service_tier=` from `select`, which falls back to `default` with an advisory when the provider or model lacks the granted tier. Catalog models default to `service_tiers: [default, fast]`. Declare `service_tiers: [default, fast, ultrafast]` only for models that expose ultrafast.
 
