@@ -1,5 +1,11 @@
 # Orchestrator changelog
 
+## 0.76.0
+
+- Record indefinite owner pauses for a plan, item, or ref and enforce them during selection, dispatch verification, supervision, and follow-up resumes.
+- Board version acknowledgements no longer repeat unchanged owner questions. Set `preferences.board.owner_question_reminder_hours` to change the 24-hour reminder interval.
+- Read raw text or JSON handbacks from a file or stdin. Summarize declared status and detected delivery, then prompt for verification or request evidence for an expected PR when needed.
+
 ## 0.75.1
 
 - Add GPT-6.3 Astra to the emergency model catalog with scores for low through max reasoning efforts.
