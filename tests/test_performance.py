@@ -97,6 +97,23 @@ class Scaling(unittest.TestCase):
 
         self.assert_scales(history(2_000), history(10_000), memory_mib=32)
 
+    def test_large_unrotated_selection_stays_within_peak_memory_budget(self):
+        work = self.root / "active"
+        performance.write_large_ledger(work, archived=False)
+        run = self.command(orch.select, "select", "--ledger", work / "ledger.jsonl",
+                           "--complexity", "standard", "--risk", "low", "--available", performance.AVAILABLE)
+        for phase in ("cold", "after append"):
+            with self.subTest(phase=phase):
+                if phase == "after append":
+                    performance.append_ledger_usage(work)
+                tracemalloc.start()
+                try:
+                    self.assertIn("dispatch ", run())
+                    _, peak = tracemalloc.get_traced_memory()
+                finally:
+                    tracemalloc.stop()
+                self.assertLessEqual(peak, 25 * 1024**2, f"peak allocation: {peak / 1024**2:.1f} MiB")
+
     def test_board_scales_to_fifty_plans_of_two_hundred_items(self):
         def board(count):
             path = self.root / str(count)
@@ -142,10 +159,11 @@ class PerformanceGuard(unittest.TestCase):
         self.assertFalse(performance.compare({"select": 121}, {"select": 100}, 25, 200, lambda _: None))
 
     def test_large_ledger_has_its_own_absolute_budget(self):
-        name = performance.LARGE_LEDGER_SELECT
-        baseline = {name: 3800}
-        self.assertFalse(performance.compare({name: 300}, baseline, 20, 150, lambda _: None))
-        self.assertTrue(performance.compare({name: 301}, baseline, 20, 150, lambda _: None))
+        for name in performance.LEDGER_SELECT_COMMANDS:
+            with self.subTest(name=name):
+                baseline = {name: 3800}
+                self.assertFalse(performance.compare({name: 300}, baseline, 20, 150, lambda _: None))
+                self.assertTrue(performance.compare({name: 301}, baseline, 20, 150, lambda _: None))
 
     def test_noise_floor_allows_jitter_but_keeps_absolute_budget(self):
         measured = {"jitter": 38, "regression": 43, "absolute": 151}

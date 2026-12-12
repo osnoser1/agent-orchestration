@@ -379,6 +379,10 @@ class TestClassifyAndOrchestratorRole(unittest.TestCase):
         self.assertIn("K=N,...", help_out)
         self.assertIn("P:M@E", help_out)
 
+        full_help = run_cli(ORCH, "log", "--full", "--help", stdout=subprocess.PIPE, universal_newlines=True).stdout
+        self.assertIn("--pr-head SHA", full_help)
+        self.assertIn("--revert-sha SHA", full_help)
+
 
 class TestOrchestratorPhaseEffort(unittest.TestCase):
     PROVIDERS = (

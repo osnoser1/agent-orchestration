@@ -102,7 +102,7 @@ def _ledger_gaps(core, path, pdir, repo, aliases, cutoff=(-1, None), *, entries=
         findings.setdefault(reason, []).append(detail)
 
     for pos, row in (core._ledger_entries(path, strict=True) if entries is None else entries):
-        if row.get("event") in ("gate", "usage", *core.QUALITY_CLAIM_EVENTS):
+        if row.get("event") in core._ledger.REPO_OPTIONAL_EVENTS:
             continue
         name = row.get("repo")
         mapped = core._alias_repo(name, aliases)
@@ -161,7 +161,7 @@ def _ledger_daily(core, path, repo, aliases, now, assets, project, *, entries=No
     previous = today.date() - timedelta(days=1)
     counts = {}
     for _, row in (core._ledger_entries(path, strict=True) if entries is None else entries):
-        if row.get("event") in ("gate", "usage", *core.QUALITY_CLAIM_EVENTS):
+        if row.get("event") in core._ledger.REPO_OPTIONAL_EVENTS:
             continue
         stamp = core._ts(row)
         name = core._alias_repo(row.get("repo"), aliases)

@@ -303,7 +303,11 @@ class _ArgumentParser(argparse.ArgumentParser):
     def print_help(self, file=None):
         if not self._validating_example:
             super().print_help(file)
-            if getattr(self, "_command", None) in ("log", "failure", "retro-check") and "--full" in self._input_args:
+            command = getattr(self, "_command", None)
+            if command in ("log", "failure", "retro-check") and "--full" in self._input_args:
+                if command == "log":
+                    print("\nrevert: --event revert --ref ITEM [--pr-head SHA] [--revert-sha SHA] [--note TEXT]",
+                          file=file)
                 print("\n" + self._severity_guidance(), file=file)
 
     def exit(self, status=0, message=None):
