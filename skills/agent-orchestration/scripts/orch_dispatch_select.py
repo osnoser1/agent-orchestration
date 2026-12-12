@@ -148,6 +148,7 @@ def _eval_select(core, a, record_followups=True, manual_reset=False, assets_over
     caps = limits.capped_instances(core, a, assets, ap, now) if limits else {}
 
     history = core._ranking_history(a, ap)
+    assets = core._sibling_module("orch_capacity").overlay(core, assets, catalog, history[0], now, rows=history[1]())
 
     def evaluate(snapshot, record):
         def pick(args, persist):

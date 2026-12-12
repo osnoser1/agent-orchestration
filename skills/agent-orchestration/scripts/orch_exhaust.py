@@ -28,7 +28,7 @@ def _find_provider_group(core, p, group_arg=None, model_arg=None, catalog=None):
     return None
 
 
-def _exhaust_next_action(core, a, ap, scoped=False):
+def _exhaust_next_action(core, a, ap, scoped=False, capacity=False):
     """Print the follow-on action line for `exhaust` (selection args, `--self`, or default guidance)."""
     is_self = core._opt_bool(a, "is_self") or core._opt_bool(a, "self")
     comp = core._opt_str(a, "complexity")
@@ -41,7 +41,7 @@ def _exhaust_next_action(core, a, ap, scoped=False):
 
     assets = core._assets_at(ap)
     p, _, _ = core.provider_state(assets, a.provider, core.get_now(core._opt_str(a, "now")))
-    reset = p.get("manual_reset") is True
+    reset = p.get("manual_reset") is True and not capacity
 
     if is_self:
         self_ref = core._opt_str(a, "ref") or "orchestrator-self"
@@ -60,6 +60,7 @@ def _exhaust_next_action(core, a, ap, scoped=False):
             implementer=None,
             catalog=core._opt_str(a, "catalog"),
             assets=ap,
+            ledger=core._opt_str(a, "ledger"),
             repo=core._opt_str(a, "repo"),
             now=core._opt_str(a, "now"),
             full=core._FULL,
@@ -108,6 +109,7 @@ def _exhaust_next_action(core, a, ap, scoped=False):
             implementer=impl if eff_role == "reviewer" else None,
             catalog=core._opt_str(a, "catalog"),
             assets=ap,
+            ledger=core._opt_str(a, "ledger"),
             repo=core._opt_str(a, "repo"),
             now=core._opt_str(a, "now"),
             full=core._FULL,
@@ -123,7 +125,7 @@ def _exhaust_next_action(core, a, ap, scoped=False):
     if reset:
         core._action(core._manual_reset_action(a.provider, scoped=scoped))
         return 3
-    core._action("run select (or defer) with the exhausted model removed and follow its action: line")
+    core._action("run select (or defer) and follow its action: line" if capacity else "run select (or defer) with the exhausted model removed and follow its action: line")
     return 0
 
 
@@ -277,6 +279,33 @@ def exhaust(core, a):
     now = core.get_now(core._opt_str(a, "now"))
     ap = core._opt_str(a, "assets") or core.def_assets()
     assets = core._assets_at(ap)
+    capacity = core._sibling_module("orch_capacity")
+    if capacity.is_capacity(core, assets, a.message):
+        model_arg = core._opt_str(a, "model")
+        if not model_arg:
+            print("error: capacity failure requires the affected model")
+            core._action("rerun exhaust with --model <id> to hold only that model")
+            return 1
+        provider, separator, suffix = model_arg.partition(":")
+        if separator and core.norm(provider) != core.norm(a.provider):
+            core._action("pass a --model belonging to the specified provider and rerun exhaust")
+            return 1
+        raw_mid = suffix if separator else model_arg
+        catalog_path = core._opt_str(a, "catalog") or core.DEF_CATALOG
+        catalog = core.load_catalog_with_local(catalog_path, ap)
+        model, ambiguous = core._catalog_model_resolver(catalog)(raw_mid)
+        if ambiguous:
+            core._action("pass an unambiguous --model id and rerun exhaust")
+            return 1
+        mid = model["id"] if model else raw_mid
+        path = core._opt_str(a, "ledger") or core.def_ledger(ap)
+        try:
+            until = capacity.record_capacity(core, path, assets, catalog, a.provider, mid, now, core._opt_str(a, "run_id"))
+        except (OSError, UnicodeError, ValueError):
+            core._action(f"restore access to the ledger at {path} and rerun exhaust")
+            return 1
+        print(f"{a.provider} ({mid}): capacity backoff until {until.isoformat(timespec='seconds')}")
+        return _exhaust_next_action(core, a, ap, scoped=True, capacity=True)
     relative = core._relative_reset(a.message, now)
     t = relative or core._absolute_reset(a.message, now, time_zone=core._preference(assets, "quota_reset_timezone"))
     raw_note = " ".join(a.message.splitlines()).replace('"', "'")[:200]

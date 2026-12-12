@@ -10,6 +10,7 @@ from time import time_ns
 
 _COMMON_FIELDS = ("event", "repo", "ref", "ts")
 _FIELDS = {
+    "capacity": ("provider", "model", "step", "until", "run_id"),
     "select": ("provider", "model", "effort", "effective", "complexity", "risk", "run_id", "worker_run", "executed_model", "verified"),
     "review-round": ("run_id", "implementer", "implementer_run", "implementer_effort",
                      "complexity", "risk", "result", "finding_classes", "scope", "head", "red_ci"),
@@ -25,7 +26,7 @@ _FIELDS = {
     "quota-sample": None,
 }
 # Bump when parsing, summarization, or the cached entry layout changes.
-_SUMMARY_FORMAT = 6
+_SUMMARY_FORMAT = 7
 _ANCHOR_BYTES = 4096
 _VERIFY_EVERY_READS = 32
 _VERIFY_MAX_AGE_NS = 24 * 60 * 60 * 10**9
@@ -55,16 +56,20 @@ def _parsed_rows(stream, pending=None, *, include_usage=False):
 
 
 def _is_ranking_event(event):
-    return isinstance(event, str) and event in _FIELDS
+    return isinstance(event, str) and (event in _FIELDS or event == "capacity-success")
 
 
 def _compact(core, row):
     if not isinstance(row, dict) or not _is_ranking_event(event := row.get("event")):
         return None
+    if event == "capacity-success":
+        return row
     fields = _FIELDS[event]
     if fields is None:
         return row
-    if event != "review-round" and core._entry_role(row) != "implementer":
+    if event == "complete" and core._entry_role(row) != "implementer":
+        return {key: row[key] for key in ("event", "ts", "provider", "model", "outcome") if key in row} | {"event": "capacity-success"}
+    if event not in ("review-round", "capacity") and core._entry_role(row) != "implementer":
         return None
     if (event == "complete" and row.get("outcome") not in core.VALID_OUTCOMES
             or event == "friction" and row.get("failure_class") != "context-cap"

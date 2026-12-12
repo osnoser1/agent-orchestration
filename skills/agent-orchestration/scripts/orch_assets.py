@@ -65,7 +65,7 @@ PREFERENCE_KEYS = (
     "owner_language", "prod_changes", "prod_remote", "prod_window_override", "report_acks",
     "backlog.blocking_window_days", "backlog.half_life_days", "backlog.weights",
     "retro.default_lane", "retro.upstream_auto", "retro.gate_manual_clear_ratio", "retro.gate_min_resolved", "retro.bypass_severity", "retro.cap_exempt_severity", "retro.max_groups_per_day", "retro.min_gap_hours",
-    "relative_reset_lag_minutes", "quota_reset_timezone",
+    "relative_reset_lag_minutes", "quota_reset_timezone", "capacity.patterns", "capacity.backoff_minutes", "capacity.decay_minutes",
     "board.close_after_days", "supervision.report_progress", "release.notify", "followups.expire_after_days",
     # Map-valued leaves are opaque to namespace checks. Their value readers
     # and validators own the keys (such as provider IDs, labels, or tiers).

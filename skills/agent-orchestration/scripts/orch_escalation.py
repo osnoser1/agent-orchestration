@@ -234,6 +234,11 @@ def _escalation_inputs(*, core, a, catalog, role, cause, findings, approved, to_
     )
 
 
+def _capacity_wait(end, now):
+    minutes = (int((end - now).total_seconds()) + 59) // 60
+    return f"wait for capacity backoff until {end.isoformat(timespec='seconds')} ({minutes}m remaining), then rerun escalate"
+
+
 def _finish_escalation(*, core, a, inputs, catalog, assets, floors, now, role, cause, findings,
                        approved, ref, ledger_path, done, cap, to_offer, target_provider, target_mid, grant_notes):
     def action(decision):
@@ -282,7 +287,12 @@ def _finish_escalation(*, core, a, inputs, catalog, assets, floors, now, role, c
                 action(f"ask the user once before switching the orchestrator's provider to {target_ref} (phase boundary only){rerun}{target_canon}")
                 return 3
         else:
-            core._print_notes(notes)
+            core._print_notes([note for note in notes if "capacity backoff (" not in note])
+            capacity = core._sibling_module("orch_capacity")
+            ends = [end for pair in avail if (end := capacity.remaining(core, assets, catalog, pair, now))]
+            if ends:
+                action(_capacity_wait(min(ends), now))
+                return 3
             if cur_sc is None:
                 action(f"ask the user once (current rung {here} has no rated score, so no higher rung can be proven){rerun}<P:M@E>")
             elif ask:
@@ -357,6 +367,7 @@ def escalate_cmd(core, a):
     ap = core._opt_str(a, "assets") or core.def_assets()
     catalog = core.load_catalog_with_local(core._opt_str(a, "catalog") or core.DEF_CATALOG, ap)
     assets = core._assets_at(ap, validate=True) if os.path.exists(ap) else None
+    assets = core._sibling_module("orch_capacity").overlay(core, assets, catalog, core._opt_str(a, "ledger") or core.def_ledger(ap), now)
     floors = {**core.FLOORS, **(core._preference(assets, "tier_floors") or {})}
     role, cause, findings = core._opt_str(a, "role") or "implementer", core._opt_str(a, "cause"), core._opt_int(a, "findings")
     approved, to_raw = core._opt_bool(a, "approved"), core._opt_str(a, "to")
@@ -370,6 +381,11 @@ def escalate_cmd(core, a):
                                 findings=findings, approved=approved, to_raw=to_raw, fix=fix)
     if isinstance(inputs, int):
         return inputs
+    capacity = core._sibling_module("orch_capacity")
+    for pair in dict.fromkeys(inputs.avail):
+        if end := capacity.remaining(core, assets, catalog, pair, now):
+            minutes = (int((end - now).total_seconds()) + 59) // 60
+            print(f"note: {pair}: capacity backoff ({minutes}m remaining)")
     cur = inputs.cur
     m_cur = inputs.m_cur
     ref = inputs.ref
@@ -391,6 +407,9 @@ def escalate_cmd(core, a):
             return fix(f"--to scores {to_sc}, not above the current {cur_sc}", "--to (a rung scoring above --current)")
         if m_to["id"] == m_cur["id"] and core.EFFORT_ORDER[to[2]] <= core.EFFORT_ORDER[cur[2]]:
             return fix("--to is the current model at the same or a lower effort", "--to (a higher effort or another model)")
+        if end := capacity.remaining(core, assets, catalog, to_offer, now):
+            core._action(_capacity_wait(end, now))
+            return 3
         target_provider, _, target_mid = to_offer.partition(":")
         pool, _, _ = core.provider_state(assets, target_provider, now)
         if core.unreadable_groups(pool) or not isinstance(pool.get("policy", "normal"), str):

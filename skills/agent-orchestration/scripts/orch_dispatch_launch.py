@@ -683,6 +683,7 @@ def launch_cmd(core, a):
     pre_notes = _launch_probe_notes(core, a, ap, cat_path, avail)
 
     assets = core._assets_at(ap, validate=True) if os.path.exists(ap) else None
+    assets = core._sibling_module("orch_capacity").overlay(core, assets, catalog, core._opt_str(a, "ledger") or core.def_ledger(ap), now)
     floors = {**core.FLOORS, **(core._preference(assets, "tier_floors") or {})}
     rubric = parsed["rubric"]
     if role != "orchestrator":

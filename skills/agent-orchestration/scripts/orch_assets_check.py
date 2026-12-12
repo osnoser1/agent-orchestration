@@ -696,6 +696,7 @@ def _process_preference_errors(core, assets):
         ("selection.receipt_ttl_hours", core._preference(assets, "selection.receipt_ttl_hours"), core._POSITIVE_INT, "a positive integer"),
         *core._sibling_module("orch_quota_pacing").preference_fields(core, assets),
         *core._sibling_module("orch_assets_check_selection").selection_preference_fields(core, assets),
+        *core._sibling_module("orch_capacity").capacity_preference_fields(core, assets),
         ("handback.auto_classify", core._preference(assets, "handback.auto_classify"), core._BOOL, "boolean"),
         ("select.count_design_blocks", core._preference(assets, "select.count_design_blocks"), core._BOOL, "boolean"),
         ("select.early_handback_limit", core._preference(assets, "select.early_handback_limit"), core._NONNEGATIVE_INT, "non-negative integer"),
