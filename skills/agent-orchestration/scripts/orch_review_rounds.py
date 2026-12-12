@@ -241,7 +241,7 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
                             strict=True, names=names)
         n = next((i for i, row in enumerate(rows, 1) if row.get("run_id") == run_id), len(rows) + 1)
         ci_lines = []
-        failed_checks, ci_fixes = None, []
+        failed_checks, ci_fixes = [], []
         if event == "self-review" and (n <= len(rows) or len(rows) >= self_limit):
             return len(rows), record, (ci_lines, failed_checks, ci_fixes)
         previous = rows[n - 1] if n <= len(rows) else {}
@@ -301,12 +301,7 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
                 core, effective, n, rows, explicit, repo_dir, catalog, options, path, names,
                 aliases, implementer_runs, command_args, retry, requested,
             )
-            failed_checks, ci_fixes = core._landing_preflight._review_forge_ci(
-                core, core._opt_str(command_args, "forge_state"), effective["ref"], effective.get("head"),
-                emit=ci_lines.append,
-            )
-            if failed_checks is not None:
-                effective["red_ci"] = bool(failed_checks)
+            failed_checks, ci_fixes = _record_review_ci(core, command_args, effective, ci_lines.append)
             if explicit:
                 effective["resolves"] = [*saved, *added]
             if result != "clean":
@@ -321,6 +316,17 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
                 effective["resolves_amended_at"] = now.isoformat(timespec="seconds")
             core._append_ledger(path, effective)
         return n, effective, (ci_lines, failed_checks, ci_fixes)
+
+
+def _record_review_ci(core, args, row, emit):
+    failed_checks, fixes, red_ci = core._landing_preflight._review_forge_ci(
+        core, core._opt_str(args, "forge_state"), row["ref"], row.get("head"), emit=emit,
+    )
+    if red_ci is not None:
+        if row.get("red_ci") not in (None, red_ci):
+            raise ValueError(f"use the original CI result for review {row['run_id']} or pass a new reviewer turn ID")
+        row["red_ci"] = red_ci
+    return failed_checks, fixes
 
 
 def _valid_finding_classes(core, counts):

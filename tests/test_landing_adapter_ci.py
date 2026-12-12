@@ -74,6 +74,32 @@ class LandingAdapterCI(LandingAdapterFixture, unittest.TestCase):
         self.assertTrue(result.endswith("action: review complete\n"))
         self.assertIs(self.review_row("fixed-review")["red_ci"], False)
 
+    def test_incomplete_checks_leave_red_ci_unknown(self):
+        pending = {"name": "Build", "status": "pending"}
+        passed = {"name": "Lint", "status": "passed"}
+        for index, checks in enumerate(([], [pending], [passed, pending])):
+            with self.subTest(checks=checks):
+                self.set_forge(checks=checks)
+                run_id = f"incomplete-{index}"
+                self.record_ci(run_id)
+                self.assertNotIn("red_ci", self.review_row(run_id))
+
+    def test_replay_preserves_recorded_ci_and_rejects_a_conflicting_result(self):
+        self.set_forge(checks=[])
+        self.record_ci("replay")
+        self.set_forge(checks=[{"name": "Build", "status": "failed"}])
+        self.record_ci("replay")
+        self.assertIs(self.review_row("replay")["red_ci"], True)
+        saved = self.ledger.read_bytes()
+        self.record_ci("replay")
+        self.record("replay", self.head)
+        self.assertEqual(self.ledger.read_bytes(), saved)
+
+        self.set_forge(checks=[{"name": "Build", "status": "passed"}])
+        out = self.record_ci("replay", rc=1)
+        self.assertIn("pass a new reviewer turn ID", self.final_action(out))
+        self.assertEqual(self.ledger.read_bytes(), saved)
+
     def test_disabled_warning_keeps_check_summary(self):
         self.ci()
         assets = Path(self.env["AGENT_ORCHESTRATION_ASSETS"])

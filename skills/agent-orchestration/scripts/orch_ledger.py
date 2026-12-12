@@ -24,7 +24,11 @@ VALID_ROLES = ("implementer", "reviewer", "orchestrator")
 QUALITY_CLAIM_EVENTS = ("stalled-tick", "board-nudge")
 
 
-NON_ATTEMPT_EVENTS = (*QUALITY_CLAIM_EVENTS, "escalate", "friction", "retro", "retro-upstream", "dispatch", "dispatch-check", "dispatch-exempt", "dispatch-hold", "instance-hold", "filing", "review-round", "merge-review-chain", "self-review", "report", "implementation", "usage", "gate", "quota-sample", "revert")
+# These events do not require a repository identity.
+REPO_OPTIONAL_EVENTS = ("gate", "usage", "quota-sample", *QUALITY_CLAIM_EVENTS)
+
+
+NON_ATTEMPT_EVENTS = (*REPO_OPTIONAL_EVENTS, "escalate", "friction", "retro", "retro-upstream", "dispatch", "dispatch-check", "dispatch-exempt", "dispatch-hold", "instance-hold", "filing", "review-round", "merge-review-chain", "self-review", "report", "implementation", "revert")
 
 
 NOTE_MAX = 160
@@ -99,29 +103,65 @@ def _append_ledger(ledger_path, entry, dedup_keys=(), *, latest_field=None):
     return True
 
 
-def append_quota_samples(core, path, samples, now, min_minutes):
-    def scope(row):
-        return row.get("provider"), row.get("group"), row.get("window")
+_QUOTA_SAMPLE_TAIL_BYTES = 256 * 1024
 
+
+def _quota_scope(row):
+    return row.get("provider"), row.get("group"), row.get("window")
+
+
+def _latest_quota_samples(core, path, scopes):
+    try:
+        with open(path, "rb") as fh:
+            size = fh.seek(0, os.SEEK_END)
+            offset = max(0, size - _QUOTA_SAMPLE_TAIL_BYTES - 1)
+            fh.seek(offset)
+            tail = fh.read(size - offset)
+    except FileNotFoundError:
+        return {}
+    if offset:
+        # Include the byte before the limit to recognise a row that begins at the boundary.
+        tail = tail.partition(b"\n")[2]
+    latest = {}
+    for line in reversed(tail.split(b"\n")):
+        try:
+            row = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if not isinstance(row, dict) or row.get("event") != "quota-sample":
+            continue
+        key = _quota_scope(row)
+        if not all(isinstance(part, str) or part is None for part in key):
+            continue
+        if key in scopes and core._dispatch_quota_module._window_usage(row) is not None and (stamp := _ts(row)):
+            latest[key] = stamp, row
+            scopes.remove(key)
+            if not scopes:
+                break
+    return latest
+
+
+def _similar_quota_reading(core, previous, sample, now):
+    delta = abs(Decimal(str(sample["used_percent"])) - Decimal(str(previous["used_percent"])))
+    old_reset = core.parse_time(previous.get("resets_at"), now)
+    new_reset = core.parse_time(sample.get("resets_at"), now)
+    same_reset = old_reset == new_reset or (old_reset is not None and new_reset is not None
+                                           and abs((new_reset - old_reset).total_seconds()) <= 60)
+    return delta < 2 and same_reset
+
+
+def append_quota_samples(core, path, samples, now, min_minutes):
     path = os.path.realpath(path)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with _file_lock(path + ".lock"):
-        latest = {}
-        for _, row in _ledger_entries(path, strict=True):
-            if row.get("event") != "quota-sample":
-                continue
-            if not all(isinstance(key, str) or key is None for key in scope(row)):
-                continue
-            if (stamp := core.parse_time(row.get("ts"), now)) and core._dispatch_quota_module._window_usage(row) is not None:
-                latest[scope(row)] = stamp, row
+        latest = _latest_quota_samples(core, path, {_quota_scope(sample) for sample in samples}) if min_minutes else {}
         new = []
         for sample in samples:
-            key = scope(sample)
+            key = _quota_scope(sample)
             if key in latest:
                 stamp, previous = latest[key]
-                delta = abs(Decimal(str(sample["used_percent"])) - Decimal(str(previous["used_percent"])))
-                if (0 <= (now - stamp).total_seconds() < 60 * min_minutes and delta < 2
-                        and core.parse_time(previous.get("resets_at"), now) == core.parse_time(sample.get("resets_at"), now)):
+                if (0 <= (now - stamp).total_seconds() < 60 * min_minutes
+                        and _similar_quota_reading(core, previous, sample, now)):
                     continue
             row = {"event": "quota-sample", "ts": now.isoformat(timespec="seconds"), **sample}
             new.append(row)

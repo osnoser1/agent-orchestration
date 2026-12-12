@@ -22,10 +22,10 @@ _FIELDS = {
 
 
 def _report_entries(core, path, *, full):
-    ignored = ("usage", *core.QUALITY_CLAIM_EVENTS)
     for pos, row in core._ledger_entries(path, strict=True):
         event = row.get("event")
-        if event in ignored:
+        # Keep gates for the retro gate-friction report.
+        if event != "gate" and event in core._ledger.REPO_OPTIONAL_EVENTS:
             continue
         fields = _FIELDS.get(event, ()) if isinstance(event, str) else ()
         if full and event == "friction":

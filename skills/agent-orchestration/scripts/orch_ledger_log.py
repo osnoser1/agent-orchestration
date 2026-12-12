@@ -267,6 +267,23 @@ def _write_attempt(core, a, ledger_path, entry, dedup_keys, messages, *, handbac
     return 0
 
 
+def _log_event_error(core, a, event):
+    if event != "revert" and any(core._opt_str(a, k) is not None for k in ("pr_head", "revert_sha")):
+        return "use --pr-head and --revert-sha with log --event revert"
+    if event != "friction" and (core._opt_str(a, "issue") is not None or core._opt_bool(a, "unlinked")):
+        return "use --issue or --unlinked with log --event friction"
+    if event != "friction" and core._opt_str(a, "component") is not None:
+        return "use --component with log --event friction"
+    retro_start = core._opt_str(a, "phase") == "start"
+    claim = core._opt_str(a, "claim")
+    deferred = core._opt_str(a, "defer_rows")
+    if (((retro_start or claim or deferred) and event != "retro") or (retro_start and claim)
+            or (core._opt_bool(a, "if_due") and not retro_start) or (deferred and not claim)):
+        return "use --phase start [--if-due] or --claim ID with log --event retro"
+    if core._opt_list(a, "closed_issue") and not (retro_start and core._opt_bool(a, "if_due")):
+        return "use --closed-issue with log --event retro --phase start --if-due"
+
+
 def log_cmd(core, a, *, handback_report=False, catalog=None):
     core._begin(a)
     now = core.get_now(core._opt_str(a, "now"))
@@ -279,24 +296,8 @@ def log_cmd(core, a, *, handback_report=False, catalog=None):
         print(f"error: invalid event: {event}")
         core._action(f"rerun log with a valid --event {'|'.join(core.LOG_EVENTS)}")
         return 1
-    if event != "revert" and any(core._opt_str(a, k) is not None for k in ("pr_head", "revert_sha")):
-        core._action("use --pr-head and --revert-sha with log --event revert")
-        return 1
-    if event != "friction" and (core._opt_str(a, "issue") is not None or core._opt_bool(a, "unlinked")):
-        core._action("use --issue or --unlinked with log --event friction")
-        return 1
-    if event != "friction" and core._opt_str(a, "component") is not None:
-        core._action("use --component with log --event friction")
-        return 1
-    retro_start = core._opt_str(a, "phase") == "start"
-    claim = core._opt_str(a, "claim")
-    deferred = core._opt_str(a, "defer_rows")
-    if (((retro_start or claim or deferred) and event != "retro") or (retro_start and claim)
-            or (core._opt_bool(a, "if_due") and not retro_start) or (deferred and not claim)):
-        core._action("use --phase start [--if-due] or --claim ID with log --event retro")
-        return 1
-    if core._opt_list(a, "closed_issue") and not (retro_start and core._opt_bool(a, "if_due")):
-        core._action("use --closed-issue with log --event retro --phase start --if-due")
+    if error := _log_event_error(core, a, event):
+        core._action(error)
         return 1
     repo_dir = core._opt_str(a, "repo_dir")
     missing_checkout = repo_dir is not None and not os.path.isdir(os.path.expanduser(repo_dir))

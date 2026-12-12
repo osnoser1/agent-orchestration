@@ -40,6 +40,49 @@ class QuotaSampleTests(unittest.TestCase):
         self.probe(18, 22.1, "2026-11-21T01:00:00Z")
         self.assertEqual([row["used_percent"] for row in self.samples()], [20.1, 22.1, 22.1, 22.1])
 
+    def audit(self, command, *options):
+        args = ["orch.py", command, "--assets", str(self.assets), "--ledger", str(self.ledger),
+                "--now", "2026-11-20T21:05:00Z", *options]
+        with patch("sys.argv", args):
+            rc, out = _run(lambda _: orch.main(), None)
+        self.assertEqual(rc, 0, out)
+        return out
+
+    def test_probe_samples_do_not_create_ledger_or_retro_gaps(self):
+        self.assets.write_text("providers:\n  - id: codex\n    probe: {kind: codex}\n")
+        retro = self.audit("retro-check", "--repo", "example")
+        self.probe(0, 20)
+        self.assertIn("ok: no ledger gaps found", self.audit("ledger-check"))
+        self.assertEqual(self.audit("retro-check", "--repo", "example"), retro)
+
+    def test_probe_samples_do_not_change_daily_counts(self):
+        self.assets.write_text("preferences: {ledger: {daily_min_baseline_rows: 1, daily_timezone: UTC}}\n"
+                               "providers:\n  - id: codex\n    probe: {kind: codex}\n")
+        row = {"event": "revert", "repo": "example", "ref": "item", "ts": "2026-11-19T21:00:00Z"}
+        self.ledger.write_text(json.dumps(row) + "\n")
+        before = self.audit("ledger-check")
+        self.assertIn("daily total drop for all repos: 1 -> 0", before)
+        self.probe(0, 20)
+        self.assertEqual(self.audit("ledger-check"), before)
+
+    def test_reset_jitter_keeps_sample_throttled(self):
+        self.assets.write_text("providers:\n  - id: codex\n    probe: {kind: codex}\n")
+        self.probe(0, 20)
+        self.probe(1, 20, "2026-11-21T00:00:00.003Z")
+        self.probe(2, 20, "2026-11-21T00:01:00Z")
+        self.assertEqual(len(self.samples()), 1)
+        self.probe(3, 20, "2026-11-21T00:01:00.001Z")
+        self.assertEqual(len(self.samples()), 2)
+
+    def test_throttle_uses_bounded_active_ledger_tail(self):
+        self.assets.write_text("providers:\n  - id: codex\n    probe: {kind: codex}\n")
+        self.probe(0, 20)
+        with self.ledger.open("a") as ledger:
+            ledger.write(json.dumps({"event": "usage", "padding": "x" * orch._ledger._QUOTA_SAMPLE_TAIL_BYTES}) + "\n")
+        self.probe(1, 20)
+        self.probe(2, 20)
+        self.assertEqual(len(self.samples()), 2)
+
     def test_custom_interval(self):
         self.assets.write_text("preferences: {ledger: {quota_sample_min_minutes: 1}}\n"
                                "providers:\n  - id: codex\n    probe: {kind: codex}\n")

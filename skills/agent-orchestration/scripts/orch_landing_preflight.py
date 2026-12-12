@@ -39,11 +39,9 @@ def _same_forge_range(left, right):
 def _report_forge_ci(state, *, draft_skips_only=False, landing_advisory=False, emit=print):
     checks = state.get("checks")
     if not isinstance(checks, list) or (draft_skips_only and state.get("draft") is not True):
-        return [], {}
+        return [], {}, None
     advisories = {}
-    groups = {"passed": set(), "failed": set(), "skipped": set()}
-    if landing_advisory:
-        groups["pending"] = set()
+    groups = {"passed": set(), "failed": set(), "skipped": set(), "pending": set()}
     failures = set()
     for check in checks:
         if not isinstance(check, dict):
@@ -57,8 +55,6 @@ def _report_forge_ci(state, *, draft_skips_only=False, landing_advisory=False, e
         if "required" in check and not isinstance(required, bool):
             advisories[f"CI check {name!r} has invalid required value {required!r}"] = (
                 f"set required to a JSON boolean for CI check {name!r} in the forge response (got {required!r})")
-        if status == "pending" and not landing_advisory:
-            continue
         if status not in groups:
             advisories[f"CI check {name!r} has unknown status {raw_status!r}"] = (
                 f"map CI check {name!r} to passed, failed, skipped, or pending in the forge response (got {raw_status!r})")
@@ -66,14 +62,17 @@ def _report_forge_ci(state, *, draft_skips_only=False, landing_advisory=False, e
         groups[status].add(name)
         if status == "failed" and required is not False:
             failures.add(name if required is True else f"{name} (required status unknown)")
+    red_ci = True if failures else False if groups["passed"] and not groups["pending"] else None
     if draft_skips_only:
         groups = {"skipped": groups["skipped"]}
+    elif not landing_advisory:
+        del groups["pending"]
     if any(groups.values()) or not draft_skips_only:
         summary = "; ".join(f"{status}: {', '.join(sorted(names)) or 'none'}" for status, names in groups.items())
         emit(f"CI at {state['head']}: {summary}")
     if landing_advisory and (failed := groups.get("failed")):
         print(f"advisory: CI failed for {', '.join(sorted(failed))} at {state['head']}")
-    return sorted(failures), advisories
+    return sorted(failures), advisories, red_ci
 
 
 def _new_forge_ci_advisories(core, ledger_path, state, advisories):
@@ -106,7 +105,7 @@ def _new_forge_ci_advisories(core, ledger_path, state, advisories):
 
 
 def _report_landing_forge_ci(core, state, ledger_path):
-    _, advisories = _report_forge_ci(state, draft_skips_only=True)
+    _, advisories, _ = _report_forge_ci(state, draft_skips_only=True)
     if advisories:
         for message in _new_forge_ci_advisories(core, ledger_path, state, advisories):
             print(f"advisory: CI at {state['head']}: {message}; {advisories[message]}")
@@ -134,7 +133,7 @@ def _report_github_landing_ci(core, replay, prepared):
 
 def _review_forge_ci(core, path, ref, head, *, emit):
     if path is None:
-        return None, []
+        return [], [], None
     try:
         try:
             state = core._read_json(os.path.expanduser(path))
@@ -156,12 +155,12 @@ def _review_forge_ci(core, path, ref, head, *, emit):
     except ValueError as exc:
         emit(f"advisory: --forge-state ignored ({exc})")
         exact_head = head or "the commit passed with --head"
-        return None, [f"pass --forge-state {core.shlex.quote(path)} with a readable JSON object for "
-                    f"{ref!r} at {exact_head} and a checks array"]
-    failures, advisories = _report_forge_ci(state, emit=emit)
+        return [], [f"pass --forge-state {core.shlex.quote(path)} with a readable JSON object for "
+                    f"{ref!r} at {exact_head} and a checks array"], None
+    failures, advisories, red_ci = _report_forge_ci(state, emit=emit)
     for message in advisories:
         emit(f"advisory: {message}")
-    return failures, list(advisories.values())
+    return failures, list(advisories.values()), red_ci
 
 
 def _landing_checkout(core, root, repo):

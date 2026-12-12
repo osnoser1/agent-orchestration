@@ -12,6 +12,9 @@ For opted-in terminal runs, [capture usage](usage.md#capture) alongside the comp
 
 Pass the same `--ref <item>` on every log of an item.
 
+- **Revert**: after a merge is reverted, run `scripts/orch.py log --event revert --ref ITEM [--pr-head SHA] [--revert-sha SHA] [--note TEXT]` with the original item's ref. Pass `--repo NAME` outside its checkout. Notes use the friction redactor.
+- **Quota history**: saved probes append `quota-sample` rows by provider, group, and window. Set `preferences.ledger.quota_sample_min_minutes` in user assets (default 15, 0 disables throttling). Within that interval, the prior sample stands when usage differs by less than two percentage points and both resets are absent or within 60 seconds of each other. The latest sample in the last 256 KiB of the active ledger serves as the baseline.
+
 ## Friction and the retro loop
 
 Reach this section when a child reports obstacles, a delegation or child fails (`SKILL.md` Step 6), the owner corrects you, a batch closes, or issues labelled `retro` arrive.
