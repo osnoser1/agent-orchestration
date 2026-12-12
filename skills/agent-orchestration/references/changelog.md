@@ -1,5 +1,16 @@
 # Orchestrator changelog
 
+## 0.78.0
+
+- Use `select --run-id auto` to record a provisional selection and `dispatch-check --selection ID` to bind it to a worker turn in one fewer call.
+- Exploratory `select` calls without `--run-id`, `--ref`, or `--plan` leave follow-up and gate state unchanged. They show existing due follow-ups when applicable without creating a resume entry or stamping undated follow-ups.
+- Rank tracked backlog issues by recurring friction, blocking cost, severity, reach, and effort or risk.
+- Reuse backlog scores in retros and suggest linking recurring friction to a matching issue.
+- Record quota history for saved probes, throttled per provider, group, and window. Set `preferences.ledger.quota_sample_min_minutes` to override the 15-minute default (0 disables throttling). A change of at least 2 percentage points bypasses throttling. A reset that changes by over 60 s, or appears or disappears, bypasses throttling.
+- Record post-merge reverts with `log --event revert --ref ITEM`, optionally with `--pr-head`, `--revert-sha`, and a redacted `--note`.
+- Persist `red_ci` on review rounds when matching forge checks show a failure or completed green evidence, independently of the clean-review warning preference.
+- Reuse active ledger summaries across appends and read selection receipts, dispatch checks, reverts, and quota samples through the shared history reader.
+
 ## 0.77.1
 
 - Report the rejected review evidence value and its position, with a suggested result label.
