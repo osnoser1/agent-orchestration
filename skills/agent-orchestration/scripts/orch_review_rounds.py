@@ -305,7 +305,8 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
                 for row in earlier
             ):
                 raise ValueError(f"record the review of {delta} first with clean-tree evidence on this base, "
-                                 "or record a full review without --delta-from")
+                                 "or record a full review with "
+                                 + retry({**effective, "delta_from": None}, ()))
             result = effective.get("result") or DEFAULT_REVIEW_RESULT
             if result == "clean" and "finding_classes" in record:
                 raise ValueError("pass --finding-class for a review with findings")

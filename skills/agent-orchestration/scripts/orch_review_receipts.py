@@ -31,9 +31,17 @@ def validate_review_evidence(core, effective, n, rows, explicit, repo_dir, catal
         )
         allow_same_family = _range_same_family_allowed(core, command_args, options, catalog)
         checked = core._review_resolution_rows(earlier, options, implementer_runs)
-        verified, _ = core._checked_range_diffs(checked, repo_dir, catalog, author_for, options,
-                                                implementer_runs=range_author_runs, command_args=command_args)
-        resolution_history = [row for _, row in verified]
+        evidence = checked if range_diff else [*checked, effective]
+        verified, errors = core._checked_range_diffs(
+            evidence, repo_dir, catalog, author_for, options, allow_same_family=allow_same_family,
+            implementer_runs=range_author_runs, command_args=command_args,
+        )
+        if not range_diff and n in errors:
+            message = errors[n]
+            if "orch.py" not in message:
+                message += "; review the full range and record with " + retry({**effective, "delta_from": None}, ())
+            raise ValueError(message)
+        resolution_history = [row for m, row in verified if m < n]
     if range_diff:
         if explicit:
             raise ValueError(f"review {effective['run_id']} covers only the range-diff; record a full review with "

@@ -10,6 +10,7 @@
     "selection-receipt-dispatch": 2,
     "delta-land": 3,
     "delta-land-amend": 4,
+    "delta-land-contained-fix": 5,
     "land-check": 1,
     "landing-receipt": 2,
     "retro-critical-filing-dispatch": 3
@@ -29,6 +30,7 @@
     "land-check": "Counts the decision-only default-branch check with neither SHA supplied.",
     "delta-land": "Counts recording the findings and resolving them in the clean delta, then checking the reviewed range.",
     "delta-land-amend": "Counts recording the findings and clean delta, amending the existing review, and checking the reviewed range.",
+    "delta-land-contained-fix": "Counts the original review, intermediate findings, fix review, wider delta review, and landing check.",
     "landing-receipt": "Counts preparing and consuming an exact-range receipt with an offline adapter.",
     "item-update": "Counts one state and reference update on an existing item. Excludes dispatch and plan setup.",
     "prod-check-empty-gate-index": "Counts approving a landed production target with an empty telemetry index.",

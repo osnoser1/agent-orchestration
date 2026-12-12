@@ -21,6 +21,31 @@ class DeltaFindings(ReceiptFixture, unittest.TestCase):
         self.record("fix", current, "--delta-from", original, "--resolves", "finding")
         self.assertIn("action: land now", self.land())
 
+    def test_linear_delta_can_reuse_an_intermediate_fix_review(self):
+        original = self.head
+        self.record("original", original)
+        intermediate = self.advance("First update")
+        self.record("finding", intermediate, "--finding-class", "security", result="findings")
+        fixed = self.advance("Fix the finding")
+        self.record("fix", fixed, "--delta-from", intermediate, "--resolves", "finding")
+        current = self.advance("Second update")
+        self.record("wide", current, "--delta-from", original)
+
+        self.assertIn("action: land now", self.land())
+
+    def test_linear_delta_cannot_reuse_a_fix_review_after_its_head(self):
+        original = self.head
+        self.record("original", original)
+        intermediate = self.advance("First update")
+        self.record("finding", intermediate, "--finding-class", "security", result="findings")
+        current = self.advance("Second update")
+        fixed = self.advance("Fix the finding")
+        self.record("fix", fixed, "--delta-from", intermediate, "--resolves", "finding")
+        self.range = ["--base", self.base, "--head", current]
+        self.record("wide", current, "--delta-from", original)
+
+        self.assertIn("--resolves finding", self.land(rc=3))
+
     def test_late_intermediate_finding_survives_a_previous_full_review(self):
         original = self.head
         self.record("original", original)

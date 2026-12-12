@@ -281,6 +281,49 @@ class MergeUpdate(ReceiptFixture, unittest.TestCase):
         self.range = ["--base", base, "--head", extra]
         self.assertIn("hold landing", self.land(risk="low", rc=3))
 
+    def test_findings_then_merge_then_fix_with_automatic_chaining_disabled(self):
+        self.policy.write_text('- Repo-name: example\n- Review-options: {"chain_automatic_merges": false}\n')
+        self.scope()
+        old = self.head
+        self.record("finding", old, "--finding-class", "security", result="findings")
+        _, base, merge = self.merge_update(True, scope=False)
+        fixed = self.advance("Fix after merging")
+        self.range = ["--base", base, "--head", fixed]
+
+        self.assertIn("orch.py review-round", self.land(risk="low", rc=3))
+        self.git("checkout", "-q", "--detach", merge)
+        self.cli("scope", "--repo", str(self.checkout), "--base", base, "--ref", self.ref,
+                 "--author", "pool-b:engine-b@high", "--author-role", "implementer")
+        self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
+                 "--base", base, "--head", merge, "--merge-from", f"{self.base}..{old}",
+                 "--run-id", "resolution", "--result", "clean", "--evidence", "checks:green",
+                 "--implementer", "engine-b", "--reviewer", "pool-a:engine-a@high")
+        self.git("checkout", "-q", "--detach", fixed)
+        missing = self.land(risk="low", rc=3)
+        self.assertIn(f"--head {fixed} --delta-from {merge}", missing)
+        self.assertIn("--resolves finding", missing)
+
+        self.git("checkout", "-q", "--detach", base)
+        rewritten = self.advance("Fix without incorporating the reviewed merge")
+        wrong = self.record("wrong-fix", rewritten, "--delta-from", merge, "--resolves", "finding", base=base, rc=1)
+        self.assertIn("orch.py review-round", wrong)
+        self.assertIn(f"--base {base} --head {rewritten}", wrong)
+
+        self.git("checkout", "-q", "--detach", merge)
+        side = self.advance("Fix on another branch")
+        self.record("side-fix", side, "--delta-from", merge, "--resolves", "finding", base=base)
+        self.git("checkout", "-q", "--detach", fixed)
+        self.range = ["--base", base, "--head", fixed]
+        self.assertIn("orch.py review-round", self.land(risk="low", rc=3))
+
+        self.record("fix", fixed, "--delta-from", merge, "--resolves", "finding", base=base)
+        self.cli("scope", "--repo", str(self.checkout), "--base", base, "--ref", self.ref,
+                 "--author", "pool-a:engine-a@high", "--author-role", "orchestrator")
+        self.assertIn("action: land now", self.land())
+        rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
+        self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows if row.get("run_id") != "resolution"))
+        self.assertIn("orch.py review-round", self.land(rc=3))
+
     def test_findings_then_fix_then_merge_uses_two_reviews(self):
         self.scope()
         old = self.head
@@ -615,7 +658,7 @@ class MergeUpdate(ReceiptFixture, unittest.TestCase):
                 if row.get("event") == "review-round"]
         delta = [(n, row) for n, row in rows if row.get("run_id") == "delta"]
         with self.assertRaisesRegex(ValueError, r"--resolves late"):
-            orch_review_ranges._landing_delta_reviews(orch, rows, delta, orch._review_options({}, {}), {})
+            orch._review_deltas._landing_delta_reviews(orch, rows, delta, orch._review_options({}, {}), {})
         self.record("resolved", current, "--delta-from", old, "--resolves", "late")
         self.assertIn("action: land now", self.land(risk="low"))
 

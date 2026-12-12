@@ -199,6 +199,11 @@ def normalize_skill_update(output):
 
 
 def fixture_branch_updates(case, checkout_dir, env, base, head):
+    for message, expected in case.get("linear_updates", ()):
+        (checkout_dir / "index.txt").write_text(message + "\n", encoding="utf-8")
+        fixture_git(checkout_dir, env, "commit", "--quiet", "-am", message)
+        if fixture_git(checkout_dir, env, "rev-parse", "HEAD") != expected:
+            raise ValueError("linear update fixture commit ID does not match")
     if updates := case.get("automatic_merges"):
         actual = fixture_automatic_merges(checkout_dir, env, base, head, len(updates))
         if actual != updates:

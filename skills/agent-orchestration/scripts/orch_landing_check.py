@@ -560,13 +560,16 @@ def _gitlink_is_high_risk(core, path, globs, sources):
     return False
 
 
-def _qualifying_review(core, rows, ready, catalog, author, author_family, *, same_family_range=None):
+def _qualifying_review(core, rows, ready, catalog, author, author_family, *, same_family_range=None, verified_merges=False):
     # Findings can establish coverage. _landing_review checks their resolution before a delta is ready.
     reviewed, selected = set(), None
     ready_ids = {id(row) for row in ready}
     for row in rows:
         delta, pointers = row.get("delta_from"), row.get("evidence")
         examined = row.get("base"), row.get("head")
+        if verified_merges and row.get("scope") == "merge-resolution" and row.get("result") == "clean":
+            # Range-diff verification uses the author of the merge, who may differ from the delta's author.
+            reviewed.add(examined)
         family = core._receipt_family(catalog, row)
         same_family = family == author_family
         if (not family or (same_family and (same_family_range is None or row.get("role") != "reviewer"))
@@ -605,7 +608,7 @@ def _landing_receipt(core, a, repo, ref, path, aliases, catalog, assets, options
     allow_same_family = not (required and (options["scoped_cross_family_requirement"] is True
                                           or (explicit_cross_family and not only_author_family)))
     qualifying = _qualifying_review(core, rows, ready, catalog, author, author_family,
-                                   same_family_range=reviewed if allow_same_family else None)
+                                   same_family_range=reviewed if allow_same_family else None, verified_merges=True)
     if qualifying:
         relation = core._review_relation(author_family, qualifying["family"])
         label = f"{relation} {author_family} -> {qualifying['family']}" if available is None else relation
