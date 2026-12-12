@@ -43,6 +43,7 @@ def _report_forge_ci(state, *, draft_skips_only=False, landing_advisory=False, e
     advisories = {}
     groups = {"passed": set(), "failed": set(), "skipped": set(), "pending": set()}
     failures = set()
+    unknown_status = False
     for check in checks:
         if not isinstance(check, dict):
             continue
@@ -56,13 +57,15 @@ def _report_forge_ci(state, *, draft_skips_only=False, landing_advisory=False, e
             advisories[f"CI check {name!r} has invalid required value {required!r}"] = (
                 f"set required to a JSON boolean for CI check {name!r} in the forge response (got {required!r})")
         if status not in groups:
+            unknown_status = True
             advisories[f"CI check {name!r} has unknown status {raw_status!r}"] = (
                 f"map CI check {name!r} to passed, failed, skipped, or pending in the forge response (got {raw_status!r})")
             continue
         groups[status].add(name)
         if status == "failed" and required is not False:
             failures.add(name if required is True else f"{name} (required status unknown)")
-    red_ci = True if failures else False if groups["passed"] and not groups["pending"] else None
+    green = groups["passed"] and not (unknown_status or groups["pending"])
+    red_ci = True if failures else False if green else None
     if draft_skips_only:
         groups = {"skipped": groups["skipped"]}
     elif not landing_advisory:

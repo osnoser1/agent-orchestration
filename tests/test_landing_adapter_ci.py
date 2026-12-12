@@ -77,7 +77,8 @@ class LandingAdapterCI(LandingAdapterFixture, unittest.TestCase):
     def test_incomplete_checks_leave_red_ci_unknown(self):
         pending = {"name": "Build", "status": "pending"}
         passed = {"name": "Lint", "status": "passed"}
-        for index, checks in enumerate(([], [pending], [passed, pending])):
+        unknown = {"name": "Build", "status": "new-conclusion"}
+        for index, checks in enumerate(([], [pending], [passed, pending], [passed, unknown])):
             with self.subTest(checks=checks):
                 self.set_forge(checks=checks)
                 run_id = f"incomplete-{index}"
