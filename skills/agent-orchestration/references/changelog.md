@@ -1,5 +1,13 @@
 # Orchestrator changelog
 
+## 0.77.1
+
+- Report the rejected review evidence value and its position, with a suggested result label.
+- Report invalid review head, reviewer, and implementer fields individually and suggest unique model matches from the effective catalog.
+- Chain merge-resolution and fix-delta reviews in either commit order. Use a runnable full-range review command when merge history cannot be chained.
+- Require delta reviews to resolve findings recorded on intermediate commits. Report any remaining delta when a merge-resolution review stops at the merge commit.
+- Speed up selection by sharing one ledger scan across ranking passes, skipping unrelated rows before decoding, and caching compact archive summaries. Set `AO_LEDGER_CACHE=0` to bypass the archive cache.
+
 ## 0.77.0
 
 - Limit emergency and fast approvals by complexity, risk, role, or recorded quota headroom, and explain skipped grants during selection and escalation.
