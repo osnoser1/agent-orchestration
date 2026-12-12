@@ -247,7 +247,7 @@ class TestManualResetAndApprovedEmergency(unittest.TestCase):
         cases = [
             (None, "when"), ({"extra": "value"}, "when.extra"),
             ({"complexity": "hard"}, "when.complexity"), ({"risk": ["critical"]}, "'critical'"),
-            ({"role": [[]]}, "[]"), ({"min_headroom": True}, "True"), ({"min_headroom": 101}, "101"),
+            ({"role": [[]]}, "[]"), ({"min_headroom": True}, "True"), ({"min_headroom": 101}, "101"), ({"risk": []}, "when.risk"),
         ]
         for when, expected in cases:
             with self.subTest(when=when):
@@ -255,6 +255,8 @@ class TestManualResetAndApprovedEmergency(unittest.TestCase):
                 rc, out = self.cli("check")
                 self.assertNotEqual(rc, 0, out)
                 self.assertIn(expected, out)
+                if when == {"risk": []}:
+                    self.assertIn("omit the key to match any value", out.splitlines()[-1])
                 self.assertEqual(sum(line.startswith("action:") for line in out.splitlines()), 1)
 
     def test_check_rejects_unknown_model_and_non_emergency_effort(self):

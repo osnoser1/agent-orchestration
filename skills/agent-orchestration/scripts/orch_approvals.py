@@ -72,6 +72,8 @@ def _validate_when(core, when):
             raise ValueError(f"when.{field}: unknown condition with value {value!r}")
         elif not isinstance(value, list):
             raise ValueError(f"when.{field}: expected a list, got {value!r}")
+        elif not value:
+            raise ValueError(f"when.{field}: empty list")
         else:
             for item in value:
                 if not isinstance(item, str) or item not in choices[field]:
@@ -291,10 +293,11 @@ def _approval_context(core, assets, *, role, complexity, risk, notes=None):
     return scoped
 
 
-def _grant_mismatch(core, assets, when, provider):
+def _grant_mismatch(core, assets, when, provider, allow_unknown_context):
     context = getattr(assets, "approval_context", {})
     for field in ("complexity", "risk", "role"):
-        if field in when and (value := context.get(field)) not in when[field]:
+        value = context.get(field)
+        if field in when and value not in when[field] and not (value is None and allow_unknown_context):
             return f"{field} {value or 'unknown'} not in [{', '.join(when[field])}]"
     if "min_headroom" in when:
         minimum = when["min_headroom"]
@@ -309,7 +312,7 @@ def _grant_mismatch(core, assets, when, provider):
     return None
 
 
-def _active_grants(core, catalog, assets, key, now, *, provider=None, matches=None):
+def _active_grants(core, catalog, assets, key, now, *, provider=None, matches=None, allow_unknown_context=False):
     entries = _approval_lists(core, assets)[key]
     for entry, target, until, _ in _approval_entries(core, catalog, key, entries, assets=assets):
         if target is None or (matches is not None and not matches(target)):
@@ -322,7 +325,7 @@ def _active_grants(core, catalog, assets, key, now, *, provider=None, matches=No
         elif until is not None and not (now is not None and isinstance(until, core.datetime) and now < until):
             continue
         when = core._map(entry).get("when", {})
-        if reason := _grant_mismatch(core, assets, when, provider):
+        if reason := _grant_mismatch(core, assets, when, provider, allow_unknown_context):
             if (notes := getattr(assets, "approval_notes", None)) is not None:
                 notes[f"note: grant for {target} skipped: {reason}"] = None
             continue

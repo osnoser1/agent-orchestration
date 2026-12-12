@@ -90,7 +90,10 @@ class DispatchCheckTests(unittest.TestCase):
         receipt_file = self.root / "receipt.json"
         receipt_file.write_text(json.dumps({"event": "select", "requested": EXPECTED, "service_tier": "fast",
                                            "role": "implementer", "complexity": "hard", "risk": "high"}))
-        self.assertIn("dispatch-check: ok", self.check(f"@{receipt_file}", *flags))
+        self.assertIn("dispatch-check: ok", self.check(f"@{receipt_file}", *flags, "--risk", "high"))
+        out = self.check(f"@{receipt_file}", *flags, "--risk", "medium", want=1)
+        self.assertIn("--risk 'medium'", out)
+        self.assertIn("receipt risk 'high'", out)
 
     def test_t3_fixture_uses_executed_model_and_redacts_readback(self):
         fixture = json.loads((ROOT / "tests/fixtures/conformance/t3.json").read_text())
