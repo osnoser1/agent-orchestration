@@ -18,10 +18,10 @@ Reach this section when a child reports obstacles, a delegation or child fails (
 
 Run `scripts/orch.py severity` for the P0–P4 scale; override all definitions with `preferences.severity_scale`.
 
-1. **Log friction**: use `scripts/orch.py failure "<error>" --ref <item> --role <role> --repo <item checkout>` for tool and worker failures, including failed dispatches. Use `scripts/orch.py log --event friction --ref <item> --note "<one line>"` for each other obstacle or owner correction. Pass `--repo <name>` outside its checkout, `--category <slug>`, and `--severity P0|P1|P2|P3` when known. Defaults are `preferences.ledger.friction_default_category: unknown` and `friction_default_severity: P3`, with same-repo `Ledger` overrides.
-2. **Check at batch close**: run `scripts/orch.py retro-check --repo <name>` and follow its `action:` line. Use the reported `unknown` share when grouping evidence for filing. Pass `--repo-dir DIR` for policy in another checkout.
+1. **Log friction**: use `scripts/orch.py failure "<error>" --ref <item> --role <role> --repo <item checkout>` for tool and worker failures, including failed dispatches. Use `scripts/orch.py log --event friction --ref <item> --note "<one line>"` for each other obstacle or owner correction. Pass `--repo <name>` outside its checkout, `--category <slug>`, and `--severity P0|P1|P2|P3` when known. Use `--issue <ref>` for a known issue or `--unlinked` to keep a different cause separate from possible matches. Defaults are `preferences.ledger.friction_default_category: unknown` and `friction_default_severity: P3`, with same-repo `Ledger` overrides.
+2. **Check at batch close**: run `scripts/orch.py retro-check --repo <name>` and follow its `action:` line. Use the reported `unknown` share when grouping evidence for filing. Confirm a suggested issue match before linking new occurrences with `log --event friction --issue`. Pass `--repo-dir DIR` for policy in another checkout.
 3. **Run the retro**: use [the current retro prompt](../assets/retro-prompt.md) in a fresh session for each scheduled run where supported (T3 Code uses `freshSession: true` and `bindToCurrentThread: false`). The prompt applies the start and claim guard in every harness. File one issue per verified group with evidence, fix, and `retro` and `retro:<lane>` labels. An `upstream` tracking issue needs owner approval before upstream filing.
-4. **Dispatch the issues**: run `python3 scripts/orch.py retro-check --repo <name> --dispatch <issue>` with the repo-relative paths from the finding or a Markdown file containing its `Files` section (see `retro-check --help`). If the issue omits paths, identify the files the fix could touch. Use the same issue ref at filing and dispatch, follow the `action:` line, and include the publish lane in the brief. Apply owner decisions to the scope they authorize.
+4. **Dispatch the issues**: follow the queue from `orch.py backlog --repo NAME`, then run `python3 scripts/orch.py retro-check --repo <name> --dispatch <issue>` with the repo-relative paths from the finding or a Markdown file containing its `Files` section (see `retro-check --help`). If the issue omits paths, identify the files the fix could touch. Use the same issue ref at filing and dispatch, follow the `action:` line, and include the publish lane in the brief. Apply owner decisions to the scope they authorize.
 
    **Owner approval**: When the owner authorizes an `owner-decision` dispatch, rerun with `--owner-approved` and the reference to that authorization. Follow the `action:` line for immediate dispatch or a cap hold. Keep implementation and landing within the scope the owner approved.
 
@@ -51,6 +51,14 @@ Run `scripts/orch.py severity` for the P0–P4 scale; override all definitions w
    Triage the out-of-scope issues children filed (`references/brief-template.md`) into the next batch.
 
 *Done when*: friction is logged, each batch close passed `retro-check`, and each retro has a claim with linked issues and retained deferred rows. Each dispatch passed `retro-check --dispatch`. Lands passed the final-revision check and verifier for their lane. `pr-only` and `confirm` PRs stopped ready with `hold`, and out-of-scope issues sit in the next batch.
+
+## Backlog evidence
+
+`orch.py backlog --repo NAME [--plan PLAN]` ranks the full ledger history using Items rows, retro filings, explicit issue links, and cached forge state. A ledger-only issue appears as `unverified` when its cached open state expires. An open plan issue with a stale forge closure gets the same status. To verify their state for dispatch, include their refs in a plan and run `orch.py board --reconcile`. Set the plan's `Repo:` field or pass `--plan` for an unqualified legacy plan. Include the issue reference in the PR / issue cell and record optional `P0`–`P3`, `effort: low|medium|high`, or `risk: low|medium|high` in Note where known.
+
+Tune `preferences.backlog.weights` with any of `recurrence` (3), `blocking` (4), `severity` (2), and `reach` (1). Set `preferences.backlog.half_life_days` (7) for recurrence and `preferences.backlog.blocking_window_days` (7) for extra reviews and escalations. `orch.py check` validates these settings.
+
+`retro-check` uses the same scores when reporting friction.
 
 ## Gate friction
 

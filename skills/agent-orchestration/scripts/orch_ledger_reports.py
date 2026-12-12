@@ -94,14 +94,14 @@ def _ledger_active_attempts(core, pdir, repo, aliases, last_row, finished_at, se
     return active
 
 
-def _ledger_gaps(core, path, pdir, repo, aliases, cutoff=(-1, None)):
+def _ledger_gaps(core, path, pdir, repo, aliases, cutoff=(-1, None), *, entries=None):
     opens, selections, findings = {}, set(), {}
     last_row, finished_at = cutoff
 
     def note(reason, detail):
         findings.setdefault(reason, []).append(detail)
 
-    for pos, row in core._ledger_entries(path, strict=True):
+    for pos, row in (core._ledger_entries(path, strict=True) if entries is None else entries):
         if row.get("event") in ("gate", "usage", *core.QUALITY_CLAIM_EVENTS):
             continue
         name = row.get("repo")
@@ -137,9 +137,9 @@ def _ledger_gaps(core, path, pdir, repo, aliases, cutoff=(-1, None)):
     return findings
 
 
-def _report_ledger_gaps(core, path, pdir, repo, aliases, cutoff=(-1, None)):
+def _report_ledger_gaps(core, path, pdir, repo, aliases, cutoff=(-1, None), *, entries=None):
     try:
-        gaps = _ledger_gaps(core, path, pdir, repo, aliases, cutoff)
+        gaps = _ledger_gaps(core, path, pdir, repo, aliases, cutoff, entries=entries)
     except (OSError, UnicodeError):
         print("ledger: audit unavailable for the ledger or plans folder")
         return None
@@ -150,7 +150,7 @@ def _report_ledger_gaps(core, path, pdir, repo, aliases, cutoff=(-1, None)):
     return sum(len(items) for items in gaps.values())
 
 
-def _ledger_daily(core, path, repo, aliases, now, assets, project):
+def _ledger_daily(core, path, repo, aliases, now, assets, project, *, entries=None):
     ratio = core._process_option(project, "daily_min_ratio", core._preference(assets, "ledger.daily_min_ratio"), 0.5, core._RATIO)
     if not ratio:
         return []
@@ -160,7 +160,7 @@ def _ledger_daily(core, path, repo, aliases, now, assets, project):
     today = now.astimezone(zone)
     previous = today.date() - timedelta(days=1)
     counts = {}
-    for _, row in core._ledger_entries(path, strict=True):
+    for _, row in (core._ledger_entries(path, strict=True) if entries is None else entries):
         if row.get("event") in ("gate", "usage", *core.QUALITY_CLAIM_EVENTS):
             continue
         stamp = core._ts(row)
@@ -184,9 +184,9 @@ def _ledger_daily(core, path, repo, aliases, now, assets, project):
     ]
 
 
-def _report_ledger_drops(core, path, repo, aliases, now, assets, policy):
+def _report_ledger_drops(core, path, repo, aliases, now, assets, policy, *, entries=None):
     try:
-        drops = _ledger_daily(core, path, repo, aliases, now, assets, core._map(policy.get("Ledger")))
+        drops = _ledger_daily(core, path, repo, aliases, now, assets, core._map(policy.get("Ledger")), entries=entries)
     except (OSError, UnicodeError):
         print("ledger: daily counts unavailable")
         return None

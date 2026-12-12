@@ -22,7 +22,7 @@ List available `provider:model` pairs with your harness's discovery (`references
 *Done when*: every available `provider:model` pair is mapped to the catalog, repo policy (if present) is loaded, quota status and follow-ups are checked (or noted unverified), and any needed unrated model is recorded once.
 
 ## 2. Classify
-Score the rubric in `references/selection.md` and run `scripts/orch.py classify` (repo `High risk:` triggers set `consequences: 2`). Decide the [delegation surface](references/harnesses.md#delegation-surface). Pass `--ui` for UI/UX work and `--prefer-family <family>` for a matching repo `Models:` preference. Record tool needs and batching (`references/supervision.md`).
+Score the rubric in `references/selection.md` and run `scripts/orch.py classify` (repo `High risk:` triggers set `consequences: 2`). Decide the [delegation surface](references/harnesses.md#delegation-surface). Pass `--ui` for UI/UX work and `--prefer-family <family>` for a matching repo `Models:` preference. Record tool needs. Order backlog work with `scripts/orch.py backlog --repo NAME` ([batching](references/supervision.md#conflict-aware-batching)).
 
 *Done when*: rubric (plus coordination score when an orchestrator conversation is planned), complexity, risk, tier, strength/family, tools, surface, and batch order are stated before model selection.
 

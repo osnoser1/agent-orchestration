@@ -70,6 +70,13 @@ def _github_states(core, repo, numbers, timeout):
     return result
 
 
+def _fresh_forge_state(core, entry, now, ttl):
+    state = entry.get("state")
+    when = core._ts(entry, require_offset=True)
+    if state in _FORGE_STATES and when and 0 <= (now - when).total_seconds() < ttl:
+        return state
+
+
 def _forge_lookup(core, wanted, options, cache, now, fetch=_github_states):
     """Batch refs by repository. Fetch accepts (repo, numbers, timeout) and returns {number: state}."""
     if fetch is _github_states:
@@ -81,8 +88,7 @@ def _forge_lookup(core, wanted, options, cache, now, fetch=_github_states):
         missing, next_repo = [], {}
         for n in sorted(numbers):
             entry = core._map(stored.get(str(n)))
-            when = core._ts(entry, require_offset=True)
-            if when and 0 <= (now - when).total_seconds() < ttl:
+            if _fresh_forge_state(core, entry, now, ttl):
                 next_repo[str(n)] = entry
             else:
                 missing.append(n)
@@ -100,18 +106,26 @@ def _forge_lookup(core, wanted, options, cache, now, fetch=_github_states):
     return states, updated
 
 
+def _forge_cache_path(ap):
+    return os.path.join(os.path.dirname(os.path.realpath(ap)), _FORGE_CACHE)
+
+
+def _read_forge_cache(core, path):
+    try:
+        return core._map(core._read_json(path))
+    except (OSError, ValueError):
+        return {}
+
+
 def _forge_states(core, wanted, options, ap, now):
     if not wanted:
         return {}
     if options["forge_cache_ttl_seconds"]:
-        path = os.path.join(os.path.dirname(os.path.realpath(ap)), _FORGE_CACHE)
+        path = _forge_cache_path(ap)
         try:
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with core._file_lock(path + ".lock"):
-                try:
-                    cache = core._map(core._read_json(path))
-                except (OSError, ValueError):
-                    cache = {}
+                cache = _read_forge_cache(core, path)
                 states, updated = _forge_lookup(core, wanted, options, cache, now)
                 if updated != cache:
                     with suppress(OSError):

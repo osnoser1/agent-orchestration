@@ -162,6 +162,10 @@ preferences:
   prod_window_override: ask
   owner_language: null
   report_acks: false
+  backlog:
+    blocking_window_days: 7
+    half_life_days: 7
+    weights: {recurrence: 3, blocking: 4, severity: 2, reach: 1}
   retro:
     upstream_auto: []  # GitHub owner/repo targets approved for skill retro routing and direct filing
     default_lane: reviewed-pr  # direct | reviewed-pr | owner-decision
