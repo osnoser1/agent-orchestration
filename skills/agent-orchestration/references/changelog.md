@@ -1,5 +1,11 @@
 # Orchestrator changelog
 
+## 0.81.1
+
+- Reuse independently reviewed fixes within a wider review delta and preserve findings across explicitly reviewed target merges.
+- Share one cached ledger snapshot across launch capacity checks and implementer ranking.
+- Guard dispatch ledger costs with AST checks and deterministic workload tests.
+
 ## 0.81.0
 
 - Separate transient model capacity failures from quota exhaustion with configurable per-model backoff.
