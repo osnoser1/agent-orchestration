@@ -239,7 +239,10 @@ def _usage_and_history_options(core, n, p):
         usage_view = p.add_mutually_exclusive_group()
         usage_view.add_argument("--pacing", action="store_true", help="project quota from current probe readings")
         usage_view.add_argument("--gates", action="store_true", help="show gate holds, resolutions, and median waits")
-        p.add_argument("--since", metavar="ISO", help="with --gates: earliest hold timestamp, with UTC offset")
+        usage_view.add_argument("--compare", metavar="A,B", help="compare implementer outcomes by model[@effort]")
+        p.add_argument("--since", metavar="ISO", help="earliest hold or compared outcome, with UTC offset")
+        p.add_argument("--complexity", choices=core.TIER, help="filter comparisons to one complexity")
+        p.add_argument("--risk", choices=("low", "medium", "high"), help="filter comparisons to one risk")
         p.add_argument("--repo", metavar="NAME", help="with --gates: repository name or alias")
         usage_view.add_argument("--usage", action="store_true", help="summarize the recorded usage metrics and provenance")
         usage_view.add_argument("--context", action="store_true", help="compare refresh costs and quality for orchestrator turns")
@@ -248,7 +251,8 @@ def _usage_and_history_options(core, n, p):
         p.add_argument("--plans-dir", metavar="DIR", help="plan ownership for --context")
         p.add_argument("--ref", help="one item label (no paths)")
         p.add_argument("--last", type=int, metavar="N", help="only the N most recent refs or usage rows")
-        p.add_argument("--role", choices=(*core.VALID_ROLES, "unknown"), help="filter to this role")
+        p.add_argument("--role", choices=(*core.VALID_ROLES, "unknown"), metavar="ROLE",
+                       help="filter to one role")
         p.add_argument("--by", metavar="GROUP", help="model with --usage, model,effort for role history")
 
 

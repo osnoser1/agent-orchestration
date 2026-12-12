@@ -98,6 +98,8 @@ def matrix():
     led = ["--ledger", "<TMP>/ledger.jsonl", *common()]
     status = [["status", "codex", "low", *common()]]
     history = [["history", *x, *led] for x in ([], ["--last", "2"], ["--ref", "PR-1"], ["--ref", "nope"])]
+    history += [["history", "--compare", "engine-a@high,engine-b@low", "--since", "2026-11-20T20:10:00Z",
+                 "--ledger", "<TMP>/outcomes-ledger.jsonl", *common()]]
     history += [["history", "--role", r, *by, *led] for r in ("implementer", "reviewer", "orchestrator")
                 for by in ([], ["--by", "model,effort"])]
     launch = [["launch", "<TMP>/%s.launch.yaml" % s, "--no-probe", *av, "--out", "<TMP>/payload.json", *common()]

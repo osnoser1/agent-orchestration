@@ -409,7 +409,7 @@ def build_parser(core):
         p = sub.add_parser(
             n,
             usage=usage,  # the options below list everything; a wrapped usage block would repeat them
-            formatter_class=_CompactHelp if n in ("followups", "review-round", "select", "dispatch-check") else _ArgumentHelp,
+            formatter_class=_CompactHelp if n in ("followups", "history", "review-round", "select", "dispatch-check") else _ArgumentHelp,
             epilog="example: python3 scripts/orch.py " + EXAMPLES[n],
         )
         p._parent_parser = ap

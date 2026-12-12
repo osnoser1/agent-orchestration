@@ -46,6 +46,24 @@ error: 1 problem(s); action: rerun history without --ref to list the refs
 rc: 1
 error: no ledger entry or follow-up for ref nope
 error: 1 problem(s); action: rerun history without --ref to list the refs
+=== history --compare engine-a@high,engine-b@low --since 2026-11-20T20:10:00Z --ledger <TMP>/outcomes-ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
+rc: 0
+standardized: 1 shared known stratum/strata (pooled item weights)
+engine-a@high: recorded 0; derived 1; first clean 1.00; blocking/item 0.00; extra rounds 0.00; rework 0.00; escalations 0.00; median wall min 15.00; p75 wall min 15.00; median tokens n/a; coverage first clean, blocking/item, extra rounds, rework, escalations, wall min, effort, complexity, risk 1/1; tokens 0/1
+engine-b@low: recorded 1; derived 0; first clean 0.00; blocking/item 1.00; extra rounds 1.00; rework 1.00; escalations 0.00; median wall min 25.00; p75 wall min 25.00; median tokens n/a; coverage first clean, blocking/item, extra rounds, rework, escalations, wall min, effort, complexity, risk 1/1; tokens 0/1
+complexity=hard risk=medium engine-b@low: recorded 1; derived 0; first clean n/a; blocking/item n/a; extra rounds n/a; rework n/a; escalations 0.00; median wall min >=45.00; p75 wall min >=45.00; median tokens n/a; coverage first clean, blocking/item, extra rounds, rework, tokens 0/1; escalations, wall min, effort, complexity, risk 1/1
+complexity=standard risk=low engine-a@high: recorded 0; derived 1; first clean 1.00; blocking/item 0.00; extra rounds 0.00; rework 0.00; escalations 0.00; median wall min 15.00; p75 wall min 15.00; median tokens n/a; coverage first clean, blocking/item, extra rounds, rework, escalations, wall min, effort, complexity, risk 1/1; tokens 0/1
+complexity=standard risk=low engine-b@low: recorded 1; derived 0; first clean 0.00; blocking/item 1.00; extra rounds 1.00; rework 1.00; escalations 0.00; median wall min 25.00; p75 wall min 25.00; median tokens n/a; coverage first clean, blocking/item, extra rounds, rework, escalations, wall min, effort, complexity, risk 1/1; tokens 0/1
+ok: 2 stratum/strata
+=== history --compare engine-a@high,engine-b@low --since 2026-11-20T20:10:00Z --ledger <TMP>/outcomes-ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
+rc: 0
+standardized: 1 shared known stratum/strata (pooled item weights)
+engine-a@high: recorded 0; derived 1; first clean 1.00; blocking/item 0.00; extra rounds 0.00; rework 0.00; escalations 0.00; median wall min 15.00; p75 wall min 15.00; median tokens n/a; coverage first clean, blocking/item, extra rounds, rework, escalations, wall min, effort, complexity, risk 1/1; tokens 0/1
+engine-b@low: recorded 1; derived 0; first clean 0.00; blocking/item 1.00; extra rounds 1.00; rework 1.00; escalations 0.00; median wall min 25.00; p75 wall min 25.00; median tokens n/a; coverage first clean, blocking/item, extra rounds, rework, escalations, wall min, effort, complexity, risk 1/1; tokens 0/1
+complexity=hard risk=medium engine-b@low: recorded 1; derived 0; first clean n/a; blocking/item n/a; extra rounds n/a; rework n/a; escalations 0.00; median wall min >=45.00; p75 wall min >=45.00; median tokens n/a; coverage first clean, blocking/item, extra rounds, rework, tokens 0/1; escalations, wall min, effort, complexity, risk 1/1
+complexity=standard risk=low engine-a@high: recorded 0; derived 1; first clean 1.00; blocking/item 0.00; extra rounds 0.00; rework 0.00; escalations 0.00; median wall min 15.00; p75 wall min 15.00; median tokens n/a; coverage first clean, blocking/item, extra rounds, rework, escalations, wall min, effort, complexity, risk 1/1; tokens 0/1
+complexity=standard risk=low engine-b@low: recorded 1; derived 0; first clean 0.00; blocking/item 1.00; extra rounds 1.00; rework 1.00; escalations 0.00; median wall min 25.00; p75 wall min 25.00; median tokens n/a; coverage first clean, blocking/item, extra rounds, rework, escalations, wall min, effort, complexity, risk 1/1; tokens 0/1
+ok: 2 stratum/strata
 === history --role implementer --ledger <TMP>/ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
 PR-3: codex:gpt-6-luna @ low; reviewer none; failed (tool)
