@@ -14,6 +14,9 @@ SKILL_COMPONENT = "skill:agent-orchestration"
 LOG_EVENTS = ("select", "complete", "friction", "retro")
 
 
+MEASURED_FINISH_OUTCOMES = ("ok", "rework")
+
+
 VALID_ROLES = ("implementer", "reviewer", "orchestrator")
 
 
@@ -149,19 +152,16 @@ def _rotate_ledger(path, limit):
         return True
 
 
-def _active_ledger(path):
-    try:
-        return open(path, encoding="utf-8")
-    except FileNotFoundError:
-        return None
-
-
-def _ledger_lines(path):
+@contextmanager
+def _ledger_snapshot(path, *, binary=False):
     path = os.path.realpath(path)
-    # Capture a coherent segment order without locking the append path during a scan.
-    # If rotation moved the open tail into the archive list, retry with the new tail.
+    options = {"mode": "rb"} if binary else {"encoding": "utf-8"}
+    # Keep the open tail and archive list from counting a rotation twice.
     while True:
-        active = _active_ledger(path)
+        try:
+            active = open(path, **options)
+        except FileNotFoundError:
+            active = None
         try:
             archives = _ledger_archives(path)
             try:
@@ -172,17 +172,23 @@ def _ledger_lines(path):
                 continue
             if active is not None and (current is None or not os.path.samestat(os.fstat(active.fileno()), current)):
                 continue
-            for archive in archives:
-                with open(archive, encoding="utf-8") as fh:
-                    for number, line in enumerate(fh, 1):
-                        yield archive, number, line
-            if active is not None:
-                for number, line in enumerate(active, 1):
-                    yield path, number, line
+            yield archives, active
             return
         finally:
             if active is not None:
                 active.close()
+
+
+def _ledger_lines(path):
+    path = os.path.realpath(path)
+    with _ledger_snapshot(path) as (archives, active):
+        for archive in archives:
+            with open(archive, encoding="utf-8") as fh:
+                for number, line in enumerate(fh, 1):
+                    yield archive, number, line
+        if active is not None:
+            for number, line in enumerate(active, 1):
+                yield path, number, line
 
 
 def _ledger_entries(ledger_path, strict=False, validate=False):

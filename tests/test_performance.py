@@ -141,6 +141,12 @@ class PerformanceGuard(unittest.TestCase):
         self.assertEqual([line.rsplit(" ", 1)[-1] for line in lines], ["FAIL", "FAIL", "ok"])
         self.assertFalse(performance.compare({"select": 121}, {"select": 100}, 25, 200, lambda _: None))
 
+    def test_large_ledger_has_its_own_absolute_budget(self):
+        name = performance.LARGE_LEDGER_SELECT
+        baseline = {name: 3800}
+        self.assertFalse(performance.compare({name: 300}, baseline, 20, 150, lambda _: None))
+        self.assertTrue(performance.compare({name: 301}, baseline, 20, 150, lambda _: None))
+
     def test_noise_floor_allows_jitter_but_keeps_absolute_budget(self):
         measured = {"jitter": 38, "regression": 43, "absolute": 151}
         baseline = {"jitter": 32, "regression": 32, "absolute": 149}
@@ -170,7 +176,7 @@ class PerformanceGuard(unittest.TestCase):
         lines = []
         with patch.object(performance, "resolve_base", return_value=None):
             self.assertEqual(performance.run(args, lines.append, benchmark=lambda *_: (measured, None)), 0)
-        self.assertEqual(len(lines), 11)
+        self.assertEqual(len(lines), len(measured) + 1)
         self.assertTrue(lines[-1].endswith("(baseline file)"))
 
     def test_suite_reports_wait_without_failing_the_cpu_budget(self):
