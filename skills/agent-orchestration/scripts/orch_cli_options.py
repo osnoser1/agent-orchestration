@@ -251,7 +251,8 @@ def _usage_and_history_options(core, n, p):
         p.add_argument("--plans-dir", metavar="DIR", help="plan ownership for --context")
         p.add_argument("--ref", help="one item label (no paths)")
         p.add_argument("--last", type=int, metavar="N", help="only the N most recent refs or usage rows")
-        p.add_argument("--role", choices=(*core.VALID_ROLES, "unknown"), help="filter to this role")
+        p.add_argument("--role", choices=(*core.VALID_ROLES, "unknown"), metavar="ROLE",
+                       help="filter to one role")
         p.add_argument("--by", metavar="GROUP", help="model with --usage, model,effort for role history")
 
 
