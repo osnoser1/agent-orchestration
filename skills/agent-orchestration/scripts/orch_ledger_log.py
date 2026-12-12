@@ -282,6 +282,9 @@ def log_cmd(core, a, *, handback_report=False, catalog=None):
     if event != "revert" and any(core._opt_str(a, k) is not None for k in ("pr_head", "revert_sha")):
         core._action("use --pr-head and --revert-sha with log --event revert")
         return 1
+    if event != "friction" and (core._opt_str(a, "issue") is not None or core._opt_bool(a, "unlinked")):
+        core._action("use --issue or --unlinked with log --event friction")
+        return 1
     if event != "friction" and core._opt_str(a, "component") is not None:
         core._action("use --component with log --event friction")
         return 1
@@ -420,6 +423,11 @@ def _log_non_attempt(core, a, event, now, ledger_path, root):
         return _log_retro_marker(core, ledger_path, entry, now, core._opt_str(a, "phase") == "start", core._opt_str(a, "claim"),
                                  core._opt_bool(a, "if_due"), cfg, rows, core._closed_issues(a),
                                  write=core._ledger_writes().may_write(a), routes=routes, approved=approved)
+    return _log_friction(core, a, assets, now, ledger_path, root, entry, local_repo)
+
+
+def _log_friction(core, a, assets, now, ledger_path, root, entry, local_repo):
+    repo = entry["repo"]
     component = core._opt_str(a, "component")
     if component is None:
         component = "project"
@@ -457,6 +465,15 @@ def _log_non_attempt(core, a, event, now, ledger_path, root):
         print("note: used friction defaults for missing or invalid flags: " + ", ".join(defaults))
     note = _redacted_note(core, core._opt_str(a, "note"))
     entry.update(ref=core._clean_ref(core._opt_str(a, "ref")), category=cat, severity=sev, note=note)
+    if (raw_issue := core._opt_str(a, "issue")) is not None:
+        parsed = core._sibling_module("orch_backlog").issue_ref(core, raw_issue)
+        if not parsed:
+            core._action("pass #N, owner/repo#N or an issue URL with log --event friction --issue")
+            return 1
+        issue_repo, number = parsed
+        entry["issue"] = f"{issue_repo or ''}#{number}"
+    elif core._opt_bool(a, "unlinked"):
+        entry["unlinked"] = True
     run_id = core._opt_str(a, "run_id")
     if run_id and core.RUN_ID.fullmatch(run_id):
         entry["run_id"] = run_id
