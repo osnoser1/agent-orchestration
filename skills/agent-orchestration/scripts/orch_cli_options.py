@@ -8,9 +8,9 @@ def _dispatch_arguments(core, parser, *, standalone):
     def show(help_text):
         return help_text if standalone else argparse.SUPPRESS
 
-    expected = parser.add_mutually_exclusive_group(required=True) if standalone else parser
+    expected = parser.add_mutually_exclusive_group(required=standalone)
+    expected.add_argument("--selection", metavar="ID", help=show("bind the provisional receipt from select --run-id"))
     if standalone:
-        expected.add_argument("--selection", metavar="ID", help="bind the provisional receipt from select --run-id")
         parser.add_argument("--worker-run", metavar="ID", help="worker turn ID when absent from the observation")
     expected.add_argument("--expected", metavar="P:M@E[,TIER]|@RECEIPT",
                         help=show("selection from select or a JSON select ledger row"))

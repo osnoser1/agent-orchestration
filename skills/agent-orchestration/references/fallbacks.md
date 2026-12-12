@@ -4,11 +4,11 @@ Use this file for provisional work, staged work, and due follow-ups.
 
 ## Preferred-model fallback (`preferences.ui_fallback`) and follow-ups
 
-Run `scripts/orch.py select` and follow its `action:` line. Carry provisional status into the brief and apply the [approval gate](../SKILL.md#7-decide-ask-report) if the decision asks once.
+Use [Step 3](../SKILL.md#3-choose-model--effort) to select for the item and follow the `action:` line. Carry provisional status into the brief and apply the [approval gate](../SKILL.md#7-decide-ask-report) if the decision asks once.
 
 ## Below-tier handling (`preferences.below_tier`) and follow-ups
 
-Run `scripts/orch.py select` and follow its `action:` line for stage, hold, or dispatch. Treat the final decision as authoritative for pre-flight and policy stops.
+Use [Step 3](../SKILL.md#3-choose-model--effort) to select for the item and follow the `action:` line for stage, hold, or dispatch. Treat the final decision as authoritative for pre-flight and policy stops.
 
 - **Phase 1** runs now on the best usable below-tier model and covers low-risk preparation only: read the code, plan the approach, write the failing tests, confirm red. Put the boundary in the brief's `PHASE` line (`references/brief-template.md`) and in durable state (`references/supervision.md`).
 - **Phase-boundary switch**: when Phase 1 ends, switch the **same** child in place to the target model at once, even while its pool is still exhausted, for **Phase 2**: the risky change, destructive steps, and review. Then:
@@ -19,7 +19,7 @@ Run `scripts/orch.py select` and follow its `action:` line for stage, hold, or d
 - **Per-minute throttling**: run `failure` and use its [rate-limit recovery](supervision.md#failure-mode-retries).
 - **Quota stop mid-task**: when quota recovery gets a `STAGE` plan, a child whose remaining work is Phase 1 preparation switches to the below-tier model; a child already in the risky change, destructive steps, or review (staged or not) keeps its tier-meeting model and waits for renewal (`references/harnesses.md` step 4). At the `earliest_reset + 2m` wakeup, re-run `select` and switch in place to whichever tier-meeting model renewed first.
 
-**Provisional dispatch**: mark the work `[provisional]` in the report and ledger (`orch.py log --provisional`). Apply the [high-risk reviewer gate](review.md#reviewer-selection) when applicable.
+**Provisional dispatch**: mark the work `[provisional]` in the report. The bound selection receipt carries that status into the ledger. For a manual selection log, pass `--provisional`. Apply the [high-risk reviewer gate](review.md#reviewer-selection) when applicable.
 
 ## Follow-up kinds and due rule
 

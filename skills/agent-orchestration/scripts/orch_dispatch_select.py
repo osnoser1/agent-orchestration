@@ -146,7 +146,7 @@ def _eval_select(core, a, record_followups=True, manual_reset=False, assets_over
     catalog = core.load_catalog_with_local(core.DEF_CATALOG if not core._opt_str(a, "catalog") else core._opt_str(a, "catalog"), ap)
     assets_exists = os.path.exists(ap)
     assets = core._asset_view(assets_override) if assets_override is not None else core._assets_at(ap, validate=True) if assets_exists else None
-    if note_pending:
+    if note_pending and record_followups:
         assets = core._observe_followups(ap, assets, now)
 
     limits = core._sibling_module("orch_instance_limits") if instance_limits else None
@@ -669,14 +669,15 @@ def select(core, a):
     if core._selection_owner_answer(a, plan[0] if plan else None):
         return 0
     receipts = core._sibling_module("orch_selection_receipts")
-    try:
-        run_id, rubric = receipts.selection_inputs(core, a)
-    except ValueError as exc:
-        core._action(str(exc))
-        return 1
     gate = core._Gate(a=a, gate="select")
-    tracked = bool(run_id or a.ref or plan)
-    res = _eval_select(core=core, a=a, record_followups=tracked, manual_reset=True, note_pending=tracked, gate=gate)
+    try:
+        run_id, rubric = receipts.selection_inputs(core, a, gate.path)
+    except (OSError, ValueError) as exc:
+        core._action(str(exc) if type(exc) is ValueError else "restore ledger access and rerun select")
+        return 1
+    ref = core._opt_str(a, "ref")
+    tracked = bool(run_id or ref or plan)
+    res = _eval_select(core=core, a=a, record_followups=tracked, manual_reset=True, note_pending=True, gate=gate)
     if run_id and res["rc"] == 0 and res.get("candidate") and not res.get("in_place"):
         try:
             res["action"] = receipts.record(core, a, gate, res, run_id, rubric)
@@ -687,14 +688,14 @@ def select(core, a):
         print(f"surface: {core._rule_surface(rule)} ({rule})")
     for line in res["lines"]:
         print(line)
-    if (not core._opt_str(a, "ref")
+    if (not ref
             and any(line.startswith(("followup recorded:", "followup updated:")) and "] current-task (" in line
                     for line in res["lines"])
             and next(core._checkout_forge_remotes(core._default_repo_dir(), None), None) is not None):
         print("note: pass --ref ITEM once the item exists")
     if res["kind"] in ("stage", "queue_step", "hold", "ask", "gate", "stop"):
         gate.retry_after = res.get("resume_iso")
-        followups = core._gate_resume_entries(gate.ap, a.ref, gate.retry_after)
+        followups = core._gate_resume_entries(gate.ap, ref, gate.retry_after)
         reason = res["kind"] if res["kind"] != "stop" else "stop-" + str(res["rc"])
         if tracked:
             gate.hold(reason, followups=followups)

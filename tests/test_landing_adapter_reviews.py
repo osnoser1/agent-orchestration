@@ -313,9 +313,15 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
         args = ("select", "--ui", "--prefer-family", "family-b", "--complexity", "hard", "--risk", "medium",
                 "--available", "pool-a:engine-a,pool-b:engine-b", "--now", "2026-11-20T21:00:00Z",
                 "--catalog", str(self.catalog))
+        original = assets.read_text()
+        exploratory = run_cli(SKILL / "scripts/orch.py", *args, cwd=self.checkout, env=self.env,
+                              capture_output=True, text=True)
+        self.assertEqual(exploratory.returncode, 0, exploratory.stdout + exploratory.stderr)
+        self.assertNotIn("followup recorded:", exploratory.stdout)
+        self.assertEqual(assets.read_text(), original)
         for ref in ((), ("--ref", self.ref)):
             with self.subTest(ref=ref):
-                result = run_cli(SKILL / "scripts/orch.py", *args, *ref, cwd=self.checkout, env=self.env,
+                result = run_cli(SKILL / "scripts/orch.py", *args, "--run-id", "auto", *ref, cwd=self.checkout, env=self.env,
                                  capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertIn(f"] {self.ref if ref else 'current-task'} (needs ", result.stdout)

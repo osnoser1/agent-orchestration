@@ -122,7 +122,7 @@ class PlanItems(PlanItemsFixture, unittest.TestCase):
                                "  - kind: resume\n    ref: future\n    needs: any\n    after: 2027-01-01T00:00:00Z\n"
                                "  - kind: resume\n    ref: undated\n    needs: any\n")
         output = self.run_orch("select", "--complexity", "standard", "--risk", "low",
-                               "--available", "codex:gpt-6-2-sol")
+                               "--available", "codex:gpt-6-2-sol", "--ref", "next-item")
         self.assertIn("note: 1 stale follow-up(s); run orch.py followups --stale", output)
         due = [line for line in output.splitlines() if line.startswith("followup due:")]
         self.assertTrue(any("undated" in line for line in due), output)

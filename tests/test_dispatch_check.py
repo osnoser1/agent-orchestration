@@ -62,6 +62,77 @@ class DispatchCheckTests(unittest.TestCase):
         self.assertIn("instance pool-b at cap 1/1", self.select_receipt("third", "selection-third"))
         self.assertEqual([row["event"] for row in self.rows()], ["select-receipt", "select-receipt", "select", "dispatch-check"])
 
+    def test_unverified_dispatch_holds_capacity_using_the_selected_rung(self):
+        observation = self.receipt_fixture()
+        self.assets.write_text("providers: [{id: pool-b, max_concurrent: 1}]\n")
+        self.select_receipt()
+        self.assertIn("dispatch-check: unverified",
+                      self.bind_receipt(data={"runId": observation["runId"], "childThreadId": observation["childThreadId"]}))
+        binding = self.rows()[1]
+        self.assertIs(binding["verified"], False)
+        self.assertEqual(binding["requested"], "pool-b:engine-b@high")
+        self.assertEqual((binding["provider"], binding["model"], binding["effort"], binding["worker_run"]),
+                         ("pool-b", "engine-b", "high", "run-api"))
+        self.assertNotIn("effective", binding)
+        self.assertIn("instance pool-b at cap 1/1", self.select_receipt("other", "selection-other"))
+        audit = self.cli("ledger-check", now="2026-11-22T21:00:00Z")
+        self.assertNotIn("orphan selection receipt", audit)
+
+    def test_dispatch_with_verification_off_holds_capacity(self):
+        self.receipt_fixture()
+        self.assets.write_text("preferences: {dispatch: {verify: off}}\n"
+                               "providers: [{id: pool-b, max_concurrent: 1}]\n")
+        self.select_receipt()
+        out = self.cli("dispatch-check", "--selection", "selection-api", "--ref", "api", "--worker-run", "run-api")
+        self.assertIn("dispatch-check: off", out)
+        binding = self.rows()[1]
+        self.assertIs(binding["verified"], False)
+        self.assertEqual(binding["worker_run"], "run-api")
+        self.assertIn("instance pool-b at cap 1/1", self.select_receipt("other", "selection-other"))
+        audit = self.cli("ledger-check", now="2026-11-22T21:00:00Z")
+        self.assertNotIn("orphan selection receipt", audit)
+
+    def test_run_id_cannot_reuse_an_existing_selection_or_dispatch_check(self):
+        self.receipt_fixture()
+        self.select_receipt()
+        with self.ledger.open("a") as ledger:
+            for event in ("select", "dispatch-check"):
+                ledger.write(json.dumps({"event": event, "run_id": event}) + "\n")
+        for run_id in ("selection-api", "select", "dispatch-check"):
+            with self.subTest(run_id=run_id):
+                self.assertIn("this ID already exists in the ledger", self.select_receipt(run_id=run_id, want=1))
+        self.assertEqual(len(self.rows()), 3)
+
+    def test_late_executed_model_is_recorded_on_the_verified_dispatch(self):
+        observation = self.receipt_fixture()
+        observation.pop("executedModel")
+        self.select_receipt()
+        self.bind_receipt(data=observation)
+        self.bind_receipt(data={**observation, "executedModel": "engine-b-20261120"})
+        rows = self.rows()
+        self.assertEqual([row["event"] for row in rows], ["select-receipt", "select", "dispatch-check", "dispatch-check"])
+        self.assertNotIn("executed_model", rows[1])
+        self.assertEqual(rows[-1]["executed_model"], "engine-b-20261120")
+        self.assertEqual(rows[-1]["run_id"], rows[1]["worker_run"])
+
+    def test_item_binds_a_selection_and_records_its_observed_run(self):
+        observation = self.receipt_fixture()
+        plan = self.root / "receipt-plan.md"
+        plan.write_text("## Current state\n- Owner thread: owner-a\n\n"
+                        "| ID | Item | State | Needs owner |\n|---|---|---|---|\n"
+                        "| api | Work | pending | no |\n")
+        self.select_receipt()
+        dispatch = ("item", plan, "api", "--dispatch", "implementation")
+        self.cli(*dispatch)
+        record = (*dispatch, "--thread", "worker-api", "--thread-harness", "t3", "--selection", "selection-api",
+                  "--observed", "-", "--catalog", self.catalog)
+        self.assertIn("dispatch-check: ok", self.cli(*record, data=observation))
+        assignment = json.loads(plan.with_suffix(".md.dispatch.json").read_text())
+        self.assertEqual(next(iter(assignment.values()))["run"], "run-api")
+        self.assertEqual(self.rows()[1]["worker_run"], "run-api")
+        self.assertEqual(self.rows()[1]["worker"], "worker-api")
+        self.assertIs(self.rows()[1]["verified"], True)
+
     def test_receipt_expires_at_configured_ttl(self):
         observation = self.receipt_fixture()
         self.assets.write_text("preferences: {selection: {receipt_ttl_hours: 2}}\n")

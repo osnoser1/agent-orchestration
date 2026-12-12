@@ -134,10 +134,26 @@ def _dispatch_mismatches(core, effective, expected):
     return mismatches
 
 
-def _binding_inputs(receipt, raw, run, executed):
+def _binding_inputs(receipt, raw, worker, run, executed):
     if receipt is None:
         return {}
-    return {"binding": {"run": raw.get("run") or run, "worker": raw.get("worker"), "executed": executed}}
+    return {"binding": {"run": raw.get("run") or run, "worker": raw.get("worker") or worker, "executed": executed}}
+
+
+def _checked_observation(core, a, catalog, assets, harness, worker, run):
+    raw = _dispatch_observed(core, a, catalog, assets, harness)
+    if any(bound and reported and bound != reported for bound, reported in
+           ((worker, raw.get("worker")), (run, raw.get("run")))):
+        raise ValueError("use an observation for the recorded worker and run")
+    return raw
+
+
+def _dispatch_off(core, a, assets, harness, receipt, worker, run):
+    inputs = None
+    if receipt is not None:
+        raw = _checked_observation(core, a, {}, assets, harness, worker, run)
+        inputs = _binding_inputs(receipt, raw, worker, run, _dispatch_value(raw.get("executed_model")))
+    return "off", [], [], None, inputs
 
 
 def _check_dispatch(core, *, a, ap, assets, now, harness, worker=None, run=None, receipt=None):
@@ -145,7 +161,7 @@ def _check_dispatch(core, *, a, ap, assets, now, harness, worker=None, run=None,
         assets = core._harness_config().effective_assets(core._read_assets(ap), harness)
     mode = core._preference(assets, "dispatch.verify", "check")
     if mode == "off":
-        return mode, [], [], None, None
+        return _dispatch_off(core, a, assets, harness, receipt, worker, run)
     if mode != "check":
         raise ValueError("set preferences.dispatch.verify to check or off")
     expected, context = _dispatch_expected(core, a, receipt)
@@ -154,10 +170,7 @@ def _check_dispatch(core, *, a, ap, assets, now, harness, worker=None, run=None,
         catalog = core.load_catalog_with_local(a.catalog or core.DEF_CATALOG, ap)
     except (OSError, ValueError):
         raise ValueError("restore the selection catalog before checking dispatch") from None
-    raw = _dispatch_observed(core, a, catalog, assets, harness)
-    if any(bound and reported and bound != reported for bound, reported in
-           ((worker, raw.get("worker")), (run, raw.get("run")))):
-        raise ValueError("use an observation for the recorded worker and run")
+    raw = _checked_observation(core, a, catalog, assets, harness, worker, run)
     reported = {key: _dispatch_value(raw.get(key)) for key in _DISPATCH_FIELDS}
     executed = _dispatch_value(raw.get("executed_model"))
     reported["model"] = executed or reported["model"]
@@ -206,7 +219,7 @@ def _check_dispatch(core, *, a, ap, assets, now, harness, worker=None, run=None,
                    "spend": [core._preference(assets, "approved_fast"), core._preference(assets, "approved_emergency"),
                              core._preference(assets, "pay_per_use")],
                    "metered_approved": core._opt_bool(a, "pay_per_use_approved")}
-    gate_inputs.update(_binding_inputs(receipt, raw, run, executed))
+    gate_inputs.update(_binding_inputs(receipt, raw, worker, run, executed))
     if core._opt_bool(a, "resumed") and mismatches:
         recovery = _dispatch_reconfigure(
             core=core, harness=harness, catalog=catalog, assets=assets, raw=raw, target=target, denied=denied,
@@ -274,6 +287,23 @@ def _dispatch_result(core, *, a, ap, assets, now, check, ref, request=None, repo
     return 0, success or "none; dispatch verified"
 
 
+def _check_receipt_dispatch(core, *, a, ap, assets, now, path, ref, harness, worker=None):
+    receipts = core._sibling_module("orch_selection_receipts")
+    receipt, bound = receipts.lookup(core, a.selection, ref, assets, path, now)
+    bound = bound or {}
+    run = core._opt_str(a, "worker_run")
+    if any(given and bound.get(field) not in (None, given)
+           for field, given in (("worker_run", run), ("worker", worker))):
+        raise ValueError("use the worker and turn already bound to this selection receipt")
+    check = _check_dispatch(
+        core=core, a=a, ap=ap, assets=assets, now=now, harness=harness,
+        receipt=receipt, run=run or bound.get("worker_run"), worker=worker or bound.get("worker"),
+    )
+    if check[0] != "mismatch":
+        receipts.require_worker_run(core, check[-1]["binding"]["run"])
+    return check, receipt
+
+
 def dispatch_check_cmd(core, a):
     core._begin(a)
     ap = a.assets or core.def_assets()
@@ -283,19 +313,18 @@ def dispatch_check_cmd(core, a):
     assets, now = core._assets_at(ap), core.get_now(a.now)
     receipts = core._sibling_module("orch_selection_receipts")
     path = os.path.expanduser(a.ledger or core.def_ledger(ap))
-    receipt, bound = None, None
+    receipt = None
     try:
         if not a.ref.strip() or not a.ref.isprintable():
             raise ValueError("pass a single-line item label with --ref")
         if a.selection is not None:
-            receipt, bound = receipts.lookup(core, a, assets, path, now)
-        check = _check_dispatch(
-            core=core, a=a, ap=ap, assets=assets, now=now, harness=core._CURRENT_HARNESS,
-            receipt=receipt, run=a.worker_run or (bound or {}).get("worker_run"), worker=(bound or {}).get("worker"),
-        )
-        if receipt is not None and check[0] == "ok":
-            inputs = check[-1]
-            receipts.bind(core, path, receipt, a.ref, now, inputs["reported"], **inputs["binding"])
+            check, receipt = _check_receipt_dispatch(
+                core=core, a=a, ap=ap, assets=assets, now=now, path=path, ref=a.ref, harness=core._CURRENT_HARNESS,
+            )
+            receipts.bind(core, path, receipt, a.ref, now, check)
+        else:
+            check = _check_dispatch(core=core, a=a, ap=ap, assets=assets, now=now, harness=core._CURRENT_HARNESS,
+                                    run=a.worker_run)
     except core._harness_config().ProviderConfigurationError:
         raise
     except (OSError, ValueError) as exc:

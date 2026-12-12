@@ -43,10 +43,14 @@ class ReplayTests(unittest.TestCase):
         legacy, receipt = "legacy-selection-dispatch", "selection-receipt-dispatch"
         self.assertEqual(counts[receipt], counts[legacy] - 1)
         self.assertEqual(budgets[receipt], budgets[legacy] - 1)
-        legacy_flags = behaviour.happy_flags(workflows)[legacy]
-        self.assertNotIn(("select", "--run-id"), legacy_flags)
-        self.assertNotIn(("dispatch-check", "--selection"), legacy_flags)
-        self.assertNotIn(("dispatch-check", "--worker-run"), behaviour.happy_flags(workflows)[receipt])
+        flags = behaviour.happy_flags(workflows)
+        expected = ("dispatch-check", "--expected")
+        selection = ("dispatch-check", "--selection")
+        run_id = ("select", "--run-id")
+        self.assertIn(expected, flags[legacy])
+        self.assertTrue({selection, run_id} <= flags[receipt])
+        self.assertNotIn(expected, flags[receipt])
+        self.assertLessEqual(flags[receipt], flags[legacy] - {expected} | {selection, run_id})
 
     def test_happy_path_rejects_an_extra_cli_invocation(self):
         workflows = [{

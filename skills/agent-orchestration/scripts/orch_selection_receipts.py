@@ -8,12 +8,21 @@ def _valid_id(core, value):
     return isinstance(value, str) and 0 < len(value) <= 200 and core.RUN_ID.fullmatch(value) is not None
 
 
-def selection_inputs(core, a):
-    run_id = uuid4().hex if a.run_id == "auto" else a.run_id
-    if run_id is not None and not _valid_id(core, run_id):
-        raise ValueError("pass a fresh --run-id ID using letters, numbers, or ._:/- (up to 200 characters)")
-    rubric = core._parse_rubric(a.rubric)
-    if a.rubric is not None and rubric is None:
+_SELECTION_EVENTS = ("select", "select-receipt", "dispatch-check")
+_ID_IN_USE = "rerun select with a fresh --run-id (or --run-id auto); this ID already exists in the ledger"
+
+
+def selection_inputs(core, a, path):
+    raw_id = core._opt_str(a, "run_id")
+    run_id = uuid4().hex if raw_id == "auto" else raw_id
+    if run_id is not None:
+        if not _valid_id(core, run_id):
+            raise ValueError("pass a fresh --run-id ID using letters, numbers, or ._:/- (up to 200 characters)")
+        if any(row.get("event") in _SELECTION_EVENTS for row in _rows(core, path, run_id)):
+            raise ValueError(_ID_IN_USE)
+    raw_rubric = core._opt_str(a, "rubric")
+    rubric = core._parse_rubric(raw_rubric)
+    if raw_rubric is not None and rubric is None:
         raise ValueError("pass all six classify scores as --rubric size=N,uncertainty=N,deps=N,consequences=N,verification=N,coordination=N")
     return run_id, rubric
 
@@ -40,20 +49,22 @@ def record(core, a, gate, result, run_id, rubric):
     rung = _receipt_rung(core, candidate)
     candidates, scores = _candidate_details(core, result)
     repo = core._log_repo(a, core._repo_aliases(gate.assets))
-    role = a.role or ("reviewer" if a.implementer else core.DEFAULT_SELECT_ROLE)
+    role = core._opt_str(a, "role") or ("reviewer" if core._opt_str(a, "implementer") else core.DEFAULT_SELECT_ROLE)
     row = {
         "event": "select-receipt", "ts": gate.now.isoformat(timespec="seconds"),
-        "repo": repo, "ref": core._ledger_ref_key(a.ref), "run_id": run_id,
-        "role": role, "complexity": a.complexity, "risk": a.risk, "rubric": rubric,
+        "repo": repo, "ref": core._ledger_ref_key(core._opt_str(a, "ref")), "run_id": run_id,
+        "role": role, "complexity": core._opt_str(a, "complexity"), "risk": core._opt_str(a, "risk"), "rubric": rubric,
         "rung": rung, "service_tier": candidate["service_tier"], "candidates": candidates,
+        "provider_instance": core._pool_id(gate.assets, candidate["provider"]),
         "score_breakdown": scores, "provisional": result["provisional"],
     }
-    if a.surface_rule:
-        row["surface_rule"] = a.surface_rule
-    if not core._append_ledger(gate.path, row, ("event", "run_id")):
-        raise ValueError("rerun select with a fresh --run-id (or --run-id auto); this ID already has a receipt")
+    if surface_rule := core._opt_str(a, "surface_rule"):
+        row["surface_rule"] = surface_rule
+    if not core._append_ledger(gate.path, row, ("run_id",), dedup_events=_SELECTION_EVENTS):
+        raise ValueError(_ID_IN_USE)
     action = result["action"].replace("; mark it provisional (log --provisional)", "")
-    command = f"orch.py dispatch-check --selection {shlex.quote(run_id)}"
+    separator = "=" if run_id.startswith("-") else " "
+    command = f"orch.py dispatch-check --selection{separator}{shlex.quote(run_id)}"
     return f"{action}; bind its run with {command} ..."
 
 
@@ -73,17 +84,17 @@ def _rows(core, path, run_id):
     return [row for _, row in core._ledger_entries(path, strict=True) if row.get("run_id") == run_id]
 
 
-def lookup(core, a, assets, path, now):
-    if not _valid_id(core, a.selection):
+def lookup(core, selection, ref, assets, path, now):
+    if not _valid_id(core, selection):
         raise ValueError("pass the run ID printed by select with --selection")
-    rows = _rows(core, path, a.selection)
+    rows = _rows(core, path, selection)
     receipts = [row for row in rows if row.get("event") == "select-receipt"]
     if len(receipts) != 1:
         raise ValueError("run orch.py ledger-check for missing or duplicate receipts, then rerun select with a fresh --run-id")
     receipt = receipts[0]
     if not _valid_receipt(core, receipt):
         raise ValueError("run orch.py ledger-check to inspect the invalid receipt; rerun select with a fresh --run-id")
-    if receipt["ref"] and receipt["ref"] != core._ledger_ref_key(a.ref):
+    if receipt["ref"] and receipt["ref"] != core._ledger_ref_key(ref):
         raise ValueError("pass the same --ref used for select")
     bound = next((row for row in rows if row.get("event") == "select" and "worker_run" in row), None)
     if not bound and _stale(core, receipt, now, _ttl(core, assets)):
@@ -91,21 +102,34 @@ def lookup(core, a, assets, path, now):
     return receipt, bound
 
 
-def bind(core, path, receipt, ref, now, observed, *, run, worker, executed):
+def require_worker_run(core, run):
     if not _valid_id(core, run):
-        raise ValueError("pass the worker turn ID in --observed or with --worker-run and rerun dispatch-check")
-    provider, model, effort = (observed[field] for field in ("provider", "model", "effort"))
+        raise ValueError("pass the worker turn ID in --observed or with --worker-run")
+
+
+def bind(core, path, receipt, ref, now, check):
+    result, _, _, _, inputs = check
+    if result == "mismatch":
+        return
+    run, worker, executed = (inputs["binding"][field] for field in ("run", "worker", "executed"))
+    verified = result == "ok"
+    if verified:
+        observed = inputs["reported"]
+        provider, model, effort = (observed[field] for field in ("provider", "model", "effort"))
+    else:
+        provider, model, effort = core._parse_pme(receipt["rung"], allow_slash=True)
     row = {
         **receipt, "event": "select", "ts": now.isoformat(timespec="seconds"),
         "ref": core._clean_ref(ref), "worker_run": run, "requested": receipt["rung"],
-        "provider": provider, "model": model, "effort": effort,
-        "effective": f"{provider}:{model}@{effort}", "effective_service_tier": observed["service_tier"],
+        "provider": provider, "model": model, "effort": effort, "verified": verified,
+        "provider_instance": provider if verified else receipt.get("provider_instance", provider),
     }
+    if verified:
+        row.update(effective=f"{provider}:{model}@{effort}", effective_service_tier=observed["service_tier"])
     if _valid_id(core, worker):
         row["worker"] = worker
     if executed is not None:
         row["executed_model"] = executed
-    row["provider_instance"] = provider
     if core._append_ledger(path, row, ("event", "run_id")):
         return
     prior = next((item for item in _rows(core, path, row["run_id"]) if item.get("event") == "select"), {})
@@ -172,6 +196,7 @@ def _valid_binding(core, row, receipt):
     stamp = core._ts(row)
     return (stamp is not None and stamp >= core._ts(receipt)
             and _valid_id(core, row.get("worker_run"))
+            and ("verified" not in row or isinstance(row["verified"], bool))
             and all(row.get(key) == receipt[key] for key in ("repo", "role", "complexity", "risk", "rung", "service_tier"))
             and (receipt["ref"] is None or row.get("ref") == receipt["ref"])
             and ("worker" not in row or _valid_id(core, row["worker"]))

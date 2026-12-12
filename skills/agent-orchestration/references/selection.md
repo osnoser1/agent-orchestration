@@ -4,7 +4,7 @@ Every run: classification, tier lookup, effort selection, and model ranking.
 
 ## Classification rubric (`orch.py classify`)
 
-Score all six criteria from `0` to `2`, then run `scripts/orch.py classify --size N --uncertainty N --deps N --consequences N --verification N --coordination N` and follow its `action:` line (pass its `rubric:` value to `orch.py log --rubric`).
+Score all six criteria from `0` to `2`, then run `scripts/orch.py classify --size N --uncertainty N --deps N --consequences N --verification N --coordination N` and follow its `action:` line (pass its `rubric:` value to `orch.py select --rubric`).
 
 | Criterion | 0 | 1 | 2 |
 |---|---|---|---|
@@ -25,7 +25,7 @@ Destructive or irreversible operations, security/auth/secrets, production data o
 
 ## Effort knee and missing efforts
 
-Run `scripts/orch.py select` and follow its `action:` line. [Research unrated offers](research-unrated.md) when a needed model or effort lacks evidence.
+Use [Step 3](../SKILL.md#3-choose-model--effort) to select for the item and follow the `action:` line. [Research unrated offers](research-unrated.md) when a needed model or effort lacks evidence.
 
 ## Filter and ranking order
 

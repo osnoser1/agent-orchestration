@@ -81,12 +81,14 @@ def _ledger_ref_key(ref):
     return _clean_ref(ref) if isinstance(ref, str) and ref.strip() else None
 
 
-def _append_ledger(ledger_path, entry, dedup_keys=(), *, latest_field=None):
+def _append_ledger(ledger_path, entry, dedup_keys=(), *, latest_field=None, dedup_events=None):
     os.makedirs(os.path.dirname(os.path.abspath(ledger_path)), exist_ok=True)
     with _file_lock(os.path.realpath(ledger_path) + ".lock"):
         if dedup_keys:
             latest = None
             for _, row in _ledger_entries(ledger_path, strict=True):
+                if dedup_events is not None and row.get("event") not in dedup_events:
+                    continue
                 if all(row.get(key) == entry[key] for key in dedup_keys):
                     if latest_field is None:
                         return False

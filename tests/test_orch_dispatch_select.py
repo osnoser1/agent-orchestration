@@ -317,7 +317,7 @@ class TestSelectActionLine(unittest.TestCase):
             assets, avail, 0,
             "action: dispatch reviewer antigravity/gemini-4-hydrogen @ xhigh (service_tier=default) now; use a fresh review context; state the reviewer degradation in the report; "
             "a cross-family re-review follow-up was recorded",
-            complexity="standard", risk="high", below_tier="proceed",
+            complexity="standard", risk="high", below_tier="proceed", ref="review",
             now="2026-11-21T20:00:00Z", implementer="gemini-4-hydrogen",
         )
 
