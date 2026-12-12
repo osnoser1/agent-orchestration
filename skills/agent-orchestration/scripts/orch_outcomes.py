@@ -194,9 +194,9 @@ class Evidence:
         attempt.provider, attempt.model, attempt.effort = (old or new for old, new in zip(previous, rung))
         if attempt.rung() != previous:
             attempts = self.by_item[item]
+            current = attempts.get(attempt.rung())
             if attempts.get(previous) is attempt:
                 del attempts[previous]
-                current = attempts.get(attempt.rung())
             if current is None or current.order < attempt.order:
                 attempts[attempt.rung()] = attempt
         attempt.complexity = attempt.complexity or _text(row, "complexity")
@@ -241,16 +241,22 @@ class Evidence:
         attempt.activity = stamp
 
     def record_complete(self, core, item, row, rung, run, stamp):
+        outcome = row.get("outcome")
+        final = outcome not in core.HANDBACK_OUTCOMES
         attempt = self.bound(item, run, rung) if run else None
         if attempt is not None:
             self.active(attempt, stamp)
         if attempt is None or attempt.close_reason == "gap":
-            attempt = self.current(item, rung, stamp, active_only=True) or self.open(item, rung, stamp)
+            attempt = self.current(item, rung, stamp, active_only=True)
+            if attempt is None and run is None and final:
+                closed = self.review_target(item, rung, None, stamp)
+                if closed is not None and closed.close_reason in ("review", "stall"):
+                    attempt = closed
+            if attempt is None:
+                attempt = self.open(item, rung, stamp)
         self.enrich(item, attempt, rung, row)
         self.bind(item, attempt, run)
-        outcome = row.get("outcome")
         attempt.rework |= outcome == "rework"
-        final = outcome not in core.HANDBACK_OUTCOMES
         if attempt.complete is None or attempt.complete[1].get("outcome") in core.HANDBACK_OUTCOMES:
             attempt.complete = stamp, row
         if self.active(attempt, stamp):

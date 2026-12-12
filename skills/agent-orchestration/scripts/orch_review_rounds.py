@@ -282,7 +282,13 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
         effective = dict(previous) if previous and added else {**previous, **record}
         if event == "review-round":
             if not previous:
-                effective.update(core._sibling_module("orch_outcomes").review_context(core, path, aliases, record, now, catalog, assets))
+                try:
+                    context = core._sibling_module("orch_outcomes").review_context(core, path, aliases, record, now, catalog, assets)
+                except Exception:
+                    command = core._orch_command(command_args, "ledger-check", "--ledger", path, preserve=("assets",))
+                    ci_lines.append(f"advisory: implementer history context unavailable. Run {command}")
+                else:
+                    effective.update(context)
             implementer_runs = (_review_author_runs(core, path, record["ref"], names, aliases, strict=True)
                                 if explicit or _has_range_diff(effective) else set())
             if explicit and run_id in implementer_runs:

@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 from tests._isolation import isolate_module
 from tests._orch_test_support import CATALOG_PATH, _run, orch
@@ -201,15 +202,15 @@ class CompareAttempts(unittest.TestCase):
                     {"event": "review-round", **ref, "ts": MID, "run_id": "review-1", "implementer_run": "worker-3",
                      "implementer": "engine-a", "head": "head-1", "result": "findings", "finding_classes": {"security": 1}},
                     *((selection,) if selected else ()),
-                    {"event": "complete", **ref, **rung, "ts": LATE, "run_id": "worker-4", "outcome": "ok"},
-                    {"event": "review-round", **ref, "ts": NOW, "run_id": "review-2", "implementer_run": "worker-4",
+                    {"event": "complete", **ref, **rung, "ts": LATE, "outcome": "ok"},
+                    {"event": "review-round", **ref, "ts": NOW, "run_id": "review-2", "implementer_run": "worker-4" if selected else "worker-3",
                      "implementer": "engine-a", "head": "head-2", "result": "clean"},
                 )
                 output = self.compare()
                 self.assertIn("risk=low engine-a@high: recorded 1; derived 0; first clean 0.00", output)
                 self.assertIn("blocking/item 1.00; extra rounds 1.00; rework 1.00", output)
                 attempt, = self.evidence().attempts
-                self.assertEqual(attempt.worker_runs, {"worker-3", "worker-4"})
+                self.assertEqual(attempt.worker_runs, {"worker-3", "worker-4"} if selected else {"worker-3"})
 
     def test_same_rung_selection_after_final_ok_starts_a_new_attempt(self):
         ref = {"ref": "item-a"}
@@ -234,7 +235,7 @@ class CompareAttempts(unittest.TestCase):
             {"event": "review-round", "ref": "item-a", "ts": "2026-11-20T19:00:00Z", "implementer": "engine-a",
              "implementer_run": "worker-1", "run_id": "review-1", "head": "head-1", "result": "clean"},
             {"event": "select", **rung, "ts": "2026-11-20T19:30:00Z", "run_id": "worker-2"},
-            {"event": "complete", **rung, "ts": "2026-11-20T20:30:00Z", "run_id": "worker-2", "outcome": "ok"},
+            {"event": "complete", **rung, "ts": "2026-11-20T20:30:00Z", "outcome": "ok"},
         )
         derived, recorded = self.evidence().attempts
         self.assertEqual((derived.close_reason, recorded.close_reason), ("review", "completion"))
@@ -268,6 +269,45 @@ class CompareAttempts(unittest.TestCase):
                 self.assertEqual(second.worker_runs, {"worker-2"})
                 bound = ">=" if reason == "stall" else ""
                 self.assertIn(f"median wall min {bound}30.00; p75 wall min {bound}30.00", self.compare())
+
+    def test_runless_final_completion_after_stall_preserves_censoring_within_gap(self):
+        rung = {"ref": "item-a", "provider": "pool-a", "model": "engine-a", "effort": "high"}
+        self.assets.write_text("preferences: {history: {continuation_hours: 1}}\n")
+        for when, count in (("2026-11-20T20:59:00Z", 1), ("2026-11-20T21:00:01Z", 2)):
+            with self.subTest(when=when):
+                self.write(
+                    {"event": "select", **rung, "ts": "2026-11-20T19:45:00Z", "run_id": "worker-1"},
+                    {"event": "stalled-tick", "ref": "item-a", "ts": EARLY, "run_id": "worker-1", "classification": "stalled"},
+                    {"event": "complete", **rung, "ts": when, "outcome": "ok"},
+                )
+                output = self.compare("engine-a@high,engine-b", "--now", "2026-11-20T21:10:00Z")
+                if count == 1:
+                    self.assertIn("engine-a@high: recorded 1; derived 0", output)
+                    self.assertIn("median wall min >=15.00; p75 wall min >=15.00", output)
+                else:
+                    self.assertIn("engine-a@high: recorded 1; derived 1", output)
+
+    def test_late_bound_handback_enriches_old_attempt_without_displacing_current_attempt(self):
+        review = {"event": "review-round", "ref": "item-a", "implementer": "engine-a"}
+        self.write(
+            {**review, "ts": EARLY, "run_id": "review-1", "implementer_run": "worker-1", "head": "head-1",
+             "result": "findings", "finding_classes": {"security": 1}},
+            {**review, "ts": MID, "run_id": "review-2", "implementer_run": "worker-1", "head": "head-2", "result": "clean"},
+            {**review, "ts": "2026-11-20T20:30:00Z", "run_id": "review-3", "implementer_run": "worker-2", "head": "head-3",
+             "result": "findings", "finding_classes": {"security": 1}},
+            {"event": "complete", "ref": "item-a", "ts": LATE, "run_id": "worker-1", "effective": "pool-a:engine-a@high",
+             "outcome": "incomplete"},
+        )
+        output = self.compare("engine-a,engine-b")
+        self.assertIn("engine-a: recorded 1; derived 1", output)
+        evidence = self.evidence()
+        previous, current = evidence.attempts
+        self.assertEqual(previous.rung(), ("pool-a", "engine-a", "high"))
+        self.assertEqual(previous.closed, orch.get_now(MID))
+        self.assertEqual(previous.worker_runs, {"worker-1"})
+        item = "demo", "item-a"
+        self.assertIs(evidence.by_item[item][previous.rung()], previous)
+        self.assertIs(evidence.review_target(item, (None, "engine-a", None), None, orch.get_now(NOW)), current)
 
     def test_escalation_tracks_source_and_dispatch_opens_a_different_rung(self):
         ref = {"ref": "item-a"}
@@ -478,3 +518,37 @@ class ReviewContextWrite(ReceiptFixture, unittest.TestCase):
         self.assertEqual({key: recorded[key] for key in ("implementer_effort", "implementer_run", "complexity", "risk")},
                          {"implementer_effort": "high", "implementer_run": "worker-1", "complexity": "hard", "risk": "low"})
         self.assertFalse(self.ledger.with_name(self.ledger.name + ".compare-cache.json").exists())
+
+    def test_cli_logs_review_then_runless_completion_as_one_attempt(self):
+        log = ("--repo-dir", str(self.checkout), "--ref", self.ref, "--ledger", str(self.ledger))
+        selection = ("--provider", "pool-a", "--model", "engine-a", "--effort", "high", "--complexity", "standard",
+                     "--risk", "low", "--run-id", "worker-1")
+        self.cli("log", "--event", "select", *log, *selection, "--now", EARLY)
+        self.record("review-1", self.head, "--now", MID)
+        self.cli("log", "--event", "complete", "--outcome", "ok", *log, "--now", "2026-11-20T20:20:00Z")
+        completion = json.loads(self.ledger.read_text().splitlines()[-1])
+        self.assertEqual(completion["event"], "complete")
+        self.assertNotIn("run_id", completion)
+        with self.ledger.open("a") as stream:
+            stream.write(json.dumps(CompareAttempts.usage_row("worker-1", MID, 100, model="engine-a")) + "\n")
+
+        output = self.cli("history", "--compare", "pool-a:engine-a@high,engine-b", "--ledger", str(self.ledger), "--now", NOW)
+        self.assertIn("pool-a:engine-a@high: recorded 1; derived 0; first clean 1.00", output)
+        self.assertIn("median wall min 15.00; p75 wall min 15.00; median tokens 110.00", output)
+
+    def test_history_context_failure_warns_and_still_records_review(self):
+        args = orch.build_parser().parse_args([
+            "review-round", "--repo-dir", str(self.checkout), "--ref", self.ref, "--run-id", "review-1",
+            "--result", "clean", "--evidence", "checks:green", "--implementer", "engine-a",
+            "--reviewer", "pool-b:engine-b@high", "--catalog", str(self.catalog),
+            "--assets", self.env["AGENT_ORCHESTRATION_ASSETS"], "--ledger", str(self.ledger),
+            "--now", MID, *self.range,
+        ])
+        outcomes = orch._sibling_module("orch_outcomes")
+        with mock.patch.object(outcomes, "review_context", side_effect=UnboundLocalError("fixture")):
+            code, output = _run(orch.review_round_cmd, args)
+        self.assertEqual(code, 0, output)
+        self.assertIn("advisory: implementer history context unavailable", output)
+        self.assertIn("ledger-check", output)
+        recorded = json.loads(self.ledger.read_text().splitlines()[-1])
+        self.assertEqual((recorded["event"], recorded["run_id"], recorded["result"]), ("review-round", "review-1", "clean"))
