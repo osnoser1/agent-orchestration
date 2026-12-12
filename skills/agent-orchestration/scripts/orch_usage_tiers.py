@@ -282,10 +282,13 @@ def _tier_selection_lookup(core, module, ledger, assets, plans_dir, board, fallb
         source = row.get("source")
         role, ref, repo = attribution(source if isinstance(source, str) else None)(row["tier_thread"])
         role = row.get("role") if row.get("role") in core.VALID_ROLES else role
+        if role not in core.VALID_ROLES:
+            # Without a known role, another role's selection on the same ref must not lend its context.
+            return {}
         ref = core._ledger_ref_key(row.get("ref")) or ref
         repo = core._alias_repo(row.get("repo"), aliases) or repo or core._alias_repo(fallback_repo, aliases)
         candidates = [(stamp, entry) for stamp, entry in by_ref.get(ref, ()) if stamp <= observed
-                      and (role not in core.VALID_ROLES or core._entry_role(entry) == role)
+                      and core._entry_role(entry) == role
                       and (repo is None or core._alias_repo(entry.get("repo"), aliases) == repo)]
         scopes = {(core._alias_repo(entry.get("repo"), aliases), core._entry_role(entry)) for _, entry in candidates}
         return max(reversed(candidates), key=lambda candidate: candidate[0])[1] if len(scopes) == 1 else {}

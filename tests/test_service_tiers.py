@@ -124,6 +124,18 @@ class ServiceTierTests(unittest.TestCase):
                     self.assertEqual("switch worker-a to default" in out, denied, out)
                     self.assertEqual(len(self.rows("friction")), int(denied), out)
 
+    def test_run_audits_do_not_borrow_another_roles_selection(self):
+        self.configure("providers: [{id: pool-a}]\n",
+                       "  approved_fast: [{target: pool-a, when: {role: [implementer]}}]\n")
+        rows = [{"event": "select", "ts": "2026-11-20T20:05:00Z", "repo": "project", "ref": "#42",
+                 "provider": "pool-a", "role": "implementer", "complexity": "hard", "risk": "high"},
+                {"event": "usage", "tier_thread": "reviewer-x", "ref": "#42", "source": "t3", "provider": "pool-a",
+                 "service_tier": "fast", "tier_observed_at": START, "observed_at": NOW}]
+        self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+        out = self.cli("history", "--usage")
+        self.assertIn("ambiguous provider approval", out)
+        self.assertNotIn("switch reviewer-x", out)
+
     def test_run_audits_prefer_exact_run_to_a_selection_for_the_same_ref(self):
         self.configure("providers: [{id: pool-a}]\n",
                        "  approved_fast: [{target: pool-a, when: {risk: [high]}}]\n")
