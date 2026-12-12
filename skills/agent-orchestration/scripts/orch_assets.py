@@ -598,6 +598,19 @@ def resolve_implementer(catalog, impl_id):
     return _catalog_model_resolver(catalog)(base)[0]
 
 
+def suggest_review_model(catalog, value):
+    """Suggest a model only when a complete sequence of name tokens identifies one catalog entry."""
+    value = re.sub(r"\s*@\s*\S+$", "", value.strip())
+    query = norm(value)
+    if len(query) < 3 or not re.search(r"[a-z]", query):
+        return None
+    matches = {
+        model["id"] for model in catalog.get("models", [])
+        if any(f"-{query}-" in f"-{key}-" for key in _model_keys(model["id"], model))
+    }
+    return next(iter(matches)) if len(matches) == 1 else None
+
+
 def _implementer_provider(catalog, impl_id, available, model):
     base = re.sub(r"\s*@\s*\S+$", "", impl_id.strip())
     resolve = _catalog_model_resolver(catalog)

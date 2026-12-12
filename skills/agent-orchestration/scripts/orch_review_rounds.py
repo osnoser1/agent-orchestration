@@ -74,17 +74,33 @@ def _selected_rung(core, path, repo, ref, implementer, aliases):
     return rung or "<provider:model@effort>"
 
 
+def _review_model(core, catalog, flag, value, selection=None):
+    model_name = selection[1] if selection else value
+    if model_name and (model := core.resolve_implementer(catalog, model_name)):
+        return model
+    rejected = repr(value) if value is not None else "missing"
+    suggestion = core._sibling_module("orch_assets").suggest_review_model(catalog, model_name or "")
+    if suggestion:
+        replacement = f"{selection[0]}:{suggestion}@{selection[2]}" if selection else suggestion
+        raise ValueError(f"--{flag} {rejected}: unresolved model; replace with "
+                         f"--{flag} {shlex.quote(replacement)} and rerun review-round")
+    raise ValueError(f"--{flag} {rejected}: model required; copy the catalog model ID from the dispatch "
+                     f"receipt into --{flag} and rerun review-round")
+
+
 def _review_identity(core, a, assets_path):
-    if not any((a.reviewer, a.implementer, a.report, a.head if a.base is None else None)):
+    identity = (a.reviewer, a.implementer, a.report, a.head if a.base is None else None)
+    if all(value is None for value in identity):
         return {}
-    head = (a.head or "").lower()
+    head = core._sibling_module("orch_review_inputs").review_head(core, a.head)
     selection = core._parse_pme(a.reviewer, allow_slash=True)
+    if not selection:
+        rejected = repr(a.reviewer) if a.reviewer is not None else "missing"
+        raise ValueError(f"--reviewer {rejected}: pass --reviewer P:M@E from the dispatch receipt and rerun review-round")
     load_catalog = core._range_diff_catalog if a.rebase_from is not None else core.load_catalog_with_local
     catalog = load_catalog(core._opt_str(a, "catalog") or core.DEF_CATALOG, assets_path)
-    reviewed = core.resolve_implementer(catalog, selection[1]) if selection else None
-    implemented = core.resolve_implementer(catalog, a.implementer) if a.implementer else None
-    if not core.COMMIT_SHA.fullmatch(head) or not reviewed or not implemented:
-        raise ValueError("pass --head SHA --reviewer P:M@E --implementer MODEL to record review evidence")
+    reviewed = _review_model(core, catalog, "reviewer", a.reviewer, selection)
+    implemented = _review_model(core, catalog, "implementer", a.implementer)
     if a.report and not _review_report(a.report):
         raise ValueError("pass the reviewer's report link with --report URL")
     if a.report:
