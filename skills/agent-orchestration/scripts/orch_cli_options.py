@@ -236,7 +236,7 @@ def _usage_and_history_options(core, n, p):
                        help="local T3 state database (default: ~/.t3/userdata/statev2.sqlite)")
         p.add_argument("--out", required=True, metavar="FILE", help="local JSON for usage --map-from t3")
     if n == "history":
-        p.add_argument("--ledger")
+        p.add_argument("--ledger", help=argparse.SUPPRESS)
         usage_view = p.add_mutually_exclusive_group()
         usage_view.add_argument("--calibration", action="store_true", help="estimate implementer quality (add --check for walk-forward metrics)")
         p.add_argument("--check", action="store_true", help=argparse.SUPPRESS)
@@ -251,7 +251,7 @@ def _usage_and_history_options(core, n, p):
         usage_view.add_argument("--context", action="store_true", help="compare refresh costs and quality for orchestrator turns")
         p.add_argument("--quality-events", action=argparse.BooleanOptionalAction, help="include event-weighted quality with --context")
         p.add_argument("--hide-amounts", action="store_true", help="show coverage without usage amounts")
-        p.add_argument("--plans-dir", metavar="DIR", help=argparse.SUPPRESS)
+        p.add_argument("--plans-dir", metavar="DIR", help="plan ownership for --context")
         p.add_argument("--ref", help="one item label (no paths)")
         p.add_argument("--last", type=int, metavar="N", help="only the N most recent refs or usage rows")
         p.add_argument("--role", choices=(*core.VALID_ROLES, "unknown"), metavar="ROLE",

@@ -3,7 +3,7 @@
 import shlex
 from dataclasses import KW_ONLY, dataclass, replace
 from functools import cache, partial
-from itertools import groupby
+from itertools import groupby, takewhile
 from math import isfinite, isnan
 from typing import NamedTuple
 
@@ -128,10 +128,13 @@ def _calibration_bands(group, margin, emergency_margin):
     return [*_anchored_bands(ahead, margin), *bands, *_anchored_bands(behind, margin)]
 
 
+def _evidence_group(row, order):
+    score = (-row["score"],) if order == "score" else ()
+    return row.get("handback_demoted", False), score, row["key"][:_POLICY_PREFIX]
+
+
 def _rank_evidence_bands(rows, key, order, margin, *, emergency_margin=None):
-    def prefix(row):
-        score = (-row["score"],) if order == "score" else ()
-        return row.get("handback_demoted", False), score, row["key"][:_POLICY_PREFIX]
+    prefix = partial(_evidence_group, order=order)
 
     def prior_tail(row):
         tail = row["key"][_POLICY_PREFIX + 1:]
@@ -177,16 +180,26 @@ def _calibration_fit(core, ctx, history, rows):
     if not _has_calibration_signals(ledger):
         return None
     module = core._sibling_module("orch_calibration")
-    return module.Dataset(core, ledger, ctx.catalog, ctx.assets, ctx.now).fit(ctx.now)
+    cached = core._sibling_module("orch_calibration_cache")
+    return cached.selection_fit(core, module, history[0], ledger, ctx.catalog, ctx.assets, ctx.now)
 
 
-def _calibrated_rows(core, ctx, rows, fit, options, key, order):
+def _pacing_tie_margin(core, assets):
+    configured = core._preference(assets, "select.tie_margin")
+    return core._process_option({}, "tie_margin", configured, _DEFAULT_TIE_MARGIN,
+                                core._sibling_module("orch_quota_pacing").nonnegative_number)
+
+
+def _calibrated_rows(core, ctx, rows, fit, options, key, order, *, winner_only=False):
     trial = []
     quality = core._sibling_module("orch_calibration").quality
+    estimates = {}
     for original in rows:
         row = original.copy()
         model, effort = row["model"]["id"], row["effort"]
-        estimate = fit.estimate(model, effort, (ctx.complexity, ctx.risk))
+        if (model, effort) not in estimates:
+            estimates[model, effort] = fit.estimate(model, effort, (ctx.complexity, ctx.risk))
+        estimate = estimates[model, effort]
         excluded = any(selector in (model, row["pair"], f"{core._pool_id(ctx.assets, row['provider'])}:{model}")
                        for selector in options.exclude)
         row["calibration_options"] = options
@@ -200,36 +213,71 @@ def _calibrated_rows(core, ctx, rows, fit, options, key, order):
     changed = (any(row["adjustment"].calibration != 0. for row in trial)
                or len({row["secondary"] for row in trial}) > 1)
     if changed:
-        _rank_evidence_bands(trial, key, order, options.margin, emergency_margin=options.emergency_margin)
+        pacing = any(row["adjustment"].pacing for row in trial)
+        margin = _pacing_tie_margin(core, ctx.assets) if pacing else options.margin
+        emergency_margin = margin + (options.emergency_margin - options.margin)
+        competing = trial
+        if winner_only:
+            first = _evidence_group(trial[0], order)
+            competing = list(takewhile(lambda row: _evidence_group(row, order) == first, trial))
+        _rank_evidence_bands(competing, key, order, margin, emergency_margin=emergency_margin)
+        if winner_only:
+            trial[:len(competing)] = competing
     return trial, changed
 
 
-def _calibration_note(core, ctx, rows, fit, lines):
-    for row in rows:
-        adjustment = row["adjustment"].calibration
-        if round(adjustment, 1) or (row["provider"], row["model"]["id"]) in fit.discounts:
-            module = core._sibling_module("orch_calibration")
-            note = module.explain(core, row, ctx, adjustment, fit)
-            if core._FULL:
-                note += f"; scale {fit.dataset.options.scale:g} points per quality percentage point"
-            lines.append(note)
-            break
+def _calibration_note(core, ctx, trial, actual, fit, lines):
+    def rung(row):
+        return core._shown(f"{row['provider']}:{row['model']['id']}@{row['effort']}", 100)
+
+    winner = trial[0]
+    adjustment = winner["adjustment"].calibration
+    if not any(round(row["adjustment"].calibration, 1)
+               or (row["provider"], row["model"]["id"]) in fit.discounts for row in trial):
+        return
+    module = core._sibling_module("orch_calibration")
+    active = fit.dataset.options.mode == "on"
+    detail = module.explain(core, winner, ctx, adjustment, fit) if active or core._FULL else None
+    if active:
+        note = detail
+    elif (old := rung(actual)) == (new := rung(winner)):
+        note = f"note: calibration would keep {old} ({adjustment:+.1f} pts)"
+    else:
+        prior = next(row for row in trial if (row["pair"], row["effort"]) == (actual["pair"], actual["effort"]))
+        note = f"note: calibration would pick {new} over {old} ({adjustment:+.1f} vs {prior['adjustment'].calibration:+.1f} pts)"
+    if core._FULL:
+        if note != detail:
+            note += f"; evidence: {detail.removeprefix(module.ADVISORY_PREFIX)}"
+        note += f"; scale {fit.dataset.options.scale:g} points per quality percentage point"
+    elif note != detail and (discounted := fit.discounts.get((winner["provider"], winner["model"]["id"]))):
+        note += f"; snapshot discount on {discounted} attempt(s)"
+    lines.append(note)
 
 
 def _apply_calibration(core, ctx, history, rows, lines, key, order):
     fit = _calibration_fit(core, ctx, history, rows) if key is not None else None
     if fit is None:
-        return False
+        return None, [], False
     if not fit.covered:
         lines.append("note: calibration coverage below minimum; run orch.py ledger-check to inspect missing context")
-        return False
+        return None, [], False
     options = fit.dataset.options
-    trial, calibrated = _calibrated_rows(core, ctx, rows, fit, options, key, order)
-    _calibration_note(core, ctx, trial, fit, lines)
-    if calibrated and options.mode == "on":
+    trial, calibrated = _calibrated_rows(core, ctx, rows, fit, options, key, order, winner_only=options.mode != "on")
+    return fit, trial, calibrated
+
+
+def _finish_ranking(core, ctx, history, rows, lines, key, order, measured_cost, detail):
+    fit, trial, calibrated = _apply_calibration(core, ctx, history, rows, lines, key, order)
+    applied = calibrated and fit.dataset.options.mode == "on"
+    if applied:
         rows[:] = trial
-        return True
-    return False
+    elif measured_cost:
+        path, ledger_rows = history
+        _apply_measured_cost(core, ctx.catalog, ctx.assets, ctx.now, ctx.complexity, rows, lines, detail, path, ledger_rows)
+    if trial:
+        if not calibrated:
+            trial = [next(row for row in trial if (row["pair"], row["effort"]) == (rows[0]["pair"], rows[0]["effort"]))]
+        _calibration_note(core, ctx, trial, rows[0], fit, lines)
 
 
 def rank_candidates(core, cands, ctx, *, floor, floors, order="precedence", ui_primary=False, prefer_family=None,
@@ -302,14 +350,8 @@ def rank_candidates(core, cands, ctx, *, floor, floors, order="precedence", ui_p
     elif key is not None:
         rows.sort(key=key)
     if key is not None and any(sum(row["adjustment"]) != 0 for row in rows):
-        configured = core._preference(assets, "select.tie_margin")
-        margin = core._process_option({}, "tie_margin", configured, _DEFAULT_TIE_MARGIN,
-                                      quota_pacing.nonnegative_number)
-        _rank_evidence_bands(rows, key, order, margin)
-    calibrated = _apply_calibration(core, ctx, history, rows, lines, key, order)
-    if measured_cost and not calibrated:
-        path, ledger_rows = history
-        _apply_measured_cost(core, catalog, assets, now, ctx.complexity, rows, lines, detail, path, ledger_rows)
+        _rank_evidence_bands(rows, key, order, _pacing_tie_margin(core, assets))
+    _finish_ranking(core, ctx, history, rows, lines, key, order, measured_cost, detail)
     return rows, notes, reasons
 
 

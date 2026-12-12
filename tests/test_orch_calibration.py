@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from tests._isolation import bind_orch, isolate_module
 from tests._orch_test_support import CATALOG_PATH, orch
@@ -55,7 +56,7 @@ providers:
             base = {"ts": stamp.isoformat(), "repo": "example", "ref": f"item-{index}", "complexity": "standard", "risk": "low"}
             model = MODELS[0] if first else MODELS[1]
             provider = "first" if first else "second"
-            effort = "low" if first else "medium"
+            effort = "low" if first else "high"
             rows.append(dict(base, event="select", provider=provider, model=model, effort=effort))
             if not first:
                 rows.append(dict(base, event="review-round", run_id=f"review-{index}", implementer=model, result="clean"))
@@ -73,6 +74,7 @@ providers:
         self.assertEqual(rc, 0, advisory)
         self.assertIn("dispatch first/", advisory)
         self.assertEqual(advisory.count("note: calibration "), 1, advisory)
+        self.assertIn(f"would pick second:{MODELS[1]}@high over first:{MODELS[0]}@low", advisory)
         self.assets_text("auto")
         self.assertEqual(self.select(), (rc, advisory))
         self.assets_text("on")
@@ -208,16 +210,79 @@ providers:
             self.ranking._rank_evidence_bands(rows, key, "precedence", 1., emergency_margin=margin)
             self.assertEqual(rows[0]["name"], expected)
 
-    def test_no_data_preserves_full_order_across_modes(self):
-        available = [f"{pool}:{model}" for pool in ("second", "first") for model in MODELS]
-        expected = None
+    def test_empty_ledger_matches_v077_select_golden_with_protected_offers(self):
+        # Golden decision lines captured with the v0.77.0 select command.
+        offers = ["regular:gpt-6-2-sol", "codex:gpt-6-2-sol", "emergency:gpt-6-3-astra", "api:gpt-6-2-sol"]
+        golden = (
+            (0, "action: dispatch regular/gpt-6-2-sol @ low (service_tier=default) now; choose the reviewer when its step starts"),
+            (0, "action: dispatch codex/gpt-6-2-sol @ low (service_tier=fast, quota_multiplier=2.5) now; choose the reviewer when its step starts"),
+            (0, "action: dispatch emergency/gpt-6-3-astra @ low (service_tier=default) now; choose the reviewer when its step starts"),
+            (3, "action: ask the user once (only emergency or pay-per-use models remain, and spending them needs approval)"),
+        )
+        self.write([])
         for mode in ("off", "advisory", "auto", "on"):
-            assets = {"preferences": {"selection": {"calibration": mode}}}
-            ctx = orch.RankingContext(self.catalog, assets, self.now, role="implementer", complexity="standard", risk="low")
-            rows, _, _ = orch.rank_candidates(available, ctx, floor=0, floors=orch.FLOORS,
-                                               history=(str(self.ledger), lambda: []), lines=[])
-            order = [row["pair"] for row in rows]
-            self.assertEqual(len(order), len(available))
-            if expected is None:
-                expected = order
-            self.assertEqual(order, expected)
+            self.assets.write_text(f"""preferences:
+  quota: {{pacing: legacy}}
+  selection: {{calibration: {mode}}}
+  approved_emergency: [gpt-6-3-astra, "emergency:*"]
+  approved_fast: [codex]
+  pay_per_use: ask
+providers:
+  - id: regular
+    resets_at: 2026-12-12T13:00:00Z
+  - id: codex
+    service_tier: fast-when-approved
+    resets_at: 2026-12-12T14:00:00Z
+  - id: emergency
+    resets_at: 2026-12-12T15:00:00Z
+  - id: api
+    pay_per_use: true
+""")
+            for index, expected in enumerate(golden):
+                with self.subTest(mode=mode, remaining=offers[index:]):
+                    run = self.cli("select", "--complexity", "standard", "--risk", "low",
+                                   "--available", ",".join(reversed(offers[index:])))
+                    self.assertEqual((run[0], run[1].splitlines()[-1]), expected)
+                    self.assertNotIn("note: calibration", run[1])
+
+    def test_calibration_on_keeps_pacing_bands_when_adjustments_are_equal(self):
+        self.write(self.training(24))
+        self.assets_text("on", ", tie_margin: 1.0")
+        text = self.assets.read_text().replace("pacing: legacy", "pacing: on")
+        self.assets.write_text(text.replace("  quota:", "  select: {tie_margin: 0.5}\n  quota:"))
+        pacing = orch._sibling_module("orch_quota_pacing")
+        estimate = self.calibration.Estimate(20, 20., (.72, .04, 0.), (.72, .04, 0.), (.71, .04, 0.), (0, 2))
+        with (patch.object(pacing, "surplus", side_effect=lambda *args, pool, **kw: .6 if pool["id"] == "second" else 0.),
+              patch.object(self.calibration.Fit, "estimate", return_value=estimate)):
+            rc, output = self.select()
+        self.assertEqual(rc, 0, output)
+        self.assertIn("dispatch second/", output)
+        self.assertIn("note: calibration +0.1 for second:", output)
+
+    def test_selection_fit_cache_reuses_evidence_after_usage_append_and_refits_on_outcome(self):
+        self.write(self.training(60))
+        self.assets_text("advisory")
+        events = orch._sibling_module("orch_selection_history")
+        cache = orch._sibling_module("orch_calibration_cache")
+        assets = orch.load_file(self.assets)
+
+        def fit_at(stamp):
+            rows = events.ranking_rows(orch, str(self.ledger))
+            return cache.selection_fit(orch, self.calibration, str(self.ledger), rows, self.catalog, assets, stamp)
+
+        with patch.object(self.calibration, "Dataset", wraps=self.calibration.Dataset) as dataset:
+            original = fit_at(self.now)
+            with self.ledger.open("a") as stream:
+                stream.write(json.dumps({"event": "usage", "ts": NOW}) + "\n")
+            later = fit_at(self.now + timedelta(days=30))
+            self.assertEqual(dataset.call_count, 1)
+            self.assertAlmostEqual(later.total.weight, original.total.weight * .5)
+            earlier = fit_at(self.now - timedelta(hours=30))
+            self.assertEqual(dataset.call_count, 2)
+            self.assertLess(earlier.total_items, original.total_items)
+            with self.ledger.open("a") as stream:
+                stream.write(json.dumps({"event": "complete", "ts": NOW, "repo": "example", "ref": "new",
+                                         "outcome": "rework", "model": MODELS[0], "effort": "low",
+                                         "complexity": "standard", "risk": "low"}) + "\n")
+            self.assertEqual(fit_at(self.now).total_items, original.total_items + 1)
+            self.assertEqual(dataset.call_count, 3)

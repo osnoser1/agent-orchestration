@@ -108,7 +108,9 @@ class Scaling(unittest.TestCase):
                     performance.append_ledger_usage(work)
                 tracemalloc.start()
                 try:
-                    self.assertIn("dispatch ", run())
+                    output = run()
+                    self.assertIn("dispatch ", output)
+                    self.assertIn("note: calibration would", output)
                     _, peak = tracemalloc.get_traced_memory()
                 finally:
                     tracemalloc.stop()
@@ -120,7 +122,7 @@ class Scaling(unittest.TestCase):
         ledger = work / "ledger.jsonl"
         run = self.command(orch.history_cmd, "history", "--compare", "gpt-6.2-sol@low,engine-other",
                            "--ledger", ledger)
-        self.assertIn("gpt-6.2-sol@low: recorded 1000; derived 0", run())
+        self.assertIn("gpt-6.2-sol@low: recorded 800; derived 0", run())
         offset = ledger.stat().st_size
         performance.append_ledger_usage(work)
         with ledger.open("a") as stream:
