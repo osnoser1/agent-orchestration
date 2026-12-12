@@ -23,17 +23,23 @@ def validate_review_evidence(core, effective, n, rows, explicit, repo_dir, catal
     resolution_history = earlier
     delta = effective.get("delta_from")
     if range_diff or (explicit and delta and any(row.get("scope") == "merge-resolution" for row in earlier)):
-        def author_for(base, head):
-            return core._implementation_receipt(path, effective["repo"], effective["ref"], aliases, base, head)
+        author_for = core._sibling_module("orch_scope")._implementation_receipts(
+            core, path, effective["repo"], effective["ref"], aliases,
+        )
 
         range_author_runs = implementer_runs | core._review_author_runs(
             path, effective["ref"], names, aliases, strict=True, roles=("orchestrator",),
         )
         allow_same_family = _range_same_family_allowed(core, command_args, options, catalog)
         checked = core._review_resolution_rows(earlier, options, implementer_runs)
-        verified, _ = core._checked_range_diffs(checked, repo_dir, catalog, author_for, options,
-                                                implementer_runs=range_author_runs, command_args=command_args)
-        resolution_history = [row for _, row in verified]
+        evidence = checked if range_diff else [*checked, effective]
+        verified, errors = core._checked_range_diffs(
+            evidence, repo_dir, catalog, author_for, options, allow_same_family=allow_same_family,
+            implementer_runs=range_author_runs, command_args=command_args,
+        )
+        if not range_diff and n in errors:
+            raise ValueError(errors[n])
+        resolution_history = [row for m, row in verified if m < n]
     if range_diff:
         if explicit:
             raise ValueError(f"review {effective['run_id']} covers only the range-diff; record a full review with "

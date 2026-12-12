@@ -52,16 +52,36 @@ def _scope_route(core, a, root):
     return 0
 
 
-def _implementation_receipt(core, path, repo, ref, aliases, base, head, *, legacy=False):
-    rows = [row for _, row in core._ledger_entries(path, strict=True)
-            if row.get("event") == "implementation" and core._alias_repo(row.get("repo"), aliases) == repo
-            and (core._ledger_ref_key(row.get("ref")) if legacy else row.get("ref")) == ref
-            and row.get("base") == base and row.get("head") == head]
-    if legacy:
-        rows = [{**row, "ref": ref} for row in rows]
+def _scope_receipts(core, path, repo, ref, aliases, legacy):
+    for _, row in core._ledger_entries(path, strict=True):
+        if (row.get("event") == "implementation" and core._alias_repo(row.get("repo"), aliases) == repo
+                and (core._ledger_ref_key(row.get("ref")) if legacy else row.get("ref")) == ref):
+            yield {**row, "ref": ref} if legacy else row
+
+
+def _unique_scope_receipt(rows):
     if rows and any(row != rows[0] for row in rows):
         raise ValueError("reconcile conflicting scope author receipts for the current range")
     return rows[0] if rows else {}
+
+
+def _implementation_receipt(core, path, repo, ref, aliases, base, head, *, legacy=False):
+    rows = [row for row in _scope_receipts(core, path, repo, ref, aliases, legacy)
+            if (row.get("base"), row.get("head")) == (base, head)]
+    return _unique_scope_receipt(rows)
+
+
+def _implementation_receipts(core, path, repo, ref, aliases, *, legacy=False):
+    by_range = {}
+    for row in _scope_receipts(core, path, repo, ref, aliases, legacy):
+        base, head = row.get("base"), row.get("head")
+        if isinstance(base, str) and isinstance(head, str):
+            by_range.setdefault((base, head), []).append(row)
+
+    def author_for(base, head):
+        return _unique_scope_receipt(by_range.get((base, head), ()))
+
+    return author_for
 
 
 def _scope_author(core, a, root, base, head):
