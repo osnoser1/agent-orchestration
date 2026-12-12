@@ -62,17 +62,15 @@ def _stage_below_tier(core, *, a, catalog, assets, now, ap, record_followups, li
     }
 
 
-def _select_below_tier(core, *, a, catalog, assets, now, ap, assets_exists, record_followups, lines, detail, floors, avail, tier, prefer_family, below_tier_mode, ref_arg, rank, notes, reasons, native_review):
-    below_cands, _, _ = core.candidates(
-        catalog=catalog, assets=assets, available=avail,
-        floor=0, floors=floors, now=now,
+def _select_below_tier(core, *, a, catalog, assets, now, ap, assets_exists, record_followups, lines, detail, floors, avail, tier, prefer_family, below_tier_mode, ref_arg, history, notes, reasons, native_review):
+    below_cands, _, _ = core.rank_candidates(
+        avail, core.RankingContext(catalog, assets, now), floor=0, floors=floors,
         ui_primary=bool(a.ui),
         prefer_family=prefer_family,
         fail_on_low=bool(a.fail_on_low),
         pick_top=True,
-        task_floor=floors[tier],
+        task_floor=floors[tier], order="score", history=history, lines=lines,
     )
-    lines.extend(rank(below_cands, lambda c: (-c["score"], c["key"])))
     saw_ex_tier, earliest_dt, resume_needs, ex_cands = core.exhausted_tier_candidates(
         catalog=catalog, assets=assets, available=avail,
         tier=tier, floor=floors[tier], now=now,

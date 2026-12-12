@@ -52,12 +52,12 @@ def classify_cmd(core, a):
 
 
 def _eval_explicit_ladder(core, *, ladder_items, catalog, assets, avail, tier, floor, floors, max_effort, now, fail_on_low=False):
-    """Filter explicit `provider:model@effort` ladder entries via `candidates()` plus effort/floor checks."""
+    """Filter explicit `provider:model@effort` ladder entries with the shared offer filter and effort/floor checks."""
     resolve = core._catalog_model_resolver(catalog)
 
-    usable, cnotes, _ = core.candidates(
-        catalog=catalog, assets=assets, available=avail, floor=0, floors=floors, now=now,
-        fail_on_low=fail_on_low, pick_top=True, max_effort=max_effort, exclude_coordinator=True,
+    usable, cnotes, _ = core.rank_candidates(
+        avail, core.RankingContext(catalog, assets, now), floor=0, floors=floors,
+        fail_on_low=fail_on_low, pick_top=True, max_effort=max_effort, exclude_coordinator=True, order="discovery",
     )
     by_pair = {c["pair"]: c for c in usable}
     reason_by_pair = {}
@@ -169,11 +169,10 @@ def _compute_orchestrator_ladder(
             extra_notes.append("explicit orchestrator ladder had no usable entry; falling back to auto")
 
     if not same_rungs:
-        cands, notes, reasons = core.candidates(
-            catalog=catalog, assets=assets, available=avail, floor=floor, floors=floors, now=now,
+        cands, notes, reasons = core.rank_candidates(
+            avail, core.RankingContext(catalog, assets, now), floor=floor, floors=floors,
             fail_on_low=fail_on_low, max_effort=max_effort, exclude_coordinator=True,
         )
-        cands.sort(key=lambda c: c["key"])
         extra_notes.extend(notes)
         if not cands:
             saw_ex_tier, earliest_dt, resume_needs, ex_cands = core.exhausted_tier_candidates(

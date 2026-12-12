@@ -34,7 +34,7 @@ class TestDispatchSignatures(unittest.TestCase):
         helpers = (
             orch_dispatch_below_tier._stage_below_tier,
             orch_dispatch_below_tier._select_below_tier,
-            orch_dispatch_candidates.candidates,
+            orch_dispatch_candidates._candidate_offers,
             orch_dispatch_check._check_dispatch,
             orch_dispatch_check._dispatch_result,
             orch_dispatch_orchestrator._eval_explicit_ladder,

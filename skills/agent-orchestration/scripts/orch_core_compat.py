@@ -517,9 +517,19 @@ _EXPORTS = (
         'classify_unmet_preference',
         'exhausted_tier_candidates',
         'earliest_exhausted_tier_reset',
-        'candidates',
+        '_candidate_offers',
         '_candidate_pace_notes',
         '_picked_pace_notes',
+    )),
+    ("_ranking_module", "orch_ranking", (
+        'EARLY_HANDBACK_WINDOW_HOURS',
+        'RankingContext',
+        '_ranking_routes',
+    ), (
+        'rank_candidates',
+        'candidates',
+        '_ranking_context',
+        '_ranking_history',
     )),
     ("_dispatch_reviewer_module", "orch_dispatch_reviewer", (
         'reviewer_tier',
@@ -549,7 +559,6 @@ _EXPORTS = (
     )),
     ("_dispatch_select_module", "orch_dispatch_select", (
         'DEFAULT_SELECT_ROLE',
-        'EARLY_HANDBACK_WINDOW_HOURS',
         '_gate_cause',
         '_stop_action_text',
         '_manual_reset_action',

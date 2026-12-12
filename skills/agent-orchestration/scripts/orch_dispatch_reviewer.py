@@ -93,15 +93,14 @@ def choose_reviewer(core, catalog, assets, avail, floors, rt, now, impl_model, f
                     impl_below_tier=False, impl_effort=None):
     """Return `(pick, wait, meet, notes, reasons)` from the reviewer candidate scans."""
     floor = floors[rt]
-    meet, _, _ = core.candidates(
-        catalog=catalog, assets=assets, available=avail, floor=floor, floors=floors, now=now, fail_on_low=fail_on_low,
+    meet = []
+    ranked, _, _ = core.rank_candidates(
+        avail, core.RankingContext(catalog, assets, now), floor=floor, floors=floors, fail_on_low=fail_on_low, discovery=meet,
     )
-    anyc, notes, reasons = core.candidates(
-        catalog=catalog, assets=assets, available=avail, floor=0, floors=floors, now=now, fail_on_low=fail_on_low,
-        pick_top=True, task_floor=floor,
+    anyc, notes, reasons = core.rank_candidates(
+        avail, core.RankingContext(catalog, assets, now), floor=0, floors=floors, fail_on_low=fail_on_low,
+        pick_top=True, task_floor=floor, order="score",
     )
-    ranked = sorted(meet, key=lambda c: c["key"])
-    anyc.sort(key=lambda c: (-c["score"], c["key"]))
     if risk == "high" and (below_tier_mode == "stage" or (below_tier_mode == "proceed" and impl_below_tier)):
         pick = _pick_reviewer(
             core=core, meet=ranked, anyc=(), impl_model=impl_model, floor=floor, impl_effort=impl_effort,
