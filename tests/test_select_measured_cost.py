@@ -233,8 +233,7 @@ class MeasuredCostTest(unittest.TestCase):
                 self.assertEqual(scan.call_count, 3)
                 scan.reset_mock()
                 self.assertEqual(self.select(), original)
-                scan.assert_called_once()
-                self.assertEqual(scan.call_args.args[1].name, self.ledger)
+                scan.assert_not_called()
                 scan.reset_mock()
                 cached = self.cache_path().read_bytes()
                 with mock.patch.dict(os.environ, AO_LEDGER_CACHE="0"):
@@ -274,10 +273,155 @@ class MeasuredCostTest(unittest.TestCase):
         os.replace(replaced, archive)
         self.assertIn("dispatch first/", self.select()[1])
 
+    def assert_active_cache_matches_uncached(self):
+        history = orch._sibling_module("orch_selection_history")
+        with mock.patch.dict(os.environ, AO_LEDGER_CACHE="0"):
+            expected = json.dumps(history.ranking_rows(orch, self.ledger)), self.select()
+        self.assertEqual((json.dumps(history.ranking_rows(orch, self.ledger)), self.select()), expected)
+
+    def test_usage_append_only_scans_from_the_previous_offset(self):
+        history = orch._sibling_module("orch_selection_history")
+        self.write_rows(self.handbacks())
+        history.ranking_rows(orch, self.ledger)
+        before = json.loads(self.cache_path().read_bytes())["active"]
+        self.append_rows(self.ledger, [{"event": "usage"}])
+        offsets = []
+
+        def scan(core, stream, summary, **kwargs):
+            offsets.append(stream.tell())
+            return summarize(core, stream, summary, **kwargs)
+
+        summarize = history._summarize
+        with mock.patch.object(history, "_summarize", side_effect=scan):
+            history.ranking_rows(orch, self.ledger)
+        after = json.loads(self.cache_path().read_bytes())["active"]
+        self.assertEqual(offsets, [before["offset"]])
+        self.assertEqual(after["offset"], Path(self.ledger).stat().st_size)
+        self.assertEqual(after["rows"], before["rows"])
+
+    def test_active_cache_recovers_from_truncation_rewrite_migration_and_rotation(self):
+        ledger = Path(self.ledger)
+        padding = [{"event": "usage", "details": "x" * 5000}]
+        self.write_rows([*padding, *self.handbacks(), *padding])
+        self.assert_active_cache_matches_uncached()
+
+        # A same-size edit between the anchors must also invalidate the cached summary.
+        ledger.write_bytes(ledger.read_bytes().replace(b'"incomplete"', b'"unverified"'))
+        self.assert_active_cache_matches_uncached()
+
+        # Changing either anchor invalidates an apparent append even when the inode stays the same.
+        for index in (0, -1):
+            with self.subTest(anchor=index):
+                rows = [*self.handbacks()[:1], *padding, *self.handbacks()[1:]]
+                self.write_rows(rows)
+                self.assert_active_cache_matches_uncached()
+                rows[index]["outcome"] = "unverified"
+                self.write_rows([*rows, {"event": "usage"}])
+                self.assert_active_cache_matches_uncached()
+
+        self.write_rows(self.handbacks()[:1])
+        self.assert_active_cache_matches_uncached()
+
+        reports = orch._sibling_module("orch_ledger_reports")
+        self.assertEqual(reports._migrate_ledger(orch, self.ledger, {"example": "owner/example"}), 1)
+        self.assert_active_cache_matches_uncached()
+
+        self.assertTrue(orch._ledger._rotate_ledger(self.ledger, 1))
+        self.assert_active_cache_matches_uncached()
+        self.append_rows(self.ledger, self.handbacks()[1:])
+        self.assert_active_cache_matches_uncached()
+
+    def warm_cache_before_middle_edit_and_append(self, history):
+        padding = {"event": "usage", "details": "x" * 5000}
+        self.write_rows([padding, *self.handbacks(), padding])
+        original = history.ranking_rows(orch, self.ledger)
+        ledger = Path(self.ledger)
+        ledger.write_bytes(ledger.read_bytes().replace(b'"incomplete"', b'"unverified"'))
+        self.append_rows(ledger, [{"event": "usage"}])
+        return original
+
+    def test_periodic_verification_recovers_from_middle_edit_followed_by_growth(self):
+        history = orch._sibling_module("orch_selection_history")
+        _, output_before = self.select()
+        with mock.patch.object(history, "time_ns", return_value=10**16):
+            original = self.warm_cache_before_middle_edit_and_append(history)
+            with mock.patch.dict(os.environ, AO_LEDGER_CACHE="0"):
+                expected = history.ranking_rows(orch, self.ledger)
+            self.assertNotEqual(original, expected)
+            for _ in range(history._VERIFY_EVERY_READS - 1):
+                self.assertEqual(history.ranking_rows(orch, self.ledger), original)
+            self.assertEqual(history.ranking_rows(orch, self.ledger), expected)
+            self.assertEqual(self.select()[1], output_before)
+            self.assert_active_cache_matches_uncached()
+
+    def test_verification_after_day_or_clock_rollback(self):
+        history = orch._sibling_module("orch_selection_history")
+        start = 10**16
+        day = 24 * 60 * 60 * 10**9
+        for trigger in (start + day + 1, start + day - 1):
+            with self.subTest(trigger=trigger), mock.patch.object(history, "time_ns", return_value=start) as clock:
+                self.cache_path().unlink(missing_ok=True)
+                original = self.warm_cache_before_middle_edit_and_append(history)
+                clock.return_value = start + day
+                self.assertEqual(history.ranking_rows(orch, self.ledger), original)
+                clock.return_value = trigger
+                self.assertEqual(history.ranking_rows(orch, self.ledger), [])
+
+    def test_append_during_scan_retains_previous_cache_and_resumes_from_its_offset(self):
+        history = orch._sibling_module("orch_selection_history")
+        self.write_rows(self.handbacks()[:1])
+        history.ranking_rows(orch, self.ledger)
+        cached = self.cache_path().read_bytes()
+        self.append_rows(self.ledger, self.handbacks()[1:])
+        summarize = history._summarize
+
+        def concurrent_append(core, stream, summary, **kwargs):
+            summarize(core, stream, summary, **kwargs)
+            self.append_rows(self.ledger, [{"event": "usage"}])
+
+        with mock.patch.object(history, "_summarize", side_effect=concurrent_append):
+            history.ranking_rows(orch, self.ledger)
+        self.assertEqual(self.cache_path().read_bytes(), cached)
+        with mock.patch.object(history, "_anchor", wraps=history._anchor) as anchor:
+            self.assertEqual(len(history.ranking_rows(orch, self.ledger)), 2)
+            self.assertEqual(anchor.call_args_list[0].args[1], json.loads(cached)["active"]["offset"])
+        self.assert_active_cache_matches_uncached()
+
+    def test_partial_last_line_is_replayed_until_newline(self):
+        self.write_rows(self.handbacks()[:1])
+        ledger = Path(self.ledger)
+        offset = ledger.stat().st_size
+        row = json.dumps(self.handbacks()[1]).encode()
+        for suffix in (row[:20], row[20:], b"\n"):
+            with ledger.open("ab") as stream:
+                stream.write(suffix)
+            self.assert_active_cache_matches_uncached()
+            active = json.loads(self.cache_path().read_bytes())["active"]
+            self.assertEqual(active["offset"], ledger.stat().st_size if suffix == b"\n" else offset)
+            self.assertEqual(len(active["rows"]), 2 if suffix == b"\n" else 1)
+
+    def test_outcome_rows_preserve_payloads_and_filter_by_timestamp_per_call(self):
+        history = orch._sibling_module("orch_selection_history")
+        rows = [
+            {"event": "select-receipt", "ts": "2026-11-20T20:00:00Z", "role": "reviewer", "run_id": "item"},
+            {"event": "dispatch-check", "ts": "2026-11-20T20:01:00Z", "role": "reviewer", "effective": "p:m@low"},
+            {"event": "revert", "ts": "2026-11-20T20:02:00Z", "ref": "PR-1", "reason": "regression"},
+            {"event": "quota-sample", "ts": "2026-11-20T20:01:00Z", "pools": {"shared": {"headroom": 30}}},
+        ]
+        self.append_rows(self.archive(1), rows[:1])
+        self.write_rows(rows[1:3])
+        self.assertEqual(history.ranking_rows(orch, self.ledger), list(enumerate(rows[:3])))
+        self.append_rows(self.ledger, rows[3:])
+        since = orch.get_now("2026-11-20T20:01:00Z")
+        self.assertEqual(history.ranking_rows(orch, self.ledger, since=since), list(enumerate(rows))[1:])
+        self.assertEqual(history.ranking_rows(orch, self.ledger), list(enumerate(rows)))
+        self.assert_active_cache_matches_uncached()
+
     def test_cache_version_tracks_summary_rules(self):
         history = orch._sibling_module("orch_selection_history")
         version = history._cache_version(orch)
         variants = (
+            mock.patch.object(history, "_SUMMARY_FORMAT", history._SUMMARY_FORMAT + 1),
             mock.patch.dict(history._FIELDS, complete=("ts",)),
             mock.patch.object(orch, "HANDBACK_OUTCOMES", ("incomplete",)),
             mock.patch.object(orch._ledger, "VALID_ROLES", ("implementer",)),
