@@ -525,7 +525,11 @@ def _finish_launch_dispatch(
 
 
 def _select_launch_offer(core, a, catalog, assets, avail, now, parsed, role, out_path, gate, floors, pre_notes, rubric, complexity, risk, orch_tier, avail_arg):
+    grant_notes = {}
+    assets = core._approval_context(assets, role=role, complexity=complexity, risk=risk, notes=grant_notes)
+
     def _fail_non_dispatch(notes_list, sel_cmd):
+        pre_notes.extend(core._capped(grant_notes))
         for pn in pre_notes:
             print(pn)
         core._print_notes(notes_list)
@@ -584,6 +588,7 @@ def _select_launch_offer(core, a, catalog, assets, avail, now, parsed, role, out
             return _fail_non_dispatch(notes, f"select --role reviewer --complexity {complexity} --risk {risk} --implementer {impl_arg} --available {avail_arg}")
         impl_label = rev_impl["id"] if known else "previous implementation"
         cand, role_head = rev_pick[1], f"role: reviewer · {complexity}/{risk} · tier {rev_rt} (implementer {impl_label})"
+    pre_notes.extend(core._capped(grant_notes))
     return _LaunchOffer(
         candidate=cand, role_heading=role_head, same_rungs=same_rungs, switch_rung=switch_rung,
         max_escalations=max_esc, notes=notes, reviewer_pick=rev_pick, reviewer_tier=rev_rt,

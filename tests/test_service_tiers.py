@@ -124,6 +124,55 @@ class ServiceTierTests(unittest.TestCase):
                     self.assertEqual("switch worker-a to default" in out, denied, out)
                     self.assertEqual(len(self.rows("friction")), int(denied), out)
 
+    def test_run_audits_use_the_latest_headroom_before_start(self):
+        self.configure("providers: [{id: pool-a, used_percent: 90}]\n",
+                       "  approved_fast: [{target: pool-a, when: {min_headroom: 30}}]\n")
+        snapshot = self.snapshot(**{"worker-a": "running"})
+        sample = {"event": "quota-sample", "provider": "pool-a", "window": "weekly"}
+        usage = {"event": "usage", "tier_thread": "worker-a", "source": "t3", "provider": "pool-a",
+                 "service_tier": "fast", "tier_observed_at": START, "observed_at": NOW}
+        for used, ambiguous, denied in ((60, False, False), (80, False, True), (None, True, False)):
+            for command in (("tick", str(snapshot)), ("history", "--usage")):
+                with self.subTest(used=used, command=command[0]):
+                    rows = [{**sample, "ts": NOW, "used_percent": 90},
+                            {**sample, "ts": START, "used_percent": 90}, usage]
+                    if used is not None:
+                        rows.extend([{**sample, "ts": "2026-11-20T19:55:00Z", "used_percent": used},
+                                     {**sample, "ts": "2026-11-20T19:50:00Z", "used_percent": 95}])
+                    self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+                    out = self.cli(*command)
+                    self.assertEqual("ambiguous provider approval" in out, ambiguous, out)
+                    self.assertEqual([row["failure_class"] for row in self.rows("friction")],
+                                     ["unapproved-fast-tier"] if denied else [], out)
+
+    def test_run_audits_report_ambiguous_headroom_for_unusable_windows(self):
+        self.configure("providers: [{id: pool-a, used_percent: 90}]\n",
+                       "  approved_fast: [{target: pool-a, when: {min_headroom: 30}}]\n")
+        usage = {"event": "usage", "tier_thread": "worker-a", "source": "t3", "provider": "pool-a",
+                 "service_tier": "fast", "tier_observed_at": START, "observed_at": NOW}
+        weekly = {"event": "quota-sample", "provider": "pool-a", "window": "weekly",
+                  "ts": "2026-11-20T19:55:00Z", "used_percent": 60}
+        daily = {**weekly, "window": "daily", "used_percent": 97}
+        cases = (
+            ("informational", [{**weekly, "used_percent": 99, "informational": True}], False),
+            ("legacy collision", [{**weekly, "used_percent": 99}], True),
+            ("reset at start", [{**daily, "resets_at": START}], True),
+            ("reset before start", [{**daily, "resets_at": "2026-11-20T19:59:00Z"}], True),
+            ("fresh after reset", [{**daily, "resets_at": "2026-11-20T19:57:00Z"},
+                                   {**daily, "ts": "2026-11-20T19:58:00Z", "used_percent": 60}], False),
+            ("older than window", [{**daily, "ts": "2026-11-19T19:55:00Z"}], True),
+            ("unknown window older than a day", [{**daily, "window": "custom", "ts": "2026-11-19T19:55:00Z"}], True),
+            ("weekly sample older than a day", [{**weekly, "ts": "2026-11-18T20:00:00Z"}], False),
+        )
+        for label, samples, ambiguous in cases:
+            with self.subTest(label=label):
+                rows = [weekly, *samples, usage]
+                self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+                out = self.cli("history", "--usage")
+                self.assertEqual("ambiguous provider approval" in out, ambiguous, out)
+                self.assertEqual("run orch.py probe before dispatch" in out, ambiguous, out)
+                self.assertEqual(self.rows("friction"), [], out)
+
     def test_run_audits_do_not_borrow_another_roles_selection(self):
         self.configure("providers: [{id: pool-a}]\n",
                        "  approved_fast: [{target: pool-a, when: {role: [implementer]}}]\n")
@@ -362,3 +411,51 @@ available: [claudeAgent:claude-opus-5-5]
         self.cli("launch", str(spec), "--no-probe")
         payload = json.loads((self.root / "worker.payload.json").read_text(encoding="utf-8"))
         self.assertIn({"id": "fastMode", "value": True}, payload["modelSelection"]["options"])
+
+    def test_launch_and_select_apply_the_same_conditional_grants(self):
+        (self.root / "brief.md").write_text("GOAL: Review the example.\n", encoding="utf-8")
+        spec = self.root / "worker.launch.yaml"
+        available = "claudeAgent:claude-opus-5-5"
+        cases = (
+            ("implementer", "implementer", "low", None),
+            ("implementer", "implementer", "high", "risk low not in [high]"),
+            ("reviewer", "reviewer", "low", None),
+            ("reviewer", "implementer", "low", "role reviewer not in [implementer]"),
+            ("orchestrator", "orchestrator", "low", None),
+        )
+        for role, grant_role, risk, skipped in cases:
+            with self.subTest(role=role, grant_role=grant_role, risk=risk):
+                self.configure("providers: [{id: claudeAgent, service_tier: fast-when-approved}]\n",
+                               "  approved_fast:\n    - target: claudeAgent\n"
+                               f"      when: {{role: [{grant_role}], complexity: [standard], risk: [{risk}]}}\n")
+                implementer = "codex:gpt-6.2-sol"
+                role_spec = f"implementer: {implementer}\n" if role == "reviewer" else ""
+                spec.write_text(f"version: 1\nrole: {role}\nbrief: brief.md\n{role_spec}"
+                                "rubric: {size: 2, uncertainty: 0, deps: 0, consequences: 0, verification: 0, coordination: 0}\n"
+                                f"available: [{available}]\n", encoding="utf-8")
+                role_args = {"reviewer": ("--implementer", implementer), "orchestrator": ("--coordination", "0")}
+                selected = self.cli("select", "--role", role, "--complexity", "standard", "--risk", "low",
+                                    "--available", available, *role_args.get(role, ()))
+                launched = self.cli("launch", str(spec), "--no-probe")
+                request = next(line.removeprefix("requested: ") for line in launched.splitlines()
+                               if line.startswith("requested: "))
+                candidate, tier = request.split(" ", 1)
+                provider, model_effort = candidate.split(":")
+                model, effort = model_effort.split("@")
+                self.assertIn(f"{provider}/{model} @ {effort} {tier}", selected.splitlines()[-1])
+                self.assertIn("service_tier=fast" if skipped is None else "service_tier=default", request)
+                expected = [f"note: grant for claudeAgent skipped: {skipped}"] if skipped else []
+                for output in (selected, launched):
+                    self.assertEqual([line for line in output.splitlines() if line.startswith("note: grant ")],
+                                     expected, output)
+
+    def test_orchestrator_select_reports_a_missing_grant_context_field(self):
+        self.configure("providers: [{id: claudeAgent, service_tier: fast-when-approved}]\n",
+                       "  approved_fast: [{target: claudeAgent, when: {complexity: [standard], risk: [low]}}]\n")
+        base = ("--role", "orchestrator", "--coordination", "0", "--available", "claudeAgent:claude-opus-5-5")
+        for missing, supplied, accepted in (("complexity", ("--risk", "low"), "standard"),
+                                             ("risk", ("--complexity", "standard"), "low")):
+            with self.subTest(missing=missing):
+                out = self.cli("select", *base, *supplied)
+                self.assertIn(f"note: grant for claudeAgent skipped: {missing} unknown not in [{accepted}]", out)
+                self.assertIn("service_tier=default", out.splitlines()[-1])

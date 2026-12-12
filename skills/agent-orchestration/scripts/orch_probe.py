@@ -351,6 +351,8 @@ def _quota_samples(core, provider, result):
                 continue
             row = {"provider": provider, "window": reading.get("window"), "used_percent": percent,
                    "resets_at": reading.get("resets_at")}
+            if reading.get("informational"):
+                row["informational"] = True
             if grouped:
                 row["group"] = scope["name"]
             yield row

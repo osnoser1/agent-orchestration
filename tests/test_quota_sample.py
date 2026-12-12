@@ -40,6 +40,18 @@ class QuotaSampleTests(unittest.TestCase):
         self.probe(18, 22.1, "2026-11-21T01:00:00Z")
         self.assertEqual([row["used_percent"] for row in self.samples()], [20.1, 22.1, 22.1, 22.1])
 
+    def test_informational_window_is_marked_and_throttled_separately(self):
+        self.assets.write_text("providers:\n  - id: codex\n    probe: {kind: codex}\n")
+        for minute, percent in ((0, 30), (1, 32)):
+            primary = {"window": "weekly", "used_percent": percent}
+            result = {**primary, "windows": [primary, {**primary, "used_percent": percent + 1, "informational": True}]}
+            args = _probe(str(self.assets), now=f"2026-11-20T21:{minute:02}:00Z", provider="codex")
+            with patch.object(orch, "probe_codex", return_value=(result, None)):
+                rc, out = _run(orch.probe, args)
+            self.assertEqual(rc, 0, out)
+        self.assertEqual([(row["used_percent"], row.get("informational")) for row in self.samples()],
+                         [(30, None), (31, True), (32, None), (33, True)])
+
     def audit(self, command, *options):
         args = ["orch.py", command, "--assets", str(self.assets), "--ledger", str(self.ledger),
                 "--now", "2026-11-20T21:05:00Z", *options]
