@@ -287,6 +287,24 @@ class CompareAttempts(unittest.TestCase):
                 else:
                     self.assertIn("engine-a@high: recorded 1; derived 1", output)
 
+    def test_runless_final_completion_never_attaches_to_an_attempt_with_a_final_completion(self):
+        rung = {"ref": "item-a", "provider": "pool-a", "model": "engine-a", "effort": "high"}
+        review = {"event": "review-round", "ref": "item-a", "ts": MID, "implementer": "engine-a",
+                  "implementer_run": "worker-1", "run_id": "review-1", "result": "clean", "head": "head-1"}
+        cases = {
+            "stall then ok": ({"event": "complete", **rung, "ts": MID, "outcome": "stall"},),
+            "review, ok, then ok": (review, {"event": "complete", **rung, "ts": "2026-11-20T20:20:00Z", "outcome": "ok"}),
+        }
+        for name, rows in cases.items():
+            with self.subTest(name):
+                self.write(
+                    {"event": "select", **rung, "ts": EARLY, "run_id": "worker-1"}, *rows,
+                    {"event": "complete", **rung, "ts": LATE, "outcome": "ok"},
+                )
+                attempts = self.evidence().attempts
+                self.assertEqual(len(attempts), 2)
+                self.assertEqual(attempts[-1].complete[1]["outcome"], "ok")
+
     def test_late_bound_handback_enriches_old_attempt_without_displacing_current_attempt(self):
         review = {"event": "review-round", "ref": "item-a", "implementer": "engine-a"}
         self.write(

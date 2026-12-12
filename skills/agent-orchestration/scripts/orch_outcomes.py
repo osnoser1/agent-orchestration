@@ -250,7 +250,9 @@ class Evidence:
             attempt = self.current(item, rung, stamp, active_only=True)
             if attempt is None and run is None and final:
                 closed = self.review_target(item, rung, None, stamp)
-                if closed is not None and closed.close_reason in ("review", "stall"):
+                if closed is not None and closed.close_reason in ("review", "stall") and (
+                    closed.complete is None or closed.complete[1].get("outcome") in core.HANDBACK_OUTCOMES
+                ):
                     attempt = closed
             if attempt is None:
                 attempt = self.open(item, rung, stamp)
