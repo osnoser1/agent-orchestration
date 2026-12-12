@@ -340,10 +340,15 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
     strict = policy.signal != "none" or core._opt_str(a, "base") is not None
     catalog = None
 
+    author_receipts = None
+
     def author_for(base, head):
-        return core._implementation_receipt(
-            policy.ledger_path, repo, ref, policy.aliases, base, head, legacy=preflight.item is None,
-        )
+        nonlocal author_receipts
+        if author_receipts is None:
+            author_receipts = core._sibling_module("orch_scope")._implementation_receipts(
+                core, policy.ledger_path, repo, ref, policy.aliases, legacy=preflight.item is None,
+            )
+        return author_receipts(base, head)
 
     def model_catalog():
         nonlocal catalog
@@ -407,6 +412,9 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
                 a, repo_dir, classified, options, allow_empty=(policy.required or preflight.local_tip is not None) and policy.signal == "none",
                 local_tip=preflight.local_tip, local_remote=preflight.local_remote, rebase_errors=rebase_errors,
                 repo=repo, fixed_repo=policy.fixed_repo, ref=ref, rebase_author=rebase_author, chain=chain,
+                qualify_fix=core._review_deltas._contained_fix_qualifier(
+                    core, model_catalog, author_for, allow_same_family, range_author_runs,
+                ),
             )
             ready, blocked = [], []
             for n, row in reviews:

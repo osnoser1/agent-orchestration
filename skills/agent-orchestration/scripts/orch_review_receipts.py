@@ -23,8 +23,9 @@ def validate_review_evidence(core, effective, n, rows, explicit, repo_dir, catal
     resolution_history = earlier
     delta = effective.get("delta_from")
     if range_diff or (explicit and delta and any(row.get("scope") == "merge-resolution" for row in earlier)):
-        def author_for(base, head):
-            return core._implementation_receipt(path, effective["repo"], effective["ref"], aliases, base, head)
+        author_for = core._sibling_module("orch_scope")._implementation_receipts(
+            core, path, effective["repo"], effective["ref"], aliases,
+        )
 
         range_author_runs = implementer_runs | core._review_author_runs(
             path, effective["ref"], names, aliases, strict=True, roles=("orchestrator",),

@@ -158,7 +158,11 @@ def _range_diff_prerequisites(core, old, current, earlier, repo_dir, catalog, au
     record_delta = functools.partial(_delta_review_action, core, command_args, repo_dir, source["repo"],
                                      source["ref"], earlier)
     try:
-        unresolved = core._review_deltas._landing_delta_reviews(core, earlier, old_reviews, options, {}, record_delta=record_delta, repo_dir=repo_dir)
+        qualify_fix = core._review_deltas._contained_fix_qualifier(core, lambda: catalog, author_for, allow_same_family,
+                                                                  implementer_runs)
+        evidence = core._review_deltas._DeltaEvidence(core, repo_dir, earlier, options, {}, qualify_fix)
+        unresolved = core._review_deltas._landing_delta_reviews(core, earlier, old_reviews, options, {},
+                                                               record_delta=record_delta, evidence=evidence)
     except ValueError as exc:
         if merge:
             raise
@@ -309,21 +313,22 @@ def _last_full_review(core, reviews, options, *, require_identified_run=False):
 
 
 def _inherited_review_findings(core, bound, matching, rebase_errors, matches_range, options, covers_range, *,
-                               record_delta=None, merge_prefix=None, repo_dir=None):
+                               record_delta=None, merge_prefix=None, repo_dir=None, evidence=None):
+    evidence = evidence or core._review_deltas._DeltaEvidence(core, repo_dir, bound, options, rebase_errors)
     cutoff = _last_full_review(core, matching, options)
     delta_groups = [(matching, matching, cutoff)]
     findings = {}
     if any(core._has_range_diff(row) for _, row in bound):
         delta_groups.extend(_rebase_predecessor_groups(
-            core, bound, matching, rebase_errors, matches_range, options, cutoff, findings, record_delta, merge_prefix, repo_dir,
+            core, bound, matching, rebase_errors, matches_range, options, cutoff, findings, record_delta, merge_prefix, evidence,
         ))
     findings.update(_inherited_delta_findings(core, bound, delta_groups, rebase_errors, matches_range, options, covers_range,
-                                              {n for n, _ in matching}, repo_dir))
+                                              {n for n, _ in matching}, evidence))
     return [findings[n] for n in sorted(findings)]
 
 
 def _rebase_predecessor_groups(core, bound, matching, rebase_errors, matches_range, options, cutoff, findings,
-                               record_delta, merge_prefix, repo_dir):
+                               record_delta, merge_prefix, evidence):
     cutoffs = dict.fromkeys((n for n, _ in matching), cutoff)
     delta_resolutions = {}
     # Edges only point to earlier rows. Visit each row after collecting coverage from later rows.
@@ -341,7 +346,7 @@ def _rebase_predecessor_groups(core, bound, matching, rebase_errors, matches_ran
                     _invalid_range_diff_findings(core, m, prior, rebase_errors)
                     if m not in rebase_errors and prior.get("dirty") is False:
                         source_reviews.append((m, prior))
-            unresolved = core._review_deltas._landing_delta_reviews(core, bound, source_reviews, options, rebase_errors, record_delta=record_delta, repo_dir=repo_dir)
+            unresolved = core._review_deltas._landing_delta_reviews(core, bound, source_reviews, options, rebase_errors, record_delta=record_delta, evidence=evidence)
             fixes = delta_resolutions.get(n, set()) if row["scope"] == "merge-resolution" else set()
             findings.update((m, prior) for m, prior in unresolved
                             if prior.get("run_id") not in fixes
@@ -357,7 +362,7 @@ def _rebase_predecessor_groups(core, bound, matching, rebase_errors, matches_ran
         elif delta := row.get("delta_from"):
             fixes = delta_resolutions.get(n, set())
             if row.get("resolves") and core._review_outcome(row, n, options) in ("clean", "nonblocking"):
-                required, _ = core._review_deltas._delta_review_requirements(core, bound, n, row, options, rebase_errors, repo_dir=repo_dir)
+                required, _ = core._review_deltas._delta_review_requirements(core, bound, n, row, options, rebase_errors, evidence=evidence)
                 if required.issubset(row["resolves"]):
                     fixes = fixes.union(row["resolves"])
             # Same-base deltas can also rely on coverage inherited through a rebase.
@@ -368,10 +373,9 @@ def _rebase_predecessor_groups(core, bound, matching, rebase_errors, matches_ran
                     delta_resolutions.setdefault(m, set()).update(fixes)
 
 
-def _delta_predecessors(core, bound, matching, by_range, options, rebase_errors, cutoff, repo_dir):
+def _delta_predecessors(core, bound, matching, by_range, options, rebase_errors, cutoff, evidence):
     pending = [(n, row, True, False) for n, row in matching]
     seen, predecessors, intermediate, resolved = set(), {}, {}, set()
-    candidates = [row for n, row in bound if n not in rebase_errors]
     while pending:
         n, row, established, later_delta = pending.pop()
         if (n, established, later_delta) in seen:
@@ -388,7 +392,7 @@ def _delta_predecessors(core, bound, matching, by_range, options, rebase_errors,
         has_findings = row.get("result") in ("findings", "regression", "design-gap")
         if established or not has_findings:
             required, nested_fixes = core._review_deltas._delta_review_requirements(
-                core, bound, n, row, options, rebase_errors, repo_dir=repo_dir, historical=True,
+                core, bound, n, row, options, rebase_errors, evidence=evidence, historical=True,
             )
             if required.difference(row.get("resolves", ())):
                 if not has_findings and n < cutoff and not later_delta:
@@ -397,14 +401,14 @@ def _delta_predecessors(core, bound, matching, by_range, options, rebase_errors,
             if established:
                 resolved.update(nested_fixes)
         predecessors[source] = predecessors.get(source, False) or established
-        for examined in core._review_deltas._intermediate_delta_ranges(core, repo_dir, candidates, *source, row["head"]):
+        for examined in evidence.intermediate_ranges(*source, row["head"], verified=True):
             intermediate[examined] = intermediate.get(examined, False) or established
         pending.extend((m, prior, established, later_delta or n > cutoff) for m, prior in earlier)
     return predecessors, intermediate, resolved
 
 
 def _inherited_delta_findings(core, bound, groups, rebase_errors, matches_range, options, covers_range,
-                              current_reviews, repo_dir):
+                              current_reviews, evidence):
     by_range = {}
     for n, row in bound:
         if n not in rebase_errors and row.get("dirty") is False:
@@ -413,7 +417,7 @@ def _inherited_delta_findings(core, bound, groups, rebase_errors, matches_range,
     rows_by_number = dict(bound)
     related, established_related, coverage, resolved = {}, {}, [], set()
     for matching, destination, cutoff in groups:
-        predecessors, intermediate, nested_fixes = _delta_predecessors(core, bound, matching, by_range, options, rebase_errors, cutoff, repo_dir)
+        predecessors, intermediate, nested_fixes = _delta_predecessors(core, bound, matching, by_range, options, rebase_errors, cutoff, evidence)
         if not predecessors:
             continue
         resolved.update(nested_fixes)
@@ -552,7 +556,7 @@ def _report_text_only_ranges(core, text_ranges, base, head):
 
 
 def _landing_review(core, a, repo_dir, rows, options, *, allow_empty=False, local_tip=None, local_remote=None,
-                    rebase_errors, repo, fixed_repo, ref, rebase_author, chain=None):
+                    rebase_errors, repo, fixed_repo, ref, rebase_author, chain=None, qualify_fix=None):
     merge_review = core._sibling_module("orch_merge_review")
     for row in rows:
         _check_review_range_keys(core, row)
@@ -637,7 +641,7 @@ def _landing_review(core, a, repo_dir, rows, options, *, allow_empty=False, loca
     return _landing_matched_review(
         core, a, repo_dir, rows, options, local_tip, local_remote, rebase_errors, repo, fixed_repo, ref, rebase_author,
         bound, base, head, matches_range, covers_range, matching, exact, equivalent_ranges, last_range, invalid_match,
-        merge_prefix if merge_chain_enabled else None,
+        merge_prefix if merge_chain_enabled else None, qualify_fix,
     )
 
 
@@ -691,7 +695,7 @@ def _delta_review_action(core, a, repo_dir, repo, ref, bound, n, row, runs):
 def _landing_matched_review(
     core, a, repo_dir, rows, options, local_tip, local_remote, rebase_errors, repo, fixed_repo, ref, rebase_author,
     bound, base, head, matches_range, covers_range, matching, exact, equivalent_ranges, last_range, invalid_match,
-    merge_prefix,
+    merge_prefix, qualify_fix,
 ):
     merge_review = core._sibling_module("orch_merge_review")
     if local_tip and not exact:
@@ -710,9 +714,10 @@ def _landing_matched_review(
                              for old_base, old_head in sorted(equivalent_ranges)]):
             print(line)
         record_delta = functools.partial(_delta_review_action, core, a, repo_dir, repo, ref, bound)
+        evidence = core._review_deltas._DeltaEvidence(core, repo_dir, bound, options, rebase_errors, qualify_fix)
         inherited = _inherited_review_findings(core, bound, matching, rebase_errors, matches_range, options,
-                                               covers_range, record_delta=record_delta, merge_prefix=merge_prefix, repo_dir=repo_dir)
-        return core._review_deltas._landing_delta_reviews(core, bound, matching, options, rebase_errors, record_delta=record_delta, repo_dir=repo_dir), head, inherited
+                                               covers_range, record_delta=record_delta, merge_prefix=merge_prefix, evidence=evidence)
+        return core._review_deltas._landing_delta_reviews(core, bound, matching, options, rebase_errors, record_delta=record_delta, evidence=evidence), head, inherited
     if invalid_match:
         error, row = invalid_match
         if "orch.py" in error:
