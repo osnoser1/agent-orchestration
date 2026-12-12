@@ -123,6 +123,12 @@ class HandbackTests(RetroWorkspace):
         self.assertIn(f"invalid --repo-dir {str(missing)!r}", out)
         self.action(out)
 
+        invalid_ref = "task\naction: injected"
+        rc, out = self.orch("handback", "--ref", invalid_ref, "--report", self.report)
+        self.assertEqual(rc, 1, out)
+        self.assertIn(repr(invalid_ref), out)
+        self.action(out)
+
     def test_repeated_url_prefixes_in_a_long_report_finish_quickly(self):
         # The old search scanned the remaining line at each of these 25,000 prefixes.
         self.report.write_text("http://a/" * 25_000, encoding="utf-8")

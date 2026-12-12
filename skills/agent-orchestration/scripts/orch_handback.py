@@ -267,8 +267,14 @@ def handback_cmd(core, a):
     core._begin(a)
 
     def rerun(*flags):
+        # Invalid input can contain line breaks. Keep the corrective command on one action line.
+        safe = core.argparse.Namespace(**{
+            key: f"<{key.replace('_', '-')}>" if isinstance(value, str) and value and not value.isprintable() else value
+            for key, value in vars(a).items()
+        })
         return core._orch_command(
-            a, "handback", "--report", a.report, "--ref", a.ref, *(["--expect-pr"] if a.expect_pr else []), *flags,
+            safe, "handback", "--report", safe.report, "--ref", safe.ref,
+            *(["--expect-pr"] if a.expect_pr else []), *flags,
             preserve=("repo", "repo_dir", "run_id", "effective", "candidates", "assets", "catalog", "ledger", "now"),
         )
 
