@@ -9,10 +9,15 @@ from time import time_ns
 
 _COMMON_FIELDS = ("event", "repo", "ref", "ts")
 _FIELDS = {
-    "select": ("provider", "model", "effort", "effective", "complexity"),
-    "review-round": ("run_id",),
-    "escalate": ("from",),
-    "complete": ("outcome", "effective", "run_id", "provider", "model", "effort"),
+    "select": ("provider", "model", "effort", "effective", "complexity", "risk", "run_id", "worker_run"),
+    "review-round": ("run_id", "implementer", "implementer_run", "implementer_effort",
+                     "complexity", "risk", "result", "finding_classes"),
+    "escalate": ("from", "run_id", "cause"),
+    "complete": ("outcome", "effective", "run_id", "provider", "model", "effort",
+                 "complexity", "risk", "failure_class"),
+    "usage": ("run_key", "observed_at", "model", "tokens"),
+    "friction": ("failure_class", "run_id"),
+    "stalled-tick": ("classification", "run_id"),
     # Outcome consumers own these payloads. Keep their evidence intact across schema additions.
     "select-receipt": None,
     "dispatch-check": None,
@@ -20,11 +25,11 @@ _FIELDS = {
     "quota-sample": None,
 }
 # Bump when parsing, summarization, or the cached entry layout changes.
-_SUMMARY_FORMAT = 1
+_SUMMARY_FORMAT = 2
 _ANCHOR_BYTES = 4096
 _VERIFY_EVERY_READS = 32
 _VERIFY_MAX_AGE_NS = 24 * 60 * 60 * 10**9
-_EVENT_BYTES = tuple(f'"{event}"'.encode("ascii") for event in _FIELDS)
+_EVENT_BYTES = tuple(f'"{event}"'.encode("ascii") for event in _FIELDS if event != "usage")
 
 
 def _parsed_rows(stream, pending=None):
@@ -34,7 +39,8 @@ def _parsed_rows(stream, pending=None):
             break
         # Validate UTF-8 even on skipped rows so malformed files can use the legacy reader.
         text = None if line.isascii() else line.decode("utf-8")
-        if not any(event in line for event in _EVENT_BYTES) and b"\\u" not in line:
+        if (b"\\u" not in line and not (b'"run_key"' in line and b'"usage"' in line)
+                and not any(event in line for event in _EVENT_BYTES)):
             continue
         # Binary iteration keeps CRLF intact and can also contain legacy CR-separated rows.
         if b"\r" in line:
@@ -52,27 +58,36 @@ def _is_ranking_event(event):
     return isinstance(event, str) and event in _FIELDS
 
 
+def _compact(core, row):
+    if not isinstance(row, dict) or not _is_ranking_event(event := row.get("event")):
+        return None
+    fields = _FIELDS[event]
+    if fields is None:
+        return row
+    if event != "review-round" and core._entry_role(row) != "implementer":
+        return None
+    if (event == "complete" and row.get("outcome") not in core.VALID_OUTCOMES
+            or event == "friction" and row.get("failure_class") != "context-cap"
+            or event == "stalled-tick" and row.get("classification") != "stalled"):
+        return None
+    if event == "usage":
+        usage = core._map(row.get("usage"))
+        values = [core._map(usage.get(key)).get("value") for key in ("input_tokens", "output_tokens")]
+        if not isinstance(row.get("run_key"), str) or not all(type(v) is int and v >= 0 for v in values):
+            return None
+        row = {**row, "tokens": sum(values)}
+    return {key: row[key] for key in (*_COMMON_FIELDS, *fields) if key in row}
+
+
 def _summarize(core, stream, summary, *, pending=None):
     """Keep only the fields needed to replay joins across segment boundaries."""
-    complete_outcomes = (*core.HANDBACK_OUTCOMES, *core._ledger.MEASURED_FINISH_OUTCOMES)
-    for row in _parsed_rows(stream, pending):
-        if not isinstance(row, dict) or not _is_ranking_event(event := row.get("event")):
-            continue
-        fields = _FIELDS[event]
-        if fields is None:
-            summary.append(row)
-            continue
-        if event != "review-round" and core._entry_role(row) != "implementer":
-            continue
-        if event == "complete" and row.get("outcome") not in complete_outcomes:
-            continue
-        summary.append({key: row[key] for key in (*_COMMON_FIELDS, *fields) if key in row})
+    summary.extend(compact for row in _parsed_rows(stream, pending) if (compact := _compact(core, row)) is not None)
 
 
 def _cache_version(core):
     rules = (
         _SUMMARY_FORMAT, _COMMON_FIELDS, _FIELDS, core.HANDBACK_OUTCOMES,
-        core._ledger.VALID_ROLES, core._ledger.MEASURED_FINISH_OUTCOMES,
+        core._ledger.VALID_ROLES, core._ledger.MEASURED_FINISH_OUTCOMES, core.VALID_OUTCOMES,
     )
     return sha256(json.dumps(rules, sort_keys=True).encode("utf-8")).hexdigest()
 
@@ -219,7 +234,7 @@ def ranking_rows(core, path, *, since=None):
                 else:
                     _summarize(core, active, summary)
     except UnicodeError:
-        rows = ((pos, row) for pos, row in core._ledger_entries(path) if _is_ranking_event(row.get("event")))
+        rows = ((pos, compact) for pos, row in core._ledger_entries(path) if (compact := _compact(core, row)) is not None)
         return _within_window(core, rows, since)
     except OSError:
         # Keep rows already read, as the general ledger reader does.

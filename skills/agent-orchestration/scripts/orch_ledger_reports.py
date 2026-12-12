@@ -481,13 +481,23 @@ def _history_report(core, a, ap):
     if isinstance(getattr(a, "quality_events", None), bool) and not core._opt_bool(a, "context"):
         core._action("use --quality-events or --no-quality-events with history --context")
         return 1
+    if core._opt_str(a, "compare") is not None:
+        if any((want, last is not None, want_role, core._opt_str(a, "by"),
+                core._opt_str(a, "repo"), core._opt_bool(a, "hide_amounts"))):
+            core._action("use history --compare with optional --since, --complexity or --risk")
+            return 1
+        aliases = core._repo_aliases(core._assets_at(ap))
+        return core._sibling_module("orch_outcomes").compare_outcomes(core, a, ledger_path, aliases)
+    if core._opt_str(a, "complexity") is not None or core._opt_str(a, "risk") is not None:
+        core._action("use --complexity and --risk with history --compare")
+        return 1
     if core._opt_bool(a, "gates"):
         if last is not None or want_role or core._opt_bool(a, "hide_amounts") or core._opt_str(a, "by") is not None:
             core._action("use history --gates with optional --since, --repo, or --ref")
             return 1
         return _gate_history(core, a, ledger_path, ap)
     if core._opt_str(a, "since") is not None or core._opt_str(a, "repo") is not None:
-        core._action("use --since and --repo with history --gates")
+        core._action("use --since with history --gates or --compare, and --repo with --gates")
         return 1
     if core._opt_bool(a, "usage") or core._opt_bool(a, "context"):
         return _usage_history(core, a, ledger_path, want_role, last, ap)

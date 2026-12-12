@@ -29,7 +29,7 @@ from tests._isolation import isolate_module, run_cli  # noqa: E402
 from tests.harness_fixture_evidence import t3_projection  # noqa: E402
 from tests.hold_actions import LEGACY_HOLDS, assert_gate_action  # noqa: E402
 from tests._output_contract import (  # noqa: E402
-    CHECK_FINAL, MORE, ORCH_FINAL, Case, assert_contract, assert_help, backlog_cases, load_module as load_module, pause_cases, run,
+    CHECK_FINAL, MORE, ORCH_FINAL, Case, assert_contract, assert_help, backlog_cases, comparison_cases, load_module as load_module, pause_cases, run,
 )
 
 setUpModule = isolate_module
@@ -207,7 +207,7 @@ class OrchContract(unittest.TestCase):
             Case(["history", "--ledger", by_ledger, "--role", "implementer", "--by", "model,effort", *w.common(assets)], 12,
                  re.compile(r"^ok: 40 combination\(s\) for role implementer$"), last="claude:m39@high", env=env, cwd=w.dir),
             Case(["history", "--ledger", by_ledger, "--by", "model,effort", *w.common(assets)], 3, CHECK_FINAL, rc=1, env=env, cwd=w.dir),
-        ]
+        ] + comparison_cases(w, assets, NOW)
         esc = ["escalate", "--ref", "item-1", "--cause", "rework", "--ledger", os.path.join(w.dir, "esc-ledger.jsonl"), "--dry-run"]
         cases["escalate"] = [
             Case([*esc, "--role", "implementer", "--complexity", "standard", "--risk", "low", "--current", "claude:claude-opus-5-5@high",

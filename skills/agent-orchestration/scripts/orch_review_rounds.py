@@ -281,6 +281,8 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
             raise ValueError(message)
         effective = dict(previous) if previous and added else {**previous, **record}
         if event == "review-round":
+            if not previous:
+                effective.update(core._sibling_module("orch_outcomes").review_context(core, path, aliases, record, now))
             implementer_runs = (_review_author_runs(core, path, record["ref"], names, aliases, strict=True)
                                 if explicit or _has_range_diff(effective) else set())
             if explicit and run_id in implementer_runs:
