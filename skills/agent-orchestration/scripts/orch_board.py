@@ -5,7 +5,8 @@ import json
 import os
 import re
 import shlex
-from contextlib import suppress
+import sys
+from contextlib import contextmanager, nullcontext, suppress
 from datetime import datetime, timezone
 from typing import NamedTuple
 
@@ -102,16 +103,22 @@ def _nudge_candidates(core, a, pdir, plans, day):
 _BOARD_NUDGE_NOTE = "board nudge state unreadable; repair it before claiming nudges"
 
 
-def _read_nudge_days(core, path):
+def _read_board_state(core, path):
     try:
         state = core._read_json(path)
     except FileNotFoundError:
-        return {}
+        return {"days": {}}
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"repair invalid JSON in {path}: {exc}") from exc
     days = state.get("days") if isinstance(state, dict) else None
     if not isinstance(days, dict) or any(not isinstance(day, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", day)
                                          for day in days.values()):
-        raise ValueError("invalid board nudge state")
-    return days
+        raise ValueError(f"repair invalid days value {days!r} in {path}")
+    return state
+
+
+def _read_nudge_days(core, path):
+    return _read_board_state(core, path)["days"]
 
 
 def _board_nudges(core, nudges, day, pdir, claim, line_limit, quality_ledger=None, now=None, plans=None):
@@ -132,17 +139,68 @@ def _board_nudges(core, nudges, day, pdir, claim, line_limit, quality_ledger=Non
             days, note = {}, _BOARD_NUDGE_NOTE
         return (*unclaimed(days), note)
     with core._file_lock(path + ".lock"):
-        days = _read_nudge_days(core, path)
+        state = _read_board_state(core, path)
+        days = state["days"]
         emitted, extra = unclaimed(days)
         note = None
         if emitted:
-            core._atomic_text(path, json.dumps({"days": {**days, **dict.fromkeys(emitted, day)}}) + "\n")
+            days.update(dict.fromkeys(emitted, day))
+            core._atomic_text(path, json.dumps(state) + "\n")
             if quality_ledger:
                 claims = [(name, plans[name]["owning_thread"], {"reason": "lag" if plans[name]["lag_count"] else "stale"})
                           for name in emitted]
                 rows = core._quality_claim_rows(path, "board-nudge", claims, now, day)
                 note = core._append_quality_claims(quality_ledger, rows.values())
         return emitted, extra, note
+
+
+@contextmanager
+def _deliver_owner_questions(core, a, pdir, view, now, hours, *, complete, limit):
+    pending = [(name, row) for name, row in view.rows
+               if row["group"] == "needs-owner" and (name, row["id"]) not in view.answers]
+    path = os.path.join(pdir, _NUDGE_STATE)
+    with core._file_lock(path + ".lock"):
+        state = _read_board_state(core, path)
+        deliveries = state.get("owner_questions", {})
+        if not isinstance(deliveries, dict):
+            raise ValueError(f"repair invalid owner_questions value {deliveries!r} in {path}")
+        previous = deliveries.get(a.mine, {})
+        if not isinstance(previous, dict):
+            raise ValueError(f"repair invalid owner_questions entry {previous!r} for {a.mine!r} in {path}")
+        current = {} if complete else previous.copy()
+        due = []
+        for name, row in pending:
+            key = json.dumps([name, row["id"]])
+            question = [row["decision"], row["state"]]
+            if row.get("asked_at") or row.get("decisions"):
+                question.extend((row.get("asked_at"), row.get("decisions")))
+            fingerprint = hashlib.sha256(json.dumps(question).encode()).hexdigest()
+            entry = previous.get(key)
+            stamp = core._ts({"ts": entry.get("ts")}, require_offset=True) if isinstance(entry, dict) else None
+            if key in previous and (not stamp or not re.fullmatch(r"[0-9a-f]{64}", str(entry.get("fingerprint")))):
+                raise ValueError(f"repair invalid delivery value {entry!r} for {key} in {path}")
+            if stamp and entry["fingerprint"] == fingerprint and 0 <= (now - stamp).total_seconds() / 3600 < hours:
+                row["owner_question_reported"] = True
+                current[key] = entry
+            else:
+                row["owner_question_due"] = True
+                due.append((key, fingerprint))
+                if key in previous:
+                    current[key] = entry
+        # Questions are printed first. A compact board can only deliver the ones it shows.
+        for key, fingerprint in due[:limit]:
+            current[key] = {"fingerprint": fingerprint, "ts": now.isoformat()}
+        def record_delivery():
+            if current == previous:
+                return
+            if current:
+                deliveries[a.mine] = current
+            else:
+                deliveries.pop(a.mine)
+            state["owner_questions"] = deliveries
+            core._atomic_text(path, json.dumps(state) + "\n")
+
+        yield len(due), len(pending) - len(due), record_delivery
 
 
 def _board_conversations(core, pdir, plans, notes, options):
@@ -317,9 +375,9 @@ def _skill_version_notes(core, a, pdir, tracked):
             raise ValueError("invalid skill versions")
         previous = versions.get(a.mine)
         if previous is not None and not _version_tuple(previous):
-            raise ValueError("repair the version acknowledgement for this conversation")
+            raise ValueError(f"repair invalid version acknowledgement {previous!r} for {a.mine!r}")
         if a.ack_version and a.ack_version != version:
-            raise ValueError(f"acknowledge installed version {version}")
+            raise ValueError(f"cannot acknowledge {a.ack_version!r}; acknowledge installed version {version}")
         if a.ack_version or previous is None:
             previous = version if a.ack_version else baseline
         updates = [entries[entry] for entry in sorted(entries, key=_version_tuple, reverse=True)
@@ -411,7 +469,6 @@ def _project_board(core, a, pdir, *, records, options, ap, now, unreadable):
     fixes = ([f"add an Items table to {len(no_table)} plan(s)"] if no_table else []) + ([f"fix {n_bad} Needs owner cell(s)"] if n_bad else [])
     n_owner = len(pending) - len(answers)
     parts = (["reuse decision(s) via the listed decide commands before asking the owner"] if answers else []) + (
-        [f"bring the {n_owner} owner decision(s) to the owner, one line each (SKILL.md Step 7)"] if n_owner else []) + (
         [f"restore read access to {len(unreadable)} plan file(s) (the board is partial), then rerun board"] if unreadable else []) + (
         [f"{' and '.join(fixes)} ({core._ITEMS_TABLE_REF})"] if fixes else [])
     if close_due:
@@ -464,7 +521,8 @@ def _export_board(core, a, pdir, *, view, records, assets, ap, nudges, skipped, 
                 raise OSError("target overlaps plan state")
             core._atomic_text(target, rendered)
         except OSError:
-            print("error: 1 problem(s); action: restore plan access and pass a writable board --publish file")
+            print("error: 1 problem(s); action: restore plan access and pass a writable board --publish file"
+                  f" (got {core._shown(publish, 120)!r})")
             return 1
     if a.json:
         print(rendered, end="")
@@ -475,12 +533,16 @@ def _board_row_lines(core, view, cell, unreadable):
     def owner(row):
         if "reuse_decision" in row:
             return "answer available, " + cell(row["reuse_decision"])
+        if row.get("owner_question_reported"):
+            return "yes, already reported" + (f": {cell(row['decision'])}" if core._FULL else "")
         if row["needs"]:
             return "yes, " + cell(row["decision"])
         return "no" if row["needs"] is False else f"? ({cell(row['problem'])})"
 
     lines = []
-    for pl, r in sorted(view.rows, key=lambda x: x[1]["group"] != "needs-owner"):
+    for pl, r in sorted(view.rows, key=lambda item: (
+        not item[1].get("owner_question_due"), item[1]["group"] != "needs-owner",
+    )):
         line = (f"{cell(pl)}: {cell(r['item'])} | {cell(r['state'])} | {cell(r['ref'])} | needs owner: {owner(r)}"
                 f" | {cell(r['id'])}: {r['group']}, {r['readiness']}"
                 + (" (forge done)" if r["lagging"] else "")
@@ -561,6 +623,21 @@ def _print_board(core, a, pdir, *, view, unreadable, version_notes, version_ack,
     return 0
 
 
+def _board_decision(core, pdir, view, names, *, acknowledged, due, unchanged):
+    if names is None:
+        return f"ok: no plans folder at {core._shown(core._safe_path(pdir), 120)}; pass --plans-dir"
+    if due:
+        view.parts.insert(bool(view.answers),
+                          f"bring the {due} owner decision(s) to the owner, one line each (SKILL.md Step 7)")
+    if view.parts:
+        return "action: " + "; ".join(view.parts)
+    if acknowledged:
+        return f"action: none; version acknowledged, {unchanged} unchanged owner decision(s) already reported"
+    if unchanged:
+        return f"ok: {unchanged} unchanged owner decision(s) already reported"
+    return f"ok: {len(view.rows)} item(s) across {len(view.plans)} plan(s); none needs the owner"
+
+
 def board_cmd(core, a):
     core._begin(a)
     ap = core._opt_str(a, "assets") or core.def_assets()
@@ -611,23 +688,46 @@ def board_cmd(core, a):
         recover = core._orch_command(a, "board", "--full", *board_flags, preserve=board_filters)
         view.parts.append("confirm current worker status and follow the listed recovery steps" if core._FULL and not a.json
                      else "show the recovery steps with " + recover)
-    if names is None:
-        decision = f"ok: no plans folder at {core._shown(core._safe_path(pdir), 120)}; pass --plans-dir"
-    elif view.parts:
-        decision = "action: " + "; ".join(view.parts)
-    else:
-        decision = f"ok: {len(view.rows)} item(s) across {len(view.plans)} plan(s); none needs the owner"
-    if hidden := _board_model_labels(core, a, ap, assets):
-        for _, row in view.rows:
-            for key in ("item", "title", "state", "effective_state", "note", "decision", "problem"):
-                if isinstance(row.get(key), str):
-                    row[key] = hidden.sub("[unavailable in this harness]", row[key])
-    if a.json or publish:
-        result = _export_board(core, a, pdir, view=view, records=records, assets=assets, ap=ap, nudges=nudges,
-                               skipped=skipped, unreadable=unreadable, options=options, decision=decision,
-                               notes=notes, alerts=alerts, publish=publish, names=names)
-        if result is not None:
+    return _output_board(
+        core, a, pdir, view=view, names=names, unreadable=unreadable, now=now, options=options, limit=limit,
+        publish=publish, ap=ap, assets=assets, records=records, nudges=nudges, skipped=skipped,
+        notes=notes, alerts=alerts, extra=extra, version_notes=version_notes, version_ack=version_ack)
+
+
+def _output_board(core, a, pdir, *, view, names, unreadable, now, options, limit, publish, ap, assets,
+                  records, nudges, skipped, notes, alerts, extra, version_notes, version_ack):
+    deliveries = nullcontext((view.n_owner, 0, None))
+    if a.mine and names is not None and (a.ack_version or not (a.json or publish)):
+        deliveries = _deliver_owner_questions(
+            core, a, pdir, view, now, options["owner_question_reminder_hours"], complete=not unreadable, limit=limit)
+    try:
+        with deliveries as (due, unchanged, record_delivery):
+            decision = _board_decision(core, pdir, view, names, acknowledged=a.ack_version,
+                                       due=due, unchanged=unchanged)
+            if hidden := _board_model_labels(core, a, ap, assets):
+                for _, row in view.rows:
+                    for key in ("item", "title", "state", "effective_state", "note", "decision", "problem"):
+                        if isinstance(row.get(key), str):
+                            row[key] = hidden.sub("[unavailable in this harness]", row[key])
+            result = None
+            if a.json or publish:
+                result = _export_board(
+                    core, a, pdir, view=view, records=records, assets=assets, ap=ap, nudges=nudges,
+                    skipped=skipped, unreadable=unreadable, options=options, decision=decision,
+                    notes=notes, alerts=alerts, publish=publish, names=names)
+            if result is None:
+                result = _print_board(
+                    core, a, pdir, view=view, unreadable=unreadable, version_notes=version_notes,
+                    version_ack=version_ack, alerts=alerts, now=now, notes=notes, nudges=nudges,
+                    extra=extra, decision=decision)
+            if result == 0 and record_delivery:
+                sys.stdout.flush()
+                try:
+                    record_delivery()
+                except OSError as exc:
+                    print(f"error: could not record owner question delivery: {exc}", file=sys.stderr)
+                    return 1
             return result
-    return _print_board(core, a, pdir, view=view, unreadable=unreadable, version_notes=version_notes,
-                        version_ack=version_ack, alerts=alerts, now=now, notes=notes, nudges=nudges, extra=extra,
-                        decision=decision)
+    except (OSError, ValueError) as exc:
+        core._action(str(exc) if isinstance(exc, ValueError) else f"restore access to {exc.filename or pdir!r}")
+        return 1
