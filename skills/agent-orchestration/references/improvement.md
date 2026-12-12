@@ -4,8 +4,8 @@ Use the local decision ledger to turn orchestration friction observed during ret
 
 ## Decision ledger (`scripts/orch.py log`)
 
-Log twice per delegation:
-- **At selection** (Step 3): `python3 scripts/orch.py log --event select` with the selection flags from `log --help`, `--surface subagent|conversation`, `--role`, and `--rubric`. Pass `--provisional` when the work runs below its required tier (`below_tier: proceed` or `ui_fallback: proceed`). The [dispatch check](harnesses.md#verify-dispatch) records its own outcome under the same item.
+Record the selection and outcome for each delegation:
+- **At dispatch** (Step 3 / 4): [bind the selection receipt](harnesses.md#verify-dispatch). For a dispatch without a receipt, use `orch.py log --event select` with the selection flags from `log --help`. Pass `--provisional` when logging a selection below its required tier.
 - **At completion or failure** (Step 5 / 6): run `orch.py log --event complete --outcome ok|failed|quota|stall|rework --findings <n>`. For failed children, use the flags from `orch.py failure`. For orchestrators, pass `--unflagged <n>` for their own brief or plan gaps. Log one final completion per attempt after review. Record interim [early implementer handbacks](escalation.md) by run ID.
 
 For opted-in terminal runs, [capture usage](usage.md#capture) alongside the completion. Use the same capture for each completed orchestrator turn.

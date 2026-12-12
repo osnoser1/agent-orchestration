@@ -36,6 +36,22 @@ class ReplayTests(unittest.TestCase):
         self.assertTrue(results)
         self.assertEqual({status for _, status in results}, {"pass"}, results)
 
+    def test_selection_receipt_removes_one_call_without_requiring_new_flags(self):
+        workflows = behaviour.load_happy_paths(ROOT)
+        counts = behaviour.happy_counts(workflows)
+        budgets = behaviour.load_budgets(ROOT, counts)
+        legacy, receipt = "legacy-selection-dispatch", "selection-receipt-dispatch"
+        self.assertEqual(counts[receipt], counts[legacy] - 1)
+        self.assertEqual(budgets[receipt], budgets[legacy] - 1)
+        flags = behaviour.happy_flags(workflows)
+        expected = ("dispatch-check", "--expected")
+        selection = ("dispatch-check", "--selection")
+        run_id = ("select", "--run-id")
+        self.assertIn(expected, flags[legacy])
+        self.assertTrue({selection, run_id} <= flags[receipt])
+        self.assertNotIn(expected, flags[receipt])
+        self.assertLessEqual(flags[receipt], flags[legacy] - {expected} | {selection, run_id})
+
     def test_happy_path_rejects_an_extra_cli_invocation(self):
         workflows = [{
             "steps": {"example": [

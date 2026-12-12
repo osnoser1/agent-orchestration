@@ -96,7 +96,7 @@ class TestAuditFollowUps(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             ap = os.path.join(tmp, "assets.yaml")
             _write(ap, "version: 1\npreferences:\n  below_tier: wait\nproviders:\n  - id: claude\n    status: exhausted\n")
-            rc, out = _run(orch.select, _sel(ap, "claude:claude-opus-5-5"))
+            rc, out = _run(orch.select, _sel(ap, "claude:claude-opus-5-5", run_id="auto"))
             self.assertEqual(rc, 4, out)
             self.assertIn("reset time unknown", out)
             self.assertEqual(orch.load_file(ap)["followups"], [{"kind": "resume", "ref": "current-task", "needs": "T4", "on_recovery": True,

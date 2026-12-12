@@ -24,6 +24,8 @@ preferences:
   approved_fast: []
   approvals:
     reset_drop_margin: 20  # percentage points below the first probe reading
+  selection:
+    receipt_ttl_hours: 24  # lifetime of an unconfirmed selection receipt
   dispatch:
     verify: check  # check | off
   usage:

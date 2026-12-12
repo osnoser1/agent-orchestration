@@ -241,6 +241,7 @@ def _eval_select_reviewer(
             "followup_suffix": fu_suffix,
             "reviewer_suffix": reviewer_suffix,
             "candidate": pick[1],
+            "candidates": meet,
             "provider": pick[1]["provider"],
             "reviewer_stage": pick[0],
             "provisional": False,

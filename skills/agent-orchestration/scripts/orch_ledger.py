@@ -28,7 +28,7 @@ QUALITY_CLAIM_EVENTS = ("stalled-tick", "board-nudge")
 REPO_OPTIONAL_EVENTS = ("gate", "usage", "quota-sample", *QUALITY_CLAIM_EVENTS)
 
 
-NON_ATTEMPT_EVENTS = (*REPO_OPTIONAL_EVENTS, "escalate", "friction", "retro", "retro-upstream", "dispatch", "dispatch-check", "dispatch-exempt", "dispatch-hold", "instance-hold", "filing", "review-round", "merge-review-chain", "self-review", "report", "implementation", "revert")
+NON_ATTEMPT_EVENTS = (*REPO_OPTIONAL_EVENTS, "escalate", "friction", "retro", "retro-upstream", "dispatch", "select-receipt", "dispatch-check", "dispatch-exempt", "dispatch-hold", "instance-hold", "filing", "review-round", "merge-review-chain", "self-review", "report", "implementation", "revert")
 
 
 NOTE_MAX = 160
@@ -86,12 +86,14 @@ def _ledger_ref_key(ref):
     return _clean_ref(ref) if isinstance(ref, str) and ref.strip() else None
 
 
-def _append_ledger(ledger_path, entry, dedup_keys=(), *, latest_field=None):
+def _append_ledger(ledger_path, entry, dedup_keys=(), *, latest_field=None, dedup_events=None):
     os.makedirs(os.path.dirname(os.path.abspath(ledger_path)), exist_ok=True)
     with _file_lock(os.path.realpath(ledger_path) + ".lock"):
         if dedup_keys:
             latest = None
             for _, row in _ledger_entries(ledger_path, strict=True):
+                if dedup_events is not None and row.get("event") not in dedup_events:
+                    continue
                 if all(row.get(key) == entry[key] for key in dedup_keys):
                     if latest_field is None:
                         return False

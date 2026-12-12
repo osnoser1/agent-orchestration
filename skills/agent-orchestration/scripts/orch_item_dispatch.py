@@ -165,15 +165,15 @@ def _dispatch_workspace(core, repo, item, assets, ap):
             f"PR fallback (run from the worktree): {publish}")
 
 
-def _item_dispatch(core, a, plan, row, changes, options, now, gate, assets, ap):
+def _item_dispatch(core, a, plan, row, changes, options, now, gate, assets, ap, *, bind_selection=None):
     try:
-        return _item_dispatch_decision(core, a, plan, row, changes, options, now, gate, assets, ap)
+        return _item_dispatch_decision(core, a, plan, row, changes, options, now, gate, assets, ap, bind_selection)
     except ValueError:
         gate.hold("dispatch-guard")
         raise
 
 
-def _item_dispatch_decision(core, a, plan, row, changes, options, now, gate, assets, ap):
+def _item_dispatch_decision(core, a, plan, row, changes, options, now, gate, assets, ap, bind_selection):
     path, item = plan["path"], row["id"]
     key = _dispatch_key(plan, row, a.dispatch)
     receipts = _dispatch_receipts(core, path)
@@ -201,6 +201,8 @@ def _item_dispatch_decision(core, a, plan, row, changes, options, now, gate, ass
         register_run = bool(a.worker_run and "run" not in record)
         if (not register_run and
                 (not a.thread or not a.thread_harness or row["thread_harnesses"].get(a.thread[0]) == a.thread_harness)):
+            if bind_selection is not None:
+                bind_selection()
             gate.passed()
             return "none; dispatch already recorded"
         if a.thread[0] not in row["threads"]:
@@ -210,6 +212,12 @@ def _item_dispatch_decision(core, a, plan, row, changes, options, now, gate, ass
                                       ap=ap, path=path, item=item, key=key, receipts=receipts, record=record)
     if record is None:
         raise ValueError("prepare the dispatch with item --dispatch before recording a child")
+    _record_item_dispatch(core, a, plan, row, changes, options, now, key, receipts, record, bind_selection)
+    gate.passed()
+    return "none; dispatch recorded"
+
+
+def _record_item_dispatch(core, a, plan, row, changes, options, now, key, receipts, record, bind_selection):
     thread = a.thread[0]
     for milestone in receipts.values():
         event = milestone.get("event")
@@ -218,17 +226,18 @@ def _item_dispatch_decision(core, a, plan, row, changes, options, now, gate, ass
         if (thread != event["worker"] or a.thread_harness not in (None, event["harness"])
                 or a.worker_run not in (None, event["run_id"])):
             raise ValueError("match the worker, harness and run in the interrupted milestone")
+        if bind_selection is not None:
+            bind_selection()
         core._finish_milestone(plan, row, milestone, key, receipts, options, now)
-        gate.passed()
-        return "none; dispatch recorded"
+        return
     update = _dispatch_assignment(core, row, record, thread, a.thread_harness, changes, options)
+    if bind_selection is not None:
+        bind_selection()
     if thread not in row["threads"] or "thread_harnesses" in update:
-        core._apply_item(plan, item, update, options, new=False)
+        core._apply_item(plan, row["id"], update, options, new=False)
         core._write_items(plan, core._item_rows(plan), now, options=options)
     _record_dispatch_worker(receipts, key, thread, a.thread_harness, a.worker_run)
-    _write_dispatch_receipts(core, path, receipts)
-    gate.passed()
-    return "none; dispatch recorded"
+    _write_dispatch_receipts(core, plan["path"], receipts)
 
 
 def _prepare_item_dispatch(core, a, plan, *, row, options, gate, assets, ap, path, item, key, receipts, record):

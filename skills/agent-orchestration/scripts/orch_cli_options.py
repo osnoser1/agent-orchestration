@@ -8,7 +8,11 @@ def _dispatch_arguments(core, parser, *, standalone):
     def show(help_text):
         return help_text if standalone else argparse.SUPPRESS
 
-    parser.add_argument("--expected", required=standalone, metavar="P:M@E[,TIER]|@RECEIPT",
+    expected = parser.add_mutually_exclusive_group(required=standalone)
+    expected.add_argument("--selection", metavar="ID", help=show("bind the provisional receipt from select --run-id"))
+    if standalone:
+        parser.add_argument("--worker-run", metavar="ID", help="worker turn ID when absent from the observation")
+    expected.add_argument("--expected", metavar="P:M@E[,TIER]|@RECEIPT",
                         help=show("selection from select or a JSON select ledger row"))
     parser.add_argument("--observed", metavar="FILE|-", help=show("harness JSON file or stdin"))
     parser.add_argument("--ledger", metavar="FILE", help=show("ledger path (defaults to ledger.jsonl next to assets)"))
@@ -55,6 +59,8 @@ def _selection_options(core, n, p):
         p.add_argument("--resumed", action="store_true", help="resolve a mismatch in the existing thread")
         _dispatch_arguments(core, p, standalone=True)
     if n == "select":
+        p.add_argument("--run-id", metavar="ID", help="record a selection receipt (use auto to generate a fresh ID)")
+        p.add_argument("--rubric", metavar="SCORES", help="the six classify scores for the receipt")
         p.add_argument("--repo", metavar="NAME", help=argparse.SUPPRESS)
         p.add_argument("--plan", metavar="FILE", help=argparse.SUPPRESS)
         p.add_argument("--plans-dir", metavar="DIR", help=argparse.SUPPRESS)
