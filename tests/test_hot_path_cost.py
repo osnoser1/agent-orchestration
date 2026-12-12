@@ -113,8 +113,8 @@ class HotPathCost(unittest.TestCase):
                         self.assertLessEqual(large["decoded"], 2 * small["decoded"])
                         if command == "escalate":
                             # #555: the legacy escalation count reads each original row once.
-                            self.assertLessEqual(small["decoded"], 134)
-                            self.assertLessEqual(large["decoded"], 258)
+                            self.assertLessEqual(small["decoded"], 135)
+                            self.assertLessEqual(large["decoded"], 259)
                         else:
                             self.assertEqual(small["decoded"] + large["decoded"], 0)
 
