@@ -1,0 +1,95 @@
+"""Validate scope evidence and finding resolutions before recording a review."""
+
+import shlex
+
+
+def _range_same_family_allowed(core, command_args, options, catalog):
+    available = core._review_discovery(command_args)
+
+    def allowed(family):
+        if available is None or not options["cross_family_high_risk"]:
+            return True
+        assets = core._assets_at(core._opt_str(command_args, "assets") or core.def_assets())
+        families = core._review_families(core._exposed_review_models(catalog(), assets, available))
+        return not (families - {family})
+
+    return allowed
+
+
+def validate_review_evidence(core, effective, n, rows, explicit, repo_dir, catalog, options, path, names,
+                              aliases, implementer_runs, command_args, retry, requested):
+    range_diff = core._has_range_diff(effective)
+    earlier = rows[:n - 1]
+    resolution_history = earlier
+    delta = effective.get("delta_from")
+    if range_diff or (explicit and delta and any(row.get("scope") == "merge-resolution" for row in earlier)):
+        def author_for(base, head):
+            return core._implementation_receipt(path, effective["repo"], effective["ref"], aliases, base, head)
+
+        range_author_runs = implementer_runs | core._review_author_runs(
+            path, effective["ref"], names, aliases, strict=True, roles=("orchestrator",),
+        )
+        allow_same_family = _range_same_family_allowed(core, command_args, options, catalog)
+        checked = core._review_resolution_rows(earlier, options, implementer_runs)
+        verified, _ = core._checked_range_diffs(checked, repo_dir, catalog, author_for, options,
+                                                implementer_runs=range_author_runs, command_args=command_args)
+        resolution_history = [row for _, row in verified]
+    if range_diff:
+        if explicit:
+            raise ValueError(f"review {effective['run_id']} covers only the range-diff; record a full review with "
+                             + retry(effective, explicit))
+        command = core._rebase_review_command(command_args, repo_dir, effective["repo"], effective["ref"],
+                                               (effective["old_base"], effective["old_head"]),
+                                               effective["base"], effective["head"],
+                                               {"model": effective.get("implementer", "MODEL")},
+                                               merge=effective["scope"] == "merge-resolution")
+        try:
+            core._check_range_diff(effective, verified, repo_dir, catalog, author_for, options,
+                                   allow_same_family=allow_same_family, implementer_runs=range_author_runs,
+                                   retry_command=command, command_args=command_args)
+        except ValueError as exc:
+            merge_review = core._sibling_module("orch_merge_review")
+            if requested is None or not isinstance(exc, merge_review.MergeChainVerificationError):
+                raise
+            raise merge_review._full_merge_review_error(
+                core, command_args, repo_dir, effective["repo"], effective["ref"], requested, exc.diagnostic,
+            ) from exc
+    if explicit:
+        _validate_resolutions(core, effective, n, options, explicit, rows, repo_dir, retry, resolution_history)
+
+
+def _validate_resolutions(core, row, n, options, runs, rows, repo_dir, retry, history):
+    run_id = row["run_id"]
+    if not core._review_rounds._resolution_source_ready(core, row, n, options):
+        raise ValueError(f"review {run_id} needs a clean or non-blocking result on a committed range to record "
+                         f"--resolves for {', '.join(runs)}; record this report with {retry(row, [])} "
+                         "and follow its action")
+    examined = row["base"], row["head"]
+    delta = row.get("delta_from")
+    covered = set()
+    if delta:
+        covered, _ = core._review_deltas._delta_coverage(core, repo_dir, history, history, examined[0], delta, row["head"])
+    targets = {target.get("run_id"): (m, target) for m, target in enumerate(rows, 1) if core._review_rounds._resolution_target(core, target)}
+    current_patch = None
+    for run in runs:
+        flag = "--resolves " + shlex.quote(run)
+        if run not in targets or run == run_id:
+            others = [value for value in runs if value != run]
+            raise ValueError(f"{flag} requires an earlier findings run for this item; find the recorded ID "
+                             f"and add it to {retry(row, others)}")
+        m, prior = targets[run]
+        if m >= n:
+            raise ValueError(f"{run} was recorded after review {run_id}; request a later review "
+                             f"and record it with {retry(row, runs)}")
+        if row["result"] != "clean" and (issue := core._review_rounds._nonblocking_resolution_issue(core, prior, m, options)):
+            raise ValueError(f"{flag} requires a clean independent review because of {issue}; "
+                             f"record its report with {retry(row, runs)}")
+        previous_range = prior["base"], prior["head"]
+        if previous_range == examined or previous_range in covered:
+            continue
+        current_patch = current_patch or core._review_patch_id(repo_dir, *examined)
+        if current_patch and core._review_patch_id(repo_dir, *previous_range) == current_patch:
+            continue
+        command = retry(prior, [run], fix=True)
+        raise ValueError(f"{flag} is outside review {run_id}'s range; verify the fixes in a review of "
+                         f"{prior['base']}..{prior['head']} and record it with {command}")
