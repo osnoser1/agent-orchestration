@@ -5,7 +5,8 @@ import json
 import os
 import re
 import shlex
-from contextlib import suppress
+import sys
+from contextlib import contextmanager, nullcontext, suppress
 from datetime import datetime, timezone
 from typing import NamedTuple
 
@@ -153,6 +154,7 @@ def _board_nudges(core, nudges, day, pdir, claim, line_limit, quality_ledger=Non
         return emitted, extra, note
 
 
+@contextmanager
 def _deliver_owner_questions(core, a, pdir, view, now, hours, *, complete, limit):
     pending = [(name, row) for name, row in view.rows
                if row["group"] == "needs-owner" and (name, row["id"]) not in view.answers]
@@ -169,12 +171,15 @@ def _deliver_owner_questions(core, a, pdir, view, now, hours, *, complete, limit
         due = []
         for name, row in pending:
             key = json.dumps([name, row["id"]])
-            fingerprint = hashlib.sha256(json.dumps([row["decision"], row["state"]]).encode()).hexdigest()
+            question = [row["decision"], row["state"]]
+            if row.get("asked_at") or row.get("decisions"):
+                question.extend((row.get("asked_at"), row.get("decisions")))
+            fingerprint = hashlib.sha256(json.dumps(question).encode()).hexdigest()
             entry = previous.get(key)
             stamp = core._ts({"ts": entry.get("ts")}, require_offset=True) if isinstance(entry, dict) else None
             if key in previous and (not stamp or not re.fullmatch(r"[0-9a-f]{64}", str(entry.get("fingerprint")))):
                 raise ValueError(f"repair invalid delivery value {entry!r} for {key} in {path}")
-            if stamp and entry["fingerprint"] == fingerprint and (now - stamp).total_seconds() / 3600 < hours:
+            if stamp and entry["fingerprint"] == fingerprint and 0 <= (now - stamp).total_seconds() / 3600 < hours:
                 row["owner_question_reported"] = True
                 current[key] = entry
             else:
@@ -185,14 +190,17 @@ def _deliver_owner_questions(core, a, pdir, view, now, hours, *, complete, limit
         # Questions are printed first. A compact board can only deliver the ones it shows.
         for key, fingerprint in due[:limit]:
             current[key] = {"fingerprint": fingerprint, "ts": now.isoformat()}
-        if current != previous:
+        def record_delivery():
+            if current == previous:
+                return
             if current:
                 deliveries[a.mine] = current
             else:
                 deliveries.pop(a.mine)
             state["owner_questions"] = deliveries
             core._atomic_text(path, json.dumps(state) + "\n")
-    return len(due), len(pending) - len(due)
+
+        yield len(due), len(pending) - len(due), record_delivery
 
 
 def _board_conversations(core, pdir, plans, notes, options):
@@ -513,7 +521,7 @@ def _export_board(core, a, pdir, *, view, records, assets, ap, nudges, skipped, 
                 raise OSError("target overlaps plan state")
             core._atomic_text(target, rendered)
         except OSError:
-            print("error: 1 problem(s); action: restore plan access and pass a writable board --publish file")
+            core._action(f"restore plan access and pass a writable board --publish file (got {publish!r})")
             return 1
     if a.json:
         print(rendered, end="")
@@ -614,20 +622,15 @@ def _print_board(core, a, pdir, *, view, unreadable, version_notes, version_ack,
     return 0
 
 
-def _board_decision(core, a, pdir, view, names, unreadable, now, options, limit, publish):
+def _board_decision(core, pdir, view, names, *, acknowledged, due, unchanged):
     if names is None:
         return f"ok: no plans folder at {core._shown(core._safe_path(pdir), 120)}; pass --plans-dir"
-    due, unchanged = view.n_owner, 0
-    if a.mine and (a.ack_version or not (a.json or publish)):
-        due, unchanged = _deliver_owner_questions(
-            core, a, pdir, view, now, options["owner_question_reminder_hours"],
-            complete=not unreadable, limit=limit)
     if due:
         view.parts.insert(bool(view.answers),
                           f"bring the {due} owner decision(s) to the owner, one line each (SKILL.md Step 7)")
     if view.parts:
         return "action: " + "; ".join(view.parts)
-    if a.ack_version:
+    if acknowledged:
         return f"action: none; version acknowledged, {unchanged} unchanged owner decision(s) already reported"
     if unchanged:
         return f"ok: {unchanged} unchanged owner decision(s) already reported"
@@ -641,10 +644,6 @@ def board_cmd(core, a):
     now = core.get_now(core._opt_str(a, "now"))
     assets = core._assets_at(ap)
     policy = core._project_options(a.repo)
-    reminder = core._preference(assets, "board.owner_question_reminder_hours")
-    if reminder is not None and not core._BOARD_OPTIONS["owner_question_reminder_hours"][1](reminder):
-        core._action(f"set preferences.board.owner_question_reminder_hours to a positive integer (got {reminder!r})")
-        return 1
     options = core._board_options(assets, policy)
     if a.mine is not None and not core._thread_id(a.mine, options["thread_id_max_chars"]):
         core._action("pass a valid owner conversation ID with --mine")
@@ -688,22 +687,46 @@ def board_cmd(core, a):
         recover = core._orch_command(a, "board", "--full", *board_flags, preserve=board_filters)
         view.parts.append("confirm current worker status and follow the listed recovery steps" if core._FULL and not a.json
                      else "show the recovery steps with " + recover)
+    return _output_board(
+        core, a, pdir, view=view, names=names, unreadable=unreadable, now=now, options=options, limit=limit,
+        publish=publish, ap=ap, assets=assets, records=records, nudges=nudges, skipped=skipped,
+        notes=notes, alerts=alerts, extra=extra, version_notes=version_notes, version_ack=version_ack)
+
+
+def _output_board(core, a, pdir, *, view, names, unreadable, now, options, limit, publish, ap, assets,
+                  records, nudges, skipped, notes, alerts, extra, version_notes, version_ack):
+    deliveries = nullcontext((view.n_owner, 0, None))
+    if a.mine and names is not None and (a.ack_version or not (a.json or publish)):
+        deliveries = _deliver_owner_questions(
+            core, a, pdir, view, now, options["owner_question_reminder_hours"], complete=not unreadable, limit=limit)
     try:
-        decision = _board_decision(core, a, pdir, view, names, unreadable, now, options, limit, publish)
+        with deliveries as (due, unchanged, record_delivery):
+            decision = _board_decision(core, pdir, view, names, acknowledged=a.ack_version,
+                                       due=due, unchanged=unchanged)
+            if hidden := _board_model_labels(core, a, ap, assets):
+                for _, row in view.rows:
+                    for key in ("item", "title", "state", "effective_state", "note", "decision", "problem"):
+                        if isinstance(row.get(key), str):
+                            row[key] = hidden.sub("[unavailable in this harness]", row[key])
+            result = None
+            if a.json or publish:
+                result = _export_board(
+                    core, a, pdir, view=view, records=records, assets=assets, ap=ap, nudges=nudges,
+                    skipped=skipped, unreadable=unreadable, options=options, decision=decision,
+                    notes=notes, alerts=alerts, publish=publish, names=names)
+            if result is None:
+                result = _print_board(
+                    core, a, pdir, view=view, unreadable=unreadable, version_notes=version_notes,
+                    version_ack=version_ack, alerts=alerts, now=now, notes=notes, nudges=nudges,
+                    extra=extra, decision=decision)
+            if result == 0 and record_delivery:
+                sys.stdout.flush()
+                try:
+                    record_delivery()
+                except OSError as exc:
+                    print(f"error: could not record owner question delivery: {exc}", file=sys.stderr)
+                    return 1
+            return result
     except (OSError, ValueError) as exc:
         core._action(str(exc) if isinstance(exc, ValueError) else f"restore access to {exc.filename or pdir!r}")
         return 1
-    if hidden := _board_model_labels(core, a, ap, assets):
-        for _, row in view.rows:
-            for key in ("item", "title", "state", "effective_state", "note", "decision", "problem"):
-                if isinstance(row.get(key), str):
-                    row[key] = hidden.sub("[unavailable in this harness]", row[key])
-    if a.json or publish:
-        result = _export_board(core, a, pdir, view=view, records=records, assets=assets, ap=ap, nudges=nudges,
-                               skipped=skipped, unreadable=unreadable, options=options, decision=decision,
-                               notes=notes, alerts=alerts, publish=publish, names=names)
-        if result is not None:
-            return result
-    return _print_board(core, a, pdir, view=view, unreadable=unreadable, version_notes=version_notes,
-                        version_ack=version_ack, alerts=alerts, now=now, notes=notes, nudges=nudges, extra=extra,
-                        decision=decision)
