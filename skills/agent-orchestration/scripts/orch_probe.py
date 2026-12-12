@@ -147,12 +147,12 @@ def _probe(core, a, ap, cache_home=None, unsaved=False):
         if core._CURRENT_HARNESS != "codex" or core._map(core._infer_probe(fallback)).get("kind") == "codex":
             targets = [fallback]
 
-    worst = _sample_providers(
+    worst, observed = _sample_providers(
         core, a, targets=targets, assets=assets, now=now, ap=ap, cache_home=cache_home,
         catalog=catalog, threshold=threshold, exhausted_threshold=exhausted_threshold, emit=emit, tally=tally,
     )
 
-    for line in core._refresh_approvals(ap, catalog, now, bind_resets=True, preserve_fast=preserve_fast):
+    for line in core._refresh_approvals(ap, catalog, now, bind_resets=True, preserve_fast=preserve_fast, observed=observed):
         emit(line)
     for text in core._capped([t if core._FULL or not short else short for t, compact, short in lines if core._FULL or compact]):
         print(text)
@@ -281,11 +281,13 @@ def _clear_expired_providers(core, providers, ap, now, emit):
 
 def _sample_providers(core, a, *, targets, assets, now, ap, cache_home, catalog, threshold, exhausted_threshold, emit, tally):
     worst = 0
+    observed = set()
     probers = {"codex": core.probe_codex, "claude": core.probe_claude, "antigravity": core.probe_antigravity}
     for p in targets:
         pid = p.get("id")
         cfg = core._infer_probe(p)
         if not cfg:
+            observed.add(pid)  # Manually recorded readings.
             continue
         kind = cfg.get("kind")
         fn = probers.get(kind)
@@ -304,6 +306,7 @@ def _sample_providers(core, a, *, targets, assets, now, ap, cache_home, catalog,
             tally["unverified"] = tally.get("unverified", 0) + 1
             continue
 
+        observed.add(pid)
         # Keep the sampled threshold for recovery checks, but cap threshold-only exhaustion on resettable pools.
         manual_reset = p.get("manual_reset") is True
         if "groups" in result:
@@ -317,7 +320,7 @@ def _sample_providers(core, a, *, targets, assets, now, ap, cache_home, catalog,
             core, p, result, ap=ap, pid=pid, now=now, threshold=threshold,
             exhausted_threshold=exhausted_threshold, manual_reset=manual_reset, worst=worst, emit=emit, tally=tally,
         )
-    return worst
+    return worst, observed
 
 
 def _keep_unprobed_policies(core, existing_groups, persisted_groups):

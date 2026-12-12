@@ -164,6 +164,8 @@ def _eval_select(core, a, record_followups=True, manual_reset=False, assets_over
         gate.inputs = lambda: core._selection_gate_inputs(a, assets, catalog)
         gate.assets, gate.now = assets, now
     result = evaluate(assets, record_followups)
+    if candidate := result.get("candidate"):
+        result["lines"].extend(candidate.get("tier_advisories", []))
     if note_pending and result["kind"] != "error":
         stale = sum(core._expired_followup(fu, assets, now)
                     for fu in (assets or {}).get("followups") or [] if isinstance(fu, dict))
@@ -198,8 +200,8 @@ def _pending_approval_notes(core, catalog, assets, evaluate, available=None):
     approvals = core._approval_lists(assets)
     pending = dict.fromkeys(
         (key, target, until) for key, entries in approvals.items()
-        for _, target, until, _ in core._approval_entries(catalog, key, entries)
-        if target is not None and isinstance(until, str)
+        for entry, target, until, _ in core._approval_entries(catalog, key, entries)
+        if target is not None and isinstance(until, str) and "bound" not in entry
     )
     if not pending:
         return []

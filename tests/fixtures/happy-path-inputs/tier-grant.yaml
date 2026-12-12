@@ -1,0 +1,6 @@
+preferences:
+  approved_fast: [pool-b]
+providers:
+  - id: pool-b
+    probe: {kind: codex}
+    service_tier: fast-when-approved

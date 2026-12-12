@@ -135,6 +135,7 @@ models:
     strengths: [general-coding, code-review, cost-efficiency]
   - id: gpt-6-2-astra
     name: GPT-6.2 Astra
+    service_tiers: [default, fast, ultrafast]
     family: openai
     # API context window: https://developers.openai.com/api/docs/models
     context_window: 1050000

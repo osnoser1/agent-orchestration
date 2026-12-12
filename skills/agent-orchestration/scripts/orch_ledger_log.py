@@ -13,7 +13,7 @@ FRICTION_ALIASES = {"instructions": "agents-md"}
 def _log_attempt_inputs(core, a, event, outcome, root, ap, ledger_path):
     raw_tier = core._opt_str(a, "service_tier")
     if raw_tier is not None and raw_tier not in core.SERVICE_TIERS:
-        core._action("rerun log with --service-tier default|fast")
+        core._action("rerun log with --service-tier default|fast|ultrafast")
         return None
     if outcome is not None and outcome not in core.VALID_OUTCOMES:
         print(f"error: invalid outcome: {outcome}")
@@ -192,6 +192,8 @@ def _log_attempt_rungs(core, a, entry, role, event, outcome, prior_select, raw_t
         return 1
     if raw_tier is None and event == "complete" and "quota_multiplier" in core._map(prior_select):
         multiplier = prior_select["quota_multiplier"]
+    elif service_tier == "ultrafast":
+        multiplier = None
     elif service_tier == "fast":
         actual_provider = entry.get("effective", "").partition(":")[0] or vals.get("provider")
         multiplier = core._fast_multiplier(cat, assets, actual_provider, now)

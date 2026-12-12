@@ -386,7 +386,7 @@ def _report_launch_dispatch(
     optional = [("--event", "select"), ("--surface", "conversation"), ("--repo", shlex.quote(repo_base))]
     if phase_ref and os.path.realpath(ap) != os.path.realpath(core.def_assets()):
         optional.insert(0, ("--assets", shlex.quote(os.path.abspath(os.path.expanduser(ap)))))
-    tier_flag = " --service-tier fast" if cand["service_tier"] == "fast" else ""
+    tier_flag = f" --service-tier {cand['service_tier']}" if cand["service_tier"] != "default" else ""
     required = (
         f"--role {role} --complexity {complexity} --risk {risk} --provider {prov} --model {h_mid} "
         f"--effort {cand['effort']}{tier_flag} --rubric {rubric_str} --requested {req_str} --ref {phase_ref or slug}"
