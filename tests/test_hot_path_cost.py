@@ -1,0 +1,147 @@
+"""Deterministic costs for warm dispatch with the same workload as A5."""
+
+import ast
+from collections import Counter, defaultdict
+from contextlib import ExitStack
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from tests._isolation import isolate_module, run_orch
+from tests._orch_test_support import ORCH, orch
+from tests.test_capacity_performance import write_a5
+from tools import performance, repo_hot_path
+
+setUpModule = isolate_module
+ROOT = Path(__file__).resolve().parents[1]
+HISTORY = orch._sibling_module("orch_selection_history")
+CALIBRATION = orch._sibling_module("orch_calibration")
+
+
+def _count_rows(counts, reader, *args, **kwargs):
+    for row in reader(*args, **kwargs):
+        counts["decoded"] += 1
+        yield row
+
+
+def _measure(invoke):
+    counts = Counter()
+    with ExitStack() as stack:
+        for module, symbol in ((HISTORY, "_parsed_rows"), (orch._ledger, "_ledger_lines")):
+            original = getattr(module, symbol)
+            stack.enter_context(patch.object(module, symbol, side_effect=lambda *args, reader=original, **kw:
+                                             _count_rows(counts, reader, *args, **kw)))
+        for label, module, symbol in (
+            ("passes", orch._ledger, "_ledger_snapshot"),
+            ("resolvers", orch, "_catalog_model_resolver"),
+            ("fits", CALIBRATION, "Dataset"),
+        ):
+            original = getattr(module, symbol)
+
+            def count(*args, key=label, call=original, **kwargs):
+                counts[key] += 1
+                return call(*args, **kwargs)
+
+            stack.enter_context(patch.object(module, symbol, side_effect=count))
+        result = invoke()
+    return counts, result
+
+
+def _commands(work):
+    select = performance.commands()[performance.LARGE_LEDGER_SELECT]
+    (work / "brief.md").write_text("Summarize the fixture.\n", encoding="utf-8")
+    (work / "task.launch.yaml").write_text(
+        "role: implementer\nbrief: brief.md\n"
+        "rubric: {size: 2, uncertainty: 1, deps: 1, consequences: 1, verification: 1, coordination: 0}\n"
+        f"available: [{performance.AVAILABLE}]\n", encoding="utf-8")
+    return {
+        "select implementer": select,
+        "select reviewer": [*select, "--role", "reviewer", "--implementer", "claude-opus-5-5"],
+        "escalate": ["escalate", "--role", "implementer", "--ref", "fresh-item", "--current", "codex:gpt-6.2-sol@medium", "--cause", "rework", "--complexity", "standard", "--risk", "low",
+                     "--available", performance.AVAILABLE, "--assets", "quota.yaml", "--now", performance.NOW, "--dry-run"],
+        "launch": ["launch", "task.launch.yaml", "--assets", "quota.yaml", "--now", performance.NOW, "--no-probe"],
+    }
+
+
+def _event_selector(node):
+    return (repo_hot_path.name(node) == "event"
+            or isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant) and node.slice.value == "event"
+            or isinstance(node, ast.Call) and repo_hot_path.name(node.func) == "get"
+            and any(isinstance(arg, ast.Constant) and arg.value == "event" for arg in node.args[:1]))
+
+
+def _filters(tree):
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Compare):
+            continue
+        for left, right in zip([node.left, *node.comparators], node.comparators):
+            value = right if _event_selector(left) else left if _event_selector(right) else None
+            if isinstance(value, (ast.Tuple, ast.Set, ast.List)):
+                yield from repo_hot_path._strings(value.elts)
+            elif isinstance(value, ast.Constant) and isinstance(value.value, str):
+                yield value.value
+
+
+class HotPathCost(unittest.TestCase):
+    def test_warm_cost(self):
+        for archived in (False, True):
+            with self.subTest(archived=archived), tempfile.TemporaryDirectory() as tmp:
+                runs = defaultdict(list)
+                for size in (20, 40):
+                    work = Path(tmp) / str(size)
+                    write_a5(work, archived, "active", closures=size, usage_per_closure=3)
+                    for command, argv in _commands(work).items():
+                        def invoke(argv=argv, work=work):
+                            return run_orch(orch, ORCH, argv, work, {**os.environ, "AO_LEDGER_CACHE": "1", "PATH": ""})
+
+                        rc, output = invoke()
+                        self.assertEqual(rc, 0, output)
+                        counts, (rc, output) = _measure(invoke)
+                        self.assertEqual(rc, 0, output)
+                        runs[command].append(counts)
+                for command, (small, large) in runs.items():
+                    with self.subTest(command=command, small=dict(small), large=dict(large)):
+                        self.assertIn("passes", small)
+                        self.assertLessEqual(max(small["passes"], large["passes"]), 2 if command == "escalate" else 1)
+                        resolver_budget = {"select implementer": 7, "select reviewer": 4, "escalate": 6, "launch": 4}
+                        self.assertLessEqual(max(small["resolvers"], large["resolvers"]), resolver_budget[command])
+                        self.assertEqual(small["resolvers"], large["resolvers"])
+                        self.assertEqual(small["fits"] + large["fits"], 0)
+                        self.assertLessEqual(large["decoded"], 2 * small["decoded"])
+                        if command == "escalate":
+                            # #555: the legacy escalation count reads each original row once.
+                            self.assertLessEqual(small["decoded"], 134)
+                            self.assertLessEqual(large["decoded"], 258)
+                        else:
+                            self.assertEqual(small["decoded"] + large["decoded"], 0)
+
+    def test_fixture_covers_reader_filters_and_payloads(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / "fixture"
+            write_a5(work, True, "active", closures=20, usage_per_closure=3)
+            ledger = work / "ledger.jsonl"
+            raw = [json.loads(line) for path in work.glob("ledger.jsonl*") for line in path.read_text().splitlines()]
+            usage = {}
+            projected = HISTORY.ranking_rows(orch, ledger, usage=usage, usage_until=orch.get_now(performance.NOW))
+            fields = defaultdict(set)
+            for row in [*raw, *(row for _, row in projected)]:
+                fields[row["event"]].update(row)
+            trees = repo_hot_path._trees(ROOT)
+            for module in repo_hot_path._reachable(trees):
+                self.assertEqual(set(_filters(trees[module])) - fields.keys(), set(), module)
+            self.assertTrue(set(HISTORY._FIELDS) <= {row["event"] for _, row in projected})
+            required = {
+                **{event: set(keys) for event, keys in HISTORY._FIELDS.items() if keys is not None},
+                "usage": {"role", "run_key", "observed_at", "model", "usage"},
+                "quota-sample": {"provider", "group", "window", "resets_at", "used_percent", "informational"},
+                "dispatch-check": {"result", "worker_run", "executed_model", "verified"},
+                "select-receipt": {"run_id", "effective", "complexity", "risk"},
+            }
+            for event, keys in required.items():
+                self.assertEqual(keys - fields[event], set(), event)
+            self.assertEqual({row["result"] for row in raw if row["event"] == "review-round"}, {"clean", "findings"})
+            self.assertTrue(any(row["event"] == "complete" and row["outcome"] == "rework" for row in raw))
+            self.assertTrue(usage)

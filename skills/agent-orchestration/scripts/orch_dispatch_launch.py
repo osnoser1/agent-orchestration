@@ -524,7 +524,7 @@ def _finish_launch_dispatch(
     )
 
 
-def _select_launch_offer(core, a, catalog, assets, avail, now, parsed, role, out_path, gate, floors, pre_notes, rubric, complexity, risk, orch_tier, avail_arg):
+def _select_launch_offer(core, a, catalog, assets, avail, now, parsed, role, out_path, gate, floors, pre_notes, rubric, complexity, risk, orch_tier, avail_arg, history):
     grant_notes = {}
     ctx = core._ranking_context(catalog, assets, now, role=role, complexity=complexity, risk=risk, notes=grant_notes)
 
@@ -553,7 +553,7 @@ def _select_launch_offer(core, a, catalog, assets, avail, now, parsed, role, out
         family = core._catalog_family(catalog, core._preference(assets, "implementer_family"))
         cands, notes, _ = core.rank_candidates(
             avail, ctx, floor=floors[tier], floors=floors,
-            prefer_family=family, history=core._ranking_history(a, core._opt_str(a, "assets") or core.def_assets()),
+            prefer_family=family, history=history,
             lines=pre_notes, demote_handbacks=True, measured_cost=True, detail=pre_notes.append if core._FULL else None,
         )
         if not cands or core._short_reset_target(
@@ -683,7 +683,8 @@ def launch_cmd(core, a):
     pre_notes = _launch_probe_notes(core, a, ap, cat_path, avail)
 
     assets = core._assets_at(ap, validate=True) if os.path.exists(ap) else None
-    assets = core._sibling_module("orch_capacity").overlay(core, assets, catalog, core._opt_str(a, "ledger") or core.def_ledger(ap), now)
+    history = core._ranking_history(a, ap)
+    assets = core._sibling_module("orch_capacity").overlay(core, assets, catalog, history[0], now, rows=history[1]())
     floors = {**core.FLOORS, **(core._preference(assets, "tier_floors") or {})}
     rubric = parsed["rubric"]
     if role != "orchestrator":
@@ -700,7 +701,7 @@ def launch_cmd(core, a):
     offer = _select_launch_offer(
         core=core, a=a, catalog=catalog, assets=assets, avail=avail, now=now, parsed=parsed, role=role,
         out_path=out_path, gate=gate, floors=floors, pre_notes=pre_notes, rubric=rubric, complexity=complexity,
-        risk=risk, orch_tier=orch_tier, avail_arg=avail_arg,
+        risk=risk, orch_tier=orch_tier, avail_arg=avail_arg, history=history,
     )
 
     if isinstance(offer, int):

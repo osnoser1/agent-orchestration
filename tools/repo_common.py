@@ -29,6 +29,7 @@ RULE_FIX = {  # one fix hint per rule, joined into the closing `error: N problem
     "cli": "fix the doc to match `--help`, or add the missing subcommand mention to README.md",
     "pointers": "point at an existing heading of that file (or fix the heading the pointer names)",
     "done-when": "add a `*Done when*: <checkable bound>` line to the section, or list a lookup section in tools/done-when-exempt.json",
+    "hot-path": "use the shared reader or cached helper named at the call site",
 }
 
 

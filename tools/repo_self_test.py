@@ -119,6 +119,11 @@ def self_test_cases():
     words = "word " * (SKILL_WORD_BUDGET + 1)
     return [
         ("baseline fixture passes", None, lambda r: None, None),
+        ("hot path bypasses the shared reader", "hot-path",
+         lambda r: (_write(r, SKILL_PATH + "scripts/orch_dispatch_select.py",
+                           'def select(core, path):\n    return core._sibling_module("orch_helper").read(core, path)\n'),
+                    _write(r, SKILL_PATH + "scripts/orch_helper.py",
+                           "def read(core, path):\n    return list(core._ledger_entries(path))\n")), None),
         ("version files disagree", "version", lambda r: _edit(r, ".claude-plugin/plugin.json", "1.0.0", "1.0.1"), None),
         ("--base without git history", "version-git", lambda r: None, "origin/main"),
         ("version not X.Y.Z", "version", lambda r: _edit(r, ".claude-plugin/plugin.json", "1.0.0", "v1"), None),
