@@ -87,6 +87,7 @@ def _launch_and_defer_options(core, n, p):
         p.add_argument("spec", help="path to <name>.launch.yaml")
         p.add_argument("--available", help="comma-separated provider:model pairs (overrides spec available)")
         p.add_argument("--no-probe", action="store_true", help="skip quota refresh before resolving the model")
+        p.add_argument("--ledger", metavar="FILE", help=argparse.SUPPRESS)
         p.add_argument("--out", metavar="FILE", help="output JSON path (default: <spec without .launch.yaml>.payload.json)")
         p.add_argument("--conversation-language", metavar="TAG", help="owner language when assets omit it")
         p.add_argument("--harness", choices=("codex", "t3"), default="t3", help="payload format (default: t3)")
@@ -532,6 +533,7 @@ def _exhaust_and_status_options(core, n, p):
     if n in ("exhaust", "status"):
         p.add_argument("provider")
     if n == "exhaust":
+        p.add_argument("--ledger", metavar="FILE", help=argparse.SUPPRESS)
         p.add_argument("--repo", metavar="NAME", help="repository name or alias used in the selection ledger")
         p.add_argument("message")
         p.add_argument("--group")

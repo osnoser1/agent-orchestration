@@ -66,6 +66,18 @@ class TestQualityEscalation(unittest.TestCase):
             for e in entries:
                 fh.write(json.dumps(e) + "\n")
 
+    def test_capacity_is_excluded_from_escalation_even_when_approved(self):
+        self.seed({"event": "capacity", "ts": "2026-11-20T21:00:00+00:00", "provider": "codex",
+                   "model": "gpt-6-2-sol", "step": 0, "until": "2026-11-20T21:05:00+00:00"})
+        current = "codex:gpt-6-2-sol@medium"
+        offers = "codex:gpt-6-2-sol,claude:claude-opus-5-5"
+        rc, lines = self.esc(current, offers, dry_run=True)
+        self.assertIn("capacity backoff", "\n".join(lines))
+        self.assertNotIn("codex/gpt-6-2-sol @ high", lines[-1])
+        rc, lines = self.esc(current, offers, dry_run=True, approved=True, to="codex:gpt-6-2-sol@high")
+        self.assertNotEqual(rc, 0, lines)
+        self.assertIn("capacity", "\n".join(lines))
+
     # ---------- escalate: rungs ----------
     def test_effort_step_first_logs_the_row_with_its_cause(self):
         rc, lines = self.esc("codex:gpt-6-2-sol@medium", "codex:gpt-6-2-sol,claude:claude-opus-5-5")

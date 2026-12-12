@@ -35,6 +35,9 @@ preferences:
     pacing: advisory  # legacy | advisory | on
     reading_max_age_minutes: 120  # readings must be younger than this (0 disables projections)
     high_risk_reserve_percent: 15  # percent of window capacity reserved for high-risk or T4 work
+  capacity:
+    patterns: []  # additional case-insensitive literal error patterns
+    backoff_minutes: [5, 10, 20]  # consecutive failures, capped at the final step
   quota_reset_timezone: null
   relative_reset_lag_minutes: 60  # earlier recorded resets `exhaust` considers for relative messages (0 uses ±2 minutes)
   land_hold_hours: 4  # hours `land-check` holds a high-risk landing for a renewing cross-family review (0 disables)

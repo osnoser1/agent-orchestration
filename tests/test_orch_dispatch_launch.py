@@ -44,6 +44,18 @@ class TestLaunchSpec(unittest.TestCase):
         args.spec = spec_path
         return _run(orch.launch_cmd, args)
 
+    def test_capacity_blocks_launch_and_reports_remaining_time(self):
+        ledger = os.path.join(self.tmp.name, "ledger.jsonl")
+        orch._append_ledger(ledger, {"event": "capacity", "ts": "2026-11-20T21:00:00+00:00", "provider": "codex",
+                                     "model": "gpt-6-2-sol", "step": 0, "until": "2026-11-20T21:05:00+00:00"})
+        spec = ("role: implementer\nbrief: brief.md\n"
+                "rubric: {size: 0, uncertainty: 0, deps: 0, consequences: 0, verification: 0, coordination: 0}\n"
+                "available: [codex:gpt-6-2-sol]\n")
+        rc, output = self._launch(spec)
+        self.assertNotEqual(rc, 0, output)
+        self.assertIn("capacity backoff", output)
+        self.assertIn("5m remaining", output)
+
     def test_assets_errors_remove_stale_payload_before_and_after_dispatch(self):
         spec = Path(self.tmp.name, "task.launch.yaml")
         _write(

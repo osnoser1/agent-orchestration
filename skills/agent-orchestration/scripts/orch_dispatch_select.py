@@ -143,6 +143,7 @@ def _eval_select(core, a, record_followups=True, manual_reset=False, assets_over
     assets = core._asset_view(assets_override) if assets_override is not None else core._assets_at(ap, validate=True) if assets_exists else None
     if note_pending and record_followups:
         assets = core._observe_followups(ap, assets, now)
+    assets = core._sibling_module("orch_capacity").overlay(core, assets, catalog, core._opt_str(a, "ledger") or core.def_ledger(ap), now)
 
     limits = core._sibling_module("orch_instance_limits") if instance_limits else None
     caps = limits.capped_instances(core, a, assets, ap, now) if limits else {}

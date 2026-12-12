@@ -281,7 +281,8 @@ def _eligible_offer(core, assets, catalog, resolve, now, pair, prov, mid, ppu_as
         if lock and lock[1]:
             notes.append(f"{pair}: previous individual exhaustion expired -> treating as ok")
         elif lock:
-            notes.append(f"{pair}: model individually exhausted (until {lock[0].isoformat(timespec='seconds')})")
+            reason = core._sibling_module("orch_capacity").capacity_lock_note(core, g, mid, m, now, lock[0])
+            notes.append(f"{pair}: {reason}")
             reasons["exhausted"] += 1
             return None
         if fail_on_low and st == "low":

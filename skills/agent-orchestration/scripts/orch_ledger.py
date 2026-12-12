@@ -25,7 +25,7 @@ QUALITY_CLAIM_EVENTS = ("stalled-tick", "board-nudge")
 
 
 # These events do not require a repository identity.
-REPO_OPTIONAL_EVENTS = ("gate", "usage", "quota-sample", *QUALITY_CLAIM_EVENTS)
+REPO_OPTIONAL_EVENTS = ("gate", "usage", "quota-sample", "capacity", *QUALITY_CLAIM_EVENTS)
 
 
 NON_ATTEMPT_EVENTS = (*REPO_OPTIONAL_EVENTS, "escalate", "friction", "retro", "retro-upstream", "dispatch", "select-receipt", "dispatch-check", "dispatch-exempt", "dispatch-hold", "instance-hold", "filing", "review-round", "merge-review-chain", "self-review", "report", "implementation", "revert")
