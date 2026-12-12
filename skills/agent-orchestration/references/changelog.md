@@ -1,5 +1,15 @@
 # Orchestrator changelog
 
+## 0.79.0
+
+- Compare implementer outcomes across matched complexity and risk strata with `history --compare`, including review-only attempts, elapsed time, token use, and evidence coverage.
+- Inherit available implementer effort, run identity, complexity, and risk when recording an independent review.
+- Apply conditional grants and show skipped-grant notes when preparing a launch.
+- Evaluate fast-tier headroom using quota samples strictly before the run start. Skip informational readings and report ambiguous approval for missing, conflicting, or stale evidence. A sample expires at its recorded reset or once it is older than its window length, with a 24-hour limit when the window length is unavailable.
+- Share candidate ranking across selection, launch, escalation, and rebalancing while preserving existing dispatch decisions and output.
+- Add advisory quota projections, opt-in reserve and surplus ranking, and `history --pacing`.
+- Respect owner pauses when suggesting or applying pool changes through `rebalance`. Require an active emergency-effort grant on the destination before suggesting a move at that effort.
+
 ## 0.78.0
 
 - Use `select --run-id auto` to record a provisional selection and `dispatch-check --selection ID` to bind it to a worker turn in one fewer call.
