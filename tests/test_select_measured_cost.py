@@ -233,8 +233,7 @@ class MeasuredCostTest(unittest.TestCase):
                 self.assertEqual(scan.call_count, 3)
                 scan.reset_mock()
                 self.assertEqual(self.select(), original)
-                scan.assert_called_once()
-                self.assertEqual(scan.call_args.args[1].name, self.ledger)
+                scan.assert_not_called()
                 scan.reset_mock()
                 cached = self.cache_path().read_bytes()
                 with mock.patch.dict(os.environ, AO_LEDGER_CACHE="0"):
@@ -273,6 +272,94 @@ class MeasuredCostTest(unittest.TestCase):
         os.utime(replaced, ns=(before.st_atime_ns, archive.stat().st_mtime_ns))
         os.replace(replaced, archive)
         self.assertIn("dispatch first/", self.select()[1])
+
+    def assert_active_cache_matches_uncached(self):
+        history = orch._sibling_module("orch_selection_history")
+        with mock.patch.dict(os.environ, AO_LEDGER_CACHE="0"):
+            expected = json.dumps(history.ranking_rows(orch, self.ledger)), self.select()
+        self.assertEqual((json.dumps(history.ranking_rows(orch, self.ledger)), self.select()), expected)
+
+    def test_usage_append_only_scans_from_the_previous_offset(self):
+        history = orch._sibling_module("orch_selection_history")
+        self.write_rows(self.handbacks())
+        history.ranking_rows(orch, self.ledger)
+        before = json.loads(self.cache_path().read_bytes())["active"]
+        self.append_rows(self.ledger, [{"event": "usage"}])
+        offsets = []
+
+        def scan(core, stream, summary, **kwargs):
+            offsets.append(stream.tell())
+            return summarize(core, stream, summary, **kwargs)
+
+        summarize = history._summarize
+        with mock.patch.object(history, "_summarize", side_effect=scan):
+            history.ranking_rows(orch, self.ledger)
+        after = json.loads(self.cache_path().read_bytes())["active"]
+        self.assertEqual(offsets, [before["offset"]])
+        self.assertEqual(after["offset"], Path(self.ledger).stat().st_size)
+        self.assertEqual(after["rows"], before["rows"])
+
+    def test_active_cache_recovers_from_truncation_rewrite_migration_and_rotation(self):
+        ledger = Path(self.ledger)
+        padding = [{"event": "usage", "details": "x" * 5000}]
+        self.write_rows([*padding, *self.handbacks(), *padding])
+        self.assert_active_cache_matches_uncached()
+
+        # A same-size edit between the anchors must also invalidate the cached summary.
+        ledger.write_bytes(ledger.read_bytes().replace(b'"incomplete"', b'"unverified"'))
+        self.assert_active_cache_matches_uncached()
+
+        # Changing either anchor invalidates an apparent append even when the inode stays the same.
+        for index in (0, -1):
+            with self.subTest(anchor=index):
+                rows = [*self.handbacks()[:1], *padding, *self.handbacks()[1:]]
+                self.write_rows(rows)
+                self.assert_active_cache_matches_uncached()
+                rows[index]["outcome"] = "unverified"
+                self.write_rows([*rows, {"event": "usage"}])
+                self.assert_active_cache_matches_uncached()
+
+        self.write_rows(self.handbacks()[:1])
+        self.assert_active_cache_matches_uncached()
+
+        reports = orch._sibling_module("orch_ledger_reports")
+        self.assertEqual(reports._migrate_ledger(orch, self.ledger, {"example": "owner/example"}), 1)
+        self.assert_active_cache_matches_uncached()
+
+        self.assertTrue(orch._ledger._rotate_ledger(self.ledger, 1))
+        self.assert_active_cache_matches_uncached()
+        self.append_rows(self.ledger, self.handbacks()[1:])
+        self.assert_active_cache_matches_uncached()
+
+    def test_partial_last_line_is_replayed_until_newline(self):
+        self.write_rows(self.handbacks()[:1])
+        ledger = Path(self.ledger)
+        offset = ledger.stat().st_size
+        row = json.dumps(self.handbacks()[1]).encode()
+        for suffix in (row[:20], row[20:], b"\n"):
+            with ledger.open("ab") as stream:
+                stream.write(suffix)
+            self.assert_active_cache_matches_uncached()
+            active = json.loads(self.cache_path().read_bytes())["active"]
+            self.assertEqual(active["offset"], ledger.stat().st_size if suffix == b"\n" else offset)
+            self.assertEqual(len(active["rows"]), 2 if suffix == b"\n" else 1)
+
+    def test_outcome_rows_preserve_payloads_and_filter_by_timestamp_per_call(self):
+        history = orch._sibling_module("orch_selection_history")
+        rows = [
+            {"event": "select-receipt", "ts": "2026-11-20T20:00:00Z", "role": "reviewer", "run_id": "item"},
+            {"event": "dispatch-check", "ts": "2026-11-20T20:01:00Z", "role": "reviewer", "effective": "p:m@low"},
+            {"event": "revert", "ts": "2026-11-20T20:02:00Z", "ref": "PR-1", "reason": "regression"},
+            {"event": "quota-sample", "ts": "2026-11-20T20:01:00Z", "pools": {"shared": {"headroom": 30}}},
+        ]
+        self.append_rows(self.archive(1), rows[:1])
+        self.write_rows(rows[1:3])
+        self.assertEqual(history.ranking_rows(orch, self.ledger), list(enumerate(rows[:3])))
+        self.append_rows(self.ledger, rows[3:])
+        since = orch.get_now("2026-11-20T20:01:00Z")
+        self.assertEqual(history.ranking_rows(orch, self.ledger, since=since), list(enumerate(rows))[1:])
+        self.assertEqual(history.ranking_rows(orch, self.ledger), list(enumerate(rows)))
+        self.assert_active_cache_matches_uncached()
 
     def test_cache_version_tracks_summary_rules(self):
         history = orch._sibling_module("orch_selection_history")

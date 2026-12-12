@@ -38,7 +38,10 @@ def suite_cpu():
 NOW = "2026-11-20T21:00:00Z"
 AVAILABLE = "codex:gpt-6.2-sol,claudeAgent:claude-opus-5-5"
 LARGE_LEDGER_SELECT = "select (large ledger)"
+ACTIVE_LEDGER_SELECT = "select (active ledger growth)"
+LEDGER_SELECT_COMMANDS = (LARGE_LEDGER_SELECT, ACTIVE_LEDGER_SELECT)
 LARGE_LEDGER_BUDGET_MS = 300
+LEDGER_USAGE_ROW = json.dumps({"event": "usage", "role": "implementer", "details": "x" * 750}) + "\n"
 
 
 def commands():
@@ -50,6 +53,7 @@ def commands():
         "--help": ["--help"],
         "select": select,
         LARGE_LEDGER_SELECT: select,
+        ACTIVE_LEDGER_SELECT: select,
         "board": ["board", "--plans-dir", ".", *assets, *clock],
         "item": ["item", "plan-items.md", "B", "--state", "queued", *clock],
         "item sync": ["item", "sync", "plan-items.md", *clock],
@@ -95,15 +99,15 @@ def measure_cli(orch, work, home, name, argv):
     return elapsed
 
 
-def write_large_ledger(root):
-    """Create a 200k-row ledger with mature-history proportions and an active tail."""
+def write_large_ledger(root, *, archived=True):
+    """Create a 200k-row ledger with 98.5% usage rows."""
+    segments = (("ledger.jsonl.archive-0000000000000001", 960), ("ledger.jsonl", 40)) if archived else (("ledger.jsonl", 1000),)
     root.mkdir()
     (root / "quota.yaml").write_text("preferences: {}\n", encoding="utf-8")
-    usage = json.dumps({"event": "usage", "role": "implementer", "details": "x" * 750}) + "\n"
-    for segment, attempts in (("ledger.jsonl.archive-0000000000000001", 960), ("ledger.jsonl", 40)):
+    for segment, attempts in segments:
         with (root / segment).open("w", encoding="utf-8") as stream:
             for item in range(attempts):
-                stream.write(usage * 197)
+                stream.write(LEDGER_USAGE_ROW * 197)
                 common = {"ref": f"item-{item}", "repo": "example", "ts": NOW}
                 for row in (
                     {"event": "select", "provider": "codex", "model": "gpt-6.2-sol", "effort": "low", "complexity": "standard"},
@@ -113,22 +117,31 @@ def write_large_ledger(root):
                     stream.write(json.dumps({**common, **row}) + "\n")
 
 
+def append_ledger_usage(root):
+    with (root / "ledger.jsonl").open("a", encoding="utf-8") as stream:
+        stream.write(LEDGER_USAGE_ROW * 2000)
+
+
 def measure(root, runs, base=None, *, sample=measure_sample):
     matrix = commands()
     inputs = root / "tests/fixtures/golden/input"
     trees = [base, root] if base is not None else [root]
     samples = {tree: {name: [] for name in matrix} for tree in trees}
     with tempfile.TemporaryDirectory(prefix="ao-perf-ledger-") as tmp:
-        large_work = {tree: Path(tmp) / str(i) for i, tree in enumerate(trees)}
-        if LARGE_LEDGER_SELECT in matrix:
-            for work in large_work.values():
-                write_large_ledger(work)
+        ledger_work = {}
+        for name in LEDGER_SELECT_COMMANDS:
+            if name in matrix:
+                for index, tree in enumerate(trees):
+                    work = ledger_work[tree, name] = Path(tmp) / f"{name}-{index}"
+                    write_large_ledger(work, archived=name == LARGE_LEDGER_SELECT)
         for round_index in range(runs + 1):
             order = trees if round_index % 2 == 0 else trees[::-1]
             for name, argv in matrix.items():
                 for tree in order:
-                    if name == LARGE_LEDGER_SELECT:
-                        work = large_work[tree]
+                    if name in LEDGER_SELECT_COMMANDS:
+                        work = ledger_work[tree, name]
+                        if round_index and name == ACTIVE_LEDGER_SELECT:
+                            append_ledger_usage(work)
                         elapsed = measure_cli(tree / ENTRY, work, work / "home", name, argv)
                     else:
                         elapsed = sample(tree / ENTRY, inputs, name, argv)
@@ -172,7 +185,7 @@ def load_baseline(path):
 
 
 def command_budget(name, absolute):
-    return LARGE_LEDGER_BUDGET_MS if name == LARGE_LEDGER_SELECT else absolute
+    return LARGE_LEDGER_BUDGET_MS if name in LEDGER_SELECT_COMMANDS else absolute
 
 
 def compare(measured, baseline, tolerance, absolute, out, *, noise=0):

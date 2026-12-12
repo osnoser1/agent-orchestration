@@ -6,18 +6,27 @@ from contextlib import suppress
 from hashlib import sha256
 
 
-_COMMON_FIELDS = ("event", "repo", "ref")
+_COMMON_FIELDS = ("event", "repo", "ref", "ts")
 _FIELDS = {
     "select": ("provider", "model", "effort", "effective", "complexity"),
     "review-round": ("run_id",),
-    "escalate": ("ts", "from"),
-    "complete": ("ts", "outcome", "effective", "run_id", "provider", "model", "effort"),
+    "escalate": ("from",),
+    "complete": ("outcome", "effective", "run_id", "provider", "model", "effort"),
+    # Outcome consumers own these payloads. Keep their evidence intact across schema additions.
+    "select-receipt": None,
+    "dispatch-check": None,
+    "revert": None,
+    "quota-sample": None,
 }
+_ANCHOR_BYTES = 4096
 _EVENT_BYTES = tuple(f'"{event}"'.encode("ascii") for event in _FIELDS)
 
 
-def _parsed_rows(stream):
+def _parsed_rows(stream, pending=None):
     for line in stream:
+        if pending is not None and not line.endswith(b"\n"):
+            pending.append(line)
+            break
         # Validate UTF-8 even on skipped rows so malformed files can use the legacy reader.
         text = None if line.isascii() else line.decode("utf-8")
         if not any(event in line for event in _EVENT_BYTES) and b"\\u" not in line:
@@ -38,18 +47,21 @@ def _is_ranking_event(event):
     return isinstance(event, str) and event in _FIELDS
 
 
-def _summarize(core, stream, summary):
+def _summarize(core, stream, summary, *, pending=None):
     """Keep only the fields needed to replay joins across segment boundaries."""
     complete_outcomes = (*core.HANDBACK_OUTCOMES, *core._ledger.MEASURED_FINISH_OUTCOMES)
-    for row in _parsed_rows(stream):
+    for row in _parsed_rows(stream, pending):
         if not isinstance(row, dict) or not _is_ranking_event(event := row.get("event")):
+            continue
+        fields = _FIELDS[event]
+        if fields is None:
+            summary.append(row)
             continue
         if event != "review-round" and core._entry_role(row) != "implementer":
             continue
         if event == "complete" and row.get("outcome") not in complete_outcomes:
             continue
-        fields = (*_COMMON_FIELDS, *_FIELDS[event])
-        summary.append({key: row[key] for key in fields if key in row})
+        summary.append({key: row[key] for key in (*_COMMON_FIELDS, *fields) if key in row})
 
 
 def _cache_version(core):
@@ -62,7 +74,7 @@ def _read_cache(path, version):
         with open(path, encoding="utf-8") as stream:
             cache = json.load(stream)
         if cache["version"] == version and isinstance(cache["archives"], dict):
-            return cache["archives"]
+            return cache
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
         pass
     return {}
@@ -72,8 +84,8 @@ def _archive_identity(stat):
     return [stat.st_size, stat.st_dev, stat.st_ino, stat.st_mtime_ns]
 
 
-def _cached_rows(entry, identity):
-    if not isinstance(entry, dict) or entry.get("identity") != identity:
+def _cached_rows(entry):
+    if not isinstance(entry, dict):
         return None
     rows = entry.get("rows")
     if isinstance(rows, list) and all(isinstance(row, dict) and _is_ranking_event(row.get("event")) for row in rows):
@@ -83,7 +95,7 @@ def _cached_rows(entry, identity):
 
 def _archive_summary(core, path, previous, summary):
     identity = _archive_identity(os.stat(path))
-    rows = _cached_rows(previous, identity)
+    rows = _cached_rows(previous) if isinstance(previous, dict) and previous.get("identity") == identity else None
     if rows is not None:
         summary.extend(rows)
         return previous
@@ -97,29 +109,97 @@ def _archive_summary(core, path, previous, summary):
     return None
 
 
-def ranking_rows(core, path):
-    """Read the active tail once and reuse immutable archive summaries when available."""
+def _active_identity(stream):
+    stat = os.fstat(stream.fileno())
+    return [*_archive_identity(stat), stat.st_ctime_ns]
+
+
+def _anchor(stream, offset):
+    length = min(_ANCHOR_BYTES, offset)
+    stream.seek(0)
+    head = stream.read(length)
+    stream.seek(offset - length)
+    tail = stream.read(length)
+    return sha256(head + tail).hexdigest()
+
+
+def _resume_offset(stream, previous, identity):
+    old = previous.get("identity")
+    offset = previous.get("offset")
+    if not isinstance(old, list) or len(old) != len(identity) or type(offset) is not int:
+        return None
+    size = identity[0]
+    if type(old[0]) is not int or not 0 <= offset <= old[0] <= size or old[1:3] != identity[1:3]:
+        return None
+    if size == old[0] and old != identity:
+        return None
+    return offset if _anchor(stream, offset) == previous.get("anchor") else None
+
+
+def _active_summary(core, stream, previous, summary):
+    identity = _active_identity(stream)
+    start = len(summary)
+    rows = _cached_rows(previous)
+    offset = _resume_offset(stream, previous, identity) if rows is not None else None
+    if offset is not None:
+        summary.extend(rows)
+        if offset == identity[0]:
+            return previous
+
+    stream.seek(offset or 0)
+    pending = []
+    _summarize(core, stream, summary, pending=pending)
+    next_offset = stream.tell() - sum(map(len, pending))
+    if identity == previous.get("identity") and offset == next_offset:
+        entry = previous
+    else:
+        entry = {
+            "identity": identity,
+            "offset": next_offset,
+            "anchor": _anchor(stream, next_offset),
+            "rows": summary[start:],
+        }
+    if pending:
+        _summarize(core, pending, summary)
+    return entry if _active_identity(stream) == identity else None
+
+
+def _within_window(core, rows, since):
+    if since is None:
+        return list(rows)
+    return [(pos, row) for pos, row in rows if (stamp := core._ts(row)) is not None and stamp >= since]
+
+
+def ranking_rows(core, path, *, since=None):
+    """Read ordered evidence, optionally returning only rows dated at or after since."""
     path = os.path.realpath(path)
     cache_path = path + ".selection-cache.json"
     enabled = os.getenv("AO_LEDGER_CACHE") != "0"
     version = _cache_version(core) if enabled else None
     previous = _read_cache(cache_path, version) if enabled else {}
-    updated, summary = {}, []
+    archives_before = previous.get("archives", {})
+    active_before = previous.get("active")
+    archives_after, summary = {}, []
+    active_after = None
     try:
         with core._ledger._ledger_snapshot(path, binary=True) as (archives, active):
             for archive in archives:
-                entry = _archive_summary(core, archive, previous.get(archive), summary)
+                entry = _archive_summary(core, archive, archives_before.get(archive), summary)
                 if entry is not None:
-                    updated[archive] = entry
+                    archives_after[archive] = entry
             if active is not None:
-                _summarize(core, active, summary)
+                if enabled:
+                    active_after = _active_summary(core, active, active_before if isinstance(active_before, dict) else {}, summary)
+                else:
+                    _summarize(core, active, summary)
     except UnicodeError:
-        return [(pos, row) for pos, row in core._ledger_entries(path) if _is_ranking_event(row.get("event"))]
+        rows = ((pos, row) for pos, row in core._ledger_entries(path) if _is_ranking_event(row.get("event")))
+        return _within_window(core, rows, since)
     except OSError:
         # Keep rows already read, as the general ledger reader does.
-        return list(enumerate(summary))
-    if enabled and updated != previous:
+        return _within_window(core, enumerate(summary), since)
+    if enabled and (active_after is not active_before or archives_after != archives_before):
         with suppress(OSError, ValueError, RecursionError):
-            data = json.dumps({"version": version, "archives": updated}, separators=(",", ":"))
+            data = json.dumps({"version": version, "archives": archives_after, "active": active_after}, separators=(",", ":"))
             core._atomic_text(cache_path, data + "\n", mode=0o600)
-    return list(enumerate(summary))
+    return _within_window(core, enumerate(summary), since)
