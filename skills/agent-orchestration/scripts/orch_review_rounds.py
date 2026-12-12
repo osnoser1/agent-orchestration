@@ -228,6 +228,16 @@ def _rebase_review_range(core, value, row, earlier, *, flag="--rebase-from"):
     return {"scope": "range-diff", "old_base": old_base, "old_head": old_head}
 
 
+def _review_history_context(core, path, aliases, record, now, catalog, assets, command_args, emit):
+    """Return the implementer context, or warn and return none so the review row is still written."""
+    try:
+        return core._sibling_module("orch_outcomes").review_context(core, path, aliases, record, now, catalog, assets)
+    except Exception:
+        command = core._orch_command(command_args, "ledger-check", "--ledger", path, preserve=("assets",))
+        emit(f"advisory: implementer history context unavailable. Run {command}")
+        return {}
+
+
 def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, rebase_from, merge_from, catalog, assets, options,
                    command_args, retry):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
@@ -282,13 +292,8 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
         effective = dict(previous) if previous and added else {**previous, **record}
         if event == "review-round":
             if not previous:
-                try:
-                    context = core._sibling_module("orch_outcomes").review_context(core, path, aliases, record, now, catalog, assets)
-                except Exception:
-                    command = core._orch_command(command_args, "ledger-check", "--ledger", path, preserve=("assets",))
-                    ci_lines.append(f"advisory: implementer history context unavailable. Run {command}")
-                else:
-                    effective.update(context)
+                effective.update(_review_history_context(core, path, aliases, record, now, catalog, assets, command_args,
+                                                         ci_lines.append))
             implementer_runs = (_review_author_runs(core, path, record["ref"], names, aliases, strict=True)
                                 if explicit or _has_range_diff(effective) else set())
             if explicit and run_id in implementer_runs:
