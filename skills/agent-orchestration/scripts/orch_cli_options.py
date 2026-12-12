@@ -134,6 +134,7 @@ def _followup_and_log_options(core, n, p):
         operation.add_argument("--add", action="store_true")
         operation.add_argument("--done")
         p.add_argument("--entry", metavar="ID", help="entry ID printed for an ambiguous ref")
+        p.add_argument("--plans-dir", help="plan files (default: plans/ next to assets.yaml)")
         operation.add_argument("--rekey", metavar="OLD_REF", help="move follow-ups to --ref NEW_REF")
         operation.add_argument("--stale", action="store_true", help="list stale follow-ups")
         operation.add_argument("--expire", action="store_true", help="archive stale follow-ups")
@@ -356,6 +357,15 @@ def _failure_and_item_options(core, n, p):
 
 
 def _plan_and_snapshot_options(core, n, p):
+    if n in ("pause", "resume"):
+        p.add_argument("--plan", required=True, help="plan file or slug")
+        scope = p.add_mutually_exclusive_group()
+        scope.add_argument("--item", help="item ID or title")
+        scope.add_argument("--ref", help="work or forge ref")
+        p.add_argument("--plans-dir", help="plan files (default: plans/ next to assets.yaml)")
+        if n == "pause":
+            p.add_argument("--reason", required=True, help="reason for the indefinite hold")
+            p.add_argument("--available", help="model discovery for listing due follow-ups")
     if n == "plan":
         p.add_argument("operation", choices=("close", "reopen"))
         p.add_argument("plan", help="plan file or slug")

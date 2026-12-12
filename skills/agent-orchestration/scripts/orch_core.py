@@ -32,6 +32,7 @@
   orch.py policy    [--repo DIR] [--check | --context-tokens N] [--catalog F] [--assets F]
   orch.py item      <plan> <id-or-title> [--state STATE] | item sync <plan> [--apply] | item handoff <plan>
   orch.py decide    <plan> <id> "<decision>" [--source THREAD]
+  orch.py pause|resume --plan PLAN [--item ID | --ref REF] (--reason TEXT for pause)
   orch.py plan      close <plan> --note TEXT | plan reopen <plan> | orch.py plan-check <plan.md> [--max-lines N] [--max-kb N]
   orch.py ledger-check [--repo NAME] [--repo-dir DIR] [--migrate] [--plans-dir DIR] [--ledger F] [--assets F] [--now ISO]
   orch.py retro-check --repo NAME [--dispatch ITEM | --file GROUP --claim ID [--rows N,... --severity P0..P3 | --issue REF | --release]]
@@ -92,6 +93,7 @@ globals().update(_compat)
 # Assign names used in this module explicitly so Ruff can resolve them statically.
 DEFAULT_EXHAUSTED_THRESHOLD = _compat["DEFAULT_EXHAUSTED_THRESHOLD"]
 EFFORT_ORDER = _compat["EFFORT_ORDER"]
+PauseStateError = _compat["PauseStateError"]
 _AssetsChoiceError = _compat["_AssetsChoiceError"]
 _AssetsProviderLayoutError = _compat["_AssetsProviderLayoutError"]
 _AssetsReadError = _compat["_AssetsReadError"]
@@ -120,6 +122,8 @@ exhaust = _compat["exhaust"]
 failure_cmd = _compat["failure_cmd"]
 followups_cmd = _compat["followups_cmd"]
 history_cmd = _compat["history_cmd"]
+pause_cmd = _compat["pause_cmd"]
+work_hold = _compat["work_hold"]
 item_cmd = _compat["item_cmd"]
 land_check_cmd = _compat["land_check_cmd"]
 launch_cmd = _compat["launch_cmd"]
@@ -528,6 +532,12 @@ def _safe_path(p):
     return os.path.basename(full.rstrip(os.sep)) or "?"
 
 
+def _invalid_pause_state(exc):
+    print(f"error: cannot check owner pause scope in {exc.path!r}")
+    _action("${EDITOR:-vi} " + shlex.quote(exc.path))
+    return 1
+
+
 def main():
     global _CURRENT_HARNESS
     try:
@@ -538,14 +548,22 @@ def main():
         help_command = shlex.join(["python3", os.path.join(HERE, "orch.py"), command, "--help"])
         print(f"error: 1 problem(s); action: supply a non-empty path to {flag}; see {help_command}")
         return 1
-    if bad := _expand_available(a):
+    if a.cmd in ("select", "defer"):
+        _begin(a)
+        try:
+            if hold := work_hold(a, a.assets or def_assets(), ref=a.ref):
+                _action(hold)
+                return 0
+        except PauseStateError as exc:
+            return _invalid_pause_state(exc)
+    if a.cmd != "pause" and (bad := _expand_available(a)):
         print(f"error: --available file {_show_entry(bad)}" + ("" if bad.endswith(")") else " is not readable"))
         print(f"error: 1 problem(s); action: fix --available (comma-separated <provider>:<model-id> pairs, or @<readable file>) and rerun {a.cmd}")
         return 1
     _CURRENT_HARNESS = _harness_config().detect_harness(a.current_harness, os.environ,
                                                         getattr(a, "capabilities_discovery", False))
     a.discovery_supplied = (available := _opt_str(a, "available")) is not None
-    if available is not None:
+    if available is not None and a.cmd != "pause":
         ap = _opt_str(a, "assets") or def_assets()
         try:
             with _dispatch_launch_module._launch_assets_guard(_core_globals, a):
@@ -591,6 +609,8 @@ def main():
         "item": item_cmd,
         "decide": decide_cmd,
         "plan": plan_cmd,
+        "pause": pause_cmd,
+        "resume": pause_cmd,
         "plan-check": plan_check_cmd,
         "ledger-check": ledger_check_cmd,
         "retro-check": retro_check_cmd,
@@ -606,6 +626,8 @@ def main():
     try:
         with _dispatch_launch_module._launch_assets_guard(_core_globals, a):
             return handler(a)
+    except PauseStateError as exc:
+        return _invalid_pause_state(exc)
     except _sibling_module("orch_policy").PolicyReadError as exc:
         _action("hold; run " + shlex.join(["orch.py", "policy", "--check", "--repo-dir", str(exc)]) + " and repair the policy")
         return 1

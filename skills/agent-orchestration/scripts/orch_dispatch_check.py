@@ -260,6 +260,9 @@ def _dispatch_result(core, *, a, ap, assets, now, check, ref, request=None, repo
 def dispatch_check_cmd(core, a):
     core._begin(a)
     ap = a.assets or core.def_assets()
+    if hold := core.work_hold(a, ap, ref=a.ref):
+        core._action(hold)
+        return 0
     assets, now = core._assets_at(ap), core.get_now(a.now)
     try:
         if not a.ref.strip() or not a.ref.isprintable():

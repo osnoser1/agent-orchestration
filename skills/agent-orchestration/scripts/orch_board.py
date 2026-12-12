@@ -5,7 +5,8 @@ import json
 import os
 import re
 import shlex
-from contextlib import suppress
+import sys
+from contextlib import contextmanager, nullcontext, suppress
 from datetime import datetime, timezone
 from typing import NamedTuple
 
@@ -26,16 +27,23 @@ def _plan_status(core, plan, snapshot, options, now, states):
     updated = plan["updated"] if plan["span"] else core._ts({"ts": snapshot.get("updated_at")}) or plan["updated"]
     age = max(0, (now - updated).total_seconds())
     lagging, incomplete = core._lagging_rows(plan, states)
-    lag_ids = {row["id"] for row in lagging}
-    active = threads or (plan["span"] and (not rows or any(
-        row["needs"] or core._state_kind(row["state"], options) != "done" for row in rows)))
+    for row in rows:
+        if hold := core.plan_hold(plan, ref=row["id"]):
+            row["hold"] = hold
+    active = any(not core.plan_hold(plan, ref=t["ref"], thread=t["id"]) for t in threads) or (
+        plan["span"] and not core.plan_hold(plan) and (not rows or any(
+            "hold" not in row and (row["needs"] or core._state_kind(row["state"], options) != "done") for row in rows)))
+    lag_ids = {row["id"] for row in lagging if "hold" not in row}
     for row in rows:
         row["lagging"] = row["id"] in lag_ids
         row["effective_state"] = options["state_prefixes"]["done"][0] if row["lagging"] else row["state"]
     core._project_items(rows, options)
+    for row in rows:
+        if "hold" in row:
+            row["readiness"] = "blocked"
     return {"rows": rows, "threads": threads, "last_updated_at": updated.isoformat(timespec="seconds"),
             "age_hours": round(age / 3600, 2), "stale": bool(active) and age >= options["stale_hours"] * 3600,
-            "lag_count": len(lagging), "forge_incomplete": incomplete, "owning_thread": core._owning_thread(plan, snapshot, options["thread_id_max_chars"])}
+            "lag_count": len(lag_ids), "holds": core.plan_holds(plan), "forge_incomplete": incomplete, "owning_thread": core._owning_thread(plan, snapshot, options["thread_id_max_chars"])}
 
 
 def _plan_refresh_reason(core, plan, snapshot, options, ap, now):
@@ -102,16 +110,22 @@ def _nudge_candidates(core, a, pdir, plans, day):
 _BOARD_NUDGE_NOTE = "board nudge state unreadable; repair it before claiming nudges"
 
 
-def _read_nudge_days(core, path):
+def _read_board_state(core, path):
     try:
         state = core._read_json(path)
     except FileNotFoundError:
-        return {}
+        return {"days": {}}
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"repair invalid JSON in {path}: {exc}") from exc
     days = state.get("days") if isinstance(state, dict) else None
     if not isinstance(days, dict) or any(not isinstance(day, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", day)
                                          for day in days.values()):
-        raise ValueError("invalid board nudge state")
-    return days
+        raise ValueError(f"repair invalid days value {days!r} in {path}")
+    return state
+
+
+def _read_nudge_days(core, path):
+    return _read_board_state(core, path)["days"]
 
 
 def _board_nudges(core, nudges, day, pdir, claim, line_limit, quality_ledger=None, now=None, plans=None):
@@ -132,17 +146,73 @@ def _board_nudges(core, nudges, day, pdir, claim, line_limit, quality_ledger=Non
             days, note = {}, _BOARD_NUDGE_NOTE
         return (*unclaimed(days), note)
     with core._file_lock(path + ".lock"):
-        days = _read_nudge_days(core, path)
+        state = _read_board_state(core, path)
+        days = state["days"]
         emitted, extra = unclaimed(days)
         note = None
         if emitted:
-            core._atomic_text(path, json.dumps({"days": {**days, **dict.fromkeys(emitted, day)}}) + "\n")
+            days.update(dict.fromkeys(emitted, day))
+            core._atomic_text(path, json.dumps(state) + "\n")
             if quality_ledger:
                 claims = [(name, plans[name]["owning_thread"], {"reason": "lag" if plans[name]["lag_count"] else "stale"})
                           for name in emitted]
                 rows = core._quality_claim_rows(path, "board-nudge", claims, now, day)
                 note = core._append_quality_claims(quality_ledger, rows.values())
         return emitted, extra, note
+
+
+@contextmanager
+def _deliver_owner_questions(core, a, pdir, view, now, hours, *, complete, limit):
+    pending = [(name, row) for name, row in view.rows
+               if row["group"] == "needs-owner" and (name, row["id"]) not in view.answers]
+    path = os.path.join(pdir, _NUDGE_STATE)
+    with core._file_lock(path + ".lock"):
+        state = _read_board_state(core, path)
+        deliveries = state.get("owner_questions", {})
+        if not isinstance(deliveries, dict):
+            raise ValueError(f"repair invalid owner_questions value {deliveries!r} in {path}")
+        previous = deliveries.get(a.mine, {})
+        if not isinstance(previous, dict):
+            raise ValueError(f"repair invalid owner_questions entry {previous!r} for {a.mine!r} in {path}")
+        current = {} if complete else previous.copy()
+        due, unchanged = [], 0
+        for name, row in pending:
+            key = json.dumps([name, row["id"]])
+            if "hold" in row:
+                if key in previous:
+                    current[key] = previous[key]
+                continue
+            question = [row["decision"], row["state"]]
+            if row.get("asked_at") or row.get("decisions"):
+                question.extend((row.get("asked_at"), row.get("decisions")))
+            fingerprint = hashlib.sha256(json.dumps(question).encode()).hexdigest()
+            entry = previous.get(key)
+            stamp = core._ts({"ts": entry.get("ts")}, require_offset=True) if isinstance(entry, dict) else None
+            if key in previous and (not stamp or not re.fullmatch(r"[0-9a-f]{64}", str(entry.get("fingerprint")))):
+                raise ValueError(f"repair invalid delivery value {entry!r} for {key} in {path}")
+            if stamp and entry["fingerprint"] == fingerprint and 0 <= (now - stamp).total_seconds() / 3600 < hours:
+                row["owner_question_reported"] = True
+                unchanged += 1
+                current[key] = entry
+            else:
+                row["owner_question_due"] = True
+                due.append((key, fingerprint))
+                if key in previous:
+                    current[key] = entry
+        # Questions are printed first. A compact board can only deliver the ones it shows.
+        for key, fingerprint in due[:limit]:
+            current[key] = {"fingerprint": fingerprint, "ts": now.isoformat()}
+        def record_delivery():
+            if current == previous:
+                return
+            if current:
+                deliveries[a.mine] = current
+            else:
+                deliveries.pop(a.mine)
+            state["owner_questions"] = deliveries
+            core._atomic_text(path, json.dumps(state) + "\n")
+
+        yield len(due), unchanged, record_delivery
 
 
 def _board_conversations(core, pdir, plans, notes, options):
@@ -159,7 +229,7 @@ def _board_conversations(core, pdir, plans, notes, options):
             if kind not in core._CONVERSATION_ALERTS:
                 raise ValueError("invalid conversation classification")
             row = active.get(plan, {}).get(item)
-            if row is not None and tid in (row["threads"] or [None]):
+            if row is not None and "hold" not in row and tid in (row["threads"] or [None]):
                 assigned = row["thread_harnesses"].get(tid)
                 if (kind == "not open" and assigned != alert.get("harness")) or (
                         assigned and alert.get("harness") and assigned != alert["harness"]):
@@ -197,7 +267,9 @@ def _board_item_json(core, row, keys, path):
     data = {**{k: row[k] for k in keys}, "needs_owner": row["needs"], "updated_at": row["updated"] or None}
     if row["thread_harnesses"]:
         data["thread_harnesses"] = row["thread_harnesses"]
-    if row["group"] == "needs-owner":
+    if "hold" in row:
+        data["hold"] = row["hold"]
+    if row["group"] == "needs-owner" and "hold" not in row:
         data["plan_path"] = path
         data["decision_plans"] = row["decision_plans"]
         if "reuse_decision" in row:
@@ -215,12 +287,13 @@ def _board_json(core, pdir, plans, nudges, skipped, unreadable, n_owner, options
                  "group", "lagging", "readiness", "blockers", "threads")
     plan_keys = ("plan", "has_items", "last_updated_at", "age_hours", "stale", "lag_count", "owning_thread", "forge_incomplete")
     return {
-        "plans_dir": core._safe_path(pdir), "skipped": skipped, "unreadable": unreadable, "needs_owner": n_owner,
+        "plans_dir": core._safe_path(pdir), "skipped": skipped, "unreadable": list(unreadable), "needs_owner": n_owner,
         "stale_plans": [p["plan"] for p in plans.values() if p["stale"]],
         "language": options["language"], "decision": decision,
         "notes": notes,
         "plans": [
             {**{k: p[k] for k in plan_keys}, "nudge": nudges.get(p["plan"]),
+             **({"holds": p["holds"]} if p["holds"] else {}),
              "items": [_board_item_json(core, row, item_keys, p["path"]) for row in p["rows"]],
              "threads": [{k: t[k] for k in ("id", "ref", "role", "state", "surface", "surface_rule") if k in t}
                          for t in p["threads"]]}
@@ -317,9 +390,9 @@ def _skill_version_notes(core, a, pdir, tracked):
             raise ValueError("invalid skill versions")
         previous = versions.get(a.mine)
         if previous is not None and not _version_tuple(previous):
-            raise ValueError("repair the version acknowledgement for this conversation")
+            raise ValueError(f"repair invalid version acknowledgement {previous!r} for {a.mine!r}")
         if a.ack_version and a.ack_version != version:
-            raise ValueError(f"acknowledge installed version {version}")
+            raise ValueError(f"cannot acknowledge {a.ack_version!r}; acknowledge installed version {version}")
         if a.ack_version or previous is None:
             previous = version if a.ack_version else baseline
         updates = [entries[entry] for entry in sorted(entries, key=_version_tuple, reverse=True)
@@ -343,12 +416,14 @@ def _board_records(core, a, pdir, options):
         names = os.listdir(pdir)
     except OSError:
         names = None
-    records, skipped, unreadable = {}, 0, []
+    records, skipped, unreadable = {}, 0, {}
     for n, path, snapshot_path in core._board_paths(pdir, names):
+        source = path or snapshot_path
         try:
-            plan = core._read_plan(path) if path else None
+            plan = core.read_pause_plan(path) if path else None
             if plan and plan["closed"]:
                 continue
+            source = snapshot_path or path
             snapshot = core._read_snapshot(snapshot_path) if snapshot_path else {}
             if not plan or not plan["span"]:
                 if not snapshot_path:  # Briefs and notes share the folder.
@@ -356,8 +431,8 @@ def _board_records(core, a, pdir, options):
                     continue
                 plan = {"layout": None, "span": None,
                         "updated": datetime.fromtimestamp(os.path.getmtime(snapshot_path), timezone.utc)}
-        except (OSError, ValueError):
-            unreadable.append(n)
+        except (OSError, ValueError, core.PauseStateError):
+            unreadable[n] = source
             continue
         if a.mine is None or core._owning_thread(plan, snapshot, options["thread_id_max_chars"]) == a.mine:
             records[n] = plan, snapshot
@@ -385,7 +460,7 @@ def _project_board(core, a, pdir, *, records, options, ap, now, unreadable):
                  "needs_table": bool(plan["span"] and plan["layout"] is None),
                  **_plan_status(core, plan, snapshot, options, now, states)} for n, (plan, snapshot) in records.items()}
     rows = [(n, row) for n, plan in plans.items() for row in plan["rows"]]
-    pending = [(name, row) for name, row in rows if row["group"] == "needs-owner"]
+    pending = [(name, row) for name, row in rows if row["group"] == "needs-owner" and "hold" not in row]
     answers, earlier_answers = {}, {}
     if pending:
         index = core._decision_rows(pdir, options, *(p for p, _ in records.values() if p.get("path")))
@@ -405,13 +480,12 @@ def _project_board(core, a, pdir, *, records, options, ap, now, unreadable):
                 row["earlier_decision"] = earlier.date().isoformat()
                 earlier_answers.setdefault(earlier.date(), []).append((name, row["id"]))
     close_due = [name for name, plan in plans.items()
-                 if _plan_close_due(core, records[name][0], plan["rows"], options, now)]
-    no_table = [p["plan"] for p in plans.values() if p["needs_table"]]
+                 if not plan["holds"] and _plan_close_due(core, records[name][0], plan["rows"], options, now)]
+    no_table = [p["plan"] for p in plans.values() if p["needs_table"] and not p["holds"]]
     n_bad = sum(1 for _, row in rows if row["needs"] is None)
     fixes = ([f"add an Items table to {len(no_table)} plan(s)"] if no_table else []) + ([f"fix {n_bad} Needs owner cell(s)"] if n_bad else [])
     n_owner = len(pending) - len(answers)
     parts = (["reuse decision(s) via the listed decide commands before asking the owner"] if answers else []) + (
-        [f"bring the {n_owner} owner decision(s) to the owner, one line each (SKILL.md Step 7)"] if n_owner else []) + (
         [f"restore read access to {len(unreadable)} plan file(s) (the board is partial), then rerun board"] if unreadable else []) + (
         [f"{' and '.join(fixes)} ({core._ITEMS_TABLE_REF})"] if fixes else [])
     if close_due:
@@ -427,6 +501,8 @@ def _export_board(core, a, pdir, *, view, records, assets, ap, nudges, skipped, 
     for name, plan in view.plans.items():
         repo = core._alias_repo(records[name][1].get("repo"), aliases)
         for thread in plan["threads"]:
+            if core.plan_hold(records[name][0], ref=thread["ref"], thread=thread["id"]):
+                continue
             key = repo, core._clean_ref(thread["ref"]), thread["role"]
             threads.setdefault(key, []).append(thread)
     if threads:
@@ -464,7 +540,8 @@ def _export_board(core, a, pdir, *, view, records, assets, ap, nudges, skipped, 
                 raise OSError("target overlaps plan state")
             core._atomic_text(target, rendered)
         except OSError:
-            print("error: 1 problem(s); action: restore plan access and pass a writable board --publish file")
+            print("error: 1 problem(s); action: restore plan access and pass a writable board --publish file"
+                  f" (got {core._shown(publish, 120)!r})")
             return 1
     if a.json:
         print(rendered, end="")
@@ -475,17 +552,23 @@ def _board_row_lines(core, view, cell, unreadable):
     def owner(row):
         if "reuse_decision" in row:
             return "answer available, " + cell(row["reuse_decision"])
+        if row.get("owner_question_reported"):
+            return "yes, already reported" + (f": {cell(row['decision'])}" if core._FULL else "")
         if row["needs"]:
             return "yes, " + cell(row["decision"])
         return "no" if row["needs"] is False else f"? ({cell(row['problem'])})"
 
     lines = []
-    for pl, r in sorted(view.rows, key=lambda x: x[1]["group"] != "needs-owner"):
+    for pl, r in sorted(view.rows, key=lambda item: (
+        not item[1].get("owner_question_due"), item[1]["group"] != "needs-owner",
+    )):
         line = (f"{cell(pl)}: {cell(r['item'])} | {cell(r['state'])} | {cell(r['ref'])} | needs owner: {owner(r)}"
                 f" | {cell(r['id'])}: {r['group']}, {r['readiness']}"
                 + (" (forge done)" if r["lagging"] else "")
                 + (f" ({cell(r['blockers'][0])})" if r["blockers"] and r["group"] != "needs-owner" else ""))
-        if r["group"] == "needs-owner":
+        if "hold" in r:
+            line += " | paused"
+        elif r["group"] == "needs-owner":
             route = f" | plan {shlex.quote(view.plans[pl]['path'])} | item {r['id']}"
             if not core._FULL and len(line + route) > core.PLAN_LINE_MAX:
                 if len(route) > core.PLAN_LINE_MAX - 80:
@@ -511,7 +594,8 @@ def _board_row_lines(core, view, cell, unreadable):
                     line = core._shown(line, core.PLAN_LINE_MAX - len(answer))
                 line += answer
         lines.append(line)
-    lines += [f"{cell(pl)}: unreadable plan file" for pl in unreadable] + [f"{cell(pl)}: no Items table in Current state" for pl in view.no_table]
+    lines += [f"{cell(pl)}: unreadable plan file ({cell(core._safe_path(path))})" for pl, path in unreadable.items()]
+    lines += [f"{cell(pl)}: no Items table in Current state" for pl in view.no_table]
     lines += [f"{cell(p['plan'])}: {cell(t['id'])} | {t['role']} | {cell(t['state'])} | {cell(t['ref'])}"
               for p in view.plans.values() for t in p["threads"]]
     return lines
@@ -559,6 +643,22 @@ def _print_board(core, a, pdir, *, view, unreadable, version_notes, version_ack,
         print(core._more(extra))
     print(decision)
     return 0
+
+
+def _board_decision(core, pdir, view, names, *, acknowledged, due, unchanged):
+    if names is None:
+        return f"ok: no plans folder at {core._shown(core._safe_path(pdir), 120)}; pass --plans-dir"
+    if due:
+        view.parts.insert(bool(view.answers),
+                          f"bring the {due} owner decision(s) to the owner, one line each (SKILL.md Step 7)")
+    view.parts[:0] = list(dict.fromkeys(hold for plan in view.plans.values() for hold in plan["holds"]))
+    if view.parts:
+        return "action: " + "; ".join(view.parts)
+    if acknowledged:
+        return f"action: none; version acknowledged, {unchanged} unchanged owner decision(s) already reported"
+    if unchanged:
+        return f"ok: {unchanged} unchanged owner decision(s) already reported"
+    return f"ok: {len(view.rows)} item(s) across {len(view.plans)} plan(s); none needs the owner"
 
 
 def board_cmd(core, a):
@@ -611,23 +711,46 @@ def board_cmd(core, a):
         recover = core._orch_command(a, "board", "--full", *board_flags, preserve=board_filters)
         view.parts.append("confirm current worker status and follow the listed recovery steps" if core._FULL and not a.json
                      else "show the recovery steps with " + recover)
-    if names is None:
-        decision = f"ok: no plans folder at {core._shown(core._safe_path(pdir), 120)}; pass --plans-dir"
-    elif view.parts:
-        decision = "action: " + "; ".join(view.parts)
-    else:
-        decision = f"ok: {len(view.rows)} item(s) across {len(view.plans)} plan(s); none needs the owner"
-    if hidden := _board_model_labels(core, a, ap, assets):
-        for _, row in view.rows:
-            for key in ("item", "title", "state", "effective_state", "note", "decision", "problem"):
-                if isinstance(row.get(key), str):
-                    row[key] = hidden.sub("[unavailable in this harness]", row[key])
-    if a.json or publish:
-        result = _export_board(core, a, pdir, view=view, records=records, assets=assets, ap=ap, nudges=nudges,
-                               skipped=skipped, unreadable=unreadable, options=options, decision=decision,
-                               notes=notes, alerts=alerts, publish=publish, names=names)
-        if result is not None:
+    return _output_board(
+        core, a, pdir, view=view, names=names, unreadable=unreadable, now=now, options=options, limit=limit,
+        publish=publish, ap=ap, assets=assets, records=records, nudges=nudges, skipped=skipped,
+        notes=notes, alerts=alerts, extra=extra, version_notes=version_notes, version_ack=version_ack)
+
+
+def _output_board(core, a, pdir, *, view, names, unreadable, now, options, limit, publish, ap, assets,
+                  records, nudges, skipped, notes, alerts, extra, version_notes, version_ack):
+    deliveries = nullcontext((view.n_owner, 0, None))
+    if a.mine and names is not None and (a.ack_version or not (a.json or publish)):
+        deliveries = _deliver_owner_questions(
+            core, a, pdir, view, now, options["owner_question_reminder_hours"], complete=not unreadable, limit=limit)
+    try:
+        with deliveries as (due, unchanged, record_delivery):
+            decision = _board_decision(core, pdir, view, names, acknowledged=a.ack_version,
+                                       due=due, unchanged=unchanged)
+            if hidden := _board_model_labels(core, a, ap, assets):
+                for _, row in view.rows:
+                    for key in ("item", "title", "state", "effective_state", "note", "decision", "problem"):
+                        if isinstance(row.get(key), str):
+                            row[key] = hidden.sub("[unavailable in this harness]", row[key])
+            result = None
+            if a.json or publish:
+                result = _export_board(
+                    core, a, pdir, view=view, records=records, assets=assets, ap=ap, nudges=nudges,
+                    skipped=skipped, unreadable=unreadable, options=options, decision=decision,
+                    notes=notes, alerts=alerts, publish=publish, names=names)
+            if result is None:
+                result = _print_board(
+                    core, a, pdir, view=view, unreadable=unreadable, version_notes=version_notes,
+                    version_ack=version_ack, alerts=alerts, now=now, notes=notes, nudges=nudges,
+                    extra=extra, decision=decision)
+            if result == 0 and record_delivery:
+                sys.stdout.flush()
+                try:
+                    record_delivery()
+                except OSError as exc:
+                    print(f"error: could not record owner question delivery: {exc}", file=sys.stderr)
+                    return 1
             return result
-    return _print_board(core, a, pdir, view=view, unreadable=unreadable, version_notes=version_notes,
-                        version_ack=version_ack, alerts=alerts, now=now, notes=notes, nudges=nudges, extra=extra,
-                        decision=decision)
+    except (OSError, ValueError) as exc:
+        core._action(str(exc) if isinstance(exc, ValueError) else f"restore access to {exc.filename or pdir!r}")
+        return 1

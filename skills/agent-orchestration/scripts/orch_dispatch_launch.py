@@ -654,6 +654,11 @@ def launch_cmd(core, a):
     plan_path = None
     if parsed["plan"]:
         plan_path = _launch_plan_path(a.spec, parsed["plan"])
+    if hold := core.work_hold(a, ap, path=plan_path, ref=core.norm(parsed["title"])[:48].strip("-"), thread=resume):
+        _cleanup_stale_payload(out_path)
+        core._action(hold)
+        return 0
+    if plan_path:
         if not core._check_managed_plan(a, plan_path, ap, parsed["multi_item"], stale_payload=out_path):
             return 1
     repo_dir = _launch_repo_dir(a.spec, parsed["repo"])

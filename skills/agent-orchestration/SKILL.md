@@ -4,7 +4,7 @@ description: Orchestrate coding work across subagents and models by complexity, 
 license: MIT
 compatibility: Any harness with subagents. Optional helper script requires Python 3.9+ (stdlib only).
 metadata:
-  version: "0.75.1"
+  version: "0.76.0"
 ---
 
 # Agent orchestration
@@ -27,7 +27,7 @@ Score the rubric in `references/selection.md` and run `scripts/orch.py classify`
 *Done when*: rubric (plus coordination score when an orchestrator conversation is planned), complexity, risk, tier, strength/family, tools, surface, and batch order are stated before model selection.
 
 ## 3. Choose model + effort
-Run `scripts/orch.py select` (`--role implementer|reviewer|orchestrator`) and follow its final `action:` line. Models a plan names ahead are tentative: run this step for each role when its step starts, after a fresh `probe`. Branches: unavailable preferred or tier-meeting model → `references/fallbacks.md`; a user hold or `select`/`defer` hold or step queue → `references/supervision.md` (Deferred launch); reviewer → `references/review.md`; orchestrator → `references/orchestrator.md`. Apply model `quirks` (`catalog.yaml`, `references/harnesses.md`) and clear any Step 7 gate before dispatch. Use the [selection receipt](references/improvement.md#decision-ledger-scriptsorchpy-log).
+Run `scripts/orch.py select` (`--role implementer|reviewer|orchestrator`) and follow its final `action:` line. Models a plan names ahead are tentative: run this step for each role when its step starts, after a fresh `probe`. Branches: unavailable preferred or tier-meeting model → `references/fallbacks.md`; hold or step queue → `references/supervision.md` (Deferred launch); reviewer → `references/review.md`; orchestrator → `references/orchestrator.md`. Apply model `quirks` (`catalog.yaml`, `references/harnesses.md`) and clear any Step 7 gate before dispatch. Use the [selection receipt](references/improvement.md#decision-ledger-scriptsorchpy-log).
 
 *Done when*: a primary `provider / model @ effort` (or staged Phase 1 + Phase 2 target), delegation surface, and (for reviewed work) a reviewer from `references/review.md` are selected at step start (held only when `select` says hold or ask, or the user holds work) with quirks noted and logged.
 
@@ -66,7 +66,7 @@ Execute routine choices yourself: in-place model switches, staged Phase 1 launch
 
 **Reporting to the user** uses one line per event to say what finished, what is next, and what the user must decide. Use `OWNER_LANGUAGE` for all owner-facing text, including interim notes, and restate it after compaction or handoff. Run `scripts/orch.py report --event <id> --kind <kind>` and follow its `action:` line. Apply the [acknowledgment rule](references/brief-template.md) when reporting. Name each change, then its PR or issue number. For user-visible copy or behavior, give its surface, trigger, and any relevant limits on effects such as blocking, navigation, or forced updates. Use `orch.py history` for model questions and `orch.py board` for open work and owner decisions. Keep model details in the report unless the owner asks or needs them to decide.
 
-**Owner decisions**. [Record and route answers](references/supervision.md#owner-decisions) from any thread in the same turn. Check before re-asking.
+**Owner decisions**. [Persist an indefinite pause](references/supervision.md#owner-pause). [Record and route answers](references/supervision.md#owner-decisions) from any thread in the same turn. Check before re-asking.
 
 Update your plan with `orch.py item` at each state change. Apply [lifecycle events](references/supervision.md#completion-notices) and collect the batch receipt. Run or schedule [tick](references/supervision.md#supervision-loop).
 
