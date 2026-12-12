@@ -115,6 +115,15 @@
         "dispatch-check": [
           {"orch": ["dispatch-check", "--harness", "t3", "--ref", "api", "--expected", "pool-b:engine-b@high,default", "--observed", "dispatch-observation.json", "--catalog", "catalog.yaml"], "response": "action: none; dispatch verified"}
         ],
+        "legacy-selection-dispatch": [
+          {"orch": ["select", "--ref", "api", "--complexity", "hard", "--risk", "medium", "--available", "pool-b:engine-b", "--assets", "pools.yaml", "--catalog", "catalog.yaml"], "response": "action: dispatch pool-b/engine-b @ high (service_tier=default) now; choose the reviewer when its step starts"},
+          {"orch": ["log", "--event", "select", "--ref", "api", "--complexity", "hard", "--risk", "medium", "--provider", "pool-b", "--model", "engine-b", "--effort", "high", "--repo", "example", "--assets", "pools.yaml"], "response": "logged select (example) -> <cwd>/ledger.jsonl"},
+          {"orch": ["dispatch-check", "--expected", "pool-b:engine-b@high", "--harness", "t3", "--ref", "api", "--observed", "dispatch-observation.json", "--assets", "pools.yaml", "--catalog", "catalog.yaml"], "response": "action: none; dispatch verified"}
+        ],
+        "selection-receipt-dispatch": [
+          {"orch": ["select", "--run-id", "api-selection", "--ref", "api", "--complexity", "hard", "--risk", "medium", "--available", "pool-b:engine-b", "--assets", "pools.yaml", "--catalog", "catalog.yaml"], "response": "action: dispatch pool-b/engine-b @ high (service_tier=default) now; choose the reviewer when its step starts; bind its run with orch.py dispatch-check --selection api-selection ..."},
+          {"orch": ["dispatch-check", "--selection", "api-selection", "--harness", "t3", "--ref", "api", "--observed", "dispatch-observation.json", "--assets", "pools.yaml", "--catalog", "catalog.yaml"], "response": "action: none; dispatch verified"}
+        ],
         "slower-dispatch": [
           {"orch": ["dispatch-check", "--ref", "api", "--expected", "pool-b:engine-b@high,fast", "--provider", "pool-b", "--model", "engine-b", "--effort", "high", "--service-tier", "default", "--assets", "tier-grant.yaml"], "response": "action: none; dispatch verified"}
         ],

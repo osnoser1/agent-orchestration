@@ -34,7 +34,7 @@ SURFACE_DEFAULTS = {
 PREFERENCE_KEYS = (
     "surface.orchestrator_min_phases", "surface.orchestrator_min_children", "surface.orchestrator_min_hours",
     "surface.delegate_high_risk", "surface.orchestrator_on_stacked", "surface.orchestrator_on_other_repo", "surface.orchestrator_on_owner_steers",
-    "approved_emergency", "approved_fast", "approvals.reset_drop_margin", "below_tier", "design_checkpoints", "dispatch.verify", "escalation.findings", "escalation.max",
+    "approved_emergency", "approved_fast", "approvals.reset_drop_margin", "below_tier", "design_checkpoints", "dispatch.verify", "selection.receipt_ttl_hours", "escalation.findings", "escalation.max",
     "context.refresh_tokens", "context.refresh_percent", "exhausted_threshold", "implementer_family", "land_hold_hours", "low_threshold", "new_conversations",
     "orchestrator.ladder", "orchestrator.max_effort", "orchestrator.max_escalations",
     "orchestrator.phase_effort", "orchestrator.unflagged_findings", "pay_per_use",

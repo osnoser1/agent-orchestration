@@ -12,9 +12,11 @@ _DISPATCH_FIELDS = ("provider", "model", "effort", "service_tier")
 _DISPATCH_VERIFY = ("check", "off")
 
 
-def _dispatch_expected(core, a):
-    value, receipt = a.expected, {}
-    if value.startswith("@"):
+def _dispatch_expected(core, a, receipt=None):
+    value = a.expected
+    if receipt is not None:
+        selection, tier = receipt["rung"], receipt["service_tier"]
+    elif value.startswith("@"):
         try:
             receipt = core._map(core._read_json(os.path.expanduser(value[1:])))
         except (OSError, ValueError, RecursionError):
@@ -32,6 +34,7 @@ def _dispatch_expected(core, a):
     parsed = core._parse_pme(selection, allow_slash=True)
     if not parsed or tier not in core.SERVICE_TIERS:
         raise ValueError("pass --expected P:M@E[,default|fast|ultrafast] or --expected @RECEIPT")
+    receipt = receipt or {}
     context = {}
     for field in ("role", "complexity", "risk"):
         supplied, recorded = core._opt_str(a, field), receipt.get(field)
@@ -131,7 +134,13 @@ def _dispatch_mismatches(core, effective, expected):
     return mismatches
 
 
-def _check_dispatch(core, *, a, ap, assets, now, harness, worker=None, run=None):
+def _binding_inputs(receipt, raw, run, executed):
+    if receipt is None:
+        return {}
+    return {"binding": {"run": raw.get("run") or run, "worker": raw.get("worker"), "executed": executed}}
+
+
+def _check_dispatch(core, *, a, ap, assets, now, harness, worker=None, run=None, receipt=None):
     if harness and harness != core._CURRENT_HARNESS:
         assets = core._harness_config().effective_assets(core._read_assets(ap), harness)
     mode = core._preference(assets, "dispatch.verify", "check")
@@ -139,7 +148,7 @@ def _check_dispatch(core, *, a, ap, assets, now, harness, worker=None, run=None)
         return mode, [], [], None, None
     if mode != "check":
         raise ValueError("set preferences.dispatch.verify to check or off")
-    expected, context = _dispatch_expected(core, a)
+    expected, context = _dispatch_expected(core, a, receipt)
     assets = core._approval_context(assets, **context)
     try:
         catalog = core.load_catalog_with_local(a.catalog or core.DEF_CATALOG, ap)
@@ -197,6 +206,7 @@ def _check_dispatch(core, *, a, ap, assets, now, harness, worker=None, run=None)
                    "spend": [core._preference(assets, "approved_fast"), core._preference(assets, "approved_emergency"),
                              core._preference(assets, "pay_per_use")],
                    "metered_approved": core._opt_bool(a, "pay_per_use_approved")}
+    gate_inputs.update(_binding_inputs(receipt, raw, run, executed))
     if core._opt_bool(a, "resumed") and mismatches:
         recovery = _dispatch_reconfigure(
             core=core, harness=harness, catalog=catalog, assets=assets, raw=raw, target=target, denied=denied,
@@ -236,9 +246,13 @@ def _dispatch_result(core, *, a, ap, assets, now, check, ref, request=None, repo
     if request:
         row["request"] = request
     # Managed dispatch provides the actual turn ID. Store settings only for verified observations.
-    if result == "ok" and (run := core._opt_str(a, "worker_run")) and core.RUN_ID.fullmatch(run):
-        reported = gate_inputs["reported"]
-        row.update(run_id=run, effective="{provider}:{model}@{effort}".format(**reported))
+    if result == "ok":
+        binding = gate_inputs.get("binding")
+        run = binding["run"] if binding else core._opt_str(a, "worker_run")
+        if isinstance(run, str) and core.RUN_ID.fullmatch(run):
+            row.update(run_id=run, effective="{provider}:{model}@{effort}".format(**gate_inputs["reported"]))
+        if binding and binding["executed"] is not None:
+            row["executed_model"] = binding["executed"]
     retry = "restore ledger access and rerun the same check"
     recorded = True
     try:
@@ -267,15 +281,27 @@ def dispatch_check_cmd(core, a):
         core._action(hold)
         return 0
     assets, now = core._assets_at(ap), core.get_now(a.now)
+    receipts = core._sibling_module("orch_selection_receipts")
+    path = os.path.expanduser(a.ledger or core.def_ledger(ap))
+    receipt, bound = None, None
     try:
         if not a.ref.strip() or not a.ref.isprintable():
             raise ValueError("pass a single-line item label with --ref")
-        check = _check_dispatch(core=core, a=a, ap=ap, assets=assets, now=now, harness=core._CURRENT_HARNESS)
+        if a.selection is not None:
+            receipt, bound = receipts.lookup(core, a, assets, path, now)
+        check = _check_dispatch(
+            core=core, a=a, ap=ap, assets=assets, now=now, harness=core._CURRENT_HARNESS,
+            receipt=receipt, run=a.worker_run or (bound or {}).get("worker_run"), worker=(bound or {}).get("worker"),
+        )
+        if receipt is not None and check[0] == "ok":
+            inputs = check[-1]
+            receipts.bind(core, path, receipt, a.ref, now, inputs["reported"], **inputs["binding"])
     except core._harness_config().ProviderConfigurationError:
         raise
-    except ValueError as exc:
-        core._action(str(exc))
+    except (OSError, ValueError) as exc:
+        core._action(str(exc) if isinstance(exc, ValueError) else "restore ledger access and rerun dispatch-check")
         return 1
-    rc, decision = _dispatch_result(core=core, a=a, ap=ap, assets=assets, now=now, check=check, ref=a.ref)
+    rc, decision = _dispatch_result(core=core, a=a, ap=ap, assets=assets, now=now, check=check, ref=a.ref,
+                                    repo=receipt["repo"] if receipt else None)
     core._action(decision)
     return rc

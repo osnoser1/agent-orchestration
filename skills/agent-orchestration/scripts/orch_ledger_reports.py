@@ -229,7 +229,18 @@ def ledger_check_cmd(core, a):
     root = core._default_repo_dir(a.repo_dir)
     policy = core._project_options(root) if a.repo_dir or (repo and core._log_repo(None, aliases, root) == repo) else {}
     drops = _report_ledger_drops(core, path, repo, aliases, core.get_now(core._opt_str(a, "now")), assets, policy)
+    try:
+        receipts = core._sibling_module("orch_selection_receipts")
+        findings = receipts.audit(core, path, repo, aliases, core.get_now(a.now), assets)
+    except (OSError, ValueError) as exc:
+        core._action(str(exc) if isinstance(exc, ValueError) else "restore ledger access and rerun ledger-check")
+        return 1
+    for finding in core._capped(f"row {pos + 1}: {reason}" for pos, reason in findings):
+        print(f"ledger: {finding}")
     action = _ledger_audit_action(gaps, drops)
+    if findings:
+        receipt_action = "inspect the listed ledger rows and rerun select with a fresh --run-id for any pending dispatch"
+        action = f"{action}; {receipt_action}" if action else receipt_action
     if gaps is None or drops is None:
         print("error: 1 problem(s); action: " + action)
         return 1

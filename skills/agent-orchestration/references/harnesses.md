@@ -10,7 +10,7 @@ Pass discovery as `--available` to selection, review gates, and reports. Use [ha
 
 Run `scripts/orch.py surface` and follow its `action:` line. Count distinct execution phases and anticipated children. Estimate elapsed hours for the whole request. Pass `--stacked` for a chain of dependent PRs, `--repo NAME` for the target repo, and `--owner-steers` when the owner wants to direct the work from the new conversation. Use the **New conversation** column to determine whether to pass `--no-conversations`. Use `--approved` after the owner authorizes this launch.
 
-Carry the printed `rule:` into `select` and `log --event select` with `--surface-rule` (append it to the log command printed by `launch`). Follow [supervision](supervision.md) for conversations without completion notifications.
+Pass the printed `rule:` as `--surface-rule` to `select` or to the manual log command printed by `launch`. Follow [supervision](supervision.md) for conversations without completion notifications.
 
 *Done when*: the surface and its rule are recorded with the selection, or the authorization decision is pending.
 
@@ -51,13 +51,15 @@ Pass the `service_tier` from `orch.py select` on dispatch. On reconfiguration, u
 
 ## Verify dispatch
 
-Immediately after dispatch, pass the selected tuple and the worker's observation to the check. For a managed item, add the same `--expected` and `--observed` arguments when [recording the child](supervision.md#dispatch-receipt).
+Immediately after dispatch, bind the receipt from `select --run-id auto` (or a fresh `--run-id ID`) to the worker turn. Pass the same item label and ledger you selected under, plus the harness observation. For a managed item, add the same `--expected` and `--observed` arguments when [recording the child](supervision.md#dispatch-receipt).
 
 ```bash
-orch.py dispatch-check --harness <id> --ref <item> --expected <P:M@E,tier> --observed <file>
+orch.py dispatch-check --harness <id> --ref <item> --selection <id> --observed <file>
 ```
 
-Use `--expected @FILE` for a JSON `select` ledger row. A tuple without a tier expects `default`. For the observation, pass a JSON object by file or stdin (`--observed -`). T3 Code accepts the `delegate_task` or `t3_thread_launch` result. When `t3_thread_read` supplies an `executedModel` for the same worker run later, add it to that observation and recheck. For Claude Code use the assistant metadata record. For Codex use the rollout's `turn_context` record. See [adapter overrides](harness-settings.md#shared-pools-and-scoped-settings).
+Pass the classification scores as `select --rubric` when available. Omit both `--run-id` and `--ref` for an exploratory selection. Use `--worker-run ID` when the observation omits the turn ID. Unconfirmed receipts occupy no provider slots and expire after `preferences.selection.receipt_ttl_hours` (24 by default). A verified dispatch records the selection, including any raw executed model from the harness.
+
+Use `--expected <P:M@E,tier>` for tuple-based verification or `--expected @FILE` for a JSON `select` ledger row. A tuple without a tier expects `default`. For the observation, pass a JSON object by file or stdin (`--observed -`). T3 Code accepts the `delegate_task` or `t3_thread_launch` result. When `t3_thread_read` supplies an `executedModel` for the same worker run later, add it to that observation and recheck. For Claude Code use the assistant metadata record. For Codex use the rollout's `turn_context` record. See [adapter overrides](harness-settings.md#shared-pools-and-scoped-settings).
 
 Set the T3 tier option explicitly, including `serviceTier: default` or `fastMode: false` for standard routing when the provider exposes that option. Omitting it can leave the effective tier unverified. For Claude Code, pass effort explicitly in the call when exposed. Frontmatter `effort:` is unreliable. [Claude Code #43083](https://github.com/anthropics/claude-code/issues/43083)
 

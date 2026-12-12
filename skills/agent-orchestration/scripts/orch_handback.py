@@ -131,7 +131,7 @@ def resolve(core, a, path, repo, aliases, root, *, now, hours, catalog=None):
         if (not isinstance(item, str) or not item or (ref and item not in (ref, raw_ref.strip()))
                 or not repo or core._alias_repo(row.get("repo"), aliases) != repo):
             continue
-        row_run = _run_id(core, row.get("run_id"))
+        row_run = _run_id(core, row.get("worker_run", row.get("run_id")))
         event = row.get("event")
         if not _attribution_candidate(core, row, now, hours):
             continue

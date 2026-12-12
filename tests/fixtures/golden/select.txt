@@ -1554,7 +1554,6 @@ followups:
     recorded_at: 2026-11-20T21:00:00+00:00
 === select --complexity hard --risk high --available spent:claude-opus-5-5,spent:gpt-6-2-sol,antigravity:claude-opus-5-5,codex:gpt-6-1-terra,codex:gpt-6-luna --ui --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-followup recorded: [resume] current-task (needs T4, after 2026-11-25T00:02:00+00:00)
 note: provider exhausted: spent (2)
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 note: no non-emergency effort reaches 57: codex:gpt-6-1-terra, codex:gpt-6-luna
@@ -1565,19 +1564,12 @@ followups:
     ref: PR-4
     needs: ui-ux-review
     after: 2026-11-23T08:00:00+00:00
-  - kind: resume
-    ref: current-task
-    needs: T4
-    after: 2026-11-25T00:02:00+00:00
-    on_recovery: true
-    recorded_at: 2026-11-20T21:00:00+00:00
 === select --complexity hard --risk high --available spent:claude-opus-5-5,spent:gpt-6-2-sol,antigravity:claude-opus-5-5,codex:gpt-6-1-terra,codex:gpt-6-luna --ui --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
 tier T4 (>= 57)
 STAGE (below_tier=stage): no usable candidate meets T4 (>= 57); starting phase 1 below tier (earliest T4 reset: 2026-11-25T00:00:00+00:00; schedule phase 2 resume at 2026-11-25T00:02:00+00:00).
 implementer (phase 1, low-risk only — read, plan, failing tests/red; below T4): codex / gpt-6-1-terra @ xhigh (score 45.25, policy ending)
 phase 2 (risky change, destructive steps, review; requires T4 >= 57): at the phase 1 boundary switch same child in place to spent / claude-opus-5-5 @ xhigh (score 57.44, policy normal) immediately. Send one continue message only for a verified or observed (harness, provider) pair that resumes own-provider quota stops (references/harnesses.md); otherwise wait for the scheduled resume at 2026-11-25T00:02:00+00:00, a double check that re-reads the child and acts only while it is idle. A harness that cannot switch in place should defer the new Phase 2 child until 2026-11-25T00:02:00+00:00; on a harness without a scheduler, report the reset time (2026-11-25T00:00:00+00:00) to the user.
-followup recorded: [resume] current-task (needs T4, after 2026-11-25T00:02:00+00:00)
 reviewer (T4): high-risk work under stage takes a reviewer meeting T4 (>= 57); select it when the review step starts in phase 2
   note: spent:claude-opus-5-5: provider exhausted
   note: spent:gpt-6-2-sol: provider exhausted
@@ -1591,12 +1583,6 @@ followups:
     ref: PR-4
     needs: ui-ux-review
     after: 2026-11-23T08:00:00+00:00
-  - kind: resume
-    ref: current-task
-    needs: T4
-    after: 2026-11-25T00:02:00+00:00
-    on_recovery: true
-    recorded_at: 2026-11-20T21:00:00+00:00
 === select --complexity hard --risk high --available spent:claude-opus-5-5,spent:gpt-6-2-sol,antigravity:claude-opus-5-5,codex:gpt-6-1-terra,codex:gpt-6-luna --ui --fallback defer --ref ui-1 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
 followup recorded: [resume] ui-1 (needs T4, after 2026-11-25T00:02:00+00:00)
@@ -1644,7 +1630,6 @@ followups:
     recorded_at: 2026-11-20T21:00:00+00:00
 === select --complexity hard --risk high --available spent:claude-opus-5-5,spent:gpt-6-2-sol,antigravity:claude-opus-5-5,codex:gpt-6-1-terra,codex:gpt-6-luna --prefer-family openai --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-followup recorded: [resume] current-task (needs T4, after 2026-11-25T00:02:00+00:00)
 note: provider exhausted: spent (2)
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 note: no non-emergency effort reaches 57: codex:gpt-6-1-terra, codex:gpt-6-luna
@@ -1655,19 +1640,12 @@ followups:
     ref: PR-4
     needs: ui-ux-review
     after: 2026-11-23T08:00:00+00:00
-  - kind: resume
-    ref: current-task
-    needs: T4
-    after: 2026-11-25T00:02:00+00:00
-    on_recovery: true
-    recorded_at: 2026-11-20T21:00:00+00:00
 === select --complexity hard --risk high --available spent:claude-opus-5-5,spent:gpt-6-2-sol,antigravity:claude-opus-5-5,codex:gpt-6-1-terra,codex:gpt-6-luna --prefer-family openai --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
 tier T4 (>= 57)
 STAGE (below_tier=stage): no usable candidate meets T4 (>= 57); starting phase 1 below tier (earliest T4 reset: 2026-11-25T00:00:00+00:00; schedule phase 2 resume at 2026-11-25T00:02:00+00:00).
 implementer (phase 1, low-risk only — read, plan, failing tests/red; below T4): codex / gpt-6-1-terra @ xhigh (score 45.25, policy ending)
 phase 2 (risky change, destructive steps, review; requires T4 >= 57): at the phase 1 boundary switch same child in place to spent / claude-opus-5-5 @ xhigh (score 57.44, policy normal) immediately. Send one continue message only for a verified or observed (harness, provider) pair that resumes own-provider quota stops (references/harnesses.md); otherwise wait for the scheduled resume at 2026-11-25T00:02:00+00:00, a double check that re-reads the child and acts only while it is idle. A harness that cannot switch in place should defer the new Phase 2 child until 2026-11-25T00:02:00+00:00; on a harness without a scheduler, report the reset time (2026-11-25T00:00:00+00:00) to the user.
-followup recorded: [resume] current-task (needs T4, after 2026-11-25T00:02:00+00:00)
 reviewer (T4): high-risk work under stage takes a reviewer meeting T4 (>= 57); select it when the review step starts in phase 2
   note: spent:claude-opus-5-5: provider exhausted
   note: spent:gpt-6-2-sol: provider exhausted
@@ -1681,15 +1659,8 @@ followups:
     ref: PR-4
     needs: ui-ux-review
     after: 2026-11-23T08:00:00+00:00
-  - kind: resume
-    ref: current-task
-    needs: T4
-    after: 2026-11-25T00:02:00+00:00
-    on_recovery: true
-    recorded_at: 2026-11-20T21:00:00+00:00
 === select --complexity hard --risk high --available spent:claude-opus-5-5,spent:gpt-6-2-sol,antigravity:claude-opus-5-5,codex:gpt-6-1-terra,codex:gpt-6-luna --fail-on-low --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
-followup recorded: [resume] current-task (needs T4, after 2026-11-25T00:02:00+00:00)
 note: provider exhausted: spent (2)
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 note: no non-emergency effort reaches 57: codex:gpt-6-1-terra, codex:gpt-6-luna
@@ -1700,20 +1671,12 @@ followups:
     ref: PR-4
     needs: ui-ux-review
     after: 2026-11-23T08:00:00+00:00
-  - kind: resume
-    ref: current-task
-    needs: T4
-    after: 2026-11-25T00:02:00+00:00
-    on_recovery: true
-    fail_on_low: true
-    recorded_at: 2026-11-20T21:00:00+00:00
 === select --complexity hard --risk high --available spent:claude-opus-5-5,spent:gpt-6-2-sol,antigravity:claude-opus-5-5,codex:gpt-6-1-terra,codex:gpt-6-luna --fail-on-low --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
 tier T4 (>= 57)
 STAGE (below_tier=stage): no usable candidate meets T4 (>= 57); starting phase 1 below tier (earliest T4 reset: 2026-11-25T00:00:00+00:00; schedule phase 2 resume at 2026-11-25T00:02:00+00:00).
 implementer (phase 1, low-risk only — read, plan, failing tests/red; below T4): codex / gpt-6-1-terra @ xhigh (score 45.25, policy ending)
 phase 2 (risky change, destructive steps, review; requires T4 >= 57): at the phase 1 boundary switch same child in place to spent / claude-opus-5-5 @ xhigh (score 57.44, policy normal) immediately. Send one continue message only for a verified or observed (harness, provider) pair that resumes own-provider quota stops (references/harnesses.md); otherwise wait for the scheduled resume at 2026-11-25T00:02:00+00:00, a double check that re-reads the child and acts only while it is idle. A harness that cannot switch in place should defer the new Phase 2 child until 2026-11-25T00:02:00+00:00; on a harness without a scheduler, report the reset time (2026-11-25T00:00:00+00:00) to the user.
-followup recorded: [resume] current-task (needs T4, after 2026-11-25T00:02:00+00:00)
 reviewer (T4): high-risk work under stage takes a reviewer meeting T4 (>= 57); select it when the review step starts in phase 2
   note: spent:claude-opus-5-5: provider exhausted
   note: spent:gpt-6-2-sol: provider exhausted
@@ -1727,13 +1690,6 @@ followups:
     ref: PR-4
     needs: ui-ux-review
     after: 2026-11-23T08:00:00+00:00
-  - kind: resume
-    ref: current-task
-    needs: T4
-    after: 2026-11-25T00:02:00+00:00
-    on_recovery: true
-    fail_on_low: true
-    recorded_at: 2026-11-20T21:00:00+00:00
 === select --complexity hard --risk high --available spent:claude-opus-5-5,spent:gpt-6-2-sol,antigravity:claude-opus-5-5,codex:gpt-6-1-terra,codex:gpt-6-luna --below-tier proceed --ref bt-1 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
 followup recorded: [resume] bt-1 (needs T4, after 2026-11-25T00:02:00+00:00)
@@ -2127,18 +2083,13 @@ followups:
 === select --role reviewer --complexity standard --risk high --implementer claude-opus-5-5 --available claudeAgent_secondary_01:claude-opus-5-5,claudeAgent_secondary_01:claude-haiku-5-5,spent:gpt-6-2-sol,antigravity:gemini-4-hydrogen,antigravity:claude-sonnet-5-5,openai-api:gpt-6-2-sol --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
 [note] reviewer degraded: no other model meets T4; using the implementer's model in a fresh conversation. State this in the report.
-followup recorded: [preferred-review] current-task (needs !anthropic/T4)
-action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh (service_tier=default) now; use a fresh review context; state the reviewer degradation in the report; a cross-family re-review follow-up was recorded
+action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh (service_tier=default) now; use a fresh review context; state the reviewer degradation in the report
 --- quota.yaml
 followups:
   - kind: ui-review
     ref: PR-4
     needs: ui-ux-review
     after: 2026-11-23T08:00:00+00:00
-  - kind: preferred-review
-    ref: current-task
-    needs: "!anthropic/T4"
-    recorded_at: 2026-11-20T21:00:00+00:00
 === select --role reviewer --complexity standard --risk high --implementer claude-opus-5-5 --available claudeAgent_secondary_01:claude-opus-5-5,claudeAgent_secondary_01:claude-haiku-5-5,spent:gpt-6-2-sol,antigravity:gemini-4-hydrogen,antigravity:claude-sonnet-5-5,openai-api:gpt-6-2-sol --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
 tier T3 (>= 50); reviewer tier T4 (>= 57)
@@ -2146,18 +2097,13 @@ implementer (given): anthropic / claude-opus-5-5
   note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
 reviewer (T4, same model, fresh conversation): claudeAgent_secondary_01 / claude-opus-5-5 @ xhigh (score 57.44, policy normal, status low)
 [note] reviewer degraded: no other model meets T4; using the implementer's model in a fresh conversation. State this in the report.
-followup recorded: [preferred-review] current-task (needs !anthropic/T4)
-action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh (service_tier=default) now; use a fresh review context; state the reviewer degradation in the report; a cross-family re-review follow-up was recorded
+action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh (service_tier=default) now; use a fresh review context; state the reviewer degradation in the report
 --- quota.yaml
 followups:
   - kind: ui-review
     ref: PR-4
     needs: ui-ux-review
     after: 2026-11-23T08:00:00+00:00
-  - kind: preferred-review
-    ref: current-task
-    needs: "!anthropic/T4"
-    recorded_at: 2026-11-20T21:00:00+00:00
 === select --role reviewer --complexity hard --risk medium --implementer claude-opus-5-5 --available claudeAgent_secondary_01:claude-opus-5-5,claudeAgent_secondary_01:claude-haiku-5-5,spent:gpt-6-2-sol,antigravity:gemini-4-hydrogen,antigravity:claude-sonnet-5-5,openai-api:gpt-6-2-sol --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
 action: dispatch reviewer antigravity/gemini-4-hydrogen @ high (service_tier=default) now
@@ -2184,18 +2130,13 @@ followups:
 === select --role reviewer --complexity frontier --risk high --implementer claude-opus-5-5 --available claudeAgent_secondary_01:claude-opus-5-5,claudeAgent_secondary_01:claude-haiku-5-5,spent:gpt-6-2-sol,antigravity:gemini-4-hydrogen,antigravity:claude-sonnet-5-5,openai-api:gpt-6-2-sol --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
 [note] reviewer degraded: no other model meets T4; using the implementer's model in a fresh conversation. State this in the report.
-followup recorded: [preferred-review] current-task (needs !anthropic/T4)
-action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh (service_tier=default) now; use a fresh review context; state the reviewer degradation in the report; a cross-family re-review follow-up was recorded
+action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh (service_tier=default) now; use a fresh review context; state the reviewer degradation in the report
 --- quota.yaml
 followups:
   - kind: ui-review
     ref: PR-4
     needs: ui-ux-review
     after: 2026-11-23T08:00:00+00:00
-  - kind: preferred-review
-    ref: current-task
-    needs: "!anthropic/T4"
-    recorded_at: 2026-11-20T21:00:00+00:00
 === select --role reviewer --complexity frontier --risk high --implementer claude-opus-5-5 --available claudeAgent_secondary_01:claude-opus-5-5,claudeAgent_secondary_01:claude-haiku-5-5,spent:gpt-6-2-sol,antigravity:gemini-4-hydrogen,antigravity:claude-sonnet-5-5,openai-api:gpt-6-2-sol --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 0
 tier T4 (>= 57); reviewer tier T4 (>= 57)
@@ -2203,18 +2144,13 @@ implementer (given): anthropic / claude-opus-5-5
   note: claudeAgent_secondary_01:claude-opus-5-5: pace unavailable
 reviewer (T4, same model, fresh conversation): claudeAgent_secondary_01 / claude-opus-5-5 @ xhigh (score 57.44, policy normal, status low)
 [note] reviewer degraded: no other model meets T4; using the implementer's model in a fresh conversation. State this in the report.
-followup recorded: [preferred-review] current-task (needs !anthropic/T4)
-action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh (service_tier=default) now; use a fresh review context; state the reviewer degradation in the report; a cross-family re-review follow-up was recorded
+action: dispatch reviewer claudeAgent_secondary_01/claude-opus-5-5 @ xhigh (service_tier=default) now; use a fresh review context; state the reviewer degradation in the report
 --- quota.yaml
 followups:
   - kind: ui-review
     ref: PR-4
     needs: ui-ux-review
     after: 2026-11-23T08:00:00+00:00
-  - kind: preferred-review
-    ref: current-task
-    needs: "!anthropic/T4"
-    recorded_at: 2026-11-20T21:00:00+00:00
 === select --role reviewer --complexity standard --risk low --implementer gemini-4-neon --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
 action: dispatch reviewer codex/gpt-6.2-sol @ low (service_tier=default) now
@@ -2782,20 +2718,13 @@ rc: 4
 note: provider exhausted: spent (2)
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 note: no non-emergency effort (<= high) reaches 50: codex:gpt-6-1-terra, codex:gpt-6-luna
-followup recorded: [resume] current-task (needs provider:spent/gpt-6-2-sol, after 2026-11-25T00:02:00+00:00)
-action: hold until 2026-11-25T00:02:00+00:00; follow-up recorded: schedule its wakeup
+action: hold until 2026-11-25T00:02:00+00:00; no follow-up was recorded (no --ref): add one with followups --add --kind resume
 --- quota.yaml
 followups:
   - kind: ui-review
     ref: PR-4
     needs: ui-ux-review
     after: 2026-11-23T08:00:00+00:00
-  - kind: resume
-    ref: current-task
-    needs: provider:spent/gpt-6-2-sol
-    after: 2026-11-25T00:02:00+00:00
-    on_recovery: true
-    recorded_at: 2026-11-20T21:00:00+00:00
 === select --role orchestrator --coordination 2 --available spent:claude-opus-5-5,spent:gpt-6-2-sol,antigravity:claude-opus-5-5,codex:gpt-6-1-terra,codex:gpt-6-luna --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 4
 NO CANDIDATE:
@@ -2805,20 +2734,13 @@ NO CANDIDATE:
   codex:gpt-6-1-terra: no non-emergency effort (<= high) reaches 50
   codex:gpt-6-luna: no non-emergency effort (<= high) reaches 50
 SCHEDULE_RESUME: all usable orchestrator T3 candidates exhausted (earliest reset: 2026-11-25T00:00:00+00:00; schedule resume at 2026-11-25T00:02:00+00:00).
-followup recorded: [resume] current-task (needs provider:spent/gpt-6-2-sol, after 2026-11-25T00:02:00+00:00)
-action: hold until 2026-11-25T00:02:00+00:00; follow-up recorded: schedule its wakeup
+action: hold until 2026-11-25T00:02:00+00:00; no follow-up was recorded (no --ref): add one with followups --add --kind resume
 --- quota.yaml
 followups:
   - kind: ui-review
     ref: PR-4
     needs: ui-ux-review
     after: 2026-11-23T08:00:00+00:00
-  - kind: resume
-    ref: current-task
-    needs: provider:spent/gpt-6-2-sol
-    after: 2026-11-25T00:02:00+00:00
-    on_recovery: true
-    recorded_at: 2026-11-20T21:00:00+00:00
 === select --role orchestrator --coordination 1 --phase plan --current claudeAgent:claude-opus-5-5@high --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
 orchestrator tier T2 (>= 40; coordination 1)
@@ -3298,20 +3220,13 @@ rc: 4
 note: provider exhausted: spent (2)
 note: group Claude and GPT models exhausted: antigravity:claude-opus-5-5
 note: no non-emergency effort (<= high) reaches 50: codex:gpt-6-1-terra, codex:gpt-6-luna
-followup recorded: [resume] current-task (needs provider:spent/gpt-6-2-sol, after 2026-11-25T00:02:00+00:00)
-action: hold until 2026-11-25T00:02:00+00:00; follow-up recorded: schedule its wakeup
+action: hold until 2026-11-25T00:02:00+00:00; no follow-up was recorded (no --ref): add one with followups --add --kind resume
 --- quota-orch.yaml
 followups:
   - kind: ui-review
     ref: PR-4
     needs: ui-ux-review
     after: 2026-11-23T08:00:00+00:00
-  - kind: resume
-    ref: current-task
-    needs: provider:spent/gpt-6-2-sol
-    after: 2026-11-25T00:02:00+00:00
-    on_recovery: true
-    recorded_at: 2026-11-20T21:00:00+00:00
 === select --role orchestrator --coordination 2 --available spent:claude-opus-5-5,spent:gpt-6-2-sol,antigravity:claude-opus-5-5,codex:gpt-6-1-terra,codex:gpt-6-luna --assets <TMP>/quota-orch.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 4
 NO CANDIDATE:
@@ -3321,20 +3236,13 @@ NO CANDIDATE:
   codex:gpt-6-1-terra: no non-emergency effort (<= high) reaches 50
   codex:gpt-6-luna: no non-emergency effort (<= high) reaches 50
 SCHEDULE_RESUME: all usable orchestrator T3 candidates exhausted (earliest reset: 2026-11-25T00:00:00+00:00; schedule resume at 2026-11-25T00:02:00+00:00).
-followup recorded: [resume] current-task (needs provider:spent/gpt-6-2-sol, after 2026-11-25T00:02:00+00:00)
-action: hold until 2026-11-25T00:02:00+00:00; follow-up recorded: schedule its wakeup
+action: hold until 2026-11-25T00:02:00+00:00; no follow-up was recorded (no --ref): add one with followups --add --kind resume
 --- quota-orch.yaml
 followups:
   - kind: ui-review
     ref: PR-4
     needs: ui-ux-review
     after: 2026-11-23T08:00:00+00:00
-  - kind: resume
-    ref: current-task
-    needs: provider:spent/gpt-6-2-sol
-    after: 2026-11-25T00:02:00+00:00
-    on_recovery: true
-    recorded_at: 2026-11-20T21:00:00+00:00
 === select --role orchestrator --coordination 1 --phase plan --current claudeAgent:claude-opus-5-5@high --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --assets <TMP>/quota-orch.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
 orchestrator tier T2 (>= 40; coordination 1)

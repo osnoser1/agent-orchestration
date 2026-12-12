@@ -268,7 +268,7 @@ def _tier_selection_lookup(core, module, ledger, assets, plans_dir, board, fallb
             continue
         if ref := core._ledger_ref_key(entry.get("ref")):
             by_ref.setdefault(ref, []).append((stamp, entry))
-        if isinstance(run := entry.get("run_id"), str) and module.RUN_ID.fullmatch(run):
+        if isinstance(run := entry.get("worker_run", entry.get("run_id")), str) and module.RUN_ID.fullmatch(run):
             for source in module.SOURCES:
                 by_run[module._run_key(source, run)] = entry
 

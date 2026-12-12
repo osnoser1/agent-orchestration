@@ -15,7 +15,7 @@ EXAMPLES = {  # one example per subcommand, shown at the end of `<command> --hel
     "surface": "surface --phases 3 --children 4",
     "classify": "classify --size 2 --uncertainty 1 --deps 2 --consequences 1 --verification 1 --coordination 2",
     "select": "select --complexity standard --risk low --available claude:claude-opus-5-5,codex:gpt-6-2-sol",
-    "dispatch-check": "dispatch-check --harness t3 --ref PR-42 --expected codex:gpt-6.2-sol@high --observed result.json",
+    "dispatch-check": "dispatch-check --harness t3 --ref PR-42 --selection pr-42-run --observed result.json",
     "launch": "launch task.launch.yaml --available codex:gpt-6.2-sol,claudeAgent:claude-opus-5-5",
     "schedule-codex": "schedule-codex board orchestration-board --calendar hourly",
     "defer": "defer --ref PR-42 --role implementer --complexity standard --risk low --available claude:claude-opus-5-5,codex:gpt-6-2-sol",
@@ -404,7 +404,7 @@ def build_parser(core):
         p = sub.add_parser(
             n,
             usage=usage,  # the options below list everything; a wrapped usage block would repeat them
-            formatter_class=_CompactHelp if n in ("followups", "review-round") else _ArgumentHelp,
+            formatter_class=_CompactHelp if n in ("followups", "review-round", "select", "dispatch-check") else _ArgumentHelp,
             epilog="example: python3 scripts/orch.py " + EXAMPLES[n],
         )
         p._parent_parser = ap

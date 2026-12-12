@@ -506,6 +506,7 @@ def _select_available_implementer(core, a, catalog, assets, now, ap, assets_exis
         "lines": lines,
         "action": act,
         "candidate": impl,
+        "candidates": cands,
         "provider": impl["provider"],
         "reviewer_stage": None,
         "provisional": provisional,
@@ -667,8 +668,21 @@ def select(core, a):
         return 1
     if core._selection_owner_answer(a, plan[0] if plan else None):
         return 0
+    receipts = core._sibling_module("orch_selection_receipts")
+    try:
+        run_id, rubric = receipts.selection_inputs(core, a)
+    except ValueError as exc:
+        core._action(str(exc))
+        return 1
     gate = core._Gate(a=a, gate="select")
-    res = _eval_select(core=core, a=a, record_followups=True, manual_reset=True, note_pending=True, gate=gate)
+    tracked = bool(run_id or a.ref or plan)
+    res = _eval_select(core=core, a=a, record_followups=tracked, manual_reset=True, note_pending=tracked, gate=gate)
+    if run_id and res["rc"] == 0 and res.get("candidate") and not res.get("in_place"):
+        try:
+            res["action"] = receipts.record(core, a, gate, res, run_id, rubric)
+        except (OSError, ValueError) as exc:
+            core._action(str(exc) if type(exc) is ValueError else "restore ledger access and rerun select")
+            return 1
     if rule := core._opt_str(a, "surface_rule"):
         print(f"surface: {core._rule_surface(rule)} ({rule})")
     for line in res["lines"]:
@@ -682,10 +696,11 @@ def select(core, a):
         gate.retry_after = res.get("resume_iso")
         followups = core._gate_resume_entries(gate.ap, a.ref, gate.retry_after)
         reason = res["kind"] if res["kind"] != "stop" else "stop-" + str(res["rc"])
-        gate.hold(reason, followups=followups)
+        if tracked:
+            gate.hold(reason, followups=followups)
         core._selection_action(a, plan, res["action"])
     else:
-        if res["rc"] == 0:
+        if tracked and res["rc"] == 0:
             gate.passed()
         core._action(res["action"])
     return res["rc"]

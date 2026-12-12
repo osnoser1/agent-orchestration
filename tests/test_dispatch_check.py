@@ -40,6 +40,75 @@ class DispatchCheckTests(unittest.TestCase):
         rows = (json.loads(line) for line in self.ledger.read_text().splitlines())
         return [row for row in rows if row["event"] != "gate"]
 
+    def select_receipt(self, ref="api", run_id="selection-api", **kwargs):
+        return self.cli("select", "--ref", ref, "--run-id", run_id, "--complexity", "hard", "--risk", "medium",
+                        "--available", "pool-b:engine-b", "--catalog", self.catalog, **kwargs)
+
+    def bind_receipt(self, run_id="selection-api", **kwargs):
+        return self.cli("dispatch-check", "--selection", run_id, "--ref", "api", "--harness", "t3",
+                        "--catalog", self.catalog, "--observed", "-", **kwargs)
+
+    def receipt_fixture(self):
+        inputs = ROOT / "tests/fixtures/behaviour/inputs"
+        self.catalog = inputs / "catalog.yaml"
+        return json.loads((inputs / "dispatch-observation.json").read_text())
+
+    def test_unconfirmed_receipts_do_not_consume_capacity(self):
+        observation = self.receipt_fixture()
+        self.assets.write_text("providers: [{id: pool-b, max_concurrent: 1}]\n")
+        self.assertIn("bind its run with orch.py dispatch-check --selection selection-api", self.select_receipt())
+        self.assertIn("action: dispatch ", self.select_receipt("other", "selection-other"))
+        self.assertIn("dispatch-check: ok", self.bind_receipt(data=observation))
+        self.assertIn("instance pool-b at cap 1/1", self.select_receipt("third", "selection-third"))
+        self.assertEqual([row["event"] for row in self.rows()], ["select-receipt", "select-receipt", "select", "dispatch-check"])
+
+    def test_receipt_expires_at_configured_ttl(self):
+        observation = self.receipt_fixture()
+        self.assets.write_text("preferences: {selection: {receipt_ttl_hours: 2}}\n")
+        self.select_receipt(now="2026-11-20T19:00:00Z")
+        output = self.bind_receipt(data=observation, want=1)
+        self.assertIn("receipt expired", output)
+        self.assertEqual([row["event"] for row in self.rows()], ["select-receipt"])
+
+    def test_ledger_check_flags_expired_orphan_duplicate_and_invalid_receipts(self):
+        self.receipt_fixture()
+        self.select_receipt(now="2026-11-19T20:00:00Z")
+        self.select_receipt("pending", "pending")
+        old, fresh = self.rows()
+        with self.ledger.open("a") as ledger:
+            ledger.write(json.dumps(old) + "\n")
+            ledger.write(json.dumps({**fresh, "run_id": "broken", "score_breakdown": []}) + "\n")
+            ledger.write(json.dumps({**fresh, "event": "select", "run_id": "missing", "worker_run": "turn"}) + "\n")
+        output = self.cli("ledger-check")
+        self.assertIn("row 1: orphan selection receipt", output)
+        self.assertIn("row 3: duplicate selection receipt", output)
+        self.assertIn("row 4: invalid selection receipt", output)
+        self.assertIn("row 5: invalid selection binding or receipt ordering", output)
+        self.assertNotIn("row 2: orphan selection receipt", output)
+
+    def test_verification_binds_once_and_preserves_the_raw_executed_model(self):
+        observation = {**self.receipt_fixture(), "executedModel": "engine-b-20261120"}
+        self.select_receipt()
+        self.bind_receipt(data=observation)
+        self.bind_receipt(data=observation)
+        bindings = [row for row in self.rows() if row["event"] == "select"]
+        self.assertEqual(len(bindings), 1)
+        row = bindings[0]
+        self.assertEqual((row["run_id"], row["worker_run"], row["worker"]),
+                         ("selection-api", "run-api", "worker-api"))
+        self.assertEqual((row["model"], row["executed_model"]), ("engine-b", "engine-b-20261120"))
+        self.assertIn("use an observation for the recorded worker and run",
+                      self.bind_receipt(data={**observation, "runId": "different"}, want=1))
+
+    def test_exploratory_selection_writes_no_ledger_and_auto_ids_are_distinct(self):
+        self.receipt_fixture()
+        self.cli("select", "--complexity", "hard", "--risk", "medium",
+                 "--available", "pool-b:engine-b", "--catalog", self.catalog)
+        self.assertFalse(self.ledger.exists())
+        for _ in range(2):
+            self.select_receipt(run_id="auto")
+        self.assertEqual(len({row["run_id"] for row in self.rows()}), 2)
+
     def test_granted_tier_is_a_ceiling(self):
         (self.root / "catalog.local.yaml").write_text(
             "models: [{id: gpt-6-2-sol, family: openai, service_tiers: [default, fast, ultrafast]}]\n")
