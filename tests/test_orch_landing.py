@@ -1,7 +1,10 @@
 import os
+from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+
+from tools.behaviour import fixture_checkout, fixture_env, fixture_target
 
 from tests._isolation import isolate_module, run_cli
 from tests._orch_test_support import CATALOG_PATH, ORCH, _Args, _run, _write, orch
@@ -18,6 +21,12 @@ class TestLandCheck(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.assets = os.path.join(self.tmp.name, "assets.yaml")
+
+    def set_target(self):
+        checkout = Path(self.tmp.name)
+        env = fixture_env(checkout)
+        base, _ = fixture_checkout(checkout, env)
+        fixture_target(checkout, env, base)
 
     def run_lc(self, ref="PR-37", risk="high", available=AVAIL, now=NOW, assets=None):
         return _run(orch.land_check_cmd, _Args(ref=ref, risk=risk, available=available, assets=assets or self.assets,
@@ -84,9 +93,12 @@ class TestLandCheck(unittest.TestCase):
 
     def test_unrelated_policy_error_does_not_change_the_gate(self):
         _write(os.path.join(self.tmp.name, "AGENTS.md"), "## Orchestration\n- Land:\n- Review-signal: none\n")
-        self.assertEqual(self.run_lc(risk="low"), (0, "action: land now\n"))
+        rc, out = self.run_lc(risk="low")
+        self.assertEqual(rc, 3, out)
+        self.assertIn("determine the target tip", out)
 
     def test_low_medium_risk_and_ref_filtering(self):
+        self.set_target()
         self.write_assets("  - id: antigravity\n    status: ok\n", self.FU
                           + "  - kind: preferred-review\n    ref: PR-99\n    needs: '!anthropic/T4'\n"
                           + "  - kind: ui-review\n    ref: PR-38\n    needs: ui-ux-review\n"
@@ -113,6 +125,7 @@ class TestLandCheck(unittest.TestCase):
         self.assertNotIn("openai", out)
 
     def test_group_reset_within_beyond_and_land_hold_hours(self):
+        self.set_target()
         grp = ("  - id: antigravity\n    status: ok\n    probe: {kind: antigravity}\n    groups:\n"
                "      - name: Gemini Models\n        models: [gemini-4-neon, gemini-4-hydrogen]\n"
                "        status: exhausted\n        window: 7d\n        resets_at: %s\n")
@@ -154,6 +167,7 @@ class TestLandCheck(unittest.TestCase):
         self.assertIn("hold landing until 2026-11-20T22:02:00+00:00", out)
 
     def test_unknown_reset_not_offered_at_file_and_check_validation(self):
+        self.set_target()
         self.write_assets("  - id: antigravity\n    status: exhausted\n")
         rc, out = self.run_lc()
         self.assertEqual(rc, 0, out)
@@ -199,6 +213,7 @@ class TestLandCheck(unittest.TestCase):
         self.assertIn("""followups --done 'bob'"'"'s fix'""", out)
 
     def test_ref_normalization_current_task_mixed_kinds_and_dedup(self):
+        self.set_target()
         ex30 = "  - id: antigravity\n    status: exhausted\n    exhausted_until: 2026-11-20T21:30:00+00:00\n"
         self.write_assets(ex30, "  - kind: preferred-review\n    ref: current-task\n    needs: '!anthropic/T4'\n")
         rc, out = self.run_lc(ref="PR-37")

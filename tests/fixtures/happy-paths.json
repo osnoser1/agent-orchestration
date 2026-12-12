@@ -63,6 +63,9 @@
       }
     },
     {
+      "git": true,
+      "checkout_dir": "gate-repo-identity",
+      "context": {"base": "99e00fa86ea84680563d412589f80af6e164feba", "head": "58ce123efc4a8f50babf18ddf8ca74ccfb9ba0b2"},
       "steps": {
         "land-check-with-repo-alias": [
           {"orch": ["land-check", "--repo-dir", "gate-repo-identity", "--repo-name", "old-app", "--ref", "EX-1", "--risk", "low", "--assets", "gate-repo-identity/pools.yaml"], "response": "action: land now"}

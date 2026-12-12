@@ -96,7 +96,9 @@ repository. A fork checkout can use its upstream remote. Supply current discover
 Fetch the exact live base tip and head from the trusted remote. Receipt checks use the base tip's
 `.agents/orchestration.md`, or its `AGENTS.md` Orchestration section, for repository policy and
 ledger identity. With no `Repo-name`, use the forge repository basename. An unreadable base or
-invalid selected policy holds landing. Decision-only `land-check` uses checkout policy.
+invalid selected policy holds landing. Decision-only `land-check` uses the fetched remote default
+as the target. Pass `--base` to identify the reviewed range. If the target is unknown, follow the
+printed fetch and remote setup command, or use a forge adapter for the PR's exact target.
 
 - **GitHub direct merge**: use `--adapter github` with an authenticated `gh`, a canonical
   `HOST/OWNER/REPO#NUMBER`, a branch that permits direct merge, and an effective review signal of `none`.

@@ -24,6 +24,7 @@ class HarnessReview(unittest.TestCase):
         self.checkout = self.root / "checkout"
         self.checkout.mkdir()
         self.base, self.head = behaviour.fixture_checkout(self.checkout, self.env)
+        behaviour.fixture_target(self.checkout, self.env, self.base)
         self.policy = self.checkout / ".agents/orchestration.md"
         self.policy.parent.mkdir()
         self.repo_policy(cross_family_high_risk=True)

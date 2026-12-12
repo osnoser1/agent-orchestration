@@ -80,3 +80,10 @@ class LandingStaleBase(LandingAdapterFixture, unittest.TestCase):
                           "--risk", "high", "--base", self.base, "--head", self.head, rc=3)
         self.assertIn("merge --no-edit --no-ff", result)
         self.assertIn(self.target["base"], result)
+
+    def test_explicit_review_base_without_target_tip_holds(self):
+        self.git("symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
+        result = self.cli("land-check", "--repo", str(self.checkout), "--ref", self.ref,
+                          "--risk", "high", "--base", self.base, "--head", self.head, rc=3)
+        self.assertIn("remote set-head origin --auto", result)
+        self.assertIn("pass the receipt", self.prepare())

@@ -3,6 +3,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from tools.behaviour import fixture_checkout, fixture_env, fixture_target
+
 from tests._isolation import isolate_module, run_cli
 from tests._orch_test_support import ORCH
 
@@ -23,10 +25,15 @@ class DuplicateProviderCli(unittest.TestCase):
         return run_cli(ORCH, *args, env=self.env, cwd=self.home, capture_output=True, text=True)
 
     def test_provider_readers_reject_duplicates_and_recover_after_merge(self):
+        checkout = self.home / "checkout"
+        checkout.mkdir()
+        git_env = fixture_env(self.home)
+        base, _ = fixture_checkout(checkout, git_env)
+        fixture_target(checkout, git_env, base)
         commands = (
             ('probe',), ('probe', '--fresh'),
             ('followups',), ('history', '--usage'), ('usage', '--from', 'manual'),
-            ('land-check', '--ref', 'PR-37', '--risk', 'low', '--repo', str(self.home)),
+            ('land-check', '--ref', 'PR-37', '--risk', 'low', '--repo', str(checkout)),
             ('log', '--event', 'select', '--provider', 'claude', '--model', 'model',
              '--effort', 'high', '--complexity', 'standard', '--risk', 'low'),
         )

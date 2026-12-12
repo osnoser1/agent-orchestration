@@ -204,17 +204,18 @@ def _local_landing_range(core, a, root, *, optional=False):
         if not tips and remotes and item:
             hint = _local_default_branch_hint(core, root, remotes[0])
             if hint:
-                raise ValueError(hint)
+                raise ValueError(hint.removesuffix(", or pass --base"))
         if item or tips:
-            raise ValueError("use a matching remote with a unique fetched default branch or pass --base")
+            raise ValueError("use a matching remote with a unique fetched default branch or supply --forge-state")
         return None, None
     tip, remote = next(iter(tips.items()))
+    if optional:
+        return tip, remote
     head = core._review_commit(root, core._opt_str(a, "head") or "HEAD")
     base = _landing_merge_base(core, root, tip, head) if head else None
     if not base:
         raise ValueError("pass --base and a checkout containing the head and a unique merge base")
-    if not optional:
-        a.base, a.head = base, head
+    a.base, a.head = base, head
     return tip, remote
 
 

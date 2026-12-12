@@ -185,7 +185,7 @@ else:
         options = ("--attestation", str(attestation))
         self.assertIn("trusted executable adapter", self.github_gate("--write-receipt", str(self.receipt), *options, rc=3))
         saved = json.loads(self.receipt.read_text())
-        saved["base_tip"] = self.target["base"]
+        saved.update(base_tip=self.target["base"], head=self.head)
         self.receipt.write_text(json.dumps(saved))
         self.assertIn("trusted executable adapter", self.github_gate("--receipt", str(self.receipt),
                                                                     "--operation", "merge", *options, rc=3))

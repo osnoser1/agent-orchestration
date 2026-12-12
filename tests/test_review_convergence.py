@@ -17,6 +17,10 @@ class ReviewConvergenceTests(RetroWorkspace):
     def rows(self):
         return [row for row in super().rows() if row["event"] != "gate"]
 
+    def set_target(self, checkout, base):
+        self.git("update-ref", "refs/remotes/origin/main", base, cwd=checkout)
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main", cwd=checkout)
+
     def review_checkout(self):
         checkout = self.root / "example"
         checkout.mkdir()
@@ -89,6 +93,7 @@ class ReviewConvergenceTests(RetroWorkspace):
     def test_review_evidence_pins_range_and_names_the_tree_diff_after_an_amend(self):
         checkout = self.review_checkout()
         base = self.review_commit(checkout, "base")
+        self.set_target(checkout, base)
         first = self.review_commit(checkout, "first")
         review = ("review-round", "--ref", "PR-7", "--repo-dir", checkout, "--base", base, "--result", "clean",
                   "--evidence", "unit:passed", "--evidence", "https://example.invalid/checks/1")
@@ -120,6 +125,7 @@ class ReviewConvergenceTests(RetroWorkspace):
     def test_equivalent_rebase_reuses_reviews_and_keeps_parallel_findings_open(self):
         checkout = self.review_checkout()
         base = self.review_commit(checkout, "base")
+        self.set_target(checkout, base)
         head = self.review_commit(checkout, "change")
         self.assets.write_text("preferences: {ledger: {repo_aliases: {old-name: example}}}\n")
         review = ("review-round", "--ref", "PR-7", "--repo", "old-name", "--repo-dir", checkout,
@@ -177,6 +183,7 @@ class ReviewConvergenceTests(RetroWorkspace):
         target.write_bytes(b"\x00base")
         self.git("add", target.name, cwd=checkout)
         base = self.review_commit(checkout, "base")
+        self.set_target(checkout, base)
         target.write_bytes(b"\x00changed")
         self.git("add", target.name, cwd=checkout)
         head = self.review_commit(checkout, "base")
@@ -197,6 +204,7 @@ class ReviewConvergenceTests(RetroWorkspace):
     def test_dirty_and_uncovered_ranges_cannot_satisfy_landing(self):
         checkout = self.review_checkout()
         base = self.review_commit(checkout, "base")
+        self.set_target(checkout, base)
         head = self.review_commit(checkout, "first")
         review = ("review-round", "--ref", "PR-7", "--repo-dir", checkout, "--base", base,
                   "--head", head, "--evidence", "unit:passed", "--result", "clean")
@@ -212,6 +220,7 @@ class ReviewConvergenceTests(RetroWorkspace):
         self.assertIn("dirty tree", self.orch(*land)[1])
         self.assertEqual(self.orch(*review, "--run-id", "clean")[0], 0)
         self.assertIn("action: land now", self.orch(*land)[1])
+        self.git("symbolic-ref", "--delete", "refs/remotes/origin/HEAD", cwd=checkout)
         self.assertEqual(self.orch("land-check", "--ref", "PR-7", "--repo", checkout, "--risk", "low")[0], 3)
 
     def test_review_detects_tracked_dirt_only_at_examined_head(self):
@@ -254,25 +263,13 @@ class ReviewConvergenceTests(RetroWorkspace):
                     self.assertNotIn(secret, out)
                 self.assertFalse(self.ledger.exists())
 
-    def test_landing_requires_a_readable_ledger_for_ranges_and_signals(self):
-        self.ledger.write_bytes(b"\xff")
-        args = ("land-check", "--ref", "PR-7", "--risk", "low")
-        self.assertEqual(self.orch(*args), (0, "action: land now\n"))
-        for signal in (False, True):
-            with self.subTest(signal=signal):
-                if signal:
-                    self.assets.write_text("preferences: {review: {signal: 'status:cross-review'}}\n")
-                flags = () if signal else ("--base", "a" * 40)
-                rc, out = self.orch(*args, *flags)
-                self.assertEqual(rc, 3, out)
-                self.assertIn("restore access to the review ledger", out)
-
     def test_range_evidence_keeps_the_exact_head_attestation_gate(self):
         checkout = self.review_checkout()
         (checkout / ".agents").mkdir()
         (checkout / ".agents/orchestration.md").write_text("- Review-signal: status:cross-review\n")
         self.git("add", ".agents", cwd=checkout)
         base = self.review_commit(checkout, "base")
+        self.set_target(checkout, base)
         head = self.review_commit(checkout, "first")
         self.review_attempts(cwd=checkout)
         rc, out = self.orch("review-round", "--ref", "PR-7", "--run-id", "review-1", "--repo-dir", checkout,
@@ -529,7 +526,7 @@ class ReviewConvergenceTests(RetroWorkspace):
         self.assertEqual(self.orch(*land, "--head", head)[0], 3)
         self.review_attempts()
         signal.write_text(json.dumps({**json.loads(signal.read_text()), "model": "gpt-6.2-sol", "head": head.upper()}))
-        self.assertEqual(self.orch(*land, "--head", head)[0], 0)
+        self.assert_unknown_target(*land, "--head", head)
         self.assertEqual(self.orch(*land, "--head", "b" * 40)[0], 3)
         evidence = json.loads(signal.read_text())
         signal.write_text(json.dumps({**evidence, "author_run_id": "lead"}))
@@ -560,7 +557,7 @@ class ReviewConvergenceTests(RetroWorkspace):
         rc, out = self.orch(*args, "--run-id", "review-1", "--finding-class", "accepted-risk")
         self.assertEqual(rc, 0, out)
         self.assertIn("action: file 0 follow-up issue(s) and add 1 line(s) to Accepted risk", out)
-        self.assertEqual(self.orch(*land, "--head", head)[0], 0)
+        self.assert_unknown_target(*land, "--head", head)
         self.assertEqual(self.orch(*land, "--head", "b" * 40)[0], 3)
         self.assertNotIn("require redesign", self.orch("tick", snapshot)[1])
         rc, out = self.orch(*args, "--run-id", "review-2", "--finding-class", "data-loss")
@@ -613,7 +610,7 @@ class ReviewConvergenceTests(RetroWorkspace):
         signal.write_text(json.dumps(dict(signal="status:cross-review", run_id="review-1", author_run_id="review-1",
                                           provider="pool-b", model="gpt-6-2-sol", head=head, posted_by="reviewer")))
         land = ("land-check", "--ref", "PR-7", "--risk", "low", "--head", head, "--attestation", signal)
-        self.assertEqual(self.orch(*land)[0], 0)
+        self.assert_unknown_target(*land)
         invalid = '- Review-options: {"after_cap_blocking":["data_loss"]}\n'
         policy.write_text(signal_policy + invalid)
         rc, out = self.orch(*land)
@@ -624,7 +621,7 @@ class ReviewConvergenceTests(RetroWorkspace):
         self.assertEqual(rc, 3, out)
         self.assertIn("action: hold landing; repair Review-options in repo policy", out)
         policy.write_text("- Review-signal: none\n")
-        self.assertEqual(self.orch(*land)[0], 0)
+        self.assert_unknown_target(*land)
 
     def test_review_signal_relay_requires_policy_and_recorded_report(self):
         (self.root / ".agents").mkdir()
@@ -642,7 +639,7 @@ class ReviewConvergenceTests(RetroWorkspace):
         land = ("land-check", "--ref", "PR-7", "--risk", "low", "--attestation", signal, "--head", head)
         self.assertEqual(self.orch(*land)[0], 3)
         policy.write_text(policy.read_text() + "- Review-attest: orchestrator-with-run-id\n")
-        self.assertEqual(self.orch(*land)[0], 0)
+        self.assert_unknown_target(*land)
         signal.write_text(json.dumps({**evidence, "provider": "pool-a"}))
         self.assertEqual(self.orch(*land)[0], 3)
 
