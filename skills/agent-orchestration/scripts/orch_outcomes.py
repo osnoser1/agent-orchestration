@@ -56,9 +56,10 @@ class Attempt:
     dispatch: datetime | None = None
     complete: tuple | None = None
     reviews: dict = field(default_factory=dict)
-    escalations: int = 0
+    escalations: list = field(default_factory=list)
     rework: bool = False
-    censored: datetime | None = None
+    closed: datetime | None = None
+    close_reason: str | None = None
     worker_runs: set[str] = field(default_factory=set)
     initial_run: str | None = None
     order: int = -1
@@ -66,6 +67,18 @@ class Attempt:
 
     def rung(self):
         return self.provider, self.model, self.effort
+
+    def close(self, stamp, reason):
+        self.closed = stamp
+        self.close_reason = reason
+
+    def expired(self, hours, stamp):
+        return (stamp - self.activity).total_seconds() / 3600 > hours
+
+    def outcome_time(self):
+        if self.complete or self.reviews or self.close_reason == "stall":
+            return self.closed or self.activity
+        return None
 
     def context(self):
         return {key: value for key, value in (
@@ -105,41 +118,33 @@ def _selection_pairs(core, aliases, rows):
     return pairs
 
 
-def _compatible_rung(attempt, rung):
-    return all(value is None or value == known for value, known in zip(rung, attempt.rung()))
+def _compatible_rung(known, observed):
+    return all(left is None or right is None or left == right for left, right in zip(known, observed))
 
 
-def _can_continue(core, attempt, stamp, *, selected=False):
-    if stamp < attempt.activity:
-        return False
-    if attempt.complete:
-        return attempt.complete[1].get("outcome") in core.HANDBACK_OUTCOMES
-    if not attempt.reviews:
-        return False
-    results = core._sibling_module("orch_review_rounds").REVIEW_RESULTS
-    return any(reviewed_at <= stamp and (selected or row.get("result") in results and row["result"] != "clean")
-               for reviewed_at, row in attempt.reviews.values())
+def _continuation_hours(core, assets):
+    value = core._preference(assets, "history.continuation_hours")
+    return value if core._POSITIVE_INT(value) else 24
 
 
 class Evidence:
-    def __init__(self, core, aliases, canonical, rows, now):
+    def __init__(self, core, aliases, canonical, rows, now, continuation_hours):
         self.attempts = []
-        self.by_model = defaultdict(list)
-        self.by_item = {}
-        self.by_run = {}
+        self.by_item = defaultdict(dict)
+        self.by_run = defaultdict(list)
         self.by_review = {}
         self.canonical = canonical
+        self.continuation_hours = continuation_hours
         dated = []
         owners = defaultdict(set)
         for pos, row in rows:
             stamp = core._ts(row)
             if stamp is not None and stamp <= now:
                 dated.append((pos, row, stamp))
-                if row["event"] in ("select", "select-receipt", "complete", "review-round"):
-                    if item := _item(core, aliases, row):
-                        owners[item[1]].add(item[0])
+                if item := _item(core, aliases, row):
+                    owners[item[1]].add(item[0])
         pairs = _selection_pairs(core, aliases, dated)
-        for pos, row, stamp in dated:
+        for pos, row, stamp in sorted(dated, key=lambda entry: (entry[2], entry[0])):
             if (row := pairs.get(pos, row)) is None:
                 continue
             item = _item(core, aliases, row)
@@ -149,166 +154,183 @@ class Evidence:
                     item = next(iter(owners[ref])), ref
             if item:
                 self.fold(core, item, row, pos, stamp)
+        for attempt in self.attempts:
+            self.active(attempt, now)
 
-    def latest_model(self, item, model, rung=None):
-        candidates = self.by_model.get((item, model), ())
-        if rung is not None:
-            candidates = (attempt for attempt in candidates if _compatible_rung(attempt, rung))
-        return max(candidates, key=lambda attempt: (attempt.activity, attempt.order), default=None)
+    def active(self, attempt, stamp):
+        if attempt.closed is None and attempt.expired(self.continuation_hours, stamp):
+            attempt.close(attempt.activity, "gap")
+        return attempt.closed is None
+
+    def bound(self, item, run, rung):
+        return next((attempt for attempt in reversed(self.by_run.get((item, run), ()))
+                     if _compatible_rung(attempt.rung(), rung)), None)
+
+    def current(self, item, rung, stamp, *, active_only=False):
+        attempts = self.by_item.get(item, {})
+        candidates = [attempt for key, attempt in attempts.items()
+                      if (rung[1] is None or key[1] == rung[1]) and _compatible_rung(key, rung)]
+        active = [attempt for attempt in candidates if self.active(attempt, stamp)]
+        if active_only:
+            exact = attempts.get(rung)
+            if exact and self.active(exact, stamp):
+                return exact
+            return active[0] if len(active) == 1 else None
+        return max(active or candidates, key=lambda attempt: (attempt.activity, attempt.order), default=None)
 
     def bind(self, item, attempt, run):
-        if run:
-            if attempt.initial_run is None and not (attempt.complete or attempt.reviews):
-                attempt.initial_run = run
+        if run and run not in attempt.worker_runs:
             attempt.worker_runs.add(run)
-            self.by_run[item, run] = attempt
+            self.by_run[item, run].append(attempt)
 
-    def open_attempt(self, item, attempt, stamp, *, newest=True):
-        attempt.order = len(self.attempts)
-        attempt.activity = stamp
+    def open(self, item, rung, stamp, *, started=False):
+        attempt = Attempt(*rung, start=stamp if started else None, order=len(self.attempts), activity=stamp)
         self.attempts.append(attempt)
-        if attempt.model:
-            self.by_model[item, attempt.model].append(attempt)
-        if newest:
-            self.by_item[item] = attempt
-        if attempt.selection:
-            self.by_run[item, attempt.selection] = attempt
-        self.bind(item, attempt, attempt.run)
+        self.by_item[item][rung] = attempt
         return attempt
 
-    def fill_model(self, item, attempt, model):
-        if attempt.model is None and model is not None:
-            attempt.model = model
-            self.by_model[item, model].append(attempt)
-
-    def matching_attempt(self, core, item, row, rung, run, stamp):
-        _, model, _ = rung
-        direct = self.by_run.get((item, run)) if run else None
-        if direct and (model is None or direct.model in (None, model)):
-            return direct
-        candidate = ((self.latest_model(item, model, rung) or self.latest_model(item, model))
-                     if model else self.by_item.get(item))
-        if not candidate or (candidate.start and stamp < candidate.start):
-            return None
-        if not run or not candidate.worker_runs:
-            return candidate
-        if row["event"] == "complete" and _compatible_rung(candidate, rung) and _can_continue(core, candidate, stamp):
-            return candidate
-        return None
-
-    def record_selection(self, core, item, row, rung, run, stamp):
-        provider, model, effort = rung
-        receipt = row["event"] == "select-receipt"
-        worker = _text(row, "worker_run") or (None if receipt else run)
-        attempt = self.latest_model(item, model, rung) if worker else None
-        complexity, risk = _text(row, "complexity"), _text(row, "risk")
-        if attempt is None or not _can_continue(core, attempt, stamp, selected=True):
-            self.open_attempt(item, Attempt(provider, model, effort, complexity, risk, worker,
-                                            run if receipt else None, start=stamp), stamp)
-            return
-        attempt.run = worker
-        attempt.activity = stamp
-        attempt.complexity = attempt.complexity or complexity
-        attempt.risk = attempt.risk or risk
-        self.by_item[item] = attempt
-        self.bind(item, attempt, worker)
-        if receipt and run:
-            attempt.selection = run
-            self.by_run[item, run] = attempt
+    def enrich(self, item, attempt, rung, row):
+        previous = attempt.rung()
+        attempt.provider, attempt.model, attempt.effort = (old or new for old, new in zip(previous, rung))
+        if attempt.rung() != previous:
+            attempts = self.by_item[item]
+            if attempts.get(previous) is attempt:
+                del attempts[previous]
+                current = attempts.get(attempt.rung())
+            if current is None or current.order < attempt.order:
+                attempts[attempt.rung()] = attempt
+        attempt.complexity = attempt.complexity or _text(row, "complexity")
+        attempt.risk = attempt.risk or _text(row, "risk")
 
     def fold(self, core, item, row, pos, stamp):
-        event = row["event"]
-        run = _text(row, "run_id")
+        event, run = row["event"], _text(row, "run_id")
         if event == "review-round":
             self.review(item, row, run, pos, stamp)
             return
         rung = _outcome_identity(core, self.canonical, row)
-        provider, model, effort = rung
-        if event in ("select", "select-receipt"):
-            if core._entry_role(row) == "implementer" and model:
-                self.record_selection(core, item, row, rung, run, stamp)
-            return
-        attempt = self.matching_attempt(core, item, row, rung, run, stamp)
-        if event == "complete":
-            if attempt is None:
-                attempt = self.open_attempt(item, Attempt(provider, model, effort), stamp)
-            self.record_complete(item, attempt, run, rung, stamp, row)
-            return
-        if attempt is None or (attempt.start and stamp < attempt.start):
-            return
-        if (event == "dispatch-check" and core._entry_role(row) == "implementer"
-                and row.get("result") == "ok" and run and model is not None and _compatible_rung(attempt, rung)):
-            attempt.run = attempt.run or run
-            self.bind(item, attempt, run)
-            if run == attempt.initial_run:
-                attempt.dispatch = min(attempt.dispatch or stamp, stamp)
-        if event == "escalate" and _compatible_rung(attempt, rung):
-            attempt.escalations += 1
-            attempt.rework |= row.get("cause") == "rework"
-        if event in ("friction", "stalled-tick"):
-            attempt.censored = max(attempt.censored or stamp, stamp)
+        if event in ("select", "select-receipt", "dispatch-check"):
+            if core._entry_role(row) != "implementer" or rung[1] is None:
+                return
+            if event != "dispatch-check" or row.get("result") == "ok":
+                self.record_start(item, row, rung, run, stamp)
+        elif event == "complete":
+            self.record_complete(core, item, row, rung, run, stamp)
+        elif event in ("escalate", "friction", "stalled-tick"):
+            self.record_signal(core, item, row, rung, run, stamp)
 
-    def record_complete(self, item, attempt, run, rung, stamp, row):
+    def record_start(self, item, row, rung, run, stamp):
+        event = row["event"]
+        receipt = run if event == "select-receipt" else None
+        worker = _text(row, "worker_run") or (None if receipt else run)
+        attempt = self.bound(item, worker, rung) if worker else None
+        if attempt is None or not self.active(attempt, stamp):
+            attempt = self.current(item, rung, stamp, active_only=True) or self.open(item, rung, stamp, started=True)
+        self.enrich(item, attempt, rung, row)
+        if receipt:
+            attempt.selection = receipt
+            self.by_run[item, receipt].append(attempt)
+        if worker:
+            if not (attempt.worker_runs or attempt.complete or attempt.reviews):
+                attempt.initial_run = worker
+            self.bind(item, attempt, worker)
+            if event != "dispatch-check" or attempt.run is None:
+                attempt.run = worker
+            if event == "dispatch-check" and worker == attempt.initial_run:
+                attempt.dispatch = attempt.dispatch or stamp
+        attempt.start = attempt.start or stamp
+        attempt.activity = stamp
+
+    def record_complete(self, core, item, row, rung, run, stamp):
+        attempt = self.bound(item, run, rung) if run else None
+        if attempt is not None:
+            self.active(attempt, stamp)
+        if attempt is None or attempt.close_reason == "gap":
+            attempt = self.current(item, rung, stamp, active_only=True) or self.open(item, rung, stamp)
+        self.enrich(item, attempt, rung, row)
         self.bind(item, attempt, run)
         outcome = row.get("outcome")
         attempt.rework |= outcome == "rework"
-        if outcome == "stall" or row.get("failure_class") == "context-cap":
-            attempt.censored = max(attempt.censored or stamp, stamp)
-        if attempt.complete is not None and stamp < attempt.complete[0]:
+        final = outcome not in core.HANDBACK_OUTCOMES
+        if attempt.complete is None or attempt.complete[1].get("outcome") in core.HANDBACK_OUTCOMES:
+            attempt.complete = stamp, row
+        if self.active(attempt, stamp):
+            attempt.run = run or attempt.run
+            attempt.activity = stamp
+            stalled = outcome == "stall" or row.get("failure_class") == "context-cap"
+            if final or stalled:
+                attempt.close(stamp, "stall" if stalled else "completion")
+
+    def record_signal(self, core, item, row, rung, run, stamp):
+        escalated = row["event"] == "escalate"
+        if run:
+            attempt = self.bound(item, run, rung)
+        elif escalated:
+            attempt = self.by_item.get(item, {}).get(rung) or self.current(item, rung, stamp)
+        else:
+            attempt = self.current(item, rung, stamp, active_only=True)
+        if attempt is None:
             return
-        attempt.run = run or attempt.run
-        attempt.activity = max(attempt.activity, stamp)
-        provider, model, effort = rung
-        attempt.complete = stamp, row
-        attempt.provider = provider or attempt.provider
-        self.fill_model(item, attempt, model)
-        attempt.effort = effort or attempt.effort
-        attempt.complexity = attempt.complexity or _text(row, "complexity")
-        attempt.risk = attempt.risk or _text(row, "risk")
+        active = self.active(attempt, stamp)
+        if active:
+            attempt.activity = stamp
+        if escalated:
+            attempt.escalations.append(_outcome_identity(core, self.canonical, {"rung": row.get("to")}))
+            attempt.rework |= row.get("cause") == "rework"
+        elif active:
+            attempt.close(stamp, "stall")
+
+    def review_target(self, item, rung, run, stamp):
+        if run:
+            return self.bound(item, run, rung) or self.current(item, rung, stamp, active_only=True)
+        attempt = self.current(item, rung, stamp)
+        if attempt and not attempt.expired(self.continuation_hours, stamp):
+            return attempt
+        unknown = self.by_item.get(item, {}).get((None, None, None))
+        if unknown and not unknown.worker_runs and not unknown.expired(self.continuation_hours, stamp):
+            return unknown
+        return None
 
     def review(self, item, row, reviewer, pos, stamp):
-        if not (model := self.canonical(_text(row, "implementer"))):
+        model = self.canonical(_text(row, "implementer"))
+        if not model:
             return
-        run = _text(row, "implementer_run")
-        effort = _text(row, "implementer_effort")
-        review_key = item, reviewer or pos
-        attempt = self.by_review.get(review_key)
-        if attempt is not None and attempt.model != model:
+        run, effort = _text(row, "implementer_run"), _text(row, "implementer_effort")
+        rung = None, model, effort.lower() if effort else None
+        key = item, reviewer or pos
+        attempt = self.by_review.get(key)
+        if attempt and not _compatible_rung(attempt.rung(), rung):
             return
-        if attempt is None:
-            attempt = self.by_run.get((item, run)) if run else self.latest_model(item, model)
-            if attempt and attempt.model not in (None, model):
-                attempt = None
-        if attempt is None and not run and (unknown := self.by_item.get(item)):
-            if unknown.model is None and not unknown.worker_runs:
-                attempt = unknown
-        if attempt is None:
-            attempt = self.open_attempt(item, Attempt(None, model, None, run=run), stamp, newest=item not in self.by_item)
-        self.fill_model(item, attempt, model)
-        attempt.effort = effort.lower() if effort else attempt.effort
-        attempt.complexity = _text(row, "complexity") or attempt.complexity
-        attempt.risk = _text(row, "risk") or attempt.risk
-        self.by_review[review_key] = attempt
-        attempt.reviews[review_key] = stamp, row
+        attempt = attempt or self.review_target(item, rung, run, stamp) or self.open(item, rung, stamp)
+        self.enrich(item, attempt, rung, row)
+        self.bind(item, attempt, run)
+        self.by_review[key] = attempt
+        attempt.reviews[key] = stamp, row
+        if self.active(attempt, stamp):
+            attempt.run = run or attempt.run
+            attempt.activity = stamp
+            if _clean_review(attempt.reviews.values(), row):
+                attempt.close(stamp, "review")
 
 
-def _evidence(core, path, aliases, canonical, now, *, item=None, usage=None):
+def _evidence(core, path, aliases, canonical, now, *, continuation_hours, item=None, usage=None):
     reader = core._sibling_module("orch_selection_history")
     rows = reader.ranking_rows(core, path, usage=usage, usage_until=now) if usage is not None else reader.ranking_rows(core, path)
     if item:
         rows = [(pos, row) for pos, row in rows if _item(core, aliases, row) == item
                 or (row["event"] == "select-receipt" and row.get("ref") is None
                     and core._alias_repo(_text(row, "repo"), aliases) == item[0])]
-    return Evidence(core, aliases, canonical, rows, now)
+    return Evidence(core, aliases, canonical, rows, now, continuation_hours)
 
 
-def review_context(core, path, aliases, row, now, catalog):
+def review_context(core, path, aliases, row, now, catalog, assets):
     """Inherit context once, when a new independent review is recorded."""
     item = _item(core, aliases, row)
     if not item or not (model := _text(row, "implementer")):
         return {}
     canonical = _outcome_resolver(core, catalog())
-    attempt = _evidence(core, path, aliases, canonical, now, item=item).latest_model(item, canonical(model))
+    evidence = _evidence(core, path, aliases, canonical, now, item=item,
+                         continuation_hours=_continuation_hours(core, assets))
+    attempt = evidence.review_target(item, (None, canonical(model), None), None, now)
     return attempt.context() if attempt else {}
 
 
@@ -351,6 +373,15 @@ def _implementation_rounds(reviews):
     return list(rounds.values())
 
 
+def _clean_review(reviews, row):
+    rounds = _implementation_rounds(reviews)
+    if rounds and all(review.get("result") == "clean" for review in rounds[-1]):
+        return True
+    head = _text(row, "head")
+    return bool(head and all(review.get("result") == "clean"
+                             for _, review in reviews if _text(review, "head") == head))
+
+
 def _first_round_clean(rounds, classes, results):
     if not rounds:
         return None
@@ -365,12 +396,9 @@ def _first_round_clean(rounds, classes, results):
 def _outcome(core, usage, canonical, attempt):
     reviews = sorted(attempt.reviews.values(), key=lambda entry: entry[0])
     completed = attempt.complete
-    if not (completed or reviews or attempt.censored):
+    finish = attempt.outcome_time()
+    if finish is None:
         return None
-    finish = completed[0] if completed else (reviews[-1][0] if reviews else attempt.censored)
-    censored = attempt.censored is not None and (not completed or attempt.censored >= finish)
-    if censored:
-        finish = max(finish, attempt.censored)
     start = attempt.dispatch or attempt.start
     review_module = core._sibling_module("orch_review_rounds")
     classes, results = review_module.REVIEW_BLOCKING_CLASSES, review_module.REVIEW_RESULTS
@@ -386,8 +414,8 @@ def _outcome(core, usage, canonical, attempt):
         "blocking/item": sum(blocking) if blocking and None not in blocking else None,
         "extra rounds": max(0, len(rounds) - 1) if reviews else None,
         "rework": int(attempt.rework or preceding_findings) if rounds or attempt.rework or result == "ok" else None,
-        "escalations": attempt.escalations,
-        "wall min": ((finish - start).total_seconds() / 60, censored)
+        "escalations": len(attempt.escalations),
+        "wall min": ((finish - start).total_seconds() / 60, attempt.close_reason == "stall")
         if start and finish >= start else None,
         "tokens": _attempt_tokens(core, usage, canonical, attempt),
         "effort": attempt.effort,
@@ -475,21 +503,20 @@ def _selectors(raw, canonical):
 
 
 def _comparison_arm(attempt, selectors):
-    missing = set()
+    incomplete = False
     for arm, (_, provider, model, effort) in enumerate(selectors):
         if model != attempt.model:
             continue
-        qualifiers = (("provider", provider, attempt.provider), ("effort", effort, attempt.effort))
-        if any(wanted and known is not None and wanted != known for _, wanted, known in qualifiers):
+        qualifiers = ((provider, attempt.provider), (effort, attempt.effort))
+        if any(wanted and known is not None and wanted != known for wanted, known in qualifiers):
             continue
-        unavailable = {name for name, wanted, known in qualifiers if wanted and known is None}
-        if not unavailable:
-            return arm, set()
-        missing.update(unavailable)
-    return None, missing
+        if all(not wanted or known is not None for wanted, known in qualifiers):
+            return arm, False
+        incomplete = True
+    return None, incomplete
 
 
-def compare_outcomes(core, a, path, aliases, catalog):
+def compare_outcomes(core, a, path, assets, catalog):
     canonical = _outcome_resolver(core, catalog)
     selectors = _selectors(a.compare, canonical)
     if len(selectors) != 2 or selectors[0][0] == selectors[1][0]:
@@ -509,9 +536,9 @@ def compare_outcomes(core, a, path, aliases, catalog):
         return 1
     groups = defaultdict(lambda: ([], []))
     usage = {}
-    evidence = _evidence(core, path, aliases, canonical, now, usage=usage)
+    evidence = _evidence(core, path, core._repo_aliases(assets), canonical, now, usage=usage,
+                         continuation_hours=_continuation_hours(core, assets))
     unattributed, unqualified = 0, 0
-    missing_qualifiers = set()
     for attempt in evidence.attempts:
         if (a.complexity and a.complexity != attempt.complexity) or (a.risk and a.risk != attempt.risk):
             continue
@@ -519,10 +546,9 @@ def compare_outcomes(core, a, path, aliases, catalog):
         if arm is not None:
             if (outcome := _outcome(core, usage, canonical, attempt)) and (since is None or outcome[0] >= since):
                 groups[attempt.complexity or "unknown", attempt.risk or "unknown"][arm].append(outcome[1])
-        elif attempt.complete and (since is None or attempt.complete[0] >= since):
-            unattributed += attempt.model is None
+        elif (finish := attempt.outcome_time()) is not None and (since is None or finish >= since):
+            unattributed += attempt.model is None and attempt.complete is not None
             unqualified += bool(missing)
-            missing_qualifiers.update(missing)
     lines, shared = [], []
     for (complexity, risk), arms in sorted(groups.items()):
         if all(arms) and "unknown" not in (complexity, risk):
@@ -538,8 +564,7 @@ def compare_outcomes(core, a, path, aliases, catalog):
     if unattributed:
         print(f"advisory: {unattributed} completion(s) lack an attributable implementer model")
     if unqualified:
-        fields = "/".join(sorted(missing_qualifiers))
-        print(f"advisory: {unqualified} completion(s) lack {fields} for --compare")
+        print(f"advisory: {unqualified} attempt(s) with a completion lack provider or effort required by --compare")
     print(f"ok: {len(groups)} stratum/strata")
     return 0
 

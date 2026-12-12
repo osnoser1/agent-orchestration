@@ -725,6 +725,7 @@ def _process_preference_errors(core, assets):
         ("ledger.usage_live_seconds", core._preference(assets, "ledger.usage_live_seconds"), core._NONNEGATIVE_INT, "non-negative integer"),
         ("ledger.session_export_skip_ratio", core._preference(assets, "ledger.session_export_skip_ratio"), core._RATIO, "number in [0, 1]"),
         ("ledger.context_unknown_window_ratio", core._preference(assets, "ledger.context_unknown_window_ratio"), core._RATIO, "number in [0, 1]"),
+        ("history.continuation_hours", core._preference(assets, "history.continuation_hours"), core._POSITIVE_INT, "positive integer"),
         ("history.quality_events", core._preference(assets, "history.quality_events"), core._BOOL, "boolean"),
         ("history.quality_window_minutes", core._preference(assets, "history.quality_window_minutes"), core._POSITIVE_INT, "positive integer"),
         ("history.quality_min_turns", core._preference(assets, "history.quality_min_turns"), core._POSITIVE_INT, "positive integer"),

@@ -32,7 +32,8 @@ class CompareAttempts(unittest.TestCase):
     def evidence(self):
         catalog = orch.load_catalog_with_local(CATALOG_PATH, self.assets)
         canonical = self.module._outcome_resolver(orch, catalog)
-        return self.module._evidence(orch, self.ledger, {"old": "demo"}, canonical, orch.get_now(NOW))
+        hours = self.module._continuation_hours(orch, orch.load_file(self.assets))
+        return self.module._evidence(orch, self.ledger, {"old": "demo"}, canonical, orch.get_now(NOW), continuation_hours=hours)
 
     def compare(self, selectors="engine-a@high,engine-b@low", *flags, rc=0):
         args = orch.build_parser().parse_args([
@@ -153,7 +154,7 @@ class CompareAttempts(unittest.TestCase):
             {"event": "select", **ref, **rung, "ts": MID, "effort": "low", "run_id": "worker-alt"},
             {"event": "complete", **ref, **rung, "ts": LATE, "run_id": "worker-2", "outcome": "ok"},
             {"event": "complete", **ref, "ts": NOW, "run_id": "worker-2", "outcome": "ok"},
-            {"event": "review-round", **ref, "ts": NOW, "implementer": "engine-a", "result": "clean"},
+            {"event": "review-round", **ref, "ts": NOW, "implementer": "engine-a", "implementer_run": "worker-2", "result": "clean"},
             self.usage_row("worker-1", MID, 100),
             self.usage_row("worker-2", LATE, 200),
         )
@@ -165,7 +166,7 @@ class CompareAttempts(unittest.TestCase):
                                                "complexity": "hard", "risk": "low"})
         output = self.compare("engine-a@high,engine-a@low")
         self.assertIn("risk=low engine-a@high: recorded 1; derived 0; first clean 1.00", output)
-        self.assertIn("median wall min 60.00; p75 wall min 60.00; median tokens 320.00", output)
+        self.assertIn("median wall min 45.00; p75 wall min 45.00; median tokens 320.00", output)
         self.assertNotIn("risk=low engine-a@low", output)
 
     def test_same_rung_selection_after_handback_binds_the_continuation(self):
@@ -226,6 +227,111 @@ class CompareAttempts(unittest.TestCase):
         self.assertIn("median wall min 15.00; p75 wall min 15.00", output)
         self.assertEqual([attempt.worker_runs for attempt in self.evidence().attempts], [{"worker-1"}, {"worker-2"}])
 
+    def test_clean_review_closes_before_next_same_rung_selection(self):
+        rung = {"ref": "item-a", "provider": "pool-a", "model": "engine-a", "effort": "high"}
+        self.write(
+            {"event": "select", **rung, "ts": "2026-11-20T18:00:00Z", "run_id": "worker-1"},
+            {"event": "review-round", "ref": "item-a", "ts": "2026-11-20T19:00:00Z", "implementer": "engine-a",
+             "implementer_run": "worker-1", "run_id": "review-1", "head": "head-1", "result": "clean"},
+            {"event": "select", **rung, "ts": "2026-11-20T19:30:00Z", "run_id": "worker-2"},
+            {"event": "complete", **rung, "ts": "2026-11-20T20:30:00Z", "run_id": "worker-2", "outcome": "ok"},
+        )
+        derived, recorded = self.evidence().attempts
+        self.assertEqual((derived.close_reason, recorded.close_reason), ("review", "completion"))
+        for attempt in (derived, recorded):
+            self.assertEqual((attempt.closed - attempt.start).total_seconds(), 3600)
+        self.assertIsNone(derived.complete)
+        output = self.compare()
+        self.assertIn("engine-a@high: recorded 1; derived 1; first clean 1.00", output)
+        self.assertIn("median wall min 60.00; p75 wall min 60.00", output)
+
+    def test_findings_then_clean_and_stalls_close_before_a_later_selection(self):
+        rung = {"ref": "item-a", "provider": "pool-a", "model": "engine-a", "effort": "high"}
+        for event, reason in (
+            ({"event": "review-round", "ref": "item-a", "implementer": "engine-a", "implementer_run": "worker-1",
+              "run_id": "review-2", "result": "clean", "head": "head-2"}, "review"),
+            ({"event": "stalled-tick", "ref": "item-a", "run_id": "worker-1", "classification": "stalled"}, "stall"),
+        ):
+            with self.subTest(reason=reason):
+                self.write(
+                    {"event": "select", **rung, "ts": "2026-11-16T20:00:00Z", "run_id": "worker-1", "risk": "low"},
+                    {"event": "review-round", "ref": "item-a", "ts": "2026-11-16T20:15:00Z", "implementer": "engine-a",
+                     "implementer_run": "worker-1", "run_id": "review-1", "result": "findings", "head": "head-1",
+                     "finding_classes": {"security": 1}},
+                    {**event, "ts": "2026-11-16T20:30:00Z"},
+                    {"event": "select", **rung, "ts": LATE, "run_id": "worker-2", "risk": "medium"},
+                    {"event": "complete", **rung, "ts": NOW, "run_id": "worker-2", "outcome": "ok"},
+                )
+                first, second = self.evidence().attempts
+                self.assertEqual(first.close_reason, reason)
+                self.assertEqual(first.worker_runs, {"worker-1"})
+                self.assertEqual(second.worker_runs, {"worker-2"})
+                bound = ">=" if reason == "stall" else ""
+                self.assertIn(f"median wall min {bound}30.00; p75 wall min {bound}30.00", self.compare())
+
+    def test_escalation_tracks_source_and_dispatch_opens_a_different_rung(self):
+        ref = {"ref": "item-a"}
+        self.write(
+            {"event": "select", **ref, "ts": EARLY, "provider": "pool-a", "model": "engine-a",
+             "effort": "high", "run_id": "worker-1"},
+            {"event": "complete", **ref, "ts": MID, "run_id": "worker-1", "outcome": "incomplete"},
+            {"event": "escalate", **ref, "ts": MID, "from": "pool-a:engine-a@high", "to": "pool-a:engine-a@low",
+             "cause": "rework"},
+            {"event": "dispatch-check", **ref, "ts": LATE, "result": "ok", "effective": "pool-a:engine-a@low",
+             "run_id": "worker-2"},
+            {"event": "complete", **ref, "ts": NOW, "run_id": "worker-2", "outcome": "ok"},
+        )
+        source, target = self.evidence().attempts
+        self.assertEqual(source.escalations, [target.rung()])
+        self.assertEqual((source.effort, target.effort), ("high", "low"))
+        self.assertEqual((target.dispatch, target.start), (orch.get_now(LATE), orch.get_now(LATE)))
+        output = self.compare("engine-a@high,engine-a@low")
+        self.assertIn("engine-a@high: recorded 1; derived 0", output)
+        self.assertIn("engine-a@low: recorded 1; derived 0", output)
+        self.assertIn("rework 1.00; escalations 1.00", output)
+
+    def test_interleaved_items_with_the_same_rung_stay_separate(self):
+        rung = {"provider": "pool-a", "model": "engine-a", "effort": "high"}
+        self.write(
+            {"event": "select", **rung, "ref": "item-a", "run_id": "worker-1", "ts": EARLY},
+            {"event": "select", **rung, "ref": "item-b", "run_id": "worker-1", "ts": MID},
+            {"event": "complete", "ref": "item-a", "run_id": "worker-2", "ts": LATE, "outcome": "ok"},
+            {"event": "review-round", "ref": "item-b", "implementer": "engine-a", "ts": NOW, "result": "clean"},
+        )
+        item_a, item_b = self.evidence().attempts
+        self.assertEqual(item_a.worker_runs, {"worker-1", "worker-2"})
+        self.assertEqual(item_b.worker_runs, {"worker-1"})
+        self.assertEqual((item_a.close_reason, item_b.close_reason), ("completion", "review"))
+        self.assertIn("engine-a@high: recorded 1; derived 1", self.compare())
+
+    def test_continuation_gap_uses_last_event_and_is_strictly_greater(self):
+        self.assets.write_text("preferences: {history: {continuation_hours: 1}}\n")
+        rung = {"ref": "item-a", "provider": "pool-a", "model": "engine-a", "effort": "high"}
+        for when, count in (("2026-11-20T19:20:00Z", 1), ("2026-11-20T19:20:01Z", 2)):
+            with self.subTest(when=when):
+                self.write(
+                    {"event": "select", **rung, "run_id": "worker-1", "ts": "2026-11-20T18:00:00Z"},
+                    {"event": "complete", **rung, "run_id": "worker-1", "ts": "2026-11-20T18:20:00Z",
+                     "outcome": "incomplete"},
+                    {"event": "complete", **rung, "run_id": "worker-2", "ts": when, "outcome": "ok"},
+                )
+                attempts = self.evidence().attempts
+                self.assertEqual(len(attempts), count)
+                self.assertEqual(attempts[0].close_reason, "completion" if count == 1 else "gap")
+                self.assertIn(f"engine-a@high: recorded {count}; derived 0", self.compare())
+
+    def test_check_validates_the_continuation_hours_preference(self):
+        for value, code in (("24", 0), ("0", 1), ("true", 1), ("-1", 1)):
+            with self.subTest(value=value):
+                self.assets.write_text(f"preferences: {{history: {{continuation_hours: {value}}}}}\n")
+                args = orch.build_parser().parse_args(["check", "--assets", str(self.assets)])
+                exit_code, output = _run(orch.check, args)
+                self.assertEqual(exit_code, code, output)
+                if code:
+                    self.assertIn("preferences.history.continuation_hours", output)
+                else:
+                    self.assertIn("catalog and assets valid", output)
+
     def test_missing_selector_qualifiers_are_counted_once_and_only_for_possible_matches(self):
         ref = {"ref": "item-a"}
         self.write(
@@ -235,13 +341,14 @@ class CompareAttempts(unittest.TestCase):
             {"event": "complete", **ref, "ts": LATE, "model": "engine-a", "run_id": "worker-2", "outcome": "ok"},
             {"event": "complete", "ref": "item-b", "ts": LATE, "model": "engine-a", "effort": "low", "outcome": "ok"},
             {"event": "complete", "ref": "item-c", "ts": LATE, "model": "engine-other", "outcome": "ok"},
+            {"event": "review-round", "ref": "item-d", "ts": LATE, "implementer": "engine-a", "result": "clean"},
         )
         output = self.compare("pool-a:engine-a@high,pool-b:engine-a@high")
-        self.assertIn("advisory: 1 completion(s) lack effort/provider for --compare", output)
+        self.assertIn("advisory: 2 attempt(s) with a completion lack provider or effort required by --compare", output)
         self.assertIn("pool-a:engine-a@high: recorded 1; derived 0", output)
-        self.assertIn("lack effort for --compare", self.compare("engine-a@high,engine-b"))
-        self.assertNotIn("lack effort", self.compare("engine-a,engine-b"))
-        self.assertNotIn("lack effort", self.compare("engine-a@high,engine-b", "--since", NOW))
+        self.assertIn("advisory: 2 attempt(s)", self.compare("engine-a@high,engine-b"))
+        self.assertNotIn("lack provider or effort", self.compare("engine-a,engine-b"))
+        self.assertNotIn("lack provider or effort", self.compare("engine-a@high,engine-b", "--since", NOW))
 
     def test_model_less_completion_recovers_a_bound_review_or_reports_missing_identity(self):
         self.write(

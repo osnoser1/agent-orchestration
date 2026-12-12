@@ -13,7 +13,7 @@ _FIELDS = {
     "select": ("provider", "model", "effort", "effective", "complexity", "risk", "run_id", "worker_run"),
     "review-round": ("run_id", "implementer", "implementer_run", "implementer_effort",
                      "complexity", "risk", "result", "finding_classes", "scope", "head"),
-    "escalate": ("from", "run_id", "cause"),
+    "escalate": ("from", "to", "run_id", "cause"),
     "complete": ("outcome", "effective", "run_id", "provider", "model", "effort",
                  "complexity", "risk", "failure_class"),
     "friction": ("failure_class", "run_id"),
@@ -25,7 +25,7 @@ _FIELDS = {
     "quota-sample": None,
 }
 # Bump when parsing, summarization, or the cached entry layout changes.
-_SUMMARY_FORMAT = 3
+_SUMMARY_FORMAT = 4
 _ANCHOR_BYTES = 4096
 _VERIFY_EVERY_READS = 32
 _VERIFY_MAX_AGE_NS = 24 * 60 * 60 * 10**9

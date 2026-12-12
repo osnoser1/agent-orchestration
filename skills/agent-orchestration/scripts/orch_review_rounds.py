@@ -228,7 +228,7 @@ def _rebase_review_range(core, value, row, earlier, *, flag="--rebase-from"):
     return {"scope": "range-diff", "old_base": old_base, "old_head": old_head}
 
 
-def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, rebase_from, merge_from, catalog, options,
+def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, rebase_from, merge_from, catalog, assets, options,
                    command_args, retry):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with core._file_lock(os.path.realpath(path) + ".reviews.lock"):
@@ -282,7 +282,7 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
         effective = dict(previous) if previous and added else {**previous, **record}
         if event == "review-round":
             if not previous:
-                effective.update(core._sibling_module("orch_outcomes").review_context(core, path, aliases, record, now, catalog))
+                effective.update(core._sibling_module("orch_outcomes").review_context(core, path, aliases, record, now, catalog, assets))
             implementer_runs = (_review_author_runs(core, path, record["ref"], names, aliases, strict=True)
                                 if explicit or _has_range_diff(effective) else set())
             if explicit and run_id in implementer_runs:
@@ -565,7 +565,7 @@ def review_round_cmd(core, a):
                 row["resolves"] = list(dict.fromkeys(a.resolves))
         n, recorded, ci = _record_review(
             core, path, row, now, self_limit, aliases, repo_dir,
-            rebase_from=a.rebase_from, merge_from=a.merge_from, options=options, command_args=a, retry=retry,
+            rebase_from=a.rebase_from, merge_from=a.merge_from, assets=assets, options=options, command_args=a, retry=retry,
             catalog=lambda: review_catalog if review_catalog is not None else
             core._range_diff_catalog(core._opt_str(a, "catalog") or core.DEF_CATALOG, ap),
         )
