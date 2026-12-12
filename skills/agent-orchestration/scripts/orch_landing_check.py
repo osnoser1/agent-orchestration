@@ -99,6 +99,16 @@ def land_check_cmd(core, a):
         gate.grants["exception"] = core._landing_fingerprint(qualifying["exception"])
 
     def approve(action="land now"):
+        tip = prepared.state["base"] if prepared is not None else preflight.local_tip
+        queue_checks_result = (policy.parsed.get("Merge-queue") == "on"
+                               and a.adapter != "github" and a.operation != "merge")
+        if (tip and tip != a.base and not queue_checks_result
+                and not core._landing_preflight._merged_result_check(
+                    preflight.repo_dir, tip, evidence.head, policy.parsed.get("Merged-result check"))):
+            command = core._sibling_module("orch_merge_review")._update_stale_base_command(
+                core, a, preflight.repo_dir, policy.ref, tip, evidence.head,
+            )
+            return gate.hold("stale-base", "hold landing; target moved since the branch base; " + command)
         if preflight.clearing:
             return gate.hold("followup-clear-missing", "hold landing; no unscoped follow-up blocks this decision; "
                              "rerun without --clear-followup")
@@ -126,6 +136,7 @@ def land_check_cmd(core, a):
             "legacy_item": policy.legacy_item, "policy_source": preflight.loaded.get("source_rel"),
             "attest": core._process_choice(policy.parsed, "Review-attest", core._preference(assets, "review.attest"), "reviewer"),
             "high_risk": policy.parsed.get("High risk", []), "land": policy.parsed.get("Land"),
+            "merge_queue": policy.parsed.get("Merge-queue"), "merged_result_check": policy.parsed.get("Merged-result check"),
             "adapter": (os.path.realpath(os.path.expanduser(a.adapter))
                         if a.adapter and a.adapter != "github" else a.adapter),
             "merge_method": (a.merge_method or core.DEFAULT_GITHUB_MERGE_METHOD) if a.adapter == "github" else None,

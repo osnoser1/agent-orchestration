@@ -12,6 +12,8 @@ Use one `- Key: value` bullet per field. Follow the [example](#example), then ru
 
 | Field | Grammar | Effect and validation (`orch.py policy --check`) |
 |---|---|---|
+| `Merge-queue` | `on` or `off` | Default `off`. Set `on` only when every landing uses a queue that checks the merged result. |
+| `Merged-result check` | JSON array of command arguments | Default unset. Run the command in a temporary directory containing the merged tree when the target has moved. |
 | `Models` | `;`-separated `<task-type> → family:<catalog family>`, optional trailing `(<note>)` | Supply a rated catalog family or record the model for research. |
 | `High risk` | `;`-separated items: `<glob>` (`db/migrations/**`), `source:<repo-relative path>` (file defining risky paths), or `class:<short phrase>` (judgment class) | Use path triggers for files and classes for risk that requires judgment. |
 | `Known failures` | `;`-separated `/regex/ => <action>` where `<action>` is `rerun` or a command in backticks | Use case-insensitive patterns without regex flags. Apply [failure classification](supervision.md#failure-mode-retries) before investigating code. |

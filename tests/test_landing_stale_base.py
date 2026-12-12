@@ -1,0 +1,73 @@
+"""Merged-result evidence when another green change lands first."""
+
+import subprocess
+import unittest
+
+from tests._landing_adapter_fixture import LandingAdapterFixture
+from tests._isolation import isolate_module
+
+setUpModule = isolate_module
+
+
+class LandingStaleBase(LandingAdapterFixture, unittest.TestCase):
+    def test_two_green_changes_can_fail_together(self):
+        # Each branch passes alone; combining the first branch's guard and the
+        # second branch's reader makes the repository check fail.
+        def check(tree):
+            def has(path):
+                return subprocess.run(["git", "-C", str(self.checkout), "cat-file", "-e", f"{tree}:{path}"],
+                                      capture_output=True, check=False).returncode == 0
+            return not (has("guard") and has("reader"))
+
+        self.git("checkout", "--quiet", "--detach", self.base)
+        (self.checkout / "guard").write_text("reject-reader\n")
+        self.git("add", "guard")
+        self.git("commit", "--quiet", "-m", "first green change")
+        first = self.git("rev-parse", "HEAD")
+        self.git("checkout", "--quiet", "--detach", self.head)
+        (self.checkout / "reader").write_text("strict-reader\n")
+        self.git("add", "reader")
+        self.git("commit", "--quiet", "-m", "second green change")
+        self.head = self.git("rev-parse", "HEAD")
+        self.range = ["--base", self.base, "--head", self.head]
+        self.scope()
+        self.review("second", "pool-b", "engine-b")
+        self.assertTrue(check(first))
+        self.assertTrue(check(self.head))
+        self.set_forge(head=self.head, base=self.base)
+        self.assertIn("pass the receipt", self.prepare())
+        self.set_base_policy(self.base_policy(), tree=first)
+        tree = self.git("merge-tree", "--write-tree", self.target["base"], self.head)
+        self.assertFalse(check(tree))
+        result = self.prepare(rc=3)
+        self.assertIn("merge --no-edit --no-ff", result)
+        self.assertIn(self.target["base"], result)
+        self.assertIn("land-check", result)
+
+    def test_queue_policy_accepts_stale_base(self):
+        self.set_base_policy(self.base_policy() + "- Merge-queue: on\n")
+        self.assertIn("pass the receipt", self.prepare())
+        self.assertIn("hold landing", self.execute("merge", rc=3))
+
+    def test_merged_result_check_runs_on_the_combined_tree(self):
+        self.set_base_policy(self.base_policy() + '- Merged-result check: ["python3", "check.py"]\n')
+        self.git("checkout", "--quiet", "--detach", self.base)
+        (self.checkout / "check.py").write_text("from pathlib import Path\nraise SystemExit(Path('reader').exists())\n")
+        self.git("add", "check.py")
+        self.git("commit", "--quiet", "-m", "add check")
+        tip = self.git("rev-parse", "HEAD")
+        self.git("checkout", "--quiet", "--detach", self.head)
+        (self.checkout / "reader").write_text("reader\n")
+        self.git("add", "reader")
+        self.git("commit", "--quiet", "-m", "add reader")
+        self.head = self.git("rev-parse", "HEAD")
+        self.range = ["--base", self.base, "--head", self.head]
+        self.scope()
+        self.review("reader", "pool-b", "engine-b")
+        self.set_base_policy(self.base_policy(), tree=tip)
+        self.set_forge(base=self.target["base"], head=self.head)
+        self.assertIn("merge --no-edit --no-ff", self.prepare(rc=3))
+
+    def test_passing_merged_result_check_allows_receipt(self):
+        self.set_base_policy(self.base_policy() + '- Merged-result check: ["python3", "-c", "pass"]\n')
+        self.assertIn("pass the receipt", self.prepare())

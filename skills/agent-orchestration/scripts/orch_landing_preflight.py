@@ -6,6 +6,7 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 from hashlib import sha256
 from typing import TYPE_CHECKING
 
@@ -327,3 +328,26 @@ def _finish_landing(core, a, prepared: LandingPreflight, repo, inputs, evidence,
     gate.passed()
     core._action(final_action)
     return 0
+
+
+def _merged_result_check(root, tip, head, command):
+    """Run the configured command against a clean materialization of the merged tree."""
+    if not command:
+        return False
+    try:
+        with tempfile.TemporaryDirectory(prefix="orch-merged-result-") as directory:
+            env = {**os.environ, "GIT_INDEX_FILE": os.path.join(directory, "index")}
+            def git(*args):
+                return subprocess.run(["git", "-C", root, "--no-replace-objects", *args], env=env,
+                                      capture_output=True, text=True, check=True, timeout=60)
+            tree = git("merge-tree", "--write-tree", tip, head).stdout.strip()
+            if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", tree):
+                return False
+            checkout = os.path.join(directory, "checkout")
+            os.mkdir(checkout)
+            git("read-tree", tree)
+            git("checkout-index", "--all", "--prefix=" + checkout + "/")
+            result = subprocess.run(command, cwd=checkout, env=env, timeout=300, check=False)
+            return result.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False

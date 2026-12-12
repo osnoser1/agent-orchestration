@@ -11,6 +11,8 @@ POLICY_KEYS = (
     "Review",
     "PR",
     "Land",
+    "Merge-queue",
+    "Merged-result check",
     "High risk",
     "Models",
     "Conversations",
@@ -206,6 +208,7 @@ def policy_bindings(core):
     forge_repo = partial(_forge_repo, core)
 
     _PROCESS_CHOICES = {
+        "Merge-queue": ("on", "off"),
         "Rebalance": ("auto", "suggest", "off"),
         "Worker-self-review": ("none", "cheap", "full"),
         "Publish-mode": ("draft+hold", "ready+hold", "queue-on-publish"),
