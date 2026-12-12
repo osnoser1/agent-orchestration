@@ -1,13 +1,18 @@
 """Classify implementer reports and resolve the receipts needed to log them."""
 
+import json
 import re
+import sys
 from pathlib import Path
 
 _STATUS = re.compile(r"STATUS: (DONE|BLOCKED|INCOMPLETE|ESCALATE)(?:\s+.*)?")
 # Bound URL matching and stop the path at a colon so a repeated scheme cannot extend it.
-_PR = re.compile(r"https?://(?P<repo>[^\s<>/?#]{1,255}/[^\s<>:?#]{1,1024}?)/(?:-/)?"
-                 r"(?:pull|pulls|merge_requests|pull-requests|pullrequest)/[1-9][0-9]{0,18}(?![\w-])", re.I)
-_SHA = re.compile(r"(?<![0-9a-f])(?=[0-9a-f]{0,39}[a-f])(?=[0-9a-f]{0,39}[0-9])[0-9a-f]{7,40}(?![0-9a-f])", re.I)
+_PR = (r"(?P<url>https?://(?P<repo>[^\s<>/?#]{1,255}/[^\s<>:?#]{1,1024}?)/(?:-/)?"
+       r"(?:pull|pulls|merge_requests|pull-requests|pullrequest)/[1-9][0-9]{0,18}(?![\w-]))")
+_HEAD = r"(?<![\w-])head(?:[ \t]+|:[ \t]*)"
+_SHA = r"[0-9a-f]{7,40}(?![0-9a-f-])"
+_DELIVERY = re.compile(rf"{_PR}(?:,[ \t]*{_HEAD}(?P<pr_head>{_SHA}))?|{_HEAD}(?P<head>{_SHA})", re.I)
+_FINAL_PR = re.compile(rf"PR {_PR}, head {_SHA}(?:,.*)?", re.I)
 
 
 def _report_status(report):
@@ -28,17 +33,52 @@ def _repo_matches(url_repo, expected):
     return url_repo == expected or url_repo.partition("/")[2] == expected
 
 
-def _has_delivery(report, expected_repo):
-    return bool(_SHA.search(report)) or any(_repo_matches(pr["repo"], expected_repo) for pr in _PR.finditer(report))
+def _report_texts(raw):
+    """Extract text values from adapter JSON without treating metadata keys as report text."""
+    raw = raw.removeprefix("\ufeff")
+    try:
+        payload = json.loads(raw)
+    except (ValueError, RecursionError):
+        return [raw]
+
+    texts, pending = [], [payload]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, str):
+            texts.append(value)
+        elif isinstance(value, dict):
+            pending.extend(reversed(list(value.values())))
+        elif isinstance(value, list):
+            pending.extend(reversed(value))
+    return texts
 
 
-def classify(report, expect_pr, expected_repo=None):
-    status, _ = _report_status(report)
-    if status:
-        return "unknown" if status == "escalate" else status
-    if expect_pr and not _has_delivery(report, expected_repo):
+def _delivery(texts, expected_repo):
+    urls, shas, final = {}, {}, None
+    for report in texts:
+        for line in report.splitlines():
+            if (match := _FINAL_PR.fullmatch(line.strip())) and _repo_matches(match["repo"], expected_repo):
+                final = match[0]
+            for match in _DELIVERY.finditer(line):
+                if match["url"]:
+                    if not _repo_matches(match["repo"], expected_repo):
+                        continue
+                    urls[match["url"]] = None
+                if head := match["pr_head"] or match["head"]:
+                    shas[head.lower()] = None
+    return list(urls), list(shas), final
+
+
+def classify(declared, detected, expect_pr):
+    if declared == "escalate":
+        return "unknown"
+    if declared == "done" and expect_pr and not detected:
         return "incomplete"
-    return "unknown"
+    if declared:
+        return declared
+    if detected:
+        return "delivery detected"
+    return "incomplete" if expect_pr else "unknown"
 
 
 def _expected_repo(core, a, root, repo):
@@ -47,11 +87,13 @@ def _expected_repo(core, a, root, repo):
         return explicit.removeprefix("https://").removeprefix("http://").rstrip("/").removesuffix(".git")
     if item := core._forge.ForgeItem.parse(a.ref):
         return item.repo
+    if pr := core._forge._legacy_pr_url_key(a.ref):
+        return pr[0]
     for remote in ("upstream", "origin"):
         rc, url = core._git(root, "remote", "get-url", "--", remote)
         if rc == 0 and (identity := core._forge._landing_remote_repo(url.strip())) and _repo_matches(identity, explicit):
             return identity
-    return explicit or repo
+    return explicit or (repo if a.expect_pr else None)
 
 
 def _run_id(core, value):
@@ -196,12 +238,43 @@ def _handback_catalogs(core, status, path, assets_path):
     return catalog, catalog
 
 
+def _print_delivery(status, declared, urls, shas, final):
+    print(f"handback: {status} | declared status: {declared or 'missing'} | "
+          f"pull requests: {json.dumps(urls)} | head SHAs: {json.dumps(shas)} | "
+          f"final PR line: {json.dumps(final)} | delivery verified: no")
+
+
+def _delivery_action(a, status, declared, line, pr_count, detected, rerun):
+    if status == "delivery detected":
+        evidence = "the detected head evidence"
+        if pr_count:
+            plural = "" if pr_count == 1 else "s"
+            evidence = f"the {pr_count} detected pull request{plural}"
+        return f"verify delivery for {a.ref} using {evidence}"
+    if declared == "done" and status == "incomplete":
+        return f"ask the child for its delivery for {a.ref}"
+    if status == "done":
+        subject = "delivery evidence" if detected else "result"
+        return f"review the {subject} for {a.ref}"
+    if status == "unknown":
+        if declared == "escalate":
+            return f"use the implementer's escalation assessment at {a.report!r}:{line} (references/escalation.md)"
+        return f"ask the implementer for a leading DONE, BLOCKED or INCOMPLETE status for {a.ref}, then rerun {rerun()}"
+    return None
+
+
 def handback_cmd(core, a):
     core._begin(a)
 
     def rerun(*flags):
+        # Invalid input can contain line breaks. Keep the corrective command on one action line.
+        safe = core.argparse.Namespace(**{
+            key: f"<{key.replace('_', '-')}>" if isinstance(value, str) and value and not value.isprintable() else value
+            for key, value in vars(a).items()
+        })
         return core._orch_command(
-            a, "handback", "--report", a.report, "--ref", a.ref, *(["--expect-pr"] if a.expect_pr else []), *flags,
+            safe, "handback", "--report", safe.report, "--ref", safe.ref,
+            *(["--expect-pr"] if a.expect_pr else []), *flags,
             preserve=("repo", "repo_dir", "run_id", "effective", "candidates", "assets", "catalog", "ledger", "now"),
         )
 
@@ -210,41 +283,38 @@ def handback_cmd(core, a):
         core._action(f"replace --ref {a.ref!r} with the single-line selection ref in {rerun(*design_flags)}")
         return 1
     try:
-        report = Path(a.report).expanduser().read_text(encoding="utf-8", errors="replace")
-    except OSError:
+        raw = (sys.stdin.read() if a.report == "-" else
+               Path(a.report).expanduser().read_text(encoding="utf-8", errors="replace"))
+    except (OSError, ValueError):
         core._action(f"make {a.report!r} a readable report and rerun {rerun(*design_flags)}")
         return 1
 
     ap = a.assets or core.def_assets()
     path = a.ledger or core.def_ledger(ap)
     if a.repo_dir and not Path(a.repo_dir).expanduser().is_dir():
+        print(f"error: invalid --repo-dir {a.repo_dir!r}; expected an existing checkout")
         core._action(f"set --repo-dir to the existing checkout in {rerun(*design_flags)}")
         return 1
     root = core._default_repo_dir(a.repo_dir)
     assets = core._assets_at(ap)
     aliases = core._repo_aliases(assets)
     repo = core._log_repo(a, aliases, root)
-    declared, line = _report_status(report)
-    expected_repo = _expected_repo(core, a, root, repo) if a.expect_pr and not declared else None
-    status = classify(report, a.expect_pr, expected_repo)
-    print(f"handback: {status}")
+    texts = _report_texts(raw)
+    statuses = map(_report_status, texts)
+    declared, line = next((entry for entry in statuses if entry[0]), (None, 1))
+    expected_repo = _expected_repo(core, a, root, repo)
+    urls, shas, final = _delivery(texts, expected_repo)
+    detected = bool(urls or shas)
+    status = classify(declared, detected, a.expect_pr)
+    _print_delivery(status, declared, urls, shas, final)
     if a.design_block and status != "blocked":
         core._action(f"remove --design-block for the {status} report and run {rerun()}")
         return 1
     outcome = "blocked-design" if a.design_block else "incomplete"
     invalid = report_invalid_values(core, a)
-    if status in ("done", "unknown") and invalid:
-        core._action(f"replace the invalid values and rerun {rerun()}")
-        return 1
-    if status == "done":
-        core._action(f"review the delivery evidence for {a.ref}")
-        return 0
-    if status == "unknown":
-        if declared == "escalate":
-            core._action(f"use the implementer's escalation assessment at {a.report!r}:{line} (references/escalation.md)")
-        else:
-            core._action(f"ask the implementer for a leading DONE, BLOCKED or INCOMPLETE status for {a.ref}, then rerun {rerun()}")
-        return 0
+    if action := _delivery_action(a, status, declared, line, len(urls), detected, rerun):
+        core._action(f"replace the invalid values and rerun {rerun()}" if invalid else action)
+        return int(invalid)
 
     now = core.get_now(a.now)
     handbacks = core._sibling_module("orch_dispatch_select")

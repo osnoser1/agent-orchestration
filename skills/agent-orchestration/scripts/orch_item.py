@@ -204,6 +204,17 @@ def _print_item_update(core, a, path, *, row, changes, options, plan, ap, report
     return 0
 
 
+def _record_question_revision(core, a, row, changes, options, now):
+    stamp = now.isoformat(timespec="microseconds")
+    if a.needs_owner is not None and (row["owner"] != changes["owner"] or not row.get("asked_at")):
+        row["changes"].update(asked_at=stamp, rejected_decisions="")
+    elif "state" in changes:
+        owner = core._OWNER_RE.fullmatch(changes.get("owner", row["owner"]))
+        if (owner and owner[2] and core._state_kind(row["state"], options) == "done"
+                and core._state_kind(changes["state"], options) != "done"):
+            row["changes"]["asked_at"] = stamp
+
+
 def item_cmd(core, a):
     core._begin(a)
     mode = a.plan if a.plan in ("sync", "handoff", "ready", "lifecycle") else None
@@ -264,8 +275,7 @@ def item_cmd(core, a):
                                   thread_harness=a.thread_harness)
                 advisory = _blocked_item_advisory(core, a, plan, row, options, assets, ap, now)
                 decisions = core._item_decisions(row) if not changes or a.json else []
-                if a.needs_owner is not None and (row["owner"] != changes["owner"] or not row.get("asked_at")):
-                    row["changes"].update(asked_at=now.isoformat(timespec="microseconds"), rejected_decisions="")
+                _record_question_revision(core, a, row, changes, options, now)
                 if a.relayed_from is not None:
                     mode = core._progress_mode(assets, policy)
                     state_changed = "state" in changes and (
