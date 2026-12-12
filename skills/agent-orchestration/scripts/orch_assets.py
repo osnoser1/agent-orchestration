@@ -46,6 +46,7 @@ PREFERENCE_KEYS = (
     "tick.max_quiet_ticks", "tick.pr_hold_hours", "tick.signal_timeout_seconds", "tick.stall_minutes",
     "ledger.daily_min_baseline_rows", "ledger.daily_min_ratio", "ledger.daily_timezone", "tick.jitter_seconds",
     "ledger.friction_default_category", "ledger.friction_default_severity", "ledger.rotate_bytes",
+    "ledger.quota_sample_min_minutes",
     "ledger.usage_enabled", "ledger.usage_source_bytes", "ledger.usage_max_rows",
     "ledger.usage_live_seconds", "ledger.context_unknown_window_ratio", "ledger.session_export_skip_ratio",
     "history.quality_window_minutes", "history.quality_min_turns", "history.quality_events",

@@ -26,6 +26,10 @@ class LandingAdapterCI(LandingAdapterFixture, unittest.TestCase):
     def record_ci(self, run, **kwargs):
         return self.record(run, self.head, "--forge-state", str(self.forge), **kwargs)
 
+    def review_row(self, run):
+        return next(row for row in map(json.loads, reversed(self.ledger.read_text().splitlines()))
+                    if row.get("event") == "review-round" and row.get("run_id") == run)
+
     def final_action(self, out):
         lines = out.splitlines()
         actions = [line for line in lines if line.startswith("action:")]
@@ -46,6 +50,7 @@ class LandingAdapterCI(LandingAdapterFixture, unittest.TestCase):
         self.assertIn('--run-id "$REVIEW_RUN_ID"', action)
         self.assertIn(f"--forge-state {shlex.quote(str(self.forge))}", action)
         self.assertFalse(self.calls.exists())
+        self.assertIs(self.review_row("ci")["red_ci"], True)
 
     def test_printed_command_records_the_fixed_head_with_the_new_reviewer_run(self):
         self.ci()
@@ -67,6 +72,34 @@ class LandingAdapterCI(LandingAdapterFixture, unittest.TestCase):
         result = self.cli(*args)
         self.assertIn(f"CI at {fixed}: passed: Build", result)
         self.assertTrue(result.endswith("action: review complete\n"))
+        self.assertIs(self.review_row("fixed-review")["red_ci"], False)
+
+    def test_incomplete_checks_leave_red_ci_unknown(self):
+        pending = {"name": "Build", "status": "pending"}
+        passed = {"name": "Lint", "status": "passed"}
+        unknown = {"name": "Build", "status": "new-conclusion"}
+        for index, checks in enumerate(([], [pending], [passed, pending], [passed, unknown])):
+            with self.subTest(checks=checks):
+                self.set_forge(checks=checks)
+                run_id = f"incomplete-{index}"
+                self.record_ci(run_id)
+                self.assertNotIn("red_ci", self.review_row(run_id))
+
+    def test_replay_preserves_recorded_ci_and_rejects_a_conflicting_result(self):
+        self.set_forge(checks=[])
+        self.record_ci("replay")
+        self.set_forge(checks=[{"name": "Build", "status": "failed"}])
+        self.record_ci("replay")
+        self.assertIs(self.review_row("replay")["red_ci"], True)
+        saved = self.ledger.read_bytes()
+        self.record_ci("replay")
+        self.record("replay", self.head)
+        self.assertEqual(self.ledger.read_bytes(), saved)
+
+        self.set_forge(checks=[{"name": "Build", "status": "passed"}])
+        out = self.record_ci("replay", rc=1)
+        self.assertIn("pass a new reviewer turn ID", self.final_action(out))
+        self.assertEqual(self.ledger.read_bytes(), saved)
 
     def test_disabled_warning_keeps_check_summary(self):
         self.ci()
@@ -97,6 +130,7 @@ class LandingAdapterCI(LandingAdapterFixture, unittest.TestCase):
                 else:
                     self.set_forge(**state)
                 out = self.record_ci(f"bad-{i}")
+                self.assertNotIn("red_ci", self.review_row(f"bad-{i}"))
                 self.assertNotIn("CI at ", out)
                 self.assertIn(f"advisory: --forge-state ignored ({warning}", out)
                 self.assertIn(f"pass --forge-state {shlex.quote(str(self.forge))}", self.final_action(out))

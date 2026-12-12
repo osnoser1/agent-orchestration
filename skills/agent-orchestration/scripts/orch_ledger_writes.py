@@ -45,10 +45,11 @@ def record_report(path, entry, item_hint, refresh_key, enabled, *, lock, entries
         return seen, item_hint
 
 
-def record_friction(args, path, entry, repo_label, append):
+def record_note_event(args, path, entry, repo_label, append):
+    event = entry["event"]
     if may_write(args):
         append(path, entry)
-        print(f"ok: logged friction for {repo_label}")
+        print(f"ok: logged {event} for {repo_label}")
     else:
-        print("ok: skipped friction write")
+        print(f"ok: skipped {event} write")
     return 0

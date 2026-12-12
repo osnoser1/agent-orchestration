@@ -718,6 +718,8 @@ def _process_preference_errors(core, assets):
         ("usage.flag_unapproved_fast", core._preference(assets, "usage.flag_unapproved_fast"), core._BOOL, "boolean"),
         ("ledger.usage_enabled", core._preference(assets, "ledger.usage_enabled"), core._BOOL, "boolean"),
         ("ledger.usage_source_bytes", core._preference(assets, "ledger.usage_source_bytes"), core._POSITIVE_INT, "positive integer"),
+        ("ledger.quota_sample_min_minutes", core._preference(assets, "ledger.quota_sample_min_minutes"),
+         core._NONNEGATIVE_INT, "non-negative integer"),
         ("ledger.usage_max_rows", core._preference(assets, "ledger.usage_max_rows"), core._POSITIVE_INT, "positive integer"),
         ("ledger.usage_live_seconds", core._preference(assets, "ledger.usage_live_seconds"), core._NONNEGATIVE_INT, "non-negative integer"),
         ("ledger.session_export_skip_ratio", core._preference(assets, "ledger.session_export_skip_ratio"), core._RATIO, "number in [0, 1]"),
