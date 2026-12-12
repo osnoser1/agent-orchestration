@@ -41,7 +41,12 @@ LARGE_LEDGER_SELECT = "select (large ledger)"
 ACTIVE_LEDGER_SELECT = "select (active ledger growth)"
 LEDGER_SELECT_COMMANDS = (LARGE_LEDGER_SELECT, ACTIVE_LEDGER_SELECT)
 LARGE_LEDGER_BUDGET_MS = 300
-LEDGER_USAGE_ROW = json.dumps({"event": "usage", "role": "implementer", "details": "x" * 750}) + "\n"
+LEDGER_USAGE_ROW = json.dumps({
+    "event": "usage", "role": "implementer", "source": "manual", "run_key": "<run-key>",
+    "observed_at": NOW, "model": "gpt-6.2-sol",
+    "usage": {"input_tokens": {"value": 300}, "output_tokens": {"value": 30}},
+    "details": "x" * 570,
+}) + "\n"
 
 
 def commands():
@@ -99,15 +104,21 @@ def measure_cli(orch, work, home, name, argv):
     return elapsed
 
 
+def _usage_fixture_rows(first, count):
+    return "".join(LEDGER_USAGE_ROW.replace("<run-key>", f"{key:064x}") for key in range(first, first + count))
+
+
 def write_large_ledger(root, *, archived=True):
     """Create a 200k-row ledger with 98.5% usage rows."""
     segments = (("ledger.jsonl.archive-0000000000000001", 960), ("ledger.jsonl", 40)) if archived else (("ledger.jsonl", 1000),)
     root.mkdir()
     (root / "quota.yaml").write_text("preferences: {}\n", encoding="utf-8")
+    usage_index = 0
     for segment, attempts in segments:
         with (root / segment).open("w", encoding="utf-8") as stream:
             for item in range(attempts):
-                stream.write(LEDGER_USAGE_ROW * 197)
+                stream.write(_usage_fixture_rows(usage_index, 197))
+                usage_index += 197
                 common = {"ref": f"item-{item}", "repo": "example", "ts": NOW}
                 for row in (
                     {"event": "select", "provider": "codex", "model": "gpt-6.2-sol", "effort": "low", "complexity": "standard"},
@@ -119,7 +130,7 @@ def write_large_ledger(root, *, archived=True):
 
 def append_ledger_usage(root):
     with (root / "ledger.jsonl").open("a", encoding="utf-8") as stream:
-        stream.write(LEDGER_USAGE_ROW * 2000)
+        stream.write(_usage_fixture_rows(197_000, 2000))
 
 
 def measure(root, runs, base=None, *, sample=measure_sample):

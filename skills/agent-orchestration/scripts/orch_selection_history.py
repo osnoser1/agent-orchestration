@@ -3,6 +3,7 @@
 import json
 import os
 from contextlib import suppress
+from datetime import timezone
 from hashlib import sha256
 from time import time_ns
 
@@ -11,11 +12,10 @@ _COMMON_FIELDS = ("event", "repo", "ref", "ts")
 _FIELDS = {
     "select": ("provider", "model", "effort", "effective", "complexity", "risk", "run_id", "worker_run"),
     "review-round": ("run_id", "implementer", "implementer_run", "implementer_effort",
-                     "complexity", "risk", "result", "finding_classes"),
+                     "complexity", "risk", "result", "finding_classes", "scope", "head"),
     "escalate": ("from", "run_id", "cause"),
     "complete": ("outcome", "effective", "run_id", "provider", "model", "effort",
                  "complexity", "risk", "failure_class"),
-    "usage": ("run_key", "observed_at", "model", "tokens"),
     "friction": ("failure_class", "run_id"),
     "stalled-tick": ("classification", "run_id"),
     # Outcome consumers own these payloads. Keep their evidence intact across schema additions.
@@ -25,21 +25,21 @@ _FIELDS = {
     "quota-sample": None,
 }
 # Bump when parsing, summarization, or the cached entry layout changes.
-_SUMMARY_FORMAT = 2
+_SUMMARY_FORMAT = 3
 _ANCHOR_BYTES = 4096
 _VERIFY_EVERY_READS = 32
 _VERIFY_MAX_AGE_NS = 24 * 60 * 60 * 10**9
-_EVENT_BYTES = tuple(f'"{event}"'.encode("ascii") for event in _FIELDS if event != "usage")
+_EVENT_BYTES = tuple(f'"{event}"'.encode("ascii") for event in _FIELDS)
 
 
-def _parsed_rows(stream, pending=None):
+def _parsed_rows(stream, pending=None, *, include_usage=False):
     for line in stream:
         if pending is not None and not line.endswith(b"\n"):
             pending.append(line)
             break
         # Validate UTF-8 even on skipped rows so malformed files can use the legacy reader.
         text = None if line.isascii() else line.decode("utf-8")
-        if (b"\\u" not in line and not (b'"run_key"' in line and b'"usage"' in line)
+        if (b"\\u" not in line and not (include_usage and b'"run_key"' in line and b'"usage"' in line)
                 and not any(event in line for event in _EVENT_BYTES)):
             continue
         # Binary iteration keeps CRLF intact and can also contain legacy CR-separated rows.
@@ -70,18 +70,69 @@ def _compact(core, row):
             or event == "friction" and row.get("failure_class") != "context-cap"
             or event == "stalled-tick" and row.get("classification") != "stalled"):
         return None
-    if event == "usage":
-        usage = core._map(row.get("usage"))
-        values = [core._map(usage.get(key)).get("value") for key in ("input_tokens", "output_tokens")]
-        if not isinstance(row.get("run_key"), str) or not all(type(v) is int and v >= 0 for v in values):
-            return None
-        row = {**row, "tokens": sum(values)}
     return {key: row[key] for key in (*_COMMON_FIELDS, *fields) if key in row}
 
 
+def _utc_key(stamp):
+    return stamp.astimezone(timezone.utc).isoformat(timespec="microseconds")
+
+
+def _latest_usage(entries, key, observation):
+    prior = entries.get(key)
+    if prior is None or observation[0] >= prior[0]:
+        entries[key] = observation
+
+
+class _LedgerSummary:
+    def __init__(self, usage_until):
+        self.rows = []
+        self.usage_until = usage_until
+        self.usage = {} if usage_until is not None else None
+        self.next_usage = None
+
+    def add(self, core, row):
+        if self.usage is not None and isinstance(row, dict) and row.get("event") == "usage":
+            self.add_usage(core, row)
+        elif (compact := _compact(core, row)) is not None:
+            self.rows.append(compact)
+
+    def add_usage(self, core, row):
+        key = row.get("run_key")
+        if not isinstance(key, str) or not key or core._entry_role(row) != "implementer":
+            return
+        stamp = core._ts({"ts": row.get("observed_at") or row.get("ts")})
+        if stamp is None:
+            return
+        time_key = _utc_key(stamp)
+        if time_key > self.usage_until:
+            self.next_usage = min(self.next_usage or time_key, time_key)
+        else:
+            model = row.get("model")
+            value = core._usage_module()._value
+            usage = core._map(row.get("usage"))
+            counts = [value(usage, field) for field in ("input_tokens", "output_tokens")]
+            tokens = sum(counts) if None not in counts else None
+            _latest_usage(self.usage, key, (time_key, model if isinstance(model, str) else None, tokens))
+
+    def extend(self, entry):
+        self.rows.extend(entry["rows"])
+        if self.usage is not None:
+            for key, observation in entry["usage"].items():
+                _latest_usage(self.usage, key, observation)
+            if next_usage := entry.get("next_usage"):
+                self.next_usage = min(self.next_usage or next_usage, next_usage)
+
+    def payload(self):
+        fields = {"rows": self.rows}
+        if self.usage is not None:
+            fields.update(usage=self.usage, next_usage=self.next_usage)
+        return fields
+
+
 def _summarize(core, stream, summary, *, pending=None):
-    """Keep only the fields needed to replay joins across segment boundaries."""
-    summary.extend(compact for row in _parsed_rows(stream, pending) if (compact := _compact(core, row)) is not None)
+    """Keep only the evidence requested by the active reader."""
+    for row in _parsed_rows(stream, pending, include_usage=summary.usage is not None):
+        summary.add(core, row)
 
 
 def _cache_version(core):
@@ -92,12 +143,19 @@ def _cache_version(core):
     return sha256(json.dumps(rules, sort_keys=True).encode("utf-8")).hexdigest()
 
 
-def _read_cache(path, version):
+def _read_cache(path, version, usage_until):
     try:
         with open(path, encoding="utf-8") as stream:
             cache = json.load(stream)
-        if cache["version"] == version and isinstance(cache["archives"], dict):
-            return cache
+        if cache["version"] != version or not isinstance(cache["archives"], dict):
+            return {}
+        if usage_until is not None:
+            previous = cache.get("usage_until")
+            next_usage = cache.get("next_usage")
+            if (not isinstance(previous, str) or usage_until < previous
+                    or (next_usage is not None and (not isinstance(next_usage, str) or usage_until >= next_usage))):
+                return {}
+        return cache
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
         pass
     return {}
@@ -107,28 +165,39 @@ def _archive_identity(stat):
     return [stat.st_size, stat.st_dev, stat.st_ino, stat.st_mtime_ns]
 
 
-def _cached_rows(entry):
+def _valid_cached_entry(entry, include_usage):
     if not isinstance(entry, dict):
-        return None
+        return False
     rows = entry.get("rows")
-    if isinstance(rows, list) and all(isinstance(row, dict) and _is_ranking_event(row.get("event")) for row in rows):
-        return rows
-    return None
+    if not isinstance(rows, list) or not all(isinstance(row, dict) and _is_ranking_event(row.get("event")) for row in rows):
+        return False
+    if not include_usage:
+        return True
+    usage = entry.get("usage")
+    next_usage = entry.get("next_usage")
+    return (
+        (next_usage is None or isinstance(next_usage, str))
+        and isinstance(usage, dict)
+        and all(isinstance(value, list) and len(value) == 3 and isinstance(value[0], str)
+                and isinstance(value[1], (str, type(None)))
+                and (value[2] is None or type(value[2]) is int and value[2] >= 0) for value in usage.values())
+    )
 
 
 def _archive_summary(core, path, previous, summary):
     identity = _archive_identity(os.stat(path))
-    rows = _cached_rows(previous) if isinstance(previous, dict) and previous.get("identity") == identity else None
-    if rows is not None:
-        summary.extend(rows)
+    if _valid_cached_entry(previous, summary.usage is not None) and previous.get("identity") == identity:
+        summary.extend(previous)
         return previous
 
-    start = len(summary)
+    segment = _LedgerSummary(summary.usage_until)
     with open(path, "rb") as stream:
         identity = _archive_identity(os.fstat(stream.fileno()))
-        _summarize(core, stream, summary)
+        _summarize(core, stream, segment)
+        entry = {"identity": identity, **segment.payload()}
+        summary.extend(entry)
         if _archive_identity(os.fstat(stream.fileno())) == identity:
-            return {"identity": identity, "rows": summary[start:]}
+            return entry
     return None
 
 
@@ -176,31 +245,33 @@ def _resume_offset(stream, previous, identity, now):
 def _active_summary(core, stream, previous, summary):
     identity = _active_identity(stream)
     now = time_ns()
-    start = len(summary)
-    rows = _cached_rows(previous)
-    offset = _resume_offset(stream, previous, identity, now) if rows is not None else None
+    valid = _valid_cached_entry(previous, summary.usage is not None)
+    offset = _resume_offset(stream, previous, identity, now) if valid else None
     verification = {"verified_at_ns": now, "read_at_ns": now, "reads_since_verification": 0}
     if offset is not None:
-        summary.extend(rows)
         verification.update(verified_at_ns=previous["verified_at_ns"],
                             reads_since_verification=previous["reads_since_verification"] + 1)
 
+    pending = []
     if offset == identity[0]:
         entry = {**previous, **verification}
     else:
+        segment = _LedgerSummary(summary.usage_until)
+        if offset is not None:
+            segment.extend(previous)
         stream.seek(offset or 0)
-        pending = []
-        _summarize(core, stream, summary, pending=pending)
+        _summarize(core, stream, segment, pending=pending)
         next_offset = stream.tell() - sum(map(len, pending))
         entry = {
             "identity": identity,
             "offset": next_offset,
             "anchor": _anchor(stream, next_offset),
-            "rows": summary[start:],
+            **segment.payload(),
             **verification,
         }
-        if pending:
-            _summarize(core, pending, summary)
+    summary.extend(entry)
+    if pending:
+        _summarize(core, pending, summary)
 
     return entry if _active_identity(stream) == identity else previous
 
@@ -211,17 +282,34 @@ def _within_window(core, rows, since):
     return [(pos, row) for pos, row in rows if (stamp := core._ts(row)) is not None and stamp >= since]
 
 
-def ranking_rows(core, path, *, since=None):
-    """Read ordered evidence, optionally returning only rows dated at or after since."""
+def _ledger_read_result(core, rows, summary, since, usage, *, legacy=False):
+    if legacy:
+        def compact_rows():
+            for pos, row in rows:
+                if summary.usage is not None and row.get("event") == "usage":
+                    summary.add_usage(core, row)
+                elif (compact := _compact(core, row)) is not None:
+                    yield pos, compact
+        rows = _within_window(core, compact_rows(), since)
+    else:
+        rows = _within_window(core, rows, since)
+    if usage is not None:
+        usage.update(summary.usage)
+    return rows
+
+
+def ranking_rows(core, path, *, since=None, usage=None, usage_until=None):
+    """Read ordered evidence. Comparisons can also request the latest usage by run key."""
     path = os.path.realpath(path)
-    cache_path = path + ".selection-cache.json"
+    usage_until = _utc_key(usage_until) if usage is not None else None
+    cache_path = path + (".compare-cache.json" if usage is not None else ".selection-cache.json")
     enabled = os.getenv("AO_LEDGER_CACHE") != "0"
     version = _cache_version(core) if enabled else None
-    previous = _read_cache(cache_path, version) if enabled else {}
+    previous = _read_cache(cache_path, version, usage_until) if enabled else {}
     archives_before = previous.get("archives", {})
     active_before = previous.get("active")
-    archives_after, summary = {}, []
-    active_after = None
+    archives_after, active_after = {}, None
+    summary = _LedgerSummary(usage_until)
     try:
         with core._ledger._ledger_snapshot(path, binary=True) as (archives, active):
             for archive in archives:
@@ -234,13 +322,16 @@ def ranking_rows(core, path, *, since=None):
                 else:
                     _summarize(core, active, summary)
     except UnicodeError:
-        rows = ((pos, compact) for pos, row in core._ledger_entries(path) if (compact := _compact(core, row)) is not None)
-        return _within_window(core, rows, since)
+        summary = _LedgerSummary(usage_until)
+        return _ledger_read_result(core, core._ledger_entries(path), summary, since, usage, legacy=True)
     except OSError:
         # Keep rows already read, as the general ledger reader does.
-        return _within_window(core, enumerate(summary), since)
+        return _ledger_read_result(core, enumerate(summary.rows), summary, since, usage)
     if enabled and (active_after is not active_before or archives_after != archives_before):
         with suppress(OSError, ValueError, RecursionError):
-            data = json.dumps({"version": version, "archives": archives_after, "active": active_after}, separators=(",", ":"))
+            payload = {"version": version, "archives": archives_after, "active": active_after}
+            if usage is not None:
+                payload.update(usage_until=usage_until, next_usage=summary.next_usage)
+            data = json.dumps(payload, separators=(",", ":"))
             core._atomic_text(cache_path, data + "\n", mode=0o600)
-    return _within_window(core, enumerate(summary), since)
+    return _ledger_read_result(core, enumerate(summary.rows), summary, since, usage)

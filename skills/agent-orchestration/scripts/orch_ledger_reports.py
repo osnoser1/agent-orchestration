@@ -487,7 +487,8 @@ def _history_report(core, a, ap):
             core._action("use history --compare with optional --since, --complexity or --risk")
             return 1
         aliases = core._repo_aliases(core._assets_at(ap))
-        return core._sibling_module("orch_outcomes").compare_outcomes(core, a, ledger_path, aliases)
+        catalog = core.load_catalog_with_local(core._opt_str(a, "catalog") or core.DEF_CATALOG, ap)
+        return core._sibling_module("orch_outcomes").compare_outcomes(core, a, ledger_path, aliases, catalog)
     if core._opt_str(a, "complexity") is not None or core._opt_str(a, "risk") is not None:
         core._action("use --complexity and --risk with history --compare")
         return 1

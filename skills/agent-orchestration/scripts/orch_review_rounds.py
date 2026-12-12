@@ -91,7 +91,7 @@ def _review_model(core, catalog, flag, value, selection=None):
 def _review_identity(core, a, assets_path):
     identity = (a.reviewer, a.implementer, a.report, a.head if a.base is None else None)
     if all(value is None for value in identity):
-        return {}
+        return {}, None
     head = core._sibling_module("orch_review_inputs").review_head(core, a.head)
     selection = core._parse_pme(a.reviewer, allow_slash=True)
     if not selection:
@@ -111,7 +111,7 @@ def _review_identity(core, a, assets_path):
     return {"head": head, "provider": selection[0], "model": reviewed["id"], "effort": selection[2],
             "implementer": implemented["id"], "family": reviewed["family"], "author_family": implemented["family"],
             "relation": _review_relation(implemented["family"], reviewed["family"]),
-            **({"report": a.report} if a.report else {})}
+            **({"report": a.report} if a.report else {})}, catalog
 
 
 def _review_commit(core, root, revision):
@@ -282,7 +282,7 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
         effective = dict(previous) if previous and added else {**previous, **record}
         if event == "review-round":
             if not previous:
-                effective.update(core._sibling_module("orch_outcomes").review_context(core, path, aliases, record, now))
+                effective.update(core._sibling_module("orch_outcomes").review_context(core, path, aliases, record, now, catalog))
             implementer_runs = (_review_author_runs(core, path, record["ref"], names, aliases, strict=True)
                                 if explicit or _has_range_diff(effective) else set())
             if explicit and run_id in implementer_runs:
@@ -546,6 +546,7 @@ def review_round_cmd(core, a):
                                             delta=review.get("head") if fix else review.get("delta_from"), resolves=runs)
 
         row = {"repo": repo, "ref": ref, "run_id": a.run_id}
+        review_catalog = None
         if a.self_review:
             row.update(event="self-review", role="implementer")
         else:
@@ -553,7 +554,8 @@ def review_round_cmd(core, a):
                 raise ValueError("use --from-report or --result and --finding-class")
             result, counts = (_review_report_result(a.from_report) if a.from_report
                               else (a.result, _review_finding_counts(a.finding_class)))
-            row.update(event="review-round", role="reviewer", **_review_identity(core, a, ap))
+            identity, review_catalog = _review_identity(core, a, ap)
+            row.update(event="review-round", role="reviewer", **identity)
             row.update(core._review_range(a, repo_dir))
             if result is not None:
                 row["result"] = result
@@ -564,7 +566,8 @@ def review_round_cmd(core, a):
         n, recorded, ci = _record_review(
             core, path, row, now, self_limit, aliases, repo_dir,
             rebase_from=a.rebase_from, merge_from=a.merge_from, options=options, command_args=a, retry=retry,
-            catalog=lambda: core._range_diff_catalog(core._opt_str(a, "catalog") or core.DEF_CATALOG, ap),
+            catalog=lambda: review_catalog if review_catalog is not None else
+            core._range_diff_catalog(core._opt_str(a, "catalog") or core.DEF_CATALOG, ap),
         )
     except (OSError, UnicodeError):
         core._action("restore ledger access before recording the review round")
