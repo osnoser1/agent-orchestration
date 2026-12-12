@@ -602,7 +602,7 @@ def suggest_review_model(catalog, value):
     """Suggest a model only when a complete sequence of name tokens identifies one catalog entry."""
     value = re.sub(r"\s*@\s*\S+$", "", value.strip())
     query = norm(value)
-    if not query:
+    if len(query) < 3 or not re.search(r"[a-z]", query):
         return None
     matches = {
         model["id"] for model in catalog.get("models", [])

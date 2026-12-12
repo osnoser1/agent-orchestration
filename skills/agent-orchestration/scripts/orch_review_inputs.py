@@ -11,20 +11,20 @@ def review_head(core, value):
     return head
 
 
-def _review_evidence_replacement(core, value):
-    if re.match(r"https?://", value):
-        address = re.split(r"[?#]", value, maxsplit=1)[0].split("://", 1)[1]
-        authority, _, path = address.partition("/")
+def _review_evidence_diagnostic(core, value):
+    url = value.lstrip()
+    if re.match(r"(?:[a-zA-Z][a-zA-Z0-9+.-]*:)?//", url):
+        address = url.split("//", 1)[1]
+        authority = re.split(r"[/?#]", address, maxsplit=1)[0]
         forbidden = [name for present, name in (
-            ("@" in authority, "credentials"), ("?" in value.split("#", 1)[0], "a query"),
-            ("#" in value, "a fragment"),
+            ("@" in authority, "credentials"), ("?" in address.split("#", 1)[0], "a query"),
+            ("#" in address, "a fragment"),
         ) if present]
-        reason = "HTTP(S) URL contains " + ", ".join(forbidden) if forbidden else "malformed HTTP(S) URL"
-        label = authority.rsplit("@", 1)[-1] + "/" + path
-    else:
-        reason = "expected an HTTP(S) URL or a result label starting with a letter or digit and using only ASCII letters, digits, . _ : -"
-        label = value
-    return reason, core.norm(label) or "review-evidence"
+        reason = "URL contains " + ", ".join(forbidden) if forbidden else "expected a well-formed HTTP(S) URL"
+        # Keep URL components out of both the diagnosis and the suggested label.
+        return " URL", reason, "review-evidence"
+    reason = "expected an HTTP(S) URL or a result label starting with a letter or digit and using only ASCII letters, digits, . _ : -"
+    return f" {value!r}", reason, core.norm(value) or "review-evidence"
 
 
 def review_evidence(core, evidence, report):
@@ -34,7 +34,7 @@ def review_evidence(core, evidence, report):
     for index, value in enumerate(evidence, 1):
         if not core._review_pointer(value):
             position = f" #{index}" if len(evidence) > 1 else ""
-            reason, slug = _review_evidence_replacement(core, value)
-            raise ValueError(f"--evidence{position} {value!r}: {reason}; replace with --evidence {slug} "
+            display, reason, slug = _review_evidence_diagnostic(core, value)
+            raise ValueError(f"--evidence{position}{display}: {reason}; replace with --evidence {slug} "
                              "and rerun review-round")
     return pointers

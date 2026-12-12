@@ -5,7 +5,7 @@ setUpModule = isolate_module
 
 
 class ReviewRoundDiagnosticsTests(RetroWorkspace):
-    def assert_rejected(self, args, *details):
+    def assert_rejected(self, args, *details, absent=()):
         rc, out = self.orch("review-round", "--repo-name", "repo", "--ref", "PR-7",
                             "--run-id", "review-1", "--result", "clean", *args)
         self.assertEqual(rc, 1, out)
@@ -13,6 +13,8 @@ class ReviewRoundDiagnosticsTests(RetroWorkspace):
         self.assertEqual(actions, [out.splitlines()[-1]], out)
         for detail in details:
             self.assertIn(detail, actions[0])
+        for value in absent:
+            self.assertNotIn(value, out)
         self.assertFalse(self.ledger.exists())
         return actions[0]
 
@@ -53,6 +55,16 @@ class ReviewRoundDiagnosticsTests(RetroWorkspace):
             "pool-b:local-review@high", "dispatch receipt")
         self.assertNotIn("replace with", action)
 
+    def test_does_not_suggest_short_or_numeric_model_queries(self):
+        self.assets.with_name("catalog.local.yaml").write_text(
+            "models:\n  - id: gpt-6-2-sol\n    aliases: [alpha-ab-1234]\n", encoding="utf-8")
+        for query in ("ab", "1234", "6"):
+            with self.subTest(query=query):
+                reviewer = f"pool-b:{query}@high"
+                self.assert_rejected(
+                    ("--head", "a" * 40, "--reviewer", reviewer, "--implementer", "gpt-6-2-sol"),
+                    reviewer, "dispatch receipt", absent=("replace with",))
+
     def test_names_evidence_by_original_index_and_suggests_slug(self):
         self.git("init")
         self.git("-c", "user.email=test@example.invalid", "-c", "user.name=Test",
@@ -64,8 +76,16 @@ class ReviewRoundDiagnosticsTests(RetroWorkspace):
                               "--evidence", "Sonnet review: 2 P3 declined (cosmetic)"),
                              "--evidence #3", "Sonnet review: 2 P3 declined (cosmetic)",
                              "result label", "sonnet-review-2-p3-declined-cosmetic")
-        for suffix, reason in (("@example.invalid/report", "credentials"), ("/report?token=secret", "query"),
-                               ("/report#review", "fragment")):
-            url = "https://example.invalid" + suffix
+        for url, reason in (
+            ("https://test-bot:fixture-password@example.invalid/report", "credentials"),
+            ("https://example.invalid/report?token=fixture-query", "query"),
+            ("https://example.invalid/report#fixture-fragment", "fragment"),
+            (" HTTPS://test-bot:fixture-password@example.invalid/report?token=fixture-query#fixture-fragment",
+             "credentials, a query, a fragment"),
+            ("ssh://test-bot:fixture-password@example.invalid/report", "credentials"),
+        ):
             with self.subTest(reason=reason):
-                self.assert_rejected((*args, "--evidence", url), url, reason)
+                self.assert_rejected(
+                    (*args, "--evidence", "ok", "--evidence", url), "--evidence #2 URL", reason,
+                    "replace with --evidence review-evidence",
+                    absent=(url, "test-bot", "fixture-password", "token=", "fixture-query", "fixture-fragment"))

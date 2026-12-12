@@ -241,13 +241,17 @@ class ReviewConvergenceTests(RetroWorkspace):
         head = self.review_commit(checkout, "reviewed")
         args = ("review-round", "--ref", "PR-7", "--repo-dir", checkout, "--base", base, "--head", head,
                 "--run-id", "review-1", "--result", "clean")
-        for url in ("https://example.invalid/result?token=fixture", "https://example.invalid/result#fixture",
-                    "https://test:fixture@example.invalid/result"):
+        for url, reason in (
+            ("https://example.invalid/result?token=fixture", "a query"),
+            ("https://example.invalid/result#fixture", "a fragment"),
+            ("https://test-bot:fixture@example.invalid/result", "credentials"),
+        ):
             with self.subTest(url=url):
                 rc, out = self.orch(*args, "--evidence", url)
                 self.assertEqual(rc, 1, out)
-                self.assertIn("credentials, query or fragment", out)
-                self.assertNotIn("fixture", out)
+                self.assertIn(f"URL contains {reason}", out)
+                for secret in ("fixture", "token=", "test-bot"):
+                    self.assertNotIn(secret, out)
                 self.assertFalse(self.ledger.exists())
 
     def test_landing_requires_a_readable_ledger_for_ranges_and_signals(self):
