@@ -89,3 +89,11 @@ class ReviewRoundDiagnosticsTests(RetroWorkspace):
                     (*args, "--evidence", "ok", "--evidence", url), "--evidence #2 URL", reason,
                     "replace with --evidence review-evidence",
                     absent=(url, "test-bot", "fixture-password", "token=", "fixture-query", "fixture-fragment"))
+        for value in ("https:/test-bot:fixture-password@example.invalid/report?token=fixture-query",
+                      "test-bot:fixture-password@example.invalid/report?token=fixture-query",
+                      "example.invalid/report?token=fixture-query"):
+            with self.subTest(malformed=value):
+                self.assert_rejected(
+                    (*args, "--evidence", value), "--evidence value", "malformed URL or path",
+                    "replace with --evidence review-evidence",
+                    absent=(value, "test-bot", "fixture-password", "token", "fixture-query"))

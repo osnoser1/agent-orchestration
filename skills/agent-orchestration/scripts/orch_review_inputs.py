@@ -23,6 +23,10 @@ def _review_evidence_diagnostic(core, value):
         reason = "URL contains " + ", ".join(forbidden) if forbidden else "expected a well-formed HTTP(S) URL"
         # Keep URL components out of both the diagnosis and the suggested label.
         return " URL", reason, "review-evidence"
+    if re.search(r"[@?#=/\\]", value):
+        # URL- or path-shaped values may still carry secrets (missing scheme, one slash); never echo them.
+        return " value", "looks like a malformed URL or path; pass a well-formed HTTP(S) URL or a result label", \
+            "review-evidence"
     reason = "expected an HTTP(S) URL or a result label starting with a letter or digit and using only ASCII letters, digits, . _ : -"
     return f" {value!r}", reason, core.norm(value) or "review-evidence"
 
