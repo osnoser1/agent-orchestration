@@ -31,7 +31,12 @@ class Projection:
     reset: datetime
     projected_percent: float
     remaining_percent: float
+    overconsumption_eligible: bool
     budget_usd: float | None = None
+
+    @property
+    def near_reset(self):
+        return self.remaining_percent <= NEAR_RESET_PERCENT
 
 
 def settings(core, assets):
@@ -98,15 +103,17 @@ def projections(core, pool, group, now, options):
             continue
         age = (now - observed).total_seconds() / 60
         elapsed = duration - (reset - observed).total_seconds()
-        if not 0 <= age < options.max_age or elapsed < duration * MIN_ELAPSED_FRACTION:
+        if not 0 <= age < options.max_age or elapsed <= 0:
             continue
         used, budget = _budget_usage(quota, pool, window, label) if metered else (quota._window_usage(window), None)
-        if used is None or used < quota.PACE_MIN_USED:
+        if used is None:
             continue
         projected = used * (duration / elapsed)
         if isfinite(projected):
+            eligible = elapsed >= duration * MIN_ELAPSED_FRACTION and (metered or used >= quota.PACE_MIN_USED)
             result.append(Projection(quota._window_label(label), reset, projected,
-                                     100 * (reset - now).total_seconds() / duration, budget))
+                                     100 * (reset - now).total_seconds() / duration,
+                                     overconsumption_eligible=eligible, budget_usd=budget))
     return result
 
 
@@ -115,12 +122,12 @@ def reserve_penalty(options, windows, policy, *, high_risk):
         return 0.0
     threshold = 100 - options.reserve
     return max((1 + (min(w.projected_percent, 100) - threshold) / options.reserve
-                for w in windows if w.projected_percent >= threshold and w.budget_usd is None), default=0.0)
+                for w in windows if w.overconsumption_eligible and w.budget_usd is None and w.projected_percent >= threshold), default=0.0)
 
 
 def budget_penalty(windows):
     return max((1 + min(1.0, (w.projected_percent - 100) / 100)
-                for w in windows if w.budget_usd is not None and w.projected_percent >= 100), default=0.0)
+                for w in windows if w.overconsumption_eligible and w.budget_usd is not None and w.projected_percent >= 100), default=0.0)
 
 
 def surplus(windows, *, cost_class, effort, emergency_efforts, service_tier, pool):
@@ -128,7 +135,7 @@ def surplus(windows, *, cost_class, effort, emergency_efforts, service_tier, poo
             or service_tier in ("fast", "ultrafast") or pool.get("service_tier") in ("fast", "fast-when-approved", "ultrafast")):
         return 0.0
     return max((MAX_SURPLUS * max(0.0, 1 - w.projected_percent / 100)
-                for w in windows if w.remaining_percent <= NEAR_RESET_PERCENT), default=0.0)
+                for w in windows if w.near_reset), default=0.0)
 
 
 def advisory(core, rows):
@@ -153,10 +160,11 @@ def history_report(core, assets, now):
         ) else []
         for group in groups or [None]:
             name = f"{pool_name}/{core._shown(str(group.get('name') or 'group'), 40)}" if group else pool_name
-            windows = projections(core, pool, group, now, options)
+            windows = {w for w in projections(core, pool, group, now, options)
+                       if w.overconsumption_eligible or (w.budget_usd is None and w.near_reset)}
             if not windows:
                 rows.append(f"{name}: projection unavailable")
-            for w in sorted(set(windows), key=lambda w: (w.label, w.reset, w.projected_percent)):
+            for w in sorted(windows, key=lambda w: (w.label, w.reset, w.projected_percent)):
                 reset = w.reset.isoformat(timespec="seconds")
                 if w.budget_usd is not None:
                     spend = w.projected_percent / 100 * w.budget_usd

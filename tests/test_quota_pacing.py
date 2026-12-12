@@ -17,7 +17,7 @@ class QuotaPacingTest(unittest.TestCase):
     RESERVE = {"id": "reserve", "policy": "normal", "window": "5h", "used_percent": 90,
                "resets_at": "2026-11-20T21:10:00Z", "observed_at": NOW}
     FREE = {"id": "free", "policy": "preserve"}
-    NEAR_RESET = {**RESERVE, "id": "near-reset", "used_percent": 30}
+    NEAR_RESET = {**RESERVE, "id": "near-reset", "used_percent": 5}
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -102,7 +102,7 @@ class QuotaPacingTest(unittest.TestCase):
         self.configure("on", pool, self.FREE)
         self.assertEqual(self.select("reserve", "free", complexity="hard", risk="high"), expected)
 
-    def test_projection_requires_minimum_usage_and_observed_elapsed_fraction(self):
+    def test_reserve_requires_minimum_usage_and_observed_elapsed_fraction(self):
         for used, reset, observed in (
             (3, "2026-11-21T01:55:00Z", self.NOW),
             (25, "2026-11-21T01:30:00Z", "2026-11-20T20:35:00Z"),
@@ -162,8 +162,8 @@ class QuotaPacingTest(unittest.TestCase):
             standard_surplus = pacing.surplus(windows, **standard, pool=pool)
             self.assertGreaterEqual(standard_surplus, 0.0)
             self.assertLessEqual(standard_surplus, 2.5)
-            if used == 25:
-                self.assertGreater(standard_surplus, 0.0)
+            if used == 0:
+                self.assertEqual(standard_surplus, 2.5)
             exclusions = (
                 {"cost_class": "emergency"}, {"effort": "max"}, {"effort": "ultra"},
                 {"pool": {**pool, "pay_per_use": True}},
@@ -175,6 +175,39 @@ class QuotaPacingTest(unittest.TestCase):
             for exclusion in exclusions:
                 with self.subTest(used=used, granted=granted, exclusion=exclusion):
                     self.assertEqual(pacing.surplus(windows, **{**standard, "pool": pool, **exclusion}), 0.0)
+
+    def test_surplus_is_monotonic_as_usage_rises_near_reset(self):
+        pacing = orch._sibling_module("orch_quota_pacing")
+        now = orch.get_now(self.NOW)
+        options = pacing.settings(orch, {})
+        early_observation = {**self.NEAR_RESET, "window": "1h", "resets_at": "2026-11-20T21:05:00Z",
+                             "observed_at": "2026-11-20T20:10:00Z"}
+        for base in (self.NEAR_RESET, early_observation):
+            with self.subTest(observed=base["observed_at"]):
+                scores = []
+                for used in range(101):
+                    pool = {**base, "used_percent": used}
+                    windows = pacing.projections(orch, pool, None, now, options)
+                    scores.append(pacing.surplus(windows, cost_class="normal", effort="low", emergency_efforts=(),
+                                                 service_tier="default", pool=pool))
+                self.assertEqual(scores[0], 2.5)
+                self.assertEqual(scores[-1], 0.0)
+                self.assertTrue(all(previous >= current for previous, current in zip(scores, scores[1:])), scores)
+
+    def test_budget_penalty_and_history_use_elapsed_floor_without_usage_floor(self):
+        pacing = orch._sibling_module("orch_quota_pacing")
+        now = orch.get_now(self.NOW)
+        options = pacing.settings(orch, {})
+        meter = {"id": "metered", "pay_per_use": True, "budget_usd": 50, "budget_window": "5h",
+                 "spent_usd": 12, "observed_at": self.NOW, "resets_at": "2026-11-21T01:24:00Z"}
+        self.configure("on", meter)
+        self.assertEqual(pacing.budget_penalty(pacing.projections(orch, meter, None, now, options)), 2.0)
+        self.assertIn("metered: $100.00 projected of $50 budget", self.run_orch("history", "--pacing")[1])
+
+        early = {**meter, "resets_at": "2026-11-21T01:35:00Z"}
+        self.configure("on", early)
+        self.assertEqual(pacing.budget_penalty(pacing.projections(orch, early, None, now, options)), 0.0)
+        self.assertIn("metered: projection unavailable", self.run_orch("history", "--pacing")[1])
 
     def test_metered_history_projects_matching_budget_without_a_surplus(self):
         meter = {**self.NEAR_RESET, "id": "metered", "pay_per_use": True,
