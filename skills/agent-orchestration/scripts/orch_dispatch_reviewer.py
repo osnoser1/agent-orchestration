@@ -90,18 +90,18 @@ def _reviewer_action_suffix(pick, impl_model, native_review):
 
 
 def choose_reviewer(core, catalog, assets, avail, floors, rt, now, impl_model, fail_on_low, risk, below_tier_mode,
-                    impl_below_tier=False, impl_effort=None):
+                    impl_below_tier=False, impl_effort=None, *, complexity=None):
     """Return `(pick, wait, meet, notes, reasons)` from the reviewer candidate scans."""
     floor = floors[rt]
-    meet, _, _ = core.candidates(
-        catalog=catalog, assets=assets, available=avail, floor=floor, floors=floors, now=now, fail_on_low=fail_on_low,
+    ctx = core.RankingContext(catalog, assets, now, role="reviewer", complexity=complexity, risk=risk)
+    meet = []
+    ranked, _, _ = core.rank_candidates(
+        avail, ctx, floor=floor, floors=floors, fail_on_low=fail_on_low, discovery=meet,
     )
-    anyc, notes, reasons = core.candidates(
-        catalog=catalog, assets=assets, available=avail, floor=0, floors=floors, now=now, fail_on_low=fail_on_low,
-        pick_top=True, task_floor=floor,
+    anyc, notes, reasons = core.rank_candidates(
+        avail, ctx, floor=0, floors=floors, fail_on_low=fail_on_low,
+        pick_top=True, task_floor=floor, order="score",
     )
-    ranked = sorted(meet, key=lambda c: c["key"])
-    anyc.sort(key=lambda c: (-c["score"], c["key"]))
     if risk == "high" and (below_tier_mode == "stage" or (below_tier_mode == "proceed" and impl_below_tier)):
         pick = _pick_reviewer(
             core=core, meet=ranked, anyc=(), impl_model=impl_model, floor=floor, impl_effort=impl_effort,
@@ -196,7 +196,7 @@ def _eval_select_reviewer(
     pick, wait, meet, notes, reasons = choose_reviewer(
         core=core, catalog=catalog, assets=assets, avail=avail, floors=floors, rt=rt, now=now, impl_model=m,
         fail_on_low=fail_on_low, risk=a.risk, below_tier_mode=below_tier_mode, impl_below_tier=impl_baseline is None,
-        impl_effort=impl_effort,
+        impl_effort=impl_effort, complexity=a.complexity,
     )
     if pick:
         if core._FULL:

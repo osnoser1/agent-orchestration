@@ -180,6 +180,40 @@ class TestLaunchSpec(unittest.TestCase):
             pick = json.load(fh)["modelSelection"]
         self.assertEqual((pick["instanceId"], pick["model"]), ("claudeAgent", "vendor/claude-opus-5-5"))
 
+    def test_select_launch_and_rebalance_agree_on_provider_precedence(self):
+        model = "claude-sonnet-5-5"
+        available = f"reserve:{model},first:{model}"
+        snapshot = Path(self.tmp.name, "threads.json")
+        payload = Path(self.tmp.name, "payload.json")
+        common = ("--assets", self.assets, "--available", available, "--now", "2026-11-20T21:00:00Z")
+        script = Path(orch.__file__).with_name("orch.py")
+        for winner, current in (("first", "reserve"), ("reserve", "first")):
+            with self.subTest(winner=winner):
+                _write(self.assets, "providers:\n"
+                       f"  - id: {winner}\n    policy: spend-first\n    effort_key: effort\n"
+                       f"  - id: {current}\n    policy: preserve\n    effort_key: effort\n")
+                snapshot.write_text(json.dumps({"repo": "example", "threads": [
+                    {"id": "worker-1", "ref": "work", "role": "implementer", "state": "running",
+                     "current": f"{current}:{model}@high"},
+                ]}), encoding="utf-8")
+                select = run_cli(script, "select", "--complexity", "standard", "--risk", "low", *common,
+                                 cwd=self.tmp.name, capture_output=True, text=True)
+                self.assertEqual(select.returncode, 0, select.stdout + select.stderr)
+                self.assertIn(f"action: dispatch {winner}/{model} @", select.stdout)
+
+                rc, out = self._launch(
+                    "role: implementer\nbrief: brief.md\n"
+                    "rubric: {size: 1, uncertainty: 1, deps: 0, consequences: 0, verification: 0, coordination: 0}\n",
+                    available=available, out=str(payload),
+                )
+                self.assertEqual(rc, 0, out)
+                launch = json.loads(payload.read_text(encoding="utf-8"))["modelSelection"]
+                self.assertEqual((launch["instanceId"], launch["model"]), (winner, model))
+
+                rebalance = run_cli(script, "rebalance", snapshot, *common, cwd=self.tmp.name, capture_output=True, text=True)
+                self.assertEqual(rebalance.returncode, 0, rebalance.stdout + rebalance.stderr)
+                self.assertIn(f"suggest: worker-1 -> {winner}:{model}@high", rebalance.stdout)
+
     def test_validation_collects_multiple_errors_in_one_run(self):
         bad_spec = (
             "version: 1\n"

@@ -62,17 +62,16 @@ def _stage_below_tier(core, *, a, catalog, assets, now, ap, record_followups, li
     }
 
 
-def _select_below_tier(core, *, a, catalog, assets, now, ap, assets_exists, record_followups, lines, detail, floors, avail, tier, prefer_family, below_tier_mode, ref_arg, rank, notes, reasons, native_review):
-    below_cands, _, _ = core.candidates(
-        catalog=catalog, assets=assets, available=avail,
-        floor=0, floors=floors, now=now,
+def _select_below_tier(core, *, a, catalog, assets, now, ap, assets_exists, record_followups, lines, detail, floors, avail, tier, prefer_family, below_tier_mode, ref_arg, history, notes, reasons, native_review):
+    below_cands, _, _ = core.rank_candidates(
+        avail, core.RankingContext(catalog, assets, now, role="implementer", complexity=a.complexity, risk=a.risk),
+        floor=0, floors=floors,
         ui_primary=bool(a.ui),
         prefer_family=prefer_family,
         fail_on_low=bool(a.fail_on_low),
         pick_top=True,
-        task_floor=floors[tier],
+        task_floor=floors[tier], order="score", history=history, lines=lines, demote_handbacks=True,
     )
-    lines.extend(rank(below_cands, lambda c: (-c["score"], c["key"])))
     saw_ex_tier, earliest_dt, resume_needs, ex_cands = core.exhausted_tier_candidates(
         catalog=catalog, assets=assets, available=avail,
         tier=tier, floor=floors[tier], now=now,
@@ -112,7 +111,7 @@ def _select_below_tier(core, *, a, catalog, assets, now, ap, assets_exists, reco
         detail(f"implementer: {fmt(impl)}")
         pick, wait, *_ = core.choose_reviewer(
             catalog=catalog, assets=assets, avail=avail, floors=floors, rt=rt, now=now, impl_model=impl["model"],
-            fail_on_low=bool(a.fail_on_low), risk=a.risk, below_tier_mode=below_tier_mode, impl_below_tier=True, impl_effort=impl["effort"],
+            fail_on_low=bool(a.fail_on_low), risk=a.risk, below_tier_mode=below_tier_mode, impl_below_tier=True, complexity=a.complexity, impl_effort=impl["effort"],
         )
         if pick:
             lines.extend(core._reviewer_lines(rt=rt, pick=pick, impl_model=impl["model"], floor=floors[rt], native_review=native_review))
