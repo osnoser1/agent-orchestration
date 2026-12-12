@@ -90,7 +90,7 @@ class ServiceTierTests(unittest.TestCase):
         source.write_text(json.dumps({"threads": [
             {"threadId": f"worker-{pool}", "recentRuns": [
                 {"runId": f"run-{pool}", "providerInstanceId": pool, "status": "completed",
-                 "completedAt": START, "effectiveServiceTier": "accelerated"}
+                 "completedAt": START, "effectiveServiceTier": "priority"}
             ]} for pool in ("pool-a", "pool-b")
         ]}), encoding="utf-8")
         self.cli("usage", "--from", "t3", "--input", str(source))
@@ -188,6 +188,26 @@ class ServiceTierTests(unittest.TestCase):
         self.assertNotIn("switch worker-", out)
         self.assertIn("4 past unapproved fast run(s) on 4 thread(s)", out)
         self.assertTrue(out.splitlines()[-1].startswith("ok:"), out)
+
+    def test_unknown_tiers_are_not_covered_by_fast_grant(self):
+        labels = ("turbo", "ultra_fast", "Ultra-Fast", "max")
+        pools = f"providers:\n  - id: pool-a\n    probe: {{kind: codex, codex_home: {self.root}}}\n"
+        self.configure(pools, "  approved_fast: [{target: pool-a, tier: fast}]\n")
+        config = self.root / "config.toml"
+        for tier in labels:
+            config.write_text(f'service_tier = "{tier}"\n')
+            self.assertIn("unapproved fast tier", self.cli("check"), tier)
+        config.unlink()
+        source = self.root / "t3.json"
+        source.write_text(json.dumps({"threads": [
+            {"threadId": f"worker-{tier}", "recentRuns": [{
+                "runId": f"run-{tier}", "providerInstanceId": "pool-a", "status": "completed",
+                "completedAt": START, "effectiveServiceTier": tier
+            }]} for tier in (*labels, "fast", "Priority")
+        ]}))
+        self.cli("usage", "--from", "t3", "--input", str(source))
+        self.cli("history", "--usage")
+        self.assertEqual(len(self.rows("friction")), len(labels))
 
     def test_fast_profile_warns_before_expiry(self):
         config = self.root / "config.toml"

@@ -1,5 +1,5 @@
 preferences:
-  approved_fast: [{target: pool-b, tier: ultrafast}]
+  approved_fast: [pool-b]
 providers:
   - id: pool-b
     probe: {kind: codex}

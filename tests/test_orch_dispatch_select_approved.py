@@ -32,7 +32,7 @@ class TestManualResetAndApprovedEmergency(unittest.TestCase):
             ],
         }
 
-    def cli(self, command, *args):
+    def write_config(self):
         lines = [f"preferences: {json.dumps(self.config['preferences'])}", "providers:"]
         for provider in self.config["providers"]:
             lines.append(f"  - id: {provider['id']}")
@@ -40,6 +40,9 @@ class TestManualResetAndApprovedEmergency(unittest.TestCase):
                 if key != "id":
                     lines.append(f"    {key}: {json.dumps(value)}")
         _write(self.assets, "\n".join(lines) + "\n")
+
+    def cli(self, command, *args):
+        self.write_config()
         proc = run_cli(
             ORCH, command, "--assets", self.assets, "--now", self.NOW, *args,
             capture_output=True, text=True,
@@ -306,7 +309,14 @@ class TestManualResetAndApprovedEmergency(unittest.TestCase):
         probe(reset, 60)
         self.assertEqual(orch._active_approvals(self.catalog, self.config, "approved_emergency", now), {"codex:*"})
         self.assertEqual(self.cli("check")[0], 0)
-        self.assertIn("service_tier=ultrafast", self.cli("select", *args)[1])
+        out = self.cli("select", *args)[1]
+        self.assertIn("service_tier=default", out.splitlines()[-1])
+        self.assertIn("advisory: codex/gpt-6-2-sol does not expose ultrafast", out)
+        astra = next(m for m in self.catalog["models"] if m["id"] == "gpt-6-2-astra")
+        catalog = os.path.join(os.path.dirname(self.assets), "catalog.local.yaml")
+        _write(catalog, "models: " + json.dumps([{**astra, "rating": "estimated", "scores": {"high": 60}}]))
+        out = self.cli("select", *args[:-1], "codex:gpt-6-2-astra")[1]
+        self.assertIn("service_tier=ultrafast", out.splitlines()[-1])
         self.assertNotIn("ended", probe(reset, 41))
         out = probe("2026-11-21T03:00:00Z", 50)
         for target in ("codex", "codex:*"):
@@ -356,6 +366,69 @@ class TestManualResetAndApprovedEmergency(unittest.TestCase):
         with mock.patch.object(orch, "probe_codex", return_value=(None, "offline")), contextlib.redirect_stdout(io.StringIO()):
             orch.probe(orch.build_parser().parse_args(["probe", "--assets", self.assets, "--now", self.NOW]))
         self.assertNotIn("bound", orch.load_file(self.assets)["preferences"]["approved_fast"][0])
+
+    def refresh_sample(self, now, windows, observed=("pool",)):
+        self.config["providers"] = [{"id": "pool", "windows": windows}]
+        self.write_config()
+        notes = orch._refresh_approvals(self.assets, self.catalog, orch.get_now(now), bind_resets=True, observed=observed)
+        self.config = orch.load_file(self.assets)
+        return notes
+
+    def test_synthetic_reset_from_codex_probe(self):
+        self.config["providers"] = [{"id": "codex"}]
+        self.config["preferences"] = {"approved_emergency": [{"target": "codex:*", "until": "next-reset"}]}
+        self.write_config()
+        deadline = "2026-11-20T22:00:00Z"
+        samples = [({"window": "5h", "used_percent": 10, "resets_at": deadline}, None),
+                   ({"window": "reset", "used_percent": 0}, None)]
+        with mock.patch.object(orch, "probe_codex", side_effect=samples), contextlib.redirect_stdout(io.StringIO()) as output:
+            for stamp in (self.NOW, deadline):
+                orch.probe(orch.build_parser().parse_args(["probe", "--assets", self.assets, "--now", stamp]))
+        self.assertIn("advisory: grant codex:* ended at observed reset", output.getvalue())
+        self.assertEqual(orch.load_file(self.assets)["preferences"]["approved_emergency"], [])
+
+    def test_reset_signals_after_bound_deadline(self):
+        deadline = "2026-11-20T22:00:00Z"
+        short = {"window": "5h", "used_percent": 10, "resets_at": deadline}
+        long = {"window": "7d", "used_percent": 50, "resets_at": "2026-11-24T22:00:00Z"}
+        for current in ([short, long, {"window": "reset", "used_percent": 0}], [{"window": "5h", "used_percent": 0}],
+                        [{"window": "5h", "used_percent": 10}], [{**short, "used_percent": 9}], [long]):
+            with self.subTest(current=current):
+                self.config["preferences"] = {"approved_fast": [{"target": "pool", "until": "next-reset"}]}
+                self.refresh_sample(self.NOW, [short, long])
+                self.assertFalse(self.refresh_sample(self.NOW, [long]))
+                self.assertFalse(self.refresh_sample(deadline, current, observed=("other",)))
+                self.assertFalse(self.refresh_sample(deadline, [short, long]))
+                notes = self.refresh_sample(deadline, current)
+                self.assertEqual(self.config["preferences"]["approved_fast"], [])
+                self.assertIn("ended at observed reset", notes[0])
+
+    def test_noise_does_not_move_the_baseline(self):
+        self.config["preferences"] = {"approved_fast": [{"target": "pool", "until": "next-reset"}]}
+        for stamp in ("22:00:00", "22:00:01", "22:01:00", "22:01:01"):
+            notes = self.refresh_sample(self.NOW, [{"window": "5h", "resets_at": f"2026-11-20T{stamp}Z"}])
+            self.assertEqual(bool(notes), stamp == "22:01:01", stamp)
+
+    def test_observed_pool_without_any_matching_scope_revokes_grant(self):
+        self.config["preferences"] = {"approved_fast": [{"target": "pool", "until": "next-reset"}]}
+        self.refresh_sample(self.NOW, [{"window": "5h", "used_percent": 20}])
+        self.refresh_sample(self.NOW, [{"window": "7d", "used_percent": 20}])
+        self.assertEqual(self.config["preferences"]["approved_fast"], [])
+
+    def test_invalid_binding_never_reauthorizes(self):
+        for bound in ([], [{"scope": "bogus", "used_percent": 10}],
+                      [{"scope": "('other', None, 18000)", "used_percent": 10}],
+                      [{"scope": "('pool', None, 18000)", "resets_at": "invalid"}]):
+            with self.subTest(bound=bound):
+                self.config["preferences"] = {"approved_fast": [{"target": "pool", "until": "next-reset", "bound": bound}]}
+                self.config["providers"] = [{"id": "pool", "window": "5h", "used_percent": 2}]
+                rc, out = self.cli("check")
+                self.assertEqual(rc, 1, out)
+                self.assertIn("remove the grant and ask the owner for a new approval", out.splitlines()[-1])
+                self.assertNotIn("remove bound", out)
+                self.assertFalse(orch._active_approvals(self.catalog, self.config, "approved_fast", orch.get_now(self.NOW)))
+                self.refresh_sample(self.NOW, [{"window": "5h", "used_percent": 2}])
+                self.assertFalse(orch._active_approvals(self.catalog, self.config, "approved_fast", orch.get_now(self.NOW)))
 
     def test_next_reset_compares_matching_windows_only(self):
         now = orch.get_now(self.NOW)

@@ -1,5 +1,11 @@
 """Approval targets, quota windows and expiry."""
 
+from ast import literal_eval
+from datetime import timedelta
+
+
+_RESET_JITTER = timedelta(seconds=60)
+
 
 def _emergency_efforts(catalog):
     return set((catalog or {}).get("emergency_efforts", ["max", "ultra"]))
@@ -20,13 +26,32 @@ def _valid_percent(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 100
 
 
+def _scope_key(core, value):
+    # Persisted scope keys use repr((provider ID, group name, normalized window)).
+    try:
+        key = literal_eval(value) if isinstance(value, str) and len(value) <= 4096 else None
+    except (SyntaxError, TypeError, ValueError, RecursionError):
+        key = None
+    if (not isinstance(key, tuple) or len(key) != 3 or repr(key) != value
+            or not isinstance(key[0], str) or not core.POOL_ID.fullmatch(key[0])
+            or not (key[1] is None or isinstance(key[1], str))
+            or not (isinstance(key[2], str) or type(key[2]) is int and key[2] > 0)):
+        raise ValueError("invalid bound scope")
+    return key
+
+
 def _validate_binding(core, bound):
     if not isinstance(bound, list) or not bound:
         raise ValueError("bound must contain probe readings")
+    seen = set()
     for row in bound:
         if (not isinstance(row, dict) or row.keys() - {"scope", "resets_at", "used_percent"}
-                or not isinstance(row.get("scope"), str) or not row["scope"] or len(row) < 2):
-            raise ValueError("invalid bound reading; remove bound and run orch.py probe")
+                or len(row) < 2):
+            raise ValueError("invalid bound reading")
+        scope = _scope_key(core, row.get("scope"))
+        if scope in seen:
+            raise ValueError("duplicate bound scope")
+        seen.add(scope)
         if "resets_at" in row:
             _timestamp(core, row["resets_at"], "bound.resets_at")
         if "used_percent" in row and not _valid_percent(row["used_percent"]):
@@ -44,7 +69,10 @@ def _parse_approval(core, entry, key, models, emergency_efforts):
         if until == "next-reset":
             allowed.update(("bound", "backstop"))
             if "bound" in entry:
-                _validate_binding(core, entry["bound"])
+                try:
+                    _validate_binding(core, entry["bound"])
+                except ValueError as exc:
+                    raise ValueError(f"invalid binding: {exc}") from exc
             if "backstop" in entry:
                 _timestamp(core, entry["backstop"], "backstop")
         elif "until" in entry and not (isinstance(until, str) and core.APPROVAL_RESET.fullmatch(until)):
@@ -73,7 +101,7 @@ def _approval_lists(core, assets):
     }
 
 
-def _approval_entries(core, catalog, key, entries):
+def _approval_entries(core, catalog, key, entries, *, assets=None):
     if not isinstance(entries, list):
         yield None, None, None, "must be a list of targets or maps with target and optional until"
         return
@@ -88,10 +116,20 @@ def _approval_entries(core, catalog, key, entries):
             yield entry, None, None, f"invalid {entry!r} ({exc})"
             continue
         model = models.get(target.rsplit("@", 1)[0]) if key == "approved_emergency" else None
+        if assets is not None and until == "next-reset" and "bound" in entry:
+            scopes = {row["scope"] for row in entry["bound"]}
+            if scopes.isdisjoint(repr(scope) for scope, _ in _reading_samples(core, assets, target, model)):
+                yield entry, None, None, f"invalid {target!r} (invalid binding: no matching quota scope)"
+                continue
         yield entry, target, until, model
 
 
 def _approval_scopes(core, assets, target, model):
+    for _, scope in _approval_scope_pairs(core, assets, target, model):
+        yield scope
+
+
+def _approval_scope_pairs(core, assets, target, model):
     for pool in (assets or {}).get("providers") or []:
         if not isinstance(pool, dict):
             continue
@@ -116,7 +154,7 @@ def _approval_window_key(core, window):
 
 
 def _approval_samples(core, assets, target, model):
-    for _, scope in _approval_scopes(core, assets, target, model):
+    for scope in _approval_scopes(core, assets, target, model):
         yield scope
         yield from core._sampled_windows(scope)
 
@@ -139,8 +177,8 @@ def _approval_reset(core, assets, target, model, window, now):
     )
 
 
-def _reset_readings(core, assets, target, model, now, observed):
-    for pool, scope in _approval_scopes(core, assets, target, model):
+def _reading_samples(core, assets, target, model, observed=None):
+    for pool, scope in _approval_scope_pairs(core, assets, target, model):
         if observed is not None and pool.get("id") not in observed:
             continue
         if scope is pool and core.partitions_quota(pool):
@@ -148,18 +186,57 @@ def _reset_readings(core, assets, target, model, now, observed):
         for sample in core._sampled_windows(scope) or [scope]:
             window = _approval_window_key(core, sample.get("window"))
             group = scope.get("name") if scope is not pool else None
-            row = {"scope": repr((pool.get("id"), group, window))}
-            if (reset := core.parse_time(sample.get("resets_at"), now)) is not None:
-                row["resets_at"] = reset.isoformat()
-            if _valid_percent(sample.get("used_percent")):
-                row["used_percent"] = sample["used_percent"]
-            if len(row) > 1:
-                yield row
+            yield (pool.get("id"), group, window), sample
+
+
+def _reset_readings(core, assets, target, model, now, observed):
+    for scope, sample in _reading_samples(core, assets, target, model, observed):
+        row = {"scope": repr(scope)}
+        if (reset := core.parse_time(sample.get("resets_at"), now)) is not None:
+            row["resets_at"] = reset.isoformat()
+        if _valid_percent(sample.get("used_percent")):
+            row["used_percent"] = sample["used_percent"]
+        if len(row) > 1:
+            yield row
 
 
 def _reset_margin(core, assets):
     margin = core._preference(assets, "approvals.reset_drop_margin", 20)
     return margin if _valid_percent(margin) and margin > 0 else None
+
+
+def _window_reset(core, old, current, now, margin):
+    deadline = core.parse_time(old.get("resets_at"), now)
+    if current is None:
+        return deadline is not None and now >= deadline
+    reset = core.parse_time(current.get("resets_at"), now)
+    if deadline and reset and reset - deadline > _RESET_JITTER:
+        return True
+    drop = old["used_percent"] - current["used_percent"] if "used_percent" in old and "used_percent" in current else 0
+    if deadline and now >= deadline and (reset is None or drop > 0):
+        return True
+    return margin is not None and drop >= margin
+
+
+def _observed_reset(core, bound, readings, observed, now, margin):
+    current = {_scope_key(core, row["scope"]): row for row in readings}
+    baseline = {_scope_key(core, row["scope"]): row for row in bound}
+    if current and baseline.keys().isdisjoint(current):
+        return True
+    for pool in {key[0] for key in baseline}:
+        if pool not in observed:
+            continue
+        keys = {key for key in baseline if key[0] == pool}
+        if keys.isdisjoint(current):
+            return True  # No surviving scope can attest to this grant.
+        for key in keys:
+            old = baseline[key]
+            if _window_reset(core, old, current.get(key), now, margin):
+                return True
+            deadline = core.parse_time(old.get("resets_at"), now)
+            if deadline and now >= deadline and (pool, key[1], "reset") in current:
+                return True
+    return False
 
 
 def _refresh_next_reset(core, assets, entry, target, model, now, bind, observed):
@@ -170,21 +247,16 @@ def _refresh_next_reset(core, assets, entry, target, model, now, bind, observed)
     readings = list(_reset_readings(core, assets, target, model, now, observed))
     if "bound" not in entry:
         return ({**entry, "bound": readings} if readings else entry), None
-    baseline = {row["scope"]: row for row in entry["bound"]}
-    margin = _reset_margin(core, assets)
-    for row in readings:
-        old = baseline.get(row["scope"], {})
-        moved = ("resets_at" in old and "resets_at" in row
-                 and core.parse_time(row["resets_at"], now) > core.parse_time(old["resets_at"], now))
-        dropped = ("used_percent" in old and "used_percent" in row and margin is not None
-                   and old["used_percent"] - row["used_percent"] >= margin)
-        if moved or dropped:
-            return None, f"advisory: grant {target} ended at observed reset {now.isoformat(timespec='seconds')}"
+    if observed is None:
+        observed = {pool.get("id") for pool, _ in _approval_scope_pairs(core, assets, target, model)}
+    if _observed_reset(core, entry["bound"], readings, observed, now, _reset_margin(core, assets)):
+        return None, f"advisory: grant {target} ended at observed reset {now.isoformat(timespec='seconds')}"
     return entry, None
 
 
 def _active_grants(core, catalog, assets, key, now):
-    for entry, target, until, _ in _approval_entries(core, catalog, key, _approval_lists(core, assets)[key]):
+    entries = _approval_lists(core, assets)[key]
+    for entry, target, until, _ in _approval_entries(core, catalog, key, entries, assets=assets):
         if target is None:
             continue
         if until == "next-reset":

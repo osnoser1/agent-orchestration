@@ -99,7 +99,7 @@ def _approval_issues(core, c, loaded_assets, errs):
         if isinstance(p, dict) and isinstance(p.get("id"), str)
     }
     for key, entries in core._approval_lists(loaded_assets).items():
-        for _, target, until, detail in core._approval_entries(c, key, entries):
+        for _, target, until, detail in core._approval_entries(c, key, entries, assets=loaded_assets):
             if target is None:
                 errs.append(f"assets preferences.{key}: {detail}")
                 continue
@@ -647,6 +647,11 @@ def _print_check_errors(core, errors):
 
 def _report_check_errors(core, path, errors):
     _print_check_errors(core, errors)
+    for error in errors:
+        if str(error).startswith("assets preferences.approved_") and "(invalid binding:" in error:
+            core._action(f"in {error.split(':', 1)[0]}, remove the grant and ask the owner for a new approval; "
+                         f"rerun orch.py check --assets {shlex.quote(str(path))}")
+            return 1
     if errors and all(str(error).startswith(("assets preferences.approved_", "assets preferences.approvals.")) for error in errors):
         core._action(f"fix {errors[0].split(':', 1)[0]} and rerun orch.py check --assets {shlex.quote(str(path))}")
         return 1

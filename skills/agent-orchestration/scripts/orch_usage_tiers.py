@@ -40,8 +40,10 @@ def _granted_tier(core, catalog, assets, provider, now):
 
 
 def _fast_approved(core, catalog, assets, provider, now=None, tier="fast"):
-    # Provider-specific accelerated labels retain the legacy fast classification.
-    tier = "ultrafast" if tier.strip().casefold() == "ultrafast" else "fast"
+    tiers = {"priority": "fast", "fast": "fast", "ultrafast": "ultrafast"}
+    tier = tiers.get(tier.strip().casefold()) if isinstance(tier, str) else None
+    if tier is None:
+        return False
     granted = _granted_tier(core, catalog, assets, provider, now)
     return core.SERVICE_TIERS.index(tier) <= core.SERVICE_TIERS.index(granted)
 
@@ -170,8 +172,8 @@ def _service_tier(core, catalog, assets, provider, now, model=None, advisories=N
         return tier, 1
     option = core._provider_quirk(catalog, assets, provider, "t3_tier_option")
     multiplier = _fast_multiplier(core, catalog, assets, provider, now) if tier == "fast" else None
-    supported = core._map(model).get("service_tiers", core.SERVICE_TIERS)
-    exposed = multiplier or (option and (tier == "fast" or option != "fastMode"))
+    supported = core._map(model).get("service_tiers", ("default", "fast"))
+    exposed = multiplier or option
     if exposed and isinstance(supported, (list, tuple)) and tier in supported:
         return tier, multiplier
     if advisories is not None:

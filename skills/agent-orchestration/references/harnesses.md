@@ -61,6 +61,8 @@ Use `--expected @FILE` for a JSON `select` ledger row. A tuple without a tier ex
 
 Set the T3 tier option explicitly, including `serviceTier: default` or `fastMode: false` for standard routing when the provider exposes that option. Omitting it can leave the effective tier unverified. For Claude Code, pass effort explicitly in the call when exposed. Frontmatter `effort:` is unreliable. [Claude Code #43083](https://github.com/anthropics/claude-code/issues/43083)
 
+The expected tier sets a speed ceiling, including for legacy grants. With `fast` expected, `priority` matches and slower service such as `default` or a provider's standard `flex` passes. Faster or unknown tiers fail verification.
+
 The check resolves provider aliases within the named harness. A model identifier ending in `-YYYYMMDD` or `-YYYY-MM-DD` resolves through its catalog base when the full identifier has no catalog match.
 
 For a model switch or resume of an existing thread, add `--resumed` and pass the settings response. On mismatch, follow the reconfiguration action and check the fresh observation before continuing.
