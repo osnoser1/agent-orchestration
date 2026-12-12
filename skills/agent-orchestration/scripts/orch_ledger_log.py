@@ -463,7 +463,7 @@ def _log_friction(core, a, assets, now, ledger_path, root, entry, local_repo):
     if (raw_issue := core._opt_str(a, "issue")) is not None:
         parsed = backlog.issue_ref(core, raw_issue)
         if not parsed:
-            core._action("pass an issue number or issue URL with log --event friction --issue")
+            core._action("pass #N, owner/repo#N or an issue URL with log --event friction --issue")
             return 1
         issue_repo, number = parsed
         entry["issue"] = f"{issue_repo or ''}#{number}"

@@ -54,9 +54,11 @@ Run `scripts/orch.py severity` for the P0–P4 scale; override all definitions w
 
 ## Backlog evidence
 
-`orch.py backlog --repo NAME [--plan PLAN]` uses Items rows, retro filings, explicit issue links, and the existing forge state cache. Reconcile plans with `orch.py board --reconcile` when their forge states need refreshing. Set the plan's `Repo:` field or pass `--plan` for an unqualified legacy plan. Include the issue reference in the PR / issue cell and record optional `P0`–`P3`, `effort: low|medium|high`, or `risk: low|medium|high` in Note where known.
+`orch.py backlog --repo NAME [--plan PLAN]` uses Items rows, retro filings, explicit issue links, and the existing forge state cache. Ledger-only issues enter the queue when the forge cache has a fresh open state. To refresh their state, add their refs to a plan and run `orch.py board --reconcile`. Set the plan's `Repo:` field or pass `--plan` for an unqualified legacy plan. Include the issue reference in the PR / issue cell and record optional `P0`–`P3`, `effort: low|medium|high`, or `risk: low|medium|high` in Note where known.
 
-Tune `preferences.backlog.weights` with any of `recurrence` (3), `blocking` (4), `severity` (2), and `reach` (1), and set `preferences.backlog.half_life_days` (7). `orch.py check` validates these settings.
+Tune `preferences.backlog.weights` with any of `recurrence` (3), `blocking` (4), `severity` (2), and `reach` (1). Set `preferences.backlog.half_life_days` (7) for recurrence and `preferences.backlog.blocking_window_days` (7) for extra reviews and escalations. `orch.py check` validates these settings.
+
+Use `backlog` for ranking across archived ledger segments. Fast board scores and friction suggestions use the active ledger.
 
 ## Gate friction
 

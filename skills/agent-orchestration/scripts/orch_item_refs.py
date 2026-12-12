@@ -70,6 +70,13 @@ def _github_states(core, repo, numbers, timeout):
     return result
 
 
+def _fresh_forge_state(core, entry, now, ttl):
+    state = entry.get("state")
+    when = core._ts(entry, require_offset=True)
+    if state in _FORGE_STATES and when and 0 <= (now - when).total_seconds() < ttl:
+        return state
+
+
 def _forge_lookup(core, wanted, options, cache, now, fetch=_github_states):
     """Batch refs by repository. Fetch accepts (repo, numbers, timeout) and returns {number: state}."""
     if fetch is _github_states:
@@ -81,8 +88,7 @@ def _forge_lookup(core, wanted, options, cache, now, fetch=_github_states):
         missing, next_repo = [], {}
         for n in sorted(numbers):
             entry = core._map(stored.get(str(n)))
-            when = core._ts(entry, require_offset=True)
-            if when and 0 <= (now - when).total_seconds() < ttl:
+            if _fresh_forge_state(core, entry, now, ttl):
                 next_repo[str(n)] = entry
             else:
                 missing.append(n)

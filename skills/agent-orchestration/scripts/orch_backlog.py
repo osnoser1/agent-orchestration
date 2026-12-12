@@ -1,5 +1,6 @@
 """Rank locally tracked issues using plan, retro and ledger evidence."""
 
+import json
 import math
 import os
 import re
@@ -10,11 +11,15 @@ from dataclasses import dataclass, field
 
 WEIGHTS = {"recurrence": 3, "blocking": 4, "severity": 2, "reach": 1}
 HALF_LIFE_DAYS = 7
+BLOCKING_WINDOW_DAYS = 7
+_SECONDS_PER_DAY = 86400
+_LEDGER_EVENTS = ("friction", "failure", "complete", "select", "filing", "retro-upstream", "review-round",
+                  "escalate", "gate", "dispatch", "dispatch-exempt", "dispatch-hold")
 _LEVELS = {"low": 1, "medium": 2, "high": 3}
 _COST = re.compile(r"\b(effort|risk)\s*[:=]\s*(low|medium|high)\b", re.I)
 _PRIORITY = re.compile(r"\bP[0-3]\b", re.I)
 _NUMBER = r"[1-9][0-9]{0,9}"
-_ISSUE = re.compile(rf"(?:(?P<repo>[\w.-]+/[\w.-]+)#|#?)(?P<number>{_NUMBER})")
+_ISSUE = re.compile(rf"(?:(?P<repo>[\w.-]+/[\w.-]+)#|#)(?P<number>{_NUMBER})")
 _LEGACY_ISSUE = re.compile(rf"https:-github\.com-(?P<repo>[\w.-]+)-issues-(?P<number>{_NUMBER})", re.I)
 _LEGACY_QUALIFIED = re.compile(rf"(?P<repo>[\w.-]+)#(?P<number>{_NUMBER})")
 
@@ -26,6 +31,17 @@ def positive_number(value):
 def valid_weights(weights):
     return (isinstance(weights, dict) and weights.keys() <= WEIGHTS.keys()
             and all(type(v) in (int, float) and (v == 0 or positive_number(v)) for v in weights.values()))
+
+
+def preference_errors(core, assets):
+    fields = (
+        ("half_life_days", core._preference(assets, "backlog.half_life_days"), positive_number, "positive finite number"),
+        ("blocking_window_days", core._preference(assets, "backlog.blocking_window_days"), positive_number, "positive finite number"),
+        ("weights", core._preference(assets, "backlog.weights"), valid_weights,
+         "map of recurrence, blocking, severity and reach to non-negative finite numbers"),
+    )
+    return [f"assets preferences.backlog.{key}: expected {expected}"
+            for key, value, valid, expected in fields if value is not None and not valid(value)]
 
 
 def issue_ref(core, raw, *, legacy=False):
@@ -47,6 +63,10 @@ def issue_ref(core, raw, *, legacy=False):
     return (repo.casefold() if repo else None, int(number)) if int(number) < 2**31 else None
 
 
+def _stored_issue(raw):
+    return "#" + raw if isinstance(raw, str) and re.fullmatch(_NUMBER, raw) else raw
+
+
 def _failure(row):
     return row.get("event") == "failure" or (
         row.get("event") == "complete" and (row.get("outcome") in ("failed", "quota", "stall", "rework") or bool(row.get("failure_class"))))
@@ -56,6 +76,11 @@ def _group(row):
     category, component = row.get("category"), row.get("component") or "project"
     if isinstance(category, str) and category not in ("unknown", "other") and isinstance(component, str):
         return category, component
+
+
+def _remember_first(mapping, key, value):
+    if key not in mapping or value < mapping[key]:
+        mapping[key] = value
 
 
 @dataclass
@@ -69,6 +94,7 @@ class Item:
     threads: set = field(default_factory=set)
     reviews: dict = field(default_factory=lambda: defaultdict(dict))
     dispatched: bool = False
+    owner_held: bool = False
     escalation: int = 0
     occurrences: int = 0
     recurrence: float = 0
@@ -87,11 +113,19 @@ class Item:
             if isinstance(value, str) and value in _LEVELS:
                 setattr(self, key, max(getattr(self, key), _LEVELS[value]))
 
+    def _extra_reviews(self):
+        full = delta = 0
+        for runs in self.reviews.values():
+            baseline = min(review[0] for review in runs.values())
+            for at, recent, is_full in runs.values():
+                if recent and at != baseline:
+                    full += is_full
+                    delta += not is_full
+        return full, delta
+
     def finish(self, weights):
-        full = sum(max(0, sum(runs.values()) - 1) for runs in self.reviews.values())
-        extra = sum(max(0, len(runs) - 1) for runs in self.reviews.values())
-        delta = extra - full
-        blocking = len(self.blocked) + extra + self.escalation + len(self.owners)
+        full, delta = self._extra_reviews()
+        blocking = len(self.blocked) + full + delta + self.escalation + len(self.owners)
         reach = len(self.repos) + len(self.threads)
         self.score = math.fsum(value * weights[key] for key, value in (
             ("recurrence", self.recurrence), ("blocking", blocking), ("severity", self.priority), ("reach", reach)
@@ -118,13 +152,16 @@ class Backlog:
         upstream = core._sibling_module("orch_retro_upstream")
         self.routes = upstream.component_routes(core, upstream.configured_repos(core, assets), self.aliases)
         self.forge_target = core._forge_repo(repo)
-        self.states = {**self._cached_states(ap), **(states or {})}
+        self.states = self._cached_states(ap)
+        self.states.update({key: (state, True) for key, state in (states or {}).items()})
         self.states_by_repo = defaultdict(list)
-        for (qualified, number), state in self.states.items():
-            self.states_by_repo[self.repo(qualified), number].append(state)
+        for (qualified, number), observation in self.states.items():
+            self.states_by_repo[self.repo(qualified), number].append(observation)
         self.items = {}
         self.closed = set()
         self.groups = defaultdict(set)
+        self.linked_at = {}
+        self.excluded = {}
         self.filing_refs = {}
         self.filing_lines = defaultdict(set)
         self.plan_keys = {}
@@ -140,6 +177,8 @@ class Backlog:
         self.weights = {key: value / scale for key, value in self.weights.items()}
         half_life = core._preference(assets, "backlog.half_life_days")
         self.half_life = half_life if positive_number(half_life) else HALF_LIFE_DAYS
+        window = core._preference(assets, "backlog.blocking_window_days")
+        self.blocking_window = window if positive_number(window) else BLOCKING_WINDOW_DAYS
 
     def repo(self, raw):
         if isinstance(raw, str) and raw:
@@ -148,9 +187,17 @@ class Backlog:
     def _cached_states(self, ap):
         forge = self.core._sibling_module("orch_item_refs")
         cache = forge._read_forge_cache(self.core, forge._forge_cache_path(ap))
-        return {(repo, int(number)): self.core._map(entry).get("state")
-                for repo, entries in cache.items() for number, entry in self.core._map(entries).items()
-                if isinstance(number, str) and re.fullmatch(_NUMBER, number)}
+        observations = {}
+        for repo, entries in cache.items():
+            if not (qualified := self.core._forge_repo(repo)):
+                continue
+            for number, entry in self.core._map(entries).items():
+                entry = self.core._map(entry)
+                state = entry.get("state")
+                if isinstance(number, str) and re.fullmatch(_NUMBER, number) and state in ("open", "closed", "merged"):
+                    fresh = forge._fresh_forge_state(self.core, entry, self.now, self.options["forge_cache_ttl_seconds"])
+                    observations[qualified, int(number)] = state, bool(fresh)
+        return observations
 
     def key(self, raw, repo, *, legacy=False):
         parsed = issue_ref(self.core, raw, legacy=legacy)
@@ -169,12 +216,15 @@ class Backlog:
             return self.target
         return self.repo(qualified)
 
-    def _closed_in_forge(self, ref, number, repo):
+    def _forge_observation(self, ref, number, repo):
         if ref:
-            return self.states.get((ref, number)) in ("closed", "merged")
-        # A qualified cache entry can resolve an unqualified name if it is unique.
+            return self.states.get((ref, number), (None, False))
         matches = self.states_by_repo.get((repo, number), ())
-        return len(matches) == 1 and matches[0] in ("closed", "merged")
+        return matches[0] if len(matches) == 1 else (None, False)
+
+    def _closed_in_forge(self, ref, number, repo):
+        state, _ = self._forge_observation(ref, number, repo)
+        return state in ("closed", "merged")
 
     def _row_refs(self, text, default):
         for match in self.core._forge_matches(text):
@@ -244,63 +294,109 @@ class Backlog:
         item.plan_ready.append(row["readiness"] == "ready" and not self.core.plan_hold(plan, ref=row["id"]))
         item.blocked.update(dependencies[row["id"]])
         item.blocked.discard((name, row["id"]))
-        if row["needs"] or row["group"] == "needs-owner" or row.get("asked_at"):
+        if row["needs"] or row["group"] == "needs-owner":
             item.owners.add((name, row["id"]))
         note = row["note"]
         priority = _PRIORITY.search(note)
         item.metadata({"severity": priority[0].upper() if priority else None,
                        **{key.lower(): value.lower() for key, value in _COST.findall(note)}})
 
-    def add_ledger(self, entries, *, closed=()):
-        latest = self.core._sibling_module("orch_retro")._retro_filings(row for _, row in entries)
-        explicitly_closed = {self.key(ref, self.target, legacy=True) for ref in closed}
+    def add_ledger(self, entries, *, closed=(), numbered=True, score=True):
+        dated = [(pos + 1, row, stamp) for pos, row in entries if row.get("event") in _LEDGER_EVENTS
+                 and (stamp := self.core._ts(row)) and stamp <= self.now]
+        explicitly_closed = {self.key(_stored_issue(ref), self.target, legacy=True) for ref in closed}
         self.closed.update(explicitly_closed)
-        for row in latest.values():
-            if row.get("released") or (stamp := self.core._ts(row)) is None or stamp > self.now:
-                continue
-            repo = self.repo(row.get("repo"))
-            if key := self.key(row.get("issue"), repo, legacy=True):
-                self._ledger_item(key, row)
-                self.filing_refs[repo, row["ref"]] = key
-                lines = row.get("rows")
-                if isinstance(lines, list):
-                    for line in lines:
-                        if type(line) is int:
-                            self.filing_lines[line].add(key)
-        for _, row in entries:
-            if row.get("event") in ("friction", "retro-upstream") or _failure(row):
-                stamp = self.core._ts(row)
-                if stamp and stamp <= self.now and (key := self.key(row.get("issue"), self.repo(row.get("repo")), legacy=True)):
-                    self._ledger_item(key, row)
         for key in explicitly_closed:
             self.items.pop(key, None)
-        attributed = defaultdict(set)
-        for pos, row in entries:
-            if row.get("event") != "friction" and not _failure(row):
+        self._index_links(dated, numbered)
+        self._index_groups(dated)
+        if score:
+            self._score_ledger(dated)
+
+    def _index_links(self, dated, numbered):
+        retro = self.core._sibling_module("orch_retro")
+        latest = {id(row) for row in retro._retro_filings(row for _, row, _ in dated).values()}
+        for line, row, stamp in dated:
+            event = row["event"]
+            if event == "filing":
+                if id(row) not in latest or row.get("released"):
+                    continue
+            elif event not in ("friction", "retro-upstream") and not _failure(row):
                 continue
-            if (stamp := self.core._ts(row)) and stamp <= self.now and (key := self.match(row, pos + 1, inferred=False)):
-                if group := _group(row):
-                    self.groups[self._group_scope(row), group].add(key)
+            repo = self.repo(row.get("repo"))
+            if not (key := self.key(_stored_issue(row.get("issue")), repo, legacy=True)):
+                continue
+            self._ledger_item(key, row)
+            _remember_first(self.linked_at, key, (stamp, line))
+            if event != "filing":
+                continue
+            self.filing_refs[repo, row["ref"]] = key
+            lines = row.get("rows")
+            if numbered and isinstance(lines, list):
+                for index in lines:
+                    if type(index) is int:
+                        self.filing_lines[index].add(key)
+
+    def _index_groups(self, dated):
+        for line, row, stamp in dated:
+            if row["event"] != "friction" and not _failure(row):
+                continue
+            if not (key := self.match(row, line, inferred=False)):
+                continue
+            direct = self.key(_stored_issue(row.get("issue")) or row.get("ref"), self.repo(row.get("repo")), legacy=True)
+            if direct == key:
+                _remember_first(self.linked_at, key, (stamp, line))
+            if group := _group(row):
+                self.groups[self._group_scope(row), group].add(key)
+
+    def _score_ledger(self, dated):
+        attributed = defaultdict(dict)
+        matched = {}
+        for line, row, stamp in dated:
+            if row["event"] != "friction" and not _failure(row):
+                continue
+            if key := self.match(row, line, stamp=stamp):
+                matched[line] = key
                 if context := self._context(row):
-                    attributed[context].add(key)
-        pending = {}
-        for pos, row in entries:
-            self._score_row(row, pos + 1, attributed, pending)
-        for (_, context), key in pending.items():
-            if key in self.items and context:
+                    _remember_first(attributed[context], key, (stamp, line))
+        pending_gates, owner_holds = {}, {}
+        for line, row, stamp in dated:
+            self._score_row(row, (stamp, line), matched.get(line), attributed, pending_gates, owner_holds)
+        for (_, context), key in pending_gates.items():
+            if context and not self._closed_context(context):
                 self.items[key].blocked.add(context)
         for key, item in self.items.items():
             item.blocked.update(self.plan_blocks[key])
             item.owners.update(self.plan_owner_blocks[key])
+            if key in owner_holds:
+                item.owner_held = True
+                item.owners.add(owner_holds[key])
 
     def _ledger_item(self, key, row):
-        qualified = issue_ref(self.core, row.get("issue"), legacy=True)[0]
+        qualified = issue_ref(self.core, _stored_issue(row.get("issue")), legacy=True)[0]
         forge = self.core._forge_repo(qualified) or (self.forge_target if key[0] == self.target else None)
-        if key[0] and (key in self.items or key not in self.closed) and not self._closed_in_forge(forge, key[1], key[0]):
-            item = self.items.setdefault(key, Item(key))
-            if qualified:
-                self.issue_repos[key].add(qualified)
-            item.metadata(row)
+        state, fresh = self._forge_observation(forge, key[1], key[0])
+        if key in self.closed or state in ("closed", "merged"):
+            self.excluded[key] = "closed"
+            return
+        if not key[0]:
+            return
+        if key not in self.items and (state != "open" or not fresh):
+            self.excluded[key] = "unverified"
+            return
+        self.excluded.pop(key, None)
+        item = self.items.setdefault(key, Item(key))
+        if qualified:
+            self.issue_repos[key].add(qualified)
+        item.metadata(row)
+
+    def _closed_context(self, context):
+        repo, ref = context
+        parsed = issue_ref(self.core, ref)
+        if parsed:
+            _, number = parsed
+            return (repo, number) in self.closed or self._closed_in_forge(None, number, repo)
+        return False
 
     def _context(self, row):
         ref = row.get("ref")
@@ -323,10 +419,10 @@ class Backlog:
         route = self.routes.get(component) if isinstance(component, str) else None
         return self.repo(route or row.get("repo"))
 
-    def match(self, row, line=None, *, inferred=True):
+    def match(self, row, line=None, *, inferred=True, stamp=None):
         repo = self.repo(row.get("repo"))
         if row.get("issue"):
-            key = self.key(row["issue"], repo, legacy=True)
+            key = self.key(_stored_issue(row.get("issue")), repo, legacy=True)
             return key if key in self.items else None
         raw = row.get("ref")
         ref = raw if isinstance(raw, str) else ""
@@ -340,27 +436,28 @@ class Backlog:
         key = self.key(ref, repo, legacy=True)
         if key in self.items:
             return key
-        if inferred:
-            keys = self.groups.get((self._group_scope(row), _group(row)), ())
+        if inferred and (stamp := stamp or self.core._ts(row)):
+            at = (stamp, math.inf if line is None else line)
+            keys = [key for key in self.groups.get((self._group_scope(row), _group(row)), ())
+                    if key in self.linked_at and self.linked_at[key] < at]
             if len(keys) == 1:
-                return next(iter(keys))
+                return keys[0]
 
-    def _score_row(self, row, line, attributed, pending):
-        event = row.get("event")
-        stamp = self.core._ts(row)
-        if not stamp or stamp > self.now:
-            return
+    def _score_row(self, row, at, key, attributed, pending, owner_holds):
+        event = row["event"]
+        stamp, line = at
         recurrence = event == "friction" or _failure(row)
-        key = self.match(row, line, inferred=recurrence)
+        if not recurrence:
+            key = self.match(row, line, inferred=False)
         context = self._context(row)
         gate = row.get("gate")
         is_landing = event == "gate" and isinstance(gate, str) and (gate == "land-check" or gate.startswith("land-check-"))
         if is_landing and str(row.get("reason", "")).startswith("resolved-"):
             pending.pop((gate, context), None)
             return
-        if (not key and context and (is_landing or event in ("review-round", "escalate"))
-                and len(keys := attributed.get(context, ())) == 1 and not row.get("issue")):
-            key = next(iter(keys))
+        causes = attributed.get(context, {})
+        if not key and (is_landing or event in ("review-round", "escalate")) and len(causes) == 1 and not row.get("issue"):
+            key = next(iter(causes))
         if key is None:
             return
         item = self.items[key]
@@ -370,21 +467,44 @@ class Backlog:
             item.repos.add(repo)
         if isinstance(thread := row.get("thread"), str) and thread:
             item.threads.add(thread)
+        age = (self.now - stamp).total_seconds() / _SECONDS_PER_DAY
         if recurrence:
-            age = (self.now - stamp).total_seconds() / 86400
             item.occurrences += 1
             item.recurrence += 2 ** (-age / self.half_life)
+        first = causes.get(key)
+        recent_cost = age <= self.blocking_window and first is not None and at > first
         if event == "review-round" and context:
             run = row.get("run_id")
-            item.reviews[context][run if isinstance(run, str) and run else line] = not row.get("delta_from")
-        if event == "escalate":
+            identity = run if isinstance(run, str) and run else line
+            _remember_first(item.reviews[context], identity, (at, recent_cost, not row.get("delta_from")))
+        if event == "escalate" and age <= self.blocking_window and (first is None or at > first):
             item.escalation += 1
-        if event in ("dispatch", "dispatch-hold") and row.get("needs_owner"):
-            item.owners.add(context)
-        if event in ("dispatch", "dispatch-exempt") and (self.now - stamp).total_seconds() < 86400:
-            item.dispatched = True
+        if event in ("dispatch", "dispatch-exempt", "dispatch-hold"):
+            self._dispatch_cost(item, row, age, context, owner_holds)
         if is_landing:
             pending[gate, context] = key
+
+    def _dispatch_cost(self, item, row, age, context, owner_holds):
+        event = row["event"]
+        if event == "dispatch-hold":
+            retro = self.core._sibling_module("orch_retro")
+            window = 1 + retro._hold_dedupe_window(self.core, row).total_seconds() / _SECONDS_PER_DAY
+            if row.get("needs_owner") and age < window:
+                owner_holds[item.ref] = context
+        elif row.get("needs_owner"):
+            owner_holds[item.ref] = context
+        else:
+            owner_holds.pop(item.ref, None)
+            item.dispatched |= age < 1
+
+    def excluded_note(self):
+        reasons = [reason for key, reason in self.excluded.items() if key[0] == self.target]
+        counts = ([f"{reasons.count('closed')} closed"] if "closed" in reasons else [])
+        if "unverified" in reasons:
+            counts.append(f"{reasons.count('unverified')} without fresh forge state")
+        if counts:
+            return "backlog: skipped " + ", ".join(counts) + (
+                "; add issue refs to a plan and run orch.py board --reconcile" if "unverified" in reasons else "")
 
     def ranked(self, plan=None):
         items = [item for key, item in self.items.items() if (not self.target or key[0] == self.target)
@@ -394,7 +514,26 @@ class Backlog:
         return sorted(items, key=lambda item: (-item.score, item.ref[1], item.ref[0]))
 
 
-def load(core, a, assets, ap, now, *, repo, plans=None, states=None, closed=(), extra_plan=None, ledger=None, options=None):
+def _active_entries(core, path):
+    path = os.path.realpath(path)
+    source = core._ledger._active_ledger(path)
+    if source is None:
+        return [], False
+    entries = []
+    with source:
+        for pos, line in enumerate(source):
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(row, dict) and row.get("event") in _LEDGER_EVENTS:
+                entries.append((pos, row))
+    # The active file alone cannot resolve absolute ledger line numbers across archives.
+    return entries, not core._ledger._ledger_archives(path)
+
+
+def load(core, a, assets, ap, now, *, repo, plans=None, states=None, closed=(), extra_plan=None,
+         options=None, entries=None, active_only=False, score=True):
     backlog = Backlog(core, assets, ap, now, repo=repo, states=states, options=options)
     path = core._plans_dir(a, ap)
     if plans is None:
@@ -418,8 +557,14 @@ def load(core, a, assets, ap, now, *, repo, plans=None, states=None, closed=(), 
     for name, (plan, snapshot) in plans.items():
         implicit_repo = backlog.target if extra_plan and extra_plan[0] == name else None
         backlog.add_plan(plan, snapshot, name, implicit_repo=implicit_repo)
-    ledger = ledger or core._opt_str(a, "ledger") or core.def_ledger(ap)
-    backlog.add_ledger(list(core._ledger_entries(ledger, strict=True)), closed=closed)
+    numbered = True
+    if entries is None:
+        ledger = core._opt_str(a, "ledger") or core.def_ledger(ap)
+        if active_only:
+            entries, numbered = _active_entries(core, ledger)
+        else:
+            entries = core._ledger_entries(ledger, strict=True)
+    backlog.add_ledger(entries, closed=closed, numbered=numbered, score=score)
     return backlog
 
 
@@ -445,9 +590,12 @@ def backlog_cmd(core, a):
         core._action("none")
         return 1
     ranked = backlog.ranked(name)
-    for line in core._capped(map(_line, ranked)):
+    note = None if name else backlog.excluded_note()
+    if note:
+        print("note: " + note)
+    for line in core._capped(map(_line, ranked), limit=core.CAP - bool(note)):
         print(line)
-    number = next((item.ref[1] for item in ranked if not item.dispatched and (not item.plan_ready or any(item.plan_ready))), None)
+    number = next((item.ref[1] for item in ranked if not item.dispatched and not item.owner_held and (not item.plan_ready or any(item.plan_ready))), None)
     core._action(f"dispatch #{number} next" if number is not None else "none")
     return 0
 
@@ -457,7 +605,7 @@ def friction_advice(core, a, assets, now, entry):
         return None
     ap = core._opt_str(a, "assets") or core.def_assets()
     with suppress(OSError, ValueError, core.PauseStateError):
-        backlog = load(core, a, assets, ap, now, repo=entry["repo"])
+        backlog = load(core, a, assets, ap, now, repo=entry["repo"], active_only=True, score=False)
         if key := backlog.match(entry):
             repo, number = key
             target = f"#{number}"
@@ -473,14 +621,16 @@ def friction_advice(core, a, assets, now, entry):
             return f"attach this occurrence to the open issue: {command}"
 
 
-def retro_advice(core, a, assets, ap, now, repo, ledger, rows):
+def retro_advice(core, a, assets, ap, now, repo, entries, rows):
     with suppress(OSError, ValueError, core.PauseStateError):
-        backlog = load(core, a, assets, ap, now, repo=repo, ledger=ledger, closed=core._closed_issues(a))
+        backlog = load(core, a, assets, ap, now, repo=repo, entries=entries, closed=core._closed_issues(a))
         ranked = backlog.ranked()
+        note = backlog.excluded_note()
         if ranked:
-            matches = {key for row in rows if (key := backlog.match(row, row["line"]))}
+            matches = {key for row in rows if not row.get("issue") and (key := backlog.match(row, row["line"]))}
             reference = "backlog: " + (_line(ranked[0]) if core._FULL else f"#{ranked[0].ref[1]}")
             if match := next((item for item in ranked if item.ref in matches), None):
                 reference += f"; use log --event friction --issue '#{match.ref[1]}' for matching new occurrences"
-            return reference
+            return reference + (f" | {note}" if note else "")
+        return note or ""
     return ""
