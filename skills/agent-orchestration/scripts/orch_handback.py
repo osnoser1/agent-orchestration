@@ -1,6 +1,8 @@
 """Classify implementer reports and resolve the receipts needed to log them."""
 
+import json
 import re
+import sys
 from pathlib import Path
 
 _STATUS = re.compile(r"STATUS: (DONE|BLOCKED|INCOMPLETE|ESCALATE)(?:\s+.*)?")
@@ -8,6 +10,9 @@ _STATUS = re.compile(r"STATUS: (DONE|BLOCKED|INCOMPLETE|ESCALATE)(?:\s+.*)?")
 _PR = re.compile(r"https?://(?P<repo>[^\s<>/?#]{1,255}/[^\s<>:?#]{1,1024}?)/(?:-/)?"
                  r"(?:pull|pulls|merge_requests|pull-requests|pullrequest)/[1-9][0-9]{0,18}(?![\w-])", re.I)
 _SHA = re.compile(r"(?<![0-9a-f])(?=[0-9a-f]{0,39}[a-f])(?=[0-9a-f]{0,39}[0-9])[0-9a-f]{7,40}(?![0-9a-f])", re.I)
+
+_FINAL_PR = re.compile(rf"PR {_PR.pattern}, head (?P<head>[0-9a-f]{{7,40}})(?:,.*)?", re.I)
+_UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
 
 
 def _report_status(report):
@@ -28,17 +33,52 @@ def _repo_matches(url_repo, expected):
     return url_repo == expected or url_repo.partition("/")[2] == expected
 
 
-def _has_delivery(report, expected_repo):
-    return bool(_SHA.search(report)) or any(_repo_matches(pr["repo"], expected_repo) for pr in _PR.finditer(report))
+def _report_texts(raw):
+    """Extract text values from adapter JSON without treating metadata keys as report text."""
+    raw = raw.removeprefix("\ufeff")
+    try:
+        payload = json.loads(raw)
+    except (ValueError, RecursionError):
+        return [raw]
+
+    texts, pending = [], [payload]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, str) and not _UUID.fullmatch(value):
+            texts.append(value)
+        elif isinstance(value, dict):
+            pending.extend(reversed(list(value.values())))
+        elif isinstance(value, list):
+            pending.extend(reversed(value))
+    return texts
 
 
-def classify(report, expect_pr, expected_repo=None):
-    status, _ = _report_status(report)
-    if status:
-        return "unknown" if status == "escalate" else status
-    if expect_pr and not _has_delivery(report, expected_repo):
+def _delivery(texts, expected_repo):
+    urls, shas, final = {}, {}, None
+    for report in texts:
+        for pr in _PR.finditer(report):
+            if _repo_matches(pr["repo"], expected_repo):
+                urls[pr[0]] = None
+        for sha in _SHA.finditer(report):
+            shas[sha[0].lower()] = None
+        for line in report.splitlines():
+            line = line.strip()
+            if (match := _FINAL_PR.fullmatch(line)) and _repo_matches(match["repo"], expected_repo):
+                final = line
+                shas[match["head"].lower()] = None
+    return list(urls), list(shas), final
+
+
+def classify(declared, detected, expect_pr):
+    if declared == "escalate":
+        return "unknown"
+    if declared == "done" and not detected:
         return "incomplete"
-    return "unknown"
+    if declared:
+        return declared
+    if detected:
+        return "delivery detected"
+    return "incomplete" if expect_pr else "unknown"
 
 
 def _expected_repo(core, a, root, repo):
@@ -196,6 +236,33 @@ def _handback_catalogs(core, status, path, assets_path):
     return catalog, catalog
 
 
+def _print_delivery(status, declared, urls, shas, final):
+    print(f"handback: {status}")
+    print(f"declared status: {declared or 'missing'}")
+    print(f"pull requests: {json.dumps(urls)}")
+    print(f"head SHAs: {json.dumps(shas)}")
+    print(f"final PR line: {json.dumps(final)}")
+    print("delivery verified: no")
+
+
+def _delivery_action(a, status, declared, line, pr_count, rerun):
+    if status == "delivery detected":
+        evidence = "the detected head evidence"
+        if pr_count:
+            plural = "" if pr_count == 1 else "s"
+            evidence = f"the {pr_count} detected pull request{plural}"
+        return f"verify delivery for {a.ref} using {evidence}"
+    if declared == "done" and status == "incomplete":
+        return f"ask the child for its delivery for {a.ref}"
+    if status == "done":
+        return f"review the delivery evidence for {a.ref}"
+    if status == "unknown":
+        if declared == "escalate":
+            return f"use the implementer's escalation assessment at {a.report!r}:{line} (references/escalation.md)"
+        return f"ask the implementer for a leading DONE, BLOCKED or INCOMPLETE status for {a.ref}, then rerun {rerun()}"
+    return None
+
+
 def handback_cmd(core, a):
     core._begin(a)
 
@@ -210,40 +277,38 @@ def handback_cmd(core, a):
         core._action(f"replace --ref {a.ref!r} with the single-line selection ref in {rerun(*design_flags)}")
         return 1
     try:
-        report = Path(a.report).expanduser().read_text(encoding="utf-8", errors="replace")
-    except OSError:
+        raw = (sys.stdin.read() if a.report == "-" else
+               Path(a.report).expanduser().read_text(encoding="utf-8", errors="replace"))
+    except (OSError, ValueError):
         core._action(f"make {a.report!r} a readable report and rerun {rerun(*design_flags)}")
         return 1
 
     ap = a.assets or core.def_assets()
     path = a.ledger or core.def_ledger(ap)
     if a.repo_dir and not Path(a.repo_dir).expanduser().is_dir():
+        print(f"error: invalid --repo-dir {a.repo_dir!r}; expected an existing checkout")
         core._action(f"set --repo-dir to the existing checkout in {rerun(*design_flags)}")
         return 1
     root = core._default_repo_dir(a.repo_dir)
     assets = core._assets_at(ap)
     aliases = core._repo_aliases(assets)
     repo = core._log_repo(a, aliases, root)
-    declared, line = _report_status(report)
+    texts = _report_texts(raw)
+    statuses = map(_report_status, texts)
+    declared, line = next((entry for entry in statuses if entry[0]), (None, 1))
     expected_repo = _expected_repo(core, a, root, repo) if a.expect_pr and not declared else None
-    status = classify(report, a.expect_pr, expected_repo)
-    print(f"handback: {status}")
+    urls, shas, final = _delivery(texts, expected_repo)
+    status = classify(declared, bool(urls or shas or final), a.expect_pr)
+    _print_delivery(status, declared, urls, shas, final)
     if a.design_block and status != "blocked":
         core._action(f"remove --design-block for the {status} report and run {rerun()}")
         return 1
     outcome = "blocked-design" if a.design_block else "incomplete"
-    invalid = report_invalid_values(core, a)
-    if status in ("done", "unknown") and invalid:
-        core._action(f"replace the invalid values and rerun {rerun()}")
+    if report_invalid_values(core, a):
+        core._action(f"replace the invalid values and rerun {rerun(*design_flags)}")
         return 1
-    if status == "done":
-        core._action(f"review the delivery evidence for {a.ref}")
-        return 0
-    if status == "unknown":
-        if declared == "escalate":
-            core._action(f"use the implementer's escalation assessment at {a.report!r}:{line} (references/escalation.md)")
-        else:
-            core._action(f"ask the implementer for a leading DONE, BLOCKED or INCOMPLETE status for {a.ref}, then rerun {rerun()}")
+    if action := _delivery_action(a, status, declared, line, len(urls), rerun):
+        core._action(action)
         return 0
 
     now = core.get_now(a.now)
@@ -286,7 +351,7 @@ def handback_cmd(core, a):
         if status == "blocked":
             print(f"advisory: blocker at {a.report!r}:{line}")
         core._action(command)
-        return int(invalid)
+        return 0
 
     escalate = _escalation_command(core, a, repo, ref, effective, receipt)
     if status == "blocked":

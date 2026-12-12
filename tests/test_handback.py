@@ -42,31 +42,31 @@ class HandbackTests(RetroWorkspace):
 
     def test_classification_uses_leading_status_and_delivery_evidence(self):
         cases = (
-            ("STATUS: DONE\nStill looking", True, "done"),
+            ("STATUS: DONE\nStill looking", True, "incomplete"),
             ("STATUS: ESCALATE\nAssessment", True, "unknown"),
             ("Partial changes", False, "unknown"),
             ("Partial changes\nSTATUS: DONE", True, "incomplete"),
-            ("PR https://forge.example/team/repo/pull/17", True, "unknown"),
-            ("PR https://forge.example/team/repo/-/merge_requests/17", True, "unknown"),
-            ("Commit 123abcd", True, "unknown"),
-            ("Commit SHA: abc1234", True, "unknown"),
-            ("Committed as ABC1234", True, "unknown"),
-            ("HEAD is now abc1234", True, "unknown"),
-            ("Changes are in abc1234", True, "unknown"),
-            ("Bounded by non-hex letters: gabc1234g", True, "unknown"),
-            ("Commit " + "a" * 39 + "1", True, "unknown"),
-            ("HEAD: deadbeef1", True, "unknown"),
-            ("Pushed commit deadbeef1", True, "unknown"),
-            ("PR https://forge.example/team/repo/pull/17, head deadbeef1", True, "unknown"),
+            ("PR https://forge.example/team/repo/pull/17", True, "delivery detected"),
+            ("PR https://forge.example/team/repo/-/merge_requests/17", True, "delivery detected"),
+            ("Commit 123abcd", True, "delivery detected"),
+            ("Commit SHA: abc1234", True, "delivery detected"),
+            ("Committed as ABC1234", True, "delivery detected"),
+            ("HEAD is now abc1234", True, "delivery detected"),
+            ("Changes are in abc1234", True, "delivery detected"),
+            ("Bounded by non-hex letters: gabc1234g", True, "delivery detected"),
+            ("Commit " + "a" * 39 + "1", True, "delivery detected"),
+            ("HEAD: deadbeef1", True, "delivery detected"),
+            ("Pushed commit deadbeef1", True, "delivery detected"),
+            ("PR https://forge.example/team/repo/pull/17, head deadbeef1", True, "delivery detected"),
             ("Pushed 1258037 bytes", True, "incomplete"),
             ("Date: 20261211", True, "incomplete"),
-            ("UUID: b0a020d9-e88c-4f6e-b1c7-f2df85301cca", True, "unknown"),
+            ("UUID: b0a020d9-e88c-4f6e-b1c7-f2df85301cca", True, "delivery detected"),
             ("pid 1234567", True, "incomplete"),
-            ("Trace deadbeef1", True, "unknown"),
+            ("Trace deadbeef1", True, "delivery detected"),
             ("commit: abc was reverted", True, "incomplete"),
-            ("commit: deadbeef1 was reverted", True, "unknown"),
+            ("commit: deadbeef1 was reverted", True, "delivery detected"),
             ("PR https://forge.example/foreign/repo/pull/17", True, "incomplete"),
-            ("PR https://forge.example/foreign/repo/pull/17, head deadbeef1", True, "unknown"),
+            ("PR https://forge.example/foreign/repo/pull/17, head deadbeef1", True, "delivery detected"),
             ("Commit abc123", True, "incomplete"),
             ("Commit " + "a" * 40, True, "incomplete"),
             ("Commit " + "a" * 40 + "1", True, "incomplete"),
@@ -76,6 +76,52 @@ class HandbackTests(RetroWorkspace):
                 out, _ = self.handback(report, "--repo", "forge.example/team/repo", *(("--expect-pr",) if expect_pr else ()))
                 self.assertIn(f"handback: {expected}\n", out)
         self.assertFalse(self.ledger.exists())
+
+    def test_raw_json_stdin_reports_distinct_evidence_without_verifying_it(self):
+        first = "https://forge.example/team/repo/pull/17"
+        second = "https://forge.example/team/repo/pull/18"
+        final = f"PR {second}, head ABC1234, checks and reviews pending"
+        payload = {"pull_requests": [first, second], "output": [{"text": final}], "head": "abc1234"}
+        result = run_cli(ORCH, "handback", "--ref", "task", "--report", "-",
+                         "--assets", str(self.assets), cwd=self.root, input=json.dumps(payload),
+                         capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("declared status: missing", result.stdout)
+        self.assertIn(f'pull requests: ["{first}", "{second}"]', result.stdout)
+        self.assertIn('head SHAs: ["abc1234"]', result.stdout)
+        self.assertIn(f'final PR line: "{final}"', result.stdout)
+        self.assertIn("delivery verified: no", result.stdout)
+        self.assertEqual(self.action(result.stdout), "verify delivery for task using the 2 detected pull requests")
+
+    def test_text_delivery_routes_to_verification_without_a_status(self):
+        url = "https://forge.example/team/repo/pull/17"
+        _, action = self.handback(f"PR {url}\nPR {url}, head abc1234", "--repo",
+                                  "forge.example/team/repo", "--expect-pr")
+        self.assertEqual(action, "verify delivery for task using the 1 detected pull request")
+        _, action = self.handback("Commit abc1234")
+        self.assertEqual(action, "verify delivery for task using the detected head evidence")
+
+    def test_done_needs_evidence_and_keeps_review_action_when_detected(self):
+        out, action = self.handback("STATUS: DONE")
+        self.assertIn("declared status: done", out)
+        self.assertEqual(action, "ask the child for its delivery for task")
+        out, action = self.handback(json.dumps({
+            "run_id": "b0a020d9-e88c-4f6e-b1c7-f2df85301cca", "result": "STATUS: DONE",
+        }))
+        self.assertIn("head SHAs: []", out)
+        self.assertEqual(action, "ask the child for its delivery for task")
+        out, action = self.handback(json.dumps({"result": "STATUS: DONE\nCommit abc1234"}))
+        self.assertIn("handback: done", out)
+        self.assertIn("delivery verified: no", out)
+        self.assertEqual(action, "review the delivery evidence for task")
+
+    def test_invalid_checkout_names_the_value_and_ends_with_one_action(self):
+        self.report.write_text("STATUS: DONE", encoding="utf-8")
+        missing = self.root / "missing"
+        rc, out = self.orch("handback", "--ref", "task", "--report", self.report, "--repo-dir", missing)
+        self.assertEqual(rc, 1, out)
+        self.assertIn(f"invalid --repo-dir {str(missing)!r}", out)
+        self.action(out)
 
     def test_repeated_url_prefixes_in_a_long_report_finish_quickly(self):
         # The old search scanned the remaining line at each of these 25,000 prefixes.
