@@ -239,7 +239,7 @@ class GateTelemetryTests(GateTelemetryFixture, unittest.TestCase):
         checkout.mkdir()
         args = argparse.Namespace(assets=str(self.assets))
         with patch.object(orch, "_log_repo", return_value=None):
-            orch._Gate(args, "land-check", "PR-42", root=checkout).hold("review-required")
+            orch._Gate(args, "land-check", "PR-42", root=checkout).hold("review-ledger")
         gate, signal = map(json.loads, self.ledger.read_text().splitlines())
         self.assertEqual(gate["ref"], "checkout-1234abcd/PR-42")
         self.assertEqual(signal["repo"], "checkout-1234abcd")

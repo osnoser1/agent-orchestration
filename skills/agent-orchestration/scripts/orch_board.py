@@ -449,6 +449,7 @@ class _BoardProjection(NamedTuple):
     n_owner: int
     parts: list
     backlog: tuple = ()
+    proposal: str = ""
 
 
 def _project_board(core, a, pdir, *, records, options, ap, now, unreadable):
@@ -651,12 +652,17 @@ def _print_board(core, a, pdir, *, view, unreadable, version_notes, version_ack,
 
 
 def _board_decision(core, pdir, view, names, *, acknowledged, due, unchanged):
-    if names is None and not view.parts:
+    if names is None and not (view.parts or view.proposal):
         return f"ok: no plans folder at {core._shown(core._safe_path(pdir), 120)}; pass --plans-dir"
     if due:
         view.parts.insert(bool(view.answers),
                           f"bring the {due} owner decision(s) to the owner, one line each (SKILL.md Step 7)")
     view.parts[:0] = list(dict.fromkeys(hold for plan in view.plans.values() for hold in plan["holds"]))
+    if view.proposal:
+        friction = core._sibling_module("orch_friction_signal")
+        used = len("action: ") + sum(len(part) + len("; ") for part in view.parts)
+        if proposal := friction.filing_proposal(core, view.proposal, core.PLAN_LINE_MAX - used):
+            view.parts.append(proposal)
     if view.parts:
         return "action: " + "; ".join(view.parts)
     if acknowledged:
@@ -718,10 +724,8 @@ def board_cmd(core, a):
     backlog = core._sibling_module("orch_backlog")
     try:
         lines, ranking_notes, proposal = backlog.board_ranking(core, a, assets, ap, now, options, records)
-        view = view._replace(backlog=tuple(lines))
+        view = view._replace(backlog=tuple(lines), proposal=proposal or "")
         notes.extend(ranking_notes)
-        if proposal:
-            view.parts.append(proposal)
     except (OSError, ValueError, core.PauseStateError):
         notes.append("unable to read backlog evidence; restore ledger access and rerun board")
     alerts = _board_conversations(core, pdir, view.plans, notes, options) if names is not None else []

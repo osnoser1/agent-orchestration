@@ -101,8 +101,8 @@ class ProtocolAdvisories(PlanItemsFixture, unittest.TestCase):
         self.assertIn("--findings 2 --complexity standard --risk high --available codex:gpt-6-2-sol", output)
         rows = list(map(json.loads, (self.root / "ledger.jsonl").read_text().splitlines()))
         gate = next(row for row in rows if row["event"] == "gate")
-        self.assertEqual([row["signature"] for row in rows if row["event"] == "friction"],
-                         [f"hold:land-check:{gate['reason']}"])
+        expected = [] if gate["reason"] == "review-findings" else [f"hold:land-check:{gate['reason']}"]
+        self.assertEqual([row["signature"] for row in rows if row["event"] == "friction"], expected)
         self.seed(dict(event="escalate", repo=repo, ref=ref, role="reviewer"))
         self.assertIn("orch.py escalate", self.run_orch(*args, want=3))
         self.seed(dict(event="escalate", repo=repo, ref=ref, role="implementer"))

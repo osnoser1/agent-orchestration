@@ -31,3 +31,54 @@ def append_signal(core, path, row):
         core._append_ledger(path, row)
     except (OSError, UnicodeError):
         print(f"note: could not record friction signal; restore write access to {path!r}")
+
+
+def gate_kind(gate, reason):
+    if gate == "review-round":
+        return {"redesign": "stop-and-redesign", "dirty-range": "rejection"}.get(reason)
+    if gate == "land-check" or gate.startswith("land-check-"):
+        if reason not in ("review-required", "review-findings", "review-followup-ready", "review-followup-reset"):
+            return "hold"
+
+
+def distinct_occurrences(core, dated, repository):
+    latest, occurrences = {}, {}
+    gate_kinds = {"hold", "rejection", "stop-and-redesign"}
+    for line, row, stamp in dated:
+        signature = row.get("signature")
+        if row["event"] != "friction" or not valid_signature(signature) or row.get("unlinked"):
+            continue
+        kind, source, reason = signature.split(":")
+        if kind in gate_kinds and gate_kind(source, reason) != kind:
+            occurrences[line] = None
+            continue
+        ref = core._ledger_ref_key(row.get("ref"))
+        run, issue = row.get("run_id"), row.get("issue")
+        if ref and ref != row.get("source"):
+            identity = "ref", ref.casefold()
+        elif isinstance(run, str) and run:
+            identity = "run", run
+        elif isinstance(issue, str) and issue:
+            identity = "issue", issue
+        else:
+            occurrences[line] = None
+            continue
+        key = signature, repository(row.get("repo")), identity
+        occurrences[line] = key
+        latest[key] = max(latest.get(key, (stamp, line)), (stamp, line))
+    if not occurrences:
+        return dated
+    return [(line, row, stamp) for line, row, stamp in dated
+            if line not in occurrences or latest.get(occurrences[line]) == (stamp, line)]
+
+
+def filing_proposal(core, signature, available):
+    marker = f" with <!-- orch:friction-signature {signature} -->"
+    prefix = "file an issue for "
+    if core._FULL:
+        return prefix + signature + marker
+    label_space = available - len(prefix + marker)
+    if label_space > 1:
+        return prefix + core._shown(signature, label_space) + marker
+    hint = "rerun board --full for the filing proposal"
+    return hint if len(hint) <= available else ""

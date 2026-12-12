@@ -191,17 +191,18 @@ def _validate_exhaust(core, a):
     return None
 
 
-def _exhaust_signal(core, a, ap, now, kind, scope):
+def _exhaust_signal(core, a, assets, now, kind, scope):
     friction = core._sibling_module("orch_friction_signal")
-    repo = core._opt_str(a, "repo") or core._log_repo(None, {})
-    return friction.signal(core, "exhaust", (kind, a.provider, scope), now.isoformat(timespec="seconds"),
+    repo = core._log_repo(a, core._repo_aliases(assets))
+    pool = core._pool_id(assets, a.provider)
+    return friction.signal(core, "exhaust", (kind, pool, scope), now.isoformat(timespec="seconds"),
                            repo=repo, ref=core._opt_str(a, "ref"), run_id=core._opt_str(a, "run_id"))
 
 
-def _quota_action(core, a, ap, now, scope=None):
+def _quota_action(core, a, ap, assets, now, scope=None):
     friction = core._sibling_module("orch_friction_signal")
     path = core._opt_str(a, "ledger") or core.def_ledger(ap)
-    friction.append_signal(core, path, _exhaust_signal(core, a, ap, now, "quota", scope or "provider"))
+    friction.append_signal(core, path, _exhaust_signal(core, a, assets, now, "quota", scope or "provider"))
     return _exhaust_next_action(core, a, ap, scoped=bool(scope))
 
 
@@ -234,7 +235,7 @@ def _exhaust_group(core, a, *, ap, now, group_arg, model_arg, individual, until,
             target_g["exhausted_models"] = {**old, cid: until}
             core.edit_provider(ap, a.provider, {"groups": groups}, now=now)
             print(f"{a.provider} ({cid} in {target_g.get('name')}): individually exhausted until {until}{unparsed_txt}")
-            return _quota_action(core, a, ap, now, group_arg or cid)
+            return _quota_action(core, a, ap, assets, now, group_arg or cid)
         _, confirmed = core._confirm_exhausted_window(target_g, t, now, relative_lag)
         if confirmed:
             until = confirmed.isoformat(timespec="seconds")
@@ -263,7 +264,7 @@ def _exhaust_group(core, a, *, ap, now, group_arg, model_arg, individual, until,
             f"{a.provider} ({target_g.get('name')}): exhausted until {until}"
             + ("" if t else " (unparsed, +1h default)")
         )
-        return _quota_action(core, a, ap, now, target_g.get("name") if group_arg else cid)
+        return _quota_action(core, a, ap, assets, now, target_g.get("name") if group_arg else cid)
 
     # Provider has no groups block yet; seed the targeted group entry so subsequent probe merges it.
     gname = group_arg or cid or "default"
@@ -282,7 +283,7 @@ def _exhaust_group(core, a, *, ap, now, group_arg, model_arg, individual, until,
     prov_st = (p or {}).get("status", "ok")
     core.edit_provider(ap, a.provider, {"status": prov_st, "groups": [seeded]}, now=now)
     print(f"{a.provider} ({gname}): {'individually ' if individual else ''}exhausted until {until}{unparsed_txt}")
-    return _quota_action(core, a, ap, now, group_arg or cid)
+    return _quota_action(core, a, ap, assets, now, group_arg or cid)
 
 
 def exhaust(core, a):
@@ -314,7 +315,7 @@ def exhaust(core, a):
         mid = model["id"] if model else raw_mid
         path = core._opt_str(a, "ledger") or core.def_ledger(ap)
         try:
-            signal = _exhaust_signal(core, a, ap, now, "capacity", mid)
+            signal = _exhaust_signal(core, a, assets, now, "capacity", mid)
             until = capacity.record_capacity(core, path, assets, catalog, a.provider, mid, now,
                                              core._opt_str(a, "run_id"), signal=signal)
         except (OSError, UnicodeError, ValueError):
@@ -365,7 +366,7 @@ def exhaust(core, a):
         f["unparsed"] = "true"
     core.edit_provider(ap, a.provider, f, now=now, clear_keys=clear)
     print(f"{a.provider}: exhausted until {until}" + ("" if t else " (unparsed, +1h default)"))
-    return _quota_action(core, a, ap, now)
+    return _quota_action(core, a, ap, assets, now)
 
 
 def _earliest_need_reset(core, catalog, assets, now, need, available=None, fail_on_low=False):

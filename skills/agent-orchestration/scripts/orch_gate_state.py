@@ -98,10 +98,9 @@ def _append_gate(core, path, gate, ref, reason, now, *, hold=False):
     row = {"event": "gate", "gate": gate, "ref": ref, "reason": reason,
            "ts": stamp, "component": core._ledger.SKILL_COMPONENT}
     companion = None
-    if hold and (gate == "review-round" or gate == "land-check" or gate.startswith("land-check-")):
-        friction = core._sibling_module("orch_friction_signal")
-        kind = ("hold" if gate != "review-round" else
-                "stop-and-redesign" if reason == "redesign" else "rejection")
+    tracked_hold = hold and (gate == "review-round" or gate == "land-check" or gate.startswith("land-check-"))
+    friction = core._sibling_module("orch_friction_signal") if tracked_hold else None
+    if friction and (kind := friction.gate_kind(gate, reason)):
         repo, _, item = ref.partition("/")
         companion = friction.signal(core, gate, (kind, gate, reason), stamp, repo=repo, ref=item)
     if companion:

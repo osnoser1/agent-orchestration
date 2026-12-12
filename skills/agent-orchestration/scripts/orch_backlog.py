@@ -391,6 +391,8 @@ class Backlog:
         events = self.core._sibling_module("orch_selection_history").BACKLOG_EVENTS
         dated = [(pos + 1, row, stamp) for pos, row in entries if row.get("event") in events
                  and (stamp := self.core._ts(row)) and stamp <= self.now]
+        friction = self.core._sibling_module("orch_friction_signal")
+        dated = friction.distinct_occurrences(self.core, dated, self.repo)
         explicitly_closed = {self.key(_stored_issue(ref), self.target, legacy=True) for ref in closed}
         self.closed.update(explicitly_closed)
         for key in explicitly_closed:
@@ -764,14 +766,17 @@ def board_ranking(core, a, assets, ap, now, options, plans):
             item.finish(backlog.weights)
             items.append((signature, item, True))
     items.sort(key=lambda entry: (-entry[1].score, -entry[1].last_seen.timestamp(), entry[0]))
-    lines = [f"recurring: {label} | {item.window_count} occurrence(s) | last seen {item.last_seen.isoformat()}"
-             for label, item, _ in items[:3]]
+    lines = []
+    for label, item, _ in items[:3]:
+        detail = f" | {item.window_count} occurrence(s) | last seen {item.last_seen.isoformat()}"
+        if not core._FULL:
+            label = core._shown(label, core.PLAN_LINE_MAX - len("recurring: " + detail))
+        lines.append("recurring: " + label + detail)
     quiet = [f"{item.qualified}#{item.ref[1]}" for item in ranked if item.qualified and backlog.quiet(item)]
     if quiet:
         lines.append("quiet: " + ", ".join(quiet[:3]) + (f" (+{len(quiet) - 3} more)" if len(quiet) > 3 else ""))
     proposal = next((label for label, item, unmatched in items if unmatched and item.window_count >= backlog.threshold), None)
-    action = f"file an issue for {proposal} with <!-- orch:friction-signature {proposal} -->" if proposal else None
-    return lines, notes, action
+    return lines, notes, proposal
 
 def retro_advice(core, a, assets, ap, now, repo, entries, rows):
     with suppress(OSError, ValueError, core.PauseStateError):

@@ -20,8 +20,8 @@ class AutoSignalTests(_OrchCliFixture):
     def board(self, *args):
         return self.cli("board", *args, flags=("--assets", str(self.assets), "--now", CLI_NOW))
 
-    def signal(self, signature=SIGNATURE, *, ts=CLI_NOW, repo="demo-app", **fields):
-        return dict(event="friction", signature=signature, source="exhaust", ts=ts, repo=repo, **fields)
+    def signal(self, signature=SIGNATURE, *, ts=CLI_NOW, repo="demo-app", source="exhaust", **fields):
+        return dict(event="friction", signature=signature, source=source, ts=ts, repo=repo, **fields)
 
     def test_exhaust_records_capacity_and_quota_without_manual_logging(self):
         self.write_assets(providers="providers:\n  - id: pool\n    family: google\n")
@@ -44,13 +44,63 @@ class AutoSignalTests(_OrchCliFixture):
 
     def test_gate_holds_emit_signals_once_per_new_decision(self):
         args = orch.argparse.Namespace(assets=str(self.assets), ledger=str(self.ledger), now=CLI_NOW)
-        for gate, reason in (("land-check", "review-required"), ("review-round", "continue"), ("review-round", "redesign")):
+        for gate, reason in (("land-check", "review-ledger"), ("review-round", "dirty-range"), ("review-round", "redesign")):
             recorder = orch._Gate(args, gate, "PR-3", repo="demo-app")
             recorder.hold(reason)
             recorder.hold(reason)
         self.assertEqual([row["signature"] for row in self.rows() if row["event"] == "friction"],
-                         ["hold:land-check:review-required", "rejection:review-round:continue",
+                         ["hold:land-check:review-ledger", "rejection:review-round:dirty-range",
                           "stop-and-redesign:review-round:redesign"])
+
+    def test_expected_review_progress_does_not_emit_friction(self):
+        args = orch.argparse.Namespace(assets=str(self.assets), ledger=str(self.ledger), now=CLI_NOW)
+        for number in (1, 2):
+            review = orch._Gate(args, "review-round", "PR-9", repo="demo-app")
+            review.inputs = {"round": number}
+            review.hold("continue")
+            orch._Gate(args, "land-check", f"PR-{number}", repo="demo-app").hold("review-required")
+        self.assertNotIn("file an issue", self.board())
+        self.assertEqual([row["event"] for row in self.rows()], ["gate"] * 4)
+        for number in (1, 2):
+            self.seed(self.signal("hold:land-check:review-required", ref=f"PR-{number}"))
+        self.assertNotIn("file an issue", self.board())
+
+    def test_repeated_cap_events_on_one_item_count_once_even_with_different_runs(self):
+        signal = "cap:escalate:implementer"
+        self.seed(self.signal(signal, source="escalate", ref="PR-9", run_id="run-a"),
+                  self.signal(signal, source="escalate", ref="PR-9", run_id="run-b"))
+        self.assertNotIn("file an issue", self.board())
+        self.seed(self.signal(signal, source="escalate", ref="PR-10"))
+        self.assertIn("2 occurrence(s)", self.board())
+
+    def test_repeated_quota_exhaust_without_a_ref_does_not_count_as_recurring(self):
+        self.write_assets(providers="providers:\n  - id: pool\n")
+        for _ in range(3):
+            self.cli("exhaust", "pool", "usage limit reached")
+        self.assertNotIn("file an issue", self.board())
+        self.cli("exhaust", "pool", "usage limit reached", "--run-id", "quota-a")
+        self.assertNotIn("file an issue", self.board())
+        self.cli("exhaust", "pool", "usage limit reached", "--run-id", "quota-b")
+        self.assertIn("2 occurrence(s)", self.board())
+
+    def test_exhaust_uses_canonical_pool_for_capacity_and_quota(self):
+        self.write_assets(providers="providers:\n  - id: pool\n    aliases: [private-route]\n")
+        for provider in ("pool", "private-route"):
+            self.cli("exhaust", provider, "model is at capacity", "--model", "engine")
+            self.cli("exhaust", provider, "usage limit reached")
+        signals = [row["signature"] for row in self.rows() if row["event"] == "friction"]
+        self.assertEqual(signals, [SIGNATURE, "quota:pool:provider"] * 2)
+
+    def test_board_clips_recurring_and_proposal_lines_without_cutting_markers(self):
+        signature = ":".join(part * 145 for part in ("a", "b", "c"))
+        self.seed(self.signal(signature, ref="PR-9"), self.signal(signature, ref="PR-10"))
+        lines = [line for line in self.board().splitlines() if line.startswith(("recurring:", "action:"))]
+        self.assertEqual(len(lines), 2, lines)
+        for line in lines:
+            self.assertLessEqual(len(line), orch.PLAN_LINE_MAX)
+        self.assertIn("last seen", lines[0])
+        self.assertIn("board --full", lines[1])
+        self.assertIn(f"<!-- orch:friction-signature {signature} -->", self.board("--full"))
 
     def test_log_records_dispatch_and_delegate_failures(self):
         for surface in ("dispatch", "delegate"):
@@ -95,26 +145,27 @@ class AutoSignalTests(_OrchCliFixture):
 
     def test_cached_reader_preserves_positions_across_archives_and_usage(self):
         archive = self.ledger.with_name("ledger.jsonl.archive-0000000000000001")
-        old = self.signal(ts=_hours_ago(48))
+        old = self.signal(ts=_hours_ago(48), ref="old-item")
         archive.write_text(json.dumps(old) + "\n", encoding="utf-8")
         self.seed(*(dict(event="usage", payload="x" * 1024) for _ in range(300)))
         history = orch._sibling_module("orch_selection_history")
         expected = [(0, old)]
         self.assertEqual(history.ranking_rows(orch, self.ledger, backlog=True), expected)
-        self.seed(self.signal())
-        self.assertEqual(history.ranking_rows(orch, self.ledger, backlog=True), [*expected, (301, self.signal())])
+        new = self.signal(ref="new-item")
+        self.seed(new)
+        self.assertEqual(history.ranking_rows(orch, self.ledger, backlog=True), [*expected, (301, new)])
         self.assertIn("2 occurrence(s)", self.board())
 
     def test_board_threshold_window_top_three_and_quiet(self):
         self.assertNotIn("recurring:", self.board())
         first = "capacity:pool:first"
-        self.seed(self.signal(first, ts=_hours_ago(24)), self.signal(first),
+        self.seed(self.signal(first, ts=_hours_ago(24), ref="a"), self.signal(first, ref="b"),
                   self.signal("capacity:pool:old", ts=_hours_ago(200)))
         self.assertIn(f"action: file an issue for {first}", self.board())
         self.write_assets("  backlog: {auto_signal_threshold: 3}\n")
         self.assertNotIn("file an issue", self.board())
         for i in range(4):
-            self.seed(*(self.signal(f"capacity:pool:engine-{i}") for _ in range(i + 3)))
+            self.seed(*(self.signal(f"capacity:pool:engine-{i}", ref=f"item-{n}") for n in range(i + 3)))
         out = self.board()
         lines = [line for line in out.splitlines() if line.startswith("recurring:")]
         self.assertEqual(len(lines), 3, out)
