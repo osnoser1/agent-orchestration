@@ -39,6 +39,7 @@ EXAMPLES = {  # one example per subcommand, shown at the end of `<command> --hel
     "plan-check": "plan-check ~/.config/agent-orchestration/plans/queue.md",
     "ledger-check": "ledger-check --repo my-app",
     "retro-check": "retro-check --repo my-app",
+    "backlog": "backlog --repo my-app --plan roadmap",
     "snapshot": "snapshot --from t3 page-1.json page-2.json --out snapshot.json",
     "tick": "tick --from t3 page-1.json page-2.json --mine owner-thread",
     "rebalance": "rebalance queue.threads.json --available pool-1:claude-sonnet-5-5,pool-2:claude-sonnet-5-5",
@@ -383,7 +384,7 @@ def build_parser(core):
     ap._command_parsers = sub.choices
     for n in EXAMPLES:
         usage = (
-            f"orch.py log [options] [--event {'|'.join(core.LOG_EVENTS)}] [--handback] [--category SLUG --severity P0-P3 --note TEXT] [--phase start [--if-due [--closed-issue REF]] | --claim ID [--defer-rows N,...]] [--ui] [--surface {'|'.join(core.VALID_SURFACES)}] [--surface-rule RULE] [--service-tier {'|'.join(core.SERVICE_TIERS)}] [--repo NAME] [--repo-dir DIR] [--assets F] [--catalog F] [--ledger F] [--now ISO] [--full]"
+            f"orch.py log [options] [--event {'|'.join(core.LOG_EVENTS)}] [--handback] [--category SLUG --severity P0-P3 --note TEXT [--issue REF | --unlinked]] [--phase start [--if-due [--closed-issue REF]] | --claim ID [--defer-rows N,...]] [--ui] [--surface {'|'.join(core.VALID_SURFACES)}] [--surface-rule RULE] [--service-tier {'|'.join(core.SERVICE_TIERS)}] [--repo NAME] [--repo-dir DIR] [--assets F] [--catalog F] [--ledger F] [--now ISO] [--full]"
             if n == "log"
             else "orch.py launch <spec> [options]"
             if n == "launch"
@@ -420,7 +421,7 @@ def build_parser(core):
             p.add_argument("--now", help=argparse.SUPPRESS if n in ("log", "defer", "exhaust", "review-round", "select", "item", "scope", "usage", "retro-check") else None)
         elif n in ("policy", "classify", "export-sessions"):
             p.add_argument("--assets")
-        if n not in ("log", "surface", "classify", "plan-check", "export-sessions", "ledger-check", "retro-check", "tick", "snapshot", "board", "item", "decide", "plan", "prod-check", "report"):
+        if n not in ("log", "surface", "classify", "plan-check", "export-sessions", "ledger-check", "retro-check", "backlog", "tick", "snapshot", "board", "item", "decide", "plan", "prod-check", "report"):
             p.add_argument("--catalog", help=argparse.SUPPRESS if n in ("defer", "exhaust", "review-round") else None)
         options._check_and_probe_options(core, n, p)
         options._selection_options(core, n, p)

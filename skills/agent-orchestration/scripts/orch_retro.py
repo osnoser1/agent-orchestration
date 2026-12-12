@@ -20,12 +20,12 @@ def _cmd_repo(name):
     return name if len(name) <= 80 else "<the same --repo>"
 
 
-def _retro_state(core, ledger_path, repo, routes=None):
+def _retro_state(core, ledger_path, repo, routes=None, *, entries=None):
     routes = routes or {}
     marker, since, friction = None, None, []
     rows_at_start = 0
     cutoff = (-1, None)
-    for pos, e in core._ledger_entries(ledger_path):
+    for pos, e in (core._ledger_entries(ledger_path) if entries is None else entries):
         if e.get("event") == "retro" and e.get("repo") == repo:
             if e.get("phase") == "start":
                 marker = {**e, "line": pos + 1}
@@ -139,15 +139,21 @@ def _closed_issues(core, a):
     return {core._clean_ref(ref) for ref in core._opt_list(a, "closed_issue")}
 
 
-def _retro_filing_events(core, path, repo, now):
-    events = [r for _, r in core._ledger_entries(path, strict=True) if r.get("repo") == repo and r.get("event") in (*RETRO_DISPATCH_EVENTS, "filing")
+def _retro_filings(rows):
+    return {(row.get("repo"), row["ref"]): row for row in rows
+            if row.get("event") == "filing" and isinstance(row.get("repo"), str) and isinstance(row.get("ref"), str)}
+
+
+def _retro_filing_events(core, path, repo, now, *, entries=None):
+    source = core._ledger_entries(path, strict=True) if entries is None else entries
+    events = [r for _, r in source if r.get("repo") == repo and r.get("event") in (*RETRO_DISPATCH_EVENTS, "filing")
               and isinstance(r.get("ref"), str)]
-    filings = {r["ref"]: r for r in events if r["event"] == "filing"}
+    filings = _retro_filings(events)
     recent = {}
     for row in events:
         if row["event"] in ("dispatch-exempt", "dispatch-hold"):
             continue
-        if row["event"] == "filing" and (row is not filings[row["ref"]] or row.get("released") or row.get("cap_exempt")):
+        if row["event"] == "filing" and (row is not filings[repo, row["ref"]] or row.get("released") or row.get("cap_exempt")):
             continue
         stamp = core._ts(row)
         if stamp and now - timedelta(days=1) < stamp <= now:
@@ -162,7 +168,7 @@ def _retro_priority(core, rows):
 
 
 def _retro_dispatch_priority(core, ledger_path, repo, ref, events):
-    filings = {row["ref"]: row for row in events if row["event"] == "filing"}
+    filings = _retro_filings(events)
     reservations = [row for row in filings.values()
                     if not row.get("released") and ref == (row.get("issue") or row["ref"])]
     priorities = [row for row in reservations if row.get("severity") in core.SEVERITIES]
@@ -220,7 +226,7 @@ def _retro_held_groups(core, a, events, recent, now):
 
 
 def _retro_linked_rows(core, events, closed, now):
-    filings = {r["ref"]: r for r in events if r["event"] == "filing"}
+    filings = _retro_filings(events)
     lines = set()
     for r in filings.values():
         if r.get("released"):
@@ -528,6 +534,8 @@ def _retro_dispatch(core, a, repo, ledger_path, now, cfg, events, recent, policy
     entry = {"ts": now.isoformat(timespec="seconds"), "event": "dispatch", "repo": repo, "ref": ref}
     if approval:
         entry["owner_approved"] = approval
+    if needs_owner:
+        entry["needs_owner"] = True
     next_step = f"; {lane_action}" if lane_action else " through Steps 2-5 with its lane (references/improvement.md)"
     exempt = _retro_cap_exempt(core, cfg, severity)
     if needs_owner and (severity == "P0" or exempt):
@@ -594,6 +602,7 @@ def _retro_file(core, a, repo, path, now, cfg, events, recent, routes):
         core._action("pass --rows with the comma-separated ledger line numbers for this group")
         return 1
     occupied = _retro_linked_rows(core, events, _closed_issues(core, a), now)
+    occupied.update(row["line"] for row in candidates if row.get("issue"))
     if occupied.intersection(rows):
         core._action("choose unclaimed friction rows (one or more requested rows are already linked or reserved)")
         return 1
@@ -657,24 +666,6 @@ def _retro_mode_valid(core, a, *, dispatch, issue):
     return True
 
 
-def _retro_print_friction(core, rows, name, since):
-    print(f"friction: {len(rows)} new row(s) for {name} since " + (f"the retro of {since}" if since else "the first row (no retro logged)"))
-    sev = {s: sum(1 for r in rows if r.get("severity") == s) for s in core.SEVERITIES}
-    cats = {}
-    for r in rows:
-        cats[str(r.get("category"))] = cats.get(str(r.get("category")), 0) + 1
-    if rows:
-        print("severity: " + ", ".join(f"{s} {n}" for s, n in sev.items() if n))
-        print("category: " + ", ".join(core._capped(f"{c} {n}" for c, n in sorted(cats.items(), key=lambda kv: (-kv[1], kv[0])))))
-    if unknown := cats.get("unknown", 0):
-        print(f"unknown: {unknown}/{len(rows)} ({unknown / len(rows):.0%})")
-    if core._FULL:
-        for r in rows:
-            excerpt = f" — {r['error_excerpt']}" if r.get("error_excerpt") else ""
-            print(f"  row {r['line']}: {r.get('ts')} {r.get('severity')} {r.get('category')} {r.get('ref')}: {r.get('note')}{excerpt}")
-    return unknown
-
-
 def _retro_route(core, a, repo, path, now, approved, aliases):
     try:
         with _retro_lock(core, path):
@@ -730,59 +721,9 @@ def retro_check_cmd(core, a):
                 if dispatch:
                     return _retro_dispatch(core, a, repo, ledger_path, now, cfg, events, recent, policy, assets)
                 return _retro_file(core, a, repo, ledger_path, now, cfg, events, recent, routes)
-        events, _ = _retro_filing_events(core, ledger_path, repo, now)
     except (OSError, UnicodeError):
         core._action("restore access to the retro ledger and rerun retro-check")
         return 1
-    name = core._shown(repo)
-    marker, since, rows, cutoff = _retro_state(core, ledger_path, repo, routes)
-    try:
-        gate_friction = core._report_gate_friction(ledger_path, repo, core._ts({"ts": since}), cfg, routes=routes)
-    except (OSError, UnicodeError):
-        core._action("restore access to the gate ledger and rerun retro-check")
-        return 1
-    started = _live_retro_start(core, marker, now)
-    if claim and (not started or marker.get("claim") != claim):
-        core._action("pass the active retro's --claim or start a fresh retro")
-        return 1
-    if not claim and _report_retro_progress(core, events, now, started):
-        return 0
-    gaps = core._report_ledger_gaps(ledger_path, core._plans_dir(a, ap), repo, aliases, cutoff)
-    drops = core._report_ledger_drops(ledger_path, repo, aliases, now, assets, policy)
-    audit = core._ledger_audit_action(gaps, drops)
-    tail = "; follow ledger-check for the reported audit findings" if audit else ""
-    occupied = _retro_linked_rows(core, events, _closed_issues(core, a), now)
-    rows = [r for r in rows if r["line"] not in occupied and (not claim or r["line"] < marker["line"])]
-    if _retro_print_friction(core, rows, name, since):
-        tail += "; classify unknown friction when grouping evidence for filing"
-    if gate_friction:
-        tail += "; review gate clears in the next retro (history --gates)"
-    if claim:
-        core._action("inspect this claim's unlinked friction and reserve each verified group before filing" + tail)
-        return 0
-    urgent = _urgent_rows(core, rows, cfg)
-    bands = "/".join(core.SEVERITIES[:RETRO_BYPASS[cfg["urgent"]]])
-    if _retro_due(core, rows, cfg):
-        if _retro_gap(core, marker, since, rows, now, cfg, tail):
-            return 0
-        why = f"{len(rows)} new friction row(s)" + (f", {urgent} {bands}" if urgent else "")
-        core._action(f"run retro for {name} ({why}) in a fresh session on a clean worktree at origin/main (T3 Code: run_scheduled_task_now "
-                f"on the repo's retro task), scoped to threads and ledger rows since {since or 'the first row'} (references/improvement.md){tail}")
-        return 0
-    levels = f", no {bands}; a retro starts at {RETRO_MIN_ROWS} or any {bands}" if bands else f"; a retro starts at {RETRO_MIN_ROWS} rows"
-    status = f"no retro for {name} yet ({len(rows)} new friction row(s){levels})"
-    if audit or gate_friction:
-        core._action((f"{audit}; " if audit else "") + status + (
-            "; review gate clears in the next retro (history --gates)" if gate_friction else ""))
-    else:
-        print(f"ok: {status}")
-    return 0
-
-
-def _report_retro_progress(core, events, now, started):
-    exempt = {row["ref"] for row in _recent_retro_dispatches(core, events, now) if row["event"] == "dispatch-exempt"}
-    if exempt:
-        print(f"exempt dispatches: {len(exempt)} in the last 24 h")
-    if started:
-        _retro_running(core, started)
-    return bool(started)
+    report = core._sibling_module("orch_retro_report")
+    return report.show(core, a, assets, ap, ledger_path, repo, now, cfg,
+                       policy=policy, aliases=aliases, routes=routes, claim=claim)

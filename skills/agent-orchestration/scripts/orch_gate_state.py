@@ -204,11 +204,11 @@ def _gate_matches_retro(row, repo, prefix, routes):
     return target.casefold() == repo.casefold() if target else row["ref"].startswith(prefix)
 
 
-def _gate_stats(core, path, *, since=None, repo=None, ref=None, retro_routes=None):
+def _gate_stats(core, path, *, since=None, repo=None, ref=None, retro_routes=None, entries=None):
     stats, pending = {}, {}
     prefix = _gate_repo_label(core, repo) + "/" if repo else None
     item_filter = _gate_label(core, ref) if ref else None
-    for _, row in core._ledger_entries(path, strict=True):
+    for _, row in (core._ledger_entries(path, strict=True) if entries is None else entries):
         if row.get("event") != "gate":
             continue
         gate, item, reason = (row.get(key) for key in ("gate", "ref", "reason"))
@@ -237,10 +237,10 @@ def _gate_stats(core, path, *, since=None, repo=None, ref=None, retro_routes=Non
     return stats
 
 
-def _report_gate_friction(core, path, repo, since, cfg, *, routes=None):
+def _report_gate_friction(core, path, repo, since, cfg, *, routes=None, entries=None):
     flagged = False
     threshold = cfg["gate_manual_clear_ratio"]
-    for gate, metrics in sorted(_gate_stats(core, path, repo=repo, since=since, retro_routes=routes).items()):
+    for gate, metrics in sorted(_gate_stats(core, path, repo=repo, since=since, retro_routes=routes, entries=entries).items()):
         manual = metrics["manual"]
         resolved = manual + metrics["auto"]
         if resolved >= cfg["gate_min_resolved"] and manual / resolved > threshold:

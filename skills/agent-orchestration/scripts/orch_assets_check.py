@@ -793,4 +793,4 @@ def _process_preference_errors(core, assets):
     return [f"assets preferences.{key}: expected {expected}" for key, value, valid, expected in (*fields, *board, *surface)
             if (value is not None or key in ("review.signal", "review.legacy_item_refs",
                                             "workspace.base", "workspace.branch_prefix", "workspace.pr_commands", "retro.default_lane", "retro.upstream_auto"))
-            and not valid(value)]
+            and not valid(value)] + core._sibling_module("orch_backlog").preference_errors(core, assets)

@@ -29,7 +29,7 @@ from tests._isolation import isolate_module, run_cli  # noqa: E402
 from tests.harness_fixture_evidence import t3_projection  # noqa: E402
 from tests.hold_actions import LEGACY_HOLDS, assert_gate_action  # noqa: E402
 from tests._output_contract import (  # noqa: E402
-    CHECK_FINAL, MORE, ORCH_FINAL, Case, assert_contract, assert_help, load_module as load_module, pause_cases, run,
+    CHECK_FINAL, MORE, ORCH_FINAL, Case, assert_contract, assert_help, backlog_cases, load_module as load_module, pause_cases, run,
 )
 
 setUpModule = isolate_module
@@ -103,6 +103,7 @@ class OrchContract(unittest.TestCase):
         env = w.env
         sel = ["select", "--complexity", "standard", "--risk", "low", "--available", avail, *w.common(assets)]
         cases = {
+            "backlog": backlog_cases(w, assets, NOW),
             "severity": [Case(["severity", "--assets", assets], 5, re.compile(r"^P4:"), env=env, cwd=w.dir)],
             "classify": [
                 Case(
