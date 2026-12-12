@@ -339,6 +339,7 @@ def _candidate_offers(
     task_floor=None,
     max_effort=None,
     exclude_coordinator=False,
+    fixed_effort=None,
 ):
     resolve = core._catalog_model_resolver(catalog)
     out, notes = [], []
@@ -358,7 +359,13 @@ def _candidate_offers(
             continue
         m = offer.model
 
-        be = top_effort(core, m, offer.blocked_efforts, max_effort=max_effort) if pick_top else best_effort(core, m, floor, offer.blocked_efforts, max_effort=max_effort)
+        if fixed_effort is None:
+            be = top_effort(core, m, offer.blocked_efforts, max_effort=max_effort) if pick_top else best_effort(
+                core, m, floor, offer.blocked_efforts, max_effort=max_effort,
+            )
+        else:
+            score = dict(_rated_efforts(core, m, offer.blocked_efforts, max_effort=max_effort)).get(fixed_effort)
+            be = (fixed_effort, score) if score is not None and score >= floor else None
         if not be:
             missing = unrated_higher_efforts(core, m, offer.blocked_efforts, max_effort=max_effort)
             cap_txt = f" (<= {max_effort})" if max_effort is not None else ""

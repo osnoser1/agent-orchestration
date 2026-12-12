@@ -31,6 +31,10 @@ preferences:
   usage:
     flag_unapproved_fast: true  # flag fast usage without active approval
   usage_cache_ttl_seconds: 300  # seconds `probe` reuses a cached Claude usage reading
+  quota:
+    pacing: advisory  # legacy | advisory | on
+    reading_max_age_minutes: 120  # readings must be younger than this (0 disables projections)
+    high_risk_reserve_percent: 15  # percent of window capacity reserved for high-risk or T4 work
   quota_reset_timezone: null
   relative_reset_lag_minutes: 60  # earlier recorded resets `exhaust` considers for relative messages (0 uses ±2 minutes)
   land_hold_hours: 4  # hours `land-check` holds a high-risk landing for a renewing cross-family review (0 disables)
@@ -39,6 +43,7 @@ preferences:
   handback:
     auto_classify: true  # false prints the recording command for manual execution
   select:
+    tie_margin: 0.5  # evidence scores within this many points share a ranking band
     early_handback_limit: 2  # 0 disables implementer demotion
     early_handback_window_hours: 24  # lookback for distinct early handbacks
     count_design_blocks: false  # include confirmed design blocks in the threshold

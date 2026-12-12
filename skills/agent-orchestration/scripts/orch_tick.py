@@ -569,6 +569,24 @@ def tick_cmd(core, a):
     return 0
 
 
+def _rebalance_ranks(core, ctx, offered, current, floors):
+    models_by_effort = {}
+    for _, pair, effort in current:
+        models_by_effort.setdefault(effort, set()).add(pair.partition(":")[2])
+    pairs = offered | {pair for _, pair, _ in current}
+    ranks, targets = {}, {}
+    for effort, models in models_by_effort.items():
+        eligible, _, _ = core.rank_candidates(
+            sorted(pair for pair in pairs if pair.partition(":")[2] in models), ctx,
+            floor=0, floors=floors, task_floor=floors["T3"], order="provider", fixed_effort=effort,
+        )
+        for row in eligible:
+            ranks[row["pair"], effort] = row["key"]
+            if row["pair"] in offered:
+                targets.setdefault((row["model"]["id"], effort), row)
+    return ranks, targets
+
+
 def rebalance_cmd(core, a):
     core._begin(a)
     ap = core._opt_str(a, "assets") or core.def_assets()
@@ -607,29 +625,29 @@ def rebalance_cmd(core, a):
         print("error: 1 problem(s); action: fix preferences.tier_floors in assets.yaml")
         return 1
     floors = {**core.FLOORS, **overrides}
-    pairs = sorted(offered | {pair for _, pair, _ in current})
     # Rebalance compares pools across threads without task context or ledger history.
     ctx = core.RankingContext(catalog, assets, core.get_now(core._opt_str(a, "now")), role=None)
-    eligible, _, _ = core.rank_candidates(
-        pairs, ctx,
-        floor=0, floors=floors, task_floor=floors["T3"], order="provider",
-    )
-    ranks = {c["pair"]: c["key"] for c in eligible}
-    by_model = {}
-    for candidate in eligible:
-        if candidate["pair"] in offered:
-            by_model.setdefault(candidate["model"]["id"], candidate)
+    ranks, targets = _rebalance_ranks(core, ctx, offered, current, floors)
     moves = []
     for thread, pair, effort in current:
-        target = by_model.get(pair.partition(":")[2])
-        if not target or (pair in ranks and target["key"] >= ranks[pair]):
+        target = targets.get((pair.partition(":")[2], effort))
+        key = ranks.get((pair, effort))
+        if not target or (key is not None and target["key"] >= key):
             continue
         can_switch = mode == "auto" and thread.get("can_switch") is True
         automatic = can_switch and thread["state"] == "idle"
         change = "move" if automatic else "wait until idle" if can_switch else "suggest"
-        moves.append((automatic, f"{change}: {core._shown(core._clean_ref(thread['id']), 50)} -> {core._shown(target['pair'], 110)}@{effort}"))
+        move = f"{change}: {core._shown(core._clean_ref(thread['id']), 50)} -> {core._shown(target['pair'], 110)}@{effort}"
+        moves.append(({"ref": thread["ref"], "thread": thread["id"]}, (automatic, move)))
+    ready, holds = core.partition_paused_work(a, ap, moves)
+    moves = [move for _, move in ready]
     if not moves:
-        print("ok: no better instance for any active thread")
+        if holds:
+            for hold in core._capped(holds[1:]):
+                print("note: " + hold)
+            core._action(holds[0])
+        else:
+            print("ok: no better instance for any active thread")
         return 0
     for line in core._capped([line for _, line in sorted(moves, key=lambda m: not m[0])]):
         print(line)

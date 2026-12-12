@@ -65,7 +65,7 @@ def pending_ready_followups(core, catalog, assets, now):
 def _due_lines(core, due, catalog, assets, available, *, a=None, ap=None):
     """`followup due:` lines: one per follow-up under --full, else one per (kind, usable pool) listing its refs."""
     if a is not None:
-        due, _ = core.partition_followups(a, ap, due)
+        due, _ = core.partition_paused_work(a, ap, due)
     if core._FULL and due:
         exposed = core._exposed_review_models(catalog, assets, available)
         return [_due_line(fu, usable, core._review_need_label(str(fu.get("needs") or ""), exposed, available))
@@ -100,7 +100,7 @@ def print_followups_status(core, catalog, assets, now, available=None, due_only=
              else pending_ready_followups(core, catalog, assets, now))
     if a is not None:
         checked = ready if due_only else [(fu, None) for fu in all_fus]
-        eligible, decisions = core.partition_followups(a, ap, checked)
+        eligible, decisions = core.partition_paused_work(a, ap, checked)
         holds.extend(decisions)
         eligible_ids = {id(fu) for fu, _ in eligible}
         ready = [(fu, usable) for fu, usable in ready if id(fu) in eligible_ids]

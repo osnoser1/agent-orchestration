@@ -27,3 +27,25 @@ class RankingTest(unittest.TestCase):
             adjustment = orch.bounded_adjustment(row, context, **meta)
             self.assertEqual(adjustment, (0.0, 0.0))
             self.assertTrue(all(type(part) is float for part in adjustment))
+
+    def test_evidence_bands_are_anchored_and_keep_policy_precedence(self):
+        catalog = orch.load_catalog_with_local(CATALOG_PATH, orch.def_assets())
+        assets = {"providers": [
+            {"id": "priority", "policy": "spend-first"},
+            {"id": "strong", "resets_at": "2026-11-20T22:00:00Z"},
+            {"id": "within", "resets_at": "2026-11-20T21:30:00Z"},
+            {"id": "outside", "resets_at": "2026-11-20T21:10:00Z"},
+        ]}
+        now = orch.get_now("2026-11-20T21:00:00Z")
+        ctx = orch.RankingContext(catalog, assets, now, role="implementer")
+        available = [f"{pool['id']}:gpt-6-2-sol" for pool in reversed(assets["providers"])]
+        scores = {"priority": 0.0, "strong": 1.0, "within": 0.6, "outside": 0.2}
+        adjustment = orch._sibling_module("orch_ranking").Adjustment
+
+        def adjust(row, *_args, **_kwargs):
+            self.assertNotIn("key", row)
+            return adjustment(calibration=0.0, pacing=scores[row["provider"]])
+
+        with patch.object(orch, "bounded_adjustment", side_effect=adjust):
+            rows, _, _ = orch.rank_candidates(available, ctx, floor=0, floors=orch.FLOORS)
+        self.assertEqual([row["provider"] for row in rows], ["priority", "within", "strong", "outside"])

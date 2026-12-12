@@ -57,7 +57,7 @@ def _eval_explicit_ladder(core, *, ladder_items, catalog, assets, avail, tier, f
     ctx = ctx or core.RankingContext(catalog, assets, now, role="orchestrator")
 
     usable, cnotes, _ = core.rank_candidates(
-        avail, ctx, floor=0, floors=floors,
+        avail, ctx, floor=0, floors=floors, task_tier=tier,
         fail_on_low=fail_on_low, pick_top=True, max_effort=max_effort, exclude_coordinator=True, order="discovery",
     )
     by_pair = {c["pair"]: c for c in usable}
@@ -172,7 +172,7 @@ def _compute_orchestrator_ladder(
 
     if not same_rungs:
         cands, notes, reasons = core.rank_candidates(
-            avail, ctx, floor=floor, floors=floors,
+            avail, ctx, floor=floor, floors=floors, task_tier=tier,
             fail_on_low=fail_on_low, max_effort=max_effort, exclude_coordinator=True,
         )
         extra_notes.extend(notes)

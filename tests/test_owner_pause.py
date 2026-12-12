@@ -49,6 +49,31 @@ class OwnerPause(PlanItemsFixture, unittest.TestCase):
         self.run_orch("resume", *args)
         self.assertNotIn("until the owner resumes it", self.run_orch("tick", snapshot))
 
+    def test_rebalance_matches_pool_pacing_and_honors_pause(self):
+        self.assets.write_text(
+            "preferences: {rebalance: auto, quota: {pacing: on}}\n"
+            "providers:\n"
+            "  - id: reserve\n    policy: normal\n    window: 5h\n    used_percent: 91\n"
+            "    resets_at: 2026-11-20T21:10:00Z\n    observed_at: 2026-11-20T21:00:00Z\n"
+            "  - id: free\n    policy: preserve\n", encoding="utf-8",
+        )
+        self.run_orch("item", "sample", "api", "--new", "--ref", "#42", "--thread", "child-api")
+        snapshot = self.plans / "sample.threads.json"
+        snapshot.write_text(json.dumps({"repo": "app", "threads": [
+            {"id": "child-api", "ref": "#42", "role": "implementer", "state": "idle",
+             "current": "reserve:claude-opus-5-5@high", "can_switch": True},
+        ]}), encoding="utf-8")
+        available = ("--available", "reserve:claude-opus-5-5,free:claude-opus-5-5")
+        self.assertIn("action: dispatch free/", self.run_orch("select", *available, "--complexity", "hard", "--risk", "low"))
+        self.run_orch("pause", "--plan", "sample", "--item", "api", "--reason", "Review scope")
+        paused = self.run_orch("rebalance", snapshot, *available)
+        self.assertRegex(paused, r"^action: hold item sample/[^ ]+ until the owner resumes it\n$")
+        self.assertNotIn("move:", paused)
+        self.run_orch("resume", "--plan", "sample", "--item", "api")
+        output = self.run_orch("rebalance", snapshot, *available)
+        self.assertIn("move: child-api -> free:claude-opus-5-5@high", output)
+        self.assertIn("action: apply the marked moves", output)
+
     def test_due_followups_are_listed_then_held_until_explicit_release(self):
         self.run_orch("item", "sample", "api", "--new", "--ref", "#42")
         self.assets.write_text("providers:\n  - id: claude\n    status: ok\n", encoding="utf-8")

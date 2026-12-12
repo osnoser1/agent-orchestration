@@ -37,5 +37,24 @@ Limit quota spend with delta re-reviews (`references/review.md`) and a per-pool 
 
 **Service tier.** [Verify dispatch](harnesses.md#verify-dispatch) with the chosen tier. Rerun `select` before resuming queued or staged work.
 
+### Quota pacing
+
+Run `orch.py history --pacing [--now ISO]` to see projections from current probe readings.
+Set `preferences.quota.pacing` to `advisory` (default) to keep current rankings and show at most one surplus advisory,
+`legacy` for the original binary pacing alone, or `on` to apply the projected reserve and surplus to ranking.
+Readings must be younger than `preferences.quota.reading_max_age_minutes` (120). Missing or stale readings use
+legacy pacing. A reading projects its average use since the window began through the reset.
+
+`preferences.quota.high_risk_reserve_percent` (15) favors other pools for routine work when projected use
+enters the reserve. High-risk and T4 work can use the reserve, as can routine work on the only eligible offer.
+Ending and spend-first pools have no reserve. Pacing skips manual-reset pools. The surplus nudge is capped
+at 2.5 points, applies during the final 15% of the window, and excludes emergency models and efforts,
+fast and ultrafast offers, and metered pools. `preferences.select.tie_margin` (0.5 points) groups evidence
+scores by distance from the strongest remaining score.
+
+For a pay-per-use provider, set `budget_usd` and `budget_window` (a quota duration such as `monthly`).
+A reading for that window can supply `spent_usd` or `used_percent`, along with `observed_at` and `resets_at`.
+Use the projection to conserve spending. Existing pay-per-use eligibility and approval rules still apply.
+
 ## Tool needs
 Check `references/harnesses.md` before choosing a provider when the task requires browser, device, or network tools.

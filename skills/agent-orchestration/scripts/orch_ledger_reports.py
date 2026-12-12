@@ -440,6 +440,10 @@ def history_cmd(core, a):
         raise
     except (core._AssetsReadError, ValueError):
         pass
+    if core._opt_bool(a, "pacing"):
+        pacing = core._sibling_module("orch_quota_pacing")
+        return pacing.history_report(core, core._assets_at(ap, validate="providers"),
+                                               core.get_now(core._opt_str(a, "now")))
     return _history_report(core, a, ap)
 
 
