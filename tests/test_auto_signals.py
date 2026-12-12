@@ -1,9 +1,15 @@
 import json
 import os
+from pathlib import Path
+import sys
 from unittest.mock import patch
 
-from tests._isolation import isolate_module, run_orch
-from tests._orch_test_support import CLI_NOW, ORCH, _hours_ago, _OrchCliFixture, orch
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from tests._isolation import isolate_module, run_orch  # noqa: E402
+from tests._orch_test_support import CLI_NOW, ORCH, _hours_ago, _OrchCliFixture, orch  # noqa: E402
 
 setUpModule = isolate_module
 
