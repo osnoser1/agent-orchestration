@@ -27,6 +27,7 @@ EXCEPTIONS = {
     ("orch_review_rounds", "_review_author_runs", "_ledger_entries"): "review attribution needs all author runs",
     ("orch_review_rounds", "_selected_rung", "_ledger_entries"): "review reporting needs original requested rungs",
     ("orch_instance_limits", "_active_selections", "_ledger_entries"): "configured instance caps need all roles and original instance bindings",
+    ("orch_scope", "_scope_receipts", "_ledger_entries"): "land-check and review receipts need strict implementation rows, one read per command",
     ("orch_selection_receipts", "_rows", "_ledger_entries"): "receipt verification needs raw run records",
     ("orch_selection_receipts", "audit", "_ledger_entries"): "receipt audit needs original rows and positions",
     ("orch_tick", "_observe_tick", "_ledger_entries"): "tick reconciliation scans all roles and events",

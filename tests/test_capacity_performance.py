@@ -45,6 +45,8 @@ def extra_rows(capacity):
     yield {**common, **identity, "event": "dispatch-check", "result": "ok", "executed_model": identity["model"],
            "worker_run": "extra", "verified": True}
     yield {**common, "event": "revert", "ref": "item-0"}
+    yield {**common, **identity, "event": "implementation", "base": f"{0:040x}", "head": f"{1:040x}",
+           "family": "openai"}
     yield {**common, "event": "self-review", "result": "clean"}
     yield {**common, "event": "friction", "failure_class": "context-cap"}
     yield {**common, "event": "stalled-tick", "classification": "stalled"}
