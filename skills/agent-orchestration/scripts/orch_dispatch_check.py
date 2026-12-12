@@ -289,8 +289,13 @@ def _dispatch_result(core, *, a, ap, assets, now, check, ref, request=None, repo
 
 def _check_receipt_dispatch(core, *, a, ap, assets, now, path, ref, harness, worker=None):
     receipts = core._sibling_module("orch_selection_receipts")
-    receipt, bound = receipts.lookup(core, a.selection, ref, assets, path, now)
+    receipt, bound = receipts.lookup(core, a.selection, assets, path, now)
     bound = bound or {}
+    ref_key = core._ledger_ref_key(ref)
+    if bound and bound.get("ref") != ref_key:
+        raise ValueError("receipt already bound; rerun select with a fresh --run-id for this item")
+    if receipt["ref"] and receipt["ref"] != ref_key:
+        raise ValueError("pass the same --ref used for select")
     run = core._opt_str(a, "worker_run")
     if any(given and bound.get(field) not in (None, given)
            for field, given in (("worker_run", run), ("worker", worker))):

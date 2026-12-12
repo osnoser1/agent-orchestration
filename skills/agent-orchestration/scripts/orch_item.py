@@ -1,5 +1,6 @@
 """Plan item commands and update reporting."""
 
+from functools import partial
 import json
 import os
 import re
@@ -87,7 +88,7 @@ def _dispatch_item_update(core, a, path, *, changes, options, now, assets, ap):
             or (a.thread is not None and (len(a.thread) != 1 or not changes["threads"]))
             or (a.state is not None and core._state_kind(a.state, options) != "in-progress")):
         raise ValueError("use --dispatch STEP with an optional single --thread and in-progress --state")
-    check, receipt = None, None
+    check, receipt, bind_selection = None, None, None
     harness = a.thread_harness or core._CURRENT_HARNESS
     ledger = os.path.expanduser(a.ledger or core.def_ledger(ap))
     if core._opt_str(a, "selection") is not None:
@@ -100,6 +101,7 @@ def _dispatch_item_update(core, a, path, *, changes, options, now, assets, ap):
         if check[0] != "mismatch":
             a.thread_harness = harness
             a.worker_run = check[-1]["binding"]["run"]
+            bind_selection = partial(_bind_item_selection, core, ledger, receipt, a.item, now, check)
     elif a.expected is not None:
         check = core._check_dispatch(a=a, ap=ap, assets=assets, now=now, harness=harness, worker=a.thread[0], run=a.worker_run)
     os.stat(path)
@@ -113,10 +115,8 @@ def _dispatch_item_update(core, a, path, *, changes, options, now, assets, ap):
             raise ValueError("dispatch using an existing explicit item ID")
         gate = core._plan_gate(a, "item-dispatch", path, row["id"], assets=assets,
                           repo=core._plan_repo(plan, options), now=now)
-        decision = core._item_dispatch(a, plan, row, changes, options, now, gate, assets, ap)
-    if receipt is not None:
-        receipts = core._sibling_module("orch_selection_receipts")
-        receipts.bind(core, ledger, receipt, row["id"], now, check)
+        decision = core._item_dispatch(a, plan, row, changes, options, now, gate, assets, ap,
+                                       bind_selection=bind_selection)
     if check is not None:
         success = decision + " and verified" if check[0] == "ok" else decision
         rc, decision = core._dispatch_result(
@@ -130,6 +130,14 @@ def _dispatch_item_update(core, a, path, *, changes, options, now, assets, ap):
         print("dispatch-check: unverified (selection missing)")
     core._action(_item_owner_action(core, a, plan, options, decision))
     return 0
+
+
+def _bind_item_selection(core, ledger, receipt, ref, now, check):
+    receipts = core._sibling_module("orch_selection_receipts")
+    try:
+        receipts.bind(core, ledger, receipt, ref, now, check)
+    except (OSError, UnicodeError):
+        raise ValueError("restore ledger write access and rerun the same item --dispatch command with the same observation") from None
 
 
 def _blocked_item_advisory(core, a, plan, row, options, assets, ap, now):

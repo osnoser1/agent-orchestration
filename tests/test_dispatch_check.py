@@ -126,12 +126,44 @@ class DispatchCheckTests(unittest.TestCase):
         self.cli(*dispatch)
         record = (*dispatch, "--thread", "worker-api", "--thread-harness", "t3", "--selection", "selection-api",
                   "--observed", "-", "--catalog", self.catalog)
+        plan_before = plan.read_text()
+        assignment_path = plan.with_suffix(".md.dispatch.json")
+        assignment_before = assignment_path.read_text()
+        lock = self.ledger.with_suffix(".jsonl.lock")
+        lock.unlink()
+        lock.mkdir()
+        self.assertIn("restore ledger write access and rerun the same item --dispatch command",
+                      self.cli(*record, data=observation, want=1))
+        self.assertEqual(plan.read_text(), plan_before)
+        self.assertEqual(assignment_path.read_text(), assignment_before)
+        self.assertEqual([row["event"] for row in self.rows()], ["select-receipt"])
+        lock.rmdir()
         self.assertIn("dispatch-check: ok", self.cli(*record, data=observation))
-        assignment = json.loads(plan.with_suffix(".md.dispatch.json").read_text())
+        assignment = json.loads(assignment_path.read_text())
         self.assertEqual(next(iter(assignment.values()))["run"], "run-api")
         self.assertEqual(self.rows()[1]["worker_run"], "run-api")
         self.assertEqual(self.rows()[1]["worker"], "worker-api")
         self.assertIs(self.rows()[1]["verified"], True)
+
+    def test_item_cannot_reuse_an_unscoped_receipt_bound_to_another_item(self):
+        observation = self.receipt_fixture()
+        plan = self.root / "two-items.md"
+        plan.write_text("## Current state\n- Owner thread: owner-a\n\n"
+                        "| ID | Item | State | Needs owner |\n|---|---|---|---|\n"
+                        "| api | API | pending | no |\n| web | Web | pending | no |\n")
+        self.cli("select", "--run-id", "selection-api", "--complexity", "hard", "--risk", "medium",
+                 "--available", "pool-b:engine-b", "--catalog", self.catalog)
+        api = ("item", plan, "api", "--dispatch", "implementation")
+        web = ("item", plan, "web", "--dispatch", "implementation")
+        self.cli(*api)
+        self.cli(*web)
+        bind = ("--thread", "worker-api", "--thread-harness", "t3", "--selection", "selection-api",
+                "--observed", "-", "--catalog", self.catalog)
+        self.assertIn("dispatch-check: ok", self.cli(*api, *bind, data=observation))
+        paths = (plan, plan.with_suffix(".md.dispatch.json"), self.ledger)
+        state = [path.read_bytes() for path in paths]
+        self.assertIn("receipt already bound", self.cli(*web, *bind, data=observation, want=1))
+        self.assertEqual([path.read_bytes() for path in paths], state)
 
     def test_receipt_expires_at_configured_ttl(self):
         observation = self.receipt_fixture()

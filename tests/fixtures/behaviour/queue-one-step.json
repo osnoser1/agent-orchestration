@@ -12,7 +12,7 @@
     "scheduler": true
   },
   "passages": [
-    ["references/supervision.md", "Keep the other work running. At wakeup, probe again and rerun selection", "98ce99590f1a33e924a80ecefd36b0d1e1de7990615a352f4e39f1a643499551"]
+    ["references/supervision.md", "Keep the other work running. At wakeup, probe again and rerun selection", "1502edf82f5a014624f57a3208a0bace424d1d5d967537a560245ca774f982d6"]
   ],
   "replay": [
     {"call": {"action": "select", "ref": "EX-21"}, "response": "note: over pace: 43% used, 11% of 7d elapsed: pool-a:engine-a\nnote: provider exhausted: pool-a-extra\nfollowup recorded: [resume] EX-21 (needs provider:pool-a-extra/engine-a, after 2026-11-20T22:02:00+00:00)\naction: queue only this step until 2026-11-20T22:02:00+00:00 (short quota reset for pool-a-extra); schedule a retry and continue other work; evaluate the listed independent items before ending the turn", "orch": ["select", "--complexity", "hard", "--risk", "medium", "--available", "pool-a:engine-a,pool-a-extra:engine-a", "--ref", "EX-21", "--assets", "queue.yaml", "--catalog", "catalog.yaml", "--now", "2026-11-20T21:00:00Z", "--plan", "queue-plan.md"], "rc": 0},

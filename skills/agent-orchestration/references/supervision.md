@@ -22,6 +22,8 @@ Use `orch.py pause --plan <plan> --reason <reason>` when the owner asks to stop 
 
 ## Deferred launch
 
+To record a hold or resume follow-up from `select`, pass `--ref <item>` or `--run-id <id>`. Use `--ref` to scope the entry to the item.
+
 1. Run `orch.py defer` and follow its `action:` line. For an owner wait with a defined retry condition, pass `--user-hold`, `--ref`, and any known `--needs` and `--after` values.
 2. When the harness supports delayed scheduling (`Scheduled resume` in `references/harnesses.md`), schedule one wakeup at `reset_or_renews + 2m` to launch the batch; otherwise report the renewal timestamp to the user.
 3. [Clear the follow-up](fallbacks.md#follow-up-kinds-and-due-rule) once the batch launches.

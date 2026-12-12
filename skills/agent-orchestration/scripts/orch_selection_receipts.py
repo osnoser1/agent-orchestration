@@ -84,7 +84,7 @@ def _rows(core, path, run_id):
     return [row for _, row in core._ledger_entries(path, strict=True) if row.get("run_id") == run_id]
 
 
-def lookup(core, selection, ref, assets, path, now):
+def lookup(core, selection, assets, path, now):
     if not _valid_id(core, selection):
         raise ValueError("pass the run ID printed by select with --selection")
     rows = _rows(core, path, selection)
@@ -94,8 +94,6 @@ def lookup(core, selection, ref, assets, path, now):
     receipt = receipts[0]
     if not _valid_receipt(core, receipt):
         raise ValueError("run orch.py ledger-check to inspect the invalid receipt; rerun select with a fresh --run-id")
-    if receipt["ref"] and receipt["ref"] != core._ledger_ref_key(ref):
-        raise ValueError("pass the same --ref used for select")
     bound = next((row for row in rows if row.get("event") == "select" and "worker_run" in row), None)
     if not bound and _stale(core, receipt, now, _ttl(core, assets)):
         raise ValueError("receipt expired or dated in the future; rerun select with a fresh --run-id")
