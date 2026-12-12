@@ -273,18 +273,6 @@ def _stale_merge_base_action(core, a, repo_dir, ref, target, last_base, last_mer
             f"&& {update} && {push} && {retry}")
 
 
-def _merge_source_findings(core, rows, source, options, rebase_errors):
-    ranges, history = core._review_delta_history([row for n, row in rows if n not in rebase_errors], *source)
-    history_ids = {id(row) for row in history}
-    resolved = {run for n, row in rows if id(row) in history_ids
-                and core._review_outcome(row, n, options) in ("clean", "nonblocking")
-                for run in row.get("resolves", ())}
-    return sorted({row["run_id"] for n, row in rows if n not in rebase_errors and row.get("run_id")
-                   and row["run_id"] not in resolved and row.get("dirty") is False
-                   and (row.get("base"), row.get("head")) in ranges
-                   and core._review_outcome(row, n, options) not in ("clean", "nonblocking")})
-
-
 def _landing_merge_chain(core, a, repo_dir, repo, ref, target, bound, rebase_errors, rebase_author, options):
     full = core._review_fix_command(a, repo_dir, repo, ref, *target)
     clean = [row for n, row in bound if n not in rebase_errors and row.get("dirty") is False
@@ -329,7 +317,9 @@ def _landing_merge_chain(core, a, repo_dir, repo, ref, target, bound, rebase_err
     if last_base != target[0]:
         raise ValueError(_stale_merge_base_action(core, a, repo_dir, ref, target, last_base, last_merge, full))
     if leading != old[1]:
-        runs = _merge_source_findings(core, bound, old, options, rebase_errors)
+        runs = core._review_deltas._pending_delta_findings(
+            core, repo_dir, bound, old, options, rebase_errors, end=leading,
+        )
         delta = core._review_fix_command(a, repo_dir, repo, ref, old[0], leading, delta=old[1], resolves=runs)
         raise ValueError(f"review the delta {old[1]}..{leading} and record with {delta}; then rerun land-check")
     # Prefer a verified resolution on the path even if the original range was reviewed again later.
@@ -343,7 +333,7 @@ def _landing_merge_chain(core, a, repo_dir, repo, ref, target, bound, rebase_err
     if not merges:
         return (), {}
     earlier = [(n, row) for n, row in bound if n not in rebase_errors]
-    runs = _merge_source_findings(core, earlier, old, options, {})
+    runs = core._review_deltas._pending_delta_findings(core, repo_dir, earlier, old, options, {})
     for merge_range in merges:
         try:
             automatic = _remerge_empty(core, repo_dir, merge_range[1])

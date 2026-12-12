@@ -267,7 +267,8 @@ class MergeUpdate(ReceiptFixture, unittest.TestCase):
         held = self.land(risk="low", rc=3)
         self.assertIn("--remerge-diff", held)
         self.assertIn("--resolves finding", held)
-        self.record("resolution", fixed, "--merge-from", f"{self.base}..{old}", base=base)
+        recorded = self.record("resolution", fixed, "--merge-from", f"{self.base}..{old}", base=base)
+        self.assertIn(f"advisory: review the remaining delta {merge}..{fixed}", recorded)
         self.assertIn("--resolves finding", self.land(risk="low", rc=3))
         self.record("incomplete", fixed, "--delta-from", merge, base=base)
         self.assertIn("--resolves finding", self.land(risk="low", rc=3))
@@ -293,6 +294,25 @@ class MergeUpdate(ReceiptFixture, unittest.TestCase):
         self.assertIn(f"{self.base}..{fixed}", refused)
         self.record("fix", fixed, "--delta-from", old, "--resolves", "finding")
         self.record("resolution", merge, "--merge-from", f"{self.base}..{old}", base=base)
+        self.assertIn("action: land now", self.land(risk="low"))
+
+    def test_fix_before_merge_cannot_skip_an_intermediate_finding(self):
+        self.scope()
+        original = self.head
+        self.record("approved", original)
+        intermediate = self.advance("add a feature")
+        self.record("finding", intermediate, "--finding-class", "security", result="findings")
+        fixed = self.advance("fix before merging")
+        _, base, merge = self.merge_update(True, old_head=fixed)
+        hold = self.land(risk="low", rc=3)
+        self.assertIn(f"--head {fixed} --delta-from {original}", hold)
+        self.assertIn("--resolves finding", hold)
+
+        self.record("incomplete", fixed, "--delta-from", original)
+        rejected = self.record("resolution", merge, "--merge-from", f"{self.base}..{fixed}", base=base, rc=1)
+        self.assertIn("--resolves finding", rejected)
+        self.record("fix", fixed, "--delta-from", original, "--resolves", "finding")
+        self.record("resolution", merge, "--merge-from", f"{self.base}..{fixed}", base=base)
         self.assertIn("action: land now", self.land(risk="low"))
 
     def test_rebase_that_drops_a_reviewed_resolution_still_needs_full_review(self):
