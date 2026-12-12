@@ -4,7 +4,7 @@
 # rating: rated | estimated (numeric scores required) | unrated (research unrated models once per references/research-unrated.md).
 # Antigravity note: `agy models` lists base ids alongside effort-suffixed ids (e.g. gemini-4-neon-high); pass --effort only with base ids.
 version: 1
-updated: 2026-11-21
+updated: 2026-12-11
 emergency_efforts: [max, ultra]
 # Fast-mode allowance per unit of standard Codex usage. Source: https://help.openai.com/en/articles/9793128-about-chatgpt-pro-tiers
 quirks:
@@ -22,6 +22,7 @@ refusal_text_patterns:
   google: ['\bresponse (?:was )?blocked (?:due to|for) safety\b']
   openai: ['\bblocked by (?:the )?content (?:management policy|filter)\b']
 index_versions:
+  aa-gpt-6-3-astra: {name: "Artificial Analysis Intelligence Index", url: "https://artificialanalysis.ai/models/gpt-6-3-astra", retrieved: 2026-12-11}
   aa-v5.0.1: {name: "Artificial Analysis Intelligence Index v5.0.1", url: "https://artificialanalysis.ai/", retrieved: 2026-11-20}
   aa-v5: {name: "Artificial Analysis Intelligence Index v5", url: "https://artificialanalysis.ai/", retrieved: 2026-11-20}
 models:
@@ -133,6 +134,18 @@ models:
     source: aa-v5.0.1
     notes: "Cost/task: low $0.18, medium $0.41, high $0.56, xhigh $0.65, max $1.01. Token-efficient; max is an emergency effort."
     strengths: [general-coding, code-review, cost-efficiency]
+  - id: gpt-6-3-astra
+    name: GPT-6.3 Astra
+    aliases: [gpt-6.3-astra]
+    family: openai
+    context_window: 1050000
+    cost: emergency
+    rating: rated
+    scores: {low: 43, medium: 57, high: 61, xhigh: 62, max: 64}
+    confidence: high
+    source: aa-gpt-6-3-astra
+    notes: "Automatic selection excludes persistent (index 63) because it can run for up to a day."
+    strengths: [general-coding, code-review, long-context]
   - id: gpt-6-2-astra
     name: GPT-6.2 Astra
     service_tiers: [default, fast, ultrafast]
