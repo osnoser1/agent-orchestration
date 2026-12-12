@@ -17,6 +17,7 @@ from .repo_markdown import (
     check_pointers,
     check_private_terms,
 )
+from .repo_hot_path import check_hot_path
 from .repo_versions import check_base, check_versions
 
 
@@ -61,6 +62,7 @@ def run_checks(root, base=None, run=sh, terms_file=None):
     check_knobs(root, report)
     check_cli(root, report, md_files, texts)
     check_done_when(root, report, texts)
+    check_hot_path(root, report)
     return report
 
 
