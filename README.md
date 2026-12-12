@@ -59,7 +59,7 @@ Run `python3 skills/agent-orchestration/scripts/orch.py --help` for commands and
 | Quota and recovery | `orch.py status`, `orch.py exhaust`, `orch.py defer`, `orch.py followups`, `orch.py failure`, `orch.py severity`, `orch.py handback`, `orch.py escalate`, `orch.py schedule-codex` |
 | Verify and land | `orch.py scope`, `orch.py review-round`, `orch.py land-check`, `orch.py prod-check` |
 | Supervise | `orch.py pause`, `orch.py resume`, `orch.py plan`, `orch.py plan-check`, `orch.py item`, `orch.py decide`, `orch.py board`, `orch.py snapshot`, `orch.py tick`, `orch.py rebalance`, `orch.py report` |
-| Measure and improve | `orch.py log`, `orch.py history`, `orch.py ledger-check`, `orch.py retro-check`, `orch.py usage`, `orch.py export-sessions` |
+| Measure and improve | `orch.py log`, `orch.py history`, `orch.py ledger-check`, `orch.py backlog`, `orch.py retro-check`, `orch.py usage`, `orch.py export-sessions` |
 
 ## Extending per repository
 

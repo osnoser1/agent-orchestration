@@ -689,7 +689,11 @@ def _check_assets(core, ap, c, now, errs, diagnostics):
 
 def _process_preference_errors(core, assets):
     retro = core._PROCESS_MAPS["Retro"]
+    backlog = core._sibling_module("orch_backlog")
     fields = (
+        ("backlog.half_life_days", core._preference(assets, "backlog.half_life_days"), backlog.positive_number, "positive finite number"),
+        ("backlog.weights", core._preference(assets, "backlog.weights"), backlog.valid_weights,
+         "map of recurrence, blocking, severity and reach to non-negative finite numbers"),
         ("severity_scale", core._preference(assets, "severity_scale"), core._valid_severity_scale, "map of P0 through P4 to non-empty one-line definitions"),
         ("dispatch.verify", core._preference(assets, "dispatch.verify"), core._DISPATCH_VERIFY.__contains__, "check or off"),
         ("context.refresh_tokens", core._preference(assets, "context.refresh_tokens"),

@@ -101,6 +101,16 @@ def assert_help(tc, script, subcommands, label):
         tc.assertRegex(out, r"(?m)^example: python3 \S+ %s\b" % re.escape(name), "%s %s --help needs one example" % (label, name))
 
 
+def backlog_cases(world, assets, now):
+    ledger = world.write("".join(json.dumps({
+        "event": "friction", "ts": now, "repo": "demo", "ref": "work", "issue": f"#{i}",
+    }) + "\n" for i in range(1, 16)), "backlog.jsonl")
+    return [
+        Case(["backlog", "--repo", "demo", "--ledger", ledger, *world.common(assets)],
+             12, ORCH_FINAL, env=world.env, cwd=world.dir, last="#15:", shows=("action: dispatch #1 next",)),
+    ]
+
+
 def pause_cases(world, item_plan):
     pause_plan = world.write("## Current state\n", "pause-many.md")
     world.write(json.dumps({"repo": "app", "threads": [

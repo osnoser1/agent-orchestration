@@ -100,18 +100,26 @@ def _forge_lookup(core, wanted, options, cache, now, fetch=_github_states):
     return states, updated
 
 
+def _forge_cache_path(ap):
+    return os.path.join(os.path.dirname(os.path.realpath(ap)), _FORGE_CACHE)
+
+
+def _read_forge_cache(core, path):
+    try:
+        return core._map(core._read_json(path))
+    except (OSError, ValueError):
+        return {}
+
+
 def _forge_states(core, wanted, options, ap, now):
     if not wanted:
         return {}
     if options["forge_cache_ttl_seconds"]:
-        path = os.path.join(os.path.dirname(os.path.realpath(ap)), _FORGE_CACHE)
+        path = _forge_cache_path(ap)
         try:
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with core._file_lock(path + ".lock"):
-                try:
-                    cache = core._map(core._read_json(path))
-                except (OSError, ValueError):
-                    cache = {}
+                cache = _read_forge_cache(core, path)
                 states, updated = _forge_lookup(core, wanted, options, cache, now)
                 if updated != cache:
                     with suppress(OSError):
