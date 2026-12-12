@@ -13,19 +13,18 @@ def _review_range(core, a, repo_dir):
         if a.rebase_from is not None or a.merge_from is not None or a.delta_from or a.evidence or a.dirty:
             raise ValueError("pass --base SHA and --head SHA for range evidence")
         return {}
-    if not all(core.COMMIT_SHA.fullmatch((value or "").lower()) for value in (a.base, a.head)):
-        raise ValueError("pass the full examined --base SHA and --head SHA")
+    core._sibling_module("orch_review_inputs").review_head(core, a.head)
+    if not core.COMMIT_SHA.fullmatch(a.base.lower()):
+        raise ValueError(f"--base {a.base!r}: pass --base with the full reviewed base SHA and rerun review-round")
     base, head = (core._review_commit(repo_dir, revision) for revision in (a.base, a.head))
-    if not base or not head:
-        raise ValueError("pass --repo-dir with a checkout containing both reviewed commits")
+    for flag, value, commit in (("base", a.base, base), ("head", a.head, head)):
+        if not commit:
+            raise ValueError(f"--{flag} {value!r}: commit unavailable; point --repo-dir at a checkout containing "
+                             f"{value!r} and rerun review-round")
     delta = core._review_commit(repo_dir, a.delta_from) if a.delta_from else None
     if a.delta_from and (not delta or delta == head or not core.COMMIT_SHA.fullmatch(a.delta_from.lower())):
         raise ValueError("pass a distinct reviewed commit SHA with --delta-from")
-    pointers = list(dict.fromkeys(a.evidence))
-    if not pointers and not a.report:
-        raise ValueError("pass --evidence with a result label or URL, or link the review report")
-    if any(not core._review_pointer(p) for p in pointers):
-        raise ValueError("pass --evidence with a result label or HTTP(S) URL without credentials, query or fragment")
+    pointers = core._sibling_module("orch_review_inputs").review_evidence(core, a.evidence, a.report)
     dirty = a.dirty
     if not dirty and core._review_commit(repo_dir, "HEAD") == head:
         rc, status = core._git(repo_dir, "status", "--porcelain=v1", "--untracked-files=no")
