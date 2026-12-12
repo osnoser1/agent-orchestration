@@ -331,6 +331,62 @@ class MeasuredCostTest(unittest.TestCase):
         self.append_rows(self.ledger, self.handbacks()[1:])
         self.assert_active_cache_matches_uncached()
 
+    def warm_cache_before_middle_edit_and_append(self, history):
+        padding = {"event": "usage", "details": "x" * 5000}
+        self.write_rows([padding, *self.handbacks(), padding])
+        original = history.ranking_rows(orch, self.ledger)
+        ledger = Path(self.ledger)
+        ledger.write_bytes(ledger.read_bytes().replace(b'"incomplete"', b'"unverified"'))
+        self.append_rows(ledger, [{"event": "usage"}])
+        return original
+
+    def test_periodic_verification_recovers_from_middle_edit_followed_by_growth(self):
+        history = orch._sibling_module("orch_selection_history")
+        _, output_before = self.select()
+        with mock.patch.object(history, "time_ns", return_value=10**16):
+            original = self.warm_cache_before_middle_edit_and_append(history)
+            with mock.patch.dict(os.environ, AO_LEDGER_CACHE="0"):
+                expected = history.ranking_rows(orch, self.ledger)
+            self.assertNotEqual(original, expected)
+            for _ in range(history._VERIFY_EVERY_READS - 1):
+                self.assertEqual(history.ranking_rows(orch, self.ledger), original)
+            self.assertEqual(history.ranking_rows(orch, self.ledger), expected)
+            self.assertEqual(self.select()[1], output_before)
+            self.assert_active_cache_matches_uncached()
+
+    def test_verification_after_day_or_clock_rollback(self):
+        history = orch._sibling_module("orch_selection_history")
+        start = 10**16
+        day = 24 * 60 * 60 * 10**9
+        for trigger in (start + day + 1, start + day - 1):
+            with self.subTest(trigger=trigger), mock.patch.object(history, "time_ns", return_value=start) as clock:
+                self.cache_path().unlink(missing_ok=True)
+                original = self.warm_cache_before_middle_edit_and_append(history)
+                clock.return_value = start + day
+                self.assertEqual(history.ranking_rows(orch, self.ledger), original)
+                clock.return_value = trigger
+                self.assertEqual(history.ranking_rows(orch, self.ledger), [])
+
+    def test_append_during_scan_retains_previous_cache_and_resumes_from_its_offset(self):
+        history = orch._sibling_module("orch_selection_history")
+        self.write_rows(self.handbacks()[:1])
+        history.ranking_rows(orch, self.ledger)
+        cached = self.cache_path().read_bytes()
+        self.append_rows(self.ledger, self.handbacks()[1:])
+        summarize = history._summarize
+
+        def concurrent_append(core, stream, summary, **kwargs):
+            summarize(core, stream, summary, **kwargs)
+            self.append_rows(self.ledger, [{"event": "usage"}])
+
+        with mock.patch.object(history, "_summarize", side_effect=concurrent_append):
+            history.ranking_rows(orch, self.ledger)
+        self.assertEqual(self.cache_path().read_bytes(), cached)
+        with mock.patch.object(history, "_anchor", wraps=history._anchor) as anchor:
+            self.assertEqual(len(history.ranking_rows(orch, self.ledger)), 2)
+            self.assertEqual(anchor.call_args_list[0].args[1], json.loads(cached)["active"]["offset"])
+        self.assert_active_cache_matches_uncached()
+
     def test_partial_last_line_is_replayed_until_newline(self):
         self.write_rows(self.handbacks()[:1])
         ledger = Path(self.ledger)
@@ -365,6 +421,7 @@ class MeasuredCostTest(unittest.TestCase):
         history = orch._sibling_module("orch_selection_history")
         version = history._cache_version(orch)
         variants = (
+            mock.patch.object(history, "_SUMMARY_FORMAT", history._SUMMARY_FORMAT + 1),
             mock.patch.dict(history._FIELDS, complete=("ts",)),
             mock.patch.object(orch, "HANDBACK_OUTCOMES", ("incomplete",)),
             mock.patch.object(orch._ledger, "VALID_ROLES", ("implementer",)),

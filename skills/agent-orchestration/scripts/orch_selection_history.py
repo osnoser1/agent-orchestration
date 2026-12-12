@@ -4,6 +4,7 @@ import json
 import os
 from contextlib import suppress
 from hashlib import sha256
+from time import time_ns
 
 
 _COMMON_FIELDS = ("event", "repo", "ref", "ts")
@@ -18,7 +19,11 @@ _FIELDS = {
     "revert": None,
     "quota-sample": None,
 }
+# Bump when parsing, summarization, or the cached entry layout changes.
+_SUMMARY_FORMAT = 1
 _ANCHOR_BYTES = 4096
+_VERIFY_EVERY_READS = 32
+_VERIFY_MAX_AGE_NS = 24 * 60 * 60 * 10**9
 _EVENT_BYTES = tuple(f'"{event}"'.encode("ascii") for event in _FIELDS)
 
 
@@ -65,7 +70,10 @@ def _summarize(core, stream, summary, *, pending=None):
 
 
 def _cache_version(core):
-    rules = (_COMMON_FIELDS, _FIELDS, core.HANDBACK_OUTCOMES, core._ledger.VALID_ROLES, core._ledger.MEASURED_FINISH_OUTCOMES)
+    rules = (
+        _SUMMARY_FORMAT, _COMMON_FIELDS, _FIELDS, core.HANDBACK_OUTCOMES,
+        core._ledger.VALID_ROLES, core._ledger.MEASURED_FINISH_OUTCOMES,
+    )
     return sha256(json.dumps(rules, sort_keys=True).encode("utf-8")).hexdigest()
 
 
@@ -123,7 +131,21 @@ def _anchor(stream, offset):
     return sha256(head + tail).hexdigest()
 
 
-def _resume_offset(stream, previous, identity):
+def _verification_due(previous, now):
+    reads = previous.get("reads_since_verification")
+    verified = previous.get("verified_at_ns")
+    last_read = previous.get("read_at_ns")
+    return (
+        type(reads) is not int or not 0 <= reads < _VERIFY_EVERY_READS - 1
+        or type(verified) is not int or type(last_read) is not int
+        or not verified <= last_read <= now
+        or now - verified > _VERIFY_MAX_AGE_NS
+    )
+
+
+def _resume_offset(stream, previous, identity, now):
+    if _verification_due(previous, now):
+        return None
     old = previous.get("identity")
     offset = previous.get("offset")
     if not isinstance(old, list) or len(old) != len(identity) or type(offset) is not int:
@@ -138,30 +160,34 @@ def _resume_offset(stream, previous, identity):
 
 def _active_summary(core, stream, previous, summary):
     identity = _active_identity(stream)
+    now = time_ns()
     start = len(summary)
     rows = _cached_rows(previous)
-    offset = _resume_offset(stream, previous, identity) if rows is not None else None
+    offset = _resume_offset(stream, previous, identity, now) if rows is not None else None
+    verification = {"verified_at_ns": now, "read_at_ns": now, "reads_since_verification": 0}
     if offset is not None:
         summary.extend(rows)
-        if offset == identity[0]:
-            return previous
+        verification.update(verified_at_ns=previous["verified_at_ns"],
+                            reads_since_verification=previous["reads_since_verification"] + 1)
 
-    stream.seek(offset or 0)
-    pending = []
-    _summarize(core, stream, summary, pending=pending)
-    next_offset = stream.tell() - sum(map(len, pending))
-    if identity == previous.get("identity") and offset == next_offset:
-        entry = previous
+    if offset == identity[0]:
+        entry = {**previous, **verification}
     else:
+        stream.seek(offset or 0)
+        pending = []
+        _summarize(core, stream, summary, pending=pending)
+        next_offset = stream.tell() - sum(map(len, pending))
         entry = {
             "identity": identity,
             "offset": next_offset,
             "anchor": _anchor(stream, next_offset),
             "rows": summary[start:],
+            **verification,
         }
-    if pending:
-        _summarize(core, pending, summary)
-    return entry if _active_identity(stream) == identity else None
+        if pending:
+            _summarize(core, pending, summary)
+
+    return entry if _active_identity(stream) == identity else previous
 
 
 def _within_window(core, rows, since):
@@ -189,7 +215,7 @@ def ranking_rows(core, path, *, since=None):
                     archives_after[archive] = entry
             if active is not None:
                 if enabled:
-                    active_after = _active_summary(core, active, active_before if isinstance(active_before, dict) else {}, summary)
+                    active_after = _active_summary(core, active, active_before, summary)
                 else:
                     _summarize(core, active, summary)
     except UnicodeError:
