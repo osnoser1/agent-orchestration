@@ -227,6 +227,7 @@ def policy_bindings(core):
     _BOARD_OPTIONS = {
         "language": ("en", _language, "language tag"),
         "stale_hours": (24, _POSITIVE_INT, "positive integer"),
+        "owner_question_reminder_hours": (24, _POSITIVE_INT, "positive integer"),
         "state_prefixes": ({}, valid_state_prefixes, "map of item groups to distinct non-empty lists of state prefixes"),
         "default_repo": (None, lambda v: v is None or forge_repo(v), "owner/repo or null"),
         "reconcile": (False, _bool, "boolean"),

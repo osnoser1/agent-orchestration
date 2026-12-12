@@ -109,6 +109,7 @@ preferences:
   board:
     close_after_days: 2  # days after completion before suggesting plan close
     stale_hours: 24  # age marking an active plan stale
+    owner_question_reminder_hours: 24  # minimum time before repeating an unchanged question
     language: en  # dashboard language tag
     reconcile: false  # board and tick opt in to forge reconciliation
     default_repo: null  # owner/repo if a plan has no Repo header
