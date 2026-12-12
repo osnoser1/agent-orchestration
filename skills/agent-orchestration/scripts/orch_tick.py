@@ -416,9 +416,14 @@ def _conversation_refresh(core, unobserved, budget, partial):
 
 
 def _active_worker_ids(core, pdir, options):
-    return {tid for _, path, _ in core._board_paths(pdir, os.listdir(pdir)) if path
-            for row in core._active_conversation_items(core._item_rows(core._read_plan(path)), options).values()
-            for tid in row["threads"]}
+    ids = set()
+    for _, path, _ in core._board_paths(pdir, os.listdir(pdir)):
+        if path:
+            with suppress(OSError, ValueError, core.PauseStateError):
+                plan = core.read_pause_plan(path)
+                items = core._active_conversation_items(core._item_rows(plan), options)
+                ids.update(tid for item in items.values() for tid in item["threads"])
+    return ids
 
 
 def _print_conversation_groups(core, a, pdir, groups, selected):
@@ -475,7 +480,10 @@ def _batch_tick(core, a, ap, pdir, options):
     try:
         item_labels = {} if options["quality_ledger"] else None
         paused = {}
-        observations = list(core._conversation_observations(pdir, threads, options, now, listing, item_labels, paused=paused))
+        unreadable = []
+        observations = list(core._conversation_observations(pdir, threads, options, now, listing, item_labels,
+                                                          paused=paused, unreadable=unreadable))
+        notes.extend(core._capped(core.pause_read_note(path) for path in unreadable))
         alerts = [row for row in observations if row["classification"] in core._CONVERSATION_ALERTS]
         day = core._nudge_day(now, options["board"])
         groups, selected = _claim_conversations(core, os.path.join(pdir, core._CONVERSATION_STATE), alerts, now, day, a.mine,

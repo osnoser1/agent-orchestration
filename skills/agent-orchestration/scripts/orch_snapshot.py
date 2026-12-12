@@ -371,22 +371,28 @@ def _active_conversation_items(core, rows, options):
             and len(index[r["id"]]) == 1 and core._state_kind(r["state"], options) == "in-progress"}
 
 
-def _conversation_observations(core, pdir, threads, options, now, listing, item_labels=None, *, paused=None):
+def _conversation_observations(core, pdir, threads, options, now, listing, item_labels=None, *, paused, unreadable):
     complete = listing.get("coverage") == "open"
     harness = listing.get("harness")
     for slug, path, legacy_path in core._board_paths(pdir, os.listdir(pdir)):
         if not path:
             continue
-        plan = core._read_plan(path)
-        items = _active_conversation_items(core, core._item_rows(plan), options["board"])
-        holds = core.plan_holds(plan)
-        if not (items or holds):
+        source = path
+        try:
+            plan = core.read_pause_plan(path)
+            items = _active_conversation_items(core, core._item_rows(plan), options["board"])
+            holds = core.plan_holds(plan)
+            if not (items or holds):
+                continue
+            max_id_chars = options["board"]["thread_id_max_chars"]
+            owner = core._owning_thread(plan, {}, max_id_chars)
+            if owner is None and legacy_path:
+                source = legacy_path
+                owner = core._owning_thread(plan, _read_snapshot(core, legacy_path), max_id_chars)
+        except (OSError, ValueError, core.PauseStateError):
+            unreadable.append(source)
             continue
-        max_id_chars = options["board"]["thread_id_max_chars"]
-        owner = core._owning_thread(plan, {}, max_id_chars)
-        if owner is None and legacy_path:
-            owner = core._owning_thread(plan, _read_snapshot(core, legacy_path), max_id_chars)
-        if paused is not None and holds:
+        if holds:
             paused.setdefault(owner, []).extend(holds)
         for item, row in items.items():
             if core.plan_hold(plan, ref=item):

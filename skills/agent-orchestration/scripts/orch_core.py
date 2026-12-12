@@ -32,8 +32,7 @@
   orch.py policy    [--repo DIR] [--check | --context-tokens N] [--catalog F] [--assets F]
   orch.py item      <plan> <id-or-title> [--state STATE] | item sync <plan> [--apply] | item handoff <plan>
   orch.py decide    <plan> <id> "<decision>" [--source THREAD]
-  orch.py pause     --plan PLAN [--item ID | --ref REF] --reason TEXT
-  orch.py resume    --plan PLAN [--item ID | --ref REF]
+  orch.py pause|resume --plan PLAN [--item ID | --ref REF] (--reason TEXT for pause)
   orch.py plan      close <plan> --note TEXT | plan reopen <plan> | orch.py plan-check <plan.md> [--max-lines N] [--max-kb N]
   orch.py ledger-check [--repo NAME] [--repo-dir DIR] [--migrate] [--plans-dir DIR] [--ledger F] [--assets F] [--now ISO]
   orch.py retro-check --repo NAME [--dispatch ITEM | --file GROUP --claim ID [--rows N,... --severity P0..P3 | --issue REF | --release]]
@@ -550,6 +549,7 @@ def main():
         print(f"error: 1 problem(s); action: supply a non-empty path to {flag}; see {help_command}")
         return 1
     if a.cmd in ("select", "defer"):
+        _begin(a)
         try:
             if hold := work_hold(a, a.assets or def_assets(), ref=a.ref):
                 _action(hold)

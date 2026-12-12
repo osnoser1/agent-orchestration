@@ -224,7 +224,7 @@ def _board_json(core, pdir, plans, nudges, skipped, unreadable, n_owner, options
                  "group", "lagging", "readiness", "blockers", "threads")
     plan_keys = ("plan", "has_items", "last_updated_at", "age_hours", "stale", "lag_count", "owning_thread", "forge_incomplete")
     return {
-        "plans_dir": core._safe_path(pdir), "skipped": skipped, "unreadable": unreadable, "needs_owner": n_owner,
+        "plans_dir": core._safe_path(pdir), "skipped": skipped, "unreadable": list(unreadable), "needs_owner": n_owner,
         "stale_plans": [p["plan"] for p in plans.values() if p["stale"]],
         "language": options["language"], "decision": decision,
         "notes": notes,
@@ -353,12 +353,14 @@ def _board_records(core, a, pdir, options):
         names = os.listdir(pdir)
     except OSError:
         names = None
-    records, skipped, unreadable = {}, 0, []
+    records, skipped, unreadable = {}, 0, {}
     for n, path, snapshot_path in core._board_paths(pdir, names):
+        source = path or snapshot_path
         try:
-            plan = core._read_plan(path) if path else None
+            plan = core.read_pause_plan(path) if path else None
             if plan and plan["closed"]:
                 continue
+            source = snapshot_path or path
             snapshot = core._read_snapshot(snapshot_path) if snapshot_path else {}
             if not plan or not plan["span"]:
                 if not snapshot_path:  # Briefs and notes share the folder.
@@ -366,8 +368,8 @@ def _board_records(core, a, pdir, options):
                     continue
                 plan = {"layout": None, "span": None,
                         "updated": datetime.fromtimestamp(os.path.getmtime(snapshot_path), timezone.utc)}
-        except (OSError, ValueError):
-            unreadable.append(n)
+        except (OSError, ValueError, core.PauseStateError):
+            unreadable[n] = source
             continue
         if a.mine is None or core._owning_thread(plan, snapshot, options["thread_id_max_chars"]) == a.mine:
             records[n] = plan, snapshot
@@ -525,7 +527,8 @@ def _board_row_lines(core, view, cell, unreadable):
                     line = core._shown(line, core.PLAN_LINE_MAX - len(answer))
                 line += answer
         lines.append(line)
-    lines += [f"{cell(pl)}: unreadable plan file" for pl in unreadable] + [f"{cell(pl)}: no Items table in Current state" for pl in view.no_table]
+    lines += [f"{cell(pl)}: unreadable plan file ({cell(core._safe_path(path))})" for pl, path in unreadable.items()]
+    lines += [f"{cell(pl)}: no Items table in Current state" for pl in view.no_table]
     lines += [f"{cell(p['plan'])}: {cell(t['id'])} | {t['role']} | {cell(t['state'])} | {cell(t['ref'])}"
               for p in view.plans.values() for t in p["threads"]]
     return lines

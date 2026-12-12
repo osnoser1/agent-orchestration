@@ -5,7 +5,7 @@ from functools import partial
 
 _EXPORTS = (
     ("_pause_module", "orch_pause", ('PauseStateError',), (
-        'pause_cmd', 'plan_hold', 'plan_holds', 'work_hold', 'partition_followups',
+        'pause_cmd', 'plan_hold', 'plan_holds', 'work_hold', 'partition_followups', 'read_pause_plan', 'pause_read_note',
     )),
     ("_repo_identity", "orch_repo_identity", (), ()),
     ("_ledger", "orch_ledger", (

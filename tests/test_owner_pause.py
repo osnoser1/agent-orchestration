@@ -86,3 +86,73 @@ class OwnerPause(PlanItemsFixture, unittest.TestCase):
         self.assertIn("'missing'", out)
         self.assertEqual([line for line in out.splitlines() if line.startswith("action: ")],
                          ["action: orch.py pause --help"])
+
+    def test_bare_followup_and_resume_match_qualified_ref_outside_items(self):
+        self.assets.write_text("providers:\n  - id: claude\n    status: ok\n", encoding="utf-8")
+        discovery = ("--available", "claude:claude-opus-5-5")
+        self.run_orch("followups", "--add", "--kind", "resume", "--ref", "#99", "--needs", "any")
+        out = self.run_orch("pause", "--plan", "sample", "--ref", "other/repo#99", "--reason", "Await approval",
+                            *discovery)
+        self.assertIn("followup due: [resume] #99", out)
+        out = self.run_orch("followups", "--due", *discovery)
+        self.assertNotIn("followup due:", out)
+        self.assertIn("action: hold ref sample/other/repo#99 until the owner resumes it", out)
+        self.run_orch("resume", "--plan", "sample", "--ref", "#99")
+        self.assertIn("#99", self.run_orch("followups", "--due", *discovery))
+
+    def test_bare_ref_uses_plan_repo_and_mismatched_resume_lists_active_scopes(self):
+        self.plan.write_text(self.plan.read_text() + "- Repository: example/app\n", encoding="utf-8")
+        self.run_orch("pause", "--plan", "sample", "--ref", "#99", "--reason", "Await approval")
+        out = self.run_orch("resume", "--plan", "sample", "--ref", "other/repo#99", want=1)
+        self.assertIn("error:", out)
+        self.assertIn("other/repo#99", out)
+        self.assertIn("example/app#99", out.splitlines()[-1])
+        self.assertIn("action: hold ref sample/example/app#99 until the owner resumes it",
+                      self.run_orch("dispatch-check", "--ref", "example/app#99", "--expected", "pool:model@high"))
+        out = self.run_orch("dispatch-check", "--ref", "other/repo#99", "--expected", "pool:model@high")
+        self.assertNotIn("until the owner resumes it", out)
+        self.run_orch("resume", "--plan", "sample", "--ref", "example/app#99")
+
+    def test_ambiguous_bare_resume_preserves_both_qualified_scopes(self):
+        for ref in ("example/app#99", "other/repo#99"):
+            self.run_orch("pause", "--plan", "sample", "--ref", ref, "--reason", "Await approval")
+        out = self.run_orch("resume", "--plan", "sample", "--ref", "#99", want=1)
+        for ref in ("example/app#99", "other/repo#99"):
+            self.assertIn(ref, out.splitlines()[-1])
+            self.assertIn("hold ref sample/" + ref, self.run_orch("board"))
+
+    def test_unrelated_bad_plans_are_reported_without_blocking_selection_or_board(self):
+        (self.plans / "00-directory.md").mkdir()
+        (self.plans / "01-invalid-utf8.md").write_bytes(b"\xff")
+        (self.plans / "02-broken.md").write_text("## Current state\n<!-- orch:paused { -->\n", encoding="utf-8")
+        self.run_orch("pause", "--plan", "sample", "--ref", "api", "--reason", "Await approval")
+        out = self.run_orch("select", "--ref", "api", "--available", "pool:model")
+        for path in ("00-directory.md", "01-invalid-utf8.md", "02-broken.md"):
+            self.assertIn(path, out)
+        self.assertTrue(out.endswith("action: hold ref sample/api until the owner resumes it\n"), out)
+        board = json.loads(self.run_orch("board", "--json"))
+        self.assertEqual(board["unreadable"], ["00-directory", "01-invalid-utf8", "02-broken"])
+        self.assertEqual([plan["plan"] for plan in board["plans"]], ["sample"])
+        self.assertIn("hold ref sample/api", board["decision"])
+        self.assertIn("02-broken.md", self.run_orch("board"))
+        snapshot = self.root / "batch.json"
+        snapshot.write_text('{"threads": []}', encoding="utf-8")
+        out = self.run_orch("tick", "--snapshot", snapshot)
+        self.assertIn("02-broken.md", out)
+        self.assertTrue(out.endswith("action: hold ref sample/api until the owner resumes it\n"), out)
+        out = self.run_orch("select", "--ref", "web", "--complexity", "standard", "--risk", "low",
+                            "--available", "claude:claude-opus-5-5")
+        self.assertIn("02-broken.md", out)
+        self.assertIn("action: dispatch ", out)
+        out = self.run_orch("select", "--plan", "02-broken", "--ref", "api", "--available", "pool:model", want=1)
+        self.assertIn("02-broken.md", out)
+
+    def test_deleted_item_pause_can_be_resumed_by_id(self):
+        item = json.loads(self.run_orch("item", "sample", "api", "--new", "--json"))["id"]
+        self.run_orch("pause", "--plan", "sample", "--item", item, "--reason", "Await approval")
+        text = self.plan.read_text()
+        self.plan.write_text("".join(line for line in text.splitlines(keepends=True)
+                                     if not line.startswith(f"| {item} |")), encoding="utf-8")
+        out = self.run_orch("resume", "--plan", "sample", "--item", item)
+        self.assertIn(f"resumed: item {item}", out)
+        self.assertNotIn("until the owner resumes it", self.run_orch("board"))
