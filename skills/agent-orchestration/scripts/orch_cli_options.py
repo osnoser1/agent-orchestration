@@ -87,6 +87,7 @@ def _launch_and_defer_options(core, n, p):
         p.add_argument("spec", help="path to <name>.launch.yaml")
         p.add_argument("--available", help="comma-separated provider:model pairs (overrides spec available)")
         p.add_argument("--no-probe", action="store_true", help="skip quota refresh before resolving the model")
+        p.add_argument("--ledger", metavar="FILE", help=argparse.SUPPRESS)
         p.add_argument("--out", metavar="FILE", help="output JSON path (default: <spec without .launch.yaml>.payload.json)")
         p.add_argument("--conversation-language", metavar="TAG", help="owner language when assets omit it")
         p.add_argument("--harness", choices=("codex", "t3"), default="t3", help="payload format (default: t3)")
@@ -237,6 +238,8 @@ def _usage_and_history_options(core, n, p):
     if n == "history":
         p.add_argument("--ledger")
         usage_view = p.add_mutually_exclusive_group()
+        usage_view.add_argument("--calibration", action="store_true", help="estimate implementer quality (add --check for walk-forward metrics)")
+        p.add_argument("--check", action="store_true", help=argparse.SUPPRESS)
         usage_view.add_argument("--pacing", action="store_true", help="project quota from current probe readings")
         usage_view.add_argument("--gates", action="store_true", help="show gate holds, resolutions, and median waits")
         usage_view.add_argument("--compare", metavar="A,B", help="compare implementer outcomes by model[@effort]")
@@ -248,7 +251,7 @@ def _usage_and_history_options(core, n, p):
         usage_view.add_argument("--context", action="store_true", help="compare refresh costs and quality for orchestrator turns")
         p.add_argument("--quality-events", action=argparse.BooleanOptionalAction, help="include event-weighted quality with --context")
         p.add_argument("--hide-amounts", action="store_true", help="show coverage without usage amounts")
-        p.add_argument("--plans-dir", metavar="DIR", help="plan ownership for --context")
+        p.add_argument("--plans-dir", metavar="DIR", help=argparse.SUPPRESS)
         p.add_argument("--ref", help="one item label (no paths)")
         p.add_argument("--last", type=int, metavar="N", help="only the N most recent refs or usage rows")
         p.add_argument("--role", choices=(*core.VALID_ROLES, "unknown"), metavar="ROLE",

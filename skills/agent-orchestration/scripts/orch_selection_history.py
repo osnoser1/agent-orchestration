@@ -10,9 +10,9 @@ from time import time_ns
 
 _COMMON_FIELDS = ("event", "repo", "ref", "ts")
 _FIELDS = {
-    "select": ("provider", "model", "effort", "effective", "complexity", "risk", "run_id", "worker_run"),
+    "select": ("provider", "model", "effort", "effective", "complexity", "risk", "run_id", "worker_run", "executed_model", "verified"),
     "review-round": ("run_id", "implementer", "implementer_run", "implementer_effort",
-                     "complexity", "risk", "result", "finding_classes", "scope", "head"),
+                     "complexity", "risk", "result", "finding_classes", "scope", "head", "red_ci"),
     "escalate": ("from", "to", "run_id", "cause"),
     "complete": ("outcome", "effective", "run_id", "provider", "model", "effort",
                  "complexity", "risk", "failure_class"),
@@ -25,7 +25,7 @@ _FIELDS = {
     "quota-sample": None,
 }
 # Bump when parsing, summarization, or the cached entry layout changes.
-_SUMMARY_FORMAT = 4
+_SUMMARY_FORMAT = 5
 _ANCHOR_BYTES = 4096
 _VERIFY_EVERY_READS = 32
 _VERIFY_MAX_AGE_NS = 24 * 60 * 60 * 10**9
