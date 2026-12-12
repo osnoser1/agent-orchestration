@@ -600,9 +600,8 @@ _EXPORTS = (
         '_review_options',
         '_review_outcome',
     )),
-    ("_review_ranges", "orch_review_ranges", (
-        '_review_delta_history',
-    ), (
+    ("_review_deltas", "orch_review_deltas", (), ()),
+    ("_review_ranges", "orch_review_ranges", (), (
         '_review_range',
         '_review_patch_id',
         '_range_diff_catalog',

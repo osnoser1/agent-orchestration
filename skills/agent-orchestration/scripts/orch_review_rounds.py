@@ -228,19 +228,6 @@ def _rebase_review_range(core, value, row, earlier, *, flag="--rebase-from"):
     return {"scope": "range-diff", "old_base": old_base, "old_head": old_head}
 
 
-def _range_same_family_allowed(core, command_args, options, catalog):
-    available = core._review_discovery(command_args)
-
-    def allowed(family):
-        if available is None or not options["cross_family_high_risk"]:
-            return True
-        assets = core._assets_at(core._opt_str(command_args, "assets") or core.def_assets())
-        families = core._review_families(core._exposed_review_models(catalog(), assets, available))
-        return not (families - {family})
-
-    return allowed
-
-
 def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, rebase_from, merge_from, catalog, options,
                    command_args, retry):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
@@ -259,6 +246,7 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
         earlier = rows[:n - 1]
         if not previous.get("checkout_head") and (checkout_head := _review_commit(core, repo_dir, "HEAD")):
             record["checkout_head"] = checkout_head
+        requested = None
         if rebase_from is not None or merge_from is not None:
             scope = "merge-resolution" if merge_from is not None else "range-diff"
             if previous and previous.get("scope") != scope:
@@ -266,6 +254,18 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
             record.update(_rebase_review_range(core, merge_from if merge_from is not None else rebase_from,
                                                record, earlier, flag="--merge-from" if merge_from is not None else "--rebase-from"))
             record["scope"] = scope
+            if merge_from is not None and options.get("chain_automatic_merges"):
+                merge_review = core._sibling_module("orch_merge_review")
+                old = record["old_base"], record["old_head"]
+                requested = record["base"], record["head"]
+                try:
+                    source, merge_range = merge_review._merge_review_endpoints(core, repo_dir, old, requested)
+                except ValueError as exc:
+                    raise merge_review._full_merge_review_error(
+                        core, command_args, repo_dir, record["repo"], record["ref"], requested, exc,
+                    ) from exc
+                record["old_base"], record["old_head"] = source
+                record["base"], record["head"] = merge_range
 
         explicit = record.get("resolves", [])
         saved = previous.get("resolves") or []
@@ -295,30 +295,11 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
             if result == "clean" and "finding_classes" in record:
                 raise ValueError("pass --finding-class for a review with findings")
             effective["result"] = result
-            if _has_range_diff(effective):
-                if explicit:
-                    raise ValueError(f"review {run_id} covers only the range-diff; record a full review with "
-                                     + retry(effective, explicit))
-                def author_for(base, head):
-                    return core._implementation_receipt(path, record["repo"], record["ref"], aliases, base, head)
-
-                range_author_runs = implementer_runs | _review_author_runs(
-                    core, path, record["ref"], names, aliases, strict=True, roles=("orchestrator",),
-                )
-                checked = _review_resolution_rows(core, earlier, options, implementer_runs)
-                verified, _ = core._checked_range_diffs(checked, repo_dir, catalog, author_for, options,
-                                                        implementer_runs=range_author_runs, command_args=command_args)
-                command = core._rebase_review_command(command_args, repo_dir, record["repo"], record["ref"],
-                                                       (effective["old_base"], effective["old_head"]),
-                                                       effective["base"], effective["head"],
-                                                       {"model": effective.get("implementer", "MODEL")},
-                                                       merge=effective["scope"] == "merge-resolution")
-                core._check_range_diff(effective, verified, repo_dir, catalog, author_for, options,
-                                       allow_same_family=_range_same_family_allowed(core, command_args, options, catalog),
-                                       implementer_runs=range_author_runs,
-                                       retry_command=command, command_args=command_args)
+            core._sibling_module("orch_review_receipts").validate_review_evidence(
+                core, effective, n, rows, explicit, repo_dir, catalog, options, path, names,
+                aliases, implementer_runs, command_args, retry, requested,
+            )
             if explicit:
-                _validate_resolutions(core, effective, n, options, explicit, rows, repo_dir, retry)
                 effective["resolves"] = [*saved, *added]
             if result != "clean":
                 # A null map lets a later call classify this round with the same ID.
@@ -382,41 +363,6 @@ def _review_resolution_rows(core, rows, options, implementer_runs):
         if isinstance(run, str) and _resolution_target(core, row):
             earlier[run] = (row, n)
     return checked
-
-
-def _validate_resolutions(core, row, n, options, runs, rows, repo_dir, retry):
-    run_id = row["run_id"]
-    if not _resolution_source_ready(core, row, n, options):
-        raise ValueError(f"review {run_id} needs a clean or non-blocking result on a committed range to record "
-                         f"--resolves for {', '.join(runs)}; record this report with {retry(row, [])} "
-                         "and follow its action")
-    examined = row["base"], row["head"]
-    delta = row.get("delta_from")
-    ancestors, _ = core._review_delta_history(rows[:n - 1], examined[0], delta) if delta else (set(), [])
-    targets = {target.get("run_id"): (m, target) for m, target in enumerate(rows, 1) if _resolution_target(core, target)}
-    current_patch = None
-    for run in runs:
-        flag = "--resolves " + shlex.quote(run)
-        if run not in targets or run == run_id:
-            others = [value for value in runs if value != run]
-            raise ValueError(f"{flag} requires an earlier findings run for this item; find the recorded ID "
-                             f"and add it to {retry(row, others)}")
-        m, prior = targets[run]
-        if m >= n:
-            raise ValueError(f"{run} was recorded after review {run_id}; request a later review "
-                             f"and record it with {retry(row, runs)}")
-        if row["result"] != "clean" and (issue := _nonblocking_resolution_issue(core, prior, m, options)):
-            raise ValueError(f"{flag} requires a clean independent review because of {issue}; "
-                             f"record its report with {retry(row, runs)}")
-        previous_range = prior["base"], prior["head"]
-        if previous_range == examined or (previous_range[0] == examined[0] and previous_range[1] in ancestors):
-            continue
-        current_patch = current_patch or core._review_patch_id(repo_dir, *examined)
-        if current_patch and core._review_patch_id(repo_dir, *previous_range) == current_patch:
-            continue
-        command = retry(prior, [run], fix=True)
-        raise ValueError(f"{flag} is outside review {run_id}'s range; verify the fixes in a review of "
-                         f"{prior['base']}..{prior['head']} and record it with {command}")
 
 
 def _text_only_paths(core, policy):
@@ -642,6 +588,10 @@ def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, r
                   f"{recorded['base']}..{recorded['head']} ({recorded['scope']})")
         else:
             print(f"evidence: {delta or recorded['base']}..{recorded['head']} ({scope}{dirty})")
+    if a.merge_from is not None and (requested_head := a.head.lower()) != recorded["head"]:
+        base, merge = recorded["base"], recorded["head"]
+        print(f"advisory: review the remaining delta {merge}..{requested_head}; record with review-round "
+              f"--base {base} --head {requested_head} --delta-from {merge}")
     if resolved := recorded.get("resolves"):
         print("resolved findings: " + ", ".join(resolved))
     forge_state = core._opt_str(a, "forge_state")
