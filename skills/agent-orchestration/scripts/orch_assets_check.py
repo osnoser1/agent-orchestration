@@ -582,7 +582,7 @@ def _provider_errors(core, loaded_assets, now, errs):
             errs.append(f"assets {p.get('id')}: resets_day must be an integer from 1 to 31")
         if p.get("effort_key") is not None and (not isinstance(p.get("effort_key"), str) or not p.get("effort_key").strip()):
             errs.append(f"assets {p.get('id')}: effort_key must be a non-empty string")
-        errs.extend(_provider_group_value_errors(p))
+        errs.extend((*_provider_group_value_errors(p), *core._sibling_module("orch_quota_pacing").metered_errors(core, p)))
         groups = p.get("groups")
         if groups is not None:
             if not isinstance(groups, list):
@@ -696,6 +696,7 @@ def _process_preference_errors(core, assets):
         ("context.refresh_tokens", core._preference(assets, "context.refresh_tokens"),
          lambda v: v == "auto" or core._POSITIVE_INT(v), "positive integer, auto, or null"),
         ("context.refresh_percent", core._preference(assets, "context.refresh_percent"), core._CONTEXT_PERCENT, "integer from 1 to 100 or null"),
+        *core._sibling_module("orch_quota_pacing").preference_fields(core, assets),
         ("select.measured_cost.enabled", core._preference(assets, "select.measured_cost.enabled"), core._BOOL, "boolean"),
         ("select.measured_cost.min_items", core._preference(assets, "select.measured_cost.min_items"), core._POSITIVE_INT, "positive integer"),
         ("select.measured_cost.window_days", core._preference(assets, "select.measured_cost.window_days"), core._POSITIVE_INT, "positive integer"),

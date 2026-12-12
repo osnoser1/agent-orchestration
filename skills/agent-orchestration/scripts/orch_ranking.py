@@ -3,7 +3,12 @@
 import shlex
 from dataclasses import KW_ONLY, dataclass, replace
 from functools import cache, partial
+from itertools import groupby
 from typing import NamedTuple
+
+_POLICY_PREFIX = 5
+_TIE_PREFIX = _POLICY_PREFIX + 2
+_DEFAULT_TIE_MARGIN = 0.5
 
 
 EARLY_HANDBACK_LIMIT = 2
@@ -29,8 +34,7 @@ class Adjustment(NamedTuple):
 
 
 def bounded_adjustment(row, ctx, *, role, complexity, risk, cost_class, pool):
-    """Reserve per-offer calibration and pacing inputs while both adjustments are neutral."""
-    return Adjustment(calibration=0.0, pacing=0.0)
+    return Adjustment(calibration=0.0, pacing=row.get("quota_surplus", 0.0) if row.get("apply_quota_pacing") else 0.0)
 
 
 def _ranking_context(core, catalog, assets, now, *, role, complexity, risk, notes):
@@ -39,14 +43,16 @@ def _ranking_context(core, catalog, assets, now, *, role, complexity, risk, note
     return replace(ctx, assets=scoped)
 
 
-def _precedence_key(core, row, manual_reset, pace_penalty, top_score, reset, *, ui_primary, prefer_family, tier_pacing):
+def _precedence_key(core, row, adjustment, manual_reset, pace_penalty, top_score, reset, *, ui_primary, prefer_family, tier_pacing):
     model = row["model"]
     ui_rank = int(ui_primary and "ui-ux-review" not in (model.get("strengths") or []))
     fam_rank = int(bool(prefer_family) and not core._model_matches_need(model, prefer_family))
     low_pen = int((row["status"] == "low" or pace_penalty) and tier_pacing is not None and not manual_reset)
+    if row.get("apply_quota_pacing"):
+        low_pen = max(low_pen, row["quota_penalty"])
     weak = int(tier_pacing is not None and (model.get("confidence") == "low" or top_score < tier_pacing + 3))
     return (
-        ui_rank, fam_rank, low_pen, weak, core.POLICY.get(row["policy"], 2),
+        ui_rank, fam_rank, low_pen, weak, core.POLICY.get(row["policy"], 2), -sum(adjustment),
         reset.timestamp() if reset else float("inf"), core.COST[model["cost"]],
         core.EFFORT_ORDER.get(row["effort"], 99), row["score"],
     )
@@ -74,8 +80,32 @@ def _ranking_history(core, a, ap):
     return path, cache(partial(_ranking_rows, core, path))
 
 
+def _rank_evidence_bands(rows, key, order, margin):
+    def prefix(row):
+        score = (-row["score"],) if order == "score" else ()
+        return row.get("handback_demoted", False), score, row["key"][:_POLICY_PREFIX]
+
+    ranked = []
+    for _, group in groupby(rows, key=prefix):
+        anchor = None
+        band = 0
+        members = []
+        for row in group:
+            precedence = row["key"]
+            evidence = precedence[_POLICY_PREFIX]
+            if anchor is None or evidence - anchor > margin:
+                ranked.extend(sorted(members, key=key))
+                members = []
+                anchor = evidence
+                band += 1
+            row["key"] = (*precedence[:_POLICY_PREFIX], band, *precedence[_POLICY_PREFIX + 1:])
+            members.append(row)
+        ranked.extend(sorted(members, key=key))
+    rows[:] = ranked
+
+
 def rank_candidates(core, cands, ctx, *, floor, floors, order="precedence", ui_primary=False, prefer_family=None,
-                    task_floor=None, history=None, lines=None, demote_handbacks=False, measured_cost=False,
+                    task_floor=None, task_tier=None, history=None, lines=None, demote_handbacks=False, measured_cost=False,
                     detail=None, discovery=None, **eligibility):
     """Rank offered pairs. The caller supplies its existing fallback and history policy."""
     if history is not None and lines is None:
@@ -90,17 +120,40 @@ def rank_candidates(core, cands, ctx, *, floor, floors, order="precedence", ui_p
     effective_floor = floor if task_floor is None else task_floor
     tier_pacing = effective_floor if effective_floor >= floors.get("T3", core.FLOORS["T3"]) else None
     preferred = prefer_family.strip().lower() if prefer_family else None
+    quota_pacing = core._sibling_module("orch_quota_pacing")
+    options = quota_pacing.settings(core, assets)
+    if task_tier is None:
+        task_tier = core.TIER.get(ctx.complexity, {}).get(ctx.risk)
+        if ctx.role == "reviewer" and task_tier is not None:
+            task_tier = core.reviewer_tier(task_tier, ctx.risk)
+    if task_tier is None and ctx.role is not None and effective_floor == floors.get("T4", core.FLOORS["T4"]):
+        task_tier = "T4"
+    high_risk = ctx.risk == "high" or task_tier == "T4"
     rows = []
     for row, manual_reset, pace_penalty, top_score, reset in offers:
-        row["key"] = _precedence_key(
-            core, row, manual_reset, pace_penalty, top_score, reset,
-            ui_primary=ui_primary, prefer_family=preferred, tier_pacing=tier_pacing,
-        )
-        core.bounded_adjustment(
+        if options.mode != "legacy":
+            pool = core._provider_config(assets, row["provider"])
+            group = core.model_group(pool, row["pair"].partition(":")[2], row["model"])
+            windows = quota_pacing.projections(core, pool, group, now, options)
+            row["apply_quota_pacing"] = options.mode == "on"
+            row["quota_penalty"] = max(quota_pacing.reserve_penalty(options, windows, row["policy"], high_risk=high_risk),
+                                       quota_pacing.budget_penalty(windows))
+            row["quota_surplus"] = quota_pacing.surplus(
+                windows, cost_class=row["model"]["cost"], effort=row["effort"],
+                emergency_efforts=core._emergency_efforts(catalog), service_tier=row["service_tier"], pool=pool,
+            )
+        row["adjustment"] = core.bounded_adjustment(
             row, ctx, role=ctx.role, complexity=ctx.complexity, risk=ctx.risk, cost_class=row["model"]["cost"],
             pool=core._pool_id(assets, row["provider"]),
         )
+        row["key"] = _precedence_key(
+            core, row, row["adjustment"], manual_reset, pace_penalty, top_score, reset,
+            ui_primary=ui_primary, prefer_family=preferred, tier_pacing=tier_pacing,
+        )
         rows.append(row)
+    if options.mode != "legacy" and order != "discovery":
+        if advisory := quota_pacing.advisory(core, rows):
+            notes.append(advisory)
     _ranking_routes(rows)
     if discovery is not None:
         discovery.extend(rows)
@@ -114,6 +167,11 @@ def rank_candidates(core, cands, ctx, *, floor, floors, order="precedence", ui_p
         lines.extend(_demote_handbacks(core, catalog, assets, now, history[1], rows, key))
     elif key is not None:
         rows.sort(key=key)
+    if key is not None and any(sum(row["adjustment"]) != 0 for row in rows):
+        configured = core._preference(assets, "select.tie_margin")
+        margin = core._process_option({}, "tie_margin", configured, _DEFAULT_TIE_MARGIN,
+                                      quota_pacing.nonnegative_number)
+        _rank_evidence_bands(rows, key, order, margin)
     if measured_cost:
         path, ledger_rows = history
         _apply_measured_cost(core, catalog, assets, now, ctx.complexity, rows, lines, detail, path, ledger_rows)
@@ -224,7 +282,7 @@ def _rank_measured_cost(core, catalog, assets, now, complexity, rows, detail, le
         detail(f"measured {row['provider']}:{row['model']['id']}@{row['effort']}: "
                f"{n} finished; review rounds/item {st['rounds'] / n:.2f}; "
                f"rework {st['rework'] / n:.2%}; escalations/item {st['escalations'] / n:.2f}")
-        groups.setdefault((row.get("handback_demoted", False), *row["key"][:6]), []).append(i)
+        groups.setdefault((row.get("handback_demoted", False), *row["key"][:_TIE_PREFIX]), []).append(i)
     for positions in groups.values():
         if len(positions) < 2:
             continue

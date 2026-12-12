@@ -237,6 +237,7 @@ def _usage_and_history_options(core, n, p):
     if n == "history":
         p.add_argument("--ledger")
         usage_view = p.add_mutually_exclusive_group()
+        usage_view.add_argument("--pacing", action="store_true", help="project quota from current probe readings")
         usage_view.add_argument("--gates", action="store_true", help="show gate holds, resolutions, and median waits")
         p.add_argument("--since", metavar="ISO", help="with --gates: earliest hold timestamp, with UTC offset")
         p.add_argument("--repo", metavar="NAME", help="with --gates: repository name or alias")
