@@ -652,6 +652,13 @@ def _report_check_errors(core, path, errors):
             core._action(f"in {error.split(':', 1)[0]}, remove the grant and ask the owner for a new approval; "
                          f"rerun orch.py check --assets {shlex.quote(str(path))}")
             return 1
+    for error in errors:
+        if error.startswith("assets preferences.approved_") and error.endswith(": empty list)"):
+            location, _, detail = error.partition(":")
+            field = detail.rsplit(" (", 1)[-1].partition(":")[0]
+            core._action(f"in {location}, fill {field} or omit the key to match any value; "
+                         f"rerun orch.py check --assets {shlex.quote(str(path))}")
+            return 1
     if errors and all(str(error).startswith(("assets preferences.approved_", "assets preferences.approvals.")) for error in errors):
         core._action(f"fix {errors[0].split(':', 1)[0]} and rerun orch.py check --assets {shlex.quote(str(path))}")
         return 1

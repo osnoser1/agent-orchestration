@@ -79,6 +79,22 @@ class DispatchCheckTests(unittest.TestCase):
         receipt_file.write_text(json.dumps(self.rows()[-1]))
         self.assertIn("dispatch-check: ok", self.check(f"@{receipt_file}", *flags))
 
+    def test_conditional_grant_requires_matching_dispatch_context(self):
+        self.assets.write_text(
+            "preferences: {approved_fast: [{target: pool-a, when: {role: [implementer], risk: [high]}}]}\n"
+            "providers:\n  - id: pool-a\n    probe: {kind: codex}\n    service_tier: fast-when-approved\n")
+        expected = f"{EXPECTED},fast"
+        flags = ("--provider", "pool-a", "--model", MODEL, "--effort", "high", "--service-tier", "fast")
+        self.assertIn("approved_fast", self.check(expected, *flags, want=3))
+        self.assertIn("dispatch-check: ok", self.check(expected, *flags, "--role", "implementer", "--risk", "high"))
+        receipt_file = self.root / "receipt.json"
+        receipt_file.write_text(json.dumps({"event": "select", "requested": EXPECTED, "service_tier": "fast",
+                                           "role": "implementer", "complexity": "hard", "risk": "high"}))
+        self.assertIn("dispatch-check: ok", self.check(f"@{receipt_file}", *flags, "--risk", "high"))
+        out = self.check(f"@{receipt_file}", *flags, "--risk", "medium", want=1)
+        self.assertIn("--risk 'medium'", out)
+        self.assertIn("receipt risk 'high'", out)
+
     def test_t3_fixture_uses_executed_model_and_redacts_readback(self):
         fixture = json.loads((ROOT / "tests/fixtures/conformance/t3.json").read_text())
         catalog = self.root / "catalog.yaml"

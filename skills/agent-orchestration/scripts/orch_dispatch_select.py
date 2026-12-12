@@ -153,10 +153,17 @@ def _eval_select(core, a, record_followups=True, manual_reset=False, assets_over
 
     def evaluate(snapshot, record):
         def pick(args, persist):
-            return _eval_selection(
-                core=core, a=args, catalog=catalog, assets=snapshot, now=now, ap=ap, assets_exists=assets_exists,
+            role = core._opt_str(args, "role") or ("reviewer" if core._opt_str(args, "implementer") else DEFAULT_SELECT_ROLE)
+            notes = {}
+            scoped = core._approval_context(
+                snapshot, role=role, complexity=core._opt_str(args, "complexity"), risk=core._opt_str(args, "risk"), notes=notes,
+            )
+            result = _eval_selection(
+                core=core, a=args, catalog=catalog, assets=scoped, now=now, ap=ap, assets_exists=assets_exists,
                 record_followups=persist, manual_reset=manual_reset,
             )
+            result["lines"].extend(core._capped(notes))
+            return result
 
         return _select_with_instance_caps(core, a, snapshot, limits, caps, pick, record) if caps else pick(a, record)
 
@@ -198,25 +205,22 @@ def _select_with_instance_caps(core, a, assets, limits, caps, pick, record):
 
 def _pending_approval_notes(core, catalog, assets, evaluate, available=None):
     approvals = core._approval_lists(assets)
-    pending = dict.fromkeys(
-        (key, target, until) for key, entries in approvals.items()
+    pending = [
+        (key, entry, target, until) for key, entries in approvals.items()
         for entry, target, until, _ in core._approval_entries(catalog, key, entries)
         if target is not None and isinstance(until, str) and "bound" not in entry
-    )
+    ]
     if not pending:
         return []
 
     baseline = evaluate(assets, False)
-    effects, notes = {}, []
-    for key, target, until in pending:
-        if (key, target) not in effects:
-            snapshot = {
-                name: ({**value, key: [*approvals[key], target]} if name == "preferences" else value)
-                for name, value in assets.items()
-            }
-            alternative = evaluate(snapshot, False)
-            effects[key, target] = (alternative["rc"], alternative["action"]) != (baseline["rc"], baseline["action"])
-        if effects[key, target]:
+    notes = []
+    for key, entry, target, until in pending:
+        standing = {field: value for field, value in entry.items() if field not in ("until", "backstop")}
+        snapshot = copy(assets)
+        snapshot.update(preferences={**core._assets._preference_container(assets), key: [*approvals[key], standing]})
+        alternative = evaluate(snapshot, False)
+        if (alternative["rc"], alternative["action"]) != (baseline["rc"], baseline["action"]):
             shown = target
             if available is not None:
                 offered = {part.strip() for pair in available for part in (pair.partition(":")[0], pair.partition(":")[2])}

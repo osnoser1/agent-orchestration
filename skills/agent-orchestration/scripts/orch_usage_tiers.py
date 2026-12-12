@@ -3,6 +3,7 @@
 import json, os, re
 import shlex
 from datetime import timedelta
+from functools import lru_cache
 
 
 def _emergency_access(core, catalog, assets, model, provider, now):
@@ -10,9 +11,16 @@ def _emergency_access(core, catalog, assets, model, provider, now):
     emergency = core._emergency_efforts(catalog)
     if model is None:
         return False, emergency
-    approved = core._active_approvals(catalog, assets, "approved_emergency", now)
-    approved_pools = {core._pool_id(assets, target.removesuffix(":*")) for target in approved if target.endswith(":*")}
-    if model["id"] in approved or (provider and core._pool_id(assets, provider) in approved_pools):
+    model_id = model["id"]
+    pool = core._pool_id(assets, provider)
+
+    def matches(target):
+        if target.endswith(":*"):
+            return provider and core._pool_id(assets, target.removesuffix(":*")) == pool
+        return target.rsplit("@", 1)[0] == model_id
+
+    approved = core._active_approvals(catalog, assets, "approved_emergency", now, provider=provider, matches=matches)
+    if model_id in approved or any(target.endswith(":*") for target in approved):
         return True, set()
     if model.get("cost") == "emergency":
         return False, emergency
@@ -30,21 +38,32 @@ def _fast_multiplier(core, catalog, assets, provider, now):
     return None
 
 
-def _granted_tier(core, catalog, assets, provider, now):
+def _granted_tier(core, catalog, assets, provider, now, *, allow_unknown_context=False):
     pool = core._pool_id(assets, provider)
-    tiers = {tier for target, tier in core._active_grants(catalog, assets, "approved_fast", now)
-             if pool == core._pool_id(assets, target)}
+    tiers = {tier for _, tier in core._active_grants(
+        catalog, assets, "approved_fast", now, provider=provider,
+        matches=lambda target: pool == core._pool_id(assets, target), allow_unknown_context=allow_unknown_context,
+    )}
     if core._provider_config(assets, provider).get("service_tier") == "fast":
         tiers.add("fast")
     return max(tiers, key=core.SERVICE_TIERS.index, default="default")
 
 
-def _fast_approved(core, catalog, assets, provider, now=None, tier="fast"):
+def _has_conditional_fast_grant(core, assets, provider):
+    entries = core._preference(assets, "approved_fast", [])
+    pool = core._pool_id(assets, provider)
+    return isinstance(entries, list) and any(
+        isinstance(entry, dict) and "when" in entry and isinstance(entry.get("target"), str)
+        and core._pool_id(assets, entry["target"]) == pool for entry in entries
+    )
+
+
+def _fast_approved(core, catalog, assets, provider, now=None, tier="fast", *, allow_unknown_context=False):
     tiers = {"priority": "fast", "fast": "fast", "ultrafast": "ultrafast"}
     tier = tiers.get(tier.strip().casefold()) if isinstance(tier, str) else None
     if tier is None:
         return False
-    granted = _granted_tier(core, catalog, assets, provider, now)
+    granted = _granted_tier(core, catalog, assets, provider, now, allow_unknown_context=allow_unknown_context)
     return core.SERVICE_TIERS.index(tier) <= core.SERVICE_TIERS.index(granted)
 
 
@@ -241,7 +260,57 @@ def _tier_context(core, assets, resolve_model, row):
     return providers, backend, family
 
 
-def _tier_run_actions(core, rows, ledger, catalog, assets, now, *, active, history=False, repo=None):
+def _tier_selection_lookup(core, module, ledger, assets, plans_dir, board, fallback_repo):
+    aliases = core._repo_aliases(assets)
+    by_ref, by_run = {}, {}
+    for _, entry in core._ledger_entries(ledger):
+        if entry.get("event") != "select" or (stamp := core._ts(entry)) is None:
+            continue
+        if ref := core._ledger_ref_key(entry.get("ref")):
+            by_ref.setdefault(ref, []).append((stamp, entry))
+        if isinstance(run := entry.get("run_id"), str) and module.RUN_ID.fullmatch(run):
+            for source in module.SOURCES:
+                by_run[module._run_key(source, run)] = entry
+
+    @lru_cache(maxsize=None)
+    def attribution(source):
+        return core._sibling_module("orch_usage_commands")._usage_attribution(core, plans_dir, source, board, aliases)
+
+    def lookup(row, observed):
+        if isinstance(run := row.get("run_key"), str) and run in by_run:
+            return by_run[run]
+        source = row.get("source")
+        role, ref, repo = attribution(source if isinstance(source, str) else None)(row["tier_thread"])
+        role = row.get("role") if row.get("role") in core.VALID_ROLES else role
+        if role not in core.VALID_ROLES:
+            # Without a known role, another role's selection on the same ref must not lend its context.
+            return {}
+        ref = core._ledger_ref_key(row.get("ref")) or ref
+        repo = core._alias_repo(row.get("repo"), aliases) or repo or core._alias_repo(fallback_repo, aliases)
+        candidates = [(stamp, entry) for stamp, entry in by_ref.get(ref, ()) if stamp <= observed
+                      and core._entry_role(entry) == role
+                      and (repo is None or core._alias_repo(entry.get("repo"), aliases) == repo)]
+        scopes = {(core._alias_repo(entry.get("repo"), aliases), core._entry_role(entry)) for _, entry in candidates}
+        return max(reversed(candidates), key=lambda candidate: candidate[0])[1] if len(scopes) == 1 else {}
+
+    return lookup
+
+
+def _tier_approvals(core, catalog, assets, providers, time, row, selection):
+    context = {}
+    if selection is not None:
+        choices = {"role": core.VALID_ROLES, "complexity": tuple(core.TIER), "risk": tuple(core.TIER["standard"])}
+        context = {field: value if (value := selection.get(field)) in valid else None for field, valid in choices.items()}
+        assets = core._approval_context(assets, **context)
+    tier = row["service_tier"]
+    approved = [_fast_approved(core, catalog, assets, provider, time, tier) for provider in providers]
+    possible = None in context.values() and not any(approved) and any(
+        _fast_approved(core, catalog, assets, provider, time, tier, allow_unknown_context=True) for provider in providers
+    )
+    return approved, possible
+
+
+def _tier_run_actions(core, rows, ledger, catalog, assets, now, *, active, plans_dir, board, history=False, repo=None):
     module = core._usage_module()
     observations, latest = _tier_observations(core, module, rows, now, active=active, history=history)
 
@@ -250,6 +319,17 @@ def _tier_run_actions(core, rows, ledger, catalog, assets, now, *, active, histo
     def is_fast(row, providers, backend, family):
         return bool(providers) and all(_is_fast_tier(core, catalog, assets, p, row["service_tier"],
                                                     backend=backend, family=family) for p in providers)
+
+    selection_lookup = None
+
+    def approvals(row, observed, providers, time):
+        nonlocal selection_lookup
+        selection = None
+        if any(_has_conditional_fast_grant(core, assets, provider) for provider in providers):
+            if selection_lookup is None:
+                selection_lookup = _tier_selection_lookup(core, module, ledger, assets, plans_dir, board, repo)
+            selection = selection_lookup(row, observed)
+        return _tier_approvals(core, catalog, assets, providers, time, row, selection)
 
     actions, friction, affected = {}, {}, {}
     ambiguous = 0
@@ -262,20 +342,21 @@ def _tier_run_actions(core, rows, ledger, catalog, assets, now, *, active, histo
         start = module._stamp(row.get("tier_observed_at"))
         # A grant that expires at the terminal event still covered the entire run.
         approval_time = observed - timedelta(microseconds=1) if start and start < observed else observed
-        approved = [_fast_approved(core, catalog, assets, p, approval_time if history else now, row["service_tier"]) for p in providers]
-        if any(approved):
-            ambiguous += not all(approved)
+        approved, possible = approvals(row, observed, providers, approval_time if history else now)
+        if possible or any(approved):
+            ambiguous += possible or not all(approved)
             continue
         key = module.thread_key(thread)
         affected[key] = affected.get(key, 0) + 1
         if key in friction:
             continue
         if thread in active:
-            current = latest[thread][1]
+            current_observed, current = latest[thread]
             current_tiers = _tier_context(core, assets, resolve_model, current)
-            if (is_fast(current, *current_tiers)
-                    and not any(_fast_approved(core, catalog, assets, p, now, current["service_tier"]) for p in current_tiers[0])):
-                actions[key] = f"switch {shlex.quote(thread)} to default; check the provider's default config"
+            if is_fast(current, *current_tiers):
+                current_approved, current_possible = approvals(current, current_observed, current_tiers[0], now)
+                if not (any(current_approved) or current_possible):
+                    actions[key] = f"switch {shlex.quote(thread)} to default; check the provider's default config"
         entry = {"event": "friction", "ts": now.isoformat(timespec="seconds"),
                  "category": "tool-economy", "severity": "P2", "failure_class": "unapproved-fast-tier",
                  "component": core._ledger.SKILL_COMPONENT,
@@ -308,5 +389,6 @@ def _tick_tier_actions(core, a, assets_path, options, now, active, repo=None):
     actions = _fast_default_actions(core, catalog, assets, now)
     if active and _flag_unapproved_fast(core, assets, policy):
         ledger = options["ledger"]
-        actions.extend(_tier_run_actions(core, core._usage_rows(ledger), ledger, catalog, assets, now, active=active, repo=repo))
+        actions.extend(_tier_run_actions(core, core._usage_rows(ledger), ledger, catalog, assets, now, active=active,
+                                         plans_dir=core._plans_dir(a, assets_path), board=options["board"], repo=repo))
     return actions

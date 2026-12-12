@@ -294,9 +294,10 @@ def _history_tier_actions(core, a, assets_path, ledger, rows):
             if tiered:
                 catalog = core.load_catalog_with_local(core._opt_str(a, "catalog") or core.DEF_CATALOG, assets_path)
                 pdir = core._plans_dir(a, assets_path)
-                active = _history_active_threads(core, pdir, core._board_options(assets, policy))
+                board = core._board_options(assets, policy)
+                active = _history_active_threads(core, pdir, board)
                 return core._tier_run_actions(tiered, ledger, catalog, assets, core.get_now(core._opt_str(a, "now")),
-                                         active=active, history=True)
+                                              active=active, plans_dir=pdir, board=board, history=True)
     return []
 
 

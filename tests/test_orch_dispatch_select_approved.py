@@ -168,6 +168,97 @@ class TestManualResetAndApprovedEmergency(unittest.TestCase):
         self.assertIn("-> codex/gpt-6-2-sol @ max", out)
         self.assertNotIn("ask the user once", out)
 
+    def test_conditional_emergency_grant_in_select_and_escalate(self):
+        self.config["providers"][0]["manual_reset"] = True
+        target = "gpt-6-2-sol@max"
+        self.config["preferences"]["approved_emergency"] = [
+            {"target": target, "when": {"complexity": ["hard", "frontier"], "risk": ["high"], "role": ["implementer"]}},
+        ]
+        for command, args, selected in (
+            ("select", (), "dispatch codex/gpt-6-2-sol @ max"),
+            ("escalate", ("--role", "implementer", "--current", self.SOL + "@xhigh", "--cause", "rework", "--ref", "PR-1", "--dry-run"),
+             "-> codex/gpt-6-2-sol @ max"),
+        ):
+            base = ("--available", f"{self.SOL},{self.OPUS}", *args)
+            for complexity, risk, reason in (
+                ("hard", "high", None), ("frontier", "medium", "risk medium not in [high]"),
+                ("standard", "high", "complexity standard not in [hard, frontier]"),
+            ):
+                with self.subTest(command=command, complexity=complexity, risk=risk):
+                    rc, out = self.cli(command, *base, "--complexity", complexity, "--risk", risk)
+                    if reason:
+                        self.assertIn(f"note: grant for {target} skipped: {reason}", out)
+                        self.assertNotIn(selected, out)
+                    else:
+                        self.assertEqual(rc, 0, out)
+                        self.assertIn(selected, out)
+                    self.assertEqual(sum(line.startswith("action:") for line in out.splitlines()), 1)
+
+        _, out = self.cli("select", "--available", f"{self.SOL},{self.OPUS}", "--complexity", "hard",
+                          "--risk", "high", "--implementer", "claude-sonnet-5-5")
+        self.assertIn(f"note: grant for {target} skipped: role reviewer not in [implementer]", out)
+
+    def test_fast_grant_uses_tightest_standard_window(self):
+        pool = self.config["providers"][0]
+        pool.update(service_tier="fast-when-approved", windows=[
+            {"window": "5h", "used_percent": 30},
+            {"window": "7d", "used_percent": 70},
+            {"window": "monthly", "used_percent": 99, "informational": True},
+        ])
+        grant = {"target": "codex", "when": {"min_headroom": 30, "role": ["implementer"]},
+                 "until": "2026-11-20T22:00:00Z"}
+        self.config["preferences"]["approved_fast"] = [grant]
+        base = ("--available", self.SOL, "--complexity", "standard", "--risk", "low")
+        for command, args in (
+            ("select", base),
+            ("escalate", (*base, "--role", "implementer", "--current", self.SOL + "@medium",
+                          "--cause", "rework", "--ref", "PR-1", "--dry-run")),
+        ):
+            for used, tier, note in (
+                (70, "fast", None), (71, "default", "min_headroom 29% below 30%"),
+                (None, "default", "min_headroom 30% requires known quota usage"),
+            ):
+                with self.subTest(command=command, used=used):
+                    pool["windows"][1]["used_percent"] = used
+                    rc, out = self.cli(command, *args)
+                    self.assertEqual(rc, 0, out)
+                    self.assertIn(f"service_tier={tier}", out.splitlines()[-1])
+                    if note:
+                        self.assertIn(f"note: grant for codex skipped: {note}", out)
+        pool["windows"][1]["used_percent"] = 70
+        grant["until"] = self.NOW
+        self.assertIn("service_tier=default", self.cli("select", *base)[1].splitlines()[-1])
+
+    def test_model_grants_read_each_offered_provider_pool(self):
+        self.config["providers"] = [
+            {"id": "pool-a", "windows": [{"window": "5h", "used_percent": 80}]},
+            {"id": "pool-b", "groups": [
+                {"name": "sol", "models": ["gpt-6-2-sol"], "windows": [{"window": "5h", "used_percent": 50}]},
+                {"name": "other", "models": ["claude-opus-5-5"], "windows": [{"window": "7d", "used_percent": 68}]},
+            ]},
+        ]
+        self.config["preferences"]["approved_emergency"] = [{"target": "gpt-6-2-sol@max", "when": {"min_headroom": 30}}]
+        rc, out = self.cli("select", "--available", "pool-a:gpt-6-2-sol,pool-b:gpt-6-2-sol", "--complexity", "hard", "--risk", "high")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("dispatch pool-b/gpt-6-2-sol @ max", out)
+        self.assertIn("min_headroom 20% below 30%", out)
+
+    def test_check_names_invalid_when_values(self):
+        cases = [
+            (None, "when"), ({"extra": "value"}, "when.extra"),
+            ({"complexity": "hard"}, "when.complexity"), ({"risk": ["critical"]}, "'critical'"),
+            ({"role": [[]]}, "[]"), ({"min_headroom": True}, "True"), ({"min_headroom": 101}, "101"), ({"risk": []}, "when.risk"),
+        ]
+        for when, expected in cases:
+            with self.subTest(when=when):
+                self.config["preferences"]["approved_fast"] = [{"target": "codex", "when": when}]
+                rc, out = self.cli("check")
+                self.assertNotEqual(rc, 0, out)
+                self.assertIn(expected, out)
+                if when == {"risk": []}:
+                    self.assertIn("omit the key to match any value", out.splitlines()[-1])
+                self.assertEqual(sum(line.startswith("action:") for line in out.splitlines()), 1)
+
     def test_check_rejects_unknown_model_and_non_emergency_effort(self):
         self.config["preferences"]["approved_emergency"] = ["unknown@max", "gpt-6-2-sol@high"]
         rc, out = self.cli("check")
@@ -259,7 +350,7 @@ class TestManualResetAndApprovedEmergency(unittest.TestCase):
         )
         self.config["preferences"].update(
             approved_emergency=[{"target": "codex:*", "until": "reset"}],
-            approved_fast=[{"target": "codex", "until": "reset:7d"}],
+            approved_fast=[{"target": "codex", "until": "reset:7d", "when": {"risk": ["low"]}}],
         )
         args = ("--complexity", "frontier", "--risk", "low", "--available", self.SOL)
         rc, out = self.cli("select", *args)
@@ -277,6 +368,7 @@ class TestManualResetAndApprovedEmergency(unittest.TestCase):
         prefs = self.config["preferences"]
         self.assertEqual(prefs["approved_emergency"][0]["until"], soon)
         self.assertEqual(prefs["approved_fast"][0]["until"], later)
+        self.assertEqual(prefs["approved_fast"][0]["when"], {"risk": ["low"]})
         rc, out = self.cli("select", *args)
         self.assertEqual(rc, 0, out)
         self.assertIn("service_tier=fast", out)
@@ -291,7 +383,8 @@ class TestManualResetAndApprovedEmergency(unittest.TestCase):
         self.config["providers"] = [{"id": "codex", "service_tier": "fast-when-approved"}]
         self.config["preferences"].update(
             approved_emergency=[{"target": "codex:*", "until": "next-reset"}],
-            approved_fast=[{"target": "codex", "until": "next-reset", "tier": "ultrafast"}],
+            approved_fast=[{"target": "codex", "until": "next-reset", "tier": "ultrafast",
+                            "backstop": "2026-11-21T04:00:00Z", "when": {"risk": ["low"]}}],
         )
         args = ("--complexity", "standard", "--risk", "low", "--available", self.SOL)
         self.assertIn("service_tier=default", self.cli("select", *args)[1])
@@ -317,6 +410,10 @@ class TestManualResetAndApprovedEmergency(unittest.TestCase):
         _write(catalog, "models: " + json.dumps([{**astra, "rating": "estimated", "scores": {"high": 60}}]))
         out = self.cli("select", *args[:-1], "codex:gpt-6-2-astra")[1]
         self.assertIn("service_tier=ultrafast", out.splitlines()[-1])
+        self.config["preferences"]["approved_fast"][0]["backstop"] = self.NOW
+        self.assertIn("service_tier=default", self.cli("select", *args[:-1], "codex:gpt-6-2-astra")[1].splitlines()[-1])
+        self.config["preferences"]["approved_fast"][0]["backstop"] = "2026-11-21T04:00:00Z"
+        self.write_config()
         self.assertNotIn("ended", probe(reset, 41))
         out = probe("2026-11-21T03:00:00Z", 50)
         for target in ("codex", "codex:*"):
@@ -553,7 +650,9 @@ class TestManualResetAndApprovedEmergency(unittest.TestCase):
             {"id": "pool-c", "pay_per_use": True},
         ]
         self.config["preferences"].update(
-            approved_fast=[{"target": pool, "until": "reset:5h"} for pool in ("pool-a", "pool-b")],
+            approved_fast=[{"target": "pool-a", "until": "reset:5h", "when": {"risk": ["high"]}},
+                           *({"target": pool, "until": "reset:5h", "when": {"risk": ["low"]}}
+                             for pool in ("pool-a", "pool-b"))],
             approved_emergency=[{"target": "pool-c:*", "until": "reset"}],
         )
         rc, out = self.cli("select", "--catalog", catalog, "--complexity", "standard", "--risk", "low",

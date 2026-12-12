@@ -105,6 +105,56 @@ class ServiceTierTests(unittest.TestCase):
         self.configure(pools, flag="  usage: {flag_unapproved_fast: false}\n")
         self.assertNotIn("switch worker", self.cli("history", "--usage"))
 
+    def test_run_audits_respect_conditional_grants_and_ambiguous_context(self):
+        self.configure("providers: [{id: pool-a}]\n",
+                       "  approved_fast: [{target: pool-a, when: {role: [implementer], complexity: [hard], risk: [high]}}]\n")
+        snapshot = self.snapshot(**{"worker-a": "running"})
+        for context, ambiguous, denied in (("high", False, False), ("medium", False, True), (None, True, False)):
+            for command in (("tick", str(snapshot)), ("history", "--usage")):
+                with self.subTest(context=context, command=command[0]):
+                    rows = [{"event": "usage", "tier_thread": "worker-a", "role": "implementer", "ref": "#42",
+                             "source": "t3", "provider": "pool-a", "service_tier": "fast",
+                             "tier_observed_at": START, "observed_at": NOW}]
+                    if context:
+                        rows.insert(0, {"event": "select", "ts": "2026-11-20T20:05:00Z", "repo": "project", "ref": "#42",
+                                        "provider": "pool-a", "role": "implementer", "complexity": "hard", "risk": context})
+                    self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+                    out = self.cli(*command)
+                    self.assertEqual("ambiguous provider approval" in out, ambiguous, out)
+                    self.assertEqual("switch worker-a to default" in out, denied, out)
+                    self.assertEqual(len(self.rows("friction")), int(denied), out)
+
+    def test_run_audits_do_not_borrow_another_roles_selection(self):
+        self.configure("providers: [{id: pool-a}]\n",
+                       "  approved_fast: [{target: pool-a, when: {role: [implementer]}}]\n")
+        rows = [{"event": "select", "ts": "2026-11-20T20:05:00Z", "repo": "project", "ref": "#42",
+                 "provider": "pool-a", "role": "implementer", "complexity": "hard", "risk": "high"},
+                {"event": "usage", "tier_thread": "reviewer-x", "ref": "#42", "source": "t3", "provider": "pool-a",
+                 "service_tier": "fast", "tier_observed_at": START, "observed_at": NOW}]
+        self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+        out = self.cli("history", "--usage")
+        self.assertIn("ambiguous provider approval", out)
+        self.assertNotIn("switch reviewer-x", out)
+
+    def test_run_audits_prefer_exact_run_to_a_selection_for_the_same_ref(self):
+        self.configure("providers: [{id: pool-a}]\n",
+                       "  approved_fast: [{target: pool-a, when: {risk: [high]}}]\n")
+        source = self.root / "t3.json"
+        source.write_text(json.dumps({"threadId": "worker-a", "recentRuns": [
+            {"runId": "run-a", "providerInstanceId": "pool-a", "status": "completed",
+             "completedAt": NOW, "effectiveServiceTier": "priority"},
+        ]}), encoding="utf-8")
+        self.snapshot(**{"worker-a": "running"})
+        self.cli("usage", "--from", "t3", "--input", str(source))
+        with self.ledger.open("a", encoding="utf-8") as ledger:
+            select = {"event": "select", "ts": START, "repo": "project", "ref": "#42", "role": "implementer"}
+            for run_id, risk in (("run-a", "high"), ("run-b", "low")):
+                ledger.write(json.dumps({**select, "run_id": run_id, "risk": risk}) + "\n")
+        out = self.cli("history", "--usage")
+        self.assertNotIn("ambiguous provider approval", out)
+        self.assertNotIn("switch worker-a", out)
+        self.assertEqual(self.rows("friction"), [])
+
     def test_check_reads_codex_config_at_pool_home(self):
         config = self.root / "config.toml"
         config.write_text('service_tier = "priority"\n', encoding="utf-8")
