@@ -9,6 +9,7 @@ from sys import float_info
 ADVISORY_PREFIX = "advisory: quota pacing "
 MAX_SURPLUS = 2.5
 NEAR_RESET_PERCENT = 15.0
+MIN_ELAPSED_FRACTION = 0.1
 LARGE_SURPLUS = MAX_SURPLUS / 2
 MODES = ("legacy", "advisory", "on")
 
@@ -64,6 +65,22 @@ def _budget_usage(quota, pool, window, label):
     return (100 * (spent / budget), budget) if nonnegative_number(spent) else (None, budget)
 
 
+def metered_errors(core, pool):
+    quota = core._sibling_module("orch_dispatch_quota")
+    scope = f"assets {pool.get('id')}: "
+    if "budget_usd" in pool and not (nonnegative_number(pool["budget_usd"]) and pool["budget_usd"] > 0):
+        yield scope + "budget_usd must be a finite number above zero"
+    if "budget_window" in pool:
+        label = pool["budget_window"]
+        if not isinstance(label, str) or (quota._window_label(label) != "monthly" and not quota._window_seconds(label, None)):
+            yield scope + "budget_window must be a quota duration such as 5h, 7d, or monthly"
+    windows = pool.get("windows")
+    samples = ((f"windows[{i}].", w) for i, w in enumerate(windows) if isinstance(w, dict)) if isinstance(windows, list) else ()
+    for prefix, reading in (("", pool), *samples):
+        if "spent_usd" in reading and not nonnegative_number(reading["spent_usd"]):
+            yield scope + prefix + "spent_usd must be a finite non-negative number"
+
+
 def projections(core, pool, group, now, options):
     if pool.get("manual_reset") is True:
         return []
@@ -81,10 +98,10 @@ def projections(core, pool, group, now, options):
             continue
         age = (now - observed).total_seconds() / 60
         elapsed = duration - (reset - observed).total_seconds()
-        if not 0 <= age < options.max_age or elapsed <= 0:
+        if not 0 <= age < options.max_age or elapsed < duration * MIN_ELAPSED_FRACTION:
             continue
         used, budget = _budget_usage(quota, pool, window, label) if metered else (quota._window_usage(window), None)
-        if used is None:
+        if used is None or used < quota.PACE_MIN_USED:
             continue
         projected = used * (duration / elapsed)
         if isfinite(projected):

@@ -17,7 +17,7 @@ class QuotaPacingTest(unittest.TestCase):
     RESERVE = {"id": "reserve", "policy": "normal", "window": "5h", "used_percent": 90,
                "resets_at": "2026-11-20T21:10:00Z", "observed_at": NOW}
     FREE = {"id": "free", "policy": "preserve"}
-    NEAR_RESET = {**RESERVE, "id": "near-reset", "used_percent": 5}
+    NEAR_RESET = {**RESERVE, "id": "near-reset", "used_percent": 30}
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -80,6 +80,46 @@ class QuotaPacingTest(unittest.TestCase):
                 self.configure("on", pool, self.FREE)
                 self.assertEqual(self.select("reserve", "free"), expected)
 
+    def test_stale_binding_window_keeps_legacy_penalty_beside_fresh_window(self):
+        stale = {"window": "7d", "used_percent": 90, "resets_at": "2026-11-24T09:00:00Z",
+                 "observed_at": "2026-11-20T18:00:00Z"}
+        for used in (10, 30):
+            with self.subTest(used=used):
+                fresh = {"window": "5h", "used_percent": used, "resets_at": "2026-11-20T22:00:00Z",
+                         "observed_at": self.NOW}
+                pool = {"id": "reserve", "policy": "normal", "windows": [fresh, stale]}
+                self.configure("legacy", pool, self.FREE)
+                expected = self.select("reserve", "free", complexity="hard")
+                self.assertIn("action: dispatch free/", expected[1])
+                self.configure("on", pool, self.FREE)
+                self.assertEqual(self.select("reserve", "free", complexity="hard"), expected)
+
+    def test_high_risk_keeps_legacy_penalty_for_fresh_over_pace_window(self):
+        pool = {**self.RESERVE, "used_percent": 85, "resets_at": "2026-11-20T23:30:00Z"}
+        self.configure("legacy", pool, self.FREE)
+        expected = self.select("reserve", "free", complexity="hard", risk="high")
+        self.assertIn("action: dispatch free/", expected[1])
+        self.configure("on", pool, self.FREE)
+        self.assertEqual(self.select("reserve", "free", complexity="hard", risk="high"), expected)
+
+    def test_projection_requires_minimum_usage_and_observed_elapsed_fraction(self):
+        for used, reset, observed in (
+            (3, "2026-11-21T01:55:00Z", self.NOW),
+            (25, "2026-11-21T01:30:00Z", "2026-11-20T20:35:00Z"),
+            (24, "2026-11-21T01:15:00Z", self.NOW),
+        ):
+            with self.subTest(used=used, reset=reset, observed=observed):
+                pool = {**self.RESERVE, "used_percent": used, "resets_at": reset, "observed_at": observed}
+                self.configure("legacy", pool, self.FREE)
+                expected = self.select("reserve", "free")
+                self.assertIn("action: dispatch reserve/", expected[1])
+                self.configure("on", pool, self.FREE)
+                self.assertEqual(self.select("reserve", "free"), expected)
+                self.assertIn("reserve: projection unavailable", self.run_orch("history", "--pacing")[1])
+        pool = {**self.RESERVE, "used_percent": 25, "resets_at": "2026-11-21T01:30:00Z"}
+        self.configure("on", pool)
+        self.assertIn("reserve: 250.0% projected", self.run_orch("history", "--pacing")[1])
+
     def test_advisory_is_default_and_on_uses_surplus_before_reset(self):
         earlier = {**self.RESERVE, "id": "earlier", "used_percent": 75, "resets_at": "2026-11-20T21:01:00Z"}
         pools = ("earlier", "near-reset")
@@ -105,7 +145,7 @@ class QuotaPacingTest(unittest.TestCase):
         now = orch.get_now(self.NOW)
         standard = {"cost_class": "normal", "effort": "low", "emergency_efforts": orch._emergency_efforts(catalog),
                     "service_tier": "default"}
-        unrestricted = {**self.NEAR_RESET, "id": "codex", "used_percent": 0}
+        unrestricted = {**self.NEAR_RESET, "id": "codex"}
         emergency_model = orch.resolve_implementer(catalog, "gpt-6-3-astra")
         routine_model = orch.resolve_implementer(catalog, self.MODEL)
         for granted in (False, True):
@@ -122,8 +162,8 @@ class QuotaPacingTest(unittest.TestCase):
             standard_surplus = pacing.surplus(windows, **standard, pool=pool)
             self.assertGreaterEqual(standard_surplus, 0.0)
             self.assertLessEqual(standard_surplus, 2.5)
-            if used == 0:
-                self.assertEqual(standard_surplus, 2.5)
+            if used == 25:
+                self.assertGreater(standard_surplus, 0.0)
             exclusions = (
                 {"cost_class": "emergency"}, {"effort": "max"}, {"effort": "ultra"},
                 {"pool": {**pool, "pay_per_use": True}},
@@ -149,6 +189,39 @@ class QuotaPacingTest(unittest.TestCase):
         self.assertIn("action: dispatch free/", self.select("metered", "free")[1])
         self.configure("on", {**meter, "budget_window": "weekly"})
         self.assertIn("metered: projection unavailable", self.run_orch("history", "--pacing")[1])
+
+    def test_check_validates_metered_fields_at_provider_and_window(self):
+        pool = {"id": "metered", "pay_per_use": True, "budget_usd": 25, "budget_window": "monthly",
+                "spent_usd": 0, "windows": [{"window": "monthly", "spent_usd": 12.5}]}
+        self.configure("on", pool)
+        self.assertEqual(self.run_orch("check")[0], 0)
+        bad_fields = {"budget_usd": False, "budget_window": "sometimes", "spent_usd": -1,
+                      "windows": [{"window": "monthly", "spent_usd": "unknown"}]}
+        self.configure("on", {**pool, **bad_fields})
+        rc, output = self.run_orch("check")
+        self.assertEqual(rc, 1, output)
+        for key in ("budget_usd", "budget_window", "spent_usd", "windows[0].spent_usd"):
+            self.assertIn(f"assets metered: {key} must be", output)
+        self.configure("on", {**pool, "budget_usd": 0})
+        self.assertIn("budget_usd must be", self.run_orch("check")[1])
+
+    def test_rebalance_preserves_unscored_efforts_and_checks_emergency_grants(self):
+        snapshot = self.root / "work.threads.json"
+        available = ("--available", f"reserve:{self.MODEL},free:{self.MODEL}")
+        for mode, effort in product(("legacy", "advisory", "on"), ("none", "max")):
+            with self.subTest(mode=mode, effort=effort):
+                self.assets.write_text(json.dumps({
+                    "preferences": {"quota": {"pacing": mode}, "approved_emergency": ["reserve:*"]},
+                    "providers": [self.RESERVE, {**self.FREE, "policy": "spend-first"}],
+                }), encoding="utf-8")
+                snapshot.write_text(json.dumps({"repo": "app", "threads": [
+                    {"id": "child", "ref": "#42", "role": "implementer", "state": "idle",
+                     "current": f"reserve:{self.MODEL}@{effort}"},
+                ]}), encoding="utf-8")
+                rc, output = self.run_orch("rebalance", snapshot, *available)
+                self.assertEqual(rc, 0, output)
+                expected = f"-> free:{self.MODEL}@none" if effort == "none" else "ok: no better instance"
+                self.assertIn(expected, output)
 
     def test_history_projection_output_contract(self):
         self.configure("advisory", *({"id": f"pool-{i:02d}"} for i in range(30)))

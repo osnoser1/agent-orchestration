@@ -237,6 +237,11 @@ providers:
     policy: avoid
     pay_per_use: true
     status: ok
+    budget_usd: 40
+    budget_window: monthly
+    spent_usd: 12.50  # sampled spend for the budget window
+    observed_at: 2026-11-20T21:00:00Z
+    resets_at: 2026-12-01T00:00:00Z
 harnesses: {}
 # Example overlay. Replace the harness ID and list canonical IDs under providers.
 # harnesses:

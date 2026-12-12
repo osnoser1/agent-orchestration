@@ -649,6 +649,8 @@ def rebalance_cmd(core, a):
         else:
             print("ok: no better instance for any active thread")
         return 0
+    if holds:
+        print("note: " + holds[0])
     for line in core._capped([line for _, line in sorted(moves, key=lambda m: not m[0])]):
         print(line)
     if any(auto for auto, _ in moves):

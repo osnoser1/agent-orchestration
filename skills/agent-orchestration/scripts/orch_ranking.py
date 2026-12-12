@@ -48,9 +48,8 @@ def _precedence_key(core, row, adjustment, manual_reset, pace_penalty, top_score
     ui_rank = int(ui_primary and "ui-ux-review" not in (model.get("strengths") or []))
     fam_rank = int(bool(prefer_family) and not core._model_matches_need(model, prefer_family))
     low_pen = int((row["status"] == "low" or pace_penalty) and tier_pacing is not None and not manual_reset)
-    if row.get("apply_quota_pacing") and row["quota_windows"]:
-        low_pen = max(int(row["status"] == "low" and tier_pacing is not None and not manual_reset),
-                      row["quota_penalty"])
+    if row.get("apply_quota_pacing"):
+        low_pen = max(low_pen, row["quota_penalty"])
     weak = int(tier_pacing is not None and (model.get("confidence") == "low" or top_score < tier_pacing + 3))
     return (
         ui_rank, fam_rank, low_pen, weak, core.POLICY.get(row["policy"], 2), -sum(adjustment),
@@ -136,7 +135,6 @@ def rank_candidates(core, cands, ctx, *, floor, floors, order="precedence", ui_p
             pool = core._provider_config(assets, row["provider"])
             group = core.model_group(pool, row["pair"].partition(":")[2], row["model"])
             windows = quota_pacing.projections(core, pool, group, now, options)
-            row["quota_windows"] = windows
             row["apply_quota_pacing"] = options.mode == "on"
             row["quota_penalty"] = max(quota_pacing.reserve_penalty(options, windows, row["policy"], high_risk=high_risk),
                                        quota_pacing.budget_penalty(windows))

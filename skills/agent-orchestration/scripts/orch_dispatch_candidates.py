@@ -365,6 +365,9 @@ def _candidate_offers(
             )
         else:
             score = dict(_rated_efforts(core, m, offer.blocked_efforts, max_effort=max_effort)).get(fixed_effort)
+            if score is None and max_effort is None and fixed_effort not in offer.blocked_efforts | core._emergency_efforts(catalog):
+                baseline = best_effort(core, m, floor, offer.blocked_efforts)
+                score = baseline[1] if baseline else None
             be = (fixed_effort, score) if score is not None and score >= floor else None
         if not be:
             missing = unrated_higher_efforts(core, m, offer.blocked_efforts, max_effort=max_effort)

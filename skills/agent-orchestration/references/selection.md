@@ -42,8 +42,9 @@ Limit quota spend with delta re-reviews (`references/review.md`) and a per-pool 
 Run `orch.py history --pacing [--now ISO]` to see projections from current probe readings.
 Set `preferences.quota.pacing` to `advisory` (default) to keep current rankings and show at most one surplus advisory,
 `legacy` for the original binary pacing alone, or `on` to apply the projected reserve and surplus to ranking.
-Readings must be younger than `preferences.quota.reading_max_age_minutes` (120). Missing or stale readings use
-legacy pacing. A reading projects its average use since the window began through the reset.
+A projection requires a reading younger than `preferences.quota.reading_max_age_minutes` (120), at least
+25% usage, and at least 10% of the window elapsed at observation. Eligible readings project average use through
+the reset. Legacy over-pace penalties still apply in `on`, including for stale windows and high-risk work.
 
 `preferences.quota.high_risk_reserve_percent` (15) favors other pools for routine work when projected use
 enters the reserve. High-risk and T4 work can use the reserve, as can routine work on the only eligible offer.

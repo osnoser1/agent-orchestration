@@ -582,7 +582,7 @@ def _provider_errors(core, loaded_assets, now, errs):
             errs.append(f"assets {p.get('id')}: resets_day must be an integer from 1 to 31")
         if p.get("effort_key") is not None and (not isinstance(p.get("effort_key"), str) or not p.get("effort_key").strip()):
             errs.append(f"assets {p.get('id')}: effort_key must be a non-empty string")
-        errs.extend(_provider_group_value_errors(p))
+        errs.extend((*_provider_group_value_errors(p), *core._sibling_module("orch_quota_pacing").metered_errors(core, p)))
         groups = p.get("groups")
         if groups is not None:
             if not isinstance(groups, list):
