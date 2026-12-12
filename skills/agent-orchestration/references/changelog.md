@@ -1,5 +1,9 @@
 # Orchestrator changelog
 
+## 0.77.0
+
+- Limit emergency and fast approvals by complexity, risk, role, or recorded quota headroom, and explain skipped grants during selection and escalation.
+
 ## 0.76.0
 
 - Record indefinite owner pauses for a plan, item, or ref and enforce them during selection, dispatch verification, supervision, and follow-up resumes.
