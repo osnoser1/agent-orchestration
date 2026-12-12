@@ -62,6 +62,9 @@ def _queue_short_reset(core, target, lines, ap, ref, now, record):
 
 def _select_manual_reset(core, a, catalog, assets, avail, tier, floors, now, max_effort=None, exclude_coordinator=False):
     """Preview recovery with the normal selector and ask only if a restored offer wins."""
+    role = core._opt_str(a, "role") or ("reviewer" if core._opt_str(a, "implementer") else DEFAULT_SELECT_ROLE)
+    ctx = core.RankingContext(catalog, assets, now, role=role,
+                              complexity=core._opt_str(a, "complexity"), risk=core._opt_str(a, "risk"))
     providers = (assets or {}).get("providers") or []
     restored = {}
     floor = floors[tier]
@@ -77,7 +80,7 @@ def _select_manual_reset(core, a, catalog, assets, avail, tier, floors, now, max
         if not saw:
             continue
         usable, _, _ = core.rank_candidates(
-            offered, core.RankingContext(catalog, assets, now), floor=floor, floors=floors,
+            offered, ctx, floor=floor, floors=floors,
             max_effort=max_effort, exclude_coordinator=exclude_coordinator, order="discovery",
         )
         if usable:
@@ -332,7 +335,7 @@ def _select_available_implementer(core, a, catalog, assets, now, ap, assets_exis
     rt = core.reviewer_tier(tier, a.risk)
     pick, wait, *_ = core.choose_reviewer(
         catalog=catalog, assets=assets, avail=avail, floors=floors, rt=rt, now=now, impl_model=impl["model"], fail_on_low=bool(a.fail_on_low),
-        risk=a.risk, below_tier_mode=below_tier_mode, impl_effort=impl["effort"],
+        risk=a.risk, below_tier_mode=below_tier_mode, complexity=a.complexity, impl_effort=impl["effort"],
     )
     if pick:
         lines.extend(core._reviewer_lines(rt=rt, pick=pick, impl_model=impl["model"], floor=floors[rt], native_review=native_review))
@@ -483,10 +486,11 @@ def _eval_selection(core, a, catalog, assets, now, ap, assets_exists, record_fol
 
     rank_family = prefer_family or (None if a.ui else core._catalog_family(catalog, core._preference(assets, "implementer_family")))
     cands, notes, reasons = core.rank_candidates(
-        avail, core.RankingContext(catalog, assets, now), floor=floors[tier], floors=floors,
+        avail, core.RankingContext(catalog, assets, now, role=eff_role, complexity=complexity, risk=risk),
+        floor=floors[tier], floors=floors,
         ui_primary=bool(a.ui),
         prefer_family=rank_family,
-        fail_on_low=bool(a.fail_on_low), history=history, complexity=complexity, lines=lines, detail=detail,
+        fail_on_low=bool(a.fail_on_low), history=history, lines=lines, demote_handbacks=True, measured_cost=True, detail=detail,
     )
     detail(f"tier {tier} (>= {floors[tier]})")
     native_review = len(core._review_families(core._exposed_review_models(catalog, assets, core._review_discovery(a)))) == 1

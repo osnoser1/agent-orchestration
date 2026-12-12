@@ -524,6 +524,7 @@ _EXPORTS = (
     ("_ranking_module", "orch_ranking", (
         'EARLY_HANDBACK_WINDOW_HOURS',
         'RankingContext',
+        'bounded_adjustment',
         '_ranking_routes',
     ), (
         'rank_candidates',

@@ -1,9 +1,9 @@
 """Shared offer ranking, approval scope and implementer history."""
 
 import shlex
-from dataclasses import dataclass
-from functools import cache, cached_property, partial
-from typing import Callable, NamedTuple
+from dataclasses import KW_ONLY, dataclass, replace
+from functools import cache, partial
+from typing import NamedTuple
 
 
 EARLY_HANDBACK_LIMIT = 2
@@ -12,16 +12,15 @@ EARLY_HANDBACK_LIMIT = 2
 EARLY_HANDBACK_WINDOW_HOURS = 24
 
 
-@dataclass
+@dataclass(frozen=True)
 class RankingContext:
     catalog: dict
-    raw_assets: object
+    assets: object
     now: object
-    approval_scope: Callable | None = None
-
-    @cached_property
-    def assets(self):
-        return self.approval_scope(self.raw_assets) if self.approval_scope else self.raw_assets
+    _: KW_ONLY
+    role: str | None
+    complexity: str | None = None
+    risk: str | None = None
 
 
 class Adjustment(NamedTuple):
@@ -29,13 +28,15 @@ class Adjustment(NamedTuple):
     pacing: float
 
 
-def bounded_adjustment():
+def bounded_adjustment(row, ctx, *, role, complexity, risk, cost_class, pool):
+    """Reserve per-offer calibration and pacing inputs while both adjustments are neutral."""
     return Adjustment(calibration=0.0, pacing=0.0)
 
 
 def _ranking_context(core, catalog, assets, now, *, role, complexity, risk, notes):
-    scope = partial(core._approval_context, role=role, complexity=complexity, risk=risk, notes=notes)
-    return RankingContext(catalog, assets, now, scope)
+    ctx = RankingContext(catalog, assets, now, role=role, complexity=complexity, risk=risk)
+    scoped = core._approval_context(ctx.assets, role=ctx.role, complexity=ctx.complexity, risk=ctx.risk, notes=notes)
+    return replace(ctx, assets=scoped)
 
 
 def _precedence_key(core, row, manual_reset, pace_penalty, top_score, reset, *, ui_primary, prefer_family, tier_pacing):
@@ -74,8 +75,13 @@ def _ranking_history(core, a, ap):
 
 
 def rank_candidates(core, cands, ctx, *, floor, floors, order="precedence", ui_primary=False, prefer_family=None,
-                    task_floor=None, history=None, complexity=None, lines=None, detail=None, discovery=None, **eligibility):
+                    task_floor=None, history=None, lines=None, demote_handbacks=False, measured_cost=False,
+                    detail=None, discovery=None, **eligibility):
     """Rank offered pairs. The caller supplies its existing fallback and history policy."""
+    if history is not None and lines is None:
+        raise ValueError("ranking with history requires a lines list")
+    if history is None and (demote_handbacks or measured_cost):
+        raise ValueError("historical ranking requires history")
     catalog, assets, now = ctx.catalog, ctx.assets, ctx.now
     offers, notes, reasons = core._candidate_offers(
         catalog=catalog, assets=assets, now=now, available=cands, floor=floor, floors=floors,
@@ -90,6 +96,10 @@ def rank_candidates(core, cands, ctx, *, floor, floors, order="precedence", ui_p
             core, row, manual_reset, pace_penalty, top_score, reset,
             ui_primary=ui_primary, prefer_family=preferred, tier_pacing=tier_pacing,
         )
+        core.bounded_adjustment(
+            row, ctx, role=ctx.role, complexity=ctx.complexity, risk=ctx.risk, cost_class=row["model"]["cost"],
+            pool=core._pool_id(assets, row["provider"]),
+        )
         rows.append(row)
     _ranking_routes(rows)
     if discovery is not None:
@@ -100,20 +110,19 @@ def rank_candidates(core, cands, ctx, *, floor, floors, order="precedence", ui_p
         "provider": lambda row: (row["key"], row["provider"]),
         "discovery": None,
     }[order]
-    if history is None:
-        if key is not None:
-            rows.sort(key=key)
-    else:
+    if demote_handbacks:
+        lines.extend(_demote_handbacks(core, catalog, assets, now, history[1], rows, key))
+    elif key is not None:
+        rows.sort(key=key)
+    if measured_cost:
         path, ledger_rows = history
-        lines.extend(_demote_handbacks(core, catalog, assets, now, ledger_rows, rows, key))
-        if detail is not None:
-            _apply_measured_cost(core, catalog, assets, now, complexity, rows, lines, detail, path, ledger_rows)
+        _apply_measured_cost(core, catalog, assets, now, ctx.complexity, rows, lines, detail, path, ledger_rows)
     return rows, notes, reasons
 
 
 def candidates(core, *, catalog, assets, available, now, **options):
     """Expose candidates in discovery order to callers using the original query."""
-    return rank_candidates(core, available, RankingContext(catalog, assets, now), order="discovery", **options)
+    return rank_candidates(core, available, RankingContext(catalog, assets, now, role=None), order="discovery", **options)
 
 
 def _handback_rung(core, resolve, value):
@@ -240,5 +249,6 @@ def _apply_measured_cost(core, catalog, assets, now, complexity, rows, lines, de
         rows[:] = original
         lines.append(f"note: measured cost unavailable for ledger {path}; run orch.py ledger-check --ledger {shlex.quote(path)}")
     else:
-        for line in measured_lines:
-            detail(line)
+        if detail is not None:
+            for line in measured_lines:
+                detail(line)

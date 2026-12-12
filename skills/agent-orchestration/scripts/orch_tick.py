@@ -608,8 +608,10 @@ def rebalance_cmd(core, a):
         return 1
     floors = {**core.FLOORS, **overrides}
     pairs = sorted(offered | {pair for _, pair, _ in current})
+    # Rebalance compares pools across threads without task context or ledger history.
+    ctx = core.RankingContext(catalog, assets, core.get_now(core._opt_str(a, "now")), role=None)
     eligible, _, _ = core.rank_candidates(
-        pairs, core.RankingContext(catalog, assets, core.get_now(core._opt_str(a, "now"))),
+        pairs, ctx,
         floor=0, floors=floors, task_floor=floors["T3"], order="provider",
     )
     ranks = {c["pair"]: c["key"] for c in eligible}

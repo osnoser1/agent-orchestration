@@ -458,7 +458,7 @@ class MeasuredCostTest(unittest.TestCase):
                 self.assertEqual(self.select(), original)
                 self.assertEqual(self.cache_path().read_bytes(), expected_cache)
 
-    def launch(self):
+    def launch(self, *, full=True):
         spec = os.path.join(self.tmp.name, "task.launch.yaml")
         output = os.path.join(self.tmp.name, "payload.json")
         _write(os.path.join(self.tmp.name, "brief.md"), "GOAL: Implement the task.\n")
@@ -466,7 +466,7 @@ class MeasuredCostTest(unittest.TestCase):
                "rubric: {size: 1, uncertainty: 1, deps: 0, consequences: 0, verification: 0, coordination: 0}\n"
                "available: [first:gpt-6-2-sol, second:gpt-6-2-sol]\n")
         args = _Args(assets=self.assets, catalog=CATALOG_PATH, now="2026-11-20T21:00:00Z",
-                     no_probe=True, out=output, available=None, full=True)
+                     no_probe=True, out=output, available=None, full=full)
         args.spec = spec
         rc, out = _run(orch.launch_cmd, args)
         self.assertEqual(rc, 0, out)
@@ -474,13 +474,16 @@ class MeasuredCostTest(unittest.TestCase):
             return json.load(f)["modelSelection"]["instanceId"]
 
     def test_launch_matches_select_for_measured_cost_and_handbacks(self):
-        self.history()
-        self.assertIn("dispatch second/", self.select()[1])
-        self.assertEqual(self.launch(), "second")
-        rows = []
-        for i in range(2):
-            rows.append({"ts": "2026-11-20T20:00:00Z", "event": "complete", "repo": "example", "ref": f"h-{i}",
-                         "outcome": "incomplete", "effective": "first:gpt-6-2-sol@low", "run_id": f"run-{i}"})
-        self.write_rows(rows)
-        self.assertIn("dispatch second/", self.select()[1])
-        self.assertEqual(self.launch(), "second")
+        self.assertIn("dispatch first/", self.select()[1])
+        for name, setup, note in (
+            ("measured cost", self.history, "measured ranking decided by review rounds/item"),
+            ("handback demotion", lambda: self.write_rows(self.handbacks()), "note: demoted first:"),
+        ):
+            with self.subTest(history=name):
+                setup()
+                rc, out = self.select()
+                self.assertEqual(rc, 0, out)
+                self.assertIn(note, out)
+                self.assertIn("dispatch second/gpt-6-2-sol @ low", out)
+                for full in (False, True):
+                    self.assertEqual(self.launch(full=full), "second")

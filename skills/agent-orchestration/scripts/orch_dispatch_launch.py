@@ -542,7 +542,7 @@ def _select_launch_offer(core, a, catalog, assets, avail, now, parsed, role, out
     if role == "orchestrator":
         cand, same_rungs, switch_rung, notes, info = core._compute_orchestrator_ladder(
             catalog=catalog, assets=ctx.assets, avail=avail, floors=floors, coord=rubric["coordination"], now=now,
-            ladder_override=parsed["ladder"], max_escalations_override=parsed["caps"]["max_escalations"],
+            ladder_override=parsed["ladder"], max_escalations_override=parsed["caps"]["max_escalations"], ctx=ctx,
         )
         if info["rc"] != 0 or not cand:
             return _fail_non_dispatch(notes, f"select --role orchestrator --coordination {rubric['coordination']} --available {avail_arg}")
@@ -554,7 +554,7 @@ def _select_launch_offer(core, a, catalog, assets, avail, now, parsed, role, out
         cands, notes, _ = core.rank_candidates(
             avail, ctx, floor=floors[tier], floors=floors,
             prefer_family=family, history=core._ranking_history(a, core._opt_str(a, "assets") or core.def_assets()),
-            complexity=complexity, lines=pre_notes, detail=pre_notes.append if core._FULL else lambda _: None,
+            lines=pre_notes, demote_handbacks=True, measured_cost=True, detail=pre_notes.append if core._FULL else None,
         )
         if not cands or core._short_reset_target(
             catalog=catalog, assets=ctx.assets, avail=avail, meet=cands, pick=cands[0], tier=tier, floor=floors[tier],
@@ -575,7 +575,7 @@ def _select_launch_offer(core, a, catalog, assets, avail, now, parsed, role, out
         rev_pick, _, meet, notes, _ = core.choose_reviewer(
             catalog=catalog, assets=assets, avail=avail, floors=floors, rt=rev_rt, now=now, impl_model=rev_impl,
             fail_on_low=False, risk=risk, below_tier_mode=core._preference(assets, "below_tier") or "stage",
-            impl_below_tier=impl_baseline is None, impl_effort=impl_effort,
+            impl_below_tier=impl_baseline is None, impl_effort=impl_effort, complexity=complexity,
         )
         known = exposed is None or rev_impl in exposed
         impl_arg = parsed["implementer"] if exposed is None else rev_impl["id"] if known else "<implementing-model>"

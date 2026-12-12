@@ -51,12 +51,13 @@ def classify_cmd(core, a):
     return 0
 
 
-def _eval_explicit_ladder(core, *, ladder_items, catalog, assets, avail, tier, floor, floors, max_effort, now, fail_on_low=False):
+def _eval_explicit_ladder(core, *, ladder_items, catalog, assets, avail, tier, floor, floors, max_effort, now, fail_on_low=False, ctx=None):
     """Filter explicit `provider:model@effort` ladder entries with the shared offer filter and effort/floor checks."""
     resolve = core._catalog_model_resolver(catalog)
+    ctx = ctx or core.RankingContext(catalog, assets, now, role="orchestrator")
 
     usable, cnotes, _ = core.rank_candidates(
-        avail, core.RankingContext(catalog, assets, now), floor=0, floors=floors,
+        avail, ctx, floor=0, floors=floors,
         fail_on_low=fail_on_low, pick_top=True, max_effort=max_effort, exclude_coordinator=True, order="discovery",
     )
     by_pair = {c["pair"]: c for c in usable}
@@ -143,9 +144,10 @@ def _auto_ladder_rungs(core, cands, oprefs, floor, max_effort, switch_rung, extr
 
 def _compute_orchestrator_ladder(
     core,
-    catalog, assets, avail, floors, coord, now, fail_on_low=False, ladder_override=None, max_escalations_override=None
+    catalog, assets, avail, floors, coord, now, fail_on_low=False, ladder_override=None, max_escalations_override=None, *, ctx=None
 ):
     """Pure orchestrator ladder solver -> `(start_rung, same_rungs, switch_rung, notes, stop)`."""
+    ctx = ctx or core.RankingContext(catalog, assets, now, role="orchestrator")
     oprefs, pref_notes = core._orchestrator_prefs(assets)
     if ladder_override is not None:
         oprefs = {**oprefs, "ladder": ladder_override}
@@ -158,7 +160,7 @@ def _compute_orchestrator_ladder(
     if oprefs["ladder"] != "auto":
         surviving, exp_notes = _eval_explicit_ladder(
             core=core, ladder_items=oprefs["ladder"], catalog=catalog, assets=assets, avail=avail, tier=tier,
-            floor=floor, floors=floors, max_effort=max_effort, now=now, fail_on_low=fail_on_low,
+            floor=floor, floors=floors, max_effort=max_effort, now=now, fail_on_low=fail_on_low, ctx=ctx,
         )
         extra_notes.extend(exp_notes)
         if surviving:
@@ -170,7 +172,7 @@ def _compute_orchestrator_ladder(
 
     if not same_rungs:
         cands, notes, reasons = core.rank_candidates(
-            avail, core.RankingContext(catalog, assets, now), floor=floor, floors=floors,
+            avail, ctx, floor=floor, floors=floors,
             fail_on_low=fail_on_low, max_effort=max_effort, exclude_coordinator=True,
         )
         extra_notes.extend(notes)
@@ -250,9 +252,11 @@ def _eval_select_orchestrator(core, a, catalog, assets, avail, floors, now, ap=N
     ]
     ignored_line = f"note: ignored for --role orchestrator: {', '.join(ignored)}" if ignored else None
 
+    ctx = core.RankingContext(catalog, assets, now, role="orchestrator",
+                              complexity=core._opt_str(a, "complexity"), risk=core._opt_str(a, "risk"))
     _, same_rungs, switch_rung, extra_notes, info = _compute_orchestrator_ladder(
         core=core,
-        catalog=catalog, assets=assets, avail=avail, floors=floors, coord=coord, now=now, fail_on_low=fail_on_low
+        catalog=catalog, assets=assets, avail=avail, floors=floors, coord=coord, now=now, fail_on_low=fail_on_low, ctx=ctx,
     )
     tier, floor, stop_rc = info["tier"], info["floor"], info["rc"]
     if stop_rc != 0:
