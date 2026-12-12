@@ -296,15 +296,15 @@ def _tier_selection_lookup(core, module, ledger, assets, plans_dir, board, fallb
     return lookup
 
 
-def _tier_approvals(core, catalog, assets, providers, time, row, selection):
+def _tier_approvals(core, catalog, assets, providers, time, row, selection, historical_usage):
     context = {}
     if selection is not None:
         choices = {"role": core.VALID_ROLES, "complexity": tuple(core.TIER), "risk": tuple(core.TIER["standard"])}
         context = {field: value if (value := selection.get(field)) in valid else None for field, valid in choices.items()}
-        assets = core._approval_context(assets, **context)
+        assets = core._approval_context(assets, **context, historical_usage=historical_usage)
     tier = row["service_tier"]
     approved = [_fast_approved(core, catalog, assets, provider, time, tier) for provider in providers]
-    possible = None in context.values() and not any(approved) and any(
+    possible = selection is not None and not any(approved) and any(
         _fast_approved(core, catalog, assets, provider, time, tier, allow_unknown_context=True) for provider in providers
     )
     return approved, possible
@@ -322,6 +322,10 @@ def _tier_run_actions(core, rows, ledger, catalog, assets, now, *, active, plans
 
     selection_lookup = None
 
+    @lru_cache(maxsize=1)
+    def quota_usage():
+        return core._sibling_module("orch_outcomes").quota_usage_lookup(core, ledger)
+
     def approvals(row, observed, providers, time):
         nonlocal selection_lookup
         selection = None
@@ -329,7 +333,8 @@ def _tier_run_actions(core, rows, ledger, catalog, assets, now, *, active, plans
             if selection_lookup is None:
                 selection_lookup = _tier_selection_lookup(core, module, ledger, assets, plans_dir, board, repo)
             selection = selection_lookup(row, observed)
-        return _tier_approvals(core, catalog, assets, providers, time, row, selection)
+        start = module._stamp(row.get("tier_observed_at"))
+        return _tier_approvals(core, catalog, assets, providers, time, row, selection, lambda provider: quota_usage()(provider, start))
 
     actions, friction, affected = {}, {}, {}
     ambiguous = 0

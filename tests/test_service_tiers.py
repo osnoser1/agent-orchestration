@@ -124,6 +124,27 @@ class ServiceTierTests(unittest.TestCase):
                     self.assertEqual("switch worker-a to default" in out, denied, out)
                     self.assertEqual(len(self.rows("friction")), int(denied), out)
 
+    def test_run_audits_use_the_latest_headroom_before_start(self):
+        self.configure("providers: [{id: pool-a, used_percent: 90}]\n",
+                       "  approved_fast: [{target: pool-a, when: {min_headroom: 30}}]\n")
+        snapshot = self.snapshot(**{"worker-a": "running"})
+        sample = {"event": "quota-sample", "provider": "pool-a", "window": "weekly"}
+        usage = {"event": "usage", "tier_thread": "worker-a", "source": "t3", "provider": "pool-a",
+                 "service_tier": "fast", "tier_observed_at": START, "observed_at": NOW}
+        for used, ambiguous, denied in ((60, False, False), (80, False, True), (None, True, False)):
+            for command in (("tick", str(snapshot)), ("history", "--usage")):
+                with self.subTest(used=used, command=command[0]):
+                    rows = [{**sample, "ts": NOW, "used_percent": 90},
+                            {**sample, "ts": START, "used_percent": 90}, usage]
+                    if used is not None:
+                        rows.extend([{**sample, "ts": "2026-11-20T19:55:00Z", "used_percent": used},
+                                     {**sample, "ts": "2026-11-20T19:50:00Z", "used_percent": 95}])
+                    self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+                    out = self.cli(*command)
+                    self.assertEqual("ambiguous provider approval" in out, ambiguous, out)
+                    self.assertEqual([row["failure_class"] for row in self.rows("friction")],
+                                     ["unapproved-fast-tier"] if denied else [], out)
+
     def test_run_audits_do_not_borrow_another_roles_selection(self):
         self.configure("providers: [{id: pool-a}]\n",
                        "  approved_fast: [{target: pool-a, when: {role: [implementer]}}]\n")
@@ -362,3 +383,34 @@ available: [claudeAgent:claude-opus-5-5]
         self.cli("launch", str(spec), "--no-probe")
         payload = json.loads((self.root / "worker.payload.json").read_text(encoding="utf-8"))
         self.assertIn({"id": "fastMode", "value": True}, payload["modelSelection"]["options"])
+
+    def test_launch_and_select_apply_the_same_conditional_grants(self):
+        (self.root / "brief.md").write_text("GOAL: Review the example.\n", encoding="utf-8")
+        spec = self.root / "worker.launch.yaml"
+        spec.write_text("""version: 1
+role: implementer
+brief: brief.md
+rubric: {size: 2, uncertainty: 0, deps: 0, consequences: 0, verification: 0, coordination: 0}
+available: [claudeAgent:claude-opus-5-5]
+""", encoding="utf-8")
+        matching = "role: [implementer], complexity: [standard], risk: [low]"
+        for conditions, skipped in ((matching, None), (matching.replace("[low]", "[high]"), "risk low not in [high]")):
+            with self.subTest(conditions=conditions):
+                self.configure("providers: [{id: claudeAgent, service_tier: fast-when-approved}]\n",
+                               "  approved_fast:\n    - target: claudeAgent\n"
+                               f"      when: {{{conditions}}}\n")
+                selected = self.cli("select", "--role", "implementer", "--complexity", "standard", "--risk", "low",
+                                    "--available", "claudeAgent:claude-opus-5-5")
+                launched = self.cli("launch", str(spec), "--no-probe")
+                request = next(line.removeprefix("requested: ") for line in launched.splitlines()
+                               if line.startswith("requested: "))
+                candidate, tier = request.split(" ", 1)
+                provider, model_effort = candidate.split(":")
+                model, effort = model_effort.split("@")
+                self.assertIn(f"dispatch {provider}/{model} @ {effort} {tier}", selected)
+                self.assertIn("service_tier=fast" if skipped is None else "service_tier=default", request)
+                self.assertEqual("service_tier=fast" in selected, skipped is None, selected)
+                expected = [f"note: grant for claudeAgent skipped: {skipped}"] if skipped else []
+                for output in (selected, launched):
+                    self.assertEqual([line for line in output.splitlines() if line.startswith("note: grant ")],
+                                     expected, output)

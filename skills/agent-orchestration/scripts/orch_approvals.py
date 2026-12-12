@@ -282,7 +282,7 @@ def _refresh_next_reset(core, assets, entry, target, model, now, bind, observed)
     return entry, None
 
 
-def _approval_context(core, assets, *, role, complexity, risk, notes=None):
+def _approval_context(core, assets, *, role, complexity, risk, notes=None, historical_usage=None):
     if not any(isinstance(entry, dict) and "when" in entry
                for entries in _approval_lists(core, assets).values() if isinstance(entries, list)
                for entry in entries):
@@ -290,6 +290,7 @@ def _approval_context(core, assets, *, role, complexity, risk, notes=None):
     scoped = copy(assets) if hasattr(assets, "canonical_provider") else core._harness_config().effective_assets(assets, None)
     scoped.approval_context = {"role": role, "complexity": complexity, "risk": risk}
     scoped.approval_notes = notes
+    scoped.historical_usage = historical_usage
     return scoped
 
 
@@ -301,12 +302,18 @@ def _grant_mismatch(core, assets, when, provider, allow_unknown_context):
             return f"{field} {value or 'unknown'} not in [{', '.join(when[field])}]"
     if "min_headroom" in when:
         minimum = when["min_headroom"]
-        pool = core._provider_config(assets, provider)
-        readings = _reading_samples(core, assets, f"{pool['id']}:*", None) if pool else ()
-        used = [sample.get("used_percent") for _, sample in readings]
-        if not used or not all(map(_valid_percent, used)):
+        historical_usage = getattr(assets, "historical_usage", None)
+        if historical_usage is not None:
+            tightest = historical_usage(core._pool_id(assets, provider))
+            if tightest is None and allow_unknown_context:
+                return None
+        else:
+            pool = core._provider_config(assets, provider)
+            readings = _reading_samples(core, assets, f"{pool['id']}:*", None) if pool else ()
+            used = [sample.get("used_percent") for _, sample in readings]
+            tightest = max(used) if used and all(map(_valid_percent, used)) else None
+        if tightest is None:
             return f"min_headroom {minimum:g}% requires known quota usage"
-        tightest = max(used)
         if tightest + minimum > 100:
             return f"min_headroom {100 - tightest:g}% below {minimum:g}%"
     return None
