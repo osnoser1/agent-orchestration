@@ -16,13 +16,15 @@ Use a `--current` pair from discovery so the script can compare it against valid
 
 ### Early implementer handback
 
-Save the final report as text and run `orch.py handback --ref <item> --report <file>`. Add `--expect-pr` when the brief required a PR and `--candidates` with the pairs from selection to populate the escalation command. Use the selection's repo and ref. Bind each turn to its run ID using `orch.py log --event select --run-id <turn-id>` with the selection fields, or the [verified dispatch receipt](supervision.md#dispatch-receipt) with `--worker-run`. When the ledger cannot identify the turn, pass `--run-id` to `handback`; add `--effective` if the selection lacks the observed rung or it changed.
+Pass the adapter's raw text or JSON to `orch.py handback --ref <item> --report <file>`, or use `--report -` for stdin. Use the selection's repo and ref. Add `--expect-pr` when the brief required a PR.
+
+Add `--candidates` with the pairs from selection to populate the escalation command. Bind each turn to its run ID using `orch.py log --event select --run-id <turn-id>` with the selection fields, or the [verified dispatch receipt](supervision.md#dispatch-receipt) with `--worker-run`. When the ledger cannot identify the turn, pass `--run-id` to `handback`; add `--effective` if the selection lacks the observed rung or it changed.
 
 When you confirm that a design decision blocked a `STATUS: BLOCKED` turn, add `--design-block` when recording the report. This records `blocked-design`.
 
-Follow the final `action:`. For a blocked report, read the indicated line, resolve the blocker as needed, then continue or use the printed escalation command. Use the continuation's distinct run ID on the next report. Set `preferences.handback.auto_classify: false` to print the recording command for manual execution (default `true` records incomplete and blocked reports automatically when the receipt is unambiguous).
+Follow the final `action:`. Verify detected delivery when the header is missing. Ask the child for delivery when `DONE` lacks evidence for an expected PR. For a blocked report, read the indicated line, resolve the blocker as needed, then continue or use the printed escalation command. Use the continuation's distinct run ID on the next report. Set `preferences.handback.auto_classify: false` to print the recording command for manual execution (default `true` records incomplete and blocked reports automatically when the receipt is unambiguous).
 
-*Done when*: delivery evidence has gone to verification, or the handback is recorded and its continuation, escalation, or design decision is routed.
+*Done when*: delivery evidence has gone to verification, a missing delivery has been requested, the completed result has been reviewed, or the handback is recorded and its continuation, escalation, or design decision is routed.
 
 ### Early handback counts
 

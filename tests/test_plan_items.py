@@ -165,6 +165,105 @@ class PlanItems(PlanItemsFixture, unittest.TestCase):
         self.assertNotIn("skill updated", self.run_orch("board", "--mine", "owner-a"))
         self.assertEqual(json.loads(state.read_text())["owner-a"], version)
 
+    def test_board_acknowledgement_delivers_only_due_owner_questions(self):
+        self.plan.write_text(
+            HEADER + "- Owner thread: owner-a\n"
+            "| ID | Item | State | Needs owner | PR / issue |\n|---|---|---|---|---|\n"
+            "| first | First | pending | yes: When? | - |\n"
+            "| second | Second | pending | yes: Which? | - |\n"
+        )
+        version = re.search(r'(?m)^  version: "([^"]+)"', (ORCH.parent.parent / "SKILL.md").read_text())[1]
+        scoped = ("board", "--mine", "owner-a")
+        ack = (*scoped, "--ack-version", version)
+        state = self.plans / ".board-nudges.json"
+        state.write_text(json.dumps({"days": {"sample": "2026-11-20"}}))
+
+        self.assertIn("action: bring the 2 owner decision(s)", self.run_orch(*scoped))
+        self.assertEqual(self.run_orch(*ack).splitlines()[-1],
+                         "action: none; version acknowledged, 2 unchanged owner decision(s) already reported")
+        self.assertEqual(self.run_orch(*ack, now="2026-11-21T20:59:59Z").splitlines()[-1],
+                         "action: none; version acknowledged, 2 unchanged owner decision(s) already reported")
+        self.assertIn("action: bring the 2 owner decision(s)", self.run_orch(*ack, now="2026-11-21T21:00:00Z"))
+        self.assertEqual(json.loads(state.read_text())["days"], {"sample": "2026-11-20"})
+
+        self.plan.write_text(self.plan.read_text().replace("When?", "Where?"))
+        changed = self.run_orch(*ack, now="2026-11-21T21:00:01Z")
+        self.assertIn("action: bring the 1 owner decision(s)", changed)
+        self.assertIn("yes, Where?", changed)
+        self.assertNotIn("Which?", changed)
+        full = self.run_orch(*ack, "--full", now="2026-11-21T21:00:01Z")
+        self.assertIn("already reported: Which?", full)
+        self.assertEqual(full.splitlines()[-1],
+                         "action: none; version acknowledged, 2 unchanged owner decision(s) already reported")
+
+        self.plan.write_text(self.plan.read_text().replace("pending | yes: Which?", "blocked | yes: Which?"))
+        changed = self.run_orch(*ack, now="2026-11-21T21:00:02Z")
+        self.assertIn("action: bring the 1 owner decision(s)", changed)
+        self.assertIn("yes, Which?", changed)
+        self.assertNotIn("Where?", changed)
+
+        self.assets.write_text("preferences:\n  board:\n    owner_question_reminder_hours: 2\n")
+        self.assertIn("action: bring the 2 owner decision(s)", self.run_orch(*ack, now="2026-11-21T23:00:02Z"))
+
+    def _owner_question_board(self):
+        self.plan.write_text(
+            HEADER + "- Owner thread: owner-a\n"
+            "| ID | Item | State | Needs owner | PR / issue |\n|---|---|---|---|---|\n"
+            "| first | First | pending | yes: When? | - |\n"
+        )
+        version = re.search(r'(?m)^  version: "([^"]+)"', (ORCH.parent.parent / "SKILL.md").read_text())[1]
+        return ("board", "--mine", "owner-a", "--ack-version", version)
+
+    def test_board_delivers_reopened_question_without_an_intermediate_board(self):
+        board = self._owner_question_board()
+        self.assertIn("action: bring the 1 owner decision(s)", self.run_orch(*board))
+        self.run_orch("item", "sample", "first", "--state", "done", now="2026-11-20T21:01:00Z")
+        self.run_orch("item", "sample", "first", "--state", "pending", now="2026-11-20T21:02:00Z")
+        self.assertIn("action: bring the 1 owner decision(s)", self.run_orch(*board, now="2026-11-20T21:03:00Z"))
+        self.run_orch("decide", "sample", "first", "Tomorrow", now="2026-11-20T21:04:00Z")
+        self.run_orch("item", "sample", "first", "--needs-owner", "When?", now="2026-11-20T21:05:00Z")
+        self.assertIn("action: bring the 1 owner decision(s)", self.run_orch(*board, now="2026-11-20T21:06:00Z"))
+
+    def test_board_records_delivery_only_after_successful_publish(self):
+        board = self._owner_question_board()
+        bad_target = self.plans / "missing" / "board.json"
+        output = self.run_orch(*board, "--publish", bad_target, want=1)
+        self.assertIn(repr(str(bad_target)), output)
+        self.assertEqual(len(output.splitlines()), 1)
+        self.assertTrue(output.startswith("error: 1 problem(s); action:"))
+        self.assertFalse((self.plans / ".board-nudges.json").exists())
+
+        target = self.root / "board.json"
+        self.run_orch(*board, "--publish", target)
+        self.assertIn("action: bring the 1 owner decision(s)", json.loads(target.read_text())["decision"])
+        self.assertIn("1 unchanged owner decision(s) already reported", self.run_orch(*board))
+
+    def test_board_redelivers_a_question_recorded_in_the_future(self):
+        board = self._owner_question_board()
+        self.run_orch(*board, now="2026-11-21T21:00:00Z")
+        output = self.run_orch(*board, now="2026-11-20T21:00:00Z")
+        self.assertIn("action: bring the 1 owner decision(s)", output)
+
+    def test_board_falls_back_on_invalid_reminder_and_honors_repo_override(self):
+        board = self._owner_question_board()
+        self.assets.write_text("preferences:\n  board:\n    owner_question_reminder_hours: tomorrow\n")
+        self.assertIn("preferences.board.owner_question_reminder_hours", self.run_orch("check", want=1))
+        self.assertEqual(json.loads(self.run_orch("board", "--json"))["needs_owner"], 1)
+        self.assertIn("action: bring the 1 owner decision(s)", self.run_orch("board"))
+        self.assertIn("action: bring the 1 owner decision(s)", self.run_orch(*board))
+        self.assertIn("1 unchanged owner decision(s) already reported",
+                      self.run_orch(*board, now="2026-11-20T23:00:00Z"))
+
+        (self.root / "AGENTS.md").write_text('## Orchestration\n- Board: {"owner_question_reminder_hours": 2}\n')
+        self.assertIn("action: bring the 1 owner decision(s)",
+                      self.run_orch(*board, "--repo-dir", self.root, now="2026-11-20T23:00:00Z"))
+
+    def test_board_rejects_wrong_version_before_delivering_questions(self):
+        output = self.run_orch("board", "--mine", "owner-a", "--ack-version", "wrong", want=1)
+        self.assertEqual(len(output.splitlines()), 1)
+        self.assertTrue(output.startswith("action: cannot acknowledge 'wrong'"))
+        self.assertFalse((self.plans / ".board-nudges.json").exists())
+
     def test_board_auto_acknowledges_only_quiet_updates(self):
         skill = self.root / "skill"
         shutil.copytree(ORCH.parent.parent, skill)
