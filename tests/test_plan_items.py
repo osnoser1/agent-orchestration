@@ -230,7 +230,7 @@ class PlanItems(PlanItemsFixture, unittest.TestCase):
         output = self.run_orch(*board, "--publish", bad_target, want=1)
         self.assertIn(repr(str(bad_target)), output)
         self.assertEqual(len(output.splitlines()), 1)
-        self.assertTrue(output.startswith("action:"))
+        self.assertTrue(output.startswith("error: 1 problem(s); action:"))
         self.assertFalse((self.plans / ".board-nudges.json").exists())
 
         target = self.root / "board.json"

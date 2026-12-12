@@ -521,7 +521,8 @@ def _export_board(core, a, pdir, *, view, records, assets, ap, nudges, skipped, 
                 raise OSError("target overlaps plan state")
             core._atomic_text(target, rendered)
         except OSError:
-            core._action(f"restore plan access and pass a writable board --publish file (got {publish!r})")
+            print("error: 1 problem(s); action: restore plan access and pass a writable board --publish file"
+                  f" (got {core._shown(publish, 120)!r})")
             return 1
     if a.json:
         print(rendered, end="")
