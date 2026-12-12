@@ -314,7 +314,7 @@ class MergeUpdate(ReceiptFixture, unittest.TestCase):
         self.record("side-fix", side, "--delta-from", merge, "--resolves", "finding", base=base)
         self.git("checkout", "-q", "--detach", fixed)
         self.range = ["--base", base, "--head", fixed]
-        self.assertIn("orch.py review-round", self.land(risk="low", rc=3))
+        self.assertIn(f"--head {fixed} --delta-from {merge}", self.land(risk="low", rc=3))
 
         self.record("fix", fixed, "--delta-from", merge, "--resolves", "finding", base=base)
         self.cli("scope", "--repo", str(self.checkout), "--base", base, "--ref", self.ref,

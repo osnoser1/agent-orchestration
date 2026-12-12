@@ -736,9 +736,12 @@ def _landing_matched_review(
 def _landing_stale_review(core, a, repo_dir, rows, options, rebase_errors, repo, ref, rebase_author,
                           bound, base, head, last_range):
     merge_review = core._sibling_module("orch_merge_review")
-    prior = next((row for n, row in reversed(bound) if n not in rebase_errors
-                  and row["base"] == base and row.get("dirty") is False and core._review_commit(repo_dir, row.get("head"))
-                  and core._git(repo_dir, "--no-replace-objects", "merge-base", "--is-ancestor", row["head"], head)[0] == 0), None)
+    same_base = [row for n, row in reversed(bound) if n not in rebase_errors and row["base"] == base
+                 and row.get("dirty") is False and core._review_commit(repo_dir, row.get("head"))]
+    # Prefer the current branch's evidence. An amended head can still be reviewed against the previous tree.
+    prior = next((row for row in same_base
+                  if core._git(repo_dir, "--no-replace-objects", "merge-base", "--is-ancestor", row["head"], head)[0] == 0),
+                 same_base[0] if same_base else None)
     if prior:
         print(f"review evidence: stale {base}..{prior['head']}")
         resolves = core._review_deltas._pending_delta_findings(
