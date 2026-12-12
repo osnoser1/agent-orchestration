@@ -77,6 +77,8 @@ Run `python3 tools/repo.py check --base origin/main` and the other checks in [AG
 
 Run `python3 tools/repo.py perf` and include its summary in the PR. Run `repo.py perf --suite` for test timings. It reports unweighted discovered tests and warns above 20; override that threshold with `--missing-weight-warning N`. To refresh the CPU weights used to balance CI shards, run `python3 -I tools/performance.py --record-weights` from the repository root and review the resulting `tools/suite-weights.json`.
 
+The performance guard includes a 200,000-row selection fixture with a warmed archive cache. For local debugging, run `AO_LEDGER_CACHE=0 orch.py select …` with your usual selection arguments to bypass reads and writes of the archive cache. By default, selection stores archive summaries in `<ledger-path>.selection-cache.json` next to the ledger and scans the active file each time.
+
 Run `repo.py lint` for Ruff and repository lint rules. Add `--base origin/main` to reject relaxed lint settings and report new duplicate top-level names. Run `repo.py lint --update-baseline` after shrinking an oversized file. When deleting an excepted file, remove its entries from `tools/lint-limits.json` and `ruff.toml`.
 
 Use `repo.py behaviour` for offline behavior probes and `repo.py conformance` for harness evidence. Run `repo.py golden-diff` when snapshots change. Update the [route map](tools/workflow-load.json) when a reading route changes and compare it with `repo.py load --full`.

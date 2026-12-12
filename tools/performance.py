@@ -37,15 +37,19 @@ def suite_cpu():
 
 NOW = "2026-11-20T21:00:00Z"
 AVAILABLE = "codex:gpt-6.2-sol,claudeAgent:claude-opus-5-5"
+LARGE_LEDGER_SELECT = "select (large ledger)"
+LARGE_LEDGER_BUDGET_MS = 300
 
 
 def commands():
-    """Commands with a fresh fixture copy per call and a fixed clock."""
+    """Commands with a fixed clock and fresh fixtures apart from the warmed ledger."""
     clock = ["--now", NOW]
     assets = ["--assets", "quota.yaml"]
+    select = ["select", "--complexity", "standard", "--risk", "low", "--available", AVAILABLE, *assets, *clock]
     return {
         "--help": ["--help"],
-        "select": ["select", "--complexity", "standard", "--risk", "low", "--available", AVAILABLE, *assets, *clock],
+        "select": select,
+        LARGE_LEDGER_SELECT: select,
         "board": ["board", "--plans-dir", ".", *assets, *clock],
         "item": ["item", "plan-items.md", "B", "--state", "queued", *clock],
         "item sync": ["item", "sync", "plan-items.md", *clock],
@@ -69,22 +73,44 @@ def measure_sample(orch, inputs, name, argv):
         shutil.copytree(inputs, work)
         for path in work.glob("*.md"):
             os.utime(path, (1795204800, 1795204800))
-        home = str(Path(tmp) / "home")
-        env = {
-            "HOME": home, "USERPROFILE": home, "XDG_CONFIG_HOME": home,
-            "AGENT_ORCHESTRATION_ASSETS": str(work / "quota.yaml"),
-            "CLAUDE_CONFIG_DIR": home, "CODEX_HOME": home, "LANG": "C.UTF-8", "NO_COLOR": "1",
-            # No forge/probe executables, shared Git config, or credentials.
-            "PATH": "", "GIT_CONFIG_NOSYSTEM": "1",
-        }
-        started = perf_counter()
-        done = subprocess.run([sys.executable, "-I", str(orch), *argv], cwd=work, env=env,
-                              capture_output=True, timeout=30)
-        elapsed = (perf_counter() - started) * 1000
-        if done.returncode:
-            detail = (done.stderr or done.stdout).decode(errors="replace").strip().splitlines()
-            raise ValueError(f"{name} exited {done.returncode}: {(detail or ['no output'])[-1][:180]}")
-        return elapsed
+        return measure_cli(orch, work, Path(tmp) / "home", name, argv)
+
+
+def measure_cli(orch, work, home, name, argv):
+    home = str(home)
+    env = {
+        "HOME": home, "USERPROFILE": home, "XDG_CONFIG_HOME": home,
+        "AGENT_ORCHESTRATION_ASSETS": str(work / "quota.yaml"),
+        "CLAUDE_CONFIG_DIR": home, "CODEX_HOME": home, "LANG": "C.UTF-8", "NO_COLOR": "1",
+        # No forge/probe executables, shared Git config, or credentials.
+        "PATH": "", "GIT_CONFIG_NOSYSTEM": "1",
+    }
+    started = perf_counter()
+    done = subprocess.run([sys.executable, "-I", str(orch), *argv], cwd=work, env=env,
+                          capture_output=True, timeout=30)
+    elapsed = (perf_counter() - started) * 1000
+    if done.returncode:
+        detail = (done.stderr or done.stdout).decode(errors="replace").strip().splitlines()
+        raise ValueError(f"{name} exited {done.returncode}: {(detail or ['no output'])[-1][:180]}")
+    return elapsed
+
+
+def write_large_ledger(root):
+    """Create a 200k-row ledger with mature-history proportions and an active tail."""
+    root.mkdir()
+    (root / "quota.yaml").write_text("preferences: {}\n", encoding="utf-8")
+    usage = json.dumps({"event": "usage", "role": "implementer", "details": "x" * 750}) + "\n"
+    for segment, attempts in (("ledger.jsonl.archive-0000000000000001", 960), ("ledger.jsonl", 40)):
+        with (root / segment).open("w", encoding="utf-8") as stream:
+            for item in range(attempts):
+                stream.write(usage * 197)
+                common = {"ref": f"item-{item}", "repo": "example", "ts": NOW}
+                for row in (
+                    {"event": "select", "provider": "codex", "model": "gpt-6.2-sol", "effort": "low", "complexity": "standard"},
+                    {"event": "review-round", "run_id": f"review-{item}"},
+                    {"event": "complete", "outcome": "ok"},
+                ):
+                    stream.write(json.dumps({**common, **row}) + "\n")
 
 
 def measure(root, runs, base=None, *, sample=measure_sample):
@@ -92,13 +118,22 @@ def measure(root, runs, base=None, *, sample=measure_sample):
     inputs = root / "tests/fixtures/golden/input"
     trees = [base, root] if base is not None else [root]
     samples = {tree: {name: [] for name in matrix} for tree in trees}
-    for round_index in range(runs + 1):
-        order = trees if round_index % 2 == 0 else trees[::-1]
-        for name, argv in matrix.items():
-            for tree in order:
-                elapsed = sample(tree / ENTRY, inputs, name, argv)
-                if round_index:
-                    samples[tree][name].append(elapsed)
+    with tempfile.TemporaryDirectory(prefix="ao-perf-ledger-") as tmp:
+        large_work = {tree: Path(tmp) / str(i) for i, tree in enumerate(trees)}
+        if LARGE_LEDGER_SELECT in matrix:
+            for work in large_work.values():
+                write_large_ledger(work)
+        for round_index in range(runs + 1):
+            order = trees if round_index % 2 == 0 else trees[::-1]
+            for name, argv in matrix.items():
+                for tree in order:
+                    if name == LARGE_LEDGER_SELECT:
+                        work = large_work[tree]
+                        elapsed = measure_cli(tree / ENTRY, work, work / "home", name, argv)
+                    else:
+                        elapsed = sample(tree / ENTRY, inputs, name, argv)
+                    if round_index:
+                        samples[tree][name].append(elapsed)
     medians = {tree: {name: round(statistics.median(values), 1) for name, values in rows.items()}
                for tree, rows in samples.items()}
     return medians[root], medians.get(base)
@@ -136,11 +171,15 @@ def load_baseline(path):
     return baseline
 
 
+def command_budget(name, absolute):
+    return LARGE_LEDGER_BUDGET_MS if name == LARGE_LEDGER_SELECT else absolute
+
+
 def compare(measured, baseline, tolerance, absolute, out, *, noise=0):
     failed = False
     for name, value in measured.items():
         reference = baseline[name]
-        limit = min(reference + max(reference * tolerance / 100, noise), absolute)
+        limit = min(reference + max(reference * tolerance / 100, noise), command_budget(name, absolute))
         slower = value > limit
         failed |= slower
         out(f"{name}: {value:.1f} ms (baseline {reference:.1f}, limit {limit:.1f}) {'FAIL' if slower else 'ok'}")
@@ -199,7 +238,7 @@ def run(args, out, *, benchmark=measure, suite=None):
         path = root / (args.baseline or "tools/perf-baseline.json")
         if args.record_baseline:
             measured, _ = benchmark(root, args.runs)
-            if any(value > args.absolute_ms for value in measured.values()):
+            if any(value > command_budget(name, args.absolute_ms) for name, value in measured.items()):
                 compare(measured, measured, 0, args.absolute_ms, out)
                 out("action: reduce latency below the absolute budget before recording the baseline")
                 return 1

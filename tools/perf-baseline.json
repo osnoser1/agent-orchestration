@@ -1,6 +1,7 @@
 {
   "--help": 31.3,
   "select": 33.3,
+  "select (large ledger)": 90.0,
   "board": 32.3,
   "item": 32.9,
   "item sync": 32.0,

@@ -3,6 +3,7 @@
 import os
 import shlex
 from copy import copy
+from functools import cache, partial
 
 
 DEFAULT_SELECT_ROLE = "implementer"
@@ -151,6 +152,9 @@ def _eval_select(core, a, record_followups=True, manual_reset=False, assets_over
     limits = core._sibling_module("orch_instance_limits") if instance_limits else None
     caps = limits.capped_instances(core, a, assets, ap, now) if limits else {}
 
+    path = core._opt_str(a, "ledger") or core.def_ledger(ap)
+    ledger_rows = cache(partial(_ranking_rows, core, path))
+
     def evaluate(snapshot, record):
         def pick(args, persist):
             role = core._opt_str(args, "role") or ("reviewer" if core._opt_str(args, "implementer") else DEFAULT_SELECT_ROLE)
@@ -160,7 +164,7 @@ def _eval_select(core, a, record_followups=True, manual_reset=False, assets_over
             )
             result = _eval_selection(
                 core=core, a=args, catalog=catalog, assets=scoped, now=now, ap=ap, assets_exists=assets_exists,
-                record_followups=persist, manual_reset=manual_reset,
+                record_followups=persist, manual_reset=manual_reset, ledger_rows=ledger_rows,
             )
             result["lines"].extend(core._capped(notes))
             return result
@@ -240,9 +244,9 @@ def _handback_rung(core, resolve, value):
     return None
 
 
-def _handback_runs(core, path, resolve, now, hours, outcomes):
+def _handback_runs(core, rows, resolve, now, hours, outcomes):
     latest = {}
-    for _, row in core._ledger_entries(path):
+    for _, row in rows:
         if (row.get("event") != "complete" or core._entry_role(row) != "implementer"
                 or row.get("outcome") not in core.HANDBACK_OUTCOMES):
             continue
@@ -269,7 +273,7 @@ def scoped_handback_count(core, path, resolve, now, hours, *, assets, limit, eff
     if not limit:
         return 0
     rung = _handback_rung(core, resolve, effective)
-    runs = _handback_runs(core, path, resolve, now, hours, _counted_outcomes(core, assets)).get(rung, ())
+    runs = _handback_runs(core, core._ledger_entries(path), resolve, now, hours, _counted_outcomes(core, assets)).get(rung, ())
     if handback_limit_reached(len(runs), limit):
         provider, model, effort = rung
         print(f"advisory: select would demote {provider}:{model}@{effort} ({len(runs)} early handbacks in {hours}h)")
@@ -292,10 +296,10 @@ def handback_continuation(count, limit):
     return f"continue ({count} of {limit})" if limit > 1 else "continue"
 
 
-def _rank_handbacks(core, a, catalog, assets, ap, now):
+def _rank_handbacks(core, catalog, assets, now, ledger_rows):
     limit, hours = early_handback_settings(core, assets)
     counts = (
-        _handback_runs(core, core._opt_str(a, "ledger") or core.def_ledger(ap),
+        _handback_runs(core, ledger_rows(),
                        core._catalog_model_resolver(catalog), now, hours, _counted_outcomes(core, assets))
         if limit else {}
     )
@@ -315,14 +319,14 @@ def _rank_handbacks(core, a, catalog, assets, ap, now):
     return rank
 
 
-def _rank_measured_cost(core, a, catalog, assets, ap, now, complexity, rows, detail):
+def _rank_measured_cost(core, catalog, assets, now, complexity, rows, detail, ledger_rows):
     enabled = core._process_option({}, "enabled", core._preference(assets, "select.measured_cost.enabled"), True, core._BOOL)
     if not enabled:
         return
     minimum = core._process_option({}, "min_items", core._preference(assets, "select.measured_cost.min_items"), 5)
     days = core._process_option({}, "window_days", core._preference(assets, "select.measured_cost.window_days"), 30)
     stats = core._sibling_module("orch_ledger_reports").measured_costs(
-        core, core._opt_str(a, "ledger") or core.def_ledger(ap), catalog, complexity, now, days, core._repo_aliases(assets),
+        core, ledger_rows(), catalog, complexity, now, days, core._repo_aliases(assets),
     )
     groups = {}
     for i, row in enumerate(rows):
@@ -351,15 +355,21 @@ def _rank_measured_cost(core, a, catalog, assets, ap, now, complexity, rows, det
             rows[i] = row
 
 
-def _rank_implementers(core, a, catalog, assets, ap, now, complexity, rows, lines, detail):
-    rank = _rank_handbacks(core=core, a=a, catalog=catalog, assets=assets, ap=ap, now=now)
+def _ranking_rows(core, path):
+    return core._sibling_module("orch_selection_history").ranking_rows(core, path)
+
+
+def _rank_implementers(core, a, catalog, assets, ap, now, complexity, rows, lines, detail, ledger_rows=None):
+    path = core._opt_str(a, "ledger") or core.def_ledger(ap)
+    if ledger_rows is None:
+        ledger_rows = cache(partial(_ranking_rows, core, path))
+    rank = _rank_handbacks(core, catalog, assets, now, ledger_rows)
     lines.extend(rank(rows, lambda row: row["key"]))
     original, measured_lines = list(rows), []
     try:
-        _rank_measured_cost(core, a, catalog, assets, ap, now, complexity, rows, measured_lines.append)
+        _rank_measured_cost(core, catalog, assets, now, complexity, rows, measured_lines.append, ledger_rows)
     except Exception:  # Selection remains usable if optional historical measurements fail.
         rows[:] = original
-        path = core._opt_str(a, "ledger") or core.def_ledger(ap)
         lines.append(f"note: measured cost unavailable for ledger {path}; run orch.py ledger-check --ledger {shlex.quote(path)}")
     else:
         for line in measured_lines:
@@ -504,7 +514,7 @@ def _select_available_implementer(core, a, catalog, assets, now, ap, assets_exis
     }
 
 
-def _eval_selection(core, a, catalog, assets, now, ap, assets_exists, record_followups, manual_reset):
+def _eval_selection(core, a, catalog, assets, now, ap, assets_exists, record_followups, manual_reset, ledger_rows):
     lines = []
     detail = lambda s: lines.append(s) if core._FULL else None
     if assets is None:
@@ -629,7 +639,7 @@ def _eval_selection(core, a, catalog, assets, now, ap, assets_exists, record_fol
         prefer_family=rank_family,
         fail_on_low=bool(a.fail_on_low),
     )
-    rank = _rank_implementers(core, a, catalog, assets, ap, now, complexity, cands, lines, detail)
+    rank = _rank_implementers(core, a, catalog, assets, ap, now, complexity, cands, lines, detail, ledger_rows)
     detail(f"tier {tier} (>= {floors[tier]})")
     native_review = len(core._review_families(core._exposed_review_models(catalog, assets, core._review_discovery(a)))) == 1
     if not cands:
