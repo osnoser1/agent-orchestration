@@ -64,6 +64,9 @@ class Attempt:
     initial_run: str | None = None
     order: int = -1
     activity: datetime | None = None
+    item: tuple | None = None
+    evidence_at: datetime | None = None
+    version_at: datetime | None = None
 
     def rung(self):
         return self.provider, self.model, self.effort
@@ -110,7 +113,7 @@ def _selection_pairs(core, aliases, rows):
         bound_pos, bound, item, worker = bindings[key]
         ref = core._ledger_ref_key(receipt.get("ref"))
         if pos < bound_pos and (not ref or ref == item[1]):
-            pairs[pos] = {**receipt, **bound, "ts": receipt.get("ts"), "event": "select-receipt"}
+            pairs[pos] = {**receipt, **bound, "ts": receipt.get("ts"), "binding_ts": bound.get("ts"), "event": "select-receipt"}
             bound_workers.add((item, worker))
     for pos, item, worker in selections:
         if (item, worker) in bound_workers:
@@ -184,7 +187,7 @@ class Evidence:
             self.by_run[item, run].append(attempt)
 
     def open(self, item, rung, stamp, *, started=False):
-        attempt = Attempt(*rung, start=stamp if started else None, order=len(self.attempts), activity=stamp)
+        attempt = Attempt(*rung, start=stamp if started else None, order=len(self.attempts), activity=stamp, item=item)
         self.attempts.append(attempt)
         self.by_item[item][rung] = attempt
         return attempt
@@ -212,13 +215,13 @@ class Evidence:
             if core._entry_role(row) != "implementer" or rung[1] is None:
                 return
             if event != "dispatch-check" or row.get("result") == "ok":
-                self.record_start(item, row, rung, run, stamp)
+                self.record_start(core, item, row, rung, run, stamp)
         elif event == "complete":
             self.record_complete(core, item, row, rung, run, stamp)
         elif event in ("escalate", "friction", "stalled-tick"):
             self.record_signal(core, item, row, rung, run, stamp)
 
-    def record_start(self, item, row, rung, run, stamp):
+    def record_start(self, core, item, row, rung, run, stamp):
         event = row["event"]
         receipt = run if event == "select-receipt" else None
         worker = _text(row, "worker_run") or (None if receipt else run)
@@ -226,6 +229,12 @@ class Evidence:
         if attempt is None or not self.active(attempt, stamp):
             attempt = self.current(item, rung, stamp, active_only=True) or self.open(item, rung, stamp, started=True)
         self.enrich(item, attempt, rung, row)
+        binding_ts = row.get("binding_ts")
+        binding = core._ts({"ts": binding_ts}) if binding_ts else None
+        if binding:
+            attempt.evidence_at = max(attempt.evidence_at or binding, binding)
+        if _text(row, "executed_model") and row.get("verified") is not False:
+            attempt.version_at = attempt.version_at or binding or stamp
         if receipt:
             attempt.selection = receipt
             self.by_run[item, receipt].append(attempt)
@@ -281,6 +290,7 @@ class Evidence:
         active = self.active(attempt, stamp)
         if active:
             attempt.activity = stamp
+        attempt.evidence_at = max(attempt.evidence_at or stamp, stamp)
         if escalated:
             attempt.escalations.append(_outcome_identity(core, self.canonical, {"rung": row.get("to")}))
             attempt.rework |= row.get("cause") == "rework"

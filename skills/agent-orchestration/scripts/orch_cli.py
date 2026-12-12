@@ -390,6 +390,8 @@ def build_parser(core):
         usage = (
             f"orch.py log [options] [--event {'|'.join(core.LOG_EVENTS)}] [--handback] [--category SLUG --severity P0-P3 --note TEXT [--issue REF | --unlinked]] [--phase start [--if-due [--closed-issue REF]] | --claim ID [--defer-rows N,...]] [--ui] [--surface {'|'.join(core.VALID_SURFACES)}] [--surface-rule RULE] [--service-tier {'|'.join(core.SERVICE_TIERS)}] [--repo NAME] [--repo-dir DIR] [--assets F] [--catalog F] [--ledger F] [--now ISO] [--full]"
             if n == "log"
+            else "orch.py history [options] [--ledger FILE]"
+            if n == "history"
             else "orch.py launch <spec> [options]"
             if n == "launch"
             else "orch.py defer [options] [--assets F] [--catalog F] [--now ISO]"

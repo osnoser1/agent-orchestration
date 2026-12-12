@@ -31,15 +31,27 @@ def _receipt_rung(core, candidate):
     return f"{candidate['provider']}:{core._harness_mid(candidate)}@{candidate['effort']}"
 
 
-def _candidate_details(core, result):
+def _candidate_details(core, result, role):
     chosen = result["candidate"]
     candidates = result.get("candidates", result.get("same_rungs", ()))
     scores = {}
+    replay = {}
+    ranking = core._sibling_module("orch_ranking")
+    if role == "implementer" and candidates and all("base_pacing" in row for row in candidates):
+        ranked = sorted(candidates, key=lambda row: row["key"][ranking._POLICY_PREFIX + 1:])
+        replay = {id(row): i for i, row in enumerate(ranked)}
     for row in (chosen, *candidates, result.get("switch_rung")):
         if row is not None:
             detail = {"capability": row["score"]}
             if "measured_cost" in row:
                 detail["measured_cost"] = list(row["measured_cost"])
+            if id(row) in replay:
+                detail["calibration_replay"] = {
+                    "hard": [int(row.get("handback_demoted", False)), *row["key"][:ranking._POLICY_PREFIX]],
+                    "tail": replay[id(row)],
+                    "pacing": row["base_pacing"],
+                    "emergency": row["emergency"],
+                }
             scores.setdefault(_receipt_rung(core, row), detail)
     return list(scores), scores
 
@@ -47,9 +59,9 @@ def _candidate_details(core, result):
 def record(core, a, gate, result, run_id, rubric):
     candidate = result["candidate"]
     rung = _receipt_rung(core, candidate)
-    candidates, scores = _candidate_details(core, result)
     repo = core._log_repo(a, core._repo_aliases(gate.assets))
     role = core._opt_str(a, "role") or ("reviewer" if core._opt_str(a, "implementer") else core.DEFAULT_SELECT_ROLE)
+    candidates, scores = _candidate_details(core, result, role)
     row = {
         "event": "select-receipt", "ts": gate.now.isoformat(timespec="seconds"),
         "repo": repo, "ref": core._ledger_ref_key(core._opt_str(a, "ref")), "run_id": run_id,

@@ -26,6 +26,17 @@ preferences:
     reset_drop_margin: 20  # percentage points below the first probe reading
   selection:
     receipt_ttl_hours: 24  # lifetime of an unconfirmed selection receipt
+    calibration: advisory  # off | advisory | auto | on
+    calibration_prior_weight: 10
+    calibration_half_life_days: 30
+    calibration_scale_per_pct: 0.20
+    calibration_max_points: 5
+    tie_margin: 1
+    total_max_points: 7
+    min_coverage: 0.60
+    calibration_cross_cost: surcharge  # surcharge | never | free
+    calibration_emergency_surcharge: 2
+    calibration_exclude: []
   dispatch:
     verify: check  # check | off
   usage:
