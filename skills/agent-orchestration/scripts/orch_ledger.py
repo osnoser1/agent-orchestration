@@ -107,7 +107,7 @@ _QUOTA_SAMPLE_TAIL_BYTES = 256 * 1024
 
 
 def _quota_scope(row):
-    return row.get("provider"), row.get("group"), row.get("window")
+    return row.get("provider"), row.get("group"), row.get("window"), row.get("informational") is True
 
 
 def _latest_quota_samples(core, path, scopes):
@@ -131,7 +131,7 @@ def _latest_quota_samples(core, path, scopes):
         if not isinstance(row, dict) or row.get("event") != "quota-sample":
             continue
         key = _quota_scope(row)
-        if not all(isinstance(part, str) or part is None for part in key):
+        if not all(isinstance(part, str) or part is None for part in key[:3]):
             continue
         if key in scopes and core._dispatch_quota_module._window_usage(row) is not None and (stamp := _ts(row)):
             latest[key] = stamp, row

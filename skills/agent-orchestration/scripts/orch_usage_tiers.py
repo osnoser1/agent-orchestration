@@ -372,7 +372,8 @@ def _tier_run_actions(core, rows, ledger, catalog, assets, now, *, active, plans
             entry["ref"] = core._clean_ref(ref)
         friction[key] = entry
     if ambiguous:
-        print(f"note: {ambiguous} fast run(s) have ambiguous provider approval")
+        print(f"note: {ambiguous} fast run(s) have ambiguous provider approval; run orch.py probe before dispatch "
+              "and record the provider and selection context with orch.py log")
     new = set()
     if friction:
         try:
