@@ -1,5 +1,9 @@
 # Orchestrator changelog
 
+## 0.81.0
+
+- Separate transient model capacity failures from quota exhaustion with configurable per-model backoff.
+
 ## 0.80.0
 
 - Add bounded advisory calibration for implementer selection and launch, with an opt-in evidence ranking and a snapshot discount.
