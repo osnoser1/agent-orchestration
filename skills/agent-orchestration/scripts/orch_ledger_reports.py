@@ -616,14 +616,14 @@ def _measured_finish(core, row, attempt, rung, complexity, now, window_days):
     return attempt["rung"], len(attempt["rounds"]), row["outcome"] == "rework"
 
 
-def measured_costs(core, path, catalog, complexity, now, window_days, aliases=None):
+def measured_costs(core, rows, catalog, complexity, now, window_days, aliases=None):
     """Aggregate finished implementer attempts and their review work by exact rung."""
     resolve = core._catalog_model_resolver(catalog)
     active, finished, away = {}, {}, {}
 
     rung = lambda row: _measured_rung(core, resolve, row)  # noqa: E731
 
-    for _, row in core._ledger_entries(path):
+    for position, row in rows:
         ref = core._ledger_ref_key(row.get("ref"))
         if not ref:
             continue
@@ -639,7 +639,7 @@ def measured_costs(core, path, catalog, complexity, now, window_days, aliases=No
             run_id = row.get("run_id")
             if not isinstance(run_id, str):
                 continue
-            active[key]["rounds"].add(run_id or _)
+            active[key]["rounds"].add(run_id or position)
         elif key in active and event == "escalate" and role == "implementer":
             attempt = active[key]
             stamp = core._ts(row)

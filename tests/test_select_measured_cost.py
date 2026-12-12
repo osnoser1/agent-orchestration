@@ -1,5 +1,6 @@
 import json
 import os
+from pathlib import Path
 import tempfile
 import unittest
 from unittest import mock
@@ -181,6 +182,100 @@ class MeasuredCostTest(unittest.TestCase):
         out = self.select()[1]
         self.assertIn("dispatch first/", out)
         self.assertIn("measured ranking decided by review rounds/item: third:", out)
+
+    def archive(self, number):
+        return Path(f"{self.ledger}.archive-{number:016d}")
+
+    def cache_path(self):
+        return Path(self.ledger + ".selection-cache.json")
+
+    def append_rows(self, path, rows):
+        with open(path, "a", encoding="utf-8") as stream:
+            stream.writelines(json.dumps(row) + "\n" for row in rows)
+
+    def handbacks(self):
+        return [
+            {"event": "complete", "ts": "2026-11-20T20:00:00Z", "repo": "example", "ref": f"h-{i}",
+             "run_id": f"run-{i}", "outcome": "incomplete", "effective": "first:gpt-6-2-sol@low"}
+            for i in range(2)
+        ]
+
+    def test_cached_and_uncached_selection_match_across_rotation(self):
+        self.history()
+        rows = self.read_rows()
+        # Carry one attempt across both archives and the active tail, including duplicate
+        # review IDs, blank review IDs and a completion that changes the effective rung.
+        rows[2]["run_id"] = ""
+        rows.insert(3, {**rows[1]})
+        rows.insert(4, {**rows[2]})
+        rows[5]["effective"] = "first:gpt-6-2-sol@low"
+        self.append_rows(self.archive(1), [*self.handbacks()[:1], *rows[:2]])
+        self.append_rows(self.archive(2), rows[2:4])
+        self.write_rows([*rows[4:], *self.handbacks()[1:]])
+        with self.archive(2).open("ab") as stream:
+            stream.write(br'{"event":"us\u0061ge","run_id":"discard"}' + b"\r\n")
+            stream.write(br'{"event":"review-\u0072ound","repo":"example","ref":"first-0","run_id":"escaped"}' + b"\r\n")
+        history = orch._sibling_module("orch_selection_history")
+        with mock.patch.object(history, "ranking_rows", side_effect=lambda core, path: list(core._ledger_entries(path))):
+            original = self.select()
+        self.assertIn("demoted first:", original[1])
+        self.assertIn("review rounds/item 2.40", original[1])
+        with mock.patch.dict(os.environ, AO_LEDGER_CACHE="0"):
+            self.assertEqual(self.select(), original)
+            self.assertFalse(self.cache_path().exists())
+        with mock.patch.dict(os.environ, AO_LEDGER_CACHE="1"):
+            with mock.patch.object(history, "_summarize", wraps=history._summarize) as scan:
+                self.assertEqual(self.select(), original)
+                self.assertEqual(scan.call_count, 3)
+                scan.reset_mock()
+                self.assertEqual(self.select(), original)
+                scan.assert_called_once()
+                self.assertEqual(scan.call_args.args[1].name, self.ledger)
+                scan.reset_mock()
+                cached = self.cache_path().read_bytes()
+                with mock.patch.dict(os.environ, AO_LEDGER_CACHE="0"):
+                    self.assertEqual(self.select(), original)
+                self.assertEqual(scan.call_count, 3)
+                self.assertEqual(self.cache_path().read_bytes(), cached)
+
+    def test_cache_invalidates_new_archive_changed_size_and_replaced_inode(self):
+        archive = self.archive(1)
+        self.append_rows(archive, self.handbacks()[:1])
+        self.assertIn("dispatch first/", self.select()[1])
+        self.append_rows(self.archive(2), self.handbacks()[1:])
+        self.assertIn("dispatch second/", self.select()[1])
+
+        self.append_rows(archive, [{**self.handbacks()[0], "outcome": "blocked-design"}])
+        self.assertIn("dispatch first/", self.select()[1])
+
+        replaced = archive.with_suffix(".replacement")
+        replaced.write_bytes(archive.read_bytes().replace(b"blocked-design", b"unknown-result"))
+        self.assertEqual(replaced.stat().st_size, archive.stat().st_size)
+        os.replace(replaced, archive)
+        seen = json.loads(self.cache_path().read_text(encoding="utf-8"))["archives"][str(archive)]["identity"]
+        self.assertNotEqual(seen[-1], archive.stat().st_ino)
+        self.assertIn("dispatch second/", self.select()[1])
+        actual = json.loads(self.cache_path().read_text(encoding="utf-8"))["archives"][str(archive)]["identity"]
+        self.assertEqual(actual[-1], archive.stat().st_ino)
+
+    def test_byte_filter_skips_usage_before_json_decoding(self):
+        history = orch._sibling_module("orch_selection_history")
+        usage = b'{"event":"usage","ref":"item"}'
+        complete = b'{"event":"complete","ref":"item"}'
+        with mock.patch.object(history.json, "loads", wraps=json.loads) as decode:
+            self.assertEqual(list(history._parsed_rows([usage, complete])), [{"event": "complete", "ref": "item"}])
+        decode.assert_called_once_with(complete)
+
+    def test_corrupt_cache_is_ignored_and_rebuilt(self):
+        self.append_rows(self.archive(1), self.handbacks())
+        original = self.select()
+        self.assertIn("dispatch second/", original[1])
+        expected_cache = self.cache_path().read_bytes()
+        for broken in (b"{\x00", b'{"version":1,"archives":[]}'):
+            with self.subTest(broken=broken):
+                self.cache_path().write_bytes(broken)
+                self.assertEqual(self.select(), original)
+                self.assertEqual(self.cache_path().read_bytes(), expected_cache)
 
     def launch(self):
         spec = os.path.join(self.tmp.name, "task.launch.yaml")
