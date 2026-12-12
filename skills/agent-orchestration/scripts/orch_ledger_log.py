@@ -241,9 +241,6 @@ def _write_attempt(core, a, ledger_path, entry, dedup_keys, messages, *, handbac
     event, outcome, repo, role = (entry[key] for key in ("event", "outcome", "repo", "role"))
     clean_ref = entry.get("ref")
     stage = core._opt_str(a, "failure_stage")
-    if (not stage and outcome == "failed" and entry.get("select_missing") and not entry.get("run_id")
-            and entry.get("failure_class") in ("infra", "tool")):
-        stage = "delegate" if core._opt_str(a, "surface") == "subagent" else "dispatch"
     companion = None
     if stage:
         friction = core._sibling_module("orch_friction_signal")

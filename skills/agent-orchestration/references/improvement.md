@@ -65,7 +65,7 @@ Tune `preferences.backlog.weights` with any of `recurrence` (3), `blocking` (4),
 
 `orch.py board` displays up to three recurring items and identifies long-open tracked issues that are quiet. When it proposes filing, use the displayed HTML signature marker in the issue body so subsequent signals count toward that issue. Refresh available markers and missing refs with `orch.py board --reconcile --forge-repo OWNER/REPO`. Set `preferences.backlog.auto_signal_threshold` (2) to change how many occurrences within the blocking window trigger a filing proposal. File issues through the repository's normal process.
 
-Automatic signals cover quota and capacity exhaustion, escalation caps, landing holds, and review rejections. Use the board for signed signals and the retro commands for manual friction groups. For a known launch failure, `log --outcome failed --failure-stage dispatch|delegate` identifies the stage when the existing flags leave it ambiguous. To backdate a manual friction row, pass `--now` and an explicit `--ledger` or `--assets`.
+Automatic signals cover quota and capacity exhaustion, escalation caps, landing holds, and review rejections. Use the board for signed signals and the retro commands for manual friction groups. For a known launch failure, `log --outcome failed --failure-stage dispatch|delegate` identifies the stage and records its signal with the completion. To backdate a manual friction row, pass `--now` and an explicit `--ledger` or `--assets`.
 
 `retro-check` uses the same scores when reporting friction.
 

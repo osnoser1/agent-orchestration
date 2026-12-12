@@ -53,11 +53,10 @@ class AutoSignalTests(_OrchCliFixture):
         self.assertEqual([row["signature"] for row in self.rows() if row["event"] == "friction"],
                          ["failure:dispatch:infra", "failure:delegate:infra"])
 
-    def test_log_infers_early_infra_failure_without_a_worker_run(self):
-        self.cli("log", "--outcome", "failed", "--role", "implementer", "--ref", "dispatch",
+    def test_log_worker_failure_without_launch_stage_keeps_the_completion(self):
+        self.cli("log", "--outcome", "failed", "--role", "implementer", "--ref", "worker",
                  "--failure-class", "infra")
-        signals = [row["signature"] for row in self.rows() if row["event"] == "friction"]
-        self.assertEqual(signals, ["failure:dispatch:infra"])
+        self.assertEqual([row["event"] for row in self.rows()], ["complete"])
 
     def test_forge_marker_links_recurrences_across_repos(self):
         self.write_assets(providers="providers:\n  - id: pool\n")

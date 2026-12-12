@@ -26,7 +26,7 @@ _FIELDS = {
     "quota-sample": None,
 }
 # Bump when parsing, summarization, or the cached entry layout changes.
-_SUMMARY_FORMAT = 8
+_SUMMARY_FORMAT = 7
 BACKLOG_EVENTS = ("friction", "failure", "complete", "select", "filing", "retro-upstream", "review-round",
                   "escalate", "gate", "dispatch", "dispatch-exempt", "dispatch-hold")
 _BACKLOG_BYTES = tuple(f'"{event}"'.encode("ascii") for event in BACKLOG_EVENTS)
@@ -177,11 +177,13 @@ def _summarize(core, stream, summary, *, pending=None):
         summary.add(core, row)
 
 
-def _cache_version(core):
+def _cache_version(core, *, backlog=False):
     rules = (
-        _SUMMARY_FORMAT, _COMMON_FIELDS, _FIELDS, BACKLOG_EVENTS, core.HANDBACK_OUTCOMES,
+        _SUMMARY_FORMAT, _COMMON_FIELDS, _FIELDS, core.HANDBACK_OUTCOMES,
         core._ledger.VALID_ROLES, core._ledger.MEASURED_FINISH_OUTCOMES, core.VALID_OUTCOMES,
     )
+    if backlog:
+        rules += ("backlog-1", BACKLOG_EVENTS)
     return sha256(json.dumps(rules, sort_keys=True).encode("utf-8")).hexdigest()
 
 
@@ -365,7 +367,7 @@ def ranking_rows(core, path, *, since=None, usage=None, usage_until=None, backlo
     suffix = ".backlog-cache.json" if backlog else ".compare-cache.json" if usage is not None else ".selection-cache.json"
     cache_path = path + suffix
     enabled = os.getenv("AO_LEDGER_CACHE") != "0"
-    version = _cache_version(core) if enabled else None
+    version = _cache_version(core, backlog=backlog) if enabled else None
     previous = _read_cache(cache_path, version, usage_until) if enabled else {}
     archives_before = previous.get("archives", {})
     active_before = previous.get("active")

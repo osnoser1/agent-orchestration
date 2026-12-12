@@ -683,11 +683,13 @@ def backlog_cmd(core, a):
         return 1
     ranked = backlog.ranked(name)
     note = backlog.state_note(ranked, plan=name)
-    if note:
-        print("note: " + note)
-    for diagnostic in missing_notes(core, a, backlog, ranked, plan=name):
-        print("note: " + diagnostic)
-    for line in core._capped((_line(item, quiet=backlog.quiet(item)) for item in ranked), limit=core.CAP - bool(note)):
+    diagnostics = list(core._capped(missing_notes(core, a, backlog, ranked, plan=name), limit=3))
+    notes = ([note] if note else []) + diagnostics
+    for line in notes:
+        if not core._FULL and len(line) > core.PLAN_LINE_MAX - len("note: "):
+            line = "rerun backlog with --full to show all missing forge refs and reconciliation commands"
+        print("note: " + line)
+    for line in core._capped((_line(item, quiet=backlog.quiet(item)) for item in ranked), limit=core.CAP - len(notes)):
         print(line)
     number = next((item.ref[1] for item in ranked if item.can_dispatch()), None)
     core._action(f"dispatch #{number} next" if number is not None else "none")

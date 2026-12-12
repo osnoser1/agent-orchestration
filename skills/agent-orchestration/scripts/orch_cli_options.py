@@ -171,7 +171,7 @@ def _followup_and_log_options(core, n, p):
         p.add_argument("--ledger", help=argparse.SUPPRESS)
         p.add_argument("--catalog", help=argparse.SUPPRESS)
         p.add_argument("--event", choices=core.LOG_EVENTS, help=argparse.SUPPRESS)
-        p.add_argument("--failure-stage", choices=["dispatch", "delegate"], help="stage of a failed launch")
+        p.add_argument("--failure-stage", choices=["dispatch", "delegate"], help=argparse.SUPPRESS)
         p.add_argument("--pr-head", metavar="SHA", help=argparse.SUPPRESS)
         p.add_argument("--revert-sha", metavar="SHA", help=argparse.SUPPRESS)
         p.add_argument("--phase", choices=["start"], help=argparse.SUPPRESS)

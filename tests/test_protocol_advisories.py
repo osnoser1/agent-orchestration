@@ -99,8 +99,10 @@ class ProtocolAdvisories(PlanItemsFixture, unittest.TestCase):
                 "--available", "codex:gpt-6-2-sol", "--repo-dir", REPO_ROOT, "--base", "HEAD")
         output = self.assert_advisory_contract(args, "advisory: review-1 for PR-42; run: orch.py escalate", want=3)
         self.assertIn("--findings 2 --complexity standard --risk high --available codex:gpt-6-2-sol", output)
-        events = {json.loads(line)["event"] for line in (self.root / "ledger.jsonl").read_text().splitlines()}
-        self.assertNotIn("friction", events)
+        rows = list(map(json.loads, (self.root / "ledger.jsonl").read_text().splitlines()))
+        gate = next(row for row in rows if row["event"] == "gate")
+        self.assertEqual([row["signature"] for row in rows if row["event"] == "friction"],
+                         [f"hold:land-check:{gate['reason']}"])
         self.seed(dict(event="escalate", repo=repo, ref=ref, role="reviewer"))
         self.assertIn("orch.py escalate", self.run_orch(*args, want=3))
         self.seed(dict(event="escalate", repo=repo, ref=ref, role="implementer"))
