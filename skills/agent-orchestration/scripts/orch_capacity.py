@@ -6,9 +6,10 @@ import os
 import re
 from datetime import timedelta
 
-DEFAULT_PATTERNS = ("at capacity", "overloaded", "temporarily unavailable", "high load")
+DEFAULT_PATTERNS = ("at capacity", "overloaded", "temporarily unavailable", "service unavailable", "high load")
 QUOTA = re.compile(r"(?<![A-Za-z0-9])(?:usage[ _-]+limits?|weekly[ _-]+limits?|quotas?|rate[ _-]?limits?|\d+[ -]hour[ -]+limits?)(?![A-Za-z0-9])", re.I)
-HTTP = re.compile(r"\b(?:(?:http|status|error)(?:[ _:-]*code)?[ _:=/-]*(?:503|529)|(?:503|529)[ _:=/-]*(?:http|status|error))\b", re.I)
+BARE_HTTP = re.compile(r"^\s*(?:503|529)(?:\s+service\s+unavailable)?\s*$", re.I)
+HTTP = re.compile(r"\b(?:(?:http(?:/\d(?:\.\d)?)?|status|error)(?:[ _:-]*code)?[ _:=/-]*(?:503|529)|(?:503|529)[ _:=/-]*(?:http|status|error))\b", re.I)
 
 
 def is_capacity(core, assets, message):
@@ -16,7 +17,7 @@ def is_capacity(core, assets, message):
         return False
     extra = core._preference(assets, "capacity.patterns")
     patterns = [*DEFAULT_PATTERNS, *(x for x in extra if isinstance(x, str) and x.strip())] if isinstance(extra, list) else DEFAULT_PATTERNS
-    return bool(HTTP.search(message) or any(p.casefold() in message.casefold() for p in patterns))
+    return bool(BARE_HTTP.search(message) or HTTP.search(message) or any(p.casefold() in message.casefold() for p in patterns))
 
 
 def capacity_preference_fields(core, assets):
@@ -37,20 +38,78 @@ def steps(core, assets):
     return [5, 10, 20]
 
 
-def identity(core, assets, catalog, provider, model):
+def identity(core, assets, catalog, provider, model, resolve=None):
     provider = core._pool_id(assets, provider)
     raw = model.partition(":")[2] if ":" in model else model
-    resolved, ambiguous = core._catalog_model_resolver(catalog)(raw)
+    resolved, ambiguous = (resolve or core._catalog_model_resolver(catalog))(raw)
     return core.norm(provider), core.norm(resolved["id"] if resolved and not ambiguous else raw)
 
 
-def state(core, assets, catalog, path, now, *, strict=False, rows=None):
+def _live_capacity(core, assets, catalog, rows, now, resolver):
+    capacities = [(pos, row, core.parse_time(row.get("ts"), now), core.parse_time(row.get("until"), now))
+                  for pos, row in rows if row.get("event") == "capacity"]
+    if not any(ts and ts <= now and until and until > now for _, _, ts, until in capacities):
+        return {}
+    resolve = core._catalog_model_resolver(catalog)
+    if resolver is not None:
+        resolver.append(resolve)
+    latest = {}
+    identities = {}
+
+    def model_key(provider, model):
+        pair = (provider, model)
+        if pair not in identities:
+            identities[pair] = identity(core, assets, catalog, provider, model, resolve=resolve)
+        return identities[pair]
+
+    for pos, row, ts, until in capacities:
+        provider, model = row.get("provider"), row.get("model")
+        if not ts or ts > now or not isinstance(provider, str) or not isinstance(model, str):
+            continue
+        key = model_key(provider, model)
+        if key not in latest or (ts, pos) > latest[key][:2]:
+            latest[key] = (ts, pos, until, row)
+    live = {key: value for key, value in latest.items() if value[2] and value[2] > now}
+    if not live:
+        return {}
+    spellings = {}
+    for (provider, _), (_, _, _, row) in live.items():
+        model, _ = resolve(row["model"])
+        spellings.setdefault(provider, set()).update(core._model_keys(row["model"], model))
+    first = next(i for i, (_, row) in enumerate(rows) if row.get("event") == "capacity")
+    # A late-appended event can precede an earlier row in time: inspect the prefix too.
+    for pos, row in (*rows[first:], *rows[:first]):
+        if row.get("event") not in ("complete", "capacity-success") or row.get("outcome") not in ("ok", "rework"):
+            continue
+        provider, model = row.get("provider"), row.get("model")
+        if not isinstance(provider, str) or not isinstance(model, str):
+            continue
+        pool = core.norm(core._pool_id(assets, provider))
+        keys = spellings.get(pool)
+        head = model.partition(":")[2] if ":" in model else model
+        candidates = (head, *(head[i + 1:] for i, c in enumerate(head) if c == "/"))
+        if not keys or not any(core.norm(candidate) in keys for candidate in candidates):
+            continue
+        key = model_key(provider, model)
+        ts = core.parse_time(row.get("ts"), now)
+        if key in live and ts and ts <= now and (ts, pos) >= live[key][:2]:
+            del live[key]
+    return {key: value[3] for key, value in live.items()}
+
+
+def state(core, assets, catalog, path, now, *, strict=False, rows=None, active_only=False, resolver=None):
     result = {}
     ordered = []
-    rows = core._sibling_module("orch_selection_history").ranking_rows(core, path) if rows is None else rows
-    first = next((i for i, (_, row) in enumerate(rows) if row.get("event") == "capacity"), None)
-    if first is None:
+    if rows is None:
+        rows = list(core._ledger_entries(path, strict=True)) if strict else core._sibling_module("orch_selection_history").ranking_rows(core, path)
+    if active_only:
+        return _live_capacity(core, assets, catalog, rows, now, resolver)
+    if not any(row.get("event") == "capacity" for _, row in rows):
         return result
+    resolve = core._catalog_model_resolver(catalog)
+    if resolver is not None:
+        resolver.append(resolve)
+    identities = {}
     for pos, row in rows:
         if row.get("event") not in ("capacity", "complete", "capacity-success"):
             continue
@@ -63,7 +122,10 @@ def state(core, assets, catalog, path, now, *, strict=False, rows=None):
         provider, model = row.get("provider"), row.get("model")
         if not isinstance(provider, str) or not isinstance(model, str):
             continue
-        key = identity(core, assets, catalog, provider, model)
+        raw = (provider, model)
+        if raw not in identities:
+            identities[raw] = identity(core, assets, catalog, provider, model, resolve=resolve)
+        key = identities[raw]
         previous = result.get(key)
         prior_ts = core.parse_time(previous.get("ts"), now) if previous else None
         if prior_ts and ts < prior_ts:
@@ -79,13 +141,15 @@ def record_capacity(core, path, assets, catalog, provider, model, now, run_id=No
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with core._ledger._file_lock(os.path.realpath(path) + ".lock"):
         key = identity(core, assets, catalog, provider, model)
-        rows = core._sibling_module("orch_selection_history").ranking_rows(core, path)
+        rows = list(core._ledger_entries(path, strict=True))
         if run_id:
             for _, existing in rows:
                 if (existing.get("event") == "capacity" and existing.get("run_id") == run_id
                         and identity(core, assets, catalog, existing.get("provider", ""), existing.get("model", "")) == key):
-                    return core.parse_time(existing.get("until"), now)
-        previous = state(core, assets, catalog, path, now, strict=True).get(key, {})
+                    until = core.parse_time(existing.get("until"), now)
+                    if until and until > now:
+                        return until
+        previous = state(core, assets, catalog, path, now, rows=rows).get(key, {})
         durations = steps(core, assets)
         prior_step = previous.get("step", -1)
         prior_step = prior_step if type(prior_step) is int and prior_step >= 0 else -1
@@ -110,11 +174,12 @@ def record_capacity(core, path, assets, catalog, provider, model, now, run_id=No
 
 
 def overlay(core, assets, catalog, path, now, rows=None):
-    active = state(core, assets, catalog, path, now, rows=rows)
+    resolver = []
+    active = state(core, assets, catalog, path, now, rows=rows, active_only=True, resolver=resolver)
     if not active:
         return assets
     assets = copy.deepcopy(assets) if assets is not None else {"providers": []}
-    resolve = core._catalog_model_resolver(catalog)
+    resolve = resolver[0]
     for row in active.values():
         until = core.parse_time(row.get("until"), now)
         if not until or until <= now:

@@ -152,12 +152,14 @@ class CapacityBackoffTests(unittest.TestCase):
             with open(ledger, encoding="utf-8") as stream:
                 rows = [json.loads(line) for line in stream]
             self.assertEqual([row["step"] for row in rows], [0] * 6)
-            later = orch.get_now("2026-11-20T21:06:00Z")
-            end = capacity.record_capacity(orch, ledger, assets, catalog, "claude", "claude-opus-5-5", later, "run-0")
+            during = orch.get_now("2026-11-20T21:01:00Z")
+            end = capacity.record_capacity(orch, ledger, assets, catalog, "claude", "claude-opus-5-5", during, "run-0")
             self.assertEqual(end.isoformat(), "2026-11-20T21:05:00+00:00")
             self.assertEqual(len(list(orch._ledger_entries(ledger))), 6)
-            end = capacity.record_capacity(orch, ledger, assets, catalog, "claude", "claude-opus-5-5", later, "new-run")
+            later = orch.get_now("2026-11-20T21:06:00Z")
+            end = capacity.record_capacity(orch, ledger, assets, catalog, "claude", "claude-opus-5-5", later, "run-0")
             self.assertEqual(end.isoformat(), "2026-11-20T21:16:00+00:00")
+            self.assertEqual(len(list(orch._ledger_entries(ledger))), 7)
 
     def test_decay_and_out_of_order_rows(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -239,3 +241,46 @@ class CapacityBackoffTests(unittest.TestCase):
             self.assertTrue(values[1]["red_ci"])
             self.assertEqual([row["event"] for row in values[2:]], ["capacity", "capacity-success"])
             self.assertGreaterEqual(history._SUMMARY_FORMAT, 7)
+
+    def test_short_status_codes_are_capacity_and_quota_wins(self):
+        module = orch._sibling_module("orch_capacity")
+        for message in ("503", "529", "503 Service Unavailable", "service unavailable", "HTTP/1.1 503 upstream"):
+            with self.subTest(message=message):
+                self.assertTrue(module.is_capacity(orch, {}, message))
+        for message in ("5-hour limit reached. Resets in 529 minutes", "usage limits reached: 503"):
+            with self.subTest(message=message):
+                self.assertFalse(module.is_capacity(orch, {}, message))
+
+    def test_unreadable_ledger_rejects_capacity_write(self):
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            ap = os.path.join(tmp, "assets.yaml")
+            ledger = Path(tmp, "ledger.jsonl")
+            _write(ap, "version: 1\nproviders:\n  - id: claude\n    status: ok\n")
+            content = b'{"event":"complete","note":"\xff"}\n'
+            ledger.write_bytes(content)
+            rc, output = _run(orch.exhaust, _exh(ap, "claude", "overloaded", model="claude-opus-5-5"))
+            self.assertEqual(rc, 1, output)
+            self.assertIn("restore access", output)
+            self.assertEqual(ledger.read_bytes(), content)
+
+    def test_overlay_skips_expired_and_builds_one_catalog_index(self):
+        from unittest import mock
+        module = orch._sibling_module("orch_capacity")
+        now = orch.get_now("2026-11-20T21:00:00Z")
+        catalog = orch.load_file(orch.DEF_CATALOG)
+        expired = {"event": "capacity", "ts": "2026-11-20T20:00:00Z", "until": "2026-11-20T20:05:00Z",
+                   "provider": "claude", "model": "claude-opus-5-5"}
+        completions = [{"event": "complete", "ts": "2026-11-20T20:30:00Z", "provider": "claude",
+                        "model": "claude-opus-5-5", "outcome": "ok"} for _ in range(1000)]
+        rows = list(enumerate([expired, *completions]))
+        with mock.patch.object(module, "identity", wraps=module.identity) as identify:
+            self.assertEqual(module.overlay(orch, {"providers": []}, catalog, "unused", now, rows=rows), {"providers": []})
+            self.assertEqual(identify.call_count, 0)
+        rows[0][1]["ts"] = "2026-11-20T21:00:00Z"
+        rows[0][1]["until"] = "2026-11-20T21:05:00Z"
+        with (mock.patch.object(orch, "_catalog_model_resolver", wraps=orch._catalog_model_resolver) as resolver,
+              mock.patch.object(module, "identity", wraps=module.identity) as identify):
+            module.overlay(orch, {"providers": []}, catalog, "unused", now, rows=rows)
+            self.assertEqual(resolver.call_count, 1)
+            self.assertEqual(identify.call_count, 1)

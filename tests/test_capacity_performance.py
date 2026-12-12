@@ -36,7 +36,7 @@ def write_a5(root, archived):
                      "complexity": "standard", "risk": "low"},
                     {"event": "review-round", "run_id": f"review-{item}", "implementer": model,
                      "result": "findings" if rework else "clean"},
-                    {"event": "complete", "outcome": "rework" if rework else "ok"},
+                    {"event": "complete", "provider": provider, "model": model, "outcome": "rework" if rework else "ok"},
                 ):
                     stream.write(json.dumps({**common, **row}) + "\n")
 
@@ -45,19 +45,20 @@ def write_a5(root, archived):
 class CapacityA5(unittest.TestCase):
     def test_warm_select_with_and_without_capacity(self):
         base = Path(BASE)
-        cases = ((False, False), (False, True), (True, False), (True, True))
+        cases = ((False, "none"), (False, "expired"), (False, "active"),
+                 (True, "none"), (True, "expired"), (True, "active"))
         with tempfile.TemporaryDirectory(prefix="ao-capacity-a5-") as tmp:
             for archived, capacity in cases:
                 with self.subTest(archived=archived, capacity=capacity):
                     works = [Path(tmp) / f"{archived}-{capacity}-{i}" for i in range(2)]
                     for work in works:
                         write_a5(work, archived)
-                        if capacity:
+                        if capacity != "none":
                             with (work / "ledger.jsonl").open("a", encoding="utf-8") as stream:
                                 for i in range(3):
-                                    stream.write(json.dumps({"event": "capacity", "ts": performance.NOW,
-                                        "provider": "fixture", "model": f"model-{i}", "step": 0,
-                                        "until": "2026-11-20T21:05:00Z"}) + "\n")
+                                    stream.write(json.dumps({"event": "capacity", "ts": "2026-11-20T20:00:00Z" if capacity == "expired" else performance.NOW,
+                                        "provider": "codex", "model": "gpt-6.2-sol", "step": 0, "run_id": f"run-{i}",
+                                        "until": "2026-11-20T20:05:00Z" if capacity == "expired" else "2026-11-20T21:05:00Z"}) + "\n")
                     name = performance.LARGE_LEDGER_SELECT
                     args = performance.commands()[name]
                     trees = (base, ROOT)
