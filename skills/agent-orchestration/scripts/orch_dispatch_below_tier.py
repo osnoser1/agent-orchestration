@@ -40,7 +40,7 @@ def _stage_below_tier(core, *, a, catalog, assets, now, ap, record_followups, li
         detail(f"reviewer ({rt}): select when the review step starts in phase 2 (fallback order)")
     lines.extend(core._picked_pace_notes(impl, len(below_cands)))
     lines.extend(core._note_lines(notes))
-    lines.extend(core._due_lines(core.due_followups(catalog, assets, now, available=avail), catalog, assets, avail))
+    lines.extend(core._due_lines(core.due_followups(catalog, assets, now, available=avail), catalog, assets, avail, a=a, ap=ap))
     act = (
         f"stage: dispatch Phase 1 {core._dispatch_ref(impl)} now; switch to "
         + (core._cand_ref(target) if target else f"the first usable {tier} model")
@@ -122,7 +122,7 @@ def _select_below_tier(core, *, a, catalog, assets, now, ap, assets_exists, reco
             )
         lines.extend(core._picked_pace_notes(impl, len(below_cands)))
         lines.extend(core._note_lines(notes))
-        lines.extend(core._due_lines(core.due_followups(catalog, assets, now, available=avail), catalog, assets, avail))
+        lines.extend(core._due_lines(core.due_followups(catalog, assets, now, available=avail), catalog, assets, avail, a=a, ap=ap))
         act = (
             f"dispatch {core._dispatch_ref(impl)} now (below {tier}); choose the reviewer when its step starts; "
             "mark it provisional (log --provisional)"

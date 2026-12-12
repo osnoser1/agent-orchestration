@@ -44,7 +44,8 @@ def _unsettled_dispatch(record):
 
 
 def _pending_dispatch(core, receipts, plan, options, item=None):
-    closed = {row["id"] for row in core._item_rows(plan) if core._state_kind(row["state"], options) == "done"}
+    closed = {row["id"] for row in core._item_rows(plan)
+              if core._state_kind(row["state"], options) == "done" or core.plan_hold(plan, ref=row["id"])}
     return [(key, record) for key, record in receipts.items()
             if _unsettled_dispatch(record) and record["item"] not in closed
             and (item is None or record["item"] == item)]
@@ -231,6 +232,8 @@ def _item_dispatch_decision(core, a, plan, row, changes, options, now, gate, ass
 
 
 def _prepare_item_dispatch(core, a, plan, *, row, options, gate, assets, ap, path, item, key, receipts, record):
+    if hold := core.plan_hold(plan, ref=item):
+        return hold
     closed = core._state_kind(row["state"], options) == "done"
     if record is not None:
         if reason := record.get("retired") or ("item closed" if closed else None):
@@ -329,7 +332,8 @@ def _ready_items(core, plan, options, receipts, skip=()):
     rows = core._item_rows(plan)
     core._project_items(rows, options)
     reserved = {record["item"] for _, record in _pending_dispatch(core, receipts, plan, options)}
-    return [row for row in rows if row["readiness"] == "ready" and row["id"] not in reserved and row["id"] not in skip]
+    return [row for row in rows if row["readiness"] == "ready" and row["id"] not in reserved and row["id"] not in skip
+            and not core.plan_hold(plan, ref=row["id"])]
 
 
 def _successor_step(row):
@@ -367,7 +371,7 @@ def _advance_items(core, plan, options, receipts, skip=(), *, a=None, completed=
         decisions.append("rerun with --full for remaining items")
     if conflicts:
         decisions.append("reconcile the listed milestone conflicts and replay those events")
-    decision = "; then ".join(decisions) or "none"
+    decision = "; then ".join([*core.plan_holds(plan), *decisions]) or "none"
     core._action(core._item_owner_action(a, plan, options, decision))
 
 

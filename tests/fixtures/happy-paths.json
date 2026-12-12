@@ -30,6 +30,12 @@
     },
     {
       "steps": {
+        "owner-pause-release": [
+          {"orch": ["pause", "--plan", "happy-path-plan.md", "--item", "api", "--reason", "Wait for the owner"], "response": "action: hold item happy-path-plan/api until the owner resumes it"},
+          {"orch": ["select", "--plan", "happy-path-plan.md", "--ref", "api", "--complexity", "hard", "--risk", "medium", "--available", "pool-a:engine-a,pool-b:engine-b", "--assets", "pools.yaml", "--catalog", "catalog.yaml"], "response": "action: hold item happy-path-plan/api until the owner resumes it"},
+          {"orch": ["resume", "--plan", "happy-path-plan.md", "--item", "api"], "response": "action: none"},
+          {"orch": ["select", "--plan", "happy-path-plan.md", "--ref", "api", "--complexity", "hard", "--risk", "medium", "--available", "pool-a:engine-a,pool-b:engine-b", "--assets", "pools.yaml", "--catalog", "catalog.yaml"], "response": "action: dispatch pool-a/engine-a @ high (service_tier=default) now; choose the reviewer when its step starts"}
+        ],
         "dispatch": [
           {"orch": ["select", "--ui", "--prefer-family", "family-b", "--complexity", "hard", "--risk", "medium", "--available", "pool-a:engine-a,pool-b:engine-b", "--assets", "pools.yaml", "--now", "2026-11-20T21:00:00Z", "--catalog", "catalog.yaml"], "response": "action: dispatch pool-b/engine-b @ high (service_tier=default) now; choose the reviewer when its step starts"},
           {"orch": ["item", "happy-path-plan.md", "api", "--dispatch", "implementation"], "response": "action: dispatch with the printed request ID; fill the selection and returned values (omit unavailable run or observation), then run orch.py item <cwd>/happy-path-plan.md api --dispatch implementation '--thread=<child-id>' '--thread-harness=<harness>' '--worker-run=<run-id>' '--expected=<P:M@E,tier>' '--observed=<file>'"},

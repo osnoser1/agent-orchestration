@@ -1,7 +1,9 @@
 """Shared CLI output contract fixtures and assertions."""
 
 import importlib.util
+import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -97,3 +99,29 @@ def assert_help(tc, script, subcommands, label):
         out = run_cli(script, name, "--help", stdout=subprocess.PIPE, universal_newlines=True, env=env).stdout
         tc.assertLessEqual(len(out.splitlines()), HELP_LINES, "%s %s --help is too long" % (label, name))
         tc.assertRegex(out, r"(?m)^example: python3 \S+ %s\b" % re.escape(name), "%s %s --help needs one example" % (label, name))
+
+
+def pause_cases(world, item_plan):
+    pause_plan = world.write("## Current state\n", "pause-many.md")
+    world.write(json.dumps({"repo": "app", "threads": [
+        {"id": f"pause-child-{i:02}", "ref": f"item-{i:02}", "role": "implementer", "state": "running"}
+        for i in range(30)
+    ]}), "pause-many.threads.json")
+
+    def resume_args():
+        text = Path(item_plan).read_text().replace(
+            "## Current state\n", '## Current state\n<!-- orch:paused {"ref #42":"Owner hold"} -->\n', 1)
+        path = world.write(text, "resume-one.md")
+        return ["resume", "--plan", path, "--ref", "#42", *world.common()]
+
+    return {
+        "pause": [
+            Case(["pause", "--plan", pause_plan, "--reason", "Wait for the owner", *world.common()],
+                 13, ORCH_FINAL, last="child: pause-child-29", env=world.env, cwd=world.dir,
+                 shows=("action: rerun with --full, then cancel",)),
+        ],
+        "resume": [
+            Case(resume_args, 2, ORCH_FINAL, env=world.env, cwd=world.dir,
+                 shows=("resumed: ref #42", "action: none")),
+        ],
+    }

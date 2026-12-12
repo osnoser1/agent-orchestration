@@ -55,6 +55,11 @@ def _handoff(core, plan, options, selector=None):
         if row is None:
             raise ValueError("give --only an existing item ID")
         rows = [row]
+    holds = [hold for row in rows if (hold := core.plan_hold(plan, ref=row["id"]))] if selector else core.plan_holds(plan)
+    rows = [row for row in rows if not core.plan_hold(plan, ref=row["id"])]
+    if holds and not rows:
+        core._action("; ".join(dict.fromkeys(holds)))
+        return
     ready = [row for row in rows if row["readiness"] == "ready"]
     active = [row for row in rows if row["readiness"] == "active"]
     decisions = [*fields.get("decisions", []), *[r["decision"] or "owner decision for " + r["id"] for r in rows if r["group"] == "needs-owner"]]
@@ -82,4 +87,4 @@ def _handoff(core, plan, options, selector=None):
         decision = "resolve the first blocker"
     else:
         decision = "no remaining work recorded"
-    core._action(decision)
+    core._action("; ".join([*dict.fromkeys(holds), decision]))

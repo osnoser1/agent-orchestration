@@ -480,7 +480,7 @@ def _select_available_implementer(core, a, catalog, assets, now, ap, assets_exis
         )
     lines.extend(core._picked_pace_notes(impl, len(cands), short_reset=bool(target)))
     lines.extend(core._note_lines(notes))
-    lines.extend(core._due_lines(core.due_followups(catalog, assets, now, available=avail), catalog, assets, avail))
+    lines.extend(core._due_lines(core.due_followups(catalog, assets, now, available=avail), catalog, assets, avail, a=a, ap=ap))
     act = (
         f"dispatch {core._dispatch_ref(impl)} now; choose the reviewer when its step starts"
         + ("; mark it provisional (log --provisional)" if provisional else "")

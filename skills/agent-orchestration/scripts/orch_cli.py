@@ -33,6 +33,8 @@ EXAMPLES = {  # one example per subcommand, shown at the end of `<command> --hel
     "policy": "policy --check",
     "handback": "handback --ref task-42 --report report.txt --expect-pr",
     "item": 'item queue.md "Check dependency" --state pending --repo-dir .',
+    "pause": 'pause --plan queue --item api --reason "Waiting for owner approval"',
+    "resume": "resume --plan queue --item api",
     "plan": 'plan close queue --note "Batch complete"',
     "plan-check": "plan-check ~/.config/agent-orchestration/plans/queue.md",
     "ledger-check": "ledger-check --repo my-app",
@@ -76,7 +78,7 @@ class _ArgumentHelp(argparse.RawDescriptionHelpFormatter):
         return super()._split_lines(text, width)
 
 
-class _ReviewRoundHelp(_ArgumentHelp):
+class _CompactHelp(_ArgumentHelp):
     def format_help(self):
         return super().format_help().replace("\n\noptions:", "\noptions:", 1).replace("\n\nexample:", "\nexample:", 1)
 
@@ -256,6 +258,8 @@ class _ArgumentParser(argparse.ArgumentParser):
             message += self._command_parsers[command]._flag_hints(extras)
         else:
             message += self._flag_hints(extras)
+        if command in ("pause", "resume"):
+            self._command_parsers[command].error(message)
         self.error(message)
 
     def _item_add_example(self, parsed, title):
@@ -319,6 +323,8 @@ class _ArgumentParser(argparse.ArgumentParser):
                     unknown.append(token)
             if unknown:
                 message += "\nunrecognized arguments: " + " ".join(unknown) + self._flag_hints(unknown)
+        if getattr(self, "_command", None) in ("pause", "resume"):
+            message += "\naction: " + _command_example([self._command, "--help"])
         super().error(message)
 
     def _flag_hints(self, tokens):
@@ -398,7 +404,7 @@ def build_parser(core):
         p = sub.add_parser(
             n,
             usage=usage,  # the options below list everything; a wrapped usage block would repeat them
-            formatter_class=_ReviewRoundHelp if n == "review-round" else _ArgumentHelp,
+            formatter_class=_CompactHelp if n in ("followups", "review-round") else _ArgumentHelp,
             epilog="example: python3 scripts/orch.py " + EXAMPLES[n],
         )
         p._parent_parser = ap

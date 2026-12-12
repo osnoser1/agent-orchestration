@@ -111,6 +111,9 @@ def _managed_tick(core, snapshot, plan, options):
     rows = core._item_rows(plan)
     if not rows:
         raise ValueError("give the managed plan its Items table before supervising")
+    rows = [row for row in rows if not core.plan_hold(plan, ref=row["id"])]
+    if not rows:
+        return None
     assigned = {row["id"]: row for row in rows}
     ready = core._ready_items(plan, options, receipts)
     resumable = {dependency for row in core._unreserved_successors(plan, ready, receipts) for dependency in row["after"]}
@@ -118,8 +121,12 @@ def _managed_tick(core, snapshot, plan, options):
     for t in snapshot["threads"]:
         if "verified" in t:
             event, key = core._lifecycle_event(core._snapshot_lifecycle_event(t), options)
+            if core.plan_hold(plan, ref=event["item"], thread=t["id"]):
+                continue
             if not receipts.get(key, {}).get("applied") or (event["kind"] == "terminal" and event["item"] in resumable):
                 verified.append(f"verified lifecycle: {core._shown(event['item'], 60)} run {core._shown(event['run_id'], 100)}")
+            continue
+        if core.plan_hold(plan, ref=t["ref"], thread=t["id"]):
             continue
         row = assigned.get(t["ref"])
         run = t.get("run_id")
@@ -146,17 +153,26 @@ def _run_tick(core, a, ap, now, options, snapshot_path, state_path):
     lock_path = state_path + ".lock"
     with core._file_lock(lock_path):
         snapshot = core._read_snapshot(snapshot_path)
-        threads = [t for t in snapshot["threads"] if t["state"] not in core._CLOSED_STATES]
         plan_path = snapshot_path.removesuffix(core._THREAD_SNAPSHOT) + ".md"
+        try:
+            plan = core._read_plan(plan_path)
+        except FileNotFoundError:
+            plan = {"span": None, "layout": None}
+        holds = core.plan_holds(plan)
+        if core.plan_hold(plan):
+            return [], "; ".join(holds), set(), snapshot["repo"]
+        threads = [t for t in snapshot["threads"] if t["state"] not in core._CLOSED_STATES
+                   and not core.plan_hold(plan, ref=t["ref"], thread=t["id"])]
         managed = None
         if core._opt_bool(a, "managed"):
-            plan = core._read_plan(plan_path)
             if not plan["span"]:
                 raise ValueError("rebuild the managed plan's Current state before supervising")
             managed = _managed_tick(core, snapshot, plan, options["board"])
             if managed is None:
                 threads = []
         if not threads and managed is None:
+            if holds:
+                return [], "; ".join(holds), set(), snapshot["repo"]
             with suppress(FileNotFoundError):
                 os.unlink(state_path)
             # Windows cannot unlink an open lock. Try again after closing the handle.
@@ -165,6 +181,8 @@ def _run_tick(core, a, ap, now, options, snapshot_path, state_path):
         else:
             crossings, decision = _observe_tick(core, a, ap, now, options, snapshot, threads,
                                                 plan_path, state_path, managed=managed, snapshot_path=snapshot_path)
+            if holds:
+                decision = "; ".join([*holds, *([decision] if decision not in ("none", "stop supervision; quiet tick limit reached") else [])])
             return crossings, decision, {thread["id"] for thread in threads}, snapshot["repo"]
     if os.name == "nt":
         with suppress(FileNotFoundError, PermissionError):
@@ -398,9 +416,14 @@ def _conversation_refresh(core, unobserved, budget, partial):
 
 
 def _active_worker_ids(core, pdir, options):
-    return {tid for _, path, _ in core._board_paths(pdir, os.listdir(pdir)) if path
-            for row in core._active_conversation_items(core._item_rows(core._read_plan(path)), options).values()
-            for tid in row["threads"]}
+    ids = set()
+    for _, path, _ in core._board_paths(pdir, os.listdir(pdir)):
+        if path:
+            with suppress(OSError, ValueError, core.PauseStateError):
+                plan = core.read_pause_plan(path)
+                items = core._active_conversation_items(core._item_rows(plan), options)
+                ids.update(tid for item in items.values() for tid in item["threads"])
+    return ids
 
 
 def _print_conversation_groups(core, a, pdir, groups, selected):
@@ -456,7 +479,11 @@ def _batch_tick(core, a, ap, pdir, options):
         return 1
     try:
         item_labels = {} if options["quality_ledger"] else None
-        observations = list(core._conversation_observations(pdir, threads, options, now, listing, item_labels))
+        paused = {}
+        unreadable = []
+        observations = list(core._conversation_observations(pdir, threads, options, now, listing, item_labels,
+                                                          paused=paused, unreadable=unreadable))
+        notes.extend(core._capped(core.pause_read_note(path) for path in unreadable))
         alerts = [row for row in observations if row["classification"] in core._CONVERSATION_ALERTS]
         day = core._nudge_day(now, options["board"])
         groups, selected = _claim_conversations(core, os.path.join(pdir, core._CONVERSATION_STATE), alerts, now, day, a.mine,
@@ -475,7 +502,9 @@ def _batch_tick(core, a, ap, pdir, options):
     for note in notes:
         print("note: " + note)
     remaining = _print_conversation_groups(core, a, pdir, groups, selected)
-    decisions = (["follow the listed recovery steps"] if a.mine else ["route the listed blocks"]) if selected else []
+    decisions = list(dict.fromkeys(hold for owner, holds in paused.items() if a.mine is None or a.mine == owner for hold in holds))
+    if selected:
+        decisions.append("follow the listed recovery steps" if a.mine else "route the listed blocks")
     if remaining:
         decisions.append("rerun with --full to claim the remaining blocks and steps")
     unobserved = list(dict.fromkeys(r["thread"] for r in observations if r["classification"] == "unobserved"))

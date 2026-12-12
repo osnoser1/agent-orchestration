@@ -323,6 +323,19 @@ class CodexScheduling(unittest.TestCase):
         rollout.write_text("\n".join([*lines[:-1], json.dumps(terminal)]))
         self.assertIn("check the session's current status", self.run_orch(*runtime)[-1])
 
+    def test_due_timer_respects_pause_recorded_after_scheduling(self):
+        self.run_orch("schedule-codex", "resume", "example", "--spec", self.spec, "--session", SESSION,
+                      "--at", "2026-11-21T00:02:00Z")
+        plans = self.root / "plans"
+        plans.mkdir()
+        (plans / "release.md").write_text("# Release\n\n## Current state\n", encoding="utf-8")
+        self.run_orch("item", "release", "Prepare release", "--state", "running", "--thread", SESSION,
+                      "--thread-harness", "codex", "--ref", "#42")
+        self.run_orch("pause", "--plan", "release", "--ref", "#42", "--reason", "Release approval pending")
+        out = self.run_orch("launch", self.spec, "--harness", "codex", "--resume", SESSION,
+                            "--run-resume=Continue.", "--no-probe")
+        self.assertEqual(out, ["action: hold ref release/#42 until the owner resumes it"])
+
     def test_launch_with_default_tier_pins_override(self):
         self.assets.write_text("providers:\n  - id: codex\n    status: ok\n", encoding="utf-8")
         self.run_orch(*self.launch_args())

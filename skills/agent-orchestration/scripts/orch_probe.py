@@ -159,7 +159,8 @@ def _probe(core, a, ap, cache_home=None, unsaved=False):
     updated_assets = core._observe_followups(ap, core._assets_at(ap), now)
     avail_str = core._opt_str(a, "available")
     avail = [x.strip() for x in avail_str.split(",") if x.strip()] if avail_str else None
-    n_due = (core.print_followups_status(catalog, updated_assets, now, available=avail, due_only=True)
+    holds = []
+    n_due = (core.print_followups_status(catalog, updated_assets, now, available=avail, due_only=True, a=a, ap=ap, holds=holds)
              if avail or (core._CURRENT_HARNESS is None and avail_str is None) else 0)
     total = sum(tally.values())
     summary = ", ".join(f"{tally[k]} {k}" for k in ("ok", "low", "exhausted", "unverified") if tally.get(k))
@@ -169,6 +170,8 @@ def _probe(core, a, ap, cache_home=None, unsaved=False):
         + (f"; {n_due} follow-up(s) due above" if n_due else "")
     )
 
+    if holds:
+        decision = "; ".join([*holds, *([decision] if n_due else [])])
     if restore_actions := core._fast_default_actions(catalog, updated_assets, now, fast_defaults):
         core._print_tier_actions(restore_actions, then=decision)
     else:
