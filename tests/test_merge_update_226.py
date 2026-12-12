@@ -56,13 +56,14 @@ class MergeUpdate(ReceiptFixture, unittest.TestCase):
         self.record("approved-resolution", evil, "--merge-from", f"{self.base}..{old}", base=base2)
         self.assertIn(f"advisory: chained merge {evil}", self.land(risk="low"))
 
-    def test_review_round_requests_the_resolution_of_an_evil_prefix(self):
+    def test_review_round_recovers_from_an_unreviewed_merge_prefix(self):
         self.scope()
         self.review("approved", "pool-b", "engine-b")
         old, base, evil = self.merge_update(False, evil=True, scope=False)
         _, latest, head = self.merge_update(False, old_head=evil, old_base=base, scope=False)
         output = self.record("retry", head, "--merge-from", f"{self.base}..{old}", base=latest, rc=1)
-        self.assertEqual(output.splitlines(), [f"action: review merge resolution {evil} before recording {head}"])
+        self.assertIn(f"advisory: review merge resolution {evil} before recording {head}", output)
+        self.assertIn(f"action: review the full range {latest}..{head} and record it with: orch.py review-round", output)
 
     def test_two_automatic_merges_reuse_original_scope_and_record_one_audit_row(self):
         old, base, first = self.start_chain()
@@ -179,13 +180,12 @@ class MergeUpdate(ReceiptFixture, unittest.TestCase):
         lines = self.record("retry", head, "--merge-from", f"{self.base}..{self.head}",
                             base=latest, rc=1).splitlines()
         self.assertEqual([line for line in lines if line.startswith("action:")], [lines[-1]])
-        self.assertIn(union, lines[-1])
+        self.assertTrue(any(line.startswith("advisory: merge-tree found conflicts") and union in line for line in lines))
         self.assertIn(f"review the full range {latest}..{head}", lines[-1])
         self.assertIn("orch.py review-round ", lines[-1])
         self.assertIn(f"--base {latest} --head {head}", lines[-1])
         self.assertIn('--from-report "$REVIEW_REPORT_FILE"', lines[-1])
         self.assertNotIn("--merge-from", lines[-1])
-        self.assertTrue(any(line.startswith("advisory: merge-tree found conflicts") for line in lines))
         self.assertEqual(self.ledger.read_text(), before)
 
     def suppress_remerge_diff(self):
@@ -255,6 +255,44 @@ class MergeUpdate(ReceiptFixture, unittest.TestCase):
         self.record("delta-review", later, "--delta-from", merge, base=base)
         self.cli("scope", "--repo", str(self.checkout), "--base", base, "--ref", self.ref,
                  "--author", "pool-a:engine-a@high", "--author-role", "orchestrator")
+        self.assertIn("action: land now", self.land(risk="low"))
+
+    def test_findings_then_merge_then_fix_uses_two_reviews(self):
+        self.scope()
+        old = self.head
+        self.record("finding", old, "--finding-class", "security", result="findings")
+        _, base, merge = self.merge_update(True)
+        fixed = self.advance("fix after merging")
+        self.range = ["--base", base, "--head", fixed]
+        held = self.land(risk="low", rc=3)
+        self.assertIn("--remerge-diff", held)
+        self.assertIn("--resolves finding", held)
+        self.record("resolution", fixed, "--merge-from", f"{self.base}..{old}", base=base)
+        self.assertIn("--resolves finding", self.land(risk="low", rc=3))
+        self.record("incomplete", fixed, "--delta-from", merge, base=base)
+        self.assertIn("--resolves finding", self.land(risk="low", rc=3))
+        self.record("fix", fixed, "--delta-from", merge, "--resolves", "finding", base=base)
+        self.cli("scope", "--repo", str(self.checkout), "--base", base, "--ref", self.ref,
+                 "--author", "pool-a:engine-a@high", "--author-role", "orchestrator")
+        self.assertIn("action: land now", self.land(risk="low"))
+
+        extra = self.advance("unreviewed after the fix")
+        self.range = ["--base", base, "--head", extra]
+        self.assertIn("hold landing", self.land(risk="low", rc=3))
+
+    def test_findings_then_fix_then_merge_uses_two_reviews(self):
+        self.scope()
+        old = self.head
+        self.record("finding", old, "--finding-class", "security", result="findings")
+        fixed = self.advance("fix before merging")
+        _, base, merge = self.merge_update(True, old_head=fixed)
+        held = self.land(risk="low", rc=3)
+        self.assertIn(f"--head {fixed} --delta-from {old}", held)
+        self.assertIn("--resolves finding", held)
+        refused = self.record("early-resolution", merge, "--merge-from", f"{self.base}..{old}", base=base, rc=1)
+        self.assertIn(f"{self.base}..{fixed}", refused)
+        self.record("fix", fixed, "--delta-from", old, "--resolves", "finding")
+        self.record("resolution", merge, "--merge-from", f"{self.base}..{old}", base=base)
         self.assertIn("action: land now", self.land(risk="low"))
 
     def test_rebase_that_drops_a_reviewed_resolution_still_needs_full_review(self):
@@ -354,6 +392,22 @@ class MergeUpdate(ReceiptFixture, unittest.TestCase):
         action = self.land(risk="low", rc=3).splitlines()[-1]
         self.assertIn("cannot chain merge history", action)
         self.assertIn(old, action)
+        output = self.record("invalid-topology", merge, "--merge-from", f"{self.base}..{old}", base=base, rc=1)
+        actions = [line for line in output.splitlines() if line.startswith("action:")]
+        self.assertEqual(len(actions), 1, output)
+        prefix, separator, command = actions[0].partition(" and record it with: ")
+        self.assertEqual(prefix, f"action: review the full range {base}..{merge}")
+        self.assertTrue(separator)
+        report = self.root / "full report.txt"
+        report.write_text("VERDICT: clean\n")
+        values = {"$REVIEW_REPORT_FILE": str(report), "$REVIEW_RUN_ID": "full-recovery",
+                  "$REVIEWER": "pool-b:engine-b@high", "$IMPLEMENTER": "engine-a",
+                  "$REVIEW_EVIDENCE": "checks:green"}
+        args = [values.get(arg, arg) for arg in shlex.split(command)[2:]]
+        self.assertIn("action: review complete", self.cli("review-round", *args))
+        self.cli("scope", "--repo", str(self.checkout), "--base", base, "--ref", self.ref,
+                 "--author", "pool-a:engine-a@high", "--author-role", "orchestrator")
+        self.assertIn("action: land now", self.land(risk="low"))
 
     def test_opt_out_uses_previous_landing_behavior(self):
         self.policy.write_text('- Repo-name: example\n- Review-options: {"chain_automatic_merges": false}\n')
@@ -439,19 +493,16 @@ class MergeUpdate(ReceiptFixture, unittest.TestCase):
         self.record("late", old, "--finding-class", "security", result="findings")
         self.assertIn("late", self.land(risk="low", rc=3))
 
-    def test_merge_resolution_review_rejects_unrelated_head(self):
+    def test_merge_resolution_review_does_not_cover_trailing_commit(self):
         self.scope()
         self.review("approved", "pool-b", "engine-b")
-        old, base, head = self.merge_update(True)
-        self.git("commit", "--allow-empty", "-qm", "later commit")
-        later = self.git("rev-parse", "HEAD")
-        self.cli("scope", "--repo", str(self.checkout), "--base", base, "--ref", self.ref,
-                 "--author", "pool-a:engine-a@high", "--author-role", "orchestrator")
-        rejected = self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
-                            "--run-id", "wrong", "--result", "clean", "--evidence", "checks:green",
-                            "--base", base, "--head", later, "--merge-from", f"{self.base}..{old}",
-                            "--implementer", "engine-a", "--reviewer", "pool-b:engine-b@high", rc=1)
-        self.assertIn("--merge-from", rejected)
+        old, base, merge = self.merge_update(True)
+        later = self.advance("unreviewed trailing commit")
+        self.range = ["--base", base, "--head", later]
+        self.record("resolution", later, "--merge-from", f"{self.base}..{old}", base=base)
+        row = json.loads(self.ledger.read_text().splitlines()[-1])
+        self.assertEqual(row["head"], merge)
+        self.assertIn(f"--head {later} --delta-from {merge}", self.land(risk="low", rc=3))
 
     def assert_submodule_resolution_needs_review(self, ignore):
         self.git("reset", "--hard", self.base)

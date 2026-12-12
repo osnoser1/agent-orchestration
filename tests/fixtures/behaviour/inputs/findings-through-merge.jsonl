@@ -1,0 +1,2 @@
+{"event": "implementation", "repo": "checkout", "ref": "EX-211", "base": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "head": "8b2baffcf985433d537d542586eebc51d4c7d637", "role": "implementer", "provider": "pool-a", "model": "engine-a", "effort": "high", "family": "family-a"}
+{"event": "implementation", "repo": "checkout", "ref": "EX-211", "base": "3a32f70c48cb5b6a0a32ccfd0f24f20cf7a5629d", "head": "6fcaaf261f9f0fad5ee3f799a47e89608819b0ac", "role": "implementer", "provider": "pool-b", "model": "engine-b", "effort": "high", "family": "family-b"}

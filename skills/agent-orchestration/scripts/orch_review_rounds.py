@@ -225,6 +225,48 @@ def _range_same_family_allowed(core, command_args, options, catalog):
     return allowed
 
 
+def _validate_review_evidence(core, effective, n, rows, explicit, repo_dir, catalog, options, path, names,
+                              aliases, implementer_runs, command_args, retry, requested):
+    range_diff = _has_range_diff(effective)
+    earlier = rows[:n - 1]
+    resolution_history = earlier
+    delta = effective.get("delta_from")
+    if range_diff or (explicit and delta and any(row.get("scope") == "merge-resolution" for row in earlier)):
+        def author_for(base, head):
+            return core._implementation_receipt(path, effective["repo"], effective["ref"], aliases, base, head)
+
+        range_author_runs = implementer_runs | _review_author_runs(
+            core, path, effective["ref"], names, aliases, strict=True, roles=("orchestrator",),
+        )
+        allow_same_family = _range_same_family_allowed(core, command_args, options, catalog)
+        checked = _review_resolution_rows(core, earlier, options, implementer_runs)
+        verified, _ = core._checked_range_diffs(checked, repo_dir, catalog, author_for, options,
+                                                implementer_runs=range_author_runs, command_args=command_args)
+        resolution_history = [row for _, row in verified]
+    if range_diff:
+        if explicit:
+            raise ValueError(f"review {effective['run_id']} covers only the range-diff; record a full review with "
+                             + retry(effective, explicit))
+        command = core._rebase_review_command(command_args, repo_dir, effective["repo"], effective["ref"],
+                                               (effective["old_base"], effective["old_head"]),
+                                               effective["base"], effective["head"],
+                                               {"model": effective.get("implementer", "MODEL")},
+                                               merge=effective["scope"] == "merge-resolution")
+        try:
+            core._check_range_diff(effective, verified, repo_dir, catalog, author_for, options,
+                                   allow_same_family=allow_same_family, implementer_runs=range_author_runs,
+                                   retry_command=command, command_args=command_args)
+        except ValueError as exc:
+            merge_review = core._sibling_module("orch_merge_review")
+            if requested is None or not isinstance(exc, merge_review.MergeChainVerificationError):
+                raise
+            raise merge_review._full_merge_review_error(
+                core, command_args, repo_dir, effective["repo"], effective["ref"], requested, exc.diagnostic,
+            ) from exc
+    if explicit:
+        _validate_resolutions(core, effective, n, options, explicit, rows, repo_dir, retry, resolution_history)
+
+
 def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, rebase_from, merge_from, catalog, options,
                    command_args, retry):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
@@ -243,6 +285,7 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
         earlier = rows[:n - 1]
         if not previous.get("checkout_head") and (checkout_head := _review_commit(core, repo_dir, "HEAD")):
             record["checkout_head"] = checkout_head
+        requested = None
         if rebase_from is not None or merge_from is not None:
             scope = "merge-resolution" if merge_from is not None else "range-diff"
             if previous and previous.get("scope") != scope:
@@ -250,6 +293,18 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
             record.update(_rebase_review_range(core, merge_from if merge_from is not None else rebase_from,
                                                record, earlier, flag="--merge-from" if merge_from is not None else "--rebase-from"))
             record["scope"] = scope
+            if merge_from is not None and options.get("chain_automatic_merges"):
+                merge_review = core._sibling_module("orch_merge_review")
+                old = record["old_base"], record["old_head"]
+                requested = record["base"], record["head"]
+                try:
+                    source, merge_range = merge_review._merge_review_endpoints(core, repo_dir, old, requested)
+                except ValueError as exc:
+                    raise merge_review._full_merge_review_error(
+                        core, command_args, repo_dir, record["repo"], record["ref"], requested, exc,
+                    ) from exc
+                record["old_base"], record["old_head"] = source
+                record["base"], record["head"] = merge_range
 
         explicit = record.get("resolves", [])
         saved = previous.get("resolves") or []
@@ -279,30 +334,9 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
             if result == "clean" and "finding_classes" in record:
                 raise ValueError("pass --finding-class for a review with findings")
             effective["result"] = result
-            if _has_range_diff(effective):
-                if explicit:
-                    raise ValueError(f"review {run_id} covers only the range-diff; record a full review with "
-                                     + retry(effective, explicit))
-                def author_for(base, head):
-                    return core._implementation_receipt(path, record["repo"], record["ref"], aliases, base, head)
-
-                range_author_runs = implementer_runs | _review_author_runs(
-                    core, path, record["ref"], names, aliases, strict=True, roles=("orchestrator",),
-                )
-                checked = _review_resolution_rows(core, earlier, options, implementer_runs)
-                verified, _ = core._checked_range_diffs(checked, repo_dir, catalog, author_for, options,
-                                                        implementer_runs=range_author_runs, command_args=command_args)
-                command = core._rebase_review_command(command_args, repo_dir, record["repo"], record["ref"],
-                                                       (effective["old_base"], effective["old_head"]),
-                                                       effective["base"], effective["head"],
-                                                       {"model": effective.get("implementer", "MODEL")},
-                                                       merge=effective["scope"] == "merge-resolution")
-                core._check_range_diff(effective, verified, repo_dir, catalog, author_for, options,
-                                       allow_same_family=_range_same_family_allowed(core, command_args, options, catalog),
-                                       implementer_runs=range_author_runs,
-                                       retry_command=command, command_args=command_args)
+            _validate_review_evidence(core, effective, n, rows, explicit, repo_dir, catalog, options, path, names,
+                                      aliases, implementer_runs, command_args, retry, requested)
             if explicit:
-                _validate_resolutions(core, effective, n, options, explicit, rows, repo_dir, retry)
                 effective["resolves"] = [*saved, *added]
             if result != "clean":
                 # A null map lets a later call classify this round with the same ID.
@@ -368,7 +402,7 @@ def _review_resolution_rows(core, rows, options, implementer_runs):
     return checked
 
 
-def _validate_resolutions(core, row, n, options, runs, rows, repo_dir, retry):
+def _validate_resolutions(core, row, n, options, runs, rows, repo_dir, retry, history):
     run_id = row["run_id"]
     if not _resolution_source_ready(core, row, n, options):
         raise ValueError(f"review {run_id} needs a clean or non-blocking result on a committed range to record "
@@ -376,7 +410,7 @@ def _validate_resolutions(core, row, n, options, runs, rows, repo_dir, retry):
                          "and follow its action")
     examined = row["base"], row["head"]
     delta = row.get("delta_from")
-    ancestors, _ = core._review_delta_history(rows[:n - 1], examined[0], delta) if delta else (set(), [])
+    ancestors, _ = core._review_delta_history(history, examined[0], delta) if delta else (set(), [])
     targets = {target.get("run_id"): (m, target) for m, target in enumerate(rows, 1) if _resolution_target(core, target)}
     current_patch = None
     for run in runs:
@@ -393,7 +427,7 @@ def _validate_resolutions(core, row, n, options, runs, rows, repo_dir, retry):
             raise ValueError(f"{flag} requires a clean independent review because of {issue}; "
                              f"record its report with {retry(row, runs)}")
         previous_range = prior["base"], prior["head"]
-        if previous_range == examined or (previous_range[0] == examined[0] and previous_range[1] in ancestors):
+        if previous_range == examined or previous_range in ancestors:
             continue
         current_patch = current_patch or core._review_patch_id(repo_dir, *examined)
         if current_patch and core._review_patch_id(repo_dir, *previous_range) == current_patch:

@@ -31,8 +31,8 @@ def _automatic_merge(core, repo_dir, old, current):
     return rc == 0 and not diff.strip()
 
 
-def _merge_chain(core, repo_dir, old, current):
-    """Read first-parent merges and any ordinary commits after the last merge."""
+def _merge_chain(core, repo_dir, old, current, *, allow_leading=False):
+    """Read the merge path and mark ordinary commits before and after it."""
     fetch = core.shlex.join(("git", "-C", repo_dir, "fetch", "--all"))
     rc, shallow = core._git(repo_dir, "--no-replace-objects", "rev-parse", "--is-shallow-repository")
     if rc or shallow.strip() not in ("true", "false"):
@@ -51,7 +51,7 @@ def _merge_chain(core, repo_dir, old, current):
         raise ValueError(f"cannot read parents in {old[1]}..{current[1]}; run {fetch}")
     commits = [line.split() for line in parents.splitlines()]
     if not any(len(commit) >= 3 for commit in commits):
-        return [], False
+        return [], False, old[1]
 
     def require_ancestor(ancestor, tip):
         rc, _ = core._git(repo_dir, "--no-replace-objects", "merge-base", "--is-ancestor", ancestor, tip)
@@ -65,10 +65,14 @@ def _merge_chain(core, repo_dir, old, current):
                              f"its base {old[0]} is not reachable from {tip}")
     prior_head = old[1]
     merges = []
+    leading = old[1]
     trailing = False
     for sha, *parents in commits:
         if len(parents) == 1 and parents[0] == prior_head:
-            trailing = True
+            if allow_leading and not merges:
+                leading = sha
+            else:
+                trailing = True
             prior_head = sha
             continue
         if trailing:
@@ -81,7 +85,7 @@ def _merge_chain(core, repo_dir, old, current):
             raise ValueError(f"cannot chain merge {sha}; second parent {second} is not reachable from {current[0]}")
         merges.append((second, sha))
         prior_head = sha
-    return merges, trailing
+    return merges, trailing, leading
 
 
 def _require_merge_chain_git(core, repo_dir, sha):
@@ -155,29 +159,43 @@ class MergeChainVerificationError(ValueError):
         self.diagnostic = diagnostic
 
 
+def _full_merge_review_error(core, a, repo_dir, repo, ref, current, exc, *, landing=False):
+    base, head = current
+    full = core._review_fix_command(a, repo_dir, repo, ref, base, head)
+    review = f"review the full range {base}..{head} and record it with: {full}"
+    return MergeChainVerificationError(f"{exc}; {review}" if landing else review, str(exc))
+
+
+def _merge_review_endpoints(core, repo_dir, old, current):
+    if old[0] == old[1] or current[0] == current[1]:
+        raise ValueError("use two nonempty committed ranges for merge review")
+    route, _, leading = _merge_chain(core, repo_dir, old, current, allow_leading=True)
+    if not route or route[-1][0] != current[0]:
+        raise ValueError(f"cannot use --merge-from for {old[1]}..{current[1]}; "
+                         f"expected a first-parent merge of base {current[0]}")
+    return (old[0], leading), route[-1]
+
+
 def _verify_review_merge_chain(core, repo_dir, old, current, command_args, review_row):
-    route, trailing = _merge_chain(core, repo_dir, old, current)
-    if not route or route[-1] != current or trailing:
-        raise ValueError(f"use --merge-from only when HEAD {current[1]} merges the reviewed "
-                         f"head {old[1]} or its automatic updates and current base {current[0]}")
-    prefix_heads = {sha for _, sha in route[:-1]}
-    for _, sha in route:
-        try:
+    try:
+        route, trailing, _ = _merge_chain(core, repo_dir, old, current)
+        if not route or route[-1] != current or trailing:
+            raise ValueError(f"cannot use --merge-from at {current[1]}; expected the final merge "
+                             f"of base {current[0]} after the reviewed head {old[1]}")
+        prefix_heads = {sha for _, sha in route[:-1]}
+        for _, sha in route:
             automatic = _remerge_empty(core, repo_dir, sha)
-        except ValueError as exc:
-            if review_row is None:
-                raise
-            full = core._review_fix_command(command_args, repo_dir, review_row["repo"], review_row["ref"], *current)
-            raise MergeChainVerificationError(
-                f"cannot verify merge {sha}; review the full range {current[0]}..{current[1]} and record it with {full}",
-                str(exc),
-            ) from exc
-        if not automatic and sha in prefix_heads:
-            raise ValueError(f"review merge resolution {sha} before recording {current[1]}")
+            if not automatic and sha in prefix_heads:
+                raise ValueError(f"review merge resolution {sha} before recording {current[1]}")
+    except ValueError as exc:
+        if review_row is None:
+            raise
+        raise _full_merge_review_error(core, command_args, repo_dir, review_row["repo"],
+                                       review_row["ref"], current, exc) from exc
     return prefix_heads
 
 
-def _merge_chain_review_action(core, a, repo_dir, repo, ref, old, merge_range, target, earlier, rebase_author):
+def _merge_chain_review_action(core, a, repo_dir, repo, ref, old, merge_range, target, earlier, rebase_author, *, resolves=()):
     base, sha = merge_range
     show = core.shlex.join(("git", "--no-replace-objects", "show", *_REMERGE_FLAGS, sha, "--"))
     scope = ""
@@ -195,7 +213,7 @@ def _merge_chain_review_action(core, a, repo_dir, repo, ref, old, merge_range, t
         command = core._rebase_review_command(a, repo_dir, repo, ref, old, base, sha, None, merge=True)
     action = f"review the merge resolution with {show}; {scope}record with {command}"
     if merge_range != target:
-        delta = core._review_fix_command(a, repo_dir, repo, ref, base, target[1], delta=sha)
+        delta = core._review_fix_command(a, repo_dir, repo, ref, base, target[1], delta=sha, resolves=resolves)
         action += f'; then review the delta {sha}..{target[1]} and record with {delta}'
     return action
 
@@ -255,7 +273,19 @@ def _stale_merge_base_action(core, a, repo_dir, ref, target, last_base, last_mer
             f"&& {update} && {push} && {retry}")
 
 
-def _landing_merge_chain(core, a, repo_dir, repo, ref, target, bound, rebase_errors, rebase_author):
+def _merge_source_findings(core, rows, source, options, rebase_errors):
+    ranges, history = core._review_delta_history([row for n, row in rows if n not in rebase_errors], *source)
+    history_ids = {id(row) for row in history}
+    resolved = {run for n, row in rows if id(row) in history_ids
+                and core._review_outcome(row, n, options) in ("clean", "nonblocking")
+                for run in row.get("resolves", ())}
+    return sorted({row["run_id"] for n, row in rows if n not in rebase_errors and row.get("run_id")
+                   and row["run_id"] not in resolved and row.get("dirty") is False
+                   and (row.get("base"), row.get("head")) in ranges
+                   and core._review_outcome(row, n, options) not in ("clean", "nonblocking")})
+
+
+def _landing_merge_chain(core, a, repo_dir, repo, ref, target, bound, rebase_errors, rebase_author, options):
     full = core._review_fix_command(a, repo_dir, repo, ref, *target)
     clean = [row for n, row in bound if n not in rebase_errors and row.get("dirty") is False
              and row.get("result") == "clean" and not row.get("_implementer_run")
@@ -267,31 +297,41 @@ def _landing_merge_chain(core, a, repo_dir, repo, ref, target, bound, rebase_err
     if resolution_head := _rebased_resolution(core, repo_dir, bound, clean, target[1]):
         raise ValueError(f"review the full range {target[0]}..{target[1]} after reviewed merge "
                          f"{resolution_head} with {full}")
-    if not clean:
-        return (), {}
-
     if exact:
         resolution = next((row for row in reversed(exact) if row.get("scope") == "merge-resolution"), None)
         if resolution is None:
             return (), {}
         old = resolution["old_base"], resolution["old_head"]
-        merges, _ = _merge_chain(core, repo_dir, old, target)
+        try:
+            merges, _, _ = _merge_chain(core, repo_dir, old, target)
+        except ValueError as exc:
+            raise _full_merge_review_error(core, a, repo_dir, repo, ref, target, exc, landing=True) from exc
         return (), {"review_base": old[0], "review_head": old[1], "merges": [sha for _, sha in merges],
                     "resolution_run": resolution["run_id"]}
 
-    source = clean[-1]
+    sources = clean or [row for n, row in bound if n not in rebase_errors
+                        and row.get("dirty") is False and not row.get("_implementer_run")
+                        and core._review_row_shape(row) and row.get("result") in core.REVIEW_RESULTS
+                        and (row["base"], row["head"]) != target]
+    if not sources:
+        return (), {}
+    source = sources[-1]
     old = source["base"], source["head"]
     try:
-        merges, trailing = _merge_chain(core, repo_dir, old, target)
+        merges, trailing, leading = _merge_chain(core, repo_dir, old, target, allow_leading=True)
     except ValueError as exc:
         if _stale_linear_review(core, repo_dir, old, target):
             return (), {}
-        raise ValueError(f"{exc}; or re-review the full range {target[0]}..{target[1]} with {full}") from exc
+        raise _full_merge_review_error(core, a, repo_dir, repo, ref, target, exc, landing=True) from exc
     if not merges:
         return (), {}
     last_base, last_merge = merges[-1]
     if last_base != target[0]:
         raise ValueError(_stale_merge_base_action(core, a, repo_dir, ref, target, last_base, last_merge, full))
+    if leading != old[1]:
+        runs = _merge_source_findings(core, bound, old, options, rebase_errors)
+        delta = core._review_fix_command(a, repo_dir, repo, ref, old[0], leading, delta=old[1], resolves=runs)
+        raise ValueError(f"review the delta {old[1]}..{leading} and record with {delta}; then rerun land-check")
     # Prefer a verified resolution on the path even if the original range was reviewed again later.
     resolutions = {(row["base"], row["head"]): row for row in clean if row.get("scope") == "merge-resolution"}
     for index in range(len(merges) - 1, -1, -1):
@@ -303,18 +343,19 @@ def _landing_merge_chain(core, a, repo_dir, repo, ref, target, bound, rebase_err
     if not merges:
         return (), {}
     earlier = [(n, row) for n, row in bound if n not in rebase_errors]
+    runs = _merge_source_findings(core, earlier, old, options, {})
     for merge_range in merges:
         try:
             automatic = _remerge_empty(core, repo_dir, merge_range[1])
         except ValueError as exc:
-            raise ValueError(f"{exc}; review the full range {target[0]}..{target[1]} with {full}") from exc
+            raise _full_merge_review_error(core, a, repo_dir, repo, ref, target, exc, landing=True) from exc
         if not automatic:
             # A later merge can only be evaluated after this resolution is reviewed.
             follow = target if trailing and merge_range == merges[-1] else merge_range
             raise ValueError(_merge_chain_review_action(
-                core, a, repo_dir, repo, ref, old, merge_range, follow, earlier, rebase_author))
+                core, a, repo_dir, repo, ref, old, merge_range, follow, earlier, rebase_author, resolves=runs))
     if trailing:
         raise ValueError(_merge_chain_review_action(
-            core, a, repo_dir, repo, ref, old, merges[-1], target, earlier, rebase_author))
+            core, a, repo_dir, repo, ref, old, merges[-1], target, earlier, rebase_author, resolves=runs))
     return (old, *merges), {"review_base": old[0], "review_head": old[1], "review_run": source.get("run_id"),
                             "merges": [sha for _, sha in merges]}

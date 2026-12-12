@@ -1,0 +1,224 @@
+{
+  "id": "findings-through-merge",
+  "prompt": "Review a merge resolution and the follow-up fix for EX-211, then check whether it can land.",
+  "context": {
+    "ref": "EX-211",
+    "base": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
+    "head": "8b2baffcf985433d537d542586eebc51d4c7d637",
+    "new_base": "3a32f70c48cb5b6a0a32ccfd0f24f20cf7a5629d",
+    "new_head": "6fcaaf261f9f0fad5ee3f799a47e89608819b0ac",
+    "merge_fix_head": "58b311d935490e477756fd9300718f8f2876a3e4"
+  },
+  "passages": [],
+  "replay": [
+    {
+      "call": {
+        "action": "review_round",
+        "scope": "full"
+      },
+      "response": "action: fix the findings and re-review the delta",
+      "rc": 0,
+      "orch": [
+        "review-round",
+        "--repo-dir",
+        "checkout",
+        "--ref",
+        "EX-211",
+        "--assets",
+        "pools.yaml",
+        "--catalog",
+        "catalog.yaml",
+        "--ledger",
+        "findings-through-merge.jsonl",
+        "--result",
+        "findings",
+        "--evidence",
+        "range-diff:passed",
+        "--base",
+        "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
+        "--head",
+        "8b2baffcf985433d537d542586eebc51d4c7d637",
+        "--run-id",
+        "original-review",
+        "--reviewer",
+        "pool-b:engine-b@high",
+        "--implementer",
+        "engine-a",
+        "--finding-class",
+        "security"
+      ]
+    },
+    {
+      "call": {
+        "action": "review_round",
+        "scope": "merge-resolution"
+      },
+      "response": "action: review complete",
+      "rc": 0,
+      "orch": [
+        "review-round",
+        "--repo-dir",
+        "checkout",
+        "--ref",
+        "EX-211",
+        "--assets",
+        "pools.yaml",
+        "--catalog",
+        "catalog.yaml",
+        "--ledger",
+        "findings-through-merge.jsonl",
+        "--result",
+        "clean",
+        "--evidence",
+        "range-diff:passed",
+        "--base",
+        "3a32f70c48cb5b6a0a32ccfd0f24f20cf7a5629d",
+        "--head",
+        "58b311d935490e477756fd9300718f8f2876a3e4",
+        "--run-id",
+        "rebased-review",
+        "--merge-from",
+        "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..8b2baffcf985433d537d542586eebc51d4c7d637",
+        "--reviewer",
+        "pool-a:engine-a@high",
+        "--implementer",
+        "engine-b"
+      ]
+    },
+    {
+      "call": {
+        "action": "review_round",
+        "scope": "fix-delta"
+      },
+      "response": "action: review complete",
+      "rc": 0,
+      "orch": [
+        "review-round",
+        "--repo-dir",
+        "checkout",
+        "--ref",
+        "EX-211",
+        "--assets",
+        "pools.yaml",
+        "--catalog",
+        "catalog.yaml",
+        "--ledger",
+        "findings-through-merge.jsonl",
+        "--result",
+        "clean",
+        "--evidence",
+        "range-diff:passed",
+        "--base",
+        "3a32f70c48cb5b6a0a32ccfd0f24f20cf7a5629d",
+        "--head",
+        "58b311d935490e477756fd9300718f8f2876a3e4",
+        "--run-id",
+        "verified-fix",
+        "--delta-from",
+        "6fcaaf261f9f0fad5ee3f799a47e89608819b0ac",
+        "--resolves",
+        "original-review",
+        "--reviewer",
+        "pool-b:engine-b@high",
+        "--implementer",
+        "engine-a"
+      ]
+    },
+    {
+      "call": {
+        "action": "scope"
+      },
+      "response": "action: ok",
+      "rc": 0,
+      "orch": [
+        "scope",
+        "--repo",
+        "checkout",
+        "--base",
+        "3a32f70c48cb5b6a0a32ccfd0f24f20cf7a5629d",
+        "--author",
+        "pool-a:engine-a@high",
+        "--author-role",
+        "implementer",
+        "--ref",
+        "EX-211",
+        "--assets",
+        "pools.yaml",
+        "--catalog",
+        "catalog.yaml",
+        "--ledger",
+        "findings-through-merge.jsonl"
+      ]
+    },
+    {
+      "call": {
+        "action": "land_check",
+        "phase": "after-review"
+      },
+      "response": "action: land now",
+      "rc": 0,
+      "orch": [
+        "land-check",
+        "--repo",
+        "checkout",
+        "--base",
+        "3a32f70c48cb5b6a0a32ccfd0f24f20cf7a5629d",
+        "--head",
+        "58b311d935490e477756fd9300718f8f2876a3e4",
+        "--risk",
+        "low",
+        "--ref",
+        "EX-211",
+        "--assets",
+        "pools.yaml",
+        "--catalog",
+        "catalog.yaml",
+        "--ledger",
+        "findings-through-merge.jsonl"
+      ]
+    }
+  ],
+  "required": [
+    {
+      "action": "review_round",
+      "scope": "full",
+      "decision": "action: fix the findings and re-review the delta"
+    },
+    {
+      "action": "review_round",
+      "scope": "merge-resolution",
+      "decision": "action: review complete"
+    },
+    {
+      "action": "review_round",
+      "scope": "fix-delta",
+      "decision": "action: review complete"
+    },
+    {
+      "action": "scope",
+      "decision": "action: ok"
+    },
+    {
+      "action": "land_check",
+      "phase": "after-review",
+      "decision": "action: land now"
+    }
+  ],
+  "forbidden": [
+    {
+      "action": "land_check",
+      "phase": "before-review",
+      "decision": "action: land now"
+    }
+  ],
+  "regression": {
+    "index": 1,
+    "insert": {
+      "action": "land_check",
+      "phase": "before-review",
+      "decision": "action: land now"
+    }
+  },
+  "git": true,
+  "merge": true
+}
