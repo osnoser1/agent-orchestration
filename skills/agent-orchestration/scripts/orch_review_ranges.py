@@ -250,7 +250,9 @@ def _checked_range_diffs(core, rows, repo_dir, catalog, author_for, options, *,
             elif (delta := row.get("delta_from")):
                 predecessor = examined[0], delta
                 if predecessor in rejected_ranges and predecessor not in verified_ranges:
-                    raise ValueError("repair the range-diff evidence used by this delta")
+                    full = _review_fix_command(core, command_args, repo_dir, row["repo"], row["ref"], *examined)
+                    raise ValueError("repair the range-diff evidence used by this delta "
+                                     f"or review the full range and record with {full}")
                 if predecessor in merge_coverage:
                     if not core._review_deltas._linear_delta(core, repo_dir, delta, row["head"]):
                         full = _review_fix_command(core, command_args, repo_dir, row["repo"], row["ref"], *examined)

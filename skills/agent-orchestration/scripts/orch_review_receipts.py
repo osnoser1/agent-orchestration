@@ -37,10 +37,7 @@ def validate_review_evidence(core, effective, n, rows, explicit, repo_dir, catal
             implementer_runs=range_author_runs, command_args=command_args,
         )
         if not range_diff and n in errors:
-            message = errors[n]
-            if "orch.py" not in message:
-                message += "; review the full range and record with " + retry({**effective, "delta_from": None}, ())
-            raise ValueError(message)
+            raise ValueError(errors[n])
         resolution_history = [row for m, row in verified if m < n]
     if range_diff:
         if explicit:

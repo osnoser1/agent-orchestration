@@ -321,6 +321,9 @@ class MergeUpdate(ReceiptFixture, unittest.TestCase):
                  "--author", "pool-a:engine-a@high", "--author-role", "orchestrator")
         self.assertIn("action: land now", self.land())
         rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
+        stale = [{**row, "old_head": "1" * 40} if row.get("run_id") == "resolution" else row for row in rows]
+        self.ledger.write_text("".join(json.dumps(row) + "\n" for row in stale))
+        self.assertIn("orch.py review-round", self.land(rc=3))
         self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows if row.get("run_id") != "resolution"))
         self.assertIn("orch.py review-round", self.land(rc=3))
 
