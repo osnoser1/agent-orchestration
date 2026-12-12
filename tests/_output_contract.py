@@ -139,3 +139,19 @@ def pause_cases(world, item_plan):
                  shows=("resumed: ref #42", "action: none")),
         ],
     }
+
+
+def comparison_cases(w, assets, now):
+    comparison = w.write("".join(json.dumps({
+        "event": "review-round", "repo": "demo", "ref": f"item-{i}", "implementer": f"engine-{arm}",
+        "ts": now, "result": "clean", "complexity": complexity, "risk": risk,
+    }) + "\n" for i, (complexity, risk, arm) in enumerate(
+        (c, r, a) for c in ("trivial", "standard", "hard", "frontier")
+        for r in ("low", "medium", "high") for a in ("a", "b"))), "compare-ledger.jsonl")
+    return [
+        Case(["history", "--compare", "engine-a,engine-b", "--ledger", comparison, *w.common(assets)],
+             15, re.compile(r"^ok: 12 stratum/strata$"), last="complexity=trivial risk=medium engine-b",
+             shows=("standardized: 12 shared", "ok: 12 stratum/strata"), env=w.env, cwd=w.dir),
+        Case(["history", "--compare", "engine-a", "--ledger", comparison, *w.common(assets)],
+             1, ORCH_FINAL, rc=1, env=w.env, cwd=w.dir),
+    ]

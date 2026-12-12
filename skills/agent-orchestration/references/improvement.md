@@ -76,6 +76,18 @@ Run `scripts/orch.py history --role <role> --by model,effort`. Evaluate each com
 
 Apply an orchestrator change in `preferences.orchestrator.defaults` or `ladder`; for a worker combination, record the evidence in the model's catalog `notes` and file it as a wrong model/effort choice (below). Turn on `preferences.orchestrator.phase_effort` after about 10 orchestrator runs per combination (`references/orchestrator.md`). This is calibration against budget in the spirit of [RouteLLM](https://github.com/lm-sys/RouteLLM) and C3PO; learned routers stay out of scope.
 
+## Comparing implementer outcomes
+
+Run `scripts/orch.py history --compare MODEL[@EFFORT],MODEL[@EFFORT]` after a handback to check the evidence. Qualify a model with `PROVIDER:` to compare provider-specific rungs. Use `--since ISO` to filter outcome dates, `--complexity C` or `--risk R` to narrow the comparison, and `--now ISO` to replay it at a fixed time. Use timestamps with UTC offsets.
+
+An attempt starts with a selection, verified dispatch, or unmatched completion. Later turns on the same repository, item, and catalog rung share an open attempt. A different rung starts its own attempt. The escalation receipt links the source and target rungs.
+
+The first final completion, clean implementation review, stall, or idle gap closes the attempt to new turns. Configure the gap with the positive integer `preferences.history.continuation_hours` (default 24). Reviews follow a bound run when available. Without one, they use the open attempt or the most recent compatible attempt within the gap. The end time remains fixed after closure. Stall times are lower bounds marked `>=`.
+
+Read the per-stratum lines for counts and coverage. A recorded attempt has a completion. Review or stall evidence can supply a derived outcome. Worker run identities link tokens, and coverage requires counts for every linked turn. Advisories count recorded and derived outcomes with missing selector fields.
+
+Read rates and counts per attempt. Extra rounds count distinct implementation heads after the first, excluding range-diff and merge-resolution checks. Rework requires a recorded rework outcome, an escalation for rework, or a non-clean result on an earlier implementation round. The standardized lines give both models the same weights from their pooled attempt counts in shared, known complexity and risk strata. Each metric uses strata where both models have observations for that metric. Use coverage and advisories about completions missing selector fields to judge whether to change a rung.
+
 ## Filing retrospective findings upstream
 
 Assign friction to the project or skill that can fix it. Use `log --event friction --component skill:<name>` when the fix belongs in a skill and the default `project` when the fix belongs in the project. Failure and gate rows are tagged for agent-orchestration at capture. Rows stay with their source project unless the skill's GitHub repository is listed in `preferences.retro.upstream_auto`. For listed skills, the skill repository's retro collects the tagged rows across repositories.

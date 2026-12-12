@@ -1,0 +1,8 @@
+{"event":"select","ts":"2026-11-20T20:00:00Z","repo":"example","ref":"ITEM-1","model":"engine-a","effort":"high","complexity":"standard","risk":"low"}
+{"event":"review-round","ts":"2026-11-20T20:15:00Z","repo":"example","ref":"ITEM-1","run_id":"review-1","implementer":"engine-a","result":"clean"}
+{"event":"select","ts":"2026-11-20T20:00:00Z","repo":"example","ref":"ITEM-2","model":"engine-b","effort":"low","complexity":"standard","risk":"low","run_id":"worker-2"}
+{"event":"review-round","ts":"2026-11-20T20:20:00Z","repo":"example","ref":"ITEM-2","run_id":"review-2","implementer":"engine-b","result":"findings","finding_classes":{"data-loss":1,"follow-up":2}}
+{"event":"review-round","ts":"2026-11-20T20:25:00Z","repo":"example","ref":"ITEM-2","run_id":"review-3","implementer":"engine-b","result":"clean"}
+{"event":"complete","ts":"2026-11-20T20:30:00Z","repo":"example","ref":"ITEM-2","run_id":"worker-2","outcome":"rework"}
+{"event":"select","ts":"2026-11-20T20:00:00Z","repo":"example","ref":"ITEM-3","model":"engine-b","effort":"low","complexity":"hard","risk":"medium"}
+{"event":"complete","ts":"2026-11-20T20:45:00Z","repo":"example","ref":"ITEM-3","outcome":"stall"}

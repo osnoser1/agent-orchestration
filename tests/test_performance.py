@@ -114,6 +114,31 @@ class Scaling(unittest.TestCase):
                     tracemalloc.stop()
                 self.assertLessEqual(peak, 25 * 1024**2, f"peak allocation: {peak / 1024**2:.1f} MiB")
 
+    def test_comparison_reuses_large_active_summary_after_handback(self):
+        work = self.root / "compare"
+        performance.write_large_ledger(work, archived=False)
+        ledger = work / "ledger.jsonl"
+        run = self.command(orch.history_cmd, "history", "--compare", "gpt-6.2-sol@low,engine-other",
+                           "--ledger", ledger)
+        self.assertIn("gpt-6.2-sol@low: recorded 1000; derived 0", run())
+        offset = ledger.stat().st_size
+        performance.append_ledger_usage(work)
+        with ledger.open("a") as stream:
+            stream.write(json.dumps({"event": "review-round", "repo": "example", "ref": "new-item",
+                                     "ts": performance.NOW, "implementer": "engine-other", "result": "clean",
+                                     "complexity": "standard"}) + "\n")
+        history = orch._sibling_module("orch_selection_history")
+        summarize = history._summarize
+        offsets = []
+
+        def observe(core, stream, summary, **kwargs):
+            offsets.append(stream.tell())
+            summarize(core, stream, summary, **kwargs)
+
+        with patch.object(history, "_summarize", side_effect=observe):
+            self.assertIn("engine-other: recorded 0; derived 1", run())
+        self.assertEqual(offsets, [offset])
+
     def test_board_scales_to_fifty_plans_of_two_hundred_items(self):
         def board(count):
             path = self.root / str(count)

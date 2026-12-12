@@ -74,6 +74,7 @@ preferences:
     friction_default_severity: P3
   history:
     quality_events: false  # include distinct events by context bucket
+    continuation_hours: 24  # maximum idle gap between events in one attempt
     quality_window_minutes: 30  # minutes after a turn in which an event can match
     quality_min_turns: 5  # per-bucket turns and total positives for comparison
     quality_signals:  # replace the event selectors, or use {} to disable derivation
