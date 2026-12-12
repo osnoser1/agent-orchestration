@@ -82,17 +82,40 @@ def measure_sample(orch, inputs, name, argv):
         shutil.copytree(inputs, work)
         for path in work.glob("*.md"):
             os.utime(path, (1795204800, 1795204800))
-        return measure_cli(orch, work, Path(tmp) / "home", name, argv)
+        home = Path(tmp) / "home"
+        git_path = landing_fixture(work, home) if name == "land-check" else ""
+        return measure_cli(orch, work, home, name, argv, path=git_path)
 
 
-def measure_cli(orch, work, home, name, argv):
+def landing_fixture(work, home):
+    """Give landing a fetched target and expose only Git to the timed CLI."""
+    git = shutil.which("git")
+    if not git:
+        raise ValueError("land-check benchmark requires Git")
+    bin_dir = home.parent / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "git").symlink_to(git)
+    home.mkdir()
+    env = {"HOME": str(home), "XDG_CONFIG_HOME": str(home), "GIT_CONFIG_NOSYSTEM": "1"}
+    for args in (
+        ("init", "--quiet", "--template="),
+        ("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+         "commit", "--quiet", "--allow-empty", "-m", "Target"),
+        ("update-ref", "refs/remotes/origin/main", "HEAD"),
+        ("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"),
+    ):
+        subprocess.run([git, *args], cwd=work, env=env, check=True, capture_output=True, timeout=30)
+    return str(bin_dir)
+
+
+def measure_cli(orch, work, home, name, argv, *, path=""):
     home = str(home)
     env = {
         "HOME": home, "USERPROFILE": home, "XDG_CONFIG_HOME": home,
         "AGENT_ORCHESTRATION_ASSETS": str(work / "quota.yaml"),
         "CLAUDE_CONFIG_DIR": home, "CODEX_HOME": home, "LANG": "C.UTF-8", "NO_COLOR": "1",
         # No forge/probe executables, shared Git config, or credentials.
-        "PATH": "", "GIT_CONFIG_NOSYSTEM": "1",
+        "PATH": path, "GIT_CONFIG_NOSYSTEM": "1",
     }
     started = perf_counter()
     done = subprocess.run([sys.executable, "-I", str(orch), *argv], cwd=work, env=env,
