@@ -208,8 +208,12 @@ class MeasuredCostTest(unittest.TestCase):
         rows[2]["run_id"] = ""
         rows.insert(3, {**rows[1]})
         rows.insert(4, {**rows[2]})
-        rows[5]["effective"] = "first:gpt-6-2-sol@low"
-        self.append_rows(self.archive(1), [*self.handbacks()[:1], *rows[:2]])
+        rows[5].update(effective=None, provider="first", model="gpt-6-2-sol", effort="LOW")
+        second_completion = next(i for i, row in enumerate(rows) if row["ref"] == "second-0" and row["event"] == "complete")
+        rows.insert(second_completion, {**rows[second_completion], "outcome": "incomplete", "effective": None,
+                                        "provider": "second", "model": "gpt-6-2-sol", "effort": "LOW"})
+        high_attempt = [{**rows[0], "ref": "high"}, {**rows[5], "ref": "high", "effort": "HIGH"}]
+        self.append_rows(self.archive(1), [*high_attempt, *self.handbacks()[:1], *rows[:2]])
         self.append_rows(self.archive(2), rows[2:4])
         self.write_rows([*rows[4:], *self.handbacks()[1:]])
         with self.archive(2).open("ab") as stream:
@@ -238,7 +242,14 @@ class MeasuredCostTest(unittest.TestCase):
                 self.assertEqual(scan.call_count, 3)
                 self.assertEqual(self.cache_path().read_bytes(), cached)
 
-    def test_cache_invalidates_new_archive_changed_size_and_replaced_inode(self):
+        reports = orch._sibling_module("orch_ledger_reports")
+        catalog = orch.load_catalog_with_local(CATALOG_PATH, self.assets)
+        args = (catalog, "standard", orch.get_now("2026-11-20T21:00:00Z"), 30)
+        unfiltered = reports.measured_costs(orch, orch._ledger_entries(self.ledger), *args)
+        self.assertEqual(unfiltered[("first", "gpt-6-2-sol", "high")]["items"], 1)
+        self.assertEqual(reports.measured_costs(orch, history.ranking_rows(orch, self.ledger), *args), unfiltered)
+
+    def test_cache_invalidates_new_archives_and_changed_archive_identity(self):
         archive = self.archive(1)
         self.append_rows(archive, self.handbacks()[:1])
         self.assertIn("dispatch first/", self.select()[1])
@@ -248,15 +259,39 @@ class MeasuredCostTest(unittest.TestCase):
         self.append_rows(archive, [{**self.handbacks()[0], "outcome": "blocked-design"}])
         self.assertIn("dispatch first/", self.select()[1])
 
-        replaced = archive.with_suffix(".replacement")
-        replaced.write_bytes(archive.read_bytes().replace(b"blocked-design", b"unknown-result"))
-        self.assertEqual(replaced.stat().st_size, archive.stat().st_size)
-        os.replace(replaced, archive)
-        seen = json.loads(self.cache_path().read_text(encoding="utf-8"))["archives"][str(archive)]["identity"]
-        self.assertNotEqual(seen[-1], archive.stat().st_ino)
+        before = archive.stat()
+        original = archive.read_bytes()
+        replacement = original.replace(b"blocked-design", b"unknown-result")
+        archive.write_bytes(replacement)
+        os.utime(archive, ns=(before.st_atime_ns, before.st_mtime_ns + 1_000_000_000))
+        self.assertEqual(archive.stat().st_size, before.st_size)
+        self.assertEqual(archive.stat().st_ino, before.st_ino)
         self.assertIn("dispatch second/", self.select()[1])
-        actual = json.loads(self.cache_path().read_text(encoding="utf-8"))["archives"][str(archive)]["identity"]
-        self.assertEqual(actual[-1], archive.stat().st_ino)
+
+        replaced = archive.with_suffix(".replacement")
+        replaced.write_bytes(original)
+        os.utime(replaced, ns=(before.st_atime_ns, archive.stat().st_mtime_ns))
+        os.replace(replaced, archive)
+        self.assertIn("dispatch first/", self.select()[1])
+
+    def test_cache_version_tracks_summary_rules(self):
+        history = orch._sibling_module("orch_selection_history")
+        version = history._cache_version(orch)
+        variants = (
+            mock.patch.dict(history._FIELDS, complete=("ts",)),
+            mock.patch.object(orch, "HANDBACK_OUTCOMES", ("incomplete",)),
+            mock.patch.object(orch._ledger, "VALID_ROLES", ("implementer",)),
+            mock.patch.object(orch._ledger, "MEASURED_FINISH_OUTCOMES", ("ok",)),
+        )
+        for variant in variants:
+            with variant:
+                self.assertNotEqual(history._cache_version(orch), version)
+
+    def test_legacy_encoding_fallback_keeps_only_ranking_events(self):
+        history = orch._sibling_module("orch_selection_history")
+        self.write_rows([{"event": "usage"}, {"event": []}, {"event": "select"}])
+        with mock.patch.object(history, "_summarize", side_effect=UnicodeError):
+            self.assertEqual(history.ranking_rows(orch, self.ledger), [(2, {"event": "select"})])
 
     def test_byte_filter_skips_usage_before_json_decoding(self):
         history = orch._sibling_module("orch_selection_history")
@@ -271,7 +306,9 @@ class MeasuredCostTest(unittest.TestCase):
         original = self.select()
         self.assertIn("dispatch second/", original[1])
         expected_cache = self.cache_path().read_bytes()
-        for broken in (b"{\x00", b'{"version":1,"archives":[]}'):
+        version = json.loads(expected_cache)["version"]
+        invalid_archives = json.dumps({"version": version, "archives": []}).encode()
+        for broken in (b"{\x00", invalid_archives):
             with self.subTest(broken=broken):
                 self.cache_path().write_bytes(broken)
                 self.assertEqual(self.select(), original)

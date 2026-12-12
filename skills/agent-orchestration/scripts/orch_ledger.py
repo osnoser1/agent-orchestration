@@ -14,6 +14,9 @@ SKILL_COMPONENT = "skill:agent-orchestration"
 LOG_EVENTS = ("select", "complete", "friction", "retro")
 
 
+MEASURED_FINISH_OUTCOMES = ("ok", "rework")
+
+
 VALID_ROLES = ("implementer", "reviewer", "orchestrator")
 
 

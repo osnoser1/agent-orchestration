@@ -651,7 +651,7 @@ def measured_costs(core, rows, catalog, complexity, now, window_days, aliases=No
         elif event == "complete" and role == "implementer" and row.get("outcome") in core.HANDBACK_OUTCOMES:
             if key in active and "effective" in row:
                 active[key]["rung"] = rung(row)
-        elif event == "complete" and role == "implementer" and row.get("outcome") in ("ok", "rework"):
+        elif event == "complete" and role == "implementer" and row.get("outcome") in core._ledger.MEASURED_FINISH_OUTCOMES:
             result = _measured_finish(core, row, active.pop(key, None), rung, complexity, now, window_days)
             if result:
                 finished[(key, result[0])] = result[1:]
