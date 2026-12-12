@@ -8,14 +8,14 @@ from contextlib import suppress
 from collections import defaultdict
 from dataclasses import dataclass, field
 
+
 WEIGHTS = {"recurrence": 3, "blocking": 4, "severity": 2, "reach": 1}
 HALF_LIFE_DAYS = 7
 BLOCKING_WINDOW_DAYS = 7
+AUTO_SIGNAL_THRESHOLD = 2
 _SECONDS_PER_DAY = 86400
 _CLOSED_STATES = ("closed", "merged")
 _VERIFY_ISSUE_STATE = "add issue refs to a plan and run orch.py board --reconcile"
-_LEDGER_EVENTS = ("friction", "failure", "complete", "select", "filing", "retro-upstream", "review-round",
-                  "escalate", "gate", "dispatch", "dispatch-exempt", "dispatch-hold")
 _LEVELS = {"low": 1, "medium": 2, "high": 3}
 _COST = re.compile(r"\b(effort|risk)\s*[:=]\s*(low|medium|high)\b", re.I)
 _PRIORITY = re.compile(r"\bP[0-3]\b", re.I)
@@ -34,8 +34,13 @@ def valid_weights(weights):
             and all(type(v) in (int, float) and (v == 0 or positive_number(v)) for v in weights.values()))
 
 
+def positive_int(value):
+    return type(value) is int and value > 0
+
+
 def preference_errors(core, assets):
     fields = (
+        ("auto_signal_threshold", core._preference(assets, "backlog.auto_signal_threshold"), positive_int, "positive integer"),
         ("half_life_days", core._preference(assets, "backlog.half_life_days"), positive_number, "positive finite number"),
         ("blocking_window_days", core._preference(assets, "backlog.blocking_window_days"), positive_number, "positive finite number"),
         ("weights", core._preference(assets, "backlog.weights"), valid_weights,
@@ -105,6 +110,11 @@ class Item:
     risk: int = 0
     score: float = 0
     reasons: tuple = ()
+    opened: object = None
+    qualified: str = ""
+    signatures: set = field(default_factory=set)
+    window_count: int = 0
+    last_seen: object = None
 
     def can_dispatch(self):
         return (not (self.stale_state or self.dispatched or self.owner_held)
@@ -158,10 +168,14 @@ class Backlog:
         upstream = core._sibling_module("orch_retro_upstream")
         self.routes = upstream.component_routes(core, upstream.configured_repos(core, assets), self.aliases)
         self.forge_target = core._forge_repo(repo)
+        self.signals = {}
+        self.signatures = {}
+        self.opened = {}
+        self.missing = {}
         self.states = self._cached_states(ap)
-        self.states_by_repo = defaultdict(list)
-        for (qualified, number), observation in self.states.items():
-            self.states_by_repo[self.repo(qualified), number].append(observation)
+        self.state_repos = defaultdict(list)
+        for qualified, number in self.states:
+            self.state_repos[self.repo(qualified), number].append(qualified)
         self.items = {}
         self.closed = set()
         self.groups = defaultdict(set)
@@ -182,6 +196,8 @@ class Backlog:
         self.half_life = half_life if positive_number(half_life) else HALF_LIFE_DAYS
         window = core._preference(assets, "backlog.blocking_window_days")
         self.blocking_window = window if positive_number(window) else BLOCKING_WINDOW_DAYS
+        threshold = core._preference(assets, "backlog.auto_signal_threshold")
+        self.threshold = threshold if positive_int(threshold) else AUTO_SIGNAL_THRESHOLD
 
     def repo(self, raw):
         if isinstance(raw, str) and raw:
@@ -191,7 +207,8 @@ class Backlog:
         forge = self.core._sibling_module("orch_item_refs")
         cache = forge._read_forge_cache(self.core, forge._forge_cache_path(ap))
         observations = {}
-        for repo, entries in cache.items():
+        signal = self.core._sibling_module("orch_friction_signal")
+        for repo, entries in sorted(cache.items()):
             if not (qualified := self.core._forge_repo(repo)):
                 continue
             for number, entry in self.core._map(entries).items():
@@ -204,7 +221,17 @@ class Backlog:
                 if state == "open" and (age is None or age < 0):
                     continue
                 fresh = age is not None and 0 <= age < self.options["forge_cache_ttl_seconds"]
-                observations[qualified, int(number)] = state, fresh
+                identity = qualified, int(number)
+                observations[identity] = state, fresh
+                if state != "open":
+                    continue
+                created = self.core._ts({"ts": entry.get("created_at")}, require_offset=True)
+                self.opened[identity] = created if created and created <= self.now else None
+                signatures = entry.get("signatures")
+                if isinstance(signatures, list):
+                    for signature in signatures:
+                        if signal.valid_signature(signature):
+                            self.signatures.setdefault(signature, identity)
         return observations
 
     def key(self, raw, repo, *, legacy=False):
@@ -213,7 +240,10 @@ class Backlog:
             qualified, number = parsed
             if self.forge_target and qualified and qualified != self.forge_target and self.repo(qualified) == self.target:
                 return qualified, number
-            return self._issue_repo(qualified, repo), number
+            resolved = self._issue_repo(qualified, repo)
+            if not self.forge_target and self.core._forge_repo(qualified) and len(self.state_repos[resolved, number]) > 1:
+                return qualified, number
+            return resolved, number
 
     def _issue_repo(self, qualified, repo):
         if not qualified:
@@ -227,8 +257,8 @@ class Backlog:
     def _forge_observation(self, ref, number, repo):
         if ref:
             return self.states.get((ref.casefold(), number), (None, False))
-        matches = self.states_by_repo.get((repo, number), ())
-        return matches[0] if len(matches) == 1 else (None, False)
+        matches = self.state_repos.get((repo, number), ())
+        return self.states[matches[0], number] if len(matches) == 1 else (None, False)
 
     def _closed_in_forge(self, ref, number, repo, *, fresh_only=False):
         state, fresh = self._forge_observation(ref, number, repo)
@@ -299,6 +329,7 @@ class Backlog:
         item = self.items.setdefault(key, Item(key))
         if state in _CLOSED_STATES:
             item.stale_state = state
+        self._observe_item(item, qualified, state)
         item.scope.add(name)
         item.repos.add(repo or key[0])
         item.threads.update(row["threads"])
@@ -312,14 +343,60 @@ class Backlog:
         item.metadata({"severity": priority[0].upper() if priority else None,
                        **{key.lower(): value.lower() for key, value in _COST.findall(note)}})
 
+    def _observe_item(self, item, qualified, state):
+        if not qualified:
+            matches = self.state_repos.get(item.ref, ())
+            qualified = matches[0] if len(matches) == 1 else None
+        if qualified:
+            item.qualified = qualified
+            item.opened = self.opened.get((qualified, item.ref[1]))
+        if state is None:
+            self.missing[item.ref] = qualified
+        else:
+            self.missing.pop(item.ref, None)
+
+    def _index_signatures(self, dated):
+        signal = self.core._sibling_module("orch_friction_signal")
+        active = {}
+        for signature, (repo, number) in self.signatures.items():
+            key = self.key(f"{repo}#{number}", self.target)
+            if key in self.closed:
+                continue
+            self._ledger_item(key, {"issue": f"{repo}#{number}"})
+            if item := self.items.get(key):
+                item.signatures.add(signature)
+                active[signature] = key
+        self.signatures = active
+        for _, row, stamp in dated:
+            signature = row.get("signature")
+            if row["event"] != "friction" or not signal.valid_signature(signature) or row.get("issue") or row.get("unlinked"):
+                continue
+            if signature not in active:
+                item = self.signals.setdefault(signature, Item(("", 0)))
+                self._recurrence(item, stamp)
+
+    def _recurrence(self, item, stamp):
+        age = (self.now - stamp).total_seconds() / _SECONDS_PER_DAY
+        item.occurrences += 1
+        item.recurrence += 2 ** (-age / self.half_life)
+        if age <= self.blocking_window:
+            item.window_count += 1
+        item.last_seen = max(item.last_seen or stamp, stamp)
+
+    def quiet(self, item):
+        return bool(item.opened and not item.window_count
+                    and (self.now - item.opened).total_seconds() / _SECONDS_PER_DAY >= self.blocking_window)
+
     def add_ledger(self, entries, *, closed=()):
-        dated = [(pos + 1, row, stamp) for pos, row in entries if row.get("event") in _LEDGER_EVENTS
+        events = self.core._sibling_module("orch_selection_history").BACKLOG_EVENTS
+        dated = [(pos + 1, row, stamp) for pos, row in entries if row.get("event") in events
                  and (stamp := self.core._ts(row)) and stamp <= self.now]
         explicitly_closed = {self.key(_stored_issue(ref), self.target, legacy=True) for ref in closed}
         self.closed.update(explicitly_closed)
         for key in explicitly_closed:
             self.items.pop(key, None)
         self._index_links(dated)
+        self._index_signatures(dated)
         if self.items:
             self._index_groups(dated)
             self._score_ledger(dated)
@@ -387,6 +464,8 @@ class Backlog:
         qualified = issue_ref(self.core, _stored_issue(row.get("issue")), legacy=True)[0]
         forge = self.core._forge_repo(qualified) or (self.forge_target if key[0] == self.target else None)
         state, fresh = self._forge_observation(forge, key[1], key[0])
+        if state is None:
+            self.missing[key] = forge
         closed = state in _CLOSED_STATES
         if closed and fresh:
             self.items.pop(key, None)
@@ -404,6 +483,7 @@ class Backlog:
         elif fresh and item.stale_state == "open":
             item.stale_state = ""
         self.excluded.pop(key, None)
+        self._observe_item(item, forge, state)
         item.metadata(row)
 
     def _closed_context(self, context):
@@ -437,6 +517,8 @@ class Backlog:
 
     def match(self, row, line, *, inferred=True, stamp=None):
         repo = self.repo(row.get("repo"))
+        if isinstance(source_signature := row.get("friction_signature"), str) and source_signature in self.signatures:
+            return None
         if row.get("issue"):
             key = self.key(_stored_issue(row.get("issue")), repo, legacy=True)
             return key if key in self.items else None
@@ -449,6 +531,8 @@ class Backlog:
             return linked if linked in self.items else None
         if row.get("unlinked"):
             return None
+        if isinstance(signature := row.get("signature"), str):
+            return self.signatures.get(signature)
         key = self.key(ref, repo, legacy=True)
         if key in self.items:
             return key
@@ -485,8 +569,7 @@ class Backlog:
             item.threads.add(thread)
         age = (self.now - stamp).total_seconds() / _SECONDS_PER_DAY
         if recurrence:
-            item.occurrences += 1
-            item.recurrence += 2 ** (-age / self.half_life)
+            self._recurrence(item, stamp)
         first = causes.get(key)
         recent_cost = age <= self.blocking_window and first is not None and at > first
         if event == "review-round" and context:
@@ -534,8 +617,26 @@ class Backlog:
         return sorted(items, key=lambda item: (-item.score, item.ref[1], item.ref[0]))
 
 
-def load(core, a, assets, ap, now, *, repo, closed=(), extra_plan=None, entries=None):
+def load(core, a, assets, ap, now, *, repo, closed=(), extra_plan=None, entries=None, plans=None):
     backlog = Backlog(core, assets, ap, now, repo=repo)
+    if plans is None:
+        plans = _load_plans(core, a, ap)
+    if extra_plan:
+        name, (plan, _) = extra_plan
+        if name not in plans or os.path.realpath(plans[name][0]["path"]) != plan["path"]:
+            plans[name] = extra_plan[1]
+    for name, (plan, snapshot) in plans.items():
+        implicit_repo = backlog.target if extra_plan and extra_plan[0] == name else None
+        backlog.add_plan(plan, snapshot, name, implicit_repo=implicit_repo)
+    if entries is None:
+        ledger = core._opt_str(a, "ledger") or core.def_ledger(ap)
+        entries = core._sibling_module("orch_selection_history").ranking_rows(core, ledger, backlog=True)
+    backlog.add_ledger(entries, closed=closed)
+    return backlog
+
+
+
+def _load_plans(core, a, ap):
     path = core._plans_dir(a, ap)
     try:
         names = os.listdir(path)
@@ -550,22 +651,16 @@ def load(core, a, assets, ap, now, *, repo, closed=(), extra_plan=None, entries=
             except FileNotFoundError:
                 continue
             plans[name] = plan, snapshot
-    if extra_plan:
-        name, (plan, _) = extra_plan
-        if name not in plans or os.path.realpath(plans[name][0]["path"]) != plan["path"]:
-            plans[name] = extra_plan[1]
-    for name, (plan, snapshot) in plans.items():
-        implicit_repo = backlog.target if extra_plan and extra_plan[0] == name else None
-        backlog.add_plan(plan, snapshot, name, implicit_repo=implicit_repo)
-    if entries is None:
-        ledger = core._opt_str(a, "ledger") or core.def_ledger(ap)
-        entries = core._ledger_entries(ledger, strict=True)
-    backlog.add_ledger(entries, closed=closed)
-    return backlog
+    return plans
 
-
-def _line(item):
+def _line(item, *, quiet=False):
     label = f"#{item.ref[1]}: " + ("unverified, " if item.stale_state else "")
+    if quiet:
+        label += "quiet, "
+    if item.signatures and item.occurrences:
+        link = f"https://github.com/{item.qualified}/issues/{item.ref[1]}"
+        return (label + f"{item.window_count} occurrence(s), decay {item.recurrence:.2f}, "
+                f"last seen {item.last_seen.isoformat()} | {link}")
     return label + (", ".join(item.reasons) if item.reasons else "no ranking signals")
 
 
@@ -590,12 +685,91 @@ def backlog_cmd(core, a):
     note = backlog.state_note(ranked, plan=name)
     if note:
         print("note: " + note)
-    for line in core._capped(map(_line, ranked), limit=core.CAP - bool(note)):
+    for diagnostic in missing_notes(core, a, backlog, ranked, plan=name):
+        print("note: " + diagnostic)
+    for line in core._capped((_line(item, quiet=backlog.quiet(item)) for item in ranked), limit=core.CAP - bool(note)):
         print(line)
     number = next((item.ref[1] for item in ranked if item.can_dispatch()), None)
     core._action(f"dispatch #{number} next" if number is not None else "none")
     return 0
 
+
+
+def missing_notes(core, a, backlog, ranked, *, plan=None):
+    scoped = {item.ref for item in ranked}
+    qualified, unqualified = defaultdict(list), []
+    for key, repo in sorted(backlog.missing.items()):
+        if key not in scoped and (plan or key[0] != backlog.target):
+            continue
+        if repo:
+            qualified[repo].append(f"{repo}#{key[1]}")
+        else:
+            unqualified.append(f"#{key[1]}")
+    for repo, refs in sorted(qualified.items()):
+        command = core._orch_command(a, "board", "--reconcile", "--forge-repo", repo,
+                                     preserve=("assets", "ledger", "plans_dir", "now"))
+        yield "missing forge observation for " + ", ".join(refs) + "; run " + command
+    if unqualified:
+        yield ("missing forge observation for " + ", ".join(unqualified)
+               + "; run orch.py board --reconcile --forge-repo <owner/repo> for the repository")
+
+
+def _reconcile_board(core, a, assets, ap, now, options, plans, entries, repo):
+    forge = core._sibling_module("orch_item_refs")
+    repos = {repo} if repo else {name for plan, _ in plans.values() if (name := core._plan_repo(plan, options))}
+    has_signals = any(row.get("signature") for _, row in entries)
+    if not repos and has_signals:
+        rc, remote = core._git(a.repo or core._default_repo_dir(), "remote", "get-url", "origin")
+        if not rc and (identity := core._landing_remote_repo(remote.strip())) and identity.startswith("github.com/"):
+            if inferred := core._forge_repo(identity.removeprefix("github.com/")):
+                repos.add(inferred)
+    wanted = defaultdict(set)
+    aliases = core._repo_aliases(assets)
+    by_name = defaultdict(set)
+    for name in repos:
+        by_name[core._alias_repo(core._repo_key(name), aliases).casefold()].add(name)
+    for _, row in entries:
+        if (stamp := core._ts(row)) and stamp <= now and (
+                parsed := issue_ref(core, _stored_issue(row.get("issue")), legacy=True)):
+            qualified, number = parsed
+            raw_repo = row.get("repo")
+            alias = core._alias_repo(core._repo_key(raw_repo), aliases).casefold() if isinstance(raw_repo, str) else None
+            candidates = by_name.get(alias, ())
+            qualified = core._forge_repo(qualified) or (next(iter(candidates)) if len(candidates) == 1 else None)
+            if qualified and (not repo or qualified == repo):
+                wanted[qualified].add(number)
+    states = core._forge_states(wanted, options, ap, now)
+    missing = [f"{name}#{n}" for name, numbers in sorted(wanted.items()) for n in sorted(numbers)
+               if (name, n) not in states]
+    repos.update(wanted)
+    missing_repos = forge.reconcile_issue_signatures(core, ap, options, now, repos) if repo or has_signals else set()
+    return [*(f"forge reconciliation incomplete for {name}" for name in sorted(missing_repos)),
+            *(["forge reconciliation incomplete for " + ", ".join(missing)] if missing else [])]
+
+
+def board_ranking(core, a, assets, ap, now, options, plans):
+    repo = core._forge_repo(core._opt_str(a, "forge_repo"))
+    ledger = core._opt_str(a, "ledger") or core.def_ledger(ap)
+    entries = core._sibling_module("orch_selection_history").ranking_rows(core, ledger, backlog=True)
+    notes = _reconcile_board(core, a, assets, ap, now, options, plans, entries, repo) if (
+        a.reconcile or options["reconcile"]) else []
+    backlog = load(core, a, assets, ap, now, repo=repo, entries=entries, plans=plans)
+    ranked = backlog.ranked()
+    items = [(f"https://github.com/{item.qualified}/issues/{item.ref[1]}" if item.qualified
+              else f"{item.ref[0]}#{item.ref[1]}", item, False) for item in ranked if item.window_count > 1]
+    for signature, item in backlog.signals.items():
+        if item.window_count >= min(2, backlog.threshold):
+            item.finish(backlog.weights)
+            items.append((signature, item, True))
+    items.sort(key=lambda entry: (-entry[1].score, -entry[1].last_seen.timestamp(), entry[0]))
+    lines = [f"recurring: {label} | {item.window_count} occurrence(s) | last seen {item.last_seen.isoformat()}"
+             for label, item, _ in items[:3]]
+    quiet = [f"{item.qualified}#{item.ref[1]}" for item in ranked if item.qualified and backlog.quiet(item)]
+    if quiet:
+        lines.append("quiet: " + ", ".join(quiet[:3]) + (f" (+{len(quiet) - 3} more)" if len(quiet) > 3 else ""))
+    proposal = next((label for label, item, unmatched in items if unmatched and item.window_count >= backlog.threshold), None)
+    action = f"file an issue for {proposal} with <!-- orch:friction-signature {proposal} -->" if proposal else None
+    return lines, notes, action
 
 def retro_advice(core, a, assets, ap, now, repo, entries, rows):
     with suppress(OSError, ValueError, core.PauseStateError):

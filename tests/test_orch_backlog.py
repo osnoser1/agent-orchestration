@@ -116,27 +116,27 @@ class BacklogTest(_OrchCliFixture):
         self.assertNotIn("blocks", out)
         self.assertNotIn("owner interruption", out)
 
-    def test_only_retro_ranks_archived_friction_during_these_commands(self):
+    def test_board_ranks_archived_friction_without_a_raw_ledger_scan(self):
         self.plan("roadmap", "| a | One | pending | #7 | no | | | |")
         self.seed(evidence("friction", issue="#7", ref="PR-90", category="navigation"))
         archive = self.root / "ledger.jsonl.archive-0000000000000001"
         archive.write_text(json.dumps(evidence("friction", issue="#7", ref="PR-89", category="navigation")) + "\n")
         flags = ("--assets", str(self.assets), *_LOCAL_FLAGS)
         commands = [
-            (("board", "--json", *flags), 0, "ok: 1 item(s) across 1 plan(s)"),
-            (("retro-check", "--repo", "demo-app", "--full", *flags), 1, "2 occurrence(s)"),
+            (("board", "--json", *flags), 0, 1, "2 occurrence(s)"),
+            (("retro-check", "--repo", "demo-app", "--full", *flags), 1, 1, "2 occurrence(s)"),
             (("log", "--event", "friction", "--category", "navigation", "--ref", "PR-91", "--note", "Repeated", *flags),
-             0, "ok: logged friction"),
+             0, 0, "ok: logged friction"),
         ]
         backlog = orch._sibling_module("orch_backlog")
-        for argv, scans, expected in commands:
+        for argv, scans, rankings, expected in commands:
             with (self.subTest(command=argv[0]),
                   patch.object(orch, "_ledger_entries", wraps=orch._ledger_entries) as reader,
                   patch.object(backlog, "load", wraps=backlog.load) as ranking):
                 rc, out = run_orch(orch, ORCH, argv, self.root, dict(os.environ))
                 self.assertEqual(rc, 0, out)
                 self.assertEqual(reader.call_count, scans, out)
-                self.assertEqual(ranking.call_count, scans, out)
+                self.assertEqual(ranking.call_count, rankings, out)
                 self.assertIn(expected, out)
 
     def test_retro_snapshot_keeps_audit_and_scoring_fields_with_original_positions(self):

@@ -15,7 +15,7 @@ setUpModule = isolate_module
 
 class ReviewConvergenceTests(RetroWorkspace):
     def rows(self):
-        return [row for row in super().rows() if row["event"] != "gate"]
+        return [row for row in super().rows() if row["event"] != "gate" and not row.get("signature")]
 
     def review_checkout(self):
         checkout = self.root / "example"

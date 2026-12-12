@@ -93,9 +93,21 @@ def _gate_state(core, path, *, create=False):
             core._atomic_text(index, json.dumps(state, separators=(",", ":")) + "\n", mode=0o600)
 
 
-def _append_gate(core, path, gate, ref, reason, now):
-    core._append_ledger(path, {"event": "gate", "gate": gate, "ref": ref, "reason": reason,
-                          "ts": now.isoformat(timespec="seconds"), "component": core._ledger.SKILL_COMPONENT})
+def _append_gate(core, path, gate, ref, reason, now, *, hold=False):
+    stamp = now.isoformat(timespec="seconds")
+    row = {"event": "gate", "gate": gate, "ref": ref, "reason": reason,
+           "ts": stamp, "component": core._ledger.SKILL_COMPONENT}
+    companion = None
+    if hold and (gate == "review-round" or gate == "land-check" or gate.startswith("land-check-")):
+        friction = core._sibling_module("orch_friction_signal")
+        kind = ("hold" if gate != "review-round" else
+                "stop-and-redesign" if reason == "redesign" else "rejection")
+        repo, _, item = ref.partition("/")
+        companion = friction.signal(core, gate, (kind, gate, reason), stamp, repo=repo, ref=item)
+    if companion:
+        core._append_ledger(path, row, companion=companion)
+    else:
+        core._append_ledger(path, row)
 
 
 class _Gate:
@@ -144,7 +156,7 @@ class _Gate:
                         "followups": sorted(_gate_followup(entry) for entry in followups),
                     }
                     if previous is None or (previous["reason"], previous["inputs"]) != (reason, fingerprint):
-                        _append_gate(self.core, self.path, gate, ref, reason, now)
+                        _append_gate(self.core, self.path, gate, ref, reason, now, hold=True)
                     return
                 _append_gate(self.core, self.path, gate, ref, self._resolution(previous, fingerprint, now, manual), now)
                 del state[key]

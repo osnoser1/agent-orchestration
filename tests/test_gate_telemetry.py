@@ -85,13 +85,13 @@ class GateTelemetryTests(GateTelemetryFixture, unittest.TestCase):
         ref = "prompt: PRIVATE SOURCE sk-proj-secret_value_goes_here"
         self.cli("land-check", "--ref", ref, "--risk", "low", "--entry", "orphan", rc=3)
         rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
-        self.assertEqual(len(rows), 1)
-        row = rows[0]
+        row, signal = rows
+        self.assertEqual(signal["signature"], "hold:land-check:followup-arguments")
         self.assertEqual(set(row), {"event", "gate", "ref", "reason", "ts", "component"})
         self.assertEqual(row["component"], "skill:agent-orchestration")
         self.assertEqual((row["event"], row["gate"], row["reason"]), ("gate", "land-check", "followup-arguments"))
-        self.assertNotIn("PRIVATE", json.dumps(row))
-        self.assertNotIn("secret", json.dumps(row))
+        self.assertNotIn("PRIVATE", json.dumps(rows))
+        self.assertNotIn("secret", json.dumps(rows))
 
     def test_unchanged_inputs_are_a_separate_manual_signal(self):
         args = argparse.Namespace(assets=str(self.assets))
@@ -217,7 +217,8 @@ class GateTelemetryTests(GateTelemetryFixture, unittest.TestCase):
         args = argparse.Namespace(assets=str(self.assets))
         for ref in ("password-Tr0ub4dor3-xyz", "eyJabc.eyJdef.signature", "PR-42", "team/example#12", "#3"):
             orch._Gate(args, "land-check", ref, repo="example").hold("review-required")
-        rows = [json.loads(line)["ref"] for line in self.ledger.read_text().splitlines()]
+        entries = map(json.loads, self.ledger.read_text().splitlines())
+        rows = [row["ref"] for row in entries if row["event"] == "gate"]
         self.assertTrue(all(ref.startswith("example/item-") for ref in rows[:2]))
         self.assertEqual(rows[2:], ["example/PR-42", "example/team/example#12", "example/#3"])
 
@@ -239,4 +240,6 @@ class GateTelemetryTests(GateTelemetryFixture, unittest.TestCase):
         args = argparse.Namespace(assets=str(self.assets))
         with patch.object(orch, "_log_repo", return_value=None):
             orch._Gate(args, "land-check", "PR-42", root=checkout).hold("review-required")
-        self.assertEqual(json.loads(self.ledger.read_text())["ref"], "checkout-1234abcd/PR-42")
+        gate, signal = map(json.loads, self.ledger.read_text().splitlines())
+        self.assertEqual(gate["ref"], "checkout-1234abcd/PR-42")
+        self.assertEqual(signal["repo"], "checkout-1234abcd")

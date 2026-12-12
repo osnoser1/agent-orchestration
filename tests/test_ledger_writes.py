@@ -68,12 +68,14 @@ class TestLedgerWrites(unittest.TestCase):
         for args, event, decision in (
             (FAILURE, "friction", "action: retry once"),
             (report, "report", "action: none"),
-            (friction, "friction", "ok: skipped friction write"),
+            (friction, "friction", "ok: skipped friction write with --now and no explicit ledger location; "
+             "to record it, rerun with --ledger <ledger.jsonl>"),
         ):
             with self.subTest(command=args):
                 before = set(self.scratch.iterdir())
                 preview = self.cli(*args, *NOW)
-                self.assertEqual([line for line in preview.splitlines() if line.startswith("note:")], [SKIP_NOTE])
+                expected_notes = [] if args == friction else [SKIP_NOTE]
+                self.assertEqual([line for line in preview.splitlines() if line.startswith("note:")], expected_notes)
                 self.assertEqual(preview.splitlines()[-1], decision)
                 self.assertEqual(set(self.scratch.iterdir()), before)
                 actual = self.cli(*args, *NOW, "--ledger", str(self.ledger))
