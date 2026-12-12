@@ -38,9 +38,6 @@ def suite_cpu():
 NOW = "2026-11-20T21:00:00Z"
 AVAILABLE = "codex:gpt-6.2-sol,claudeAgent:claude-opus-5-5"
 LARGE_LEDGER_SELECT = "select (large ledger)"
-UNROTATED_LEDGER_BOARD = "board (unrotated ledger)"
-UNROTATED_LEDGER_FRICTION = "log friction (unrotated ledger)"
-_UNROTATED_LEDGER_COMMANDS = (UNROTATED_LEDGER_BOARD, UNROTATED_LEDGER_FRICTION)
 LARGE_LEDGER_BUDGET_MS = 300
 
 
@@ -54,9 +51,6 @@ def commands():
         "select": select,
         LARGE_LEDGER_SELECT: select,
         "board": ["board", "--plans-dir", ".", *assets, *clock],
-        UNROTATED_LEDGER_BOARD: ["board", *assets, *clock],
-        UNROTATED_LEDGER_FRICTION: ["log", "--event", "friction", "--repo", "example", "--ref", "PR-20",
-                                  "--category", "navigation", "--note", "Repeated", *assets, *clock],
         "item": ["item", "plan-items.md", "B", "--state", "queued", *clock],
         "item sync": ["item", "sync", "plan-items.md", *clock],
         "tick": ["tick", "worker.threads.json", *clock],
@@ -119,53 +113,16 @@ def write_large_ledger(root):
                     stream.write(json.dumps({**common, **row}) + "\n")
 
 
-def write_unrotated_ledger(root):
-    """Exercise the default ledger layout with a plan and a recurring symptom at the tail."""
-    root.mkdir()
-    (root / "quota.yaml").write_text("preferences: {}\n", encoding="utf-8")
-    (root / "plans").mkdir()
-    (root / "plans" / "roadmap.md").write_text(
-        "## Current state\nRepo: demo/example\n\n"
-        "| ID | Item | State | PR / issue | Needs owner |\n|---|---|---|---|---|\n"
-        "| first | Example | pending | #7 | no |\n", encoding="utf-8")
-    ordinary = json.dumps({"event": "complete", "repo": "example", "ref": "routine-work",
-                           "outcome": "ok", "ts": NOW, "details": "x" * 659}) + "\n"
-    friction = {"event": "friction", "repo": "example", "ref": "PR-19", "ts": NOW,
-                "category": "navigation", "severity": "P3", "issue": "#7"}
-    with (root / "ledger.jsonl").open("w", encoding="utf-8") as stream:
-        chunk = ordinary * 1000
-        for _ in range(170):
-            stream.write(chunk)
-        stream.write(json.dumps(friction) + "\n")
-
-
-def measure_unrotated(orch, work, name, argv):
-    if name != UNROTATED_LEDGER_FRICTION:
-        return measure_cli(orch, work, work / "home", name, argv)
-    ledger = work / "ledger.jsonl"
-    size = ledger.stat().st_size
-    try:
-        return measure_cli(orch, work, work / "home", name, argv)
-    finally:
-        # A successful log can append a row. Start the next sample at the same tail.
-        with ledger.open("r+b") as stream:
-            stream.truncate(size)
-
-
 def measure(root, runs, base=None, *, sample=measure_sample):
     matrix = commands()
     inputs = root / "tests/fixtures/golden/input"
     trees = [base, root] if base is not None else [root]
     samples = {tree: {name: [] for name in matrix} for tree in trees}
     with tempfile.TemporaryDirectory(prefix="ao-perf-ledger-") as tmp:
-        large_work = {tree: Path(tmp) / f"rotated-{i}" for i, tree in enumerate(trees)}
-        unrotated_work = {tree: Path(tmp) / f"unrotated-{i}" for i, tree in enumerate(trees)}
+        large_work = {tree: Path(tmp) / str(i) for i, tree in enumerate(trees)}
         if LARGE_LEDGER_SELECT in matrix:
             for work in large_work.values():
                 write_large_ledger(work)
-        if matrix.keys() & set(_UNROTATED_LEDGER_COMMANDS):
-            for work in unrotated_work.values():
-                write_unrotated_ledger(work)
         for round_index in range(runs + 1):
             order = trees if round_index % 2 == 0 else trees[::-1]
             for name, argv in matrix.items():
@@ -173,8 +130,6 @@ def measure(root, runs, base=None, *, sample=measure_sample):
                     if name == LARGE_LEDGER_SELECT:
                         work = large_work[tree]
                         elapsed = measure_cli(tree / ENTRY, work, work / "home", name, argv)
-                    elif name in _UNROTATED_LEDGER_COMMANDS:
-                        elapsed = measure_unrotated(tree / ENTRY, unrotated_work[tree], name, argv)
                     else:
                         elapsed = sample(tree / ENTRY, inputs, name, argv)
                     if round_index:
@@ -217,7 +172,7 @@ def load_baseline(path):
 
 
 def command_budget(name, absolute):
-    return LARGE_LEDGER_BUDGET_MS if name in (LARGE_LEDGER_SELECT, *_UNROTATED_LEDGER_COMMANDS) else absolute
+    return LARGE_LEDGER_BUDGET_MS if name == LARGE_LEDGER_SELECT else absolute
 
 
 def compare(measured, baseline, tolerance, absolute, out, *, noise=0):

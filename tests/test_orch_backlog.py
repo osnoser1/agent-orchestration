@@ -75,7 +75,10 @@ class BacklogTest(_OrchCliFixture):
                   evidence("friction", ref="PR-82", category="navigation", ts=_hours_ago(3)))
         self.assertIn("2 occurrence(s)", self.rank())
         args = ("log", "--event", "friction", "--ref", "PR-83", "--note", "Logged later", "--category", "navigation")
-        self.assertIn("attach this occurrence", self.cli(*args))
+        self.assertIn("ok: logged friction", self.cli(*args))
+        self.assertNotIn("issue", self.rows()[-1])
+        self.assertIn("3 occurrence(s)", self.rank())
+        self.assertIn("use log --event friction --issue '#7'", self.cli("retro-check", "--repo", "demo-app"))
 
     def test_blocking_window_counts_only_distinct_reviews_after_friction(self):
         self.plan("roadmap", "| a | One | pending | #7 | no | | | |")
@@ -113,41 +116,28 @@ class BacklogTest(_OrchCliFixture):
         self.assertNotIn("blocks", out)
         self.assertNotIn("owner interruption", out)
 
-    def test_ranking_avoids_archive_scans_on_board_and_log_and_reuses_retro_read(self):
+    def test_only_retro_ranks_archived_friction_during_these_commands(self):
         self.plan("roadmap", "| a | One | pending | #7 | no | | | |")
         self.seed(evidence("friction", issue="#7", ref="PR-90", category="navigation"))
         archive = self.root / "ledger.jsonl.archive-0000000000000001"
         archive.write_text(json.dumps(evidence("friction", issue="#7", ref="PR-89", category="navigation")) + "\n")
         flags = ("--assets", str(self.assets), *_LOCAL_FLAGS)
         commands = [
-            (("board", "--json", *flags), 0, "1 occurrence(s)"),
-            (("log", "--event", "friction", "--category", "navigation", "--ref", "PR-91", "--note", "Repeated", *flags),
-             0, "attach this occurrence"),
+            (("board", "--json", *flags), 0, "ok: 1 item(s) across 1 plan(s)"),
             (("retro-check", "--repo", "demo-app", "--full", *flags), 1, "2 occurrence(s)"),
+            (("log", "--event", "friction", "--category", "navigation", "--ref", "PR-91", "--note", "Repeated", *flags),
+             0, "ok: logged friction"),
         ]
+        backlog = orch._sibling_module("orch_backlog")
         for argv, scans, expected in commands:
-            with self.subTest(command=argv[0]), patch.object(orch, "_ledger_entries", wraps=orch._ledger_entries) as reader:
+            with (self.subTest(command=argv[0]),
+                  patch.object(orch, "_ledger_entries", wraps=orch._ledger_entries) as reader,
+                  patch.object(backlog, "load", wraps=backlog.load) as ranking):
                 rc, out = run_orch(orch, ORCH, argv, self.root, dict(os.environ))
                 self.assertEqual(rc, 0, out)
                 self.assertEqual(reader.call_count, scans, out)
+                self.assertEqual(ranking.call_count, scans, out)
                 self.assertIn(expected, out)
-
-    def test_unrotated_hot_paths_use_the_tail_and_full_backlog_keeps_older_evidence(self):
-        self.plan("roadmap", "| a | One | pending | #7 | no | | | |")
-        self.seed(evidence("friction", issue="#7", ref="PR-90", category="coding-standards"))
-        padding = json.dumps(evidence("complete", ref="ordinary-work", outcome="ok", details="é" * 650),
-                             ensure_ascii=False) + "\r\n"
-        with self.ledger.open("a", encoding="utf-8") as stream:
-            stream.write(padding * 2000)
-        self.seed(evidence("friction", issue="#7", ref="PR-91", category="navigation"))
-
-        flags = ("--assets", str(self.assets), *_LOCAL_FLAGS)
-        out = self.cli("board", "--json", flags=flags)
-        self.assertIn("1 occurrence(s)", out)
-        self.assertIn("2 occurrence(s)", self.rank())
-        args = ("log", "--event", "friction", "--ref", "PR-92", "--note", "New symptom")
-        self.assertIn("attach this occurrence", self.cli(*args, "--category", "navigation"))
-        self.assertIn("ok: logged friction", self.cli(*args, "--category", "coding-standards"))
 
     def test_retro_snapshot_keeps_audit_and_scoring_fields_with_original_positions(self):
         report = orch._sibling_module("orch_retro_report")
@@ -220,6 +210,34 @@ class BacklogTest(_OrchCliFixture):
         self.assertEqual(out.splitlines()[-1], "action: dispatch #5 next")
         self.assertEqual(self.rank(repo="elsewhere"), "action: none\n")
 
+    def test_stale_forge_closures_keep_open_plan_items_visible_and_unverified(self):
+        self.plan("roadmap", "| a | Stale closure | pending | #7 | no | | P0 | |",
+                  "| b | Stale merge | pending | #8 | no | | P0 | |",
+                  "| c | Fresh closure | pending | #9 | no | | P0 | |",
+                  "| d | Ready | pending | #10 | no | | | |")
+        self.seed(evidence("friction", issue="#7", ref="PR-30"),
+                  evidence("filing", ref="closed-group", issue="#9", rows=[]),
+                  evidence("friction", issue="#11", ref="PR-31"))
+        self.forge_states(**{"7": ("closed", _hours_ago(2)), "8": ("merged", _hours_ago(2)),
+                             "9": ("closed", CLI_NOW), "11": ("closed", _hours_ago(2))})
+
+        for args in ((), ("--plan", "roadmap")):
+            with self.subTest(args=args):
+                out = self.rank(*args)
+                self.assertIn("#7: unverified", out)
+                self.assertIn("#8: unverified", out)
+                self.assertNotIn("#9:", out)
+                self.assertNotIn("#11:", out)
+                self.assertIn("2 plan issue(s) with a stale forge closure", out)
+                self.assertIn("orch.py board --reconcile", out)
+                self.assertEqual(out.splitlines()[-1], "action: dispatch #10 next")
+
+        self.forge_states(**{"7": ("open", CLI_NOW), "8": ("merged", CLI_NOW), "9": ("closed", CLI_NOW)})
+        out = self.rank("--plan", "roadmap")
+        self.assertNotIn("stale forge closure", out)
+        self.assertNotIn("#8:", out)
+        self.assertEqual(out.splitlines()[-1], "action: dispatch #7 next")
+
     def test_unscoped_plan_requires_explicit_selection(self):
         plan = self.plan("unscoped", "| a | One | pending | #4 | no | | | |")
         plan.write_text(plan.read_text().replace("Repo: demo/demo-app\n", ""), encoding="utf-8")
@@ -235,15 +253,14 @@ class BacklogTest(_OrchCliFixture):
         self.assertIn("2 repo(s), 2 thread(s)", out)
         self.assertEqual(out.splitlines()[-1], "action: dispatch #2 next")
 
-    def test_filing_groups_suggest_existing_issue_without_duplicate_row(self):
+    def test_retro_suggests_linking_existing_issue_without_a_new_ledger_row(self):
         self.seed(evidence("friction", ref="PR-12", category="navigation"),
                   evidence("filing", ref="navigation-group", issue="https:-github.com-demo-demo-app-issues-7", rows=[1], severity="P2"),
                   evidence("friction", ref="navigation-group", category="navigation"))
         self.forge_states(**{"7": ("open", CLI_NOW)})
         args = ("log", "--event", "friction", "--ref", "PR-13", "--note", "More friction", "--category", "navigation")
-        out = self.cli(*args)
-        self.assertIn("action: attach this occurrence to the open issue", out)
-        self.assertIn("--issue '#7'", out)
+        out = self.cli("retro-check", "--repo", "demo-app")
+        self.assertIn("use log --event friction --issue '#7' for matching new occurrences", out)
         self.assertEqual(len(self.rows()), 3)
         self.cli(*args, "--issue", "https://github.com/demo/demo-app/issues/7")
         self.assertEqual(self.rows()[-1]["issue"], "demo/demo-app#7")
@@ -253,24 +270,26 @@ class BacklogTest(_OrchCliFixture):
         self.assertIn("use log --event friction --issue '#7' for matching new occurrences", out)
         self.assertIn("friction: 2 new row(s)", out)
 
-    def test_ambiguous_group_logs_normally(self):
+    def test_retro_does_not_suggest_linking_an_ambiguous_group(self):
         self.seed(evidence("friction", ref="PR-12", issue="#7", category="navigation"),
                   evidence("friction", ref="PR-13", issue="#8", category="navigation"))
         self.forge_states(**{ref: ("open", CLI_NOW) for ref in ("7", "8")})
         out = self.cli("log", "--event", "friction", "--ref", "PR-14", "--note", "Another issue", "--category", "navigation")
         self.assertIn("ok: logged friction", out)
         self.assertNotIn("issue", self.rows()[-1])
+        self.assertNotIn("use log --event friction --issue", self.cli("retro-check", "--repo", "demo-app"))
+        self.assertEqual(self.rank().count("1 occurrence(s)"), 2)
 
-    def test_board_uses_same_score_and_preserves_owner_priority(self):
+    def test_board_preserves_plan_order_with_owner_questions_first(self):
         self.plan("roadmap", "| a | One | pending | #1 | no | | | |",
                   "| b | Two | pending | #2 | no | | P1 | |",
                   "| c | Owner | pending | #3 | yes: choose wording | | | |")
         flags = ("--assets", str(self.assets), *_LOCAL_FLAGS)
         board = self.cli("board", flags=flags)
-        self.assertLess(board.index("| #3 |"), board.index("| #2 |"))
-        self.assertLess(board.index("| #2 |"), board.index("| #1 |"))
+        self.assertLess(board.index("| #3 |"), board.index("| #1 |"))
+        self.assertLess(board.index("| #1 |"), board.index("| #2 |"))
         data = json.loads(self.cli("board", "--json", flags=flags))["plans"][0]["items"]
-        self.assertEqual(data[1]["backlog"]["reasons"][0], "P1")
+        self.assertTrue(all("backlog" not in row for row in data))
         self.assertEqual(self.rank().splitlines()[-1], "action: dispatch #2 next")
 
     def test_preferences_reject_unknown_weights_and_invalid_numbers(self):

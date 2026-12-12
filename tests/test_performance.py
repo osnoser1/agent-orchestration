@@ -142,12 +142,10 @@ class PerformanceGuard(unittest.TestCase):
         self.assertFalse(performance.compare({"select": 121}, {"select": 100}, 25, 200, lambda _: None))
 
     def test_large_ledger_has_its_own_absolute_budget(self):
-        for name in (performance.LARGE_LEDGER_SELECT, performance.UNROTATED_LEDGER_BOARD,
-                     performance.UNROTATED_LEDGER_FRICTION):
-            with self.subTest(command=name):
-                baseline = {name: 3800}
-                self.assertFalse(performance.compare({name: 300}, baseline, 20, 150, lambda _: None))
-                self.assertTrue(performance.compare({name: 301}, baseline, 20, 150, lambda _: None))
+        name = performance.LARGE_LEDGER_SELECT
+        baseline = {name: 3800}
+        self.assertFalse(performance.compare({name: 300}, baseline, 20, 150, lambda _: None))
+        self.assertTrue(performance.compare({name: 301}, baseline, 20, 150, lambda _: None))
 
     def test_noise_floor_allows_jitter_but_keeps_absolute_budget(self):
         measured = {"jitter": 38, "regression": 43, "absolute": 151}
@@ -171,22 +169,6 @@ class PerformanceGuard(unittest.TestCase):
             medians = performance.measure(head, 2, base, sample=sample)
         self.assertEqual(order, ["base", "candidate", "candidate", "base", "base", "candidate"])
         self.assertEqual(medians, ({"select": 33}, {"select": 54}))
-
-    def test_unrotated_friction_benchmark_restores_the_recorded_tail(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            work = Path(tmp)
-            ledger = work / "ledger.jsonl"
-            ledger.write_bytes(b"initial\n")
-
-            def append(*args):
-                with ledger.open("ab") as stream:
-                    stream.write(b"added\n")
-                return 10.0
-
-            name = performance.UNROTATED_LEDGER_FRICTION
-            with patch.object(performance, "measure_cli", side_effect=append):
-                self.assertEqual(performance.measure_unrotated(ROOT / performance.ENTRY, work, name, []), 10.0)
-            self.assertEqual(ledger.read_bytes(), b"initial\n")
 
     def test_unavailable_default_ref_uses_committed_baseline(self):
         args = repo.build_parser().parse_args(["perf", "--root", str(ROOT)])

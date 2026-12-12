@@ -3,8 +3,6 @@
   "select": 33.3,
   "select (large ledger)": 90.0,
   "board": 32.3,
-  "board (unrotated ledger)": 81.7,
-  "log friction (unrotated ledger)": 77.0,
   "item": 32.9,
   "item sync": 32.0,
   "tick": 33.5,

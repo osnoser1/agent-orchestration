@@ -267,8 +267,6 @@ def _board_item_json(core, row, keys, path):
     data = {**{k: row[k] for k in keys}, "needs_owner": row["needs"], "updated_at": row["updated"] or None}
     if row["thread_harnesses"]:
         data["thread_harnesses"] = row["thread_harnesses"]
-    if "backlog" in row:
-        data["backlog"] = row["backlog"]
     if "hold" in row:
         data["hold"] = row["hold"]
     if row["group"] == "needs-owner" and "hold" not in row:
@@ -452,7 +450,7 @@ class _BoardProjection(NamedTuple):
     parts: list
 
 
-def _project_board(core, a, pdir, *, records, options, assets, ap, now, unreadable):
+def _project_board(core, a, pdir, *, records, options, ap, now, unreadable):
     states = {}
     if a.reconcile or options["reconcile"]:
         wanted = core._collect_plan_refs((p for p, _ in records.values()), options)
@@ -462,18 +460,6 @@ def _project_board(core, a, pdir, *, records, options, assets, ap, now, unreadab
                  "needs_table": bool(plan["span"] and plan["layout"] is None),
                  **_plan_status(core, plan, snapshot, options, now, states)} for n, (plan, snapshot) in records.items()}
     rows = [(n, row) for n, plan in plans.items() for row in plan["rows"]]
-    if any(row["ref"] and row["group"] != "done" for _, row in rows):
-        backlog = core._sibling_module("orch_backlog")
-        with suppress(OSError, ValueError, core.PauseStateError):
-            ranking = backlog.load(core, a, assets, ap, now, repo=None, plans=records, states=states, options=options,
-                                   active_tail=True)
-            by_key = {item.ref: item for item in ranking.ranked()}
-            for name, row in rows:
-                keys = ranking.plan_keys.get((name, row["id"]), ())
-                items = [by_key[key] for key in sorted(keys) if key in by_key]
-                if items:
-                    best = max(items, key=lambda item: item.score)
-                    row["backlog"] = {"issue": best.ref[1], "score": best.score, "reasons": best.reasons}
     pending = [(name, row) for name, row in rows if row["group"] == "needs-owner" and "hold" not in row]
     answers, earlier_answers = {}, {}
     if pending:
@@ -575,7 +561,6 @@ def _board_row_lines(core, view, cell, unreadable):
     lines = []
     for pl, r in sorted(view.rows, key=lambda item: (
         not item[1].get("owner_question_due"), item[1]["group"] != "needs-owner",
-        -item[1].get("backlog", {}).get("score", 0), item[1].get("backlog", {}).get("issue", 0),
     )):
         line = (f"{cell(pl)}: {cell(r['item'])} | {cell(r['state'])} | {cell(r['ref'])} | needs owner: {owner(r)}"
                 f" | {cell(r['id'])}: {r['group']}, {r['readiness']}"
@@ -695,7 +680,7 @@ def board_cmd(core, a):
         print("error: 1 problem(s); action: run --nudge separately from --publish")
         return 1
     names, records, skipped, unreadable = _board_records(core, a, pdir, options)
-    view = _project_board(core, a, pdir, records=records, options=options, assets=assets, ap=ap, now=now, unreadable=unreadable)
+    view = _project_board(core, a, pdir, records=records, options=options, ap=ap, now=now, unreadable=unreadable)
     try:
         version_notes, version_ack = _skill_version_notes(core, a, pdir, bool(view.plans)) if not (a.json or publish) or a.ack_version else ([], None)
     except (OSError, ValueError) as exc:

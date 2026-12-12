@@ -424,7 +424,9 @@ def _log_retro_row(core, a, event, now, ledger_path, root):
 
 def _log_friction(core, a, assets, now, ledger_path, root, entry, local_repo):
     repo = entry["repo"]
-    component = core._opt_str(a, "component") or "project"
+    component = core._opt_str(a, "component")
+    if component is None:
+        component = "project"
     if not re.fullmatch(r"project|skill:[a-z0-9][a-z0-9._-]{0,79}", component):
         core._action("rerun log with --component project or --component skill:<lowercase-skill-name>")
         return 1
@@ -459,9 +461,8 @@ def _log_friction(core, a, assets, now, ledger_path, root, entry, local_repo):
         print("note: used friction defaults for missing or invalid flags: " + ", ".join(defaults))
     note, changed = core._clean_note(core._opt_str(a, "note"))
     entry.update(ref=core._clean_ref(core._opt_str(a, "ref")), category=cat, severity=sev, note=note)
-    backlog = core._sibling_module("orch_backlog")
     if (raw_issue := core._opt_str(a, "issue")) is not None:
-        parsed = backlog.issue_ref(core, raw_issue)
+        parsed = core._sibling_module("orch_backlog").issue_ref(core, raw_issue)
         if not parsed:
             core._action("pass #N, owner/repo#N or an issue URL with log --event friction --issue")
             return 1
@@ -469,10 +470,6 @@ def _log_friction(core, a, assets, now, ledger_path, root, entry, local_repo):
         entry["issue"] = f"{issue_repo or ''}#{number}"
     elif core._opt_bool(a, "unlinked"):
         entry["unlinked"] = True
-    elif command := backlog.friction_advice(core, a, assets, now, entry):
-        print("note: use --unlinked to record a separate occurrence if the suggested issue does not match")
-        core._action(command)
-        return 0
     run_id = core._opt_str(a, "run_id")
     if run_id and core.RUN_ID.fullmatch(run_id):
         entry["run_id"] = run_id

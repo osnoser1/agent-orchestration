@@ -1,6 +1,5 @@
 """Rank locally tracked issues using plan, retro and ledger evidence."""
 
-import json
 import math
 import os
 import re
@@ -13,7 +12,7 @@ WEIGHTS = {"recurrence": 3, "blocking": 4, "severity": 2, "reach": 1}
 HALF_LIFE_DAYS = 7
 BLOCKING_WINDOW_DAYS = 7
 _SECONDS_PER_DAY = 86400
-_ACTIVE_TAIL_BYTES = 256 * 1024
+_CLOSED_STATES = ("closed", "merged")
 _VERIFY_ISSUE_STATE = "add issue refs to a plan and run orch.py board --reconcile"
 _LEDGER_EVENTS = ("friction", "failure", "complete", "select", "filing", "retro-upstream", "review-round",
                   "escalate", "gate", "dispatch", "dispatch-exempt", "dispatch-hold")
@@ -97,7 +96,7 @@ class Item:
     reviews: dict = field(default_factory=lambda: defaultdict(dict))
     dispatched: bool = False
     owner_held: bool = False
-    unverified: bool = False
+    stale_state: str = ""
     escalation: int = 0
     occurrences: int = 0
     recurrence: float = 0
@@ -108,7 +107,7 @@ class Item:
     reasons: tuple = ()
 
     def can_dispatch(self):
-        return (not (self.unverified or self.dispatched or self.owner_held)
+        return (not (self.stale_state or self.dispatched or self.owner_held)
                 and (not self.plan_ready or any(self.plan_ready)))
 
     def metadata(self, row):
@@ -151,16 +150,15 @@ class Item:
 
 
 class Backlog:
-    def __init__(self, core, assets, ap, now, *, repo=None, states=None, options=None):
+    def __init__(self, core, assets, ap, now, *, repo):
         self.core, self.now = core, now
         self.aliases = core._repo_aliases(assets)
-        self.options = options if options is not None else core._board_options(assets, {})
+        self.options = core._board_options(assets, {})
         self.target = self.repo(repo)
         upstream = core._sibling_module("orch_retro_upstream")
         self.routes = upstream.component_routes(core, upstream.configured_repos(core, assets), self.aliases)
         self.forge_target = core._forge_repo(repo)
         self.states = self._cached_states(ap)
-        self.states.update({key: (state, True) for key, state in (states or {}).items()})
         self.states_by_repo = defaultdict(list)
         for (qualified, number), observation in self.states.items():
             self.states_by_repo[self.repo(qualified), number].append(observation)
@@ -171,8 +169,6 @@ class Backlog:
         self.excluded = {}
         self.filing_refs = {}
         self.filing_lines = defaultdict(set)
-        self.plan_keys = {}
-        self.issue_repos = defaultdict(set)
         self.plan_blocks = defaultdict(set)
         self.plan_owner_blocks = defaultdict(set)
         self.weights = WEIGHTS.copy()
@@ -201,15 +197,14 @@ class Backlog:
             for number, entry in self.core._map(entries).items():
                 entry = self.core._map(entry)
                 state = entry.get("state")
-                if not isinstance(number, str) or not re.fullmatch(_NUMBER, number):
+                if state not in ("open", *_CLOSED_STATES) or not isinstance(number, str) or not re.fullmatch(_NUMBER, number):
                     continue
-                if state == "open":
-                    stamp = self.core._ts(entry, require_offset=True)
-                    if stamp and stamp <= self.now:
-                        fresh = (self.now - stamp).total_seconds() < self.options["forge_cache_ttl_seconds"]
-                        observations[qualified, int(number)] = state, fresh
-                elif state in ("closed", "merged"):
-                    observations[qualified, int(number)] = state, False
+                stamp = self.core._ts(entry, require_offset=True)
+                age = (self.now - stamp).total_seconds() if stamp else None
+                if state == "open" and (age is None or age < 0):
+                    continue
+                fresh = age is not None and 0 <= age < self.options["forge_cache_ttl_seconds"]
+                observations[qualified, int(number)] = state, fresh
         return observations
 
     def key(self, raw, repo, *, legacy=False):
@@ -231,13 +226,13 @@ class Backlog:
 
     def _forge_observation(self, ref, number, repo):
         if ref:
-            return self.states.get((ref, number), (None, False))
+            return self.states.get((ref.casefold(), number), (None, False))
         matches = self.states_by_repo.get((repo, number), ())
         return matches[0] if len(matches) == 1 else (None, False)
 
-    def _closed_in_forge(self, ref, number, repo):
-        state, _ = self._forge_observation(ref, number, repo)
-        return state in ("closed", "merged")
+    def _closed_in_forge(self, ref, number, repo, *, fresh_only=False):
+        state, fresh = self._forge_observation(ref, number, repo)
+        return state in _CLOSED_STATES and (fresh or not fresh_only)
 
     def _row_refs(self, text, default):
         for match in self.core._forge_matches(text):
@@ -270,7 +265,8 @@ class Backlog:
             all_refs, complete = self.core._forge_refs(row["ref"], default or "local/unknown",
                                                        self.options["forge_batch_size"])
             if complete and all_refs and all(self._closed_in_forge(
-                    None if qualified == "local/unknown" else qualified, number, repo) for qualified, number in all_refs):
+                    None if qualified == "local/unknown" else qualified, number, repo, fresh_only=True)
+                    for qualified, number in all_refs):
                 row["backlog_done"] = True
                 continue
             target = (name, row["id"])
@@ -295,12 +291,14 @@ class Backlog:
                                 qualified, dependencies, repo)
 
     def _plan_item(self, plan, name, row, key, qualified, dependencies, repo):
-        if not key[0] or row.get("backlog_done") or self._closed_in_forge(qualified, key[1], key[0]):
+        if not key[0] or row.get("backlog_done"):
+            return
+        state, fresh = self._forge_observation(qualified, key[1], key[0])
+        if state in _CLOSED_STATES and fresh:
             return
         item = self.items.setdefault(key, Item(key))
-        self.plan_keys.setdefault((name, row["id"]), set()).add(key)
-        if qualified:
-            self.issue_repos[key].add(qualified)
+        if state in _CLOSED_STATES:
+            item.stale_state = state
         item.scope.add(name)
         item.repos.add(repo or key[0])
         item.threads.update(row["threads"])
@@ -314,20 +312,19 @@ class Backlog:
         item.metadata({"severity": priority[0].upper() if priority else None,
                        **{key.lower(): value.lower() for key, value in _COST.findall(note)}})
 
-    def add_ledger(self, entries, *, closed=(), numbered=True, score=True):
+    def add_ledger(self, entries, *, closed=()):
         dated = [(pos + 1, row, stamp) for pos, row in entries if row.get("event") in _LEDGER_EVENTS
                  and (stamp := self.core._ts(row)) and stamp <= self.now]
         explicitly_closed = {self.key(_stored_issue(ref), self.target, legacy=True) for ref in closed}
         self.closed.update(explicitly_closed)
         for key in explicitly_closed:
             self.items.pop(key, None)
-        self._index_links(dated, numbered)
+        self._index_links(dated)
         if self.items:
             self._index_groups(dated)
-            if score:
-                self._score_ledger(dated)
+            self._score_ledger(dated)
 
-    def _index_links(self, dated, numbered):
+    def _index_links(self, dated):
         retro = self.core._sibling_module("orch_retro")
         latest = {id(row) for row in retro._retro_filings(row for _, row, _ in dated).values()}
         for line, row, stamp in dated:
@@ -346,7 +343,7 @@ class Backlog:
                 continue
             self.filing_refs[repo, row["ref"]] = key
             lines = row.get("rows")
-            if numbered and isinstance(lines, list):
+            if isinstance(lines, list):
                 for index in lines:
                     if type(index) is int:
                         self.filing_lines[index].add(key)
@@ -390,7 +387,8 @@ class Backlog:
         qualified = issue_ref(self.core, _stored_issue(row.get("issue")), legacy=True)[0]
         forge = self.core._forge_repo(qualified) or (self.forge_target if key[0] == self.target else None)
         state, fresh = self._forge_observation(forge, key[1], key[0])
-        if state in ("closed", "merged"):
+        closed = state in _CLOSED_STATES
+        if closed and fresh:
             self.items.pop(key, None)
             self.closed.add(key)
         item = self.items.get(key)
@@ -398,14 +396,14 @@ class Backlog:
             if not key[0]:
                 return
             if key in self.closed or state != "open":
-                self.excluded[key] = "closed" if key in self.closed else "unknown"
+                self.excluded[key] = "closed" if key in self.closed or closed else "unknown"
                 return
-            item = self.items[key] = Item(key, unverified=not fresh)
-        elif fresh:
-            item.unverified = False
+            item = self.items[key] = Item(key, stale_state="" if fresh else state)
+        elif closed:
+            item.stale_state = state
+        elif fresh and item.stale_state == "open":
+            item.stale_state = ""
         self.excluded.pop(key, None)
-        if qualified:
-            self.issue_repos[key].add(qualified)
         item.metadata(row)
 
     def _closed_context(self, context):
@@ -437,7 +435,7 @@ class Backlog:
         route = self.routes.get(component) if isinstance(component, str) else None
         return self.repo(route or row.get("repo"))
 
-    def match(self, row, line=None, *, inferred=True, stamp=None):
+    def match(self, row, line, *, inferred=True, stamp=None):
         repo = self.repo(row.get("repo"))
         if row.get("issue"):
             key = self.key(_stored_issue(row.get("issue")), repo, legacy=True)
@@ -455,7 +453,7 @@ class Backlog:
         if key in self.items:
             return key
         if inferred and (stamp := stamp or self.core._ts(row)):
-            at = (stamp, math.inf if line is None else line)
+            at = (stamp, line)
             keys = [key for key in self.groups.get((self._group_scope(row), _group(row)), ())
                     if key in self.linked_at and self.linked_at[key] < at]
             if len(keys) == 1:
@@ -515,14 +513,16 @@ class Backlog:
             owner_holds.pop(item.ref, None)
             item.dispatched |= age < 1
 
-    def state_note(self):
-        reasons = [reason for key, reason in self.excluded.items() if key[0] == self.target]
+    def state_note(self, ranked, *, plan=None):
+        reasons = [reason for key, reason in self.excluded.items() if not plan and key[0] == self.target]
         counts = []
         for reason, description in (("closed", "closed"), ("unknown", "without a forge observation")):
             if count := reasons.count(reason):
                 counts.append(f"{count} {description}")
         sections = ["backlog: skipped " + ", ".join(counts)] if counts else []
-        if "unknown" in reasons or any(item.unverified and key[0] == self.target for key, item in self.items.items()):
+        if stale_closures := sum(item.stale_state in _CLOSED_STATES and bool(item.scope) for item in ranked):
+            sections.append(f"{stale_closures} plan issue(s) with a stale forge closure")
+        if "unknown" in reasons or any(item.stale_state for item in ranked):
             sections.append(_VERIFY_ISSUE_STATE)
         return "; ".join(sections)
 
@@ -534,67 +534,38 @@ class Backlog:
         return sorted(items, key=lambda item: (-item.score, item.ref[1], item.ref[0]))
 
 
-def _active_tail_entries(core, path):
-    with core._ledger._ledger_snapshot(path, binary=True) as (archives, source):
-        if source is None:
-            return [], False
-        end = source.seek(0, os.SEEK_END)
-        start = max(0, end - _ACTIVE_TAIL_BYTES)
-        # Include the preceding byte to distinguish a row boundary from a partial row.
-        source.seek(max(0, start - 1))
-        lines = source.read(end - source.tell()).splitlines()
-    if start:
-        lines = lines[1:]
-    entries = []
-    for pos, line in enumerate(lines):
-        try:
-            row = json.loads(line)
-        except (ValueError, RecursionError):
-            continue
-        if isinstance(row, dict) and row.get("event") in _LEDGER_EVENTS:
-            entries.append((pos, row))
-    # Absolute filing positions need the entire ledger, including any archives.
-    return entries, not (start or archives)
-
-
-def load(core, a, assets, ap, now, *, repo, plans=None, states=None, closed=(), extra_plan=None,
-         options=None, entries=None, active_tail=False, score=True):
-    backlog = Backlog(core, assets, ap, now, repo=repo, states=states, options=options)
+def load(core, a, assets, ap, now, *, repo, closed=(), extra_plan=None, entries=None):
+    backlog = Backlog(core, assets, ap, now, repo=repo)
     path = core._plans_dir(a, ap)
-    if plans is None:
-        try:
-            names = os.listdir(path)
-        except FileNotFoundError:
-            names = []
-        plans = {}
-        for name, plan_file, snapshot_file in core._board_paths(path, names):
-            if plan_file:
-                try:
-                    plan = core.read_pause_plan(plan_file)
-                    snapshot = core._read_snapshot(snapshot_file) if snapshot_file else {}
-                except FileNotFoundError:
-                    continue
-                plans[name] = plan, snapshot
+    try:
+        names = os.listdir(path)
+    except FileNotFoundError:
+        names = []
+    plans = {}
+    for name, plan_file, snapshot_file in core._board_paths(path, names):
+        if plan_file:
+            try:
+                plan = core.read_pause_plan(plan_file)
+                snapshot = core._read_snapshot(snapshot_file) if snapshot_file else {}
+            except FileNotFoundError:
+                continue
+            plans[name] = plan, snapshot
     if extra_plan:
         name, (plan, _) = extra_plan
         if name not in plans or os.path.realpath(plans[name][0]["path"]) != plan["path"]:
-            plans = {**plans, name: extra_plan[1]}
+            plans[name] = extra_plan[1]
     for name, (plan, snapshot) in plans.items():
         implicit_repo = backlog.target if extra_plan and extra_plan[0] == name else None
         backlog.add_plan(plan, snapshot, name, implicit_repo=implicit_repo)
-    numbered = True
     if entries is None:
         ledger = core._opt_str(a, "ledger") or core.def_ledger(ap)
-        if active_tail:
-            entries, numbered = _active_tail_entries(core, ledger)
-        else:
-            entries = core._ledger_entries(ledger, strict=True)
-    backlog.add_ledger(entries, closed=closed, numbered=numbered, score=score)
+        entries = core._ledger_entries(ledger, strict=True)
+    backlog.add_ledger(entries, closed=closed)
     return backlog
 
 
 def _line(item):
-    label = f"#{item.ref[1]}: " + ("unverified, " if item.unverified else "")
+    label = f"#{item.ref[1]}: " + ("unverified, " if item.stale_state else "")
     return label + (", ".join(item.reasons) if item.reasons else "no ranking signals")
 
 
@@ -616,7 +587,7 @@ def backlog_cmd(core, a):
         core._action("none")
         return 1
     ranked = backlog.ranked(name)
-    note = None if name else backlog.state_note()
+    note = backlog.state_note(ranked, plan=name)
     if note:
         print("note: " + note)
     for line in core._capped(map(_line, ranked), limit=core.CAP - bool(note)):
@@ -626,40 +597,19 @@ def backlog_cmd(core, a):
     return 0
 
 
-def friction_advice(core, a, assets, now, entry):
-    if not issue_ref(core, entry["ref"], legacy=True) and not _group(entry):
-        return None
-    ap = core._opt_str(a, "assets") or core.def_assets()
-    with suppress(OSError, ValueError, core.PauseStateError):
-        backlog = load(core, a, assets, ap, now, repo=entry["repo"], active_tail=True, score=False)
-        if (key := backlog.match(entry)) and not backlog.items[key].unverified:
-            repo, number = key
-            target = f"#{number}"
-            if repo != backlog.target:
-                raw = next((repo for repo in sorted(backlog.issue_repos[key]) if core._forge_repo(repo)), None)
-                if not raw:
-                    return None
-                target = raw + target
-            command = core._orch_command(a, "log", "--event", "friction", "--issue", target, "--repo", entry["repo"],
-                                         "--ref", entry["ref"], "--note", entry["note"],
-                                         preserve=("category", "severity", "component", "run_id", "repo_dir",
-                                                   "assets", "ledger", "now"))
-            return f"attach this occurrence to the open issue: {command}"
-
-
 def retro_advice(core, a, assets, ap, now, repo, entries, rows):
     with suppress(OSError, ValueError, core.PauseStateError):
         backlog = load(core, a, assets, ap, now, repo=repo, entries=entries, closed=core._closed_issues(a))
         ranked = backlog.ranked()
-        note = backlog.state_note()
+        note = backlog.state_note(ranked)
         if ranked:
             matches = {key for row in rows if not row.get("issue") and (key := backlog.match(row, row["line"]))}
             top = ranked[0]
-            label = f"#{top.ref[1]}" + (" (unverified)" if top.unverified else "")
+            label = f"#{top.ref[1]}" + (" (unverified)" if top.stale_state else "")
             reference = "backlog: " + (_line(top) if core._FULL else label)
-            if top.unverified and not core._FULL:
+            if top.stale_state and not core._FULL:
                 return f"{reference}; {_VERIFY_ISSUE_STATE}"
-            if match := next((item for item in ranked if not item.unverified and item.ref in matches), None):
+            if match := next((item for item in ranked if not item.stale_state and item.ref in matches), None):
                 reference += f"; use log --event friction --issue '#{match.ref[1]}' for matching new occurrences"
             return reference + (f" | {note}" if core._FULL and note else "")
         return note or ""
