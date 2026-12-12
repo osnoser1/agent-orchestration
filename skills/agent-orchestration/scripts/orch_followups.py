@@ -62,8 +62,10 @@ def pending_ready_followups(core, catalog, assets, now):
     return ready
 
 
-def _due_lines(core, due, catalog, assets, available):
+def _due_lines(core, due, catalog, assets, available, *, a=None, ap=None):
     """`followup due:` lines: one per follow-up under --full, else one per (kind, usable pool) listing its refs."""
+    if a is not None:
+        due, _ = core.partition_followups(a, ap, due)
     if core._FULL and due:
         exposed = core._exposed_review_models(catalog, assets, available)
         return [_due_line(fu, usable, core._review_need_label(str(fu.get("needs") or ""), exposed, available))
@@ -89,13 +91,22 @@ def _pending_line(fu, usable=None, *, need=None):
     return head + f"(after {fu.get('after') or 'next reset'})"
 
 
-def print_followups_status(core, catalog, assets, now, available=None, due_only=True):
+def print_followups_status(core, catalog, assets, now, available=None, due_only=True, *, a=None, ap=None, holds=None):
     """Print follow-up lines (capped); return how many are due for this harness (0 without `available`)."""
     all_fus = [x for x in (assets or {}).get("followups") or []
                if isinstance(x, dict) and not _expired_followup(core, x, assets, now)]
     lines, n_due = [], 0
+    ready = (due_followups(core, catalog, assets, now, available=available) if available is not None
+             else pending_ready_followups(core, catalog, assets, now))
+    if a is not None:
+        checked = ready if due_only else [(fu, None) for fu in all_fus]
+        eligible, decisions = core.partition_followups(a, ap, checked)
+        holds.extend(decisions)
+        eligible_ids = {id(fu) for fu, _ in eligible}
+        ready = [(fu, usable) for fu, usable in ready if id(fu) in eligible_ids]
+        all_fus = [fu for fu in all_fus if id(fu) in eligible_ids]
     if available is not None:
-        due = due_followups(core, catalog, assets, now, available=available)
+        due = ready
         n_due = len(due)
         lines += _due_lines(core, due, catalog, assets, available)
         if not due_only:
@@ -112,7 +123,7 @@ def print_followups_status(core, catalog, assets, now, available=None, due_only=
             if not lines:
                 lines.append("no followups")
     else:
-        ready_map = {id(fu): usable for fu, usable in pending_ready_followups(core, catalog, assets, now)}
+        ready_map = {id(fu): usable for fu, usable in ready}
         if due_only:
             lines += [_pending_line(fu, usable) for fu in all_fus for usable in [ready_map.get(id(fu))] if usable]
         else:
@@ -526,11 +537,12 @@ def followups_cmd(core, a):
         return 0
 
     assets = _observe_followups(core, ap, core._assets_at(ap), now)
-    n_due = print_followups_status(core, catalog, assets, now, available=avail, due_only=core._opt_bool(a, "due"))
-    core._action(
-        f"run the {n_due} due follow-up(s) above, then clear each with followups --done <ref>"
-        if n_due else "no follow-up is due" + ("; pass --available to check this harness" if avail is None else "")
-    )
+    holds = []
+    n_due = print_followups_status(core, catalog, assets, now, available=avail, due_only=core._opt_bool(a, "due"),
+                                  a=a, ap=ap, holds=holds)
+    if n_due:
+        holds.append(f"run the {n_due} due follow-up(s) above, then clear each with followups --done <ref>")
+    core._action("; ".join(holds) or "no follow-up is due" + ("; pass --available to check this harness" if avail is None else ""))
     return 0
 
 

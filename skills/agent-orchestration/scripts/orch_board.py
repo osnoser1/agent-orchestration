@@ -26,16 +26,23 @@ def _plan_status(core, plan, snapshot, options, now, states):
     updated = plan["updated"] if plan["span"] else core._ts({"ts": snapshot.get("updated_at")}) or plan["updated"]
     age = max(0, (now - updated).total_seconds())
     lagging, incomplete = core._lagging_rows(plan, states)
-    lag_ids = {row["id"] for row in lagging}
-    active = threads or (plan["span"] and (not rows or any(
-        row["needs"] or core._state_kind(row["state"], options) != "done" for row in rows)))
+    for row in rows:
+        if hold := core.plan_hold(plan, ref=row["id"]):
+            row["hold"] = hold
+    active = any(not core.plan_hold(plan, ref=t["ref"], thread=t["id"]) for t in threads) or (
+        plan["span"] and not core.plan_hold(plan) and (not rows or any(
+            "hold" not in row and (row["needs"] or core._state_kind(row["state"], options) != "done") for row in rows)))
+    lag_ids = {row["id"] for row in lagging if "hold" not in row}
     for row in rows:
         row["lagging"] = row["id"] in lag_ids
         row["effective_state"] = options["state_prefixes"]["done"][0] if row["lagging"] else row["state"]
     core._project_items(rows, options)
+    for row in rows:
+        if "hold" in row:
+            row["readiness"] = "blocked"
     return {"rows": rows, "threads": threads, "last_updated_at": updated.isoformat(timespec="seconds"),
             "age_hours": round(age / 3600, 2), "stale": bool(active) and age >= options["stale_hours"] * 3600,
-            "lag_count": len(lagging), "forge_incomplete": incomplete, "owning_thread": core._owning_thread(plan, snapshot, options["thread_id_max_chars"])}
+            "lag_count": len(lag_ids), "holds": core.plan_holds(plan), "forge_incomplete": incomplete, "owning_thread": core._owning_thread(plan, snapshot, options["thread_id_max_chars"])}
 
 
 def _plan_refresh_reason(core, plan, snapshot, options, ap, now):
@@ -159,7 +166,7 @@ def _board_conversations(core, pdir, plans, notes, options):
             if kind not in core._CONVERSATION_ALERTS:
                 raise ValueError("invalid conversation classification")
             row = active.get(plan, {}).get(item)
-            if row is not None and tid in (row["threads"] or [None]):
+            if row is not None and "hold" not in row and tid in (row["threads"] or [None]):
                 assigned = row["thread_harnesses"].get(tid)
                 if (kind == "not open" and assigned != alert.get("harness")) or (
                         assigned and alert.get("harness") and assigned != alert["harness"]):
@@ -197,7 +204,9 @@ def _board_item_json(core, row, keys, path):
     data = {**{k: row[k] for k in keys}, "needs_owner": row["needs"], "updated_at": row["updated"] or None}
     if row["thread_harnesses"]:
         data["thread_harnesses"] = row["thread_harnesses"]
-    if row["group"] == "needs-owner":
+    if "hold" in row:
+        data["hold"] = row["hold"]
+    if row["group"] == "needs-owner" and "hold" not in row:
         data["plan_path"] = path
         data["decision_plans"] = row["decision_plans"]
         if "reuse_decision" in row:
@@ -221,6 +230,7 @@ def _board_json(core, pdir, plans, nudges, skipped, unreadable, n_owner, options
         "notes": notes,
         "plans": [
             {**{k: p[k] for k in plan_keys}, "nudge": nudges.get(p["plan"]),
+             **({"holds": p["holds"]} if p["holds"] else {}),
              "items": [_board_item_json(core, row, item_keys, p["path"]) for row in p["rows"]],
              "threads": [{k: t[k] for k in ("id", "ref", "role", "state", "surface", "surface_rule") if k in t}
                          for t in p["threads"]]}
@@ -385,7 +395,7 @@ def _project_board(core, a, pdir, *, records, options, ap, now, unreadable):
                  "needs_table": bool(plan["span"] and plan["layout"] is None),
                  **_plan_status(core, plan, snapshot, options, now, states)} for n, (plan, snapshot) in records.items()}
     rows = [(n, row) for n, plan in plans.items() for row in plan["rows"]]
-    pending = [(name, row) for name, row in rows if row["group"] == "needs-owner"]
+    pending = [(name, row) for name, row in rows if row["group"] == "needs-owner" and "hold" not in row]
     answers, earlier_answers = {}, {}
     if pending:
         index = core._decision_rows(pdir, options, *(p for p, _ in records.values() if p.get("path")))
@@ -405,8 +415,8 @@ def _project_board(core, a, pdir, *, records, options, ap, now, unreadable):
                 row["earlier_decision"] = earlier.date().isoformat()
                 earlier_answers.setdefault(earlier.date(), []).append((name, row["id"]))
     close_due = [name for name, plan in plans.items()
-                 if _plan_close_due(core, records[name][0], plan["rows"], options, now)]
-    no_table = [p["plan"] for p in plans.values() if p["needs_table"]]
+                 if not plan["holds"] and _plan_close_due(core, records[name][0], plan["rows"], options, now)]
+    no_table = [p["plan"] for p in plans.values() if p["needs_table"] and not p["holds"]]
     n_bad = sum(1 for _, row in rows if row["needs"] is None)
     fixes = ([f"add an Items table to {len(no_table)} plan(s)"] if no_table else []) + ([f"fix {n_bad} Needs owner cell(s)"] if n_bad else [])
     n_owner = len(pending) - len(answers)
@@ -427,6 +437,8 @@ def _export_board(core, a, pdir, *, view, records, assets, ap, nudges, skipped, 
     for name, plan in view.plans.items():
         repo = core._alias_repo(records[name][1].get("repo"), aliases)
         for thread in plan["threads"]:
+            if core.plan_hold(records[name][0], ref=thread["ref"], thread=thread["id"]):
+                continue
             key = repo, core._clean_ref(thread["ref"]), thread["role"]
             threads.setdefault(key, []).append(thread)
     if threads:
@@ -485,7 +497,9 @@ def _board_row_lines(core, view, cell, unreadable):
                 f" | {cell(r['id'])}: {r['group']}, {r['readiness']}"
                 + (" (forge done)" if r["lagging"] else "")
                 + (f" ({cell(r['blockers'][0])})" if r["blockers"] and r["group"] != "needs-owner" else ""))
-        if r["group"] == "needs-owner":
+        if "hold" in r:
+            line += " | paused"
+        elif r["group"] == "needs-owner":
             route = f" | plan {shlex.quote(view.plans[pl]['path'])} | item {r['id']}"
             if not core._FULL and len(line + route) > core.PLAN_LINE_MAX:
                 if len(route) > core.PLAN_LINE_MAX - 80:
@@ -611,6 +625,7 @@ def board_cmd(core, a):
         recover = core._orch_command(a, "board", "--full", *board_flags, preserve=board_filters)
         view.parts.append("confirm current worker status and follow the listed recovery steps" if core._FULL and not a.json
                      else "show the recovery steps with " + recover)
+    view.parts[:0] = list(dict.fromkeys(hold for plan in view.plans.values() for hold in plan["holds"]))
     if names is None:
         decision = f"ok: no plans folder at {core._shown(core._safe_path(pdir), 120)}; pass --plans-dir"
     elif view.parts:

@@ -14,9 +14,15 @@ Before launching items in parallel, compare each item's expected target paths, m
 
 *Done when*: every item sits in a batch, overlapping items are ordered across batches, each batch's independent items stay within the pool cap, and items whose `select` pool is at cap with no equally good free pool are queued for the next batch via `defer --pool-busy`.
 
+## Owner pause
+
+Use `orch.py pause --plan <plan> --reason <reason>` when the owner asks to stop work until they explicitly release it. Scope the pause to the item or ref if the owner singled one out. Follow its cancellation action and verify the child and wakeup states through the harness and scheduler. At any wakeup, check the same plan and ref through `select` before continuing. Run `orch.py resume --plan <plan>` with the original scope only when the owner releases it.
+
+*Done when*: the pause is recorded and the listed cancellations are confirmed, or the owner's release is recorded for the specified scope.
+
 ## Deferred launch
 
-1. Run `orch.py defer` and follow its `action:` line. For an explicit owner hold, pass `--user-hold`, `--ref`, and any known `--needs` and `--after` values.
+1. Run `orch.py defer` and follow its `action:` line. For an owner wait with a defined retry condition, pass `--user-hold`, `--ref`, and any known `--needs` and `--after` values.
 2. When the harness supports delayed scheduling (`Scheduled resume` in `references/harnesses.md`), schedule one wakeup at `reset_or_renews + 2m` to launch the batch; otherwise report the renewal timestamp to the user.
 3. [Clear the follow-up](fallbacks.md#follow-up-kinds-and-due-rule) once the batch launches.
 
