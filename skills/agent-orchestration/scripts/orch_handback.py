@@ -317,7 +317,7 @@ def handback_cmd(core, a):
         return int(invalid)
 
     now = core.get_now(a.now)
-    handbacks = core._sibling_module("orch_dispatch_select")
+    handbacks = core._sibling_module("orch_ranking")
     limit, hours = handbacks.early_handback_settings(core, assets)
     catalog_path = a.catalog or core.DEF_CATALOG
     catalog, receipt_catalog = _handback_catalogs(core, status, catalog_path, ap)

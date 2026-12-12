@@ -28,19 +28,21 @@ def _effort_step(core, usable, current, m_cur, cur_sc, max_effort=None, floor=0)
     return {**cur_c, "effort": hit[0], "score": hit[1], "from_score": cur_sc} if hit else None
 
 
-def escalation_target(core, catalog, assets, avail, floors, tier, now, current, exclude_model=None):
+def escalation_target(core, catalog, assets, avail, floors, tier, now, current, exclude_model=None, *, ctx=None):
     """Next worker rung above `current` `(provider, model, effort)`, or None. (1) The same model's next higher rated effort
     meeting `floors[tier]` and scoring higher, while usable (skipped for a reviewer on `exclude_model`).
-    (2) Only when the current score is known: a tier-meeting model scoring strictly higher in `candidates()` order (same
+    (2) Only when the current score is known: a tier-meeting model scoring strictly higher in precedence order (same
     provider first), or for a reviewer in the reviewer fallback order (tier-meeting different/same family, then below-tier
     effort step or different/same family only when no tier-meeting candidate exists), never the implementer's."""
     m_cur = core._rung_model(catalog, current[1])
     if not m_cur:
         return None
     cur_sc, floor = _rung_score(m_cur, current[2]), floors[tier]
-    usable, _, _ = core.candidates(
-        catalog=catalog, assets=assets, available=avail, floor=0, floors=floors, now=now,
-        pick_top=True, task_floor=floor,
+    ctx = ctx or core.RankingContext(catalog, assets, now, role="reviewer" if exclude_model else "implementer")
+    usable = []
+    below_ranked, _, _ = core.rank_candidates(
+        avail, ctx, floor=0, floors=floors,
+        pick_top=True, task_floor=floor, order="score", discovery=usable,
     )
     can_step = not (exclude_model and m_cur["id"] == exclude_model["id"])
     if can_step:
@@ -49,10 +51,10 @@ def escalation_target(core, catalog, assets, avail, floors, tier, now, current, 
             return step
     keep = lambda c: not (core.norm(c["provider"]) == core.norm(current[0]) and c["model"]["id"] == m_cur["id"]) and not (
         exclude_model and c["model"]["id"] == exclude_model["id"])
-    ranked, _, _ = core.candidates(
-        catalog=catalog, assets=assets, available=avail, floor=floor, floors=floors, now=now,
+    ranked, _, _ = core.rank_candidates(
+        avail, ctx, floor=floor, floors=floors,
     )
-    meet = [c for c in sorted(ranked, key=lambda c: c["key"]) if keep(c)]
+    meet = [c for c in ranked if keep(c)]
     if cur_sc is None:
         if exclude_model and can_step and not meet:
             return _effort_step(core, usable, current, m_cur, None, floor=0)
@@ -73,7 +75,7 @@ def escalation_target(core, catalog, assets, avail, floors, tier, now, current, 
             step = _effort_step(core, usable, current, m_cur, cur_sc, floor=0)
             if step:
                 return step
-        below = [c for c in sorted(usable, key=lambda c: (-c["score"], c["key"])) if keep(c)]
+        below = [c for c in below_ranked if keep(c)]
         return next((t for pred in (diff, lambda c: not diff(c)) for c in below if pred(c)
                      for t in [up(c, 0)] if t), None)
     ups = [t for c in meet for t in [up(c, core.EFFORT_ORDER.get(c["effort"], 99))] if t]
@@ -102,7 +104,7 @@ def _emergency_higher(core, catalog, assets, avail, now, cur_sc, exclude_model=N
     return None
 
 
-def _orchestrator_escalation(core, catalog, assets, avail, floors, coord, now, current, m_cur, cur_sc):
+def _orchestrator_escalation(core, catalog, assets, avail, floors, coord, now, current, m_cur, cur_sc, *, ctx):
     """`(rung, cross_provider, notes)`: with an unknown current score only the same model's next higher rated effort (<=
     max_effort, meeting the tier floor); for explicit ladders search all surviving entries (same provider first); for auto
     ladders take the effort step first, then every usable tier-meeting same-provider candidate in rank order (no slice),
@@ -111,15 +113,15 @@ def _orchestrator_escalation(core, catalog, assets, avail, floors, coord, now, c
     tier, max_effort = oprefs["tiers"][coord], oprefs["max_effort"]
     floor, prov = floors[tier], current[0]
     if cur_sc is None:
-        usable, notes, _ = core.candidates(
-            catalog=catalog, assets=assets, available=avail, floor=0, floors=floors, now=now,
-            pick_top=True, max_effort=max_effort, exclude_coordinator=True,
+        usable, notes, _ = core.rank_candidates(
+            avail, ctx, floor=0, floors=floors,
+            pick_top=True, max_effort=max_effort, exclude_coordinator=True, order="discovery",
         )
         return _effort_step(core, usable, current, m_cur, None, max_effort=max_effort, floor=floor), False, notes
     if oprefs["ladder"] != "auto":
         surviving, exp_notes = core._eval_explicit_ladder(
             ladder_items=oprefs["ladder"], catalog=catalog, assets=assets, avail=avail,
-            tier=tier, floor=floor, floors=floors, max_effort=max_effort, now=now,
+            tier=tier, floor=floor, floors=floors, max_effort=max_effort, now=now, ctx=ctx,
         )
         if surviving:
             same_ok = lambda r: not (r["model"]["id"] == m_cur["id"] and core.EFFORT_ORDER.get(r["effort"], 99) <= core.EFFORT_ORDER.get(current[2], 99))
@@ -128,18 +130,17 @@ def _orchestrator_escalation(core, catalog, assets, avail, floors, coord, now, c
                 return hit, False, []
             hit = next((r for r in surviving if core.norm(r["provider"]) != core.norm(prov) and r["score"] > cur_sc), None)
             return hit, True, exp_notes
-    usable, _, _ = core.candidates(
-        catalog=catalog, assets=assets, available=avail, floor=0, floors=floors, now=now,
-        pick_top=True, max_effort=max_effort, exclude_coordinator=True,
+    usable, _, _ = core.rank_candidates(
+        avail, ctx, floor=0, floors=floors,
+        pick_top=True, max_effort=max_effort, exclude_coordinator=True, order="discovery",
     )
     step = _effort_step(core, usable, current, m_cur, cur_sc, max_effort=max_effort, floor=floor)
     if step:
         return step, False, []
-    cands, notes, _ = core.candidates(
-        catalog=catalog, assets=assets, available=avail, floor=floor, floors=floors, now=now,
+    cands, notes, _ = core.rank_candidates(
+        avail, ctx, floor=floor, floors=floors,
         max_effort=max_effort, exclude_coordinator=True,
     )
-    cands.sort(key=lambda c: c["key"])
 
     def up(c):
         emerg = c["blocked_efforts"]
@@ -256,17 +257,19 @@ def _finish_escalation(*, core, a, inputs, catalog, assets, floors, now, role, c
         target_canon = core._canon_pme(f"{to_offer}@{to[2]}", catalog)
         cross = role == "orchestrator" and target_provider.casefold() != cur[0].casefold()
     else:
+        ctx = core.RankingContext(catalog, assets, now, role=role,
+                                  complexity=core._opt_str(a, "complexity"), risk=core._opt_str(a, "risk"))
         if role == "orchestrator":
-            target, cross, notes = _orchestrator_escalation(core, catalog, assets, avail, floors, coord, now, cur, m_cur, cur_sc)
+            target, cross, notes = _orchestrator_escalation(core, catalog, assets, avail, floors, coord, now, cur, m_cur, cur_sc, ctx=ctx)
             if cause == "findings" and cur_sc is not None and (target is None or cross):
                 action(f"no same-provider rung above {here}: continue on it "
                         "(the findings trigger asks for a provider switch only when the user requests one)")
                 return 0
             ask = None
         else:
-            target, cross = escalation_target(core, catalog, assets, avail, floors, tier, now, cur, exclude_model=impl), False
-            notes = [] if target else core.candidates(
-                catalog=catalog, assets=assets, available=avail, floor=floors[tier], floors=floors, now=now,
+            target, cross = escalation_target(core, catalog, assets, avail, floors, tier, now, cur, exclude_model=impl, ctx=ctx), False
+            notes = [] if target else core.rank_candidates(
+                avail, ctx, floor=floors[tier], floors=floors,
             )[1]
             ask = None if target or cur_sc is None else _emergency_higher(core, catalog, assets, avail, now, cur_sc, exclude_model=impl)
         if target:
@@ -327,7 +330,7 @@ def _escalation_repo(core, a, aliases):
 
 
 def _status_handback_action(core, a, inputs, assets, ledger_path, now, ref):
-    policy = core._sibling_module("orch_dispatch_select")
+    policy = core._sibling_module("orch_ranking")
     limit, hours = policy.early_handback_settings(core, assets)
     if not limit:
         return None
@@ -398,9 +401,9 @@ def escalate_cmd(core, a):
         if impl and m_to["id"] == impl["id"]:
             return fix("--to is the implementer's model", "--to (a model other than the implementer's)")
     grant_notes = {}
-    assets = core._approval_context(
-        assets, role=role, complexity=core._opt_str(a, "complexity"), risk=core._opt_str(a, "risk"), notes=grant_notes,
-    )
+    assets = core._ranking_context(
+        catalog, assets, now, role=role, complexity=core._opt_str(a, "complexity"), risk=core._opt_str(a, "risk"), notes=grant_notes,
+    ).assets
     orch_ignored = ("implementer",) if hasattr(assets, "approval_context") else ("complexity", "risk", "implementer")
     cross_role = {"implementer": ("coordination", "implementer"), "reviewer": ("coordination",), "orchestrator": orch_ignored}
     ignored = [f"--{k}" for k in cross_role[role] if (core._opt_int(a, k) is not None if k == "coordination" else core._opt_str(a, k))]

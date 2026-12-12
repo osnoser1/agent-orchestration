@@ -526,7 +526,7 @@ def _finish_launch_dispatch(
 
 def _select_launch_offer(core, a, catalog, assets, avail, now, parsed, role, out_path, gate, floors, pre_notes, rubric, complexity, risk, orch_tier, avail_arg):
     grant_notes = {}
-    assets = core._approval_context(assets, role=role, complexity=complexity, risk=risk, notes=grant_notes)
+    ctx = core._ranking_context(catalog, assets, now, role=role, complexity=complexity, risk=risk, notes=grant_notes)
 
     def _fail_non_dispatch(notes_list, sel_cmd):
         pre_notes.extend(core._capped(grant_notes))
@@ -541,8 +541,8 @@ def _select_launch_offer(core, a, catalog, assets, avail, now, parsed, role, out
     native_review = False
     if role == "orchestrator":
         cand, same_rungs, switch_rung, notes, info = core._compute_orchestrator_ladder(
-            catalog=catalog, assets=assets, avail=avail, floors=floors, coord=rubric["coordination"], now=now,
-            ladder_override=parsed["ladder"], max_escalations_override=parsed["caps"]["max_escalations"],
+            catalog=catalog, assets=ctx.assets, avail=avail, floors=floors, coord=rubric["coordination"], now=now,
+            ladder_override=parsed["ladder"], max_escalations_override=parsed["caps"]["max_escalations"], ctx=ctx,
         )
         if info["rc"] != 0 or not cand:
             return _fail_non_dispatch(notes, f"select --role orchestrator --coordination {rubric['coordination']} --available {avail_arg}")
@@ -551,21 +551,19 @@ def _select_launch_offer(core, a, catalog, assets, avail, now, parsed, role, out
     elif role == "implementer":
         tier = core.TIER[complexity][risk]
         family = core._catalog_family(catalog, core._preference(assets, "implementer_family"))
-        cands, notes, _ = core.candidates(
-            catalog=catalog, assets=assets, available=avail, floor=floors[tier], floors=floors, now=now,
-            prefer_family=family,
+        cands, notes, _ = core.rank_candidates(
+            avail, ctx, floor=floors[tier], floors=floors,
+            prefer_family=family, history=core._ranking_history(a, core._opt_str(a, "assets") or core.def_assets()),
+            lines=pre_notes, demote_handbacks=True, measured_cost=True, detail=pre_notes.append if core._FULL else None,
         )
-        ap = core._opt_str(a, "assets") or core.def_assets()
-        select = core._sibling_module("orch_dispatch_select")
-        select._rank_implementers(core, a, catalog, assets, ap, now, complexity, cands, pre_notes,
-                                  pre_notes.append if core._FULL else lambda _: None)
         if not cands or core._short_reset_target(
-            catalog=catalog, assets=assets, avail=avail, meet=cands, pick=cands[0], tier=tier, floor=floors[tier],
+            catalog=catalog, assets=ctx.assets, avail=avail, meet=cands, pick=cands[0], tier=tier, floor=floors[tier],
             now=now,
         ):
             return _fail_non_dispatch(notes, f"select --complexity {complexity} --risk {risk} --available {avail_arg}")
         cand, role_head = cands[0], f"role: implementer · {complexity}/{risk} · tier {tier}"
     else:
+        assets = ctx.assets
         tier, rev_rt = core.TIER[complexity][risk], core.reviewer_tier(core.TIER[complexity][risk], risk)
         rev_impl = core.resolve_implementer(catalog, parsed["implementer"])
         exposed = core._exposed_review_models(catalog, assets, core._review_discovery(a))
@@ -577,7 +575,7 @@ def _select_launch_offer(core, a, catalog, assets, avail, now, parsed, role, out
         rev_pick, _, meet, notes, _ = core.choose_reviewer(
             catalog=catalog, assets=assets, avail=avail, floors=floors, rt=rev_rt, now=now, impl_model=rev_impl,
             fail_on_low=False, risk=risk, below_tier_mode=core._preference(assets, "below_tier") or "stage",
-            impl_below_tier=impl_baseline is None, impl_effort=impl_effort,
+            impl_below_tier=impl_baseline is None, impl_effort=impl_effort, complexity=complexity,
         )
         known = exposed is None or rev_impl in exposed
         impl_arg = parsed["implementer"] if exposed is None else rev_impl["id"] if known else "<implementing-model>"

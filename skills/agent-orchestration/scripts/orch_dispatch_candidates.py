@@ -213,7 +213,7 @@ def exhausted_tier_candidates(
             }
         )
 
-    _prefer_direct_routes_in_ties(ex_cands)
+    core._ranking_routes(ex_cands)
     ex_cands.sort(key=lambda c: c["key"])
     dts_all = [c["reset_dt"] for c in ex_cands if c["reset_dt"] is not None]
     earliest_dt = min(dts_all) if dts_all else None
@@ -233,19 +233,6 @@ def earliest_exhausted_tier_reset(core, catalog, assets, available, floor, now):
         core=core, catalog=catalog, assets=assets, available=available, tier="T1", floor=floor, now=now,
     )
     return saw, dt
-
-
-def _prefer_direct_routes_in_ties(rows):
-    """Prefer direct catalog spellings within tied routes while keeping each pool's discovery positions."""
-    slots = {}
-    for i, row in enumerate(rows):
-        key = (row["provider"], row["model"]["id"], row["key"])
-        slots.setdefault(key, []).append(i)
-    for positions in slots.values():
-        if len(positions) > 1:
-            ranked = sorted((rows[i] for i in positions), key=lambda row: row["suffix_match"])
-            for i, row in zip(positions, ranked):
-                rows[i] = row
 
 
 class _EligibleOffer(NamedTuple):
@@ -337,7 +324,7 @@ def _eligible_offer(core, assets, catalog, resolve, now, pair, prov, mid, ppu_as
     return _EligibleOffer(pool=p, group=g, model=m, status=st, suffix_match=suffix_match, blocked_efforts=emerg)
 
 
-def candidates(
+def _candidate_offers(
     core,
     *,
     catalog,
@@ -347,8 +334,6 @@ def candidates(
     floors,
     now,
     exclude_family=None,
-    ui_primary=False,
-    prefer_family=None,
     fail_on_low=False,
     pick_top=False,
     task_floor=None,
@@ -361,7 +346,6 @@ def candidates(
     ppu_ask = core._preference(assets, "pay_per_use") == "ask"
     t3_floor = floors.get("T3", core.FLOORS["T3"])
     eff_floor = task_floor if task_floor is not None else floor
-    pref_fam = prefer_family.strip().lower() if prefer_family else None
 
     for pair in available:
         prov, _, mid = pair.partition(":")
@@ -388,58 +372,37 @@ def candidates(
             continue
 
         policy = core.model_policy(offer.pool, mid, m, offer.group)
-        pol_rank = core.POLICY.get(policy, 2)
         pace, pace_missing = core._quota_pace(offer.pool, offer.group, now)
         pace_penalty = pace is not None and eff_floor >= t3_floor and policy in ("normal", "preserve")
         pace_note = pace if pace_penalty and offer.status != "low" else None
         if note := pace_note or (pace_missing if core._FULL else None):
             notes.append(f"{pair}: {note}")
-        low_pen = int((offer.status == "low" or pace_penalty) and eff_floor >= t3_floor and offer.pool.get("manual_reset") is not True)
-        # Weak on T3+ work: a low-confidence score, or a best rated score (<= max_effort) less than 3 points above the floor.
         top = top_effort(core, m, offer.blocked_efforts, max_effort=max_effort) or be
-        weak = 1 if eff_floor >= t3_floor and (m.get("confidence") == "low" or top[1] < eff_floor + 3) else 0
         nxt = core.candidate_next_reset(offer.pool, offer.group, now)
-        reset_ts = nxt.timestamp() if nxt else float("inf")
-        ui_rank = (0 if "ui-ux-review" in (m.get("strengths") or []) else 1) if ui_primary else 0
-        fam_rank = (0 if _model_matches_need(core=core, m=m, need=pref_fam) else 1) if pref_fam else 0
-        key = (
-            ui_rank,
-            fam_rank,
-            low_pen,
-            weak,
-            pol_rank,
-            reset_ts,
-            core.COST[m["cost"]],
-            core.EFFORT_ORDER.get(be[0], 99),
-            be[1],
-        )
         advisories = []
         service_tier, multiplier = core._service_tier(catalog, assets, prov, now, m, advisories)
-        out.append(
-            {
-                "pair": pair,
-                "provider": prov,
-                "suffix_match": offer.suffix_match,
-                "group": offer.group.get("name") if isinstance(offer.group, dict) else None,
-                "model": m,
-                "effort": be[0],
-                "score": be[1],
-                "policy": policy,
-                "status": offer.status,
-                "blocked_efforts": offer.blocked_efforts,
-                "service_tier": service_tier,
-                "tier_advisories": advisories,
-                "quota_multiplier": multiplier,
-                "over_pace": bool(pace),
-                "pace_note": pace_note,
-                "pace_missing": pace_missing,
-                "resets": nxt.isoformat(timespec="seconds") if nxt else None,
-                "key": key,
-            }
-        )
-    if core._FULL and len(out) == 1 and out[0]["policy"] == "preserve" and (missing := out[0]["pace_missing"]):
-        notes.remove(f"{out[0]['pair']}: {missing}")
-    _prefer_direct_routes_in_ties(out)
+        row = {
+            "pair": pair,
+            "provider": prov,
+            "suffix_match": offer.suffix_match,
+            "group": offer.group.get("name") if isinstance(offer.group, dict) else None,
+            "model": m,
+            "effort": be[0],
+            "score": be[1],
+            "policy": policy,
+            "status": offer.status,
+            "blocked_efforts": offer.blocked_efforts,
+            "service_tier": service_tier,
+            "tier_advisories": advisories,
+            "quota_multiplier": multiplier,
+            "over_pace": bool(pace),
+            "pace_note": pace_note,
+            "pace_missing": pace_missing,
+            "resets": nxt.isoformat(timespec="seconds") if nxt else None,
+        }
+        out.append((row, offer.pool.get("manual_reset") is True, pace_penalty, top[1], nxt))
+    if core._FULL and len(out) == 1 and out[0][0]["policy"] == "preserve" and (missing := out[0][0]["pace_missing"]):
+        notes.remove(f"{out[0][0]['pair']}: {missing}")
     return out, notes, reasons
 
 
