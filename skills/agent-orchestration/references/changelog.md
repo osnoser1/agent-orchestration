@@ -1,5 +1,9 @@
 # Orchestrator changelog
 
+## 0.75.1
+
+- Add GPT-6.3 Astra to the emergency model catalog with scores for low through max reasoning efforts.
+
 ## 0.75.0
 
 - End emergency and fast approvals when a probe observes the next quota reset, with an optional backstop and a configurable usage drop.
