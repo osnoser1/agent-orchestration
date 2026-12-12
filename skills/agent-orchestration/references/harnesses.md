@@ -45,7 +45,7 @@ Run the printed create command and work from the printed path. Rerun it to use t
 
 ## Service tier at dispatch
 
-Pass the `service_tier` from `orch.py select` on every dispatch or reconfiguration. Use the matrix's **Service tier** column and record the tier in `SERVICE_TIER` in the brief. For native subagents that inherit the tier, verify the parent's setting before dispatch when it is observable.
+Pass the `service_tier` from `orch.py select` on dispatch. On reconfiguration, use the tier shown by `escalate` when present. Use the matrix's **Service tier** column and record the tier in `SERVICE_TIER` in the brief. For native subagents that inherit the tier, verify the parent's setting before dispatch when it is observable.
 
 *Done when*: the dispatch explicitly sets the tier, the native child inherits a verified matching tier, or the harness limitation is recorded.
 
@@ -60,6 +60,8 @@ orch.py dispatch-check --harness <id> --ref <item> --expected <P:M@E,tier> --obs
 Use `--expected @FILE` for a JSON `select` ledger row. A tuple without a tier expects `default`. For the observation, pass a JSON object by file or stdin (`--observed -`). T3 Code accepts the `delegate_task` or `t3_thread_launch` result. When `t3_thread_read` supplies an `executedModel` for the same worker run later, add it to that observation and recheck. For Claude Code use the assistant metadata record. For Codex use the rollout's `turn_context` record. See [adapter overrides](harness-settings.md#shared-pools-and-scoped-settings).
 
 Set the T3 tier option explicitly, including `serviceTier: default` or `fastMode: false` for standard routing when the provider exposes that option. Omitting it can leave the effective tier unverified. For Claude Code, pass effort explicitly in the call when exposed. Frontmatter `effort:` is unreliable. [Claude Code #43083](https://github.com/anthropics/claude-code/issues/43083)
+
+For a conditional grant, use a `select` receipt with the work's role, complexity, and risk, or pass those values with `--role`, `--complexity`, and `--risk`.
 
 The expected tier sets a speed ceiling, including for legacy grants. With `fast` expected, `priority` matches and slower service such as `default` or a provider's standard `flex` passes. Faster or unknown tiers fail verification.
 

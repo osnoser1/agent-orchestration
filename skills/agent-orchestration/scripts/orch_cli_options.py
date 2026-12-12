@@ -13,6 +13,9 @@ def _dispatch_arguments(core, parser, *, standalone):
     parser.add_argument("--observed", metavar="FILE|-", help=show("harness JSON file or stdin"))
     parser.add_argument("--ledger", metavar="FILE", help=show("ledger path (defaults to ledger.jsonl next to assets)"))
     parser.add_argument("--pay-per-use-approved", action="store_true", help=show("owner approved metered spend for this selection"))
+    parser.add_argument("--role", choices=core.VALID_ROLES, help=show("role of the selected work"))
+    parser.add_argument("--complexity", choices=tuple(core.TIER), help=show("complexity of the selected work"))
+    parser.add_argument("--risk", choices=tuple(core.TIER["standard"]), help=show("risk of the selected work"))
     for key in (*core._DISPATCH_FIELDS, "executed_model"):
         parser.add_argument("--" + key.replace("_", "-"), metavar=key.upper(), help=show("observed " + key.replace("_", " ")))
 

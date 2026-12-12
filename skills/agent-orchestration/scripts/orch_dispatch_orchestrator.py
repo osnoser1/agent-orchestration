@@ -241,8 +241,8 @@ def _eval_select_orchestrator(core, a, catalog, assets, avail, floors, now, ap=N
     fail_on_low, ref_arg = bool(a.fail_on_low), core._opt_str(a, "ref")
     ignored = [
         flag for flag, present in (
-            ("--complexity", bool(core._opt_str(a, "complexity"))),
-            ("--risk", bool(core._opt_str(a, "risk"))),
+            ("--complexity", bool(core._opt_str(a, "complexity")) and not hasattr(assets, "approval_context")),
+            ("--risk", bool(core._opt_str(a, "risk")) and not hasattr(assets, "approval_context")),
             ("--ui", core._opt_bool(a, "ui")),
             ("--prefer-family", bool(core._opt_str(a, "prefer_family"))),
             ("--fallback", bool(core._opt_str(a, "fallback"))),

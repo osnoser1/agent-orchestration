@@ -234,7 +234,12 @@ def _escalation_inputs(*, core, a, catalog, role, cause, findings, approved, to_
 
 
 def _finish_escalation(*, core, a, inputs, catalog, assets, floors, now, role, cause, findings,
-                       approved, ref, ledger_path, done, cap, to_offer, target_provider, target_mid):
+                       approved, ref, ledger_path, done, cap, to_offer, target_provider, target_mid, grant_notes):
+    def action(decision):
+        for note in core._capped(grant_notes):
+            print(note)
+        core._action(decision)
+
     avail = inputs.avail
     cur = inputs.cur
     m_cur = inputs.m_cur
@@ -254,7 +259,7 @@ def _finish_escalation(*, core, a, inputs, catalog, assets, floors, now, role, c
         if role == "orchestrator":
             target, cross, notes = _orchestrator_escalation(core, catalog, assets, avail, floors, coord, now, cur, m_cur, cur_sc)
             if cause == "findings" and cur_sc is not None and (target is None or cross):
-                core._action(f"no same-provider rung above {here}: continue on it "
+                action(f"no same-provider rung above {here}: continue on it "
                         "(the findings trigger asks for a provider switch only when the user requests one)")
                 return 0
             ask = None
@@ -271,22 +276,27 @@ def _finish_escalation(*, core, a, inputs, catalog, assets, floors, now, role, c
             assert to_sc is not None and (to_sc > cur_sc if cur_sc is not None else target["model"]["id"] == m_cur["id"]
                                           and core.EFFORT_ORDER.get(target["effort"], 99) > core.EFFORT_ORDER.get(cur[2], 99)), "escalate never steps down"
             if cross:
-                core._action(f"ask the user once before switching the orchestrator's provider to {target_ref} (phase boundary only){rerun}{target_canon}")
+                action(f"ask the user once before switching the orchestrator's provider to {target_ref} (phase boundary only){rerun}{target_canon}")
                 return 3
         else:
             core._print_notes(notes)
             if cur_sc is None:
-                core._action(f"ask the user once (current rung {here} has no rated score, so no higher rung can be proven){rerun}<P:M@E>")
+                action(f"ask the user once (current rung {here} has no rated score, so no higher rung can be proven){rerun}<P:M@E>")
             elif ask:
-                core._action(f"ask the user once (only emergency models or efforts are higher: {ask}){rerun}{ask}")
+                action(f"ask the user once (only emergency models or efforts are higher: {ask}){rerun}{ask}")
             else:
-                core._action("no higher rung: report it to the user with the evidence")
+                action("no higher rung: report it to the user with the evidence")
                 return 2
             return 3
+    destination = target_provider if to_offer else target["provider"]
+    model = inputs.m_to if to_offer else target["model"]
+    if core._has_conditional_fast_grant(assets, destination):
+        service_tier, _ = core._service_tier(catalog, assets, destination, now, model)
+        target_ref += f" (service_tier={service_tier})"
     dry_run = core._opt_bool(a, "dry_run")
     repo = None if dry_run else _escalation_repo(core, a, core._repo_aliases(assets))
     if not dry_run and not repo:
-        core._action("set Repo-name in repo policy or rerun escalate from the target checkout")
+        action("set Repo-name in repo policy or rerun escalate from the target checkout")
         return 1
     if not dry_run:
         entry = {"ts": now.isoformat(timespec="seconds"), "event": "escalate", "repo": repo, "role": role, "ref": ref,
@@ -299,14 +309,14 @@ def _finish_escalation(*, core, a, inputs, catalog, assets, floors, now, role, c
             core._append_ledger(ledger_path, entry)
         except OSError:
             print(f"error: cannot record escalation in {ledger_path}")
-            core._action(f"restore write access to the ledger and its lock at {ledger_path} and rerun escalate")
+            action(f"restore write access to the ledger and its lock at {ledger_path} and rerun escalate")
             return 1
     print(f"escalate: {role} {here} -> {target_ref} (cause {cause}; escalation {done + 1} of {cap}{'; approved' if approved else ''})")
     if dry_run:
         print("note: dry run: nothing logged")
     else:
         core._detail(f"logged escalate ({repo}) -> {ledger_path}")
-    core._action(("at this phase boundary " if cross else "") + f"switch the {role} in place to {target_ref} "
+    action(("at this phase boundary " if cross else "") + f"switch the {role} in place to {target_ref} "
             "(references/harnesses.md, Switch model in place) and continue; re-review after the change")
     return 0
 
@@ -387,7 +397,12 @@ def escalate_cmd(core, a):
             return fix(f"--to pair {to_offer} needs a provider entry in assets.yaml", "assets.yaml and --to")
         if impl and m_to["id"] == impl["id"]:
             return fix("--to is the implementer's model", "--to (a model other than the implementer's)")
-    cross_role = {"implementer": ("coordination", "implementer"), "reviewer": ("coordination",), "orchestrator": ("complexity", "risk", "implementer")}
+    grant_notes = {}
+    assets = core._approval_context(
+        assets, role=role, complexity=core._opt_str(a, "complexity"), risk=core._opt_str(a, "risk"), notes=grant_notes,
+    )
+    orch_ignored = ("implementer",) if hasattr(assets, "approval_context") else ("complexity", "risk", "implementer")
+    cross_role = {"implementer": ("coordination", "implementer"), "reviewer": ("coordination",), "orchestrator": orch_ignored}
     ignored = [f"--{k}" for k in cross_role[role] if (core._opt_int(a, k) is not None if k == "coordination" else core._opt_str(a, k))]
     if ignored:
         print(f"note: ignored for --role {role}: {', '.join(ignored)}")
@@ -425,5 +440,5 @@ def escalate_cmd(core, a):
     return _finish_escalation(
         core=core, a=a, inputs=inputs, catalog=catalog, assets=assets, floors=floors, now=now,
         role=role, cause=cause, findings=findings, approved=approved, ref=ref, ledger_path=ledger_path,
-        done=done, cap=cap, to_offer=to_offer, target_provider=target_provider, target_mid=target_mid,
+        done=done, cap=cap, to_offer=to_offer, target_provider=target_provider, target_mid=target_mid, grant_notes=grant_notes,
     )

@@ -12,6 +12,7 @@ Automatic probes (`scripts/orch.py probe`) maintain usage percentages and reset 
 | "delegate design/taste checkpoints" / "ask me on design checkpoints" | `preferences.design_checkpoints: delegate` (or `ask`, default `ask`) |
 | "stage below-tier work" / "wait for tier reset" / "proceed below tier" | `preferences.below_tier: stage` (or `wait` / `proceed`, default `stage`) |
 | "Use anything on X until its reset" | Append `{target: "X:*", until: reset}` to `preferences.approved_emergency` (default `[]`). |
+| "Use model X only for hard, high-risk work" | Append `{target: X, when: {complexity: [hard], risk: [high]}}` to `preferences.approved_emergency`. |
 | "Use model X until the provider's next reset, even if it slips" | Append `{target: X, until: next-reset}` to `preferences.approved_emergency`. |
 | "Fast/ultrafast on X until the next reset" | Set X's `providers[].service_tier: fast-when-approved` and append `{target: X, tier: ultrafast, until: next-reset}` to `preferences.approved_fast`. Use `tier: fast` for fast only. |
 | "Fast mode on X until tonight" | Set X's `providers[].service_tier: fast-when-approved` and append `{target: X, until: "<ISO 8601 timestamp with offset>"}` to `preferences.approved_fast` (default `[]`). |
@@ -29,7 +30,11 @@ Claude spend-cap probes record a monthly window and any daily or weekly sub-caps
 
 ## Approval windows
 
-Use a target string or a map with `target` and optional `until`. For a fixed deadline, use an ISO 8601 timestamp with an offset. Use `reset` or a window selector like `reset:7d` for a quota-window grant. For either selector, `orch.py probe` saves the next scheduled reset as a fixed deadline.
+Use a target string or a map with `target` and optional `until`. Omit `until` for a standing grant.
+
+For either grant type, use `when` for task-specific approval. List the allowed values under `complexity`, `risk`, or `role`, and set `min_headroom` to the minimum percentage free in the provider's tightest standard quota window. Omit any condition the owner left unrestricted. `select` and `escalate` report a skipped grant in a `note:`. A headroom condition uses the last recorded quota reading and requires known usage.
+
+For a fixed deadline, use an ISO 8601 timestamp with an offset. Use `reset` or a window selector like `reset:7d` for a quota-window grant. For either selector, `orch.py probe` saves the next scheduled reset as a fixed deadline.
 
 Use `until: next-reset` to wait for an observed reset. All reset grants stay inactive until probe binds them. Add `backstop: "<ISO 8601 timestamp with offset>"` to set a hard deadline.
 

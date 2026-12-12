@@ -10,9 +10,16 @@ def _emergency_access(core, catalog, assets, model, provider, now):
     emergency = core._emergency_efforts(catalog)
     if model is None:
         return False, emergency
-    approved = core._active_approvals(catalog, assets, "approved_emergency", now)
-    approved_pools = {core._pool_id(assets, target.removesuffix(":*")) for target in approved if target.endswith(":*")}
-    if model["id"] in approved or (provider and core._pool_id(assets, provider) in approved_pools):
+    model_id = model["id"]
+    pool = core._pool_id(assets, provider)
+
+    def matches(target):
+        if target.endswith(":*"):
+            return provider and core._pool_id(assets, target.removesuffix(":*")) == pool
+        return target.rsplit("@", 1)[0] == model_id
+
+    approved = core._active_approvals(catalog, assets, "approved_emergency", now, provider=provider, matches=matches)
+    if model_id in approved or any(target.endswith(":*") for target in approved):
         return True, set()
     if model.get("cost") == "emergency":
         return False, emergency
@@ -32,11 +39,22 @@ def _fast_multiplier(core, catalog, assets, provider, now):
 
 def _granted_tier(core, catalog, assets, provider, now):
     pool = core._pool_id(assets, provider)
-    tiers = {tier for target, tier in core._active_grants(catalog, assets, "approved_fast", now)
-             if pool == core._pool_id(assets, target)}
+    tiers = {tier for _, tier in core._active_grants(
+        catalog, assets, "approved_fast", now, provider=provider,
+        matches=lambda target: pool == core._pool_id(assets, target),
+    )}
     if core._provider_config(assets, provider).get("service_tier") == "fast":
         tiers.add("fast")
     return max(tiers, key=core.SERVICE_TIERS.index, default="default")
+
+
+def _has_conditional_fast_grant(core, assets, provider):
+    entries = core._preference(assets, "approved_fast", [])
+    pool = core._pool_id(assets, provider)
+    return isinstance(entries, list) and any(
+        isinstance(entry, dict) and "when" in entry and isinstance(entry.get("target"), str)
+        and core._pool_id(assets, entry["target"]) == pool for entry in entries
+    )
 
 
 def _fast_approved(core, catalog, assets, provider, now=None, tier="fast"):

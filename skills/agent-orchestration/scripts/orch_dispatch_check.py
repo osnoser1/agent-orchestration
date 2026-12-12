@@ -13,6 +13,7 @@ _DISPATCH_VERIFY = ("check", "off")
 
 
 def _dispatch_expected(core, value):
+    receipt = {}
     if value.startswith("@"):
         try:
             receipt = core._map(core._read_json(os.path.expanduser(value[1:])))
@@ -31,7 +32,7 @@ def _dispatch_expected(core, value):
     parsed = core._parse_pme(selection, allow_slash=True)
     if not parsed or tier not in core.SERVICE_TIERS:
         raise ValueError("pass --expected P:M@E[,default|fast|ultrafast] or --expected @RECEIPT")
-    return dict(zip(_DISPATCH_FIELDS, (*parsed, tier)))
+    return dict(zip(_DISPATCH_FIELDS, (*parsed, tier))), receipt
 
 
 def _dispatch_flags(a):
@@ -132,7 +133,11 @@ def _check_dispatch(core, *, a, ap, assets, now, harness, worker=None, run=None)
         return mode, [], [], None, None
     if mode != "check":
         raise ValueError("set preferences.dispatch.verify to check or off")
-    expected = _dispatch_expected(core, a.expected)
+    expected, receipt = _dispatch_expected(core, a.expected)
+    assets = core._approval_context(assets, **{
+        field: core._opt_str(a, field) or receipt.get(field)
+        for field in ("role", "complexity", "risk")
+    })
     try:
         catalog = core.load_catalog_with_local(a.catalog or core.DEF_CATALOG, ap)
     except (OSError, ValueError):

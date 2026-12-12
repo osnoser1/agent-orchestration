@@ -1,0 +1,11 @@
+preferences:
+  approved_fast:
+    - target: pool-b
+      when: {complexity: [hard], risk: [high], role: [implementer], min_headroom: 30}
+providers:
+  - id: pool-b
+    probe: {kind: codex}
+    service_tier: fast-when-approved
+    windows:
+      - {window: 5h, used_percent: 40}
+      - {window: 7d, used_percent: 70}
