@@ -36,18 +36,23 @@ class BacklogTest(_OrchCliFixture):
             "demo/demo-app": {number: {"state": state, "ts": stamp} for number, (state, stamp) in states.items()},
         }), encoding="utf-8")
 
-    def test_ledger_only_requires_a_fresh_open_forge_state(self):
+    def test_ledger_only_shows_stale_open_issues_without_dispatching_them(self):
         self.seed(evidence("filing", ref="closed-group", issue="#4", severity="P0", rows=[]),
                   evidence("friction", issue="#5", ref="PR-12", severity="P0", category="navigation"),
                   evidence("friction", issue="#6", ref="PR-13", severity="P0", category="tool-economy"),
                   evidence("filing", ref="open-group", issue="#7", rows=[]))
         self.forge_states(**{"4": ("closed", CLI_NOW), "5": ("open", _hours_ago(2)), "7": ("open", CLI_NOW)})
         out = self.rank()
-        for number in (4, 5, 6):
+        for number in (4, 6):
             self.assertNotIn(f"#{number}:", out)
         self.assertIn("1 closed", out)
-        self.assertIn("2 without fresh forge state", out)
+        self.assertIn("1 without a forge observation", out)
+        self.assertIn("add issue refs to a plan and run orch.py board --reconcile", out)
+        self.assertIn("#5: unverified", out)
+        self.assertLess(out.index("#5:"), out.index("#7:"))
         self.assertEqual(out.splitlines()[-1], "action: dispatch #7 next")
+        self.forge_states(**{"4": ("closed", CLI_NOW), "5": ("open", _hours_ago(2))})
+        self.assertEqual(self.rank().splitlines()[-1], "action: none")
         out = self.cli("log", "--event", "friction", "--ref", "PR-14", "--note", "New symptom", "--category", "navigation")
         self.assertIn("ok: logged friction", out)
 
@@ -126,6 +131,38 @@ class BacklogTest(_OrchCliFixture):
                 self.assertEqual(rc, 0, out)
                 self.assertEqual(reader.call_count, scans, out)
                 self.assertIn(expected, out)
+
+    def test_unrotated_hot_paths_use_the_tail_and_full_backlog_keeps_older_evidence(self):
+        self.plan("roadmap", "| a | One | pending | #7 | no | | | |")
+        self.seed(evidence("friction", issue="#7", ref="PR-90", category="coding-standards"))
+        padding = json.dumps(evidence("complete", ref="ordinary-work", outcome="ok", details="é" * 650),
+                             ensure_ascii=False) + "\r\n"
+        with self.ledger.open("a", encoding="utf-8") as stream:
+            stream.write(padding * 2000)
+        self.seed(evidence("friction", issue="#7", ref="PR-91", category="navigation"))
+
+        flags = ("--assets", str(self.assets), *_LOCAL_FLAGS)
+        out = self.cli("board", "--json", flags=flags)
+        self.assertIn("1 occurrence(s)", out)
+        self.assertIn("2 occurrence(s)", self.rank())
+        args = ("log", "--event", "friction", "--ref", "PR-92", "--note", "New symptom")
+        self.assertIn("attach this occurrence", self.cli(*args, "--category", "navigation"))
+        self.assertIn("ok: logged friction", self.cli(*args, "--category", "coding-standards"))
+
+    def test_retro_snapshot_keeps_audit_and_scoring_fields_with_original_positions(self):
+        report = orch._sibling_module("orch_retro_report")
+        rows = [(0, evidence("usage", details="large payload")),
+                (1, evidence("complete", ref="PR-12", select_missing=True, outcome="failed",
+                             issue="#7", failure_class="scope", details="large payload")),
+                (2, evidence("report", ref="irrelevant", details="large payload")),
+                (3, evidence("friction", ref="PR-12", note="friction details", error_excerpt="the error", issue="#7"))]
+        with patch.object(orch, "_ledger_entries", return_value=iter(rows)):
+            entries = list(report._report_entries(orch, self.ledger, full=True))
+        self.assertEqual([pos for pos, _ in entries], [1, 2, 3])
+        self.assertEqual(entries[0][1], {key: value for key, value in rows[1][1].items() if key != "details"})
+        self.assertEqual(entries[1][1], evidence("report"))
+        self.assertEqual(entries[2][1]["note"], "friction details")
+        self.assertEqual(entries[2][1]["error_excerpt"], "the error")
 
     def test_bare_numeric_refs_do_not_match_an_issue_number(self):
         self.plan("roadmap", "| a | One | pending | #77 | no | | | |")

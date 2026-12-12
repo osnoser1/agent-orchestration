@@ -111,7 +111,7 @@ def backlog_cases(world, assets, now):
                 "backlog/.forge-states.json")
     return [
         Case(["backlog", "--repo", "demo", "--ledger", ledger, *world.common(assets)],
-             12, ORCH_FINAL, env=world.env, cwd=world.dir, last="#15:", shows=("action: dispatch #1 next", "1 without fresh forge state")),
+             12, ORCH_FINAL, env=world.env, cwd=world.dir, last="#15:", shows=("action: dispatch #1 next", "1 without a forge observation")),
     ]
 
 

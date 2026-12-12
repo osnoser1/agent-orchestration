@@ -466,7 +466,7 @@ def _project_board(core, a, pdir, *, records, options, assets, ap, now, unreadab
         backlog = core._sibling_module("orch_backlog")
         with suppress(OSError, ValueError, core.PauseStateError):
             ranking = backlog.load(core, a, assets, ap, now, repo=None, plans=records, states=states, options=options,
-                                   active_only=True)
+                                   active_tail=True)
             by_key = {item.ref: item for item in ranking.ranked()}
             for name, row in rows:
                 keys = ranking.plan_keys.get((name, row["id"]), ())

@@ -13,6 +13,8 @@ WEIGHTS = {"recurrence": 3, "blocking": 4, "severity": 2, "reach": 1}
 HALF_LIFE_DAYS = 7
 BLOCKING_WINDOW_DAYS = 7
 _SECONDS_PER_DAY = 86400
+_ACTIVE_TAIL_BYTES = 256 * 1024
+_VERIFY_ISSUE_STATE = "add issue refs to a plan and run orch.py board --reconcile"
 _LEDGER_EVENTS = ("friction", "failure", "complete", "select", "filing", "retro-upstream", "review-round",
                   "escalate", "gate", "dispatch", "dispatch-exempt", "dispatch-hold")
 _LEVELS = {"low": 1, "medium": 2, "high": 3}
@@ -95,6 +97,7 @@ class Item:
     reviews: dict = field(default_factory=lambda: defaultdict(dict))
     dispatched: bool = False
     owner_held: bool = False
+    unverified: bool = False
     escalation: int = 0
     occurrences: int = 0
     recurrence: float = 0
@@ -103,6 +106,10 @@ class Item:
     risk: int = 0
     score: float = 0
     reasons: tuple = ()
+
+    def can_dispatch(self):
+        return (not (self.unverified or self.dispatched or self.owner_held)
+                and (not self.plan_ready or any(self.plan_ready)))
 
     def metadata(self, row):
         priority = row.get("severity")
@@ -194,9 +201,15 @@ class Backlog:
             for number, entry in self.core._map(entries).items():
                 entry = self.core._map(entry)
                 state = entry.get("state")
-                if isinstance(number, str) and re.fullmatch(_NUMBER, number) and state in ("open", "closed", "merged"):
-                    fresh = forge._fresh_forge_state(self.core, entry, self.now, self.options["forge_cache_ttl_seconds"])
-                    observations[qualified, int(number)] = state, bool(fresh)
+                if not isinstance(number, str) or not re.fullmatch(_NUMBER, number):
+                    continue
+                if state == "open":
+                    stamp = self.core._ts(entry, require_offset=True)
+                    if stamp and stamp <= self.now:
+                        fresh = (self.now - stamp).total_seconds() < self.options["forge_cache_ttl_seconds"]
+                        observations[qualified, int(number)] = state, fresh
+                elif state in ("closed", "merged"):
+                    observations[qualified, int(number)] = state, False
         return observations
 
     def key(self, raw, repo, *, legacy=False):
@@ -309,9 +322,10 @@ class Backlog:
         for key in explicitly_closed:
             self.items.pop(key, None)
         self._index_links(dated, numbered)
-        self._index_groups(dated)
-        if score:
-            self._score_ledger(dated)
+        if self.items:
+            self._index_groups(dated)
+            if score:
+                self._score_ledger(dated)
 
     def _index_links(self, dated, numbered):
         retro = self.core._sibling_module("orch_retro")
@@ -376,16 +390,20 @@ class Backlog:
         qualified = issue_ref(self.core, _stored_issue(row.get("issue")), legacy=True)[0]
         forge = self.core._forge_repo(qualified) or (self.forge_target if key[0] == self.target else None)
         state, fresh = self._forge_observation(forge, key[1], key[0])
-        if key in self.closed or state in ("closed", "merged"):
-            self.excluded[key] = "closed"
-            return
-        if not key[0]:
-            return
-        if key not in self.items and (state != "open" or not fresh):
-            self.excluded[key] = "unverified"
-            return
+        if state in ("closed", "merged"):
+            self.items.pop(key, None)
+            self.closed.add(key)
+        item = self.items.get(key)
+        if item is None:
+            if not key[0]:
+                return
+            if key in self.closed or state != "open":
+                self.excluded[key] = "closed" if key in self.closed else "unknown"
+                return
+            item = self.items[key] = Item(key, unverified=not fresh)
+        elif fresh:
+            item.unverified = False
         self.excluded.pop(key, None)
-        item = self.items.setdefault(key, Item(key))
         if qualified:
             self.issue_repos[key].add(qualified)
         item.metadata(row)
@@ -497,14 +515,16 @@ class Backlog:
             owner_holds.pop(item.ref, None)
             item.dispatched |= age < 1
 
-    def excluded_note(self):
+    def state_note(self):
         reasons = [reason for key, reason in self.excluded.items() if key[0] == self.target]
-        counts = ([f"{reasons.count('closed')} closed"] if "closed" in reasons else [])
-        if "unverified" in reasons:
-            counts.append(f"{reasons.count('unverified')} without fresh forge state")
-        if counts:
-            return "backlog: skipped " + ", ".join(counts) + (
-                "; add issue refs to a plan and run orch.py board --reconcile" if "unverified" in reasons else "")
+        counts = []
+        for reason, description in (("closed", "closed"), ("unknown", "without a forge observation")):
+            if count := reasons.count(reason):
+                counts.append(f"{count} {description}")
+        sections = ["backlog: skipped " + ", ".join(counts)] if counts else []
+        if "unknown" in reasons or any(item.unverified and key[0] == self.target for key, item in self.items.items()):
+            sections.append(_VERIFY_ISSUE_STATE)
+        return "; ".join(sections)
 
     def ranked(self, plan=None):
         items = [item for key, item in self.items.items() if (not self.target or key[0] == self.target)
@@ -514,26 +534,31 @@ class Backlog:
         return sorted(items, key=lambda item: (-item.score, item.ref[1], item.ref[0]))
 
 
-def _active_entries(core, path):
-    path = os.path.realpath(path)
-    source = core._ledger._active_ledger(path)
-    if source is None:
-        return [], False
+def _active_tail_entries(core, path):
+    with core._ledger._ledger_snapshot(path, binary=True) as (archives, source):
+        if source is None:
+            return [], False
+        end = source.seek(0, os.SEEK_END)
+        start = max(0, end - _ACTIVE_TAIL_BYTES)
+        # Include the preceding byte to distinguish a row boundary from a partial row.
+        source.seek(max(0, start - 1))
+        lines = source.read(end - source.tell()).splitlines()
+    if start:
+        lines = lines[1:]
     entries = []
-    with source:
-        for pos, line in enumerate(source):
-            try:
-                row = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(row, dict) and row.get("event") in _LEDGER_EVENTS:
-                entries.append((pos, row))
-    # The active file alone cannot resolve absolute ledger line numbers across archives.
-    return entries, not core._ledger._ledger_archives(path)
+    for pos, line in enumerate(lines):
+        try:
+            row = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(row, dict) and row.get("event") in _LEDGER_EVENTS:
+            entries.append((pos, row))
+    # Absolute filing positions need the entire ledger, including any archives.
+    return entries, not (start or archives)
 
 
 def load(core, a, assets, ap, now, *, repo, plans=None, states=None, closed=(), extra_plan=None,
-         options=None, entries=None, active_only=False, score=True):
+         options=None, entries=None, active_tail=False, score=True):
     backlog = Backlog(core, assets, ap, now, repo=repo, states=states, options=options)
     path = core._plans_dir(a, ap)
     if plans is None:
@@ -560,8 +585,8 @@ def load(core, a, assets, ap, now, *, repo, plans=None, states=None, closed=(), 
     numbered = True
     if entries is None:
         ledger = core._opt_str(a, "ledger") or core.def_ledger(ap)
-        if active_only:
-            entries, numbered = _active_entries(core, ledger)
+        if active_tail:
+            entries, numbered = _active_tail_entries(core, ledger)
         else:
             entries = core._ledger_entries(ledger, strict=True)
     backlog.add_ledger(entries, closed=closed, numbered=numbered, score=score)
@@ -569,7 +594,8 @@ def load(core, a, assets, ap, now, *, repo, plans=None, states=None, closed=(), 
 
 
 def _line(item):
-    return f"#{item.ref[1]}: " + (", ".join(item.reasons) if item.reasons else "no ranking signals")
+    label = f"#{item.ref[1]}: " + ("unverified, " if item.unverified else "")
+    return label + (", ".join(item.reasons) if item.reasons else "no ranking signals")
 
 
 def backlog_cmd(core, a):
@@ -590,12 +616,12 @@ def backlog_cmd(core, a):
         core._action("none")
         return 1
     ranked = backlog.ranked(name)
-    note = None if name else backlog.excluded_note()
+    note = None if name else backlog.state_note()
     if note:
         print("note: " + note)
     for line in core._capped(map(_line, ranked), limit=core.CAP - bool(note)):
         print(line)
-    number = next((item.ref[1] for item in ranked if not item.dispatched and not item.owner_held and (not item.plan_ready or any(item.plan_ready))), None)
+    number = next((item.ref[1] for item in ranked if item.can_dispatch()), None)
     core._action(f"dispatch #{number} next" if number is not None else "none")
     return 0
 
@@ -605,8 +631,8 @@ def friction_advice(core, a, assets, now, entry):
         return None
     ap = core._opt_str(a, "assets") or core.def_assets()
     with suppress(OSError, ValueError, core.PauseStateError):
-        backlog = load(core, a, assets, ap, now, repo=entry["repo"], active_only=True, score=False)
-        if key := backlog.match(entry):
+        backlog = load(core, a, assets, ap, now, repo=entry["repo"], active_tail=True, score=False)
+        if (key := backlog.match(entry)) and not backlog.items[key].unverified:
             repo, number = key
             target = f"#{number}"
             if repo != backlog.target:
@@ -625,12 +651,16 @@ def retro_advice(core, a, assets, ap, now, repo, entries, rows):
     with suppress(OSError, ValueError, core.PauseStateError):
         backlog = load(core, a, assets, ap, now, repo=repo, entries=entries, closed=core._closed_issues(a))
         ranked = backlog.ranked()
-        note = backlog.excluded_note()
+        note = backlog.state_note()
         if ranked:
             matches = {key for row in rows if not row.get("issue") and (key := backlog.match(row, row["line"]))}
-            reference = "backlog: " + (_line(ranked[0]) if core._FULL else f"#{ranked[0].ref[1]}")
-            if match := next((item for item in ranked if item.ref in matches), None):
+            top = ranked[0]
+            label = f"#{top.ref[1]}" + (" (unverified)" if top.unverified else "")
+            reference = "backlog: " + (_line(top) if core._FULL else label)
+            if top.unverified and not core._FULL:
+                return f"{reference}; {_VERIFY_ISSUE_STATE}"
+            if match := next((item for item in ranked if not item.unverified and item.ref in matches), None):
                 reference += f"; use log --event friction --issue '#{match.ref[1]}' for matching new occurrences"
-            return reference + (f" | {note}" if note else "")
+            return reference + (f" | {note}" if core._FULL and note else "")
         return note or ""
     return ""

@@ -1,5 +1,38 @@
 """Read-only retrospective report over one ledger snapshot."""
 
+_COMMON = ("event", "repo", "ts")
+_ITEM = ("ref", "issue", "severity", "risk", "effort", "thread")
+_OCCURRENCE = (*_ITEM, "category", "component", "unlinked")
+_DISPATCH = (*_ITEM, "needs_owner", "hold_dedupe_minutes")
+_FIELDS = {
+    "select": (*_ITEM, "role"),
+    "complete": (*_OCCURRENCE, "role", "select_missing", "outcome", "failure_class"),
+    "friction": _OCCURRENCE,
+    "failure": _OCCURRENCE,
+    "filing": (*_ITEM, "rows", "released", "cap_exempt"),
+    "retro": ("phase", "claim", "deferred"),
+    "retro-upstream": _ITEM,
+    "review-round": (*_ITEM, "run_id", "delta_from"),
+    "escalate": _ITEM,
+    "gate": (*_ITEM, "gate", "reason", "component"),
+    "dispatch": _DISPATCH,
+    "dispatch-hold": _DISPATCH,
+    "dispatch-exempt": _DISPATCH,
+}
+
+
+def _report_entries(core, path, *, full):
+    ignored = ("usage", *core.QUALITY_CLAIM_EVENTS)
+    for pos, row in core._ledger_entries(path, strict=True):
+        event = row.get("event")
+        if event in ignored:
+            continue
+        fields = _FIELDS.get(event, ()) if isinstance(event, str) else ()
+        if full and event == "friction":
+            fields += ("note", "error_excerpt")
+        yield pos, {key: row[key] for key in (*_COMMON, *fields) if key in row}
+
+
 def _retro_print_friction(core, rows, name, since, backlog=""):
     linked = sum(bool(row.get("issue")) for row in rows)
     print(f"friction: {len(rows)} new row(s) for {name} since "
@@ -25,9 +58,8 @@ def _retro_print_friction(core, rows, name, since, backlog=""):
 
 
 def show(core, a, assets, ap, ledger_path, repo, now, cfg, *, policy, aliases, routes, claim):
-    ignored = ("usage", *core.QUALITY_CLAIM_EVENTS)
     try:
-        entries = [(pos, row) for pos, row in core._ledger_entries(ledger_path, strict=True) if row.get("event") not in ignored]
+        entries = list(_report_entries(core, ledger_path, full=core._FULL))
     except (OSError, UnicodeError):
         core._action("restore access to the retro ledger and rerun retro-check")
         return 1
