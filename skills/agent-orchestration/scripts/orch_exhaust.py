@@ -300,7 +300,7 @@ def exhaust(core, a):
         mid = model["id"] if model else raw_mid
         path = core._opt_str(a, "ledger") or core.def_ledger(ap)
         try:
-            until = capacity.record_capacity(core, path, assets, catalog, a.provider, mid, now)
+            until = capacity.record_capacity(core, path, assets, catalog, a.provider, mid, now, core._opt_str(a, "run_id"))
         except (OSError, UnicodeError, ValueError):
             core._action(f"restore access to the ledger at {path} and rerun exhaust")
             return 1

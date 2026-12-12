@@ -7,8 +7,8 @@ import re
 from datetime import timedelta
 
 DEFAULT_PATTERNS = ("at capacity", "overloaded", "temporarily unavailable", "high load")
-QUOTA = re.compile(r"\b(?:usage limit|weekly limit|quota|rate limit)\b", re.I)
-HTTP = re.compile(r"\b(?:503|529)\b")
+QUOTA = re.compile(r"(?<![A-Za-z0-9])(?:usage[ _-]+limits?|weekly[ _-]+limits?|quotas?|rate[ _-]?limits?|\d+[ -]hour[ -]+limits?)(?![A-Za-z0-9])", re.I)
+HTTP = re.compile(r"\b(?:(?:http|status|error)(?:[ _:-]*code)?[ _:=/-]*(?:503|529)|(?:503|529)[ _:=/-]*(?:http|status|error))\b", re.I)
 
 
 def is_capacity(core, assets, message):
@@ -23,6 +23,8 @@ def capacity_preference_fields(core, assets):
     return (
         ("capacity.patterns", core._preference(assets, "capacity.patterns"),
          lambda v: isinstance(v, list) and all(isinstance(x, str) and bool(x.strip()) for x in v), "list of non-empty strings"),
+        ("capacity.decay_minutes", core._preference(assets, "capacity.decay_minutes"),
+         lambda v: type(v) is int and 0 < v <= 10080, "positive minutes up to 10080"),
         ("capacity.backoff_minutes", core._preference(assets, "capacity.backoff_minutes"),
          lambda v: isinstance(v, list) and bool(v) and all(type(x) is int and 0 < x <= 10080 for x in v), "non-empty list of positive minutes up to 10080"),
     )
@@ -42,11 +44,17 @@ def identity(core, assets, catalog, provider, model):
     return core.norm(provider), core.norm(resolved["id"] if resolved and not ambiguous else raw)
 
 
-def state(core, assets, catalog, path, now, *, strict=False):
+def state(core, assets, catalog, path, now, *, strict=False, rows=None):
     result = {}
     ordered = []
-    for pos, row in core._ledger_entries(path, strict=strict):
-        if row.get("event") not in ("capacity", "complete"):
+    rows = core._sibling_module("orch_selection_history").ranking_rows(core, path) if rows is None else rows
+    first = next((i for i, (_, row) in enumerate(rows) if row.get("event") == "capacity"), None)
+    if first is None:
+        return result
+    for pos, row in rows:
+        if row.get("event") not in ("capacity", "complete", "capacity-success"):
+            continue
+        if not isinstance(row.get("provider"), str) or not isinstance(row.get("model"), str):
             continue
         ts = core.parse_time(row.get("ts"), now)
         if ts and ts <= now:
@@ -62,29 +70,47 @@ def state(core, assets, catalog, path, now, *, strict=False):
             continue
         if row.get("event") == "capacity":
             result[key] = row
-        elif row.get("event") == "complete" and row.get("outcome") in ("ok", "rework"):
+        elif row.get("event") in ("complete", "capacity-success") and row.get("outcome") in ("ok", "rework"):
             result.pop(key, None)
     return result
 
 
-def record_capacity(core, path, assets, catalog, provider, model, now):
+def record_capacity(core, path, assets, catalog, provider, model, now, run_id=None):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with core._ledger._file_lock(os.path.realpath(path) + ".lock"):
-        previous = state(core, assets, catalog, path, now, strict=True).get(identity(core, assets, catalog, provider, model), {})
+        key = identity(core, assets, catalog, provider, model)
+        rows = core._sibling_module("orch_selection_history").ranking_rows(core, path)
+        if run_id:
+            for _, existing in rows:
+                if (existing.get("event") == "capacity" and existing.get("run_id") == run_id
+                        and identity(core, assets, catalog, existing.get("provider", ""), existing.get("model", "")) == key):
+                    return core.parse_time(existing.get("until"), now)
+        previous = state(core, assets, catalog, path, now, strict=True).get(key, {})
         durations = steps(core, assets)
         prior_step = previous.get("step", -1)
         prior_step = prior_step if type(prior_step) is int and prior_step >= 0 else -1
-        index = min(prior_step + 1, len(durations) - 1)
-        until = now + timedelta(minutes=durations[index])
+        prior_ts = core.parse_time(previous.get("ts"), now)
+        prior_until = core.parse_time(previous.get("until"), now)
+        decay = core._preference(assets, "capacity.decay_minutes")
+        decay = decay if type(decay) is int and 0 < decay <= 10080 else 60
+        if prior_ts and now - prior_ts > timedelta(minutes=decay):
+            prior_step = -1
+        if prior_until and prior_until > now:
+            index, until = prior_step, prior_until
+        else:
+            index = min(prior_step + 1, len(durations) - 1)
+            until = now + timedelta(minutes=durations[index])
         row = {"event": "capacity", "ts": now.isoformat(timespec="seconds"), "provider": provider,
                "model": model, "step": index, "until": until.isoformat(timespec="seconds")}
+        if run_id:
+            row["run_id"] = run_id
         with open(path, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(row, separators=(",", ":")) + "\n")
     return until
 
 
-def overlay(core, assets, catalog, path, now):
-    active = state(core, assets, catalog, path, now)
+def overlay(core, assets, catalog, path, now, rows=None):
+    active = state(core, assets, catalog, path, now, rows=rows)
     if not active:
         return assets
     assets = copy.deepcopy(assets) if assets is not None else {"providers": []}

@@ -78,6 +78,16 @@ class TestQualityEscalation(unittest.TestCase):
         self.assertNotEqual(rc, 0, lines)
         self.assertIn("capacity", "\n".join(lines))
 
+    def test_capacity_only_escalation_waits_with_or_without_target(self):
+        self.seed({"event": "capacity", "ts": "2026-11-20T21:00:00+00:00", "provider": "codex",
+                   "model": "gpt-6-2-sol", "step": 0, "until": "2026-11-20T21:05:00+00:00"})
+        current, offers = "codex:gpt-6-2-sol@medium", "codex:gpt-6-2-sol"
+        for options in ({}, {"approved": True, "to": "codex:gpt-6-2-sol@high"}):
+            rc, lines = self.esc(current, offers, dry_run=True, **options)
+            self.assertEqual(rc, 3, lines)
+            self.assertIn("wait for capacity backoff until", lines[-1])
+            self.assertIn("5m remaining", lines[-1])
+
     # ---------- escalate: rungs ----------
     def test_effort_step_first_logs_the_row_with_its_cause(self):
         rc, lines = self.esc("codex:gpt-6-2-sol@medium", "codex:gpt-6-2-sol,claude:claude-opus-5-5")

@@ -234,6 +234,11 @@ def _escalation_inputs(*, core, a, catalog, role, cause, findings, approved, to_
     )
 
 
+def _capacity_wait(end, now):
+    minutes = (int((end - now).total_seconds()) + 59) // 60
+    return f"wait for capacity backoff until {end.isoformat(timespec='seconds')} ({minutes}m remaining), then rerun escalate"
+
+
 def _finish_escalation(*, core, a, inputs, catalog, assets, floors, now, role, cause, findings,
                        approved, ref, ledger_path, done, cap, to_offer, target_provider, target_mid, grant_notes):
     def action(decision):
@@ -283,6 +288,11 @@ def _finish_escalation(*, core, a, inputs, catalog, assets, floors, now, role, c
                 return 3
         else:
             core._print_notes([note for note in notes if "capacity backoff (" not in note])
+            capacity = core._sibling_module("orch_capacity")
+            ends = [end for pair in avail if (end := capacity.remaining(core, assets, catalog, pair, now))]
+            if ends:
+                action(_capacity_wait(min(ends), now))
+                return 3
             if cur_sc is None:
                 action(f"ask the user once (current rung {here} has no rated score, so no higher rung can be proven){rerun}<P:M@E>")
             elif ask:
@@ -397,8 +407,8 @@ def escalate_cmd(core, a):
             return fix(f"--to scores {to_sc}, not above the current {cur_sc}", "--to (a rung scoring above --current)")
         if m_to["id"] == m_cur["id"] and core.EFFORT_ORDER[to[2]] <= core.EFFORT_ORDER[cur[2]]:
             return fix("--to is the current model at the same or a lower effort", "--to (a higher effort or another model)")
-        if capacity.remaining(core, assets, catalog, to_offer, now):
-            core._action("wait for the model capacity backoff to expire, then rerun escalate")
+        if end := capacity.remaining(core, assets, catalog, to_offer, now):
+            core._action(_capacity_wait(end, now))
             return 3
         target_provider, _, target_mid = to_offer.partition(":")
         pool, _, _ = core.provider_state(assets, target_provider, now)

@@ -1,6 +1,8 @@
 """Regression coverage for transient model capacity failures."""
 
 import os
+import json
+from concurrent.futures import ThreadPoolExecutor
 import tempfile
 import unittest
 
@@ -45,10 +47,13 @@ class CapacityBackoffTests(unittest.TestCase):
     def test_classification_patterns_and_quota_reset(self):
         module = orch._sibling_module("orch_capacity")
         assets = {"preferences": {"capacity": {"patterns": ["busy upstream"]}}}
-        for message in ("at capacity", "OVERLOADED", "529", "503", "temporarily unavailable", "high load", "BUSY UPSTREAM"):
+        for message in ("at capacity", "OVERLOADED", "error 529", "HTTP 503", "temporarily unavailable", "high load", "BUSY UPSTREAM"):
             with self.subTest(message=message):
                 self.assertTrue(module.is_capacity(orch, assets, message))
-        for message in ("usage limit", "weekly limit", "rate limit resets in 1h", "quota exhausted, 503"):
+        for message in ("usage limit", "weekly limit", "rate limit resets in 1h", "quota exhausted, status 503",
+                        "Usage limits reached; service overloaded", "rate_limit_error: overloaded",
+                        "5-hour limit reached. Resets in 529 minutes", "weekly limits and HTTP 529",
+                        "quotas reached; high load", "rate-limit exceeded; status 503", "529 minutes"):
             with self.subTest(message=message):
                 self.assertFalse(module.is_capacity(orch, assets, message))
         with tempfile.TemporaryDirectory() as tmp:
@@ -79,7 +84,7 @@ class CapacityBackoffTests(unittest.TestCase):
             ap = os.path.join(tmp, "assets.yaml")
             ledger = os.path.join(tmp, "ledger.jsonl")
             _write(ap, "version: 1\nproviders:\n  - id: claude\n    status: ok\n    groups:\n      - name: shared\n        models: [claude-opus-5-5, claude-sonnet-5-5]\n        status: ok\n")
-            _run(orch.exhaust, _exh(ap, "claude", "503", model="claude-opus-5-5"))
+            _run(orch.exhaust, _exh(ap, "claude", "status 503", model="claude-opus-5-5"))
             rc, output = _run(orch.select, _sel(ap, "claude:claude-sonnet-5-5", complexity="standard", risk="low"))
             self.assertEqual(rc, 0, output)
             orch._append_ledger(ledger, {"event": "complete", "ts": "2026-11-20T21:01:00+00:00", "provider": "claude",
@@ -129,3 +134,84 @@ class CapacityBackoffTests(unittest.TestCase):
             rc, output = _run(orch.select, _sel(ap, "claude:claude-opus-5-5", ref="example"))
             self.assertNotEqual(rc, 0, output)
             self.assertIn("capacity backoff", output)
+
+    def test_concurrent_failures_share_one_step_and_run_ids_are_idempotent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ap = os.path.join(tmp, "assets.yaml")
+            ledger = os.path.join(tmp, "ledger.jsonl")
+            _write(ap, "version: 1\nproviders:\n  - id: claude\n    status: ok\n")
+            assets = orch._assets_at(ap)
+            catalog = orch.load_catalog_with_local(orch.DEF_CATALOG, ap)
+            capacity = orch._sibling_module("orch_capacity")
+            now = orch.get_now("2026-11-20T21:00:00Z")
+            def record(run):
+                return capacity.record_capacity(orch, ledger, assets, catalog, "claude", "claude-opus-5-5", now, run)
+            with ThreadPoolExecutor(max_workers=6) as pool:
+                ends = list(pool.map(record, [f"run-{i}" for i in range(6)]))
+            self.assertEqual({end.isoformat() for end in ends}, {"2026-11-20T21:05:00+00:00"})
+            with open(ledger, encoding="utf-8") as stream:
+                rows = [json.loads(line) for line in stream]
+            self.assertEqual([row["step"] for row in rows], [0] * 6)
+            later = orch.get_now("2026-11-20T21:06:00Z")
+            end = capacity.record_capacity(orch, ledger, assets, catalog, "claude", "claude-opus-5-5", later, "run-0")
+            self.assertEqual(end.isoformat(), "2026-11-20T21:05:00+00:00")
+            self.assertEqual(len(list(orch._ledger_entries(ledger))), 6)
+            end = capacity.record_capacity(orch, ledger, assets, catalog, "claude", "claude-opus-5-5", later, "new-run")
+            self.assertEqual(end.isoformat(), "2026-11-20T21:16:00+00:00")
+
+    def test_decay_and_out_of_order_rows(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ap = os.path.join(tmp, "assets.yaml")
+            ledger = os.path.join(tmp, "ledger.jsonl")
+            _write(ap, "version: 1\npreferences:\n  capacity:\n    decay_minutes: 30\nproviders:\n  - id: claude\n    status: ok\n")
+            _run(orch.exhaust, _exh(ap, "claude", "overloaded", model="claude-opus-5-5"))
+            orch._append_ledger(ledger, {"event": "complete", "ts": "2026-11-20T20:59:00Z", "provider": "claude",
+                                         "model": "claude-opus-5-5", "outcome": "ok"})
+            rc, output = _run(orch.select, _sel(ap, "claude:claude-opus-5-5", now="2026-11-20T21:01:00Z"))
+            self.assertNotEqual(rc, 0, output)
+            rc, output = _run(orch.exhaust, _exh(ap, "claude", "overloaded", model="claude-opus-5-5", now="2026-11-23T21:00:00Z"))
+            self.assertEqual(rc, 0, output)
+            self.assertIn("21:05:00", output)
+
+    def test_compact_hold_reports_model_not_provider(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ap = os.path.join(tmp, "assets.yaml")
+            _write(ap, "version: 1\nproviders:\n  - id: reserve\n    status: ok\n    policy: preserve\n")
+            _run(orch.exhaust, _exh(ap, "reserve", "overloaded", model="gpt-6-2-sol"))
+            rc, output = _run(orch.select, _sel(ap, "reserve:gpt-6-2-sol", complexity="standard", risk="low", full=False))
+            self.assertEqual(rc, 4, output)
+            self.assertIn("capacity backoff (5m remaining)", output)
+            self.assertNotIn("provider exhausted", output)
+
+    def test_decay_preference_is_validated(self):
+        from tests._orch_test_support import _Args, CATALOG_PATH
+        with tempfile.TemporaryDirectory() as tmp:
+            ap = os.path.join(tmp, "assets.yaml")
+            for bad in ("0", "-2", "false", "10081", '"soon"'):
+                _write(ap, f"version: 1\npreferences:\n  capacity:\n    decay_minutes: {bad}\n")
+                rc, output = _run(orch.check, _Args(assets=ap, catalog=CATALOG_PATH, lockfile=""))
+                self.assertNotEqual(rc, 0, output)
+                self.assertIn("capacity.decay_minutes", output)
+
+    def test_late_appended_failure_with_earlier_timestamp_stays_cleared(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ap = os.path.join(tmp, "assets.yaml")
+            ledger = os.path.join(tmp, "ledger.jsonl")
+            _write(ap, "version: 1\nproviders:\n  - id: claude\n    status: ok\n")
+            orch._append_ledger(ledger, {"event": "complete", "ts": "2026-11-20T21:04:00Z", "provider": "claude",
+                                         "model": "claude-opus-5-5", "outcome": "ok"})
+            orch._append_ledger(ledger, {"event": "capacity", "ts": "2026-11-20T21:00:00Z", "provider": "claude",
+                                         "model": "claude-opus-5-5", "step": 0, "until": "2026-11-20T21:05:00Z"})
+            rc, output = _run(orch.select, _sel(ap, "claude:claude-opus-5-5", now="2026-11-20T21:04:30Z"))
+            self.assertEqual(rc, 0, output)
+
+    def test_non_implementer_success_clears_capacity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ap = os.path.join(tmp, "assets.yaml")
+            ledger = os.path.join(tmp, "ledger.jsonl")
+            _write(ap, "version: 1\nproviders:\n  - id: claude\n    status: ok\n")
+            _run(orch.exhaust, _exh(ap, "claude", "overloaded", model="claude-opus-5-5"))
+            orch._append_ledger(ledger, {"event": "complete", "role": "reviewer", "ts": "2026-11-20T21:01:00Z",
+                                         "provider": "claude", "model": "claude-opus-5-5", "outcome": "ok"})
+            rc, output = _run(orch.select, _sel(ap, "claude:claude-opus-5-5", now="2026-11-20T21:02:00Z"))
+            self.assertEqual(rc, 0, output)
