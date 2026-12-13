@@ -9,9 +9,7 @@ const iso = pythonRegex(
 function offsetMinutes(
   trimmed: string,
   fallback: number,
-  sign?: string,
-  offsetH?: string,
-  offsetM?: string,
+  [sign, offsetH, offsetM]: [string | undefined, string | undefined, string | undefined],
 ): number | null {
   if (!sign) return trimmed.endsWith("Z") ? 0 : fallback;
   const hours = Number(offsetH);
@@ -52,7 +50,7 @@ export function parseTimestamp(text: string, defaultOffsetMinutes: number): bigi
   date.setUTCFullYear(year, month - 1, day);
   if (date.getUTCMonth() !== month - 1) return null;
   date.setUTCHours(hour, minute, second, 0);
-  const offset = offsetMinutes(trimmed, defaultOffsetMinutes, sign, offsetH, offsetM);
+  const offset = offsetMinutes(trimmed, defaultOffsetMinutes, [sign, offsetH, offsetM]);
   if (offset === null) return null;
   const microseconds = (fractional ?? "").slice(0, 6).padEnd(6, "0");
   return BigInt(date.getTime() - offset * 60_000) * 1000n + BigInt(microseconds);
