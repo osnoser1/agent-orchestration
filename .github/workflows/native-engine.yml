@@ -1,0 +1,85 @@
+name: Native engine
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/native-engine.yml"
+      - "engine/**"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/native-engine.yml"
+      - "engine/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-engine-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    name: Native engine (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: engine/package.json
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: bash scripts/worktree-setup.sh
+      - name: Install cross-build and oracle tools
+        if: runner.os == 'Linux'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/native-tools"
+          "$RUNNER_TEMP/native-tools/bin/pip" install ziglang==0.16.0
+          cd "$RUNNER_TEMP/native-tools"
+          ln -s "$PWD/$(find lib -path '*/ziglang/zig' -type f)" "$PWD/bin/zig"
+          apt-get download bubblewrap
+          dpkg-deb -x bubblewrap_*.deb "$PWD"
+          printf '%s\n' "$PWD/bin" "$PWD/usr/bin" >> "$GITHUB_PATH"
+      - name: Install pinned cross-target runtime packs
+        if: runner.os == 'Linux'
+        run: pnpm -C engine setup:cross
+      - name: Build and smoke native executable
+        shell: bash
+        env:
+          AO_REQUIRE_ENGINE_SANDBOX: ${{ runner.os == 'Linux' && '1' || '' }}
+        run: |
+          export PATH="$PWD/engine/node_modules/.bin:$PATH"
+          scratch=$(mktemp -d)
+          trap 'rm -rf -- "$scratch"' EXIT
+          export HOME="$scratch"
+          (cd engine && node tooling/native-build.ts native "$scratch/orch")
+          printf '{"event":"probe"}' | "$scratch/orch" hook probe
+          if printf '[]' | "$scratch/orch" hook probe; then
+            echo "::error::Native hook probe accepted an array"
+            exit 1
+          fi
+          python3 -m unittest -v tests.test_engine_oracle
+          ORCH_BIN="$scratch/orch" python3 -m unittest -v tests.test_command_api.TestCommandApi.test_hook_probe
+      - name: Cross-build and verify the other five POSIX targets
+        if: runner.os == 'Linux'
+        shell: bash
+        working-directory: engine
+        run: |
+          export PATH="$PWD/node_modules/.bin:$PATH"
+          scratch=$(mktemp -d)
+          trap 'rm -rf -- "$scratch"' EXIT
+          export HOME="$scratch" ZIG_GLOBAL_CACHE_DIR="$scratch/zig"
+          zig version
+          for target in linux-x64-musl linux-arm64-gnu linux-arm64-musl darwin-arm64 darwin-x64; do
+            node tooling/native-build.ts "$target" "$scratch/orch-$target"
+          done
