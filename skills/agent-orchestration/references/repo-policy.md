@@ -16,7 +16,7 @@ Use one `- Key: value` bullet per field. Follow the [example](#example), then ru
 | `Merged-result check` | JSON array of command arguments | Default unset. Run the command in a temporary directory containing the merged tree when the target has moved. |
 | `Merged-result env` | JSON array of environment variable names | Defaults to `[]`. Pass additional caller variables to the merged-result command; list only values safe to expose to candidate code. |
 | `Models` | `;`-separated `<task-type> → family:<catalog family>`, optional trailing `(<note>)` | Supply a rated catalog family or record the model for research. |
-| `High risk` | `;`-separated items: `<glob>` (`db/migrations/**`), `source:<repo-relative path>` (file defining risky paths), or `class:<short phrase>` (judgment class) | Use path triggers for files and classes for risk that requires judgment. |
+| `High risk` | `;`-separated items: `<glob>` (`db/migrations/**`), `source:<repo-relative path>` (file defining risky paths), or `class:<short phrase>` (judgment class) | Use path triggers for files and classes for risk that requires judgment. See [automatic landing risk](#automatic-landing-risk). |
 | `Known failures` | `;`-separated `/regex/ => <action>` where `<action>` is `rerun` or a command in backticks | Use case-insensitive patterns without regex flags. Apply [failure classification](supervision.md#failure-mode-retries) before investigating code. |
 | `Repo-name` | canonical basename, e.g. `example-app` | Canonical name for shared records. |
 | `Ledger` | JSON object with optional `daily_min_ratio` (number 0–1), `daily_min_baseline_rows` (positive integer), `daily_timezone` (`local` or IANA name), `friction_default_category` (category), `friction_default_severity` (`P0` through `P3`) | Set user defaults in [assets](../assets/assets.example.yaml). Keep usage records local. Also accepts boolean `usage_enabled` and positive integers `usage_source_bytes` and `usage_max_rows`. |
@@ -49,6 +49,12 @@ Use one `- Key: value` bullet per field. Follow the [example](#example), then ru
 ### Repository path globs
 
 `High risk`, `Review-skip`, and `Retro lanes` match paths case-sensitively on every platform. Write normalized repo-relative patterns; a trailing `/` is supported. Avoid repeated separators, `.` path segments, and a leading `!`. Negated character classes (`[!…]`, `[^…]`) are rejected in these fields; list allowed characters instead. Run `orch.py policy --check` or `orch.py check` to validate these rules.
+
+### Automatic landing risk
+
+Add `class:auto-activating` to the repository's `High risk:` field to classify committed changes to CI workflows, hooks, release scripts, landing and review gates, and `bin/manifest.json` as high risk. Omit the class to disable it. The class covers all paths under `.github/workflows/`. Other automation locations exclude documentation by extension. Test names and directories are excluded from the repository-wide filename patterns. Use explicit globs to cover additional paths.
+
+The class uses the existing `cross_family_high_risk` review policy. In receipt mode, configure the class on the target branch. Run `orch.py land-check --ref ITEM --risk RISK --base BASE_SHA --head HEAD_SHA` and follow its action.
 
 ### Descriptive fields
 

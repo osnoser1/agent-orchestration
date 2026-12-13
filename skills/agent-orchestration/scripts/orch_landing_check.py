@@ -372,7 +372,8 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
     if options["cross_family_high_risk"] and "High risk" in loaded["invalid_fields"]:
         return gate.hold("risk-policy", "hold landing; repair High risk in repo policy")
     try:
-        required = options["cross_family_high_risk"] and _landing_high_risk(core, a, preflight.repo_dir, policy)
+        required = options["cross_family_high_risk"] and core._sibling_module("orch_landing_risk")._landing_high_risk(
+            core, a, preflight.repo_dir, policy)
     except ValueError as exc:
         return gate.hold("risk-evidence", f"hold landing; {exc}")
     return _LandingPolicy(
@@ -602,37 +603,6 @@ def _landing_review_approval(
     return _LandingReviewApproval(catalog=catalog, attested=attested, qualifying=qualifying, ready=ready)
 
 
-def _landing_high_risk(core, a, root, policy):
-    if a.risk == "high":
-        return True
-    rules = policy.get("High risk", [])
-    globs = [rule["value"] for rule in rules if rule["kind"] == "glob"]
-    sources = {rule["value"] for rule in rules if rule["kind"] == "source"}
-    if not (globs or sources):
-        return False
-    base = core._review_commit(root, core._opt_str(a, "base"))
-    head = core._review_commit(root, core._opt_str(a, "head") or "HEAD")
-    if not base or not head:
-        raise ValueError("pass the current --base and --head to classify changed paths")
-    try:
-        rc, changed = core._git(root, "--no-replace-objects", "diff", "--raw", "--no-renames",
-                           "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", "-z", base, head, "--")
-    except UnicodeDecodeError:
-        raise ValueError("review the committed diff with a path that is not valid UTF-8") from None
-    if rc:
-        raise ValueError("restore access to the committed diff and rerun land-check")
-    patterns = [core._glob_re(glob) for glob in globs]
-    parts = changed.split("\0")[:-1]
-    if len(parts) % 2:
-        raise ValueError("restore access to the committed diff and rerun land-check")
-    for metadata, path in zip(parts[::2], parts[1::2]):
-        if path in sources or any(pattern.fullmatch(path) for pattern in patterns):
-            return True
-        if "160000" in metadata.removeprefix(":").split()[:2] and _gitlink_is_high_risk(core, path, globs, sources):
-            return True
-    return False
-
-
 def _gitlink_is_high_risk(core, path, globs, sources):
     # A gitlink records a whole subtree. Match when the glob can reach the subtree or any ancestor of a match.
     if any(source.startswith(path + "/") for source in sources):
@@ -653,6 +623,8 @@ def _gitlink_is_high_risk(core, path, globs, sources):
 def _qualifying_review(core, rows, ready, catalog, author, author_family, *, same_family_range=None, verified_transitions=False):
     # Findings can establish coverage. _landing_review checks their resolution before a delta is ready.
     reviewed, selected = set(), None
+    review_models = core._sibling_module("orch_review_models")
+    author_model = review_models.resolve_review_model(catalog, author["model"])
     ready_ids = {id(row) for row in ready}
     for row in rows:
         delta, pointers = row.get("delta_from"), row.get("evidence")
@@ -660,9 +632,13 @@ def _qualifying_review(core, rows, ready, catalog, author, author_family, *, sam
         if verified_transitions and row.get("scope") == "merge-resolution" and row.get("result") == "clean":
             # Range-diff verification uses the author of the merge, who may differ from the delta's author.
             reviewed.add(examined)
-        family = core._receipt_family(catalog, row)
+        reviewer = review_models.receipt_model(core, catalog, row)
+        if not reviewer:
+            continue
+        family = reviewer["family"]
         same_family = family == author_family
-        if (not family or (same_family and (same_family_range is None or row.get("role") != "reviewer"))
+        if ((not same_family and author_model and review_models.same_model(author_model, reviewer))
+                or (same_family and (same_family_range is None or row.get("role") != "reviewer"))
                 or row.get("relation") not in (None, core._review_relation(author_family, family))
                 or row.get("author_family") != author_family
                 or row.get("implementer") != author["model"] or row.get("dirty") is not False
@@ -776,11 +752,14 @@ def _valid_attestation(core, a, evidence, signal, policy, assets, catalog, ap, r
         implementer = core._review_effective(implementer_attempt, catalog)
     except (ValueError, OSError):
         return None
-    model = core.resolve_implementer(catalog, evidence["model"]) if isinstance(evidence.get("model"), str) else None
+    review_models = core._sibling_module("orch_review_models")
+    model = review_models.resolve_review_model(catalog, evidence.get("model"))
     if (not reviewer or not implementer or not model or model["id"] != review.get("model")
             or reviewer[0] != review["provider"] or reviewer[1]["id"] != model["id"]
             or implementer[1]["id"] != review.get("implementer")
-            or reviewer[1]["family"] == implementer[1]["family"] != same_family):
+            or reviewer[1]["family"] == implementer[1]["family"] != same_family
+            or (reviewer[1]["family"] != implementer[1]["family"]
+                and review_models.same_model(implementer[1], reviewer[1]))):
         return None
     if evidence.get("posted_by") == "reviewer":
         valid = evidence.get("author_run_id") == review["run_id"]

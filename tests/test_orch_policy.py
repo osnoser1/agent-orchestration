@@ -88,6 +88,20 @@ class TestRepoPolicy(_RepoPolicyFixture, unittest.TestCase):
         self.assertIn("invalid glob '***'", out)
         self.assertIn("High risk: db/migrations/**; source:<path>; class:<phrase>", out)
 
+    def test_auto_activating_near_miss_has_exact_policy_edit(self):
+        for value in ("Auto-activating", "auto-activate"):
+            with self.subTest(value=value):
+                self.put(".agents/orchestration.md", f"- High risk: class:{value}; class:auth\n")
+                rc, out = self.run_policy(check=True)
+                self.assertEqual(rc, 0, out)
+                self.assertIn(f"warn: High risk: in .agents/orchestration.md, replace "
+                              f"'class:{value}' with 'class:auto-activating'", out)
+
+        self.put(".agents/orchestration.md", "- High risk: class:auth; class:auto-activating\n")
+        rc, out = self.run_policy(check=True)
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("warn:", out)
+
     def test_unsafe_path_globs_are_rejected_with_repair(self):
         import json
         from tests._isolation import run_cli

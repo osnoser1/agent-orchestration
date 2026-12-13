@@ -397,6 +397,9 @@ def _canon_pme(val, catalog, key=False, allow_unknown=False):
     if not parsed:
         return None
     prov, mid, eff = parsed
+    if not key and ("/" in mid or ":" in mid):
+        # Review evidence needs the full routed or tagged spelling from the dispatch.
+        return f"{prov}:{mid}@{eff}"
     resolve = _catalog_model_resolver(catalog)
     model, _ = resolve(mid, allow_prefixes=False)
     if model:
