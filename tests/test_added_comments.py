@@ -1,6 +1,12 @@
+from pathlib import Path
+import sys
 import unittest
 
-from tools.repo_added_comments import added_comments
+ROOT = str(Path(__file__).resolve().parents[1])
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+from tools.repo_added_comments import added_comments  # noqa: E402
 
 
 class AddedCommentsTests(unittest.TestCase):
@@ -25,7 +31,6 @@ class AddedCommentsTests(unittest.TestCase):
 class AddedCommentsRepositoryTests(unittest.TestCase):
     def test_comparison_and_authorization_in_git_repository(self):
         import json
-        from pathlib import Path
         import subprocess
         import tempfile
 
