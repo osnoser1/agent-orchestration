@@ -7,6 +7,9 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from tests._orch_test_support import orch
+from tests._isolation import isolate_module
+
+setUpModule = isolate_module
 
 orch_retro = orch._sibling_module("orch_retro")
 

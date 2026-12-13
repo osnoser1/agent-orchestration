@@ -89,6 +89,8 @@ def isolate_module():
                                    AGENT_ORCHESTRATION_ASSETS=str(state / "assets.yaml"),
                                    AO_PRIVATE_TERMS=str(state / "private-terms.txt"),
                                    CLAUDE_CONFIG_DIR=str(home / ".claude"), CODEX_HOME=str(home / ".codex")))
+    for key in ("CODEX_THREAD_ID", "T3CODE_THREAD_ID", "T3CODE_SESSION_ID"):
+        os.environ.pop(key, None)
     stack.enter_context(protect_paths(*protected))
 
 
@@ -132,6 +134,7 @@ def run_orch(module, script, args, cwd, env):
             stack.enter_context(patch.dict(os.environ, env, clear=True))
             stack.enter_context(patch.object(sys, "argv", [script, *args]))
             stack.enter_context(patch.object(module, "_FULL", False))
+            stack.enter_context(patch.object(module, "_CURRENT_HARNESS", None))
             stack.enter_context(redirect_stdout(output))
             stack.enter_context(redirect_stderr(output))
             try:

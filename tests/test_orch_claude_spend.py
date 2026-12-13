@@ -4,6 +4,9 @@ from unittest import mock
 
 from tests import test_orch_probe as base
 from tests._orch_test_support import _sel
+from tests._isolation import isolate_module
+
+setUpModule = isolate_module
 
 orch = base.orch
 _run = base._run

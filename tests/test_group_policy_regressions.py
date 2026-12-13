@@ -4,6 +4,9 @@ import unittest
 from datetime import datetime, timezone
 
 from tests._orch_test_support import CATALOG_PATH, _Args, _run, _write, orch
+from tests._isolation import isolate_module
+
+setUpModule = isolate_module
 
 
 class GroupPolicyRegressions(unittest.TestCase):
