@@ -375,6 +375,12 @@ def ranking_rows(core, path, *, since=None, usage=None, usage_until=None, backlo
     archives_after, active_after = {}, None
     summary = _LedgerSummary(usage_until, backlog)
     try:
+        store = core._ledger.backend(path)
+        if store.ordered():
+            _summarize(core, (line.encode("utf-8") for _, _, line in store.lines()), summary)
+            if backlog:
+                return _within_window(core, summary.rows, since)
+            return _ledger_read_result(core, enumerate(summary.rows), summary, since, usage)
         with core._ledger._ledger_snapshot(path, binary=True) as (archives, active):
             for archive in archives:
                 entry = _archive_summary(core, archive, archives_before.get(archive), summary)
