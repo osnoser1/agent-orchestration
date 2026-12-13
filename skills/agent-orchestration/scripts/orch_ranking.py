@@ -60,7 +60,7 @@ def _ranking_context(core, catalog, assets, now, *, role, complexity, risk, note
 def _precedence_key(core, row, adjustment, manual_reset, pace_penalty, top_score, reset, *, ui_primary, prefer_family, tier_pacing):
     model = row["model"]
     ui_rank = int(ui_primary and "ui-ux-review" not in (model.get("strengths") or []))
-    fam_rank = int(bool(prefer_family) and not core._model_matches_need(model, prefer_family))
+    fam_rank = int(bool(prefer_family) and not core._model_matches_need(model, prefer_family, emerg=row.get("blocked_efforts")))
     low_pen = int((row["status"] == "low" or pace_penalty) and tier_pacing is not None and not manual_reset)
     if row.get("apply_quota_pacing"):
         low_pen = max(low_pen, row["quota_penalty"])

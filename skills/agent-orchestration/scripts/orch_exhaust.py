@@ -396,7 +396,7 @@ def _earliest_need_reset(core, catalog, assets, now, need, available=None, fail_
         allowed, emerg = core._emergency_access(catalog, assets, m, pid, now)
         if not allowed or m.get("rating") == "unrated":
             return
-        if not core._model_matches_need(m, core._pool_need(assets, need), floors=floors, emerg=emerg,
+        if not core._model_matches_need(m, core._pool_need(assets, need), floors=floors, emerg=core._sibling_module("orch_dispatch_candidates")._instance_blocked(core, p, emerg),
                                    provider_id=core._pool_id(assets, pid), group_name=gname):
             return
         matched = True
