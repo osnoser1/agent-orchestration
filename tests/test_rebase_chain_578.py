@@ -80,3 +80,41 @@ class RebaseChain(receipts.ReceiptFixture, unittest.TestCase):
         self.assertNotIn("shallow", out)
         self.assertIn(f"{self.head} is not an ancestor of {self.range[3]}", out)
         self.assertIn(f"--rebase-from {self.base}..{self.head}", out)
+
+    def test_rebase_onto_a_merge_commit_offers_range_diff(self):
+        self.resolved_chain()
+        base, rebased = self.range[1], self.range[3]
+        self.git("checkout", "-q", "--detach", self.base)
+        self.git("commit", "--allow-empty", "-qm", "Independent upstream work")
+        side = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "--detach", base)
+        self.git("merge", "-q", "--no-ff", "-m", "Merge upstream work", side)
+        target = self.git("rev-parse", "HEAD")
+        self.git("cherry-pick", f"{base}..{rebased}")
+        self.range = ["--base", target, "--head", self.git("rev-parse", "HEAD")]
+        self.cli("scope", "--repo", str(self.checkout), "--base", target, "--ref", self.ref,
+                 "--author", "pool-b:engine-b@high", "--author-role", "implementer")
+        out = self.land(rc=3)
+        self.assertIn(f"{self.head} is not an ancestor of {self.range[3]}", out)
+        self.assertIn(f"--rebase-from {self.base}..{self.head}", out)
+        self.carry()
+
+    def test_dirty_source_reports_the_tree_state(self):
+        self.scope()
+        self.record("clean", self.head)
+        self.record("dirty", self.head, "--dirty")
+        self.rebase()
+        out = receipts.RebaseReview.record(self, rc=1)
+        self.assertIn("action: review the committed range", out)
+        self.assertIn("dirty tree", out)
+        self.assertNotIn("resolve all findings", out)
+
+    def test_unbound_source_requests_range_evidence(self):
+        self.scope()
+        self.record("clean", self.head)
+        self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
+                 "--run-id", "unbound", "--result", "clean")
+        self.rebase()
+        out = receipts.RebaseReview.record(self, rc=1)
+        self.assertIn("action: record range evidence for the latest unbound review", out)
+        self.assertNotIn("resolve all findings", out)

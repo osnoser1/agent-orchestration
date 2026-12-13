@@ -133,6 +133,18 @@ def _merge_source_reviews(core, repo_dir, old, earlier, old_reviews, prefix_head
                                                       record_delta=record_delta, evidence=evidence)
 
 
+def _missing_source_review(core, command_args, repo_dir, old, options, *, merge=False):
+    command = core._orch_command(command_args, "review-round", "--repo-dir", repo_dir,
+                                 "--ref", core._opt_str(command_args, "ref") or "ITEM",
+                                 "--base", old[0], "--head", old[1],
+                                 preserve=("assets", "catalog", "ledger"))
+    command += ' --implementer "$IMPLEMENTER" --run-id "$REVIEW_RUN_ID" --reviewer "$REVIEWER" --from-report "$REVIEW_REPORT_FILE" --evidence "$REVIEW_EVIDENCE"'
+    accepted = "cross-family" if options.get("cross_family_high_risk") else "independent"
+    accepted = accepted if merge else f"clean {accepted}"
+    return ValueError(f"record a {accepted} review of {old[0]}..{old[1]} before using "
+                     f"{'--merge-from' if merge else '--rebase-from'}: {command}")
+
+
 def _range_diff_prerequisites(core, old, current, earlier, repo_dir, catalog, author_for, options, *, merge=False,
                               allow_same_family=None, implementer_runs=(), command_args=None, review_row=None):
     merge_review = core._sibling_module("orch_merge_review")
@@ -157,28 +169,17 @@ def _range_diff_prerequisites(core, old, current, earlier, repo_dir, catalog, au
     ready = []
     if not merge and earlier:
         source = earlier[-1][1]
-        try:
-            reviews, _, _ = _review_target(
-                core, command_args, repo_dir, earlier, options, *old, rebase_errors={}, repo=source["repo"],
-                ref=source["ref"], qualify_fix=qualify_fix, historical=True, chain=chain,
-            )
-        except ValueError as exc:
-            raise ValueError(f"resolve all findings on {old[0]}..{old[1]} before using --rebase-from; {exc}") from exc
+        reviews, _, _ = _review_target(
+            core, command_args, repo_dir, earlier, options, *old, rebase_errors={}, repo=source["repo"],
+            ref=source["ref"], qualify_fix=qualify_fix, historical=True, chain=chain,
+        )
         # Late findings inherited from older ranges still hold landing on the new head.
         accepted, blocked = _review_decisions(core, reviews, options)
         ready = [row for _, row in accepted]
         if blocked:
             raise ValueError(f"resolve all findings on {old[0]}..{old[1]} before using --rebase-from")
     if not old_reviews and not ready:
-        command = core._orch_command(command_args, "review-round", "--repo-dir", repo_dir,
-                                     "--ref", core._opt_str(command_args, "ref") or "ITEM",
-                                     "--base", old[0], "--head", old[1],
-                                     preserve=("assets", "catalog", "ledger"))
-        command += ' --implementer "$IMPLEMENTER" --run-id "$REVIEW_RUN_ID" --reviewer "$REVIEWER" --from-report "$REVIEW_REPORT_FILE" --evidence "$REVIEW_EVIDENCE"'
-        accepted = "cross-family" if options.get("cross_family_high_risk") else "independent"
-        accepted = accepted if merge else f"clean {accepted}"
-        raise ValueError(f"record a {accepted} review of {old[0]}..{old[1]} before using "
-                         f"{'--merge-from' if merge else '--rebase-from'}: {command}")
+        raise _missing_source_review(core, command_args, repo_dir, old, options, merge=merge)
     flag = "--merge-from" if merge else "--rebase-from"
     reviewed = (chain["review_base"], chain["review_head"]) if "review_run" in chain else old
     old_author, old_family = _range_diff_author(core, author_for, catalog, *reviewed, "previously reviewed")
@@ -570,6 +571,7 @@ def _review_target(core, a, repo_dir, numbered, options, base, head, *, rebase_e
     if merge_chain_enabled:
         merge_ranges, carried = merge_review._landing_merge_chain(
             core, a, repo_dir, repo, ref, (base, head), bound, rebase_errors, rebase_author, options,
+            historical=historical,
         )
         if chain is not None and carried:
             chain.update(base=base, **carried)

@@ -423,6 +423,42 @@ class MergeUpdate(ReceiptFixture, unittest.TestCase):
                  "--author", "pool-a:engine-a@high", "--author-role", "orchestrator")
         self.assertIn("action: land now", self.land(risk="low"))
 
+    def test_historical_merge_with_a_newer_declared_base_rejects_the_review(self):
+        original, merged_base, merged = self.start_chain()
+        self.git("checkout", "-q", "--detach", merged_base)
+        self.git("commit", "--allow-empty", "-qm", "Newer declared base")
+        declared = self.git("rev-parse", "HEAD")
+        self.git("commit", "--allow-empty", "-qm", "Current target")
+        target = self.git("rev-parse", "HEAD")
+        self.git("cherry-pick", original)
+        updated = self.git("rev-parse", "HEAD")
+        out = self.record("rebased", updated, "--rebase-from", f"{declared}..{merged}", base=target, rc=1)
+        self.assertIn(f"action: record a clean cross-family review of {declared}..{merged}", out)
+        self.assertIn("orch.py review-round", out)
+        for suggestion in (" land-check", " push", " merge --", "resolve all findings"):
+            self.assertNotIn(suggestion, out)
+
+    def test_shallow_historical_merge_explains_missing_history(self):
+        original, base, merged = self.start_chain()
+        self.git("branch", "old", merged)
+        self.git("checkout", "-q", "--detach", base)
+        self.git("commit", "--allow-empty", "-qm", "New target")
+        target = self.git("rev-parse", "HEAD")
+        self.git("cherry-pick", original)
+        updated = self.git("rev-parse", "HEAD")
+        self.git("branch", "current", updated)
+        shallow = self.root / "shallow"
+        self.git("clone", "-q", "--depth=2", "--no-single-branch", "--branch", "current",
+                 self.checkout.as_uri(), str(shallow))
+        self.checkout = shallow
+        (shallow / ".agents").mkdir()
+        shutil.copy(self.policy, shallow / ".agents/orchestration.md")
+        self.assertEqual(self.git("rev-parse", "--is-shallow-repository"), "true")
+        out = self.record("rebased", updated, "--rebase-from", f"{base}..{merged}", base=target, rc=1)
+        self.assertIn("fetch --unshallow", out)
+        self.assertNotIn("resolve all findings", out)
+        self.assertNotIn("land-check", out)
+
     def test_shallow_checkout_holds_with_unshallow_command(self):
         _, _, head = self.start_chain()
         self.git("branch", "fixture-head", head)

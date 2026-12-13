@@ -31,7 +31,7 @@ def _automatic_merge(core, repo_dir, old, current):
     return rc == 0 and not diff.strip()
 
 
-def _merge_chain(core, repo_dir, old, current, *, allow_leading=False):
+def _merge_chain(core, repo_dir, old, current, *, allow_leading=False, allow_divergent=False):
     """Read the merge path and mark ordinary commits before and after it."""
     fetch = core.shlex.join(("git", "-C", repo_dir, "fetch", "--all"))
     rc, shallow = core._git(repo_dir, "--no-replace-objects", "rev-parse", "--is-shallow-repository")
@@ -60,6 +60,9 @@ def _merge_chain(core, repo_dir, old, current, *, allow_leading=False):
         return rc == 0
 
     if not require_ancestor(old[1], current[1]):
+        if allow_divergent:
+            # Merges on a rebased target do not extend the reviewed branch.
+            return [], False, old[1]
         raise ValueError(f"{old[1]} is not an ancestor of {current[1]}")
     for tip in (old[1], current[0]):
         if not require_ancestor(old[0], tip):
@@ -283,7 +286,8 @@ def _update_stale_base_command(core, a, repo_dir, ref, base, head):
             f"&& {update} && {push} && {retry}")
 
 
-def _landing_merge_chain(core, a, repo_dir, repo, ref, target, bound, rebase_errors, rebase_author, options):
+def _landing_merge_chain(core, a, repo_dir, repo, ref, target, bound, rebase_errors, rebase_author, options, *,
+                         historical=False):
     full = core._review_fix_command(a, repo_dir, repo, ref, *target)
     clean = [row for n, row in bound if n not in rebase_errors and row.get("dirty") is False
              and row.get("result") == "clean" and not row.get("_implementer_run")
@@ -320,7 +324,7 @@ def _landing_merge_chain(core, a, repo_dir, repo, ref, target, bound, rebase_err
     source = sources[-1]
     old = source["base"], source["head"]
     try:
-        merges, trailing, leading = _merge_chain(core, repo_dir, old, target, allow_leading=True)
+        merges, trailing, leading = _merge_chain(core, repo_dir, old, target, allow_leading=True, allow_divergent=True)
     except ValueError as exc:
         if _stale_linear_review(core, repo_dir, old, target):
             return (), {}
@@ -328,6 +332,9 @@ def _landing_merge_chain(core, a, repo_dir, repo, ref, target, bound, rebase_err
     if not merges:
         return (), {}
     last_base, last_merge = merges[-1]
+    if historical and (last_base != target[0] or leading != old[1]):
+        # A prior range cannot be repaired by updating the current branch.
+        raise core._review_ranges._missing_source_review(core, a, repo_dir, target, options)
     if last_base != target[0]:
         raise ValueError(_stale_merge_base_action(core, a, repo_dir, ref, target, last_base, last_merge, full))
     if leading != old[1]:
