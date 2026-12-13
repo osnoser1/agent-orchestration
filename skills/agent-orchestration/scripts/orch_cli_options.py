@@ -538,7 +538,7 @@ def _exhaust_and_status_options(core, n, p):
     if n in ("exhaust", "status"):
         p.add_argument("provider")
     if n == "exhaust":
-        p.add_argument("--run-id", help=argparse.SUPPRESS)
+        p.add_argument("--run-id", help="identity for deduplicating reports")
         p.add_argument("--ledger", metavar="FILE", help=argparse.SUPPRESS)
         p.add_argument("--repo", metavar="NAME", help="repository name or alias used in the selection ledger")
         p.add_argument("message")

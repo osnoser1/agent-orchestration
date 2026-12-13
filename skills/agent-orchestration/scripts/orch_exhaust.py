@@ -1,6 +1,6 @@
 """Record quota exhaustion and route the next action."""
 
-import argparse, os, re
+import argparse, os, re, uuid
 from datetime import timedelta
 
 
@@ -37,7 +37,7 @@ def _exhaust_next_action(core, a, ap, scoped=False, capacity=False):
     avail = core._opt_str(a, "available")
     role = core._opt_str(a, "role")
     impl = core._opt_str(a, "implementer")
-    has_sel = any((comp, risk, coord is not None, avail, role, impl, core._opt_bool(a, "ui"), core._opt_str(a, "below_tier"), core._opt_str(a, "ref")))
+    has_sel = any((comp, risk, coord is not None, avail, role, impl, core._opt_bool(a, "ui"), core._opt_str(a, "below_tier")))
 
     assets = core._assets_at(ap)
     p, _, _ = core.provider_state(assets, a.provider, core.get_now(core._opt_str(a, "now")))
@@ -137,7 +137,7 @@ def _validate_exhaust(core, a):
     avail = core._opt_str(a, "available")
     role = core._opt_str(a, "role")
     impl = core._opt_str(a, "implementer")
-    extra_sel = any((core._opt_bool(a, "ui"), core._opt_str(a, "below_tier"), core._opt_str(a, "ref")))
+    extra_sel = any((core._opt_bool(a, "ui"), core._opt_str(a, "below_tier")))
     has_sel = any((comp, risk, coord is not None, avail, role, impl)) or extra_sel
     if core._opt_str(a, "schedule") and not is_self:
         print("error: --schedule only applies with --self (the orchestrator's own supervision schedule)")
@@ -196,7 +196,7 @@ def _exhaust_signal(core, a, assets, now, kind, scope):
     repo = core._log_repo(a, core._repo_aliases(assets))
     pool = core._pool_id(assets, a.provider)
     return friction.signal(core, "exhaust", (kind, pool, scope), now.isoformat(timespec="seconds"),
-                           repo=repo, ref=core._opt_str(a, "ref"), run_id=core._opt_str(a, "run_id"))
+                           repo=repo, ref=core._opt_str(a, "ref"), run_id=core._opt_str(a, "signal_run_id") or core._opt_str(a, "run_id"))
 
 
 def _quota_action(core, a, ap, assets, now, scope=None):
@@ -290,6 +290,15 @@ def exhaust(core, a):
     core._begin(a)
     if (invalid := _validate_exhaust(core, a)) is not None:
         return invalid
+
+    if not core._opt_str(a, "run_id"):
+        thread = os.environ.get("T3CODE_THREAD_ID") or os.environ.get("CODEX_THREAD_ID")
+        a.signal_run_id = thread.strip() if thread and thread.strip() else uuid.uuid4().hex
+        if not thread or not thread.strip():
+            print(f"run-id: {a.signal_run_id}")
+    if (core._opt_bool(a, "is_self") or core._opt_bool(a, "self")) and not core._opt_str(a, "ref"):
+        a.ref = f"orchestrator-self-{core._opt_str(a, 'run_id') or a.signal_run_id}"
+        print(f"ref: {a.ref}")
 
     now = core.get_now(core._opt_str(a, "now"))
     ap = core._opt_str(a, "assets") or core.def_assets()

@@ -73,15 +73,34 @@ class AutoSignalTests(_OrchCliFixture):
         self.seed(self.signal(signal, source="escalate", ref="PR-10"))
         self.assertIn("2 occurrence(s)", self.board())
 
-    def test_repeated_quota_exhaust_without_a_ref_does_not_count_as_recurring(self):
+    def test_exhaust_identity_uses_thread_or_generated_run(self):
         self.write_assets(providers="providers:\n  - id: pool\n")
-        for _ in range(3):
-            self.cli("exhaust", "pool", "usage limit reached")
-        self.assertNotIn("file an issue", self.board())
-        self.cli("exhaust", "pool", "usage limit reached", "--run-id", "quota-a")
-        self.assertNotIn("file an issue", self.board())
-        self.cli("exhaust", "pool", "usage limit reached", "--run-id", "quota-b")
+        for thread in ("thread-a", "thread-a", "thread-b"):
+            with patch.dict(os.environ, {"T3CODE_THREAD_ID": thread}):
+                self.cli("exhaust", "pool", "usage limit reached")
         self.assertIn("2 occurrence(s)", self.board())
+        self.assertEqual([r["run_id"] for r in self.rows() if r["event"] == "friction"],
+                         ["thread-a", "thread-a", "thread-b"])
+        with patch.dict(os.environ, {"T3CODE_THREAD_ID": "", "CODEX_THREAD_ID": ""}):
+            out = self.cli("exhaust", "pool", "usage limit reached", "--ref", "item")
+        self.assertIn("run-id:", out)
+        self.assertIn("--run-id", self.cli("exhaust", "--help"))
+
+    def test_capacity_reports_from_two_threads_recur(self):
+        self.write_assets(providers="providers:\n  - id: pool\n")
+        for thread in ("thread-a", "thread-b"):
+            with patch.dict(os.environ, {"T3CODE_THREAD_ID": thread}):
+                self.cli("exhaust", "pool", "model is at capacity", "--model", "engine")
+        self.assertIn("2 occurrence(s)", self.board())
+
+    def test_signal_dedup_window_and_validation(self):
+        self.seed(self.signal(ref="item", ts=_hours_ago(25)),
+                  self.signal(ref="item", ts=_hours_ago(1)), self.signal(ref="item"))
+        self.assertIn("2 occurrence(s)", self.board())
+        self.write_assets("  backlog: {signal_dedup_hours: 48}\n")
+        self.assertNotIn("file an issue", self.board())
+        self.write_assets("  backlog: {signal_dedup_hours: 0}\n")
+        self.assertIn("signal_dedup_hours", self.cli("check", want=1, flags=("--assets", str(self.assets))))
 
     def test_exhaust_uses_canonical_pool_for_capacity_and_quota(self):
         self.write_assets(providers="providers:\n  - id: pool\n    aliases: [private-route]\n")

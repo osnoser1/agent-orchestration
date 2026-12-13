@@ -40,6 +40,7 @@ def positive_int(value):
 
 def preference_errors(core, assets):
     fields = (
+        ("signal_dedup_hours", core._preference(assets, "backlog.signal_dedup_hours"), positive_number, "positive finite number"),
         ("auto_signal_threshold", core._preference(assets, "backlog.auto_signal_threshold"), positive_int, "positive integer"),
         ("half_life_days", core._preference(assets, "backlog.half_life_days"), positive_number, "positive finite number"),
         ("blocking_window_days", core._preference(assets, "backlog.blocking_window_days"), positive_number, "positive finite number"),
@@ -196,6 +197,8 @@ class Backlog:
         self.half_life = half_life if positive_number(half_life) else HALF_LIFE_DAYS
         window = core._preference(assets, "backlog.blocking_window_days")
         self.blocking_window = window if positive_number(window) else BLOCKING_WINDOW_DAYS
+        dedup = core._preference(assets, "backlog.signal_dedup_hours")
+        self.signal_dedup_hours = dedup if positive_number(dedup) else 24
         threshold = core._preference(assets, "backlog.auto_signal_threshold")
         self.threshold = threshold if positive_int(threshold) else AUTO_SIGNAL_THRESHOLD
 
@@ -392,7 +395,7 @@ class Backlog:
         dated = [(pos + 1, row, stamp) for pos, row in entries if row.get("event") in events
                  and (stamp := self.core._ts(row)) and stamp <= self.now]
         friction = self.core._sibling_module("orch_friction_signal")
-        dated = friction.distinct_occurrences(self.core, dated, self.repo)
+        dated = friction.distinct_occurrences(self.core, dated, self.repo, self.signal_dedup_hours)
         explicitly_closed = {self.key(_stored_issue(ref), self.target, legacy=True) for ref in closed}
         self.closed.update(explicitly_closed)
         for key in explicitly_closed:
