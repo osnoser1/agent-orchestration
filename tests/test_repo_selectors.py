@@ -1,6 +1,7 @@
 """Checkout option spelling and input errors at the CLI boundary."""
 
 from pathlib import Path
+import re
 import shlex
 import shutil
 import tempfile
@@ -316,6 +317,7 @@ class RepoSelectorTests(unittest.TestCase):
                     shutil.rmtree(state_dir)
                 result = run_cli(ORCH, *args, f"{selector}={path}", cwd=root, env=env, capture_output=True, text=True)
                 state = ledger.read_bytes() if ledger.exists() else b""
+                state = re.sub(rb'"idempotency_key":"[^"]+"', b'"idempotency_key":"<key>"', state)
                 return result.returncode, result.stdout, result.stderr, state
 
             for args, decision in scenarios:

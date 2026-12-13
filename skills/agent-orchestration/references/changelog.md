@@ -1,5 +1,12 @@
 # Orchestrator changelog
 
+## 0.87.0
+
+- Preserve `--plan` when retrying an explicit landing base after fetching and offer a full review when the recorded base is still ahead.
+- Let provider instances declare offered reasoning efforts for model selection and dispatch verification.
+- Stream ledger reads during supervision so usage history no longer fills memory on each tick. Keep only relevant events for board, landing and capacity checks.
+- Reuse a full clean review of staged changes for the next commit. Save the tree SHA with `git write-tree` before review, review that tree against the base, and pass its SHA to `review-round --head`. With a commit SHA the existing rules apply. `land-check` verifies the exact base, parent, tree and content before accepting the review.
+
 ## 0.86.0
 
 - Declare and validate Python 3.10 as the minimum version for the optional orchestration helper.

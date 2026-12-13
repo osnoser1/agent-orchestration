@@ -252,7 +252,7 @@ def _select_available_implementer(core, a, catalog, assets, now, ap, assets_exis
     if a.ui and "ui-ux-review" not in (impl["model"].get("strengths") or []):
         pref_need = "ui-ux-review"
         pref_kind = "ui-review"
-    elif prefer_family and not core._model_matches_need(m=impl["model"], need=prefer_family):
+    elif prefer_family and not core._model_matches_need(m=impl["model"], need=prefer_family, emerg=impl.get("blocked_efforts")):
         pref_need = prefer_family.strip().lower()
         pref_kind = "preferred-review"
 

@@ -19,6 +19,7 @@ from .repo_markdown import (
     check_pointers,
     check_private_terms,
 )
+from .repo_added_comments import check_added_comments
 from .repo_hot_path import check_hot_path
 from .repo_versions import check_base, check_versions
 
@@ -102,6 +103,7 @@ def run_checks(root, base=None, run=sh, terms_file=None):
     check_versions(root, report)
     if base:
         check_base(root, report, base, run)
+        check_added_comments(root, report, base, run)
     check_harnesses(root, report)
     check_links(root, report, md_files, texts)
     check_pointers(root, report, md_files, texts)
