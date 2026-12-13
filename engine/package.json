@@ -6,7 +6,8 @@
     "check:runtime": "node tooling/check-runtime.ts",
     "format": "oxfmt .",
     "format:check": "oxfmt --check .",
-    "lint": "oxlint --deny-warnings .",
+    "lint": "oxlint --deny-warnings . && node tooling/max-lines.ts",
+    "baseline": "node tooling/max-lines.ts --write",
     "typecheck": "tsrs --noEmit",
     "test": "node --test '**/*.test.ts'"
   },
