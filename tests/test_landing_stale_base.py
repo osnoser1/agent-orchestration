@@ -3,7 +3,12 @@
 import json
 import importlib.util
 import io
+import os
+import shlex
+import signal
 import subprocess
+import sys
+import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -125,7 +130,8 @@ class LandingStaleBase(LandingAdapterFixture, unittest.TestCase):
                     "assert Path(os.environ['TMPDIR']).parent == Path.cwd().parent; "
                     "assert 'GIT_INDEX_FILE' not in os.environ",
                 ]
-                opt_in = '- Merged-result env: ["MERGED_RESULT_TEST_OPTION"]\n' if allowed else ""
+                opt_in = '- Merged-result env: ["MERGED_RESULT_TEST_OPTION", "GIT_INDEX_FILE"]\n' if allowed else ""
+                self.env["GIT_INDEX_FILE"] = str(self.root / "must-not-be-used")
                 self.set_base_policy(policy + f"- Merged-result check: {json.dumps(command)}\n" + opt_in)
                 self.assertIn("pass the receipt", self.prepare())
 
@@ -172,19 +178,71 @@ class LandingStaleBase(LandingAdapterFixture, unittest.TestCase):
                 self.assertIn("land-check", result)
                 self.assertTrue("&&" in action or "setup command above, then the retry" in action)
 
-    def test_timeout_and_conflict_causes(self):
+    def test_noncanonical_ref_without_origin_has_exact_action(self):
+        self.git("remote", "remove", "origin")
+        self.ref = "PR-2"
+        self.scope()
+        self.review("noncanonical", "pool-b", "engine-b")
+        result = self.cli("land-check", "--repo", str(self.checkout), "--ref", self.ref,
+                          "--risk", "high", "--base", self.base, "--head", self.head, rc=3)
+        retry = shlex.join(["orch.py", "land-check", "--repo", str(self.checkout), "--ref", self.ref,
+                            "--risk", "high", "--base", self.base, "--head", self.head,
+                            "--catalog", str(self.catalog)])
+        self.assertEqual(result.splitlines()[-1], "action: add an origin remote for the target repository "
+                         f"and fetch its default branch, then {retry}")
+
+    def test_real_timeout_conflict_and_inherited_stdout(self):
         path = Path(__file__).resolve().parents[1] / "skills/agent-orchestration/scripts/orch_landing_preflight.py"
         spec = importlib.util.spec_from_file_location("landing_preflight_test", path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        real_run = subprocess.run
-        for cause in ("timeout", "conflict"):
-            def run(argv, *, cause=cause, **kwargs):
-                if cause == "conflict" and "merge-tree" in argv:
-                    raise subprocess.CalledProcessError(1, argv)
-                if cause == "timeout" and argv[0] == "ao-timeout-test":
-                    raise subprocess.TimeoutExpired(argv, 300, output=b"last line\n")
-                return real_run(argv, **kwargs)
-            with self.subTest(cause=cause), patch.object(module.subprocess, "run", side_effect=run), redirect_stdout(io.StringIO()) as out:
-                self.assertFalse(module._merged_result_check(str(self.checkout), self.base, self.head, ["ao-timeout-test"]))
-                self.assertIn(f"merged-result: {cause}", out.getvalue())
+        pidfile = self.root / "grandchild.pid"
+        child = "import time; time.sleep(30)"
+        spawn = ("import subprocess,sys; from pathlib import Path; "
+                 f"p=subprocess.Popen([sys.executable, '-c', {child!r}]); "
+                 f"Path({str(pidfile)!r}).write_text(str(p.pid)); ")
+        with patch.object(module, "MERGED_RESULT_TIMEOUT", 1):
+            try:
+                start = time.monotonic()
+                self.assertTrue(module._merged_result_check(str(self.checkout), self.base, self.head,
+                                                            [sys.executable, "-c", spawn]))
+                self.assertLess(time.monotonic() - start, 2)
+            finally:
+                if pidfile.exists():
+                    os.kill(int(pidfile.read_text()), signal.SIGKILL)
+                    pidfile.unlink()
+            with redirect_stdout(io.StringIO()) as out:
+                self.assertFalse(module._merged_result_check(str(self.checkout), self.base, self.head,
+                    [sys.executable, "-c", spawn + "import time; time.sleep(30)"]))
+            self.assertIn("merged-result: timeout", out.getvalue())
+            pid = int(pidfile.read_text())
+            try:
+                deadline = time.monotonic() + 2
+                while True:
+                    state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)],
+                                           capture_output=True, text=True, check=False).stdout.strip()
+                    # A killed orphan may remain a zombie until its adopter reaps it.
+                    if not state or state.startswith("Z"):
+                        break
+                    if time.monotonic() >= deadline:
+                        self.fail(f"grandchild {pid} survived timeout: {state}")
+                    time.sleep(0.02)
+            finally:
+                if state and not state.startswith("Z"):
+                    try:
+                        os.kill(pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+
+        self.git("checkout", "--quiet", "--detach", self.base)
+        (self.checkout / "conflict").write_text("base side\n")
+        self.git("add", "conflict")
+        self.git("commit", "--quiet", "-m", "base conflict")
+        tip = self.git("rev-parse", "HEAD")
+        self.git("checkout", "--quiet", "--detach", self.head)
+        (self.checkout / "conflict").write_text("head side\n")
+        self.git("add", "conflict")
+        self.git("commit", "--quiet", "-m", "head conflict")
+        with redirect_stdout(io.StringIO()) as out:
+            self.assertFalse(module._merged_result_check(str(self.checkout), tip, self.git("rev-parse", "HEAD"), ["true"]))
+        self.assertIn("merged-result: conflict", out.getvalue())

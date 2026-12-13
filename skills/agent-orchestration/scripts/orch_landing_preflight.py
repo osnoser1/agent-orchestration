@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import signal
 import subprocess
 import tempfile
 from hashlib import sha256
@@ -16,6 +17,7 @@ if TYPE_CHECKING:
 
 DEFAULT_GITHUB_MERGE_METHOD = "squash"
 DEFAULT_CI_ADVISORY_CACHE_LIMIT = 500
+MERGED_RESULT_TIMEOUT = 300
 _RANGE_FIELDS = {"repo", "target", "base", "base_ref", "head"}
 
 
@@ -364,17 +366,27 @@ def _merged_result_check(root, tip, head, command, extra_env=()):
             check_env = {key: os.environ[key] for key in extra_env if key in os.environ}
             check_env.update(env)
             check_env.pop("GIT_INDEX_FILE", None)
-            try:
-                result = subprocess.run(command, cwd=checkout, env=check_env, timeout=300, check=False,
-                                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-                output = result.stdout
-                cause = f"signal {-result.returncode}" if result.returncode < 0 else f"exit {result.returncode}"
-                if result.returncode == 0:
-                    return True
-            except subprocess.TimeoutExpired as exc:
-                output, cause = exc.stdout or b"", "timeout"
-            except FileNotFoundError:
-                output, cause = b"", "command not found"
+            with tempfile.TemporaryFile(dir=directory) as capture:
+                try:
+                    process = subprocess.Popen(command, cwd=checkout, env=check_env, stdin=subprocess.DEVNULL,
+                                               stdout=capture, stderr=subprocess.STDOUT, start_new_session=True)
+                    try:
+                        code = process.wait(timeout=MERGED_RESULT_TIMEOUT)
+                        if code == 0:
+                            return True
+                        cause = f"signal {-code}" if code < 0 else f"exit {code}"
+                    except subprocess.TimeoutExpired:
+                        try:
+                            os.killpg(process.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                        process.wait()
+                        cause = "timeout"
+                except FileNotFoundError:
+                    cause = "command not found"
+                capture.seek(0, os.SEEK_END)
+                capture.seek(max(0, capture.tell() - 8192))
+                output = capture.read(8192)
             for line in output.decode("utf-8", errors="replace").splitlines()[-3:]:
                 safe = "".join(c if c.isprintable() else "?" for c in line)
                 print(f"merged-result: {safe[:200]}")
