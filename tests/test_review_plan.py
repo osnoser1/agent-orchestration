@@ -208,6 +208,7 @@ class ReviewPlan(ReceiptFixture, unittest.TestCase):
         self.git("commit", "--allow-empty", "-qm", "Target update")
         self.git("merge", "-q", "--no-ff", "-m", "Merge side into target", side)
         self.base = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
         self.git("cherry-pick", old_head)
         self.head = self.git("rev-parse", "HEAD")
         self.range = ["--base", self.base, "--head", self.head]
@@ -229,6 +230,7 @@ class ReviewPlan(ReceiptFixture, unittest.TestCase):
         self.git("checkout", "-q", "--detach", self.base)
         self.git("commit", "--allow-empty", "-qm", "Target update")
         self.base = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
         self.git("cherry-pick", old_head)
         rebased = self.git("rev-parse", "HEAD")
         self.advance("Fix on top of the rebase")
