@@ -16,7 +16,8 @@ def finite_number(raw):
 
 def main():
     try:
-        request = json.load(sys.stdin, parse_constant=finite_number, parse_float=finite_number)
+        document = sys.stdin.buffer.read().decode("utf-8")
+        request = json.loads(document, parse_constant=finite_number, parse_float=finite_number)
     except (ValueError, RecursionError):
         response = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}
     else:

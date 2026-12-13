@@ -33,8 +33,7 @@ function main(): number | undefined {
     return 2;
   }
   if (process.argv[2] !== "hook") {
-    dispatch(process.argv.slice(2));
-    return undefined;
+    return dispatch(process.argv.slice(2));
   }
   if (process.argv.length === 4) {
     const subcommand = process.argv[3];

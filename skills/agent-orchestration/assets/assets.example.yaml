@@ -4,10 +4,11 @@ version: 1
 updated: 2026-11-20T09:00:00+00:00
 preferences:
   # Upgrade every skill copy before copying runtime keys. Older checks suggest removing the rollback pin.
-  # Nonempty AO_ENGINE and AO_NATIVE override these values for one process, including a Python pin.
+  # An explicit python on either side wins, so a stale AO_ENGINE cannot undo rollback.
+  # Otherwise nonempty AO_ENGINE wins. Empty variables inherit these values.
   runtime:
     engine: python  # python | hybrid | ts. All commands still run in Python.
-    native: true  # Prefer native when available. AO_NATIVE accepts 1 (on) or 0 (off).
+    native: true  # Prefer native when available. AO_NATIVE overrides with 1 (on) or 0 (off).
   severity_scale: null  # null uses the default; override with all P0–P4 definitions
   pay_per_use: never  # never | ask (ask once before spending pay-per-use APIs)
   low_threshold: 85  # usage percentage that marks a pool low

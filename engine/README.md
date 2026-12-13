@@ -18,12 +18,23 @@ The Python tests verify the shared wire and hazard fixtures. To update fixtures 
 
 Run `pnpm start hook probe < event.json` from `engine/` to use the Node fallback.
 The explicit TS entry keeps the bootstrap hook probe local. Every other CLI
-command runs once through `python3 -I` with the original arguments and stdio.
+command runs once through `python3 -I` with inherited stdio. Use UTF-8 arguments
+and environment entries. The proxy rejects U+FFFD (including literal replacement
+characters) or a failed UTF-8 round trip before spawning. For byte paths outside
+this contract, invoke `python3 skills/agent-orchestration/scripts/orch.py` directly.
 Run `node src/cli.ts --rpc` from `engine/` with one JSON-RPC document on stdin.
-EOF ends the request. A single Python dispatcher processes the entire batch
+EOF ends the request. Invalid UTF-8 returns parse error `-32700`. A single Python dispatcher processes the entire batch
 in order. Notifications produce no output. The TS entry validates replies
 before forwarding their original bytes. It forwards SIGINT, SIGTERM and SIGHUP
 and returns the child exit code or 128 plus the terminating signal number.
+A malformed reply returns `-32603` and a nonzero exit. The command may have run.
+
+**Cancellation.** Start the entry in its own process group and signal the group.
+SIGKILL sent only to the TS entry PID orphans the Python child. It can still
+commit the mutation under the ledger lock, even though the caller sees a kill
+status and loses the RPC reply. Before retrying, reconcile with `history` or
+reuse the original `--idempotency-key` on commands that support it.
+
 Both development entries require the checkout and Python on PATH for proxies.
 
 The synthetic board page marked `encoder_only` tests framing. The process

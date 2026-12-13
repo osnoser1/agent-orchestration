@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import { spawn } from "node:child_process";
 import { constants } from "node:os";
 import process from "node:process";
@@ -5,17 +6,53 @@ import { fileURLToPath } from "node:url";
 
 import { isRpcResponse } from "./contracts.ts";
 
-function emitReply(raw: string): void {
-  if (raw === "") return;
-  const reply: unknown = JSON.parse(raw);
-  if (
-    Array.isArray(reply) ? reply.length === 0 || !reply.every(isRpcResponse) : !isRpcResponse(reply)
-  )
-    throw new Error("Invalid Python dispatcher reply");
-  process.stdout.write(raw);
+function recoverId(reply: unknown): string | number | null {
+  if (typeof reply !== "object" || reply === null || !("id" in reply)) return null;
+  const id = reply.id;
+  if (typeof id === "string") return id;
+  return typeof id === "number" && Number.isFinite(id) && Math.abs(id) <= Number.MAX_SAFE_INTEGER
+    ? id
+    : null;
 }
 
-export function dispatch(argv: string[]): void {
+function emitReply(raw: string): void {
+  if (raw === "") return;
+  let reply: unknown = null;
+  try {
+    reply = JSON.parse(raw);
+    if (
+      Array.isArray(reply) ? reply.length > 0 && reply.every(isRpcResponse) : isRpcResponse(reply)
+    ) {
+      process.stdout.write(raw);
+      return;
+    }
+  } catch {
+    reply = null;
+  }
+  const error = {
+    code: -32603,
+    message: "Invalid dispatcher reply. The command may have run. Check history before retrying.",
+  };
+  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: recoverId(reply), error }) + "\n");
+  process.exitCode = 1;
+}
+
+function lossy(value: string): boolean {
+  return value.includes("\uFFFD") || Buffer.from(value, "utf8").toString("utf8") !== value;
+}
+
+export function dispatch(argv: string[]): number | undefined {
+  if (
+    argv.some(lossy) ||
+    Object.entries(process.env).some(
+      ([key, value]) => lossy(key) || value === undefined || lossy(value),
+    )
+  ) {
+    console.error(
+      "action: use UTF-8 arguments and environment without U+FFFD or run python3 skills/agent-orchestration/scripts/orch.py directly",
+    );
+    return 2;
+  }
   const rpc = argv.length === 1 && argv[0] === "--rpc";
   const entry = rpc ? "../bridge.py" : "../../skills/agent-orchestration/scripts/orch.py";
   const path = fileURLToPath(new URL(entry, import.meta.url));
@@ -43,4 +80,5 @@ export function dispatch(argv: string[]): void {
       process.exitCode = signal === null ? (code ?? 1) : 128 + constants.signals[signal];
     if (rpc && process.exitCode === 0) emitReply(output);
   });
+  return undefined;
 }

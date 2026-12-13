@@ -84,9 +84,10 @@ def source_available():
 def _check_runtime(core, assets):
     errors = []
     engines = ("python", "hybrid", "ts")
-    engine = core._preference(assets, "runtime.engine", "python")
+    absent = object()
+    engine = core._preference(assets, "runtime.engine", absent)
     native = core._preference(assets, "runtime.native", True)
-    if engine not in engines:
+    if engine is not absent and engine not in engines:
         errors.append("set preferences.runtime.engine to python, hybrid or ts")
     if not isinstance(native, bool):
         errors.append("set preferences.runtime.native to true or false")
@@ -97,15 +98,20 @@ def _check_runtime(core, assets):
         errors.append("unset AO_NATIVE or use 0 or 1")
     if errors:
         return 1, "; ".join(errors) + " and rerun orch.py check"
-    requested = override or engine
-    if requested == "python":
-        return 0, None
-    if not source_available():
-        return 0, ("Node 26+ or TypeScript source unavailable, using Python. "
-                   "Set AO_ENGINE=python or run scripts/worktree-setup.sh in a development checkout")
-    if requested == "ts":
-        return 0, "Node source hooks can exceed the latency budget. Set AO_ENGINE=python for hooks"
-    return 0, None
+    pin = None if engine is absent else engine
+    requested = "python" if "python" in (pin, override) else override or pin or "python"
+    notes = []
+    if pin and override and pin != override:
+        repair = ("Set preferences.runtime.engine to python, then run unset AO_ENGINE"
+                  if override == "python" else "Run unset AO_ENGINE to use the stored value")
+        notes.append(f"AO_ENGINE={override} conflicts with preferences.runtime.engine={pin}, using {requested}. {repair}")
+    if requested != "python":
+        if not source_available():
+            notes.append("Node 26+ or TypeScript source unavailable, using Python. "
+                         "Set AO_ENGINE=python or run scripts/worktree-setup.sh in a development checkout")
+        elif requested == "ts":
+            notes.append("Node source hooks can exceed the latency budget. Set AO_ENGINE=python for hooks")
+    return 0, ". ".join(notes) or None
 
 
 def check(core, a):

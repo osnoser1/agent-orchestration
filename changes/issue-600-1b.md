@@ -2,4 +2,4 @@
 bump: patch
 ---
 
-- Keep runtime fallback advice at the end of check, inherit stored preferences for empty environment overrides and verify the development runtime without starting Node.
+- Honor an explicit Python rollback in either assets or the environment. Report conflicts at the end of check, inherit settings for empty variables and verify the development runtime without starting Node.

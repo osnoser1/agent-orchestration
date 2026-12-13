@@ -1,5 +1,6 @@
 """Exercise an explicit Node or native entry with only disposable state."""
 
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -37,6 +38,80 @@ class BridgeChecks(unittest.TestCase):
                                 cwd=self.root, env=self.env)
         self.assertEqual(self.calls.read_text().splitlines(), ["-I"] * children, result.stderr)
         return result.returncode, result.stdout, result.stderr
+
+    def test_interpreter_counts(self):
+        for name in ("python", "node"):
+            shim = self.root / name
+            shim.write_text('#!/bin/sh\necho unexpected >> calls\nexit 99\n')
+            shim.chmod(0o700)
+        for engine in ("python", "hybrid", "ts"):
+            for pin in ("", engine):
+                self.env["AO_ENGINE"] = engine if not pin else ""
+                assets = self.root / "assets.yaml"
+                assets.write_text(f"preferences:\n  runtime:\n    engine: {pin or engine}\n" if pin else "preferences: {}\n")
+                self.env["AGENT_ORCHESTRATION_ASSETS"] = str(assets)
+                for args in (["severity"], ["check"], ["history"], ["select", "--complexity", "standard",
+                             "--risk", "low", "--available", "codex:gpt-6.2-sol"]):
+                    with self.subTest(args=args, pin=pin, engine=engine):
+                        status, _, errors = self.invoke([sys.executable, "-I", SCRIPT], args, 0)
+                        self.assertEqual(status, 0, errors)
+                        self.assertEqual(self.invoke(ENTRY, args, 1)[0], status)
+
+    def test_lossy_process_input(self):
+        for path, value in ((b"led\xff.jsonl", "ok"), ("led\ufffd.jsonl", "ok"),
+                            ("ok.jsonl", b"a\xffb"), ("ok.jsonl", "a\ufffdb")):
+            with self.subTest(path=path, value=value):
+                self.env["AO_PROBE"] = value
+                status, stdout, stderr = self.invoke(ENTRY, [*LOG[:2], path, *LOG[3:]], 0)
+                self.assertEqual(status, 2)
+                self.assertEqual(stdout, b"")
+                self.assertIn(b"action: ", stderr)
+                self.assertIn(b"python3", stderr)
+                self.assertFalse(list(self.root.glob("*.jsonl")))
+
+    def test_invalid_rpc_utf8(self):
+        for locale in ("C", "C.UTF-8", "en_US.UTF-8", ""):
+            with self.subTest(locale=locale):
+                self.env["LANG"] = locale
+                data = b'{"jsonrpc":"2.0","id":"\xff","method":"query","params":{"command":"severity"}}'
+                status, output, errors = self.invoke(ENTRY, ["--rpc"], 1, data)
+                self.assertEqual((status, errors), (0, b""))
+                self.assertEqual(json.loads(output)["error"]["code"], -32700)
+
+    def test_invalid_reply(self):
+        request = {"id": 10**400, "jsonrpc": "2.0", "method": "query", "params": {"command": "severity"}}
+        self.assert_internal_error(json.dumps(request).encode(), None)
+        shim = self.root / "python3"
+        for raw, expected in (('{"id":"recover","result":false}', "recover"),
+                              ('{"id":0.5,"error":false}', 0.5), ("bad json", None)):
+            shim.write_text('#!/bin/sh\necho "$1" >> calls\ncat >/dev/null\necho ' + shlex.quote(raw) + '\n')
+            self.assert_internal_error(b"{}", expected)
+
+    def assert_internal_error(self, request, expected):
+        status, output, errors = self.invoke(ENTRY, ["--rpc"], 1, request)
+        self.assertNotEqual(status, 0)
+        self.assertNotIn(b"at ", errors)
+        reply = json.loads(output)
+        self.assertEqual((reply["id"], reply["error"]["code"]), (expected, -32603))
+
+    def test_cli_parity(self):
+        cases = [[], ["--"], ["--", "severity"], ["severity", "--"], ["-h"], ["--version"],
+                 ["--ledger=with space.jsonl"], ["--rpc", "x"], ["hook"], ["hook", "probe", "x"],
+                 ["hook", "-h"], ["hook", "foo"], ["severity", "--json"], ["check"], ["select", "--help"],
+                 ["dispatch-check", "--ref", "sample", "--expected", "codex:gpt-6.2-sol@low", "--observed", "-"]]
+        statuses = set()
+        for args in cases:
+            with self.subTest(args=args):
+                expected = self.invoke([sys.executable, "-I", SCRIPT], args, 0)
+                statuses.add(expected[0])
+                self.assertEqual(self.invoke(ENTRY, args, int(args[:1] != ["hook"])), expected)
+        self.assertEqual(statuses, {0, 1, 2})
+
+    def test_combined_stream(self):
+        (self.root / "python3").write_text('#!/bin/sh\nprintf first\nprintf second >&2\nprintf third\nexit 7\n')
+        result = subprocess.run([*ENTRY, "severity"], cwd=self.root, env=self.env, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, timeout=30)
+        self.assertEqual((result.returncode, result.stdout), (7, b"firstsecondthird"))
 
     def test_cli(self):
         for args in (["severity"], ["--help"], ["--harness", "bad harness", "severity"],
@@ -88,39 +163,75 @@ class BridgeChecks(unittest.TestCase):
         self.assertIn("sample:", replies[1]["result"]["stdout"])
         self.assertEqual(json.loads(self.ledger.read_text())["ref"], "sample")
 
-    def test_interrupt_during_append(self):
-        self.assertEqual(self.invoke(ENTRY, LOG, 1)[0], 0)
-        before = self.ledger.read_bytes()
+    def pause_writer(self):
         (self.root / "pause.py").write_text("""
-import runpy, signal, sys
+import os, runpy, signal, sys
 def audit(event, args):
     if event == 'open' and str(args[0]).endswith('ledger.jsonl') and args[1] == 'a+':
-        print('locked', flush=True)
+        signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGUSR1])
+        print(os.getpid(), file=sys.__stderr__, flush=True)
         signal.alarm(30)
-        signal.pause()
+        if os.environ.get("RESUME_WRITER"):
+            signal.sigwait([signal.SIGUSR1])
+        else:
+            signal.pause()
 sys.addaudithook(audit)
 sys.argv = sys.argv[1:]
 runpy.run_path(sys.argv[0], run_name='__main__')
 """)
         (self.root / "python3").write_text('#!/bin/sh\nshift\nexec ' + shlex.quote(sys.executable)
                                             + ' -I pause.py "$@"\n')
-        interrupted = [*LOG]
-        interrupted[interrupted.index("sample")] = "interrupted"
-        for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
-            with self.subTest(sig=sig), subprocess.Popen(
-                [*ENTRY, *interrupted], cwd=self.root, env=self.env,
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
-            ) as parent:
-                try:
-                    self.assertTrue(select.select([parent.stdout], [], [], 20)[0])
-                    self.assertEqual(parent.stdout.readline(), b"locked\n")
+
+    def interrupt(self, sig, *, group=False, rpc=False):
+        args = LOG.copy()
+        args[args.index("sample")] = "interrupted"
+        with subprocess.Popen(
+            [*ENTRY, *(["--rpc"] if rpc else args)], cwd=self.root, env=self.env,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
+        ) as parent:
+            try:
+                if rpc:
+                    parent.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "mutate",
+                                        "params": {"command": "log", "argv": args[1:]}}).encode())
+                parent.stdin.close()
+                parent.stdin = None
+                self.assertTrue(select.select([parent.stderr], [], [], 20)[0])
+                child = int(parent.stderr.readline())
+                if group:
+                    os.killpg(parent.pid, sig)
+                else:
                     parent.send_signal(sig)
-                    parent.communicate(timeout=15)
-                    self.assertEqual(parent.returncode, 128 + sig)
+                if sig == signal.SIGKILL:
+                    self.assertEqual(parent.wait(timeout=10), -sig)
+                    os.kill(child, signal.SIGUSR1)
+                parent.communicate(timeout=15)
+                self.assertEqual(parent.returncode, -sig if sig == signal.SIGKILL else 128 + sig)
+            finally:
+                if parent.returncode is None:
+                    os.killpg(parent.pid, signal.SIGKILL)
+        with (self.root / "ledger.jsonl.lock").open("rb") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def test_interrupt_during_append(self):
+        self.assertEqual(self.invoke(ENTRY, LOG, 1)[0], 0)
+        before = self.ledger.read_bytes()
+        self.pause_writer()
+        for group in (False, True):
+            for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+                with self.subTest(sig=sig, group=group):
+                    self.interrupt(sig, group=group)
                     self.assertEqual(self.ledger.read_bytes(), before)
-                finally:
-                    if parent.returncode is None:
-                        os.killpg(parent.pid, signal.SIGKILL)
+                    self.assertEqual(self.invoke([sys.executable, "-I", SCRIPT],
+                                                 ["history", "--ledger", self.ledger.name], 0)[0], 0)
+
+    def test_parent_only_sigkill_can_commit(self):
+        self.env["RESUME_WRITER"] = "1"
+        self.pause_writer()
+        for rpc in (False, True):
+            with self.subTest(rpc=rpc):
+                self.ledger.unlink(missing_ok=True)
+                self.interrupt(signal.SIGKILL, rpc=rpc)
+                self.assertEqual(json.loads(self.ledger.read_bytes())["ref"], "interrupted")
 
 
 if __name__ == "__main__":

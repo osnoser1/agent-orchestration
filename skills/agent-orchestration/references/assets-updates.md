@@ -33,9 +33,9 @@ Claude spend-cap probes record a monthly window and any daily or weekly sub-caps
 
 Upgrade every skill copy before adding `preferences.runtime`. Older checks suggest removing even a Python rollback pin. Installed commands still run in Python.
 
-Nonempty `AO_ENGINE` and `AO_NATIVE` override the corresponding [runtime defaults](../assets/assets.example.yaml) for that process. Empty variables inherit the assets values.
+An explicit `python` in `preferences.runtime.engine` or `AO_ENGINE` wins. This keeps a rollback pin effective even if a harness still exports a stale value. Otherwise a nonempty `AO_ENGINE` wins for that process. With neither set, the default is `python`. A nonempty `AO_NATIVE` overrides `preferences.runtime.native`. Empty variables inherit the [assets settings](../assets/assets.example.yaml).
 
-**Rollback.** Set `preferences.runtime.engine` to `python` and clear `AO_ENGINE` in each harness. Run `orch.py check` and confirm it succeeds without a runtime warning.
+**Rollback.** Set `preferences.runtime.engine` to `python`. Run `orch.py check` in each harness. If it reports a conflict, run `unset AO_ENGINE` and remove the stale export from that harness. Confirm the check succeeds without an engine conflict.
 
 ## Approval windows
 
