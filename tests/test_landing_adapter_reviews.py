@@ -138,6 +138,41 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
         report.write_text("VERDICT: clean\n")
         self.assertIn("use --from-report or --result", self.cli("review-round", *options, "--result", "clean", rc=1))
 
+    def test_report_severity_and_clean_followups(self):
+        report = self.root / "review.txt"
+        options = ("--repo-dir", str(self.checkout), "--ref", self.ref,
+                   "--reviewer", "pool-b:engine-b@high", "--implementer", "engine-a",
+                   "--evidence", "checks:green", *self.range)
+        for run, contents, expected in (
+            ("clean-severity", "VERDICT: clean\nFINDINGS: blocking=0 important=0 nit=2\n", {"follow-up": 2}),
+            ("findings-severity", "VERDICT: findings\nFINDINGS: blocking=0 important=1 nit=2\n", {"other": 1, "follow-up": 2}),
+            ("clean-classes", "VERDICT: clean\nFINDINGS: follow-up=2 accepted-risk=1\n", {"follow-up": 2, "accepted-risk": 1}),
+            ("classified", "VERDICT: findings\nFINDINGS: blocking=1 important=0 nit=2 security=1 follow-up=2\n", {"security": 1, "follow-up": 2}),
+        ):
+            with self.subTest(run=run):
+                self.ledger.unlink(missing_ok=True)
+                report.write_text(contents)
+                self.cli("review-round", *options, "--run-id", run, "--from-report", str(report))
+                row = next(row for line in self.ledger.read_text().splitlines()
+                           if (row := json.loads(line)).get("run_id") == run and row.get("event") == "review-round")
+                self.assertEqual(row["finding_classes"], expected)
+        self.ledger.unlink(missing_ok=True)
+        self.cli("review-round", *options, "--run-id", "clean-flags", "--result", "clean", "--finding-class", "follow-up=2")
+        row = next(row for line in self.ledger.read_text().splitlines()
+                   if (row := json.loads(line)).get("run_id") == "clean-flags" and row.get("event") == "review-round")
+        self.assertEqual(row["finding_classes"], {"follow-up": 2})
+        self.ledger.unlink(missing_ok=True)
+        self.cli("review-round", *options, "--run-id", "clean-blocking", "--result", "clean",
+                 "--finding-class", "security=1", rc=1)
+
+    def test_report_blocking_severity_provides_corrected_line(self):
+        report = self.root / "review.txt"
+        report.write_text("VERDICT: findings\nFINDINGS: blocking=1 important=1 nit=2\n")
+        out = self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
+                       "--run-id", "blocking", "--from-report", str(report), rc=1)
+        self.assertIn("action:", out)
+        self.assertIn("FINDINGS: other=2 follow-up=2", out)
+
     def test_unscoped_forge_followups_hold_with_scope_and_origin(self):
         for ref in ("current-task", "fix-login-flow"):
             with self.subTest(ref=ref):
