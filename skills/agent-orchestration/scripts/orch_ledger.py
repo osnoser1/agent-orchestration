@@ -327,8 +327,6 @@ def _numbered_rollups(path):
 
 
 def _ledger_archives(path):
-    # Enumerate first. A publication during enumeration covers every removed
-    # name, and the new index supersedes any old names still in the listing.
     archives = _numbered_archives(path)
     index = _rollup(path)
     if not index:
@@ -362,13 +360,11 @@ def _stage_index(path, index):
 def _recover_rollup(path, folder):
     tmp = Path(path + ".rollup.tmp")
     pending = Path(path + ".rollup.pending")
-    # A partial pending index always has its temp data beside it. If the
-    # data rename survived, the pending index was synced before that rename.
     if pending.exists() and not tmp.exists():
         try:
             staged = _rollup(path, ".rollup.pending")
         except OSError:
-            staged = None  # interrupted index compaction
+            staged = None
         if staged and staged["sources"]:
             orphan = path + ".rollup-" + staged["through"]
             current = _rollup(path)
@@ -392,7 +388,6 @@ def _mixed_layout(names):
 def _finish_rollup(path, folder):
     index = _rollup(path)
     if index and index["sources"]:
-        # A restart may follow rename but precede its durability barrier.
         _sync_directory(folder)
         if _retention_stamp(path + ".rollup-" + index["through"])[:3] != index.get("data"):
             raise OSError("restore the published rollup before deleting sources")
@@ -409,15 +404,12 @@ def _finish_rollup(path, folder):
                 raise _mixed_layout([name])
             os.unlink(name)
         _sync_directory(folder)
-        # Keep normal reads independent of the number of retired files.
         _stage_index(path, {"version": 1, "through": index["through"], "sources": {}})
         os.replace(path + ".rollup.pending", path + ".rollup")
         _sync_directory(folder)
 
 
 def _copy_segment(name, target):
-    # Never concatenate a torn tail with the next segment. Preserve even
-    # blank and malformed lines because positions and strict audits use them.
     with open(name, "rb") as source:
         last = b""
         while block := source.read(256 * 1024):
@@ -459,8 +451,6 @@ def _retain(path, cutoff):
     if cutoff is None and not glob.glob(glob.escape(path) + ".rollup*"):
         return
     folder = os.path.dirname(path)
-    # Serialize maintenance only. Appends, rotations and alias migration can
-    # proceed during the copy. Recheck immutable inputs under the stream lock.
     with _file_lock(path + ".retention.lock"):
         _recover_rollup(path, folder)
         index = _rollup(path)
@@ -547,8 +537,6 @@ def _ledger_lines(path):
                 try:
                     fh = open(archive, encoding="utf-8")
                 except FileNotFoundError:
-                    # An in-flight reader can outlive the files it listed.
-                    # Reopen the new generation at the same physical line.
                     index = _rollup(path)
                     if not index or archive[-16:] > index["through"] or archive == path + ".rollup-" + index["through"]:
                         raise

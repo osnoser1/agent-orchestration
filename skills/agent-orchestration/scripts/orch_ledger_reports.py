@@ -97,8 +97,6 @@ def _migrate_ledger(core, path, aliases):
                 if locked:
                     raise _MigrationConflict
                 continue
-            # A concurrent publication may still need the published inode
-            # to verify its copy. Do not partly migrate ahead of recovery.
             if any((core._ledger._rollup(stream) or {}).get("sources") for stream in paths):
                 raise _MigrationConflict
             for changed, tmp, name in staged:
