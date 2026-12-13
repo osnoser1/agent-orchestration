@@ -74,6 +74,10 @@ def paused_item(fixture, entered, proceed):
 
 
 def write_resource(fixture, resource, writer):
+    if resource == "usage":
+        entry = {"event": "usage", "run_key": "once", "role": "unknown"}
+        with orch._ledger.ledger_settings(layout="split"):
+            return orch._append_usage(fixture.ledger, [(entry, False)], 2, "2026-11-20T21:00:00Z")[:2]
     if resource == "ledger":
         return orch._append_ledger(str(fixture.ledger), row("shared"), ("event", "repo", "ref"))
     if resource == "plan":
@@ -82,13 +86,14 @@ def write_resource(fixture, resource, writer):
 
 
 def parked_writer(fixture, resource, entered, proceed):
-    if resource != "ledger":
+    if resource not in ("ledger", "usage"):
         target = fixture.plan if resource == "plan" else fixture.assets
         with pause_before_replace(target, entered, proceed):
             return write_resource(fixture, resource, "first")
 
     def pause_before_append(path, mode="r", **kwargs):
-        if path == str(fixture.ledger) and mode in ("a", "a+"):
+        target = str(fixture.ledger) + (".usage.jsonl" if resource == "usage" else "")
+        if path == target and mode in ("a", "a+"):
             entered.set()
             proceed.wait()
         return open(path, mode, **kwargs)
@@ -222,6 +227,7 @@ class TestConcurrencyRecovery(unittest.TestCase):
 
     def test_competing_writers_wait_at_each_storage_boundary(self):
         files = {"ledger": ("ledger.jsonl.lock", self.fixture.root),
+                 "usage": ("ledger.jsonl.usage.jsonl.lock", self.fixture.root),
                  "plan": ("fixture-0.md.items.lock", self.fixture.plans),
                  "assets": ("assets.yaml.lock", self.fixture.root)}
         for resource, (name, directory) in files.items():
@@ -229,6 +235,10 @@ class TestConcurrencyRecovery(unittest.TestCase):
                 first, second = self.run_competing_writers(resource, directory / name)
                 if resource == "ledger":
                     self.assertEqual((first, second, self.refs()), (True, False, ["shared"]))
+                elif resource == "usage":
+                    self.assertEqual((first, second), ((1, 0), (0, 1)))
+                    self.assertEqual([e.get("run_key") for _, e in orch._ledger_entries(self.fixture.ledger)
+                                      if e["event"] == "usage"], ["once"])
                 elif resource == "plan":
                     items = self.fixture.board_plans()[0]["items"]
                     self.assertCountEqual([item["item"] for item in items], ["Seed item", "first", "second"])

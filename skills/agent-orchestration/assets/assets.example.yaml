@@ -85,7 +85,11 @@ preferences:
     usage_live_seconds: 300  # maximum age of a live transcript tail (0 disables)
     context_unknown_window_ratio: 0.5  # warn when the missing-window share exceeds this fraction
     quota_sample_min_minutes: 15  # minimum interval for similar quota readings (0 disables throttling)
-    rotate_bytes: 0  # 0 disables rotation during a ledger audit
+    # These four storage settings apply across harnesses. Set them here in the shared preferences.
+    layout: single  # split routes usage and quota samples to a separate stream
+    rotate_bytes: 2097152  # 0 disables rotation of the main stream
+    usage_rotate_bytes: 33554432  # 0 disables rotation of the usage stream
+    optimistic_attempts: 2  # positive number of attempts before scanning under both locks
     repo_aliases: {}  # old worktree basename -> canonical repo; aliases resolve transitively
     daily_min_ratio: 0.5  # compare with yesterday at the same local time; 0 disables
     daily_min_baseline_rows: 20  # minimum prior-day rows per metric for drop detection

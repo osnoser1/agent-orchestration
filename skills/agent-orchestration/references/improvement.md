@@ -13,7 +13,19 @@ For opted-in terminal runs, [capture usage](usage.md#capture) alongside the comp
 Pass the same `--ref <item>` on every log of an item.
 
 - **Revert**: after a merge is reverted, run `scripts/orch.py log --event revert --ref ITEM [--pr-head SHA] [--revert-sha SHA] [--note TEXT]` with the original item's ref. Pass `--repo NAME` outside its checkout. Notes use the friction redactor.
-- **Quota history**: saved probes append `quota-sample` rows by provider, group, and window. Set `preferences.ledger.quota_sample_min_minutes` in user assets (default 15, 0 disables throttling). Within that interval, the prior sample stands when usage differs by less than two percentage points and both resets are absent or within 60 seconds of each other. The latest sample in the last 256 KiB of the active ledger serves as the baseline.
+- **Quota history**: saved probes append `quota-sample` rows by provider, group, and window. Set `preferences.ledger.quota_sample_min_minutes` in user assets (default 15, 0 disables throttling). Within that interval, the prior sample stands when usage differs by less than two percentage points and both resets are absent or within 60 seconds of each other. The latest match within each active stream’s last 256 KiB sets the baseline.
+
+## Ledger storage
+
+Set storage options under the shared `preferences.ledger` in user assets. All harnesses use the same settings for layout, rotation and retries.
+
+- **Layout.** Set `layout` to `split` to send new usage and quota samples to `<ledger>.usage.jsonl`. Decisions stay in the main ledger. Restore `single` (default) to resume mixed writes. The first write after each switch archives the previous main segment. Both layouts read the complete history in append order.
+- **Rotation.** `rotate_bytes` defaults to 2097152 (2 MiB) for the main stream and `usage_rotate_bytes` to 33554432 (32 MiB) for telemetry. Once a stream reaches its limit, the next write or ledger audit archives it. Set either limit to 0 to disable size-based rotation for that stream.
+- **Contention.** `optimistic_attempts` (default 2, positive integer) limits how many times writers and `ledger-check --migrate` scan outside the locks. If concurrent changes invalidate every attempt, the final scan holds both stream locks.
+
+Run `orch.py check` to validate the settings.
+
+**Backups and moves.** Keep both streams, their numbered archives and `<ledger>.order` together. Rotation retains every segment.
 
 ## Friction and the retro loop
 

@@ -54,6 +54,7 @@ _expand_available = _compat["_expand_available"]
 _harness_config = _compat["_harness_config"]
 _harness_offers = _compat["_harness_offers"]
 _ledger = _compat["_ledger"]
+_ledger._store_factory = lambda path, options: _sibling_module("orch_store").JsonlStore(_ledger, path, options)
 _print_assets_choice_errors = _compat["_print_assets_choice_errors"]
 _read_assets = _compat["_read_assets"]
 _show_entry = _compat["_show_entry"]
@@ -619,7 +620,7 @@ def _run_command(a):
             _action("discover a model in a pool exposed by this harness and rerun")
             return 2
     try:
-        with _dispatch_launch_module._launch_assets_guard(_core_globals, a):
+        with _dispatch_launch_module._launch_assets_guard(_core_globals, a), _ledger.command_settings(_core_globals, a):
             module, separator, handler = _COMMAND_HANDLERS[a.cmd].rpartition(".")
             if separator:
                 return getattr(_sibling_module(module), handler)(_core_globals, a)
