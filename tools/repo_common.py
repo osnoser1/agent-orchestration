@@ -35,6 +35,7 @@ RULE_FIX = {  # one fix hint per rule, joined into the closing `error: N problem
 
 SKILL_PATH = "skills/agent-orchestration/"
 CHANGELOG_PATH = SKILL_PATH + "references/changelog.md"
+ARCHIVE_PREFIX = SKILL_PATH + "references/changelog-archive-"
 VERSIONS_PATH = "tools/versions.json"
 FRAGMENT_PATH = re.compile(r"changes/[a-z0-9][a-z0-9._-]*\.md")
 
