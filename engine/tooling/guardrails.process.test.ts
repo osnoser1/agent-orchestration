@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { checkLimits, identity } from "./function-limits.ts";
+import { checkLimits } from "./function-limits.ts";
 import { checkJavaScript } from "./js-allowlist.ts";
 import { headroom } from "./line-headroom.ts";
 
@@ -39,20 +39,17 @@ void test("oxlint diagnostics enforce function limits and modified switch comple
     { encoding: "utf8" },
   );
   assert.equal(result.status, 0, result.stderr);
-  const diagnostics = JSON.parse(result.stdout).diagnostics as Parameters<typeof checkLimits>[1];
+  const diagnostics = JSON.parse(result.stdout).diagnostics as Parameters<typeof checkLimits>[0];
   assert.equal(diagnostics.length, 2);
   assert.equal(diagnostics.filter((item) => /f22/u.test(item.message)).length, 1);
-  for (const diagnostic of diagnostics) diagnostic.filename = "fixture.ts";
-  assert.match(checkLimits(root, diagnostics).join(), /Split/u);
-  const fragment = join(root, "tooling/function-limits-baseline", "fixture.ts.json");
-  mkdirSync(join(fragment, ".."), { recursive: true });
-  writeFileSync(
-    fragment,
-    JSON.stringify(
-      Object.fromEntries(diagnostics.map((item) => [identity(item).key, identity(item).count])),
-    ),
-  );
-  assert.deepEqual(checkLimits(root, diagnostics), []);
+  assert.equal(checkLimits(diagnostics).length, 2);
+  assert.match(checkLimits(diagnostics).join(), /Split the function/u);
+  const cliRoot = mkdtempSync(join(process.cwd(), "limit-fixture-"));
+  t.after(() => rmSync(cliRoot, { recursive: true, force: true }));
+  writeFileSync(join(cliRoot, "fixture.ts"), `function tooLong() { ${"foo(); ".repeat(76)} }`);
+  const cli = spawnSync(process.execPath, ["tooling/function-limits.ts"], { encoding: "utf8" });
+  assert.equal(cli.status, 1, cli.stderr);
+  assert.match(cli.stderr, /fixture\.ts.*Split the function/u);
 });
 
 void test("headroom warns only above ninety percent", (t) => {

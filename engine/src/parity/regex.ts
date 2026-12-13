@@ -8,6 +8,35 @@ const classes = new Map([
   ["s", space],
 ]);
 
+function escapePattern(escape: string, inClass: boolean): string {
+  const members = classes.get(escape.toLowerCase());
+  if (members !== undefined) {
+    if (inClass && escape === escape.toUpperCase()) {
+      throw new SyntaxError("Rewrite complemented Python escapes inside character classes");
+    }
+    return inClass ? members : `[${escape === escape.toUpperCase() ? "^" : ""}${members}]`;
+  } else if (escape === "Z" || escape === "z") {
+    if (inClass) throw new SyntaxError("End anchor inside character class");
+    return "(?![\\s\\S])";
+  } else if (escape === "A") {
+    if (inClass) throw new SyntaxError("Start anchor inside character class");
+    return "^";
+  } else if (!inClass && (escape === "b" || escape === "B")) {
+    const boundary = `(?:(?<=[${word}])(?![${word}])|(?<![${word}])(?=[${word}]))`;
+    return escape === "b" ? boundary : `(?!${boundary})`;
+  } else if (escape === "a") {
+    return "\\x07";
+  } else if (
+    escape !== "" &&
+    (!inClass || escape !== "-") &&
+    " -/#&~,=:!%<>@;'\"".includes(escape)
+  ) {
+    return escape;
+  } else {
+    return `\\${escape}`;
+  }
+}
+
 export function pythonRegex(source: string, flags = ""): RegExp {
   if (
     flags.split("").some((flag) => !"imsu".includes(flag)) ||
@@ -18,52 +47,35 @@ export function pythonRegex(source: string, flags = ""): RegExp {
   let pattern = "";
   let inClass = false;
   let firstMember = -1;
-  for (let index = 0; index < source.length; index++) {
-    const char = source[index];
-    if (char === "\\") {
-      const escape = source[++index] ?? "";
-      const members = classes.get(escape.toLowerCase());
-      if (members !== undefined) {
-        if (inClass && escape === escape.toUpperCase()) {
-          throw new SyntaxError("Rewrite complemented Python escapes inside character classes");
-        }
-        pattern += inClass ? members : `[${escape === escape.toUpperCase() ? "^" : ""}${members}]`;
-      } else if (escape === "Z" || escape === "z") {
-        if (inClass) throw new SyntaxError("End anchor inside character class");
-        pattern += "(?![\\s\\S])";
-      } else if (escape === "A") {
-        if (inClass) throw new SyntaxError("Start anchor inside character class");
-        pattern += "^";
-      } else if (!inClass && (escape === "b" || escape === "B")) {
-        const boundary = `(?:(?<=[${word}])(?![${word}])|(?<![${word}])(?=[${word}]))`;
-        pattern += escape === "b" ? boundary : `(?!${boundary})`;
-      } else if (escape === "a") {
-        pattern += "\\x07";
-      } else if (
-        escape !== "" &&
-        (!inClass || escape !== "-") &&
-        " -/#&~,=:!%<>@;'\"".includes(escape)
-      ) {
-        pattern += escape;
-      } else {
-        pattern += `\\${escape}`;
-      }
-    } else if (!inClass && source.startsWith("(?P<", index)) {
-      pattern += "(?<";
-      index += 3;
+  const special = (index: number, char: string | undefined) => {
+    if (!inClass && source.startsWith("(?P<", index)) {
+      return { pattern: "(?<", index: index + 3 };
     } else if (!inClass && source.startsWith("(?P=", index)) {
       const end = source.indexOf(")", index + 4);
       if (end < 0) throw new SyntaxError("Unclosed Python named backreference");
-      pattern += `\\k<${source.slice(index + 4, end)}>`;
-      index = end;
+      return { pattern: `\\k<${source.slice(index + 4, end)}>`, index: end };
     } else if (!inClass && (source.startsWith("(?(", index) || source.startsWith("(?#", index))) {
       throw new SyntaxError("Rewrite unsupported Python regex construct before compiling");
     } else if (!inClass && char === "$") {
-      pattern += flags.includes("m") ? "(?=\\n|(?![\\s\\S]))" : "(?=\\n?(?![\\s\\S]))";
+      return {
+        pattern: flags.includes("m") ? "(?=\\n|(?![\\s\\S]))" : "(?=\\n?(?![\\s\\S]))",
+        index,
+      };
     } else if (!inClass && char === "^" && flags.includes("m")) {
-      pattern += "(?:^|(?<=\\n))";
+      return { pattern: "(?:^|(?<=\\n))", index };
     } else if (!inClass && char === "." && !flags.includes("s")) {
-      pattern += "[^\\n]";
+      return { pattern: "[^\\n]", index };
+    }
+    return undefined;
+  };
+  for (let index = 0; index < source.length; index++) {
+    const char = source[index];
+    const result = char !== "\\" && !inClass ? special(index, char) : undefined;
+    if (char === "\\") {
+      pattern += escapePattern(source[++index] ?? "", inClass);
+    } else if (result) {
+      pattern += result.pattern;
+      index = result.index;
     } else {
       if (char === "[" && !inClass) {
         inClass = true;

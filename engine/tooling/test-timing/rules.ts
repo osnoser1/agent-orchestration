@@ -255,6 +255,25 @@ export default definePlugin({
       const bindings = new Set<string>();
       const callbacks = new WeakSet<object>();
       const contexts: string[] = [];
+      const rememberCallbacks = (node: ESTree.CallExpression) => {
+        for (const arg of node.arguments)
+          if (
+            (arg.type === "ArrowFunctionExpression" || arg.type === "FunctionExpression") &&
+            arg.params[0]?.type === "Identifier"
+          )
+            callbacks.add(arg);
+      };
+      const checkOptions = (node: ESTree.CallExpression) => {
+        for (const arg of node.arguments)
+          if (arg.type === "ObjectExpression")
+            for (const prop of arg.properties)
+              if (
+                prop.type === "Property" &&
+                ["skip", "only", "todo"].includes(name(prop.key)) &&
+                (prop.value.type !== "Literal" || prop.value.value !== false)
+              )
+                report(context, prop, "Enable the test or add a reviewed exemption fragment.");
+      };
       return {
         ImportDeclaration(node) {
           if (["node:test", "test"].includes(node.source.value))
@@ -275,29 +294,14 @@ export default definePlugin({
           if (!isTest(context.filename) || bindings.size === 0) return;
           const callee = node.callee;
           const testCall = isTestCall(callee, bindings, contexts);
-          if (testCall)
-            for (const arg of node.arguments)
-              if (
-                (arg.type === "ArrowFunctionExpression" || arg.type === "FunctionExpression") &&
-                arg.params[0]?.type === "Identifier"
-              )
-                callbacks.add(arg);
+          if (testCall) rememberCallbacks(node);
           if (
             callee?.type === "MemberExpression" &&
             ["skip", "only", "todo"].includes(name(callee.property)) &&
             (bindings.has(name(callee.object)) || contexts.includes(name(callee.object)))
           )
             report(context, node, "Enable the test or add a reviewed exemption fragment.");
-          if (testCall)
-            for (const arg of node.arguments)
-              if (arg.type === "ObjectExpression")
-                for (const prop of arg.properties)
-                  if (
-                    prop.type === "Property" &&
-                    ["skip", "only", "todo"].includes(name(prop.key)) &&
-                    (prop.value.type !== "Literal" || prop.value.value !== false)
-                  )
-                    report(context, prop, "Enable the test or add a reviewed exemption fragment.");
+          if (testCall) checkOptions(node);
         },
       };
     }),

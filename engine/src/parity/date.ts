@@ -6,6 +6,20 @@ const iso = pythonRegex(
   String.raw`\A([0-9]{4})-([0-9]{2})-([0-9]{2})(?:[T ]([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:[.,]([0-9]+))?)?(?:Z|([+-])([0-9]{2}):([0-9]{2}))?)?\Z`,
 );
 
+function offsetMinutes(
+  trimmed: string,
+  fallback: number,
+  sign?: string,
+  offsetH?: string,
+  offsetM?: string,
+): number | null {
+  if (!sign) return trimmed.endsWith("Z") ? 0 : fallback;
+  const hours = Number(offsetH);
+  const minutes = Number(offsetM);
+  if (hours > 23 || minutes > 59) return null;
+  return (hours * 60 + minutes) * (sign === "-" ? -1 : 1);
+}
+
 export function parseTimestamp(text: string, defaultOffsetMinutes: number): bigint | null {
   if (!Number.isInteger(defaultOffsetMinutes) || Math.abs(defaultOffsetMinutes) >= 1440) {
     throw new RangeError("Expected a UTC offset in whole minutes, less than 24 hours");
@@ -38,14 +52,8 @@ export function parseTimestamp(text: string, defaultOffsetMinutes: number): bigi
   date.setUTCFullYear(year, month - 1, day);
   if (date.getUTCMonth() !== month - 1) return null;
   date.setUTCHours(hour, minute, second, 0);
-  let offset = defaultOffsetMinutes;
-  if (trimmed.endsWith("Z")) offset = 0;
-  if (sign) {
-    const hours = Number(offsetH);
-    const minutes = Number(offsetM);
-    if (hours > 23 || minutes > 59) return null;
-    offset = (hours * 60 + minutes) * (sign === "-" ? -1 : 1);
-  }
+  const offset = offsetMinutes(trimmed, defaultOffsetMinutes, sign, offsetH, offsetM);
+  if (offset === null) return null;
   const microseconds = (fractional ?? "").slice(0, 6).padEnd(6, "0");
   return BigInt(date.getTime() - offset * 60_000) * 1000n + BigInt(microseconds);
 }

@@ -1,6 +1,6 @@
 import { basename } from "node:path";
 
-import { commands } from "./shell.ts";
+import { commands, type Command } from "./shell.ts";
 
 type Verdict = "allow" | "process" | "poll";
 type Loop = { kind: string; read: boolean; delay: boolean };
@@ -49,6 +49,16 @@ function executable(words: string[]) {
   return { name: basename(words[index] ?? ""), args: words.slice(index + 1) };
 }
 
+function githubApi(args: string[]) {
+  if (args.some((a) => /^\/?rate_limit\/?$/u.test(a))) return "other";
+  const method = args.join(" ").match(/(?:^| )(?:-X ?|--method[= ])(\w+)/u)?.[1];
+  if (method) return /^(GET|HEAD)$/iu.test(method) ? "read" : "other";
+  if (args.includes("graphql")) return args.some((a) => /\bmutation\b/u.test(a)) ? "other" : "read";
+  return args.some((a) => /^(?:-[fF]|--(?:raw-field|field|input)(?:=|$))/u.test(a))
+    ? "other"
+    : "read";
+}
+
 function github(args: string[]) {
   let i = 0;
   while (args[i]?.startsWith("-"))
@@ -59,16 +69,7 @@ function github(args: string[]) {
     (group === "pr" && action === "checks" && flags.some((f) => /^--watch(?:=true)?$/u.test(f)))
   )
     return "watch";
-  if (group === "api") {
-    if (args.some((a) => /^\/?rate_limit\/?$/u.test(a))) return "other";
-    const method = args.join(" ").match(/(?:^| )(?:-X ?|--method[= ])(\w+)/u)?.[1];
-    if (method) return /^(GET|HEAD)$/iu.test(method) ? "read" : "other";
-    if (args.includes("graphql"))
-      return args.some((a) => /\bmutation\b/u.test(a)) ? "other" : "read";
-    return args.some((a) => /^(?:-[fF]|--(?:raw-field|field|input)(?:=|$))/u.test(a))
-      ? "other"
-      : "read";
-  }
+  if (group === "api") return githubApi(args);
   return ["view", "list", "checks", "status", "diff"].includes(action ?? "") ||
     ["search", "status"].includes(group ?? "")
     ? "read"
@@ -107,9 +108,9 @@ export function guard(text: string, pollAllowed = false): Verdict {
     const loops = [...inherited];
     const discovered = new Set<string>();
 
-    let pipeline = piped,
-      discovery = false;
-    for (const { words, nested, pipe, body } of commands(script)) {
+    let pipeline = piped;
+    let discovery = false;
+    function prepare(words: string[]) {
       if (words[0] === "done" && loops.length > inherited.length) loops.pop();
       if (words[0] === "do") words.shift();
       if (["while", "until", "for"].includes(words[0] ?? "")) {
@@ -121,35 +122,29 @@ export function guard(text: string, pollAllowed = false): Verdict {
       if (words[0] === "export" && words[1]?.startsWith("AO_GITHUB_POLL=") && words.length === 2)
         allowed = words[1] === optIn;
       if (words[0] === "unset" && words.includes("AO_GITHUB_POLL")) allowed = false;
-      let expanded = false;
-      for (const inner of nested) expanded = scan(inner, allowed, loops, depth + 1) || expanded;
-      const { name, args } = executable(words);
-      const assigned = /^([a-zA-Z_]\w*)=/u.exec(words[0] ?? "")?.[1];
-      if (assigned && !name) {
-        if (expanded) discovered.add(assigned);
-        else discovered.delete(assigned);
-      }
-      const found = ["pgrep", "ps", "lsof", "pidof", "fuser"].includes(name);
-      discovery ||= found || expanded;
+    }
+    function isProcess(name: string, args: string[], expanded: boolean) {
+      if (["pkill", "killall"].includes(name) && !["--help", "--version"].includes(args[0] ?? ""))
+        return true;
+      if (name === "fuser" && args.some((a) => a === "--kill" || /^-[^-]*k/u.test(a))) return true;
       if (
-        (["pkill", "killall"].includes(name) && !["--help", "--version"].includes(args[0] ?? "")) ||
-        (name === "fuser" && args.some((a) => a === "--kill" || /^-[^-]*k/u.test(a))) ||
-        (name === "kill" &&
-          args[0] !== "-0" &&
-          !((args[0] === "-s" || args[0] === "-n") && args[1] === "0") &&
-          args[0] !== "-l" &&
-          (pipeline ||
-            expanded ||
-            args.some((arg, i) => {
-              if (arg === "0" || arg === "-1") return i !== 0 || args.length === 1 || arg === "0";
-              const variable = /^\$\{?(\w+)/u.exec(arg)?.[1];
-              return variable !== undefined && discovered.has(variable);
-            })))
-      ) {
-        verdict = "process";
+        name !== "kill" ||
+        args[0] === "-0" ||
+        args[0] === "-l" ||
+        ((args[0] === "-s" || args[0] === "-n") && args[1] === "0")
+      )
         return false;
-      }
-      let source = found || expanded;
+      return (
+        pipeline ||
+        expanded ||
+        args.some((arg, i) => {
+          if (arg === "0" || arg === "-1") return i !== 0 || args.length === 1 || arg === "0";
+          const variable = /^\$\{?(\w+)/u.exec(arg)?.[1];
+          return variable !== undefined && discovered.has(variable);
+        })
+      );
+    }
+    function recurse(name: string, args: string[], body: string, source: boolean) {
       if (name === "watch") {
         scan(
           watchCommand(args),
@@ -166,8 +161,10 @@ export function guard(text: string, pollAllowed = false): Verdict {
           discovery ||= source;
         }
       }
-      pipeline = pipe && (pipeline || source);
-      if (allowed || verdict === "process") continue;
+      return source;
+    }
+    function checkPolling(name: string, args: string[]) {
+      if (allowed || verdict === "process") return;
       const operation = name === "gh" ? github(args) : "other";
       if (operation === "watch") verdict = "poll";
       for (const loop of loops) {
@@ -177,6 +174,28 @@ export function guard(text: string, pollAllowed = false): Verdict {
           verdict = "poll";
       }
     }
+    function visit({ words, nested, pipe, body }: Command) {
+      prepare(words);
+      let expanded = false;
+      for (const inner of nested) expanded = scan(inner, allowed, loops, depth + 1) || expanded;
+      const { name, args } = executable(words);
+      const assigned = /^([a-zA-Z_]\w*)=/u.exec(words[0] ?? "")?.[1];
+      if (assigned && !name) {
+        if (expanded) discovered.add(assigned);
+        else discovered.delete(assigned);
+      }
+      const found = ["pgrep", "ps", "lsof", "pidof", "fuser"].includes(name);
+      discovery ||= found || expanded;
+      if (isProcess(name, args, expanded)) {
+        verdict = "process";
+        return false;
+      }
+      const source = recurse(name, args, body, found || expanded);
+      pipeline = pipe && (pipeline || source);
+      checkPolling(name, args);
+      return true;
+    }
+    for (const command of commands(script)) if (!visit(command)) return false;
     return discovery;
   }
   scan(text, pollAllowed, [], 0);
