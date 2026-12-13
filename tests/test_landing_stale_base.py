@@ -266,6 +266,7 @@ class LandingStaleBase(LandingAdapterFixture, unittest.TestCase):
             # A runner that ignores these signals would otherwise pass SIG_IGN on to the operator.
             for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
                 signal.signal(sig, signal.SIG_DFL)
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGINT, signal.SIGTERM, signal.SIGHUP})
 
         def ignore_sighup():
             default_signals()
@@ -308,6 +309,33 @@ class LandingStaleBase(LandingAdapterFixture, unittest.TestCase):
                         operator.wait()
                     if pid is not None:
                         self.assert_stopped(pid)
+
+    def test_signal_during_spawn_still_kills_check(self):
+        path = Path(__file__).resolve().parents[1] / "skills/agent-orchestration/scripts/orch_landing_preflight.py"
+        spec = importlib.util.spec_from_file_location("landing_preflight_spawn", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        real_popen = subprocess.Popen
+        for sig, expected in ((signal.SIGTERM, SystemExit), (signal.SIGINT, KeyboardInterrupt)):
+            with self.subTest(signal=sig):
+                spawned = []
+
+                def popen(*args, sig=sig, spawned=spawned, **kwargs):
+                    child = real_popen(*args, **kwargs)
+                    if not kwargs.get("start_new_session"):
+                        return child  # git plumbing, not the check
+                    # Deliver the signal after the check exists but before the caller binds it.
+                    spawned.append(child)
+                    self.addCleanup(lambda: child.poll() is None and (child.kill(), child.wait()))
+                    os.kill(os.getpid(), sig)
+                    return child
+
+                with patch.object(module.subprocess, "Popen", popen), self.assertRaises(expected):
+                    module._merged_result_check(str(self.checkout), self.base, self.head,
+                                                [sys.executable, "-c", "import time; time.sleep(30)"])
+                self.assertEqual(len(spawned), 1)
+                self.assertIsNotNone(spawned[0].poll())
+                self.assert_stopped(spawned[0].pid)
 
     def test_real_timeout_conflict_and_inherited_stdout(self):
         path = Path(__file__).resolve().parents[1] / "skills/agent-orchestration/scripts/orch_landing_preflight.py"

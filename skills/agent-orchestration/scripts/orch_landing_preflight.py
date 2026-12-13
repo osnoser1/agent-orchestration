@@ -13,6 +13,8 @@ from hashlib import sha256
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from typing import IO
+
     from orch_core import ForgeRange, LandingDecision, LandingPreflight
 
 
@@ -337,6 +339,62 @@ def _finish_landing(core, a, prepared: LandingPreflight, repo, inputs, evidence,
     return 0
 
 
+def _run_check(command: list[str], checkout: str, check_env: dict[str, str], capture: IO[bytes]) -> str:
+    """Run the merged-result check in its own session; always kill that session before returning."""
+    spawn = {"active": False, "pending": 0}
+
+    def stop(signum):
+        if signum == signal.SIGINT:
+            raise KeyboardInterrupt
+        raise SystemExit(128 + signum)
+
+    def interrupted(signum, _frame):
+        # Defer a signal that lands while Popen runs: raising before `process`
+        # is bound would skip the cleanup below and leak the check's session.
+        if spawn["active"]:
+            spawn["pending"] = spawn["pending"] or signum
+            return
+        stop(signum)
+
+    previous = {}
+    process = None
+    try:
+        # SIGKILL cannot be caught, even when sent to the operator's group. Keep an
+        # inherited SIG_IGN (for example under nohup), and only the main thread may
+        # install handlers.
+        if threading.current_thread() is threading.main_thread():
+            for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+                if signal.getsignal(sig) is not signal.SIG_IGN:
+                    previous[sig] = signal.signal(sig, interrupted)
+        spawn["active"] = True
+        try:
+            process = subprocess.Popen(command, cwd=checkout, env=check_env, stdin=subprocess.DEVNULL,
+                                       stdout=capture, stderr=subprocess.STDOUT, start_new_session=True)
+        finally:
+            spawn["active"] = False
+            if spawn["pending"]:
+                stop(spawn["pending"])
+        try:
+            code = process.wait(timeout=MERGED_RESULT_TIMEOUT)
+            cause = f"signal {-code}" if code < 0 else f"exit {code}"
+        except subprocess.TimeoutExpired:
+            cause = "timeout"
+    except FileNotFoundError:
+        cause = "command not found"
+    finally:
+        try:
+            if process is not None:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+                process.wait()
+        finally:
+            for sig, handler in previous.items():
+                signal.signal(sig, handler)
+    return cause
+
+
 def _merged_result_check(root, tip, head, command, extra_env=()):
     """Run the configured command against a clean materialization of the merged tree."""
     if not command:
@@ -368,39 +426,7 @@ def _merged_result_check(root, tip, head, command, extra_env=()):
             check_env.update(env)
             check_env.pop("GIT_INDEX_FILE", None)
             with tempfile.TemporaryFile(dir=directory) as capture:
-                def interrupted(signum, _frame):
-                    raise SystemExit(128 + signum)
-
-                previous = {}
-                process = None
-                try:
-                    # SIGKILL cannot be caught, even when sent to the operator's group. Keep an
-                    # inherited SIG_IGN (for example under nohup), and only the main thread may
-                    # install handlers.
-                    if threading.current_thread() is threading.main_thread():
-                        for sig in (signal.SIGTERM, signal.SIGHUP):
-                            if signal.getsignal(sig) is not signal.SIG_IGN:
-                                previous[sig] = signal.signal(sig, interrupted)
-                    process = subprocess.Popen(command, cwd=checkout, env=check_env, stdin=subprocess.DEVNULL,
-                                               stdout=capture, stderr=subprocess.STDOUT, start_new_session=True)
-                    try:
-                        code = process.wait(timeout=MERGED_RESULT_TIMEOUT)
-                        cause = f"signal {-code}" if code < 0 else f"exit {code}"
-                    except subprocess.TimeoutExpired:
-                        cause = "timeout"
-                except FileNotFoundError:
-                    cause = "command not found"
-                finally:
-                    try:
-                        if process is not None:
-                            try:
-                                os.killpg(process.pid, signal.SIGKILL)
-                            except (ProcessLookupError, PermissionError):
-                                pass
-                            process.wait()
-                    finally:
-                        for sig, handler in previous.items():
-                            signal.signal(sig, handler)
+                cause = _run_check(command, checkout, check_env, capture)
                 if cause == "exit 0":
                     return True
                 size = os.fstat(capture.fileno()).st_size
