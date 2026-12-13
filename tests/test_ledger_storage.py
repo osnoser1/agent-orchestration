@@ -259,7 +259,6 @@ class TestStorage(unittest.TestCase):
         now = orch.get_now(NOW)
         pending = {"t": dict(event="friction", failure_class="unapproved-fast-tier", thread_key="t")}
         batch = [(usage(k), False) for k in ("a", "b", "c")]
-        # Host identity initialization has its own lock; measure ledger locks only.
         ledger.backend(self.path)._host_id()
         lock = ledger._file_lock
         for writer, append in (
