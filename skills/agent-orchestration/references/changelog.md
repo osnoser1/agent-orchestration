@@ -1,5 +1,16 @@
 # Orchestrator changelog
 
+## 0.86.0
+
+- Declare and validate Python 3.10 as the minimum version for the optional orchestration helper.
+- Warn when a merged-result check leaves observed descendants running after exit or timeout on POSIX.
+- Accept explicit live review ranges with landing adapters and suggest the combined rebase and delta review when applicable.
+- Hold local landing when an explicit review base falls outside the fetched default branch and print a retry that infers the base.
+- Set `preferences.ledger.layout` to `split` to move new usage and quota samples to a separate stream. Switch back to `single` at any time. Both modes read the full history.
+- Rotate decision and usage segments before the next write at 2 MiB and 32 MiB respectively. All harnesses share storage settings. Writers repair incomplete order markers under both locks.
+- Bound retries for ledger writes and alias migration. After `preferences.ledger.optimistic_attempts` conflicts (default 2), the final scan runs under both locks.
+- Check the TypeScript engine with scriptc, build six POSIX targets without uploading binaries, and smoke-test the native hook probe on Linux and macOS.
+
 ## 0.85.0
 
 - Require review of commits shown only as new headers in a Git range-diff before landing.
