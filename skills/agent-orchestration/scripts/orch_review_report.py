@@ -37,10 +37,16 @@ def review_report_result(path, finding_counts, results, classes_allowed, nonbloc
         if severity.get("nit") and "follow-up" not in corrected:
             corrected["follow-up"] = severity["nit"]
         line = "FINDINGS: " + " ".join(f"{k}={v}" for k, v in corrected.items())
-        raise ValueError(f"classify blocking findings and replace the line with {line}; replace other with a more specific class when known")
+        verdict = "change to VERDICT: findings and " if result == "clean" else ""
+        raise ValueError(f"{verdict}classify blocking findings and replace the line with {line}; replace other with a more specific class when known")
+    if counts and severity.get("important", 0):
+        print("advisory: severity counts are not added to classes; verify every important finding and edit FINDINGS: CLASS=COUNT to include it")
     if not counts:
         counts = {k: v for k, v in (("other", severity.get("important", 0)),
                                      ("follow-up", severity.get("nit", 0))) if v}
+    if result == "clean" and severity.get("blocking", 0):
+        line = "FINDINGS: " + " ".join(f"{k}={v}" for k, v in counts.items())
+        raise ValueError(f"change to VERDICT: findings and use {line}")
     if result == "clean" and any(k not in nonblocking for k in counts):
         raise ValueError("use FINDINGS: with only follow-up or accepted-risk for VERDICT: clean")
     if result == "findings" and not counts:

@@ -173,6 +173,54 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
         self.assertIn("action:", out)
         self.assertIn("FINDINGS: other=2 follow-up=2", out)
 
+    def test_clean_observations_request_followups_and_accepted_risks(self):
+        report = self.root / "review.txt"
+        report.write_text("VERDICT: clean\nFINDINGS: follow-up=2 accepted-risk=1\n")
+        options = ("--repo-dir", str(self.checkout), "--ref", self.ref,
+                   "--reviewer", "pool-b:engine-b@high", "--implementer", "engine-a",
+                   "--evidence", "checks:green", *self.range)
+        for run, flags in (("report", ("--from-report", str(report))),
+                           ("flags", ("--result", "clean", "--finding-class", "follow-up=2",
+                                      "--finding-class", "accepted-risk=1"))):
+            with self.subTest(run=run):
+                self.ledger.unlink(missing_ok=True)
+                out = self.cli("review-round", *options, "--run-id", run, *flags)
+                self.assertIn("file 2 follow-up issue(s) and add 1 line(s) to Accepted risk", out)
+
+    def test_report_warns_about_mixed_severities_and_classes(self):
+        report = self.root / "review.txt"
+        report.write_text("VERDICT: findings\nFINDINGS: important=2 follow-up=1\n")
+        out = self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
+                       "--run-id", "mixed", "--from-report", str(report), "--evidence", "checks:green", *self.range)
+        self.assertIn("advisory:", out)
+        self.assertIn("important", out)
+
+    def test_clean_accepted_risk_resolves_gate_as_manual_override(self):
+        options = ("--repo-dir", str(self.checkout), "--ref", self.ref,
+                   "--reviewer", "pool-b:engine-b@high", "--implementer", "engine-a",
+                   "--evidence", "checks:green", *self.range)
+        self.ledger.unlink(missing_ok=True)
+        self.cli("review-round", *options, "--run-id", "blocked", "--result", "findings",
+                 "--finding-class", "security")
+        self.cli("review-round", *options, "--run-id", "accepted", "--result", "clean",
+                 "--finding-class", "accepted-risk")
+        rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
+        self.assertTrue(any(row.get("event") == "gate" and row.get("gate") == "review-round"
+                            and row.get("reason") == "resolved-override" for row in rows))
+
+    def test_clean_blocking_severity_correction_includes_verdict(self):
+        report = self.root / "review.txt"
+        report.write_text("VERDICT: clean\nFINDINGS: blocking=1\n")
+        out = self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
+                       "--run-id", "blocking-clean", "--from-report", str(report), rc=1)
+        self.assertIn("VERDICT: findings", out)
+        self.assertIn("FINDINGS: other=1", out)
+        report.write_text("VERDICT: clean\nFINDINGS: blocking=1 security=1\n")
+        out = self.cli("review-round", "--repo-dir", str(self.checkout), "--ref", self.ref,
+                       "--run-id", "classified-clean", "--from-report", str(report), rc=1)
+        self.assertIn("VERDICT: findings", out)
+        self.assertIn("FINDINGS: security=1", out)
+
     def test_unscoped_forge_followups_hold_with_scope_and_origin(self):
         for ref in ("current-task", "fix-login-flow"):
             with self.subTest(ref=ref):
