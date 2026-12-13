@@ -1,5 +1,9 @@
 # Orchestrator changelog
 
+## 0.83.0
+
+- Add lazy CLI parsing, an isolated hook probe, schema-1 JSON responses with bounded board pagination, and opt-in mutation replay through a shared command dispatcher.
+
 ## 0.82.4
 
 - Preserve the next ledger entry after an interrupted write.
