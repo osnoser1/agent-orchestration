@@ -391,7 +391,7 @@ def report_suite(root, budget, out, run, *, shard="1/1", missing_weight_warning=
     started = perf_counter()
     result = run(root)
     wall = perf_counter() - started
-    if os.environ.get("AO_SUITE_CI_TIMINGS") == "1":
+    if os.environ.get("AO_SUITE_CI_TIMINGS") == "1" and "timings" in result:
         out("suite-weights-json: " + json.dumps(result["timings"], sort_keys=True, separators=(",", ":")))
     cpu = result["cpu"]
     metric = result["metric"]
@@ -527,7 +527,9 @@ def suite_shard(suite, index, count):
 def run_suite(root, index, count, *, full=False):
     # A distinct interpreter includes discovery, import and shutdown costs for this shard.
     argv = [sys.executable, "-I", __file__, str(index), str(count)]
-    result = subprocess.run(argv, cwd=root, capture_output=True, text=True)
+    env = dict(os.environ)
+    env.pop("AO_SUITE_CI_TIMINGS", None)
+    result = subprocess.run(argv, cwd=root, capture_output=True, text=True, env=env)
     if result.returncode:
         if full:
             print(result.stderr, file=sys.stderr, end="")
