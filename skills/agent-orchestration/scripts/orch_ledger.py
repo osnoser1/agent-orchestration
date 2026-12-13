@@ -86,6 +86,17 @@ def _ledger_ref_key(ref):
     return _clean_ref(ref) if isinstance(ref, str) and ref.strip() else None
 
 
+@contextmanager
+def _ledger_writer(path):
+    """Start a fresh row after an interrupted append. Caller holds the ledger lock."""
+    with open(path, "a+", encoding="utf-8") as stream:
+        if stream.buffer.seek(0, os.SEEK_END):
+            stream.buffer.seek(-1, os.SEEK_END)
+            if stream.buffer.read(1) != b"\n":
+                stream.write("\n")
+        yield stream
+
+
 def _append_ledger(ledger_path, entry, dedup_keys=(), *, latest_field=None, dedup_events=None, companion=None):
     os.makedirs(os.path.dirname(os.path.abspath(ledger_path)), exist_ok=True)
     with _file_lock(os.path.realpath(ledger_path) + ".lock"):
@@ -100,7 +111,7 @@ def _append_ledger(ledger_path, entry, dedup_keys=(), *, latest_field=None, dedu
                     latest = row
             if latest is not None and latest.get(latest_field) == entry[latest_field]:
                 return False
-        with open(ledger_path, "a", encoding="utf-8") as fh:
+        with _ledger_writer(ledger_path) as fh:
             rows = (entry, companion) if companion else (entry,)
             fh.write("".join(json.dumps(row, separators=(",", ":")) + "\n" for row in rows))
     return True
@@ -170,7 +181,7 @@ def append_quota_samples(core, path, samples, now, min_minutes):
             new.append(row)
             latest[key] = now, row
         if new:
-            with open(path, "a", encoding="utf-8") as fh:
+            with _ledger_writer(path) as fh:
                 fh.writelines(json.dumps(row, separators=(",", ":")) + "\n" for row in new)
 
 
@@ -201,7 +212,7 @@ def _append_usage(ledger, entries, limit, timestamp):
             matched += used_mapping
             unknown += entry["role"] == "unknown" and "ref" not in entry
         if pending:
-            with open(ledger, "a", encoding="utf-8") as fh:
+            with _ledger_writer(ledger) as fh:
                 fh.writelines(pending)
     return len(pending), already_recorded, input_duplicates, matched, unknown, over_limit
 
@@ -406,7 +417,7 @@ def _append_quality_claims(path, rows):
         path = os.path.realpath(path)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with _file_lock(path + ".lock"):
-            with open(path, "a", encoding="utf-8") as handle:
+            with _ledger_writer(path) as handle:
                 handle.writelines(json.dumps(row, separators=(",", ":")) + "\n" for row in rows)
     except (OSError, UnicodeError):
         return _QUALITY_CLAIM_WARNING
@@ -422,7 +433,7 @@ def _append_tier_friction(ledger, pending):
                 and isinstance(row.get("thread_key"), str)}
         new = pending.keys() - seen
         if new:
-            with open(ledger, "a", encoding="utf-8") as fh:
+            with _ledger_writer(ledger) as fh:
                 fh.writelines(json.dumps(row, separators=(",", ":")) + "\n"
                               for key, row in pending.items() if key in new)
         return new
