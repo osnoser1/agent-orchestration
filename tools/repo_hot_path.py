@@ -19,7 +19,6 @@ EXCEPTIONS = {
     ("orch_selection_history", "ranking_rows", "_ledger_entries"): "legacy encoding fallback",
     ("orch_calibration_cache", "selection_fit", "Dataset"): "cached fit rebuilds on a miss or earlier cutoff",
     ("orch_capacity", "state", "_ledger_entries"): "strict capacity read, tracked in #555",
-    ("orch_capacity", "record_capacity", "_ledger_entries"): "strict read under the write lock, tracked in #555",
     ("orch_escalation", "escalate_cmd", "_ledger_entries"): "counts escalations for all roles, tracked in #555",
     ("orch_ranking", "scoped_handback_count", "_ledger_entries"): "scoped status evidence, tracked in #555",
     ("orch_review_rounds", "_finding_total", "_ledger_entries"): "strict findings read, tracked in #555",
@@ -33,7 +32,6 @@ EXCEPTIONS = {
     ("orch_tick", "_observe_tick", "_ledger_entries"): "tick reconciliation scans all roles and events",
     ("orch_calibration_report", "fit_at", "Dataset"): "offline report fits historical cutoffs",
     ("orch_calibration_report", "calibration_history_report", "Dataset"): "offline report compares fitted history",
-    ("orch_ledger_reports", "_migrate_ledger", "_ledger_archives"): "migration rewrites all segments",
     ("orch_ledger_reports", "_ledger_gaps", "_ledger_entries"): "audit needs unprojected ledger data",
     ("orch_ledger_reports", "_ledger_daily", "_ledger_entries"): "audit needs unprojected ledger data",
     ("orch_ledger_reports", "ledger_rows", "_ledger_entries"): "strict report needs original rows",
@@ -44,13 +42,9 @@ EXCEPTIONS = {
 }
 
 
-LOCKED_READERS = {"_ledger_entries", "_ledger_lines"}
+LOCKED_READERS = {"_ledger_entries", "_ledger_lines", "iter_entries", "iter_decisions", "query_ref", "query_window", "has_idempotency_key"}
 LOCKED_SCAN_DEBT = {
-    ("orch_capacity", "record_capacity", "_ledger_entries"),
     ("orch_failure", "_refusal_failure", "_ledger_entries"),
-    ("orch_ledger", "_append_ledger", "_ledger_entries"),
-    ("orch_ledger", "_append_usage", "_ledger_entries"),
-    ("orch_ledger", "_append_tier_friction", "_ledger_entries"),
 }
 
 
@@ -123,7 +117,7 @@ class _Calls(ast.NodeVisitor):
         for item in node.items:
             self.visit(item)
             call = item.context_expr
-            if isinstance(call, ast.Call) and name(call.func) in {"_file_lock", "write_lock"}:
+            if isinstance(call, ast.Call) and name(call.func) in {"_file_lock", "write_lock", "both_locks"}:
                 self.locks += 1
         for statement in node.body:
             self.visit(statement)
