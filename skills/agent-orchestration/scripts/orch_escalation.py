@@ -97,8 +97,9 @@ def _emergency_higher(core, catalog, assets, avail, now, cur_sc, exclude_model=N
             continue
         allowed, emerg = core._emergency_access(catalog, assets, m, prov, now)
         em_model = not allowed
-        nums = [(e, v) for e, v in (m.get("scores") or {}).items() if (em_model or e in emerg) and isinstance(v, (int, float)) and not isinstance(v, bool)]
-        hit = next((e for e, v in nums if v > cur_sc), "<effort>" if em_model and not nums else None)
+        blocked = core._sibling_module("orch_dispatch_candidates")._instance_blocked(core, p, set())
+        nums = [(e, v) for e, v in (m.get("scores") or {}).items() if e not in blocked and (em_model or e in emerg) and isinstance(v, (int, float)) and not isinstance(v, bool)]
+        hit = next((e for e, v in nums if v > cur_sc), "<effort>" if em_model and not nums and "efforts" not in p else None)
         if hit:
             return f"{prov}:{mid.strip()}@{hit}"
     return None

@@ -340,6 +340,9 @@ def _phase_effort(core, catalog, assets, oprefs, phase, cur, now):
     if oprefs["phase_effort"] != "on":
         return f"note: phase effort is off (preferences.orchestrator.phase_effort); stay on {here}", None
     allowed, emerg = core._emergency_access(catalog, assets, m, prov, now)
+    emerg = core._sibling_module("orch_dispatch_candidates")._instance_blocked(
+        core, core._provider_config(assets, prov), emerg,
+    )
     rated = core._rated_efforts(m, emerg, max_effort=oprefs["max_effort"]) if allowed else []
     rank, cur_sc = core.EFFORT_ORDER.get(eff, 99), core._rung_score(m, eff)
     new = eff

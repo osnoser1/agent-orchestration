@@ -1,0 +1,6 @@
+providers:
+  - id: pool-b
+    policy: spend-first
+    efforts: [low, medium, high]
+  - id: pool-c
+    policy: normal

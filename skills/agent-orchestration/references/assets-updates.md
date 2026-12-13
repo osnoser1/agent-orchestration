@@ -7,6 +7,7 @@ Automatic probes (`scripts/orch.py probe`) maintain usage percentages and reset 
 | "I cancelled X" / "X ends on `<date>`" | `policy: ending`, `renews: <date>` |
 | "X is use-it-or-lose-it" | `policy: spend-first` |
 | "I added provider Y" | add entry with discovery `id` and optional `probe:` config |
+| "the harness rejects an effort on X" | Set X’s `providers[].efforts` to its offered effort names (default: all catalog-rated efforts). Selection skips X when its offered set alone prevents reaching the tier. |
 | "stop using Z" | `policy: avoid` (or remove entry) |
 | "keep pay-per-use off" (default) | mark billed-per-token entries `pay_per_use: true`, `policy: avoid` |
 | "delegate design/taste checkpoints" / "ask me on design checkpoints" | `preferences.design_checkpoints: delegate` (or `ask`, default `ask`) |
