@@ -44,7 +44,14 @@ def review_evidence(core, evidence, report):
     return pointers
 
 
-def range_diff_pair(core, repo_dir, old, current):
+def verify_rebase(core, repo_dir, old, current, rebased_head, review_row, command_args):
+    if review_row is None:
+        rebased_head = rebased_prefix(core, repo_dir, old, current)
+    range_diff_pair(core, repo_dir, old, (current[0], rebased_head or current[1]),
+                    review_row=review_row, command_args=command_args)
+
+
+def range_diff_pair(core, repo_dir, old, current, *, review_row=None, command_args=None):
     for base, head in (old, current):
         rc, _ = core._git(repo_dir, "--no-replace-objects", "merge-base", "--is-ancestor", base, head)
         if rc:
@@ -71,6 +78,14 @@ def range_diff_pair(core, repo_dir, old, current):
         raise ValueError("restore access to both Git ranges for range-diff review")
     if not re.search(r"(?m)^ *[0-9]+: +[0-9a-f]+ [=!] +[0-9]+: +[0-9a-f]+(?: |$)", summary):
         raise ValueError("git range-diff pairs no commits between the two ranges")
+    if re.search(r"(?m)^ *-: +-+ > +[0-9]+:", summary):
+        reason = "git range-diff omits the content of unmatched new commits"
+        if review_row is None:
+            raise ValueError(reason)
+        command = core._review_fix_command(command_args, repo_dir, review_row["repo"], review_row["ref"],
+                                           review_row["base"], review_row["head"])
+        message = f"{reason}; review the full range and record with {command}"
+        raise ValueError(core._sibling_module("orch_review_plan").Advice(message, command))
 
 
 def validate_rebase_source(core, command_args, repo_dir, row):

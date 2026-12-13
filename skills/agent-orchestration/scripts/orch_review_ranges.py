@@ -172,7 +172,8 @@ def _range_diff_prerequisites(core, old, current, earlier, repo_dir, catalog, au
         if not chaining_merge and not merge_review._merge_update(core, repo_dir, old, current):
             raise ValueError("use --merge-from only when HEAD merges the reviewed head and current base")
     else:
-        core._sibling_module("orch_review_inputs").range_diff_pair(core, repo_dir, old, (current[0], rebased_head or current[1]))
+        core._sibling_module("orch_review_inputs").verify_rebase(
+            core, repo_dir, old, current, rebased_head, review_row, command_args)
     return author
 
 

@@ -453,7 +453,8 @@ class DeltaReview(ReceiptFixture, unittest.TestCase):
         self.range = ["--base", rebased_base, "--head", rebased_head]
         self.cli("scope", "--repo", str(self.checkout), "--base", rebased_base,
                  "--ref", self.ref, "--author", "pool-a:engine-a@high", "--author-role", "orchestrator")
-        self.record("rebased", rebased_head, "--rebase-from", f"{self.base}..{current}", base=rebased_base)
+        self.record("rebased", rebased_head, "--rebase-from", f"{self.base}..{current}",
+                    "--delta-from", self.git("rev-parse", "HEAD^"), base=rebased_base)
         self.assertIn("action: land now", self.land())
         self.record("late", previous, "--finding-class", "security", result="findings")
         self.assertIn('--from-report "$REVIEW_REPORT_FILE" --resolves late', self.land(rc=3))
@@ -469,7 +470,8 @@ class DeltaReview(ReceiptFixture, unittest.TestCase):
         self.range = ["--base", rebased_base, "--head", rebased]
         self.cli("scope", "--repo", str(self.checkout), "--base", rebased_base,
                  "--ref", self.ref, "--author", "pool-a:engine-a@high", "--author-role", "orchestrator")
-        self.record("rebase", rebased, "--rebase-from", f"{self.base}..{current}", base=rebased_base)
+        self.record("rebase", rebased, "--rebase-from", f"{self.base}..{current}",
+                    "--delta-from", self.git("rev-parse", "HEAD^"), base=rebased_base)
         self.record("late-source", current, "--finding-class", "security", result="findings")
         self.record("late-predecessor", original, "--finding-class", "security", result="findings")
         hold = self.land(rc=3)
@@ -486,7 +488,8 @@ class DeltaReview(ReceiptFixture, unittest.TestCase):
         equivalent_head = self.git("rev-list", "--reverse", f"{rebased_base}..{rebased_head}").splitlines()[0]
         self.cli("scope", "--repo", str(self.checkout), "--base", rebased_base,
                  "--ref", self.ref, "--author", "pool-a:engine-a@high", "--author-role", "orchestrator")
-        self.record("rebased", rebased_head, "--rebase-from", f"{self.base}..{current}", base=rebased_base)
+        self.record("rebased", rebased_head, "--rebase-from", f"{self.base}..{current}",
+                    "--delta-from", self.git("rev-parse", "HEAD^"), base=rebased_base)
         self.assertIn("action: land now", self.land())
         self.record("late-equivalent", equivalent_head, "--finding-class", "security",
                     base=rebased_base, result="findings")
@@ -549,8 +552,8 @@ class RebaseReview(ReceiptFixture, unittest.TestCase):
         super().setUp()
         self.review_limit(12)
 
-    def rebase(self, *, record_author=True):
-        base, head = behaviour.fixture_rebase(self.checkout, self.env, self.base, self.head)
+    def rebase(self, *, record_author=True, separate_fix=False):
+        base, head = behaviour.fixture_rebase(self.checkout, self.env, self.base, self.head, separate_fix=separate_fix)
         self.range = ["--base", base, "--head", head]
         if record_author:
             self.cli("scope", "--repo", str(self.checkout), "--base", base, "--ref", self.ref,
@@ -567,7 +570,7 @@ class RebaseReview(ReceiptFixture, unittest.TestCase):
 
         self.scope()
         self.review("approved", "pool-b", "engine-b")
-        self.rebase()
+        self.rebase(separate_fix=True)
         action = self.land(rc=3).splitlines()[-1]
         rebased = self.git("rev-parse", f"{self.range[3]}^")
         self.assertIn(f"git range-diff {self.base}..{self.head} {self.range[1]}..{rebased}", action)
@@ -750,7 +753,7 @@ class RebaseReview(ReceiptFixture, unittest.TestCase):
         rebased_range = self.range
         self.assertIn("action: land now", self.land())
         base, head = behaviour.fixture_rebase(self.checkout, self.env, rebased_range[1], rebased_range[3],
-                                             suffix="-again")
+                                             suffix="-again", separate_fix=False)
         self.range = ["--base", base, "--head", head]
         self.cli("scope", "--repo", str(self.checkout), "--base", base, "--ref", self.ref,
                  "--author", "pool-b:engine-b@high", "--author-role", "implementer")
@@ -784,10 +787,10 @@ class RebaseReview(ReceiptFixture, unittest.TestCase):
         self.scope()
         delta = (*review, "--head", self.head, "--result", "clean", "--delta-from", predecessor)
         self.cli("review-round", *delta, "--run-id", "verified-delta")
-        self.rebase()
+        self.rebase(separate_fix=True)
         self.assertIn("--resolves earlier-findings", self.record(rc=1))
         self.cli("review-round", *delta, "--run-id", "verified-delta", "--resolves", "earlier-findings")
-        self.record()
+        self.record("--delta-from", self.git("rev-parse", "HEAD^"))
         self.assertIn("action: land now", self.land())
 
         self.cli("review-round", *review, "--head", predecessor, "--run-id", "late-findings",
