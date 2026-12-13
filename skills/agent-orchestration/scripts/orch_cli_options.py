@@ -284,7 +284,8 @@ def _escalation_and_landing_options(core, n, p):
         p.add_argument("--to", metavar="P:M@E", help="with --approved: the approved rung")
         p.add_argument("--ledger")
     if n == "scope":
-        p.add_argument("--base", required=True, help="git ref to diff against (the merge-base with HEAD is used)")
+        p.add_argument("--base", required=True, help="git ref to diff against (the merge-base with the selected head is used)")
+        p.add_argument("--head", metavar="SHA", help="inspect a committed range instead of the working tree")
         p.add_argument("--max-files", type=int)
         p.add_argument("--max-lines", type=int)
         p.add_argument("--expect", action="extend", nargs="+", metavar="GLOB", help="paths the task should touch")
@@ -464,7 +465,7 @@ def _review_command_options(core, n, p):
         p.add_argument("--base", metavar="SHA", help="full reviewed merge-base")
         p.add_argument("--head", metavar="SHA", help="exact reviewed commit; use with --brief to print verification inputs")
         p.add_argument("--delta-from", metavar="SHA", help="previous head with a round already recorded on this base")
-        p.add_argument("--rebase-from", metavar="SHA|BASE..HEAD", help="previous range for a range-diff review")
+        p.add_argument("--rebase-from", metavar="SHA|BASE..HEAD", help="previous range for a range-diff review (combine with --delta-from REBASED_SHA to review a fix on top)")
         p.add_argument("--merge-from", metavar="SHA|BASE..HEAD", help="previous range for a merge resolution review")
         p.add_argument("--resolves", action="append", default=[], metavar="RUN_ID", help="verified earlier findings (repeatable, same run ID adds resolutions)")
         p.add_argument("--evidence", action="append", default=[], metavar="RESULT", help="command result label or URL (repeatable)")

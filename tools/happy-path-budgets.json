@@ -1,6 +1,8 @@
 {
   "default": 1,
   "overrides": {
+    "prepare-rebase-fix-review": 3,
+    "land-rebase-with-reviewed-fix": 2,
     "retry-friction": 2,
     "chain-automatic-merges": 3,
     "text-only-delta": 3,
@@ -18,6 +20,8 @@
     "retro-critical-filing-dispatch": 3
   },
   "notes": {
+    "prepare-rebase-fix-review": "Records both scopes from Git objects and the original review before the combined report.",
+    "land-rebase-with-reviewed-fix": "Records the combined report and checks landing in two commands.",
     "budgeted-board": "Requests one schema-1 board page with the default byte budget.",
     "retry-friction": "Logs one friction row and checks that replay leaves the ledger at one row.",
     "chain-automatic-merges": "Counts one initial review and a landing check after each of two automatic base merges.",

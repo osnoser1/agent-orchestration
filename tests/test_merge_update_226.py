@@ -10,7 +10,7 @@ import unittest
 from tests._isolation import isolate_module, run_orch
 from tests.test_land_receipts import ReceiptFixture, SKILL
 from tests._orch_test_support import orch
-import orch_review_ranges
+import orch_review_inputs
 
 setUpModule = isolate_module
 
@@ -248,14 +248,13 @@ class MergeUpdate(ReceiptFixture, unittest.TestCase):
         later = self.git("rev-parse", "HEAD")
         self.range = ["--base", base, "--head", later]
         action = self.land(risk="low", rc=3).splitlines()[-1]
-        self.assertIn(f"switch --detach {merge}", action)
+        self.assertIn(f"scope --repo {self.checkout} --base {base} --head {merge}", action)
         self.assertIn(f"--head {merge} --merge-from {self.base}..{old}", action)
         self.assertIn(f"--head {later} --delta-from {merge}", action)
-        self.git("checkout", "-q", "--detach", merge)
-        self.cli("scope", "--repo", str(self.checkout), "--base", base, "--ref", self.ref,
+        self.cli("scope", "--repo", str(self.checkout), "--base", base, "--head", merge, "--ref", self.ref,
                  "--author", "pool-a:engine-a@high", "--author-role", "orchestrator")
         self.record("merge-review", merge, "--merge-from", f"{self.base}..{old}", base=base)
-        self.git("checkout", "-q", "--detach", later)
+        self.assertEqual(self.git("rev-parse", "HEAD"), later)
         self.record("delta-review", later, "--delta-from", merge, base=base)
         self.cli("scope", "--repo", str(self.checkout), "--base", base, "--ref", self.ref,
                  "--author", "pool-a:engine-a@high", "--author-role", "orchestrator")
@@ -437,7 +436,8 @@ class MergeUpdate(ReceiptFixture, unittest.TestCase):
         self.git("cherry-pick", original)
         updated = self.git("rev-parse", "HEAD")
         out = self.record("rebased", updated, "--rebase-from", f"{declared}..{merged}", base=target, rc=1)
-        self.assertIn(f"action: record a clean cross-family review of {declared}..{merged}", out)
+        self.assertIn(f"{declared} is not an ancestor of {merged}; review the full range", out)
+        self.assertIn(f"--base {target} --head {updated}", out)
         self.assertIn("orch.py review-round", out)
         for suggestion in (" land-check", " push", " merge --", "resolve all findings"):
             self.assertNotIn(suggestion, out)
@@ -550,7 +550,7 @@ class MergeUpdate(ReceiptFixture, unittest.TestCase):
     def test_rebase_evidence_cannot_hide_unpaired_merge(self):
         old, base, head = self.merge_update(True)
         with self.assertRaisesRegex(ValueError, "merge"):
-            orch_review_ranges._range_diff_pair(orch, str(self.checkout), (self.base, old), (base, head))
+            orch_review_inputs.range_diff_pair(orch, str(self.checkout), (self.base, old), (base, head))
 
     def test_conflict_resolution_needs_review_bound_to_merge(self):
         self.scope()

@@ -267,7 +267,12 @@ def _same_reviewed_patch(core, root, final, base, head):
 def _record_cap_rebase(core, a, root, repo, ref, final, base, head):
     cmd = core._rebase_review_command(a, root, repo, ref, _reviewed_range(final), base, head,
                                       {"model": final["implementer"]})
-    return "verify the unchanged patch with git range-diff, then record with " + cmd
+    scope = core._sibling_module("orch_scope")._committed_scope_command
+    old = scope(core, a, root, ref, *_reviewed_range(final), author="OLD_AUTHOR")
+    new = scope(core, a, root, ref, base, head, author="REBASED_AUTHOR")
+    old_range = "..".join(_reviewed_range(final))
+    return (f"record any missing scope with {old} and {new}; verify the unchanged patch with "
+            f"git range-diff {old_range} {base}..{head}, then record with {cmd}")
 
 
 def updated_range_action(core, a, root, repo, ref, final, base, head):
@@ -290,6 +295,9 @@ def check_cap_rebase(core, a, row, final, rounds, root):
         if row["result"] == "clean":
             row["cap_decision"] = "land"
             return
+        close = close_cap_command(core, a, ref, repo, root)
+        raise ValueError(f"verification of an unchanged patch requires a clean result; "
+                         f"if the review reported findings, run {close}")
     if base and head and head != final["head"]:
         raise ValueError(updated_range_action(core, a, root, repo, ref, final, base, head))
     raise ValueError("run " + cap_command(core, a, ref, repo, root))
@@ -331,7 +339,8 @@ def rebase_stale_action(core, a, root, repo, ref, final, tip):
     command = core.shlex.join((*git, "rebase", "--onto", tip, final["base"]))
     review = _record_cap_rebase(core, a, root, repo, ref, final, tip, "$REVIEW_HEAD")
     review = review.replace("'$REVIEW_HEAD'", '"$REVIEW_HEAD"')
-    return f'run test "$({check})" = {final["head"]} && {command}, set REVIEW_HEAD to the rebased head, and {review}'
+    review = review.replace('..$REVIEW_HEAD,', '.."$REVIEW_HEAD",')
+    return f'run test "$({check})" = {final["head"]} && {command} && REVIEW_HEAD="$({check})"; then {review}'
 
 
 def exhausted_escalation_action(core, a, ref, repo, options):

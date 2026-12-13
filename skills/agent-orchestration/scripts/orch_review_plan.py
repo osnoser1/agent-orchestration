@@ -19,21 +19,6 @@ def full_advice(core, a, root, repo, ref, base, head, message):
     return Advice(message, core._review_fix_command(a, root, repo, ref, base, head))
 
 
-def scope_advice(core, a, root, repo, ref, old, current, needed, message, *, merge):
-    full = full_advice(core, a, root, repo, ref, *current, message)
-    if (not core._opt_bool(a, "plan") or (needed.base, needed.head) != current
-            or core._review_commit(root, "HEAD") != needed.head):
-        return full
-    if not merge:
-        try:
-            core._review_ranges._range_diff_pair(core, root, old, current)
-        except ValueError:
-            return full
-    command = core._orch_command(a, "scope", "--repo", root, "--base", needed.base, "--ref", ref,
-                                 preserve=("assets", "catalog", "ledger"))
-    return Advice(message, command + ' --author "$AUTHOR" --author-role "$AUTHOR_ROLE"', replan=True)
-
-
 class _PlanGate:
     def __init__(self, core, a):
         ap = core._opt_str(a, "assets") or core.def_assets()

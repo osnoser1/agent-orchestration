@@ -456,7 +456,7 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
             return None
         return core._rebase_review_command(a, repo_dir, repo, ref, (row["old_base"], row["old_head"]),
                                            row["base"], row["head"], {"model": row["implementer"]},
-                                           merge=row.get("scope") == "merge-resolution")
+                                           merge=row.get("scope") == "merge-resolution", delta=row.get("delta_from"))
 
     rebase_errors = {}
     chain = {}
@@ -650,14 +650,14 @@ def _gitlink_is_high_risk(core, path, globs, sources):
     return False
 
 
-def _qualifying_review(core, rows, ready, catalog, author, author_family, *, same_family_range=None, verified_merges=False):
+def _qualifying_review(core, rows, ready, catalog, author, author_family, *, same_family_range=None, verified_transitions=False):
     # Findings can establish coverage. _landing_review checks their resolution before a delta is ready.
     reviewed, selected = set(), None
     ready_ids = {id(row) for row in ready}
     for row in rows:
         delta, pointers = row.get("delta_from"), row.get("evidence")
         examined = row.get("base"), row.get("head")
-        if verified_merges and row.get("scope") == "merge-resolution" and row.get("result") == "clean":
+        if verified_transitions and row.get("scope") == "merge-resolution" and row.get("result") == "clean":
             # Range-diff verification uses the author of the merge, who may differ from the delta's author.
             reviewed.add(examined)
         family = core._receipt_family(catalog, row)
@@ -670,7 +670,8 @@ def _qualifying_review(core, rows, ready, catalog, author, author_family, *, sam
                 or not isinstance(pointers, list) or not all(core._review_pointer(p) for p in pointers)
                 or (row.get("report") is not None and not core._review_report(row["report"]))
                 or not (pointers or row.get("report")) or not core._review_row_shape(row) or not row.get("base")
-                or (delta is not None and (delta == row["head"] or (row["base"], delta) not in reviewed))):
+                or (delta is not None and not (verified_transitions and row.get("scope") == "range-diff")
+                    and (delta == row["head"] or (row["base"], delta) not in reviewed))):
             continue
         if row.get("result") in core.REVIEW_RESULTS:
             reviewed.add(examined)
@@ -698,7 +699,7 @@ def _landing_receipt(core, a, repo, ref, path, aliases, catalog, assets, options
     allow_same_family = not (required and (options["scoped_cross_family_requirement"] is True
                                           or (explicit_cross_family and not only_author_family)))
     qualifying = _qualifying_review(core, rows, ready, catalog, author, author_family,
-                                   same_family_range=reviewed if allow_same_family else None, verified_merges=True)
+                                   same_family_range=reviewed if allow_same_family else None, verified_transitions=True)
     if qualifying:
         relation = core._review_relation(author_family, qualifying["family"])
         label = f"{relation} {author_family} -> {qualifying['family']}" if available is None else relation

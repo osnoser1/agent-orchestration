@@ -195,7 +195,7 @@ def _contained_fix_qualifier(core, catalog, author_for, allow_same_family, autho
         if not family or author.get("role") not in ("implementer", "orchestrator"):
             return False
         return core._qualifying_review(
-            reviewed, (row,), models, author, family, verified_merges=True,
+            reviewed, (row,), models, author, family, verified_transitions=True,
             same_family_range=examined if allow_same_family is None or allow_same_family(family) else None,
         )
 
@@ -273,7 +273,7 @@ def _landing_delta_reviews(core, rows, matching, options, rebase_errors, *, reco
         if not delta or core._review_outcome(row, n, options) not in ("clean", "nonblocking"):
             eligible.append((n, row))
             continue
-        if not _has_delta_predecessor(rows, n, row, rebase_errors):
+        if row.get("scope") != "range-diff" and not _has_delta_predecessor(rows, n, row, rebase_errors):
             pending = n, row, None
             continue
         # Include findings from concurrent reviews recorded after this delta.

@@ -7,8 +7,8 @@ import subprocess
 
 
 def _review_range(core, a, repo_dir):
-    if sum(value is not None for value in (a.rebase_from, a.merge_from, a.delta_from)) > 1:
-        raise ValueError("choose one of --rebase-from, --merge-from or --delta-from")
+    if a.merge_from is not None and (a.rebase_from is not None or a.delta_from is not None):
+        raise ValueError("use --merge-from without --rebase-from or --delta-from")
     if a.base is None:
         if a.rebase_from is not None or a.merge_from is not None or a.delta_from or a.evidence or a.dirty:
             raise ValueError("pass --base SHA and --head SHA for range evidence")
@@ -60,18 +60,16 @@ def _review_patch_id(core, root, base, head):
 
 
 class _RangeDiffScopeNeeded(ValueError):
-    def __init__(self, base, head, description):
-        super().__init__(f"record scope --base {base} --author P:M@E --author-role ROLE --ref ITEM "
-                         f"at {head} for the {description} range")
+    def __init__(self, base, head):
         self.base = base
         self.head = head
 
 
-def _range_diff_author(core, author_for, catalog, base, head, description):
+def _range_diff_author(core, author_for, catalog, base, head):
     author = author_for(base, head)
     family = core._receipt_family(catalog, author)
     if not family or author.get("role") not in ("implementer", "orchestrator"):
-        raise _RangeDiffScopeNeeded(base, head, description)
+        raise _RangeDiffScopeNeeded(base, head)
     return author, family
 
 
@@ -80,35 +78,6 @@ def _range_diff_catalog(core, path, assets_path):
         return core.load_catalog_with_local(path, assets_path)
     except (OSError, UnicodeError) as exc:
         raise ValueError("pass a readable --catalog for range-diff evidence") from exc
-
-
-def _range_diff_pair(core, repo_dir, old, current):
-    for base, head in (old, current):
-        rc, _ = core._git(repo_dir, "--no-replace-objects", "merge-base", "--is-ancestor", base, head)
-        if rc:
-            raise ValueError("use ranges whose bases are ancestors of their heads for range-diff review")
-    rc, _ = core._git(repo_dir, "--no-replace-objects", "merge-base", old[0], current[0])
-    if rc:
-        raise ValueError("use ranges with shared base history for range-diff review")
-    merge_sets = []
-    for bounds in (old, current):
-        rc, merges = core._git(repo_dir, "--no-replace-objects", "rev-list", "--merges", "..".join(bounds))
-        if rc:
-            raise ValueError("restore access to both Git ranges for range-diff review")
-        merge_sets.append(set(merges.splitlines()))
-    if merge_sets[0] != merge_sets[1]:
-        raise ValueError(f"review unpaired merge commits with a full review: orch.py review-round --base {current[0]} "
-                         f"--head {current[1]} --ref ITEM --run-id RUN --result RESULT --evidence LABEL")
-    try:
-        rc, summary = core._git(repo_dir, "--no-replace-objects", "range-diff", "--no-color", "--no-notes",
-                           "--no-ext-diff", "--no-textconv", "--no-patch", "--abbrev=12",
-                           "..".join(old), "..".join(current))
-    except UnicodeError as exc:
-        raise ValueError("range-diff summary is unreadable") from exc
-    if rc:
-        raise ValueError("restore access to both Git ranges for range-diff review")
-    if not re.search(r"(?m)^ *[0-9]+: +[0-9a-f]+ [=!] +[0-9]+: +[0-9a-f]+(?: |$)", summary):
-        raise ValueError("git range-diff pairs no commits between the two ranges")
 
 
 def _merge_source_reviews(core, repo_dir, old, earlier, old_reviews, prefix_heads, options, command_args, qualify_fix):
@@ -146,7 +115,7 @@ def _missing_source_review(core, command_args, repo_dir, old, options, *, merge=
 
 
 def _range_diff_prerequisites(core, old, current, earlier, repo_dir, catalog, author_for, options, *, merge=False,
-                              allow_same_family=None, implementer_runs=(), command_args=None, review_row=None):
+                              allow_same_family=None, implementer_runs=(), command_args=None, review_row=None, rebased_head=None):
     merge_review = core._sibling_module("orch_merge_review")
     chaining_merge = merge and options.get("chain_automatic_merges")
     if (old[0] == old[1] or current[0] == current[1] or old[1] == current[1]
@@ -182,7 +151,7 @@ def _range_diff_prerequisites(core, old, current, earlier, repo_dir, catalog, au
         raise _missing_source_review(core, command_args, repo_dir, old, options, merge=merge)
     flag = "--merge-from" if merge else "--rebase-from"
     reviewed = (chain["review_base"], chain["review_head"]) if "review_run" in chain else old
-    old_author, old_family = _range_diff_author(core, author_for, catalog, *reviewed, "previously reviewed")
+    old_author, old_family = _range_diff_author(core, author_for, catalog, *reviewed)
     if merge:
         unresolved = _merge_source_reviews(core, repo_dir, old, earlier, old_reviews, prefix_heads, options,
                                            command_args, qualify_fix)
@@ -190,7 +159,7 @@ def _range_diff_prerequisites(core, old, current, earlier, repo_dir, catalog, au
     qualifying = [prior for prior in ready if prior.get("run_id") not in implementer_runs]
     same_family = allow_same_family is None or allow_same_family(old_family)
     if not core._qualifying_review([prior for _, prior in earlier], qualifying, catalog, old_author, old_family,
-                                   same_family_range=reviewed if same_family else None, verified_merges=True):
+                                   same_family_range=reviewed if same_family else None, verified_transitions=True):
         accepted = "independent" if same_family else f"cross-family outside {old_family}"
         accepted = accepted if merge else f"clean {accepted}"
         args = ["--repo-dir", repo_dir, "--ref", (old_reviews or earlier)[0][1].get("ref", "ITEM"),
@@ -198,38 +167,52 @@ def _range_diff_prerequisites(core, old, current, earlier, repo_dir, catalog, au
         command = core._orch_command(command_args, "review-round", *args, preserve=("assets", "catalog", "ledger"))
         command += ' --run-id "$REVIEW_RUN_ID" --reviewer "$REVIEWER" --from-report "$REVIEW_REPORT_FILE" --evidence "$REVIEW_EVIDENCE"'
         raise ValueError(f"record a {accepted} review of {old[0]}..{old[1]} before using {flag}: {command}")
-    author = _range_diff_author(core, author_for, catalog, *current, "updated" if merge else "rebased")
+    author = _range_diff_author(core, author_for, catalog, *current)
     if merge:
         if not chaining_merge and not merge_review._merge_update(core, repo_dir, old, current):
             raise ValueError("use --merge-from only when HEAD merges the reviewed head and current base")
     else:
-        _range_diff_pair(core, repo_dir, old, current)
+        core._sibling_module("orch_review_inputs").range_diff_pair(core, repo_dir, old, (current[0], rebased_head or current[1]))
     return author
 
 
 def _range_diff_retry(core, row, repo_dir, command_args=None):
-    flag = "--merge-from" if row.get("scope") == "merge-resolution" else "--rebase-from"
-    args = ["--repo-dir", repo_dir, "--ref", row.get("ref", "ITEM"),
-            "--base", row["base"], "--head", row["head"], flag,
-            f"{row['old_base']}..{row['old_head']}", "--implementer", row.get("implementer", "MODEL")]
-    return core._orch_command(command_args, "review-round", *args, preserve=("assets", "catalog", "ledger")) + ' --run-id "$REVIEW_RUN_ID" --reviewer "$REVIEWER" --result "$REVIEW_RESULT" --evidence "$REVIEW_EVIDENCE"'
+    author = {"model": row["implementer"]} if row.get("implementer") else None
+    return _rebase_review_command(
+        core, command_args, repo_dir, row["repo"], row["ref"], (row["old_base"], row["old_head"]),
+        row["base"], row["head"], author, merge=row.get("scope") == "merge-resolution",
+        delta=row.get("delta_from"),
+    )
 
 
 def _check_range_diff(core, row, earlier, repo_dir, catalog, author_for, options, *,
                       allow_same_family=None, implementer_runs=(), retry_command=None, command_args=None):
-    if row.get("resolves"):
+    if row.get("resolves") and not row.get("delta_from"):
         raise ValueError("use --resolves with a full review or same-base delta that verifies the fixes")
+    old = row.get("old_base"), row.get("old_head")
+    current = row.get("base"), row.get("head")
+    delta = row.get("delta_from")
+    if row.get("scope") == "range-diff":
+        core._sibling_module("orch_review_inputs").validate_rebase_source(core, command_args, repo_dir, row)
     if not core._review_row_shape(row) or row.get("dirty") is not False:
         raise ValueError("record range-diff evidence on distinct committed ranges from a clean tree")
     if row.get("result") not in core.REVIEW_RESULTS or row.get("role") != "reviewer":
         raise ValueError("record the range-diff with the independent reviewer's result")
-    old = row["old_base"], row["old_head"]
-    current = row["base"], row["head"]
+    if delta and (delta == current[0] or not core._review_deltas._linear_delta(core, repo_dir, delta, current[1])):
+        command = _review_fix_command(core, command_args, repo_dir, row["repo"], row["ref"], *current)
+        message = f"pass a rebased head followed by a linear delta with --delta-from, or review the full range and record with {command}"
+        raise ValueError(core._sibling_module("orch_review_plan").Advice(message, command))
     models = catalog()
-    author, family = _range_diff_prerequisites(core, old, current, earlier, repo_dir, models, author_for, options,
-                                               merge=row.get("scope") == "merge-resolution",
-                                               allow_same_family=allow_same_family, implementer_runs=implementer_runs,
-                                               command_args=command_args, review_row=row)
+    try:
+        author, family = _range_diff_prerequisites(
+            core, old, current, earlier, repo_dir, models, author_for, options,
+            merge=row.get("scope") == "merge-resolution", allow_same_family=allow_same_family,
+            implementer_runs=implementer_runs, command_args=command_args, review_row=row, rebased_head=delta,
+        )
+    except _RangeDiffScopeNeeded as exc:
+        scope = core._sibling_module("orch_scope")._committed_scope_command(core, command_args, repo_dir, row["ref"], exc.base, exc.head)
+        retry = retry_command or _range_diff_retry(core, row, repo_dir, command_args)
+        raise ValueError(f"record scope for {exc.base}..{exc.head} with {scope}; then record with {retry}") from exc
     if row.get("implementer") != author["model"] or row.get("author_family") != family:
         raise ValueError(f"pass --implementer {author['model']} from the rebased range's scope receipt")
     same_family = allow_same_family is None or allow_same_family(family)
@@ -238,7 +221,7 @@ def _check_range_diff(core, row, earlier, repo_dir, catalog, author_for, options
         raise ValueError(f"review run {row['run_id']} is an implementer run; use a distinct reviewer run: "
                          f"{retry}")
     if not core._qualifying_review([row], [row], models, author, family,
-                                   same_family_range=current if same_family else None):
+                                   same_family_range=current if same_family else None, verified_transitions=True):
         accepted = "an independent reviewer" if same_family else f"a cross-family reviewer outside {family}"
         raise ValueError(f"range-diff {current[0]}..{current[1]} requires {accepted}; record with "
                          f"{retry}")
@@ -255,7 +238,7 @@ def _check_review_range_keys(core, row):
 def _checked_range_diffs(core, rows, repo_dir, catalog, author_for, options, *,
                          allow_same_family=None, implementer_runs=(), retry_for_row=None, command_args=None):
     verified, errors = [], {}
-    rejected_ranges, verified_ranges, merge_coverage = set(), set(), set()
+    rejected_ranges, verified_ranges, linear_coverage = set(), set(), set()
     for n, row in enumerate(rows, 1):
         _check_review_range_keys(core, row)
         examined = row.get("base"), row.get("head")
@@ -264,23 +247,23 @@ def _checked_range_diffs(core, rows, repo_dir, catalog, author_for, options, *,
                 _check_range_diff(core, row, verified, repo_dir, catalog, author_for, options,
                                   allow_same_family=allow_same_family, implementer_runs=implementer_runs,
                                   retry_command=retry_for_row(row) if retry_for_row else None, command_args=command_args)
-                if row["scope"] == "merge-resolution":
-                    merge_coverage.add(examined)
+                if row["scope"] == "merge-resolution" or row.get("delta_from"):
+                    linear_coverage.add(examined)
             elif (delta := row.get("delta_from")):
                 predecessor = examined[0], delta
                 if predecessor in rejected_ranges and predecessor not in verified_ranges:
                     full = _review_fix_command(core, command_args, repo_dir, row["repo"], row["ref"], *examined)
                     raise ValueError("repair the range-diff evidence used by this delta "
                                      f"or review the full range and record with {full}")
-                if predecessor in merge_coverage:
+                if predecessor in linear_coverage:
                     if not core._review_deltas._linear_delta(core, repo_dir, delta, row["head"]):
                         full = _review_fix_command(core, command_args, repo_dir, row["repo"], row["ref"], *examined)
-                        raise ValueError(f"cannot verify {delta}..{row['head']} as a linear delta after the reviewed merge; "
+                        raise ValueError(f"cannot verify {delta}..{row['head']} as a linear delta from its reviewed predecessor; "
                                          f"review the full range and record with {full}")
                     if row.get("dirty") is False:
-                        merge_coverage.add(examined)
+                        linear_coverage.add(examined)
         except ValueError as exc:
-            errors[n] = str(exc)
+            errors[n] = exc.args[0] if exc.args and isinstance(exc.args[0], str) else str(exc)
             if row.get("dirty") is False and all(isinstance(sha, str) for sha in examined):
                 rejected_ranges.add(examined)
             continue
@@ -290,10 +273,14 @@ def _checked_range_diffs(core, rows, repo_dir, catalog, author_for, options, *,
     return verified, errors
 
 
-def _rebase_review_command(core, a, repo_dir, repo, ref, old, base, head, author, *, merge=False):
+def _rebase_review_command(core, a, repo_dir, repo, ref, old, base, head, author, *, merge=False, delta=None):
     args = ["--repo-dir", repo_dir, "--repo", repo, "--ref", ref,
             "--base", base, "--head", head, "--merge-from" if merge else "--rebase-from", "..".join(old)]
-    dynamic = ' --run-id "$REVIEW_RUN_ID" --reviewer "$REVIEWER" --result "$REVIEW_RESULT" --evidence "$REVIEW_EVIDENCE"'
+    result = '--result "$REVIEW_RESULT"'
+    if delta:
+        args.extend(("--delta-from", delta))
+        result = '--from-report "$REVIEW_REPORT_FILE"'
+    dynamic = f' --run-id "$REVIEW_RUN_ID" --reviewer "$REVIEWER" {result} --evidence "$REVIEW_EVIDENCE"'
     if author:
         args.extend(("--implementer", author["model"]))
     else:
@@ -484,7 +471,8 @@ def _inherited_delta_findings(core, bound, groups, rebase_errors, matches_range,
             if row.get("run_id") not in resolved and core._review_outcome(row, n, options) not in ("clean", "nonblocking")]
 
 
-def _review_fix_command(core, a, repo_dir, repo, ref, base=None, head=None, *, delta=None, resolves=(), amend=None):
+def _review_fix_command(core, a, repo_dir, repo, ref, base=None, head=None, *, delta=None, rebase=None,
+                        resolves=(), amend=None):
     args = ["--repo-dir", repo_dir, "--repo", repo, "--ref", ref]
     if amend:
         args.extend(("--run-id", amend))
@@ -495,6 +483,8 @@ def _review_fix_command(core, a, repo_dir, repo, ref, base=None, head=None, *, d
             args.extend(("--head", head))
         if delta:
             args.extend(("--delta-from", delta))
+        if rebase:
+            args.extend(("--rebase-from", "..".join(rebase)))
     command = core._orch_command(a, "review-round", *args, preserve=("assets", "catalog", "ledger"))
     if not amend:
         if not base:
@@ -516,6 +506,12 @@ def _text_only_delta(core, repo_dir, paths, examined, target):
     return (prior != current
             and core._git(repo_dir, "--no-replace-objects", "merge-base", "--is-ancestor", prior, current)[0] == 0
             and not core._review_deltas._non_text_delta(core, repo_dir, prior, current, paths))
+
+
+def _report_text_only_ranges(core, text_ranges, base, head):
+    for line in core._capped([f"review evidence: text-only delta {old_base}..{old_head} -> {base}..{head}"
+                              for old_base, old_head in sorted(text_ranges)]):
+        print(line)
 
 
 def _landing_review(core, a, repo_dir, rows, options, *, allow_empty=False, local_tip=None, local_remote=None,
@@ -631,9 +627,7 @@ def _review_target(core, a, repo_dir, numbered, options, base, head, *, rebase_e
             raise ValueError("repair the malformed review evidence on the previously reviewed range")
         equivalent_ranges = set()
     else:
-        for line in core._capped([f"review evidence: text-only delta {old_base}..{old_head} -> {base}..{head}"
-                                  for old_base, old_head in sorted(text_ranges)]):
-            print(line)
+        _report_text_only_ranges(core, text_ranges, base, head)
     return _landing_matched_review(
         core, a, repo_dir, numbered, options, local_tip, local_remote, rebase_errors, repo, fixed_repo, ref, rebase_author,
         bound, base, head, matches_range, covers_range, matching, exact, equivalent_ranges, last_range, invalid_match,
@@ -676,8 +670,9 @@ def _delta_review_action(core, a, repo_dir, repo, ref, bound, n, row, runs):
     if runs is None:
         command = _review_fix_command(core, a, repo_dir, repo, ref, row["base"], row["head"])
         return core._sibling_module("orch_review_plan").Advice(f"restore the review of {delta} or review the full range and record with {command}", command)
+    rebase = (row["old_base"], row["old_head"]) if row.get("scope") == "range-diff" else None
     command = _review_fix_command(core, a, repo_dir, repo, ref, row["base"], row["head"],
-                                  delta=delta, resolves=runs)
+                                  delta=delta, rebase=rebase, resolves=runs)
     action = f"re-review {delta}..{row['head']} for {', '.join(runs)} and record with {command}"
     missing = sorted(set(runs).difference(row.get("resolves", ())))
     if row.get("result") == "clean" and row.get("run_id") and not row.get("_implementer_run"):
@@ -723,8 +718,8 @@ def _landing_matched_review(
                                              for key in ("old_base", "old_head", "implementer")):
             command = _rebase_review_command(core, a, repo_dir, repo, ref, (row["old_base"], row["old_head"]),
                                               base, head, {"model": row["implementer"]},
-                                              merge=row.get("scope") == "merge-resolution")
-            raise ValueError(f"{error}; record with {command}")
+                                              merge=row.get("scope") == "merge-resolution", delta=row.get("delta_from"))
+            raise ValueError(core._sibling_module("orch_review_plan").Advice(f"{error}; record with {command}", command))
         raise ValueError(f"re-review the full range {base}..{head}; {error}")
     if not bound:
         if fixed_repo:
@@ -777,12 +772,15 @@ def _landing_stale_review(core, a, repo_dir, numbered, options, rebase_errors, r
         try:
             author = rebase_author(last_range, (base, head), earlier, merge=merge)
         except _RangeDiffScopeNeeded as exc:
-            kind = "merge resolution" if merge else "range-diff"
-            message = f"re-review the full range {base}..{head}, or {exc} to enable a {kind} review"
-            raise ValueError(core._sibling_module("orch_review_plan").scope_advice(
-                core, a, repo_dir, repo, ref, last_range, (base, head), exc, message, merge=merge)) from exc
+            scope = core._sibling_module("orch_scope")._committed_scope_command(core, a, repo_dir, ref, exc.base, exc.head)
+            full = _review_fix_command(core, a, repo_dir, repo, ref, base, head)
+            kind = "previously reviewed range" if (exc.base, exc.head) == last_range else "new range"
+            message = (f"re-review the full range {base}..{head} with {full}, "
+                       f"or record scope for the {kind} with {scope} and rerun land-check")
+            raise ValueError(core._sibling_module("orch_review_plan").Advice(message, scope, replan=True)) from exc
         except ValueError as exc:
-            raise ValueError(core._sibling_module("orch_review_plan").full_advice(core, a, repo_dir, repo, ref, base, head, f"re-review the full range {base}..{head}; {exc}")) from exc
+            full = _review_fix_command(core, a, repo_dir, repo, ref, base, head)
+            raise ValueError(core._sibling_module("orch_review_plan").Advice(f"re-review the full range {base}..{head} with {full}; range-diff unavailable: {exc}", full)) from exc
         command = _rebase_review_command(core, a, repo_dir, repo, ref, last_range, base, head, author, merge=merge)
         if merge:
             rc, version = core._git(repo_dir, "--version")
@@ -792,9 +790,10 @@ def _landing_stale_review(core, a, repo_dir, numbered, options, rebase_errors, r
             if tuple(map(int, parsed.groups())) < (2, 36):
                 raise ValueError("upgrade Git to version 2.36 or newer to review the merge resolution; landing remains held")
             show = core.shlex.join(("git", "--no-replace-objects", "show", *merge_review._REMERGE_FLAGS, head, "--"))
-            raise ValueError(core._sibling_module("orch_review_plan").Advice(f"review the merge resolution with {show}; record with {command}", show, command))
-        show = f"git range-diff {last_range[0]}..{last_range[1]} {base}..{head}"
-        raise ValueError(core._sibling_module("orch_review_plan").Advice(f"re-review the changed patch with {show}; record with {command}",
-                                 core.shlex.join(("git", "-C", repo_dir, "range-diff", "..".join(last_range), f"{base}..{head}")), command))
+            planned_show = core.shlex.join(("git", "-C", repo_dir, "--no-replace-objects", "show", *merge_review._REMERGE_FLAGS, head, "--"))
+            raise ValueError(core._sibling_module("orch_review_plan").Advice(f"review the merge resolution with {show}; record with {command}", planned_show, command))
+        raise ValueError(core._sibling_module("orch_review_inputs").rebase_review_action(
+            core, a, repo_dir, repo, ref, last_range, (base, head), author, command,
+        ))
     print("review evidence: stale for the current range")
     raise ValueError(core._sibling_module("orch_review_plan").full_advice(core, a, repo_dir, repo, ref, base, head, f"re-review the full range {base}..{head}"))

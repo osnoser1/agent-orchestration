@@ -42,3 +42,91 @@ def review_evidence(core, evidence, report):
             raise ValueError(f"--evidence{position}{display}: {reason}; replace with --evidence {slug} "
                              "and rerun review-round")
     return pointers
+
+
+def range_diff_pair(core, repo_dir, old, current):
+    for base, head in (old, current):
+        rc, _ = core._git(repo_dir, "--no-replace-objects", "merge-base", "--is-ancestor", base, head)
+        if rc:
+            raise ValueError("use ranges whose bases are ancestors of their heads for range-diff review")
+    rc, _ = core._git(repo_dir, "--no-replace-objects", "merge-base", old[0], current[0])
+    if rc:
+        raise ValueError("use ranges with shared base history for range-diff review")
+    merge_sets = []
+    for bounds in (old, current):
+        rc, merges = core._git(repo_dir, "--no-replace-objects", "rev-list", "--merges", "..".join(bounds))
+        if rc:
+            raise ValueError("restore access to both Git ranges for range-diff review")
+        merge_sets.append(set(merges.splitlines()))
+    if merge_sets[0] != merge_sets[1]:
+        raise ValueError(f"review unpaired merge commits with a full review: orch.py review-round --base {current[0]} "
+                         f"--head {current[1]} --ref ITEM --run-id RUN --result RESULT --evidence LABEL")
+    try:
+        rc, summary = core._git(repo_dir, "--no-replace-objects", "range-diff", "--no-color", "--no-notes",
+                           "--no-ext-diff", "--no-textconv", "--no-patch", "--abbrev=12",
+                           "..".join(old), "..".join(current))
+    except UnicodeError as exc:
+        raise ValueError("range-diff summary is unreadable") from exc
+    if rc:
+        raise ValueError("restore access to both Git ranges for range-diff review")
+    if not re.search(r"(?m)^ *[0-9]+: +[0-9a-f]+ [=!] +[0-9]+: +[0-9a-f]+(?: |$)", summary):
+        raise ValueError("git range-diff pairs no commits between the two ranges")
+
+
+def validate_rebase_source(core, command_args, repo_dir, row):
+    old = row.get("old_base"), row.get("old_head")
+    current = row.get("base"), row.get("head")
+    delta = row.get("delta_from")
+    if not all(current) or not all(core._review_commit(repo_dir, sha) for sha in old):
+        return
+    rc, corrected = core._git(repo_dir, "--no-replace-objects", "merge-base", *old)
+    corrected = corrected.strip()
+    if corrected == old[0]:
+        return
+    reason = f"{old[0]} is not an ancestor of {old[1]}"
+    if rc == 0 and corrected not in (old[1], current[0]):
+        try:
+            range_diff_pair(core, repo_dir, (corrected, old[1]), (current[0], delta or current[1]))
+        except ValueError:
+            pass
+        else:
+            author = {"model": row["implementer"]} if row.get("implementer") else None
+            command = core._rebase_review_command(command_args, repo_dir, row["repo"], row["ref"],
+                                                   (corrected, old[1]), *current, author, delta=delta)
+            raise ValueError(core._sibling_module("orch_review_plan").Advice(f"{reason}; rerun with {command}", command))
+    command = core._review_fix_command(command_args, repo_dir, row["repo"], row["ref"], *current)
+    raise ValueError(core._sibling_module("orch_review_plan").Advice(f"{reason}; review the full range and record with {command}", command))
+
+
+def rebased_prefix(core, repo_dir, old, current):
+    """Suggest a split only when the original patch matches a linear prefix."""
+    args = ("--no-replace-objects", "rev-list", "--first-parent")
+    rc, count = core._git(repo_dir, *args, "--count", "..".join(old))
+    if rc or not count.strip().isdigit() or int(count) == 0:
+        return None
+    rc, commits = core._git(repo_dir, *args, "--reverse", "..".join(current))
+    commits = commits.splitlines()
+    if rc or len(commits) <= int(count):
+        return None
+    prefix = commits[int(count) - 1]
+    patch = core._review_patch_id(repo_dir, *old)
+    if (patch and patch == core._review_patch_id(repo_dir, current[0], prefix)
+            and core._review_deltas._linear_delta(core, repo_dir, prefix, current[1])):
+        return prefix
+    return None
+
+
+def rebase_review_action(core, a, repo_dir, repo, ref, old, current, author, command):
+    old_range = "..".join(old)
+    if prefix := rebased_prefix(core, repo_dir, old, current):
+        base, head = current
+        command = core._rebase_review_command(a, repo_dir, repo, ref, old, base, head, author, delta=prefix)
+        message = (f"review the rebase with git range-diff {old_range} {base}..{prefix} and "
+                   f"the fix with git diff {prefix} {head}; record with {command}")
+        correspondence = core.shlex.join(("git", "-C", repo_dir, "range-diff", old_range, f"{base}..{prefix}"))
+        fix = core.shlex.join(("git", "-C", repo_dir, "diff", prefix, head))
+        return core._sibling_module("orch_review_plan").Advice(message, correspondence, fix, command)
+    current_range = "..".join(current)
+    message = f"re-review the changed patch with git range-diff {old_range} {current_range}; record with {command}"
+    correspondence = core.shlex.join(("git", "-C", repo_dir, "range-diff", old_range, current_range))
+    return core._sibling_module("orch_review_plan").Advice(message, correspondence, command)

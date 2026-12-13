@@ -2,6 +2,22 @@
   "workflows": [
     {
       "git": true,
+      "rebase": true,
+      "context": {"base": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "head": "8b2baffcf985433d537d542586eebc51d4c7d637", "new_base": "9e8c866ba61c2ea36d9e8212df8652cbca07a4ca", "new_head": "ec7c43aba6f2d6964b38ae1f72b9aecf3ee929d0", "rebase_fix_head": "2fc18bc035d7bd7b396fd3bce39a4f3f90d3b843"},
+      "steps": {
+        "prepare-rebase-fix-review": [
+          {"orch": ["scope", "--repo", "checkout", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "8b2baffcf985433d537d542586eebc51d4c7d637", "--author", "pool-a:engine-a@high", "--author-role", "implementer", "--ref", "EX-646", "--catalog", "catalog.yaml", "--ledger", "rebase-fix.jsonl"], "response": "action: ok"},
+          {"orch": ["review-round", "--repo-dir", "checkout", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "8b2baffcf985433d537d542586eebc51d4c7d637", "--run-id", "original", "--implementer", "engine-a", "--reviewer", "pool-b:engine-b@high", "--evidence", "tests:passed", "--result", "clean", "--ref", "EX-646", "--catalog", "catalog.yaml", "--ledger", "rebase-fix.jsonl"], "response": "action: review complete"},
+          {"orch": ["scope", "--repo", "checkout", "--base", "9e8c866ba61c2ea36d9e8212df8652cbca07a4ca", "--head", "2fc18bc035d7bd7b396fd3bce39a4f3f90d3b843", "--author", "pool-a:engine-a@high", "--author-role", "implementer", "--ref", "EX-646", "--catalog", "catalog.yaml", "--ledger", "rebase-fix.jsonl"], "response": "action: ok"}
+        ],
+        "land-rebase-with-reviewed-fix": [
+          {"orch": ["review-round", "--repo-dir", "checkout", "--base", "9e8c866ba61c2ea36d9e8212df8652cbca07a4ca", "--head", "2fc18bc035d7bd7b396fd3bce39a4f3f90d3b843", "--run-id", "combined", "--implementer", "engine-a", "--reviewer", "pool-b:engine-b@high", "--evidence", "tests:passed", "--from-report", "rebase-fix-report.txt", "--rebase-from", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792..8b2baffcf985433d537d542586eebc51d4c7d637", "--delta-from", "ec7c43aba6f2d6964b38ae1f72b9aecf3ee929d0", "--ref", "EX-646", "--catalog", "catalog.yaml", "--ledger", "rebase-fix.jsonl"], "response": "action: review complete"},
+          {"orch": ["land-check", "--repo", "checkout", "--base", "9e8c866ba61c2ea36d9e8212df8652cbca07a4ca", "--head", "2fc18bc035d7bd7b396fd3bce39a4f3f90d3b843", "--risk", "high", "--ref", "EX-646", "--catalog", "catalog.yaml", "--ledger", "rebase-fix.jsonl"], "response": "action: land now"}
+        ]
+      }
+    },
+    {
+      "git": true,
       "context": {"base": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "head": "8b2baffcf985433d537d542586eebc51d4c7d637"},
       "automatic_merges": [
         ["d1f145d111fa0b17cefcc45cb49a87dbeb262825", "117c66c7a1b54f057446a677f04082d23e40d96f"],

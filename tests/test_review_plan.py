@@ -177,6 +177,7 @@ class ReviewPlan(ReceiptFixture, unittest.TestCase):
         self.range = ["--base", base, "--head", head]
         plan = self.land("--plan")
         self.assertIn("1. orch.py scope", plan)
+        self.assertIn(f"--base {base} --head {head}", plan)
         self.assertIn("2. orch.py land-check --plan", plan)
 
         self.cli("scope", "--repo", str(self.checkout), "--base", base, "--ref", self.ref,
@@ -195,3 +196,54 @@ class ReviewPlan(ReceiptFixture, unittest.TestCase):
         self.assertNotIn("action: land now", plan)
         self.assertIn("preflight arguments", self.land("--plan", "--operation", "merge", rc=1))
         self.assertEqual(before, self.ledger.read_bytes())
+
+    def test_equivalent_rebase_carries_review_across_merges_in_target_history(self):
+        old_base, old_head = self.base, self.head
+        self.scope()
+        self.record("original", old_head)
+        self.git("checkout", "-q", "--detach", old_base)
+        self.git("commit", "--allow-empty", "-qm", "Side branch")
+        side = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "--detach", old_base)
+        self.git("commit", "--allow-empty", "-qm", "Target update")
+        self.git("merge", "-q", "--no-ff", "-m", "Merge side into target", side)
+        self.base = self.git("rev-parse", "HEAD")
+        self.git("cherry-pick", old_head)
+        self.head = self.git("rev-parse", "HEAD")
+        self.range = ["--base", self.base, "--head", self.head]
+        self.scope()
+
+        plan = self.land("--plan")
+        self.assertIn("equivalent patch", plan)
+        self.assertIn("action: run orch.py land-check", plan)
+        self.assertNotIn("orch.py review-round", plan)
+        self.assertIn("action: land now", self.land())
+
+    def test_rebase_and_linear_fix_are_recorded_with_one_planned_round(self):
+        import shlex
+
+        old_head = self.head
+        old = f"{self.base}..{old_head}"
+        self.scope()
+        self.record("original", old_head)
+        self.git("checkout", "-q", "--detach", self.base)
+        self.git("commit", "--allow-empty", "-qm", "Target update")
+        self.base = self.git("rev-parse", "HEAD")
+        self.git("cherry-pick", old_head)
+        rebased = self.git("rev-parse", "HEAD")
+        self.advance("Fix on top of the rebase")
+        self.assertIn("action: hold landing", self.land(rc=3))
+
+        plan = self.land("--plan")
+        self.assertIn(f"git -C {self.checkout} diff {rebased} {self.head}", plan)
+        (step,) = (line.split(". ", 1)[1] for line in plan.splitlines() if " orch.py review-round " in line)
+        self.assertIn(f"--rebase-from {old} --delta-from {rebased}", step)
+        self.assertIn('--from-report "$REVIEW_REPORT_FILE"', step)
+        report = self.root / "review.txt"
+        report.write_text("VERDICT: clean\n", encoding="utf-8")
+        values = {"$REVIEW_RUN_ID": "combined", "$REVIEWER": "pool-b:engine-b@high",
+                  "$REVIEW_REPORT_FILE": str(report), "$REVIEW_EVIDENCE": "range-diff:reviewed"}
+        command = shlex.split(step)
+        self.cli(command[1], *(values.get(arg, arg) for arg in command[2:]))
+        self.assertIn("action: run orch.py land-check", self.land("--plan"))
+        self.assertIn("action: land now", self.land())
