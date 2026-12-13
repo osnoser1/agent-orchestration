@@ -169,27 +169,31 @@ def _check_landing_target(core, a, preflight, policy, head):
     tip = preflight.target_tip
     if tip is None:
         item = core.ForgeItem.parse(a.ref)
-        remotes = tuple(core._checkout_forge_remotes(preflight.repo_dir, item.repo if item else None))
-        remote = next(iter(remotes), None) if item else (
-            "origin" if core._git(preflight.repo_dir, "remote", "get-url", "--", "origin")[0] == 0 else None)
-        git = core.shlex.join(("git", "-C", preflight.repo_dir))
+        _, names = core._git(preflight.repo_dir, "remote")
+        remote = next(core._checkout_forge_remotes(preflight.repo_dir, item.repo, names), None) if item else (
+            "origin" if "origin" in names.splitlines() else None)
+        cd = core.shlex.join(("cd", preflight.repo_dir))
         retry = core._land_check_command(preflight.replay, "--repo", preflight.repo_dir, omit=("repo",))
         if remote:
-            command = f"{git} fetch {core.shlex.quote(remote)} && {git} remote set-head {core.shlex.quote(remote)} --auto"
+            quoted = core.shlex.quote(remote)
+            command = f"{cd} && git fetch {quoted} && git remote set-head {quoted} --auto"
+            print("hold landing; determine the target tip by fetching the default branch")
         else:
             print("hold landing; determine the target tip: add a matching remote or use a forge adapter")
             if not item:
                 return gate.hold("target-tip-unknown", f"add an origin remote for the target repository and fetch its default branch, then {retry}")
-            _, names = core._git(preflight.repo_dir, "remote")
             name = "forge"
             while name in names.splitlines():
                 name += "-upstream"
             quoted = core.shlex.quote(name)
             url = core.shlex.quote("https://" + item.repo + ".git")
-            command = f"{git} remote add {quoted} {url} && {git} fetch {quoted} && {git} remote set-head {quoted} --auto"
-        if remote:
-            print("hold landing; determine the target tip by fetching the default branch")
-        return gate.hold("target-tip-unknown", f"{command} && {retry}")
+            command = f"{cd} && git remote add {quoted} {url} && git fetch {quoted} && git remote set-head {quoted} --auto"
+        action = f"({command}) && {retry}"
+        if len("action: " + action) > 350:
+            print(f"setup: ({command})")
+            print(f"retry: {retry}")
+            action = "run the setup command above, then the retry command above"
+        return gate.hold("target-tip-unknown", action)
     if preflight.local_remote and core._git(preflight.repo_dir, "remote", "get-url", "--", preflight.local_remote)[0] == 0:
         remote = core.shlex.quote(preflight.local_remote)
         print(f"advisory: run git fetch {remote} immediately before land-check to verify the current target")

@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from tests._landing_adapter_fixture import LandingAdapterFixture
 from tests._isolation import isolate_module
+from tests._output_contract import LINE_CHARS
 
 setUpModule = isolate_module
 
@@ -92,6 +93,7 @@ class LandingStaleBase(LandingAdapterFixture, unittest.TestCase):
         result = self.cli("land-check", "--repo", str(self.checkout), "--ref", self.ref,
                           "--risk", "high", "--base", self.base, "--head", self.head, rc=3)
         self.assertIn("remote set-head origin --auto", result)
+        self.assertLessEqual(len(result.splitlines()[-1]), LINE_CHARS)
         self.assertIn("pass the receipt", self.prepare())
 
     def test_tip_as_review_base_does_not_hide_stale_head(self):
@@ -148,6 +150,11 @@ class LandingStaleBase(LandingAdapterFixture, unittest.TestCase):
         self.set_base_policy(self.base_policy() + '- Merged-result check: ["ao-nonexistent-command-569"]\n')
         self.assertIn("merged-result: command not found", self.prepare(rc=3))
 
+    def test_signaled_check_reports_signal(self):
+        command = ["python3", "-c", "import os, signal; os.kill(os.getpid(), signal.SIGKILL)"]
+        self.set_base_policy(self.base_policy() + f"- Merged-result check: {json.dumps(command)}\n")
+        self.assertIn("merged-result: signal 9", self.prepare(rc=3))
+
     def test_unknown_target_without_matching_remote_has_setup_before_retry(self):
         for remove in (False, True):
             with self.subTest(no_remotes=remove):
@@ -158,11 +165,12 @@ class LandingStaleBase(LandingAdapterFixture, unittest.TestCase):
                 result = self.cli("land-check", "--repo", str(self.checkout), "--ref", self.ref,
                                   "--risk", "high", "--base", self.base, "--head", self.head, rc=3)
                 action = result.splitlines()[-1]
-                self.assertIn("remote add forge https://forge.example/team/example.git", action)
-                self.assertIn("fetch forge", action)
-                self.assertIn("set-head forge --auto", action)
-                self.assertIn("&&", action)
-                self.assertIn("land-check", action)
+                self.assertLessEqual(len(action), LINE_CHARS, action)
+                self.assertIn("remote add forge https://forge.example/team/example.git", result)
+                self.assertIn("fetch forge", result)
+                self.assertIn("set-head forge --auto", result)
+                self.assertIn("land-check", result)
+                self.assertTrue("&&" in action or "setup command above, then the retry" in action)
 
     def test_timeout_and_conflict_causes(self):
         path = Path(__file__).resolve().parents[1] / "skills/agent-orchestration/scripts/orch_landing_preflight.py"

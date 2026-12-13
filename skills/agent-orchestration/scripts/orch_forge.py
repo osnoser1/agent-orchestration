@@ -113,9 +113,9 @@ def _landing_remote_repo(url):
         return None
 
 
-def _checkout_forge_remotes(core, root, repo):
+def _checkout_forge_remotes(core, root, repo, names=None):
     # Git resolves insteadOf and selects the first fetch URL. A matching upstream is enough for a fork.
-    rc, names = core._git(root, "remote")
+    rc, names = core._git(root, "remote") if names is None else (0, names)
     if rc == 0:
         for name in names.splitlines():
             status, url = core._git(root, "remote", "get-url", "--", name)

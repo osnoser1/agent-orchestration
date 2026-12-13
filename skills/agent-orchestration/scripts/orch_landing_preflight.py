@@ -367,7 +367,8 @@ def _merged_result_check(root, tip, head, command, extra_env=()):
             try:
                 result = subprocess.run(command, cwd=checkout, env=check_env, timeout=300, check=False,
                                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-                output, cause = result.stdout, f"exit {result.returncode}"
+                output = result.stdout
+                cause = f"signal {-result.returncode}" if result.returncode < 0 else f"exit {result.returncode}"
                 if result.returncode == 0:
                     return True
             except subprocess.TimeoutExpired as exc:
