@@ -83,3 +83,26 @@ class TestReleaseUnreadableFiles(unittest.TestCase):
                 self.assertIn("action:", "\n".join(lines))
                 self.assertFalse(any(call[:2] in (("git", "commit"), ("git", "push"), ("git", "tag"),
                                                   ("gh", "release")) for call in calls))
+
+
+class TestPythonFloor(unittest.TestCase):
+    def test_python_floor_rejects_new_syntax_in_helper_modules(self):
+        root = Path(test_repo.fixture_dir(self))
+        script = root / repo.ORCH_SCRIPTS / "new_helper.py"
+        script.write_text("def identity[T](value: T) -> T: return value\n", encoding="utf-8")
+        self.assertTrue(any("new_helper.py" in message and "Python 3.10" in message
+                            for message in repo.run_checks(root).errors))
+
+    def test_python_floor_rejects_stale_declarations(self):
+        for relative, current, stale in (
+            ("README.md", "Python 3.10+", "Python 3.9+"),
+            (repo.SKILL_PATH + "SKILL.md", "Python 3.10+", "Python 3.9+"),
+            (repo.ORCH_SCRIPTS + "orch_cli.py", "Python 3.10+", "Python 3.9+"),
+            ("ruff.toml", '"py310"', '"py39"'),
+        ):
+            with self.subTest(relative=relative):
+                root = Path(test_repo.fixture_dir(self))
+                path = root / relative
+                path.write_text(path.read_text(encoding="utf-8").replace(current, stale), encoding="utf-8")
+                self.assertTrue(any(relative in message and "Python 3.10" in message
+                                    for message in repo.run_checks(root).errors))
