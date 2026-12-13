@@ -295,7 +295,7 @@ class TestExhaustNext(_DeferExhaustFixture, unittest.TestCase):
             '(references/orchestrator.md "Orchestrator\'s own quota"); log it with --role orchestrator --rubric <rubric>',
         )
 
-        # Exhaust the last remaining provider without --ref -> defaults to orchestrator-self, preserving current-task!
+        # Exhaust the last remaining provider with a per-conversation ref, preserving current-task.
         rc2, out2 = self._exhaust(
             ap,
             "codex",
@@ -304,6 +304,7 @@ class TestExhaustNext(_DeferExhaustFixture, unittest.TestCase):
             coordination=2,
             available="claudeAgent:claude-opus-5-5,codex:gpt-6-2-sol",
             ref=None,
+            run_id="thread-test",
         )
         self.assertEqual(rc2, 4, out2)
         self.assertIn("codex: exhausted until 2026-11-22T06:50:00+00:00", out2)
@@ -313,8 +314,8 @@ class TestExhaustNext(_DeferExhaustFixture, unittest.TestCase):
         by_ref = {fu["ref"]: fu for fu in (orch.load_file(ap).get("followups") or [])}
         self.assertIn("current-task", by_ref)
         self.assertEqual(by_ref["current-task"]["after"], "2026-11-25T00:00:00+00:00")
-        self.assertIn("orchestrator-self", by_ref)
-        self.assertEqual(by_ref["orchestrator-self"]["after"], "2026-11-22T06:52:00+00:00")
+        self.assertIn("orchestrator-self-thread-test", by_ref)
+        self.assertEqual(by_ref["orchestrator-self-thread-test"]["after"], "2026-11-22T06:52:00+00:00")
 
     def test_defer_and_exhaust_error_paths_and_silently_dropped_args(self):
         ap = self._write_assets("version: 1\nproviders:\n  - id: claude\n    status: ok\n")
@@ -389,8 +390,8 @@ class TestExhaustNext(_DeferExhaustFixture, unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("--complexity, --risk, and --available", out)
 
-        # exhaust with --ref / --ui / --below-tier without core selection args (silently dropped -> error)
-        for extra in ({"ref": "item-1"}, {"ui": True}, {"below_tier": "wait"}):
+        # exhaust with --ui / --below-tier without core selection args (silently dropped -> error)
+        for extra in ({"ui": True}, {"below_tier": "wait"}):
             rc, out = self._exhaust(ap, "claude", "hit limit · resets Nov 23, 3am (UTC)", **extra)
             self.assertEqual(rc, 1, (extra, out))
             self.assertTrue(out.strip().splitlines()[-1].startswith("action: rerun exhaust"), out)
