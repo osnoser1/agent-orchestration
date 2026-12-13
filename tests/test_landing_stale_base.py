@@ -303,6 +303,39 @@ else:
             self.assertTrue((self.root / "broken").exists())
         self.assertEqual(list(self.root.glob("orch-merged-result-*")), [])
 
+    def test_reports_leftovers_after_success_and_timeout_without_signaling_the_group(self):
+        module = self.load_preflight()
+        for timeout in (False, True):
+            with self.subTest(timeout=timeout):
+                pidfile = self.root / f"leftover-{timeout}.pid"
+                program = (
+                    "import os, pathlib, signal, subprocess, sys, time\n"
+                    "child = subprocess.Popen([sys.executable, '-c', "
+                    "'import signal, time; signal.alarm(10); time.sleep(30)'], "
+                    "stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)\n"
+                    f"pathlib.Path({str(pidfile)!r}).write_text(str(child.pid))\n"
+                    f"time.sleep({30 if timeout else 1.25})\n"
+                    "os._exit(0)\n"
+                )
+                with patch.object(module, "MERGED_RESULT_TIMEOUT", 2), \
+                        patch.object(module.os, "killpg") as group_signal, redirect_stdout(io.StringIO()) as out:
+                    try:
+                        self.assertEqual(module._merged_result_check(
+                            str(self.checkout), self.base, self.head, [sys.executable, "-c", program]), not timeout)
+                        pid = self.wait_for_pid(pidfile)
+                        os.kill(pid, 0)
+                        group_signal.assert_not_called()
+                        self.assertRegex(out.getvalue(), rf"(?m)^warning: .*PID {pid} \([^\n]+\) running$")
+                        self.assertIn("must not leave background processes behind", out.getvalue())
+                    finally:
+                        if pidfile.exists():
+                            pid = self.wait_for_pid(pidfile)
+                            try:
+                                os.kill(pid, signal.SIGKILL)
+                            except ProcessLookupError:
+                                pass
+                            self.assert_stopped(pid)
+
     def test_inherited_stdout_does_not_delay_success(self):
         self.background_check("idle")
 

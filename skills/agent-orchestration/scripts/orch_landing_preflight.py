@@ -378,6 +378,57 @@ def _pump_check(stream, ready, tail, stop):
         stream.close()
 
 
+def _check_processes():
+    """Read PID, parent, state, start time and name from Linux or macOS ps."""
+    try:
+        result = subprocess.run(["ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "stat=", "-o", "lstart=", "-o", "ucomm="],
+                                env={"PATH": os.defpath, "LC_ALL": "C"}, capture_output=True,
+                                text=True, errors="replace", timeout=0.5, check=True)
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    processes = {}
+    for line in result.stdout.splitlines():
+        fields = line.split(None, 8)
+        if len(fields) != 9:
+            continue
+        pid, parent, state, *start, name = fields
+        try:
+            processes[int(pid)] = (int(parent), state, tuple(start), name)
+        except ValueError:
+            continue
+    return processes
+
+
+def _observe_check_descendants(process, stop, leftovers):
+    """Keep observed identities across reparenting and check them again at exit."""
+    observed = {}
+    while not stop.is_set():
+        processes = _check_processes()
+        children = {}
+        for pid, (parent, _, _, _) in processes.items():
+            children.setdefault(parent, []).append(pid)
+
+        # Compare start times so PID reuse is less likely to produce a false match.
+        roots = [pid for pid, start in observed.items() if pid in processes and processes[pid][2] == start]
+        leader = processes.get(process.pid)
+        if process.returncode is None and leader and leader[0] == os.getpid():
+            roots.append(process.pid)
+        visited = {process.pid}
+        while roots:
+            pid = roots.pop()
+            for child in children.get(pid, ()):
+                if child not in visited:
+                    visited.add(child)
+                    observed[child] = processes[child][2]
+                    roots.append(child)
+        stop.wait(0.5)
+
+    if observed:
+        for pid, (_, state, start, name) in sorted(_check_processes().items()):
+            if observed.get(pid) == start and not state.startswith("Z"):
+                leftovers.append((pid, name))
+
+
 def _run_check(command, checkout, check_env):
     """Run the check like subprocess.run(timeout=...), but wait for exit instead of end of output.
 
@@ -397,15 +448,29 @@ def _run_check(command, checkout, check_env):
     except BaseException as exc:
         ready.close()
         if isinstance(exc, FileNotFoundError):
-            return "command not found", tail
+            return "command not found", tail, []
         raise
     stop = threading.Event()
     reader = None
+    observer = None
+    leftovers = []
     timed_out = False
+
+    def read_output():
+        nonlocal observer
+        if os.name == "posix" and not stop.is_set():
+            try:
+                observer = threading.Thread(target=_observe_check_descendants,
+                                            args=(process, stop, leftovers), daemon=True)
+                observer.start()
+            except (OSError, RuntimeError):
+                observer = None
+        _pump_check(stream, ready, tail, stop)
+
     with process:
         stream, process.stdout = process.stdout, None
         try:
-            reader = threading.Thread(target=_pump_check, args=(stream, ready, tail, stop), daemon=True)
+            reader = threading.Thread(target=read_output, daemon=True)
             reader.start()
             try:
                 process.wait(timeout=MERGED_RESULT_TIMEOUT)
@@ -424,10 +489,12 @@ def _run_check(command, checkout, check_env):
                 ready.close()
                 stream.close()
     timed_out = timed_out or time.monotonic() > deadline
+    if observer is not None:
+        observer.join()
     output = bytes(tail)
     code = process.returncode
     cause = f"signal {-code}" if code < 0 else f"exit {code}"
-    return "timeout" if timed_out else cause, output.lstrip(bytes(range(0x80, 0xc0)))
+    return "timeout" if timed_out else cause, output.lstrip(bytes(range(0x80, 0xc0))), leftovers
 
 
 def _merged_result_check(root, tip, head, command, extra_env=()):
@@ -460,7 +527,13 @@ def _merged_result_check(root, tip, head, command, extra_env=()):
             check_env = {key: os.environ[key] for key in extra_env if key in os.environ}
             check_env.update(env)
             check_env.pop("GIT_INDEX_FILE", None)
-            cause, output = _run_check(command, checkout, check_env)
+            cause, output, leftovers = _run_check(command, checkout, check_env)
+            for pid, name in leftovers:
+                safe = "".join(c if c.isprintable() else "?" for c in name)
+                print(f"warning: Merged-result check left PID {pid} ({safe[:120]}) running")
+            if leftovers:
+                print("warning: The Merged-result check must not leave background processes behind. "
+                      "Edit the check to stop and wait for every process it starts.")
     except subprocess.TimeoutExpired:
         print("merged-result: timeout")
         return False

@@ -13,3 +13,30 @@ External runs require a working Bubblewrap sandbox on Linux or `sandbox-exec` on
 Run the TypeScript checks from `engine/` with `pnpm format:check`, `pnpm lint`, `pnpm typecheck`, and `pnpm test`. The fixtures in `contracts/` cover the 16,384-byte schema-1 CLI envelope, JSON-RPC dispatcher replies and normalized domain events. The event samples use synthetic domain records and Python's current ledger line encoding. Existing Python writers continue using their current records.
 
 The Python tests verify the shared wire and hazard fixtures. To update fixtures for an intentional contract change, run `python3 -m tests.test_engine_contracts` from the repository root and `pnpm format` from `engine/`. The parity helpers cover the Python operations and input forms exercised by these fixtures. Rewrite unsupported regex constructs explicitly, with a Python reference case for each rewrite.
+
+## Native development
+
+Run `pnpm start hook probe < event.json` from `engine/` to use the Node fallback.
+The bootstrap CLI implements `hook probe` only. Commands still awaiting a port
+continue to use the Python CLI.
+
+Run `pnpm check:native` to check entry-point coverage. The gate rejects Node
+divergences and every compiler error, including errors in unreached code.
+Run `pnpm build:native native /tmp/orch` to check coverage, link a native binary
+and verify its header. This uses the host target by default through the
+`native` argument, host Clang for the native link, and the workspace's pinned
+scriptc. Install Clang or put a Zig CC shim named `clang` on `PATH` where the
+native linker is missing. Use `pnpm setup:cross` and put Zig 0.16.0 on `PATH`
+before replacing `native` with a cross target:
+
+- `linux-x64-gnu`, `linux-x64-musl`, `linux-arm64-gnu`, `linux-arm64-musl`
+- `darwin-arm64`, `darwin-x64`
+
+Keep the compiler and cross-runtime packs on the same version. The build
+isolates compiler state and uses a disposable Zig cache by default. Set
+`ZIG_GLOBAL_CACHE_DIR` to share Zig's global cache across builds. Windows is
+unsupported. CI builds, smoke-tests and discards the executables.
+
+The Linux native CI job sets `AO_REQUIRE_ENGINE_SANDBOX=1` to fail the isolation
+proof if Bubblewrap cannot run. With the variable unset, the sandbox-specific
+Python tests skip on hosts where the sandbox is unavailable.

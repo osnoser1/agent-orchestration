@@ -46,9 +46,15 @@ class TestEngineOracle(unittest.TestCase):
         )
         self.binary.chmod(0o700)
 
+    def require_sandbox(self):
+        if sandbox_works():
+            return
+        if sys.platform == "linux" and os.environ.get("AO_REQUIRE_ENGINE_SANDBOX") == "1":
+            self.fail("external oracle sandbox unavailable; install bubblewrap and enable user namespaces")
+        self.skipTest("external oracle sandbox unavailable")
+
     def test_external_cli_and_in_process_fixture_use_same_binary(self):
-        if not sandbox_works():
-            self.skipTest("external oracle sandbox unavailable")
+        self.require_sandbox()
         with patch.dict(os.environ, ORCH_BIN=str(self.binary)):
             result = run_cli(self.script, "literal * ;", cwd=self.root, capture_output=True, text=True)
             self.assertEqual((result.returncode, result.stdout, result.stderr), (7, "literal * ;\n", "diagnostic\n"))
@@ -56,8 +62,7 @@ class TestEngineOracle(unittest.TestCase):
                              (7, "literal * ;\ndiagnostic\n"))
 
     def test_external_child_cannot_read_or_write_sentinel_home_state(self):
-        if not sandbox_works():
-            self.skipTest("external oracle sandbox unavailable")
+        self.require_sandbox()
         config = self.root / "sentinel-home" / ".config"
         config.mkdir(parents=True)
         token = config / "token"
