@@ -129,9 +129,11 @@ class BacklogTest(_OrchCliFixture):
              0, 0, "ok: logged friction"),
         ]
         backlog = orch._sibling_module("orch_backlog")
+        store = type(orch._ledger.backend(self.ledger))
         for argv, scans, rankings, expected in commands:
             with (self.subTest(command=argv[0]),
-                  patch.object(orch, "_ledger_entries", wraps=orch._ledger_entries) as reader,
+                  patch.object(store, "iter_entries", autospec=True,
+                               side_effect=store.iter_entries) as reader,
                   patch.object(backlog, "load", wraps=backlog.load) as ranking):
                 rc, out = run_orch(orch, ORCH, argv, self.root, dict(os.environ))
                 self.assertEqual(rc, 0, out)
@@ -146,7 +148,7 @@ class BacklogTest(_OrchCliFixture):
                              issue="#7", failure_class="scope", details="large payload")),
                 (2, evidence("report", ref="irrelevant", details="large payload")),
                 (3, evidence("friction", ref="PR-12", note="friction details", error_excerpt="the error", issue="#7"))]
-        with patch.object(orch, "_ledger_entries", return_value=iter(rows)):
+        with patch.object(type(orch._ledger.backend(self.ledger)), "iter_entries", return_value=iter(rows)):
             entries = list(report._report_entries(orch, self.ledger, full=True))
         self.assertEqual([pos for pos, _ in entries], [1, 2, 3])
         self.assertEqual(entries[0][1], {key: value for key, value in rows[1][1].items() if key != "details"})

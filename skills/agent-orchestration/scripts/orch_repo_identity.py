@@ -28,7 +28,7 @@ def ref_rows(core, path, ref, names, repo_dir, events, *, strict=False):
     import os
     import subprocess
 
-    rows = [(pos, row) for pos, row in core._ledger_entries(path, strict=strict)
+    rows = [(pos, row) for pos, row in core._ledger.backend(path).iter_entries(strict=strict)
             if (events is None or row.get("event") in events)
             and core._ledger_ref_key(row.get("ref")) == core._ledger_ref_key(ref)]
     fields = ("base", "head", "delta_from", "old_base", "old_head", "checkout_head")

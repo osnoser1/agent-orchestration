@@ -263,7 +263,7 @@ def _tier_context(core, assets, resolve_model, row):
 def _tier_selection_lookup(core, module, ledger, assets, plans_dir, board, fallback_repo):
     aliases = core._repo_aliases(assets)
     by_ref, by_run = {}, {}
-    for _, entry in core._ledger_entries(ledger):
+    for _, entry in core._ledger.backend(ledger).iter_entries():
         if entry.get("event") != "select" or (stamp := core._ts(entry)) is None:
             continue
         if ref := core._ledger_ref_key(entry.get("ref")):

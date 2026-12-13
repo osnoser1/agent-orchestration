@@ -28,7 +28,7 @@ class QuotaSampleTests(unittest.TestCase):
         prober.assert_called_once()
 
     def samples(self):
-        return [row for _, row in orch._ledger_entries(str(self.ledger)) if row["event"] == "quota-sample"]
+        return [row for _, row in orch._ledger.backend(str(self.ledger)).iter_entries() if row["event"] == "quota-sample"]
 
     def test_throttle_compares_last_written_reading_and_reset(self):
         self.assets.write_text("providers:\n  - id: codex\n    probe: {kind: codex}\n")
