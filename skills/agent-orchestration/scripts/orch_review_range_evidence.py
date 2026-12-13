@@ -4,6 +4,26 @@ import hashlib
 import re
 import subprocess
 
+
+def dropped_base_merge(core, root, base, old_merges, new_merges):
+    """Only a single automatic merge of the old base may disappear from range-diff."""
+    missing = old_merges - new_merges
+    if len(missing) != 1 or new_merges - old_merges:
+        return False
+    merge = next(iter(missing))
+    rc, parents = core._git(root, "--no-replace-objects", "rev-list", "--parents", "-n", "1", merge)
+    pair = parents.split()[1:]
+    if rc or len(pair) != 2 or pair[1] != base:
+        return False
+    rc, _ = core._git(root, "--no-replace-objects", "merge-base", "--is-ancestor", pair[0], base)
+    if rc != 1:
+        return False
+    try:
+        return core._sibling_module("orch_merge_review")._remerge_empty(core, root, merge)
+    except ValueError:
+        return False
+
+
 def _review_patch_id(core, root, base, head):
     if not core._review_commit(root, base) or not core._review_commit(root, head):
         return None

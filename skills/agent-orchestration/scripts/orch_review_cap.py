@@ -247,7 +247,7 @@ def report_recorded_cap(core, a, root, repo, ref, path, assets, n, recorded, opt
 
 
 def cap_rebase_receipt(row):
-    return row.get("cap_decision") == "land" and row.get("scope") == "range-diff"
+    return row.get("cap_decision") == "land" and (row.get("scope") == "range-diff" or row.get("full_rebase") is True)
 
 
 def ordinary_rounds(rows):
@@ -287,13 +287,20 @@ def check_cap_rebase(core, a, row, final, rounds, root):
     base, head = _reviewed_range(row)
     sources = {_reviewed_range(prior) for prior in rounds if cap_rebase_receipt(prior)}
     sources.add(_reviewed_range(final))
-    if row.get("scope") == "range-diff" and (row["old_base"], row["old_head"]) in sources:
+    full = (base and head and base != final["base"] and head != final["head"]
+            and not row.get("scope") and not row.get("delta_from") and row.get("dirty") is False
+            and core._review_ranges._identified_review_run(core, row)
+            and all(prior.get("run_id") != row["run_id"] for prior in rounds))
+    if full or (row.get("scope") == "range-diff" and (row["old_base"], row["old_head"]) in sources):
         same_patch = _same_reviewed_patch(core, root, final, base, head)
         if same_patch is False:
             raise ValueError("run " + close_cap_command(core, a, ref, repo, root))
         if same_patch is None:
-            raise ValueError(f"restore readable patch evidence for {base}..{head} and rerun the same --rebase-from command")
+            retry = core._review_fix_command(a, root, repo, ref, base, head, rebase=None if full else (row["old_base"], row["old_head"]))
+            raise ValueError(f"restore readable patch evidence for {base}..{head} and rerun {retry}")
         if row["result"] == "clean":
+            if full:
+                row["full_rebase"] = True
             row["cap_decision"] = "land"
             return
         close = close_cap_command(core, a, ref, repo, root)

@@ -127,6 +127,8 @@ class HotPathCost(unittest.TestCase):
             cap_rows = [
                 {**pinned, "event": "review-cap", "decision": "final-review", "worker_run": "final"},
                 {**pinned, "event": "review-round", "run_id": "final", "result": "clean", "cap_decision": "land"},
+                {**pinned, "event": "review-round", "run_id": "rebased", "result": "clean", "cap_decision": "land",
+                 "full_rebase": True},
             ]
             with ledger.open("a", encoding="utf-8") as stream:
                 stream.writelines(json.dumps(row) + "\n" for row in cap_rows)
