@@ -213,15 +213,18 @@ class JsonlStore(StorageBackend):
         keyed = False
         for _ in range(settings.optimistic_attempts):
             self._prepare(desired)
-            revision = self.revision(paths, usage_only=split_usage and not explicit_identity) if scan else None
+            revision = self.revision(paths) if scan else None
             rows, result = prepare()
-            keyed = explicit_identity and any(row.get("idempotency_key") for row in rows)
+            identity_present = explicit_identity() if callable(explicit_identity) else explicit_identity
+            if scan and split_usage and not identity_present:
+                revision = tuple((name, stamp) for name, stamp in revision if name != self.path)
+            keyed = identity_present and any(row.get("idempotency_key") for row in rows)
             locks = self.both_locks() if keyed else self.ledger._file_lock(target + ".lock")
             with locks:
                 mode = self._mode()
                 if (mode or b"M") != desired:
                     continue
-                current = self.revision(paths, usage_only=split_usage and not explicit_identity) if scan else None
+                current = self.revision(paths, usage_only=split_usage and not identity_present) if scan else None
                 if scan and (revision != current if keyed else not self._unaffected(revision, current, target, invalidates)):
                     continue
                 if rows:
@@ -403,8 +406,15 @@ class JsonlStore(StorageBackend):
     def append_usage(self, entries, limit, timestamp, *, shard=None):
         _local(shard)
         wanted = {entry["run_key"] for entry, _ in entries} if isinstance(entries, (list, tuple)) else None
-        replay, inspect = tee(iter(entries))
-        explicit_identity = any(entry.get("idempotency_key") for entry, _ in inspect)
+        explicit_identity = False
+
+        def observe():
+            nonlocal explicit_identity
+            for entry, used_mapping in entries:
+                explicit_identity |= bool(entry.get("idempotency_key"))
+                yield entry, used_mapping
+
+        replay = iter(observe())
 
         def prepare():
             nonlocal replay
@@ -434,4 +444,4 @@ class JsonlStore(StorageBackend):
                         recorded.add(key)
             return _usage_batch(attempt, recorded, limit - count, timestamp, has_identity)
 
-        return self.commit(True, prepare, invalidates=lambda row: row.get("event") == "usage", explicit_identity=explicit_identity)
+        return self.commit(True, prepare, invalidates=lambda row: row.get("event") == "usage", explicit_identity=lambda: explicit_identity)

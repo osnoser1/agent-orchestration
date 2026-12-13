@@ -244,6 +244,16 @@ class TestStorage(unittest.TestCase):
                 orch._append_usage(self.path, iter([(usage("new"), False)]), 100, NOW)
             self.assertEqual(len(calls), 1)
 
+    def test_usage_iterator_is_not_consumed_past_limit(self):
+        def entries():
+            yield usage("first"), False
+            yield usage("second"), False
+            raise AssertionError("read past the first over-limit entry")
+
+        with ledger.ledger_settings(layout="split"):
+            result = orch._append_usage(self.path, entries(), 1, NOW)
+        self.assertEqual(result, (1, 0, 0, 0, 0, True))
+
     def test_unrelated_appends_do_not_repeat_full_scans(self):
         capacity = orch._sibling_module("orch_capacity")
         now = orch.get_now(NOW)
