@@ -321,6 +321,10 @@ def _record_review(core, path, record, now, self_limit, aliases, repo_dir, *, re
 
 
 def _record_review_ci(core, args, row, emit):
+    if row.get("candidate_sha256"):
+        if core._opt_str(args, "forge_state"):
+            emit("advisory: verify forge CI on the resulting commit")
+        return [], []
     failed_checks, fixes, red_ci = core._landing_preflight._review_forge_ci(
         core, core._opt_str(args, "forge_state"), row["ref"], row.get("head"), emit=emit,
     )
@@ -437,8 +441,9 @@ def _passed_github_checks(core, item, head):
     return [check["name"] for check in checks if check["status"] == "passed"], unavailable
 
 
-def _review_brief(core, a, assets, policy, repo_dir):
-    head = core._review_commit(repo_dir, a.head or "HEAD")
+def _review_brief(core, a, assets, policy, head, diff):
+    if diff:
+        head = a.head.lower()
     if not head:
         retry = core._orch_command(a, "review-round", "--brief", "--ref", a.ref,
                                    preserve=("repo", "repo_dir", "assets"))
@@ -446,14 +451,18 @@ def _review_brief(core, a, assets, policy, repo_dir):
     project = core._map(policy.get("Review-options"))
     rerun = core._process_option(project, "reviewer_runs_ci_suites",
                                  core._preference(assets, "review.reviewer_runs_ci_suites"), False, core._BOOL)
-    item = core.ForgeItem.parse(a.ref)
-    checks, unavailable = (_passed_github_checks(core, item, head)
-                          if item and item.repo.startswith("github.com/") and item.item_id.isdecimal()
-                          else ([], f"non-GitHub PR ref {core._shown(a.ref, 120)}"))
     print(f"review head: {head}")
     print(f"reviewer_runs_ci_suites: {str(rerun).lower()}")
     print("report format: VERDICT: clean|findings|regression|design-gap; "
           "FINDINGS: CLASS=COUNT ... (required for findings; clean permits follow-up and accepted-risk)")
+    if diff:
+        print(f"candidate review: {diff}")
+        core._action("include the full candidate diff and run the suites in VERIFICATION before committing")
+        return 0
+    item = core.ForgeItem.parse(a.ref)
+    checks, unavailable = (_passed_github_checks(core, item, head)
+                          if item and item.repo.startswith("github.com/") and item.item_id.isdecimal()
+                          else ([], f"non-GitHub PR ref {core._shown(a.ref, 120)}"))
     if unavailable:
         print(f"advisory: CI read unavailable ({unavailable})")
         core._action("have the reviewer run the suites in VERIFICATION; include the reviewed head in the brief")
@@ -476,12 +485,14 @@ def _inspect_review(core, a, receipt_fields, repo_dir, repo, ref, assets, policy
         cap = core._sibling_module("orch_review_cap")
         core._action("run " + cap.close_cap_command(core, a, ref, repo, repo_dir))
         return 1
-    if any((a.run_id, a.self_review, *receipt_fields)) or (a.brief and any((a.text_only, a.base, a.delta_from))):
+    head = core._review_commit(repo_dir, a.head or "HEAD") if a.brief else None
+    diff = a.brief and not head and core._sibling_module("orch_review_candidate").brief_diff(core, a, repo_dir)
+    if any((a.run_id, a.self_review, *receipt_fields)) or (a.brief and (a.text_only or a.delta_from or (a.base and not diff))):
         flag = "--brief" if a.brief else "--text-only"
         raise ValueError(f"{flag} cannot record a review for {ref}; "
                          f"run {core._review_fix_command(a, repo_dir, repo, ref)}")
     if a.brief:
-        return _review_brief(core, a, assets, policy, repo_dir)
+        return _review_brief(core, a, assets, policy, head, diff)
     return _text_only_round(core, a, repo_dir, repo, ref, policy, path, aliases)
 
 
@@ -570,7 +581,7 @@ def review_round_cmd(core, a):
                               else (a.result, _review_finding_counts(a.finding_class)))
             identity, review_catalog = _review_identity(core, a, ap)
             row.update(event="review-round", role="reviewer", **identity)
-            row.update(core._review_range(a, repo_dir))
+            row.update(core._review_range(a, repo_dir, result, counts))
             if result is not None:
                 row["result"] = result
             if counts:
@@ -608,6 +619,17 @@ def _finish_recording(core, a, path, repo_dir, repo, ref, aliases, options, gate
                                 total, rung, core._escalation_prefs(gate.assets)["findings"], retry, ci)
 
 
+def _print_review_range(recorded):
+    if recorded.get("base"):
+        delta = recorded.get("delta_from")
+        dirty = ", candidate tree" if recorded.get("candidate_sha256") else ", dirty tree" if recorded.get("dirty") else ""
+        if recorded.get("scope") in ("range-diff", "merge-resolution"):
+            print(f"evidence: {recorded['old_base']}..{recorded['old_head']} -> "
+                  f"{recorded['base']}..{recorded['head']} ({recorded['scope']})")
+        else:
+            print(f"evidence: {delta or recorded['base']}..{recorded['head']} ({'delta' if delta else 'full'}{dirty})")
+
+
 def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, row, total, rung, threshold, retry, ci):
     if a.self_review:
         print(f"self-review: {n}/{self_limit} for {ref}")
@@ -622,15 +644,7 @@ def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, r
         else:
             relation = _review_relation(recorded["author_family"], recorded["family"])
             print(f"review relation: {relation}; run {a.run_id}")
-    if recorded.get("base"):
-        delta = recorded.get("delta_from")
-        scope = "delta" if delta else "full"
-        dirty = ", dirty tree" if recorded.get("dirty") else ""
-        if recorded.get("scope") in ("range-diff", "merge-resolution"):
-            print(f"evidence: {recorded['old_base']}..{recorded['old_head']} -> "
-                  f"{recorded['base']}..{recorded['head']} ({recorded['scope']})")
-        else:
-            print(f"evidence: {delta or recorded['base']}..{recorded['head']} ({scope}{dirty})")
+    _print_review_range(recorded)
     if a.merge_from is not None and (requested_head := a.head.lower()) != recorded["head"]:
         base, merge = recorded["base"], recorded["head"]
         print(f"advisory: review the remaining delta {merge}..{requested_head}; record with review-round "
@@ -667,6 +681,10 @@ def _report_review_round(core, a, self_limit, ref, n, recorded, options, gate, r
         return "; ".join(steps)
 
     gate.inputs = {"review": row, "options": options, "round": n}
+    if recorded.get("candidate_sha256") and outcome == "clean":
+        candidate = core._sibling_module("orch_review_candidate")
+        gate.hold("dirty-range", candidate.commit_action(core, a, a.repo_dir or ".", recorded))
+        return 0
     if n >= options["max_rounds"] and (ci_action or recorded.get("dirty") or outcome not in ("clean", "nonblocking")):
         cap = core._sibling_module("orch_review_cap")
         gate.hold("ci-failed" if ci_action else ("dirty-range" if recorded.get("dirty") else outcome))

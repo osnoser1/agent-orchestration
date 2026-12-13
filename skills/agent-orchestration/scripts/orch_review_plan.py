@@ -140,6 +140,14 @@ def _plan_range(core, a, preflight, policy, review_evidence, review_approval):
     rc, status = core._git(root, "--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=no",
                            "--ignore-submodules=none")
     if rc or status.strip():
+        rows = core._review_rows(policy.ledger_path, policy.repo, policy.ref, aliases=policy.aliases,
+                                 names=policy.trusted_names, legacy=preflight.item is None,
+                                 defer_range_diff_validation=True)
+        if rows and rows[-1].get("candidate_sha256"):
+            candidate = core._sibling_module("orch_review_candidate")
+            if action := candidate.pending_action(core, a, root, rows, *target):
+                core._action(action)
+                return 0
         resume = core._land_check_command(preflight.replay, "--plan", "--repo", root, omit=("repo",))
         core._action(f"review {target[0]}..{target[1]} from a clean checkout, then run {resume}")
         return 0

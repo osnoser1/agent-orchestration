@@ -151,3 +151,30 @@ def rebase_review_action(core, a, repo_dir, repo, ref, old, current, author, com
     message = f"re-review the changed patch with git range-diff {old_range} {current_range}; record with {command}"
     correspondence = core.shlex.join(("git", "-C", repo_dir, "range-diff", old_range, current_range))
     return core._sibling_module("orch_review_plan").Advice(message, correspondence, command)
+
+
+def reviewed_range(core, a, repo_dir, result, counts):
+    review_head(core, a.head)
+    if not core.COMMIT_SHA.fullmatch(a.base.lower()):
+        raise ValueError(f"--base {a.base!r}: pass --base with the full reviewed base SHA and rerun review-round")
+    base, head = (core._review_commit(repo_dir, revision) for revision in (a.base, a.head))
+    if base and not head:
+        candidate = core._sibling_module("orch_review_candidate").capture(core, a, repo_dir, base, result, counts)
+        if candidate:
+            return candidate
+    for flag, value, commit in (("base", a.base, base), ("head", a.head, head)):
+        if not commit:
+            raise ValueError(f"--{flag} {value!r}: commit unavailable; point --repo-dir at a checkout containing "
+                             f"{value!r} and rerun review-round")
+    delta = core._review_commit(repo_dir, a.delta_from) if a.delta_from else None
+    if a.delta_from and (not delta or delta == head or not core.COMMIT_SHA.fullmatch(a.delta_from.lower())):
+        raise ValueError("pass a distinct reviewed commit SHA with --delta-from")
+    pointers = review_evidence(core, a.evidence, a.report)
+    dirty = a.dirty
+    if not dirty and core._review_commit(repo_dir, "HEAD") == head:
+        rc, status = core._git(repo_dir, "status", "--porcelain=v1", "--untracked-files=no")
+        if rc != 0:
+            raise ValueError("use a readable review checkout so its dirty-tree status can be recorded")
+        dirty = bool(status.strip())
+    return {"base": base, "head": head, "dirty": dirty,
+            "evidence": pointers, **({"delta_from": delta} if delta else {})}
