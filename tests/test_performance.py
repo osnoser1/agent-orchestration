@@ -336,6 +336,16 @@ class PerformanceGuard(unittest.TestCase):
         self.assertFalse(performance.compare({"land-check": 149.0}, {"land-check": 150.9}, 20, 150, lambda _: None,
                                              noise=10))
 
+    def test_budget_relief_boundaries(self):
+        def passes(value, reference, noise=10):
+            return not performance.compare({"cmd": value}, {"cmd": reference}, 20, 150, lambda _: None, noise=noise)
+
+        self.assertFalse(passes(150.1, 140))  # base exactly budget - noise: no relief
+        self.assertTrue(passes(150.1, 140.1))  # just inside the band
+        self.assertTrue(passes(170, 160))  # base exactly budget + noise: relief up to base + noise
+        self.assertFalse(passes(150.1, 160.1))  # just outside the band: the bare budget applies
+        self.assertFalse(passes(150.1, 150, noise=0))  # zero noise keeps the bare budget
+
     def test_measure_alternates_the_pair_and_discards_warmups(self):
         head, base = ROOT / "candidate", ROOT / "base"
         samples = iter([500, 600, 30, 50, 58, 36])

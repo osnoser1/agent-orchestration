@@ -264,7 +264,7 @@ def compare(measured, baseline, tolerance, absolute, out, *, noise=0):
         failed |= slower
         out(f"{name}: {value:.1f} ms (baseline {reference:.1f}, delta {latency_delta(value, reference)}, limit {limit:.1f}) {'FAIL' if slower else 'ok'}")
         if not slower and value > budget:
-            out(f"advisory: {name} is over its {budget:.0f} ms budget on the base too; file or fix its latency separately")
+            out(f"advisory: {name} is over its {budget:.0f} ms budget while its base ({reference:.1f} ms) is within noise of it; fix its latency separately")
     return failed
 
 
