@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path, PureWindowsPath
 import re
+import shlex
 from tempfile import TemporaryFile
 from typing import NamedTuple
 from importlib.util import module_from_spec, spec_from_file_location
@@ -150,6 +151,19 @@ def _assignments(items, fields, flag):
 
 def _read_source(path, limit, flag="--input"):
     return _source_snapshot(path, limit, flag)[0]
+
+
+def _usage_input(a, limit):
+    data = _read_source(a.input, limit)
+    if getattr(a, "reject_ledger_import", False):
+        try:
+            first = json.loads(next((line for line in BytesIO(data) if line.strip()), b""))
+        except (ValueError, RecursionError):
+            first = None
+        if isinstance(first, dict) and "event" in first and ("ts" in first or "run_key" in first):
+            raise UsageError("old-layout ledger imports are unsupported; inspect the source with "
+                             f"orch.py history --ledger {shlex.quote(a.input)}")
+    return data
 
 
 def _source_snapshot(path, limit, flag="--input"):
@@ -588,7 +602,7 @@ def prepare(a, limit, resolve_model, attribution, repo):
         raise UsageError("pass a model ID with --model")
     observation = Observation(a.run_id, None, None, {}, None, None)
     if a.input:
-        data = _read_source(a.input, limit)
+        data = _usage_input(a, limit)
         try:
             observation = (_codex if a.source == "codex" else _t3)(data, a.run_id)
         except UsageError:
@@ -625,7 +639,7 @@ def bulk_entries(a, limit, resolve_model, attribution, counts, mapped_attributio
 
     if a.source == "t3" and a.input and a.sessions is None:
         try:
-            runs = [(thread, run) for thread, run in _t3_rows(_read_source(a.input, limit))
+            runs = [(thread, run) for thread, run in _t3_rows(_usage_input(a, limit))
                     if run.get("status") in TERMINAL_T3]
         except UsageError:
             raise

@@ -5,6 +5,7 @@ import glob
 import json
 import os
 import re
+import shlex
 from collections import Counter, namedtuple
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -12,6 +13,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
+from stat import S_ISREG
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
@@ -148,8 +150,8 @@ def _encode_event(row, order=None):
 DECISION_BYTES = 2 * 1024 * 1024
 USAGE_BYTES = 32 * 1024 * 1024
 OPTIMISTIC_ATTEMPTS = 2
-_Settings = namedtuple("_Settings", "layout rotate_bytes usage_rotate_bytes optimistic_attempts",
-                       defaults=("single", DECISION_BYTES, USAGE_BYTES, OPTIMISTIC_ATTEMPTS))
+_Settings = namedtuple("_Settings", "layout rotate_bytes usage_rotate_bytes optimistic_attempts retention_enabled retention_days",
+                       defaults=("single", DECISION_BYTES, USAGE_BYTES, OPTIMISTIC_ATTEMPTS, False, 90))
 _store_factory = None
 _options = ContextVar("ledger_options", default=_Settings)
 
@@ -173,6 +175,8 @@ def ledger_preference_fields(core, assets):
         ("ledger.friction_default_severity", core._preference(assets, "ledger.friction_default_severity"), core._FRICTION_SEVERITY, "P0 through P3"),
         ("ledger.usage_enabled", core._preference(assets, "ledger.usage_enabled"), core._BOOL, "boolean"),
         ("ledger.usage_source_bytes", core._preference(assets, "ledger.usage_source_bytes"), core._POSITIVE_INT, "positive integer"),
+        ("ledger.retention_enabled", core._preference(assets, "ledger.retention_enabled"), core._BOOL, "boolean"),
+        ("ledger.retention_days", core._preference(assets, "ledger.retention_days"), core._POSITIVE_INT, "positive integer"),
         ("ledger.layout", core._preference(assets, "ledger.layout"), lambda value: value in ("single", "split"), "single or split"),
         ("ledger.rotate_bytes", core._preference(assets, "ledger.rotate_bytes"), core._NONNEGATIVE_INT, "non-negative integer"),
         ("ledger.usage_rotate_bytes", core._preference(assets, "ledger.usage_rotate_bytes"), core._NONNEGATIVE_INT, "non-negative integer"),
@@ -197,7 +201,9 @@ def command_settings(core, args):
 
         return _Settings(layout, limit(core._preference(assets, "ledger.rotate_bytes"), DECISION_BYTES),
                          limit(core._preference(assets, "ledger.usage_rotate_bytes"), USAGE_BYTES),
-                         limit(core._preference(assets, "ledger.optimistic_attempts"), OPTIMISTIC_ATTEMPTS, 1))
+                         limit(core._preference(assets, "ledger.optimistic_attempts"), OPTIMISTIC_ATTEMPTS, 1),
+                         core._preference(assets, "ledger.retention_enabled") is True,
+                         limit(core._preference(assets, "ledger.retention_days"), 90, 1))
 
     return ledger_settings(load=load)
 
@@ -295,10 +301,204 @@ def _append_usage(ledger, entries, limit, timestamp):
     return backend(ledger).append_usage(entries, limit, timestamp)
 
 
-def _ledger_archives(path):
+def _rollup(path, suffix=".rollup"):
+    try:
+        with open(path + suffix, encoding="ascii") as source:
+            index = json.load(source)
+    except FileNotFoundError:
+        return None
+    except ValueError as exc:
+        raise OSError("invalid ledger rollup index") from exc
+    if (not isinstance(index, dict) or index.get("version") != 1
+            or not isinstance(index.get("through"), str) or not re.fullmatch(r"[0-9]{16}", index["through"])
+            or not isinstance(index.get("sources"), dict)):
+        raise OSError("unsupported ledger rollup index")
+    return index
+
+
+def _numbered_archives(path):
     prefix = path + ".archive-"
     return sorted(p for p in glob.glob(glob.escape(prefix) + "*")
                   if re.fullmatch(r"[0-9]{16}", p[len(prefix):]))
+
+
+def _numbered_rollups(path):
+    return glob.glob(glob.escape(path) + ".rollup-" + "[0-9]" * 16)
+
+
+def _ledger_archives(path):
+    archives = _numbered_archives(path)
+    index = _rollup(path)
+    if not index:
+        return archives
+    through = index["through"]
+    return [path + ".rollup-" + through, *(p for p in archives if p[-16:] > through)]
+
+
+def _sync_directory(folder):
+    fd = os.open(folder, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _retention_stamp(name):
+    stat = os.lstat(name)
+    if not S_ISREG(stat.st_mode):
+        raise OSError("expected a regular ledger segment")
+    return [stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns]
+
+
+def _stage_index(path, index):
+    with open(path + ".rollup.pending", "x", encoding="ascii", opener=_private_file) as target:
+        target.write(json.dumps(index, separators=(",", ":")))
+        target.flush()
+        os.fsync(target.fileno())
+
+
+def _recover_rollup(path, folder):
+    tmp = Path(path + ".rollup.tmp")
+    pending = Path(path + ".rollup.pending")
+    if pending.exists() and not tmp.exists():
+        try:
+            staged = _rollup(path, ".rollup.pending")
+        except OSError:
+            staged = None
+        if staged and staged["sources"]:
+            orphan = path + ".rollup-" + staged["through"]
+            current = _rollup(path)
+            if not current or current["through"] < staged["through"]:
+                if os.path.lexists(orphan) and _retention_stamp(orphan)[:3] != staged.get("data"):
+                    raise OSError("rollup staging conflict")
+                Path(orphan).unlink(missing_ok=True)
+                _sync_directory(folder)
+    pending.unlink(missing_ok=True)
+    tmp.unlink(missing_ok=True)
+    _finish_rollup(path, folder)
+
+
+class _MixedLayout(ValueError):
+    def __init__(self, names):
+        self.names = names
+        super().__init__(f"old-layout conflict in {shlex.join(names)}")
+
+
+def _layout_repair(path, names):
+    index = _rollup(path) or {"through": "", "sources": {}}
+    archives = _numbered_archives(path)
+    rollups = _numbered_rollups(path)
+    conflicts = set(names)
+    candidates = [p for p in archives if p[-16:] <= index["through"]]
+    candidates.extend(p for p in rollups if p[-16:] != index["through"])
+    for name in candidates:
+        stamp = index["sources"].get(name[len(path):])
+        if not stamp or _retention_stamp(name) != stamp:
+            conflicts.add(name)
+    first = min(conflicts)
+    message = (f"old-layout conflict in {shlex.join(sorted(conflicts))}. Stop writers, upgrade all clients, "
+               f"back up the ledger family and inspect with orch.py history --ledger {shlex.quote(first)}")
+    if conflicts.intersection(rollups):
+        return message + f". Restore the matching {shlex.quote(path + '.rollup')} index from the same backup"
+    highest = max([int(index["through"] or 0), *(int(name[-16:]) for name in archives)])
+    edits = [shlex.join(["mv", "-n", "--", name, f"{path}.archive-{number:016d}"])
+             for number, name in enumerate(sorted(conflicts), highest + 1)]
+    return message + ". Only for new rows following the last archive, run in order: " + " && ".join(edits)
+
+
+def _finish_rollup(path, folder):
+    index = _rollup(path)
+    if index and index["sources"]:
+        _sync_directory(folder)
+        if _retention_stamp(path + ".rollup-" + index["through"])[:3] != index.get("data"):
+            raise OSError("restore the published rollup before deleting sources")
+        for suffix, stamp in index["sources"].items():
+            if (not re.fullmatch(r"\.(archive|rollup)-[0-9]{16}", suffix)
+                    or suffix[-16:] > index["through"] or suffix == ".rollup-" + index["through"]):
+                raise OSError("invalid ledger rollup source")
+            name = path + suffix
+            try:
+                current = _retention_stamp(name)
+            except FileNotFoundError:
+                continue
+            if current != stamp:
+                raise _MixedLayout([name])
+            os.unlink(name)
+        _sync_directory(folder)
+        _stage_index(path, {"version": 1, "through": index["through"], "sources": {}})
+        os.replace(path + ".rollup.pending", path + ".rollup")
+        _sync_directory(folder)
+
+
+def _copy_segment(name, target):
+    with open(name, "rb") as source:
+        last = b""
+        while block := source.read(256 * 1024):
+            target.write(block)
+            last = block[-1:]
+        if last and last != b"\n":
+            target.write(b"\n")
+
+
+def _publish_rollup(path, folder, sources):
+    through = next(reversed(sources))[-16:]
+    index = {"version": 1, "through": through, "sources": sources}
+    tmp = path + ".rollup.tmp"
+    pending = path + ".rollup.pending"
+    with open(tmp, "xb", opener=_private_file) as target:
+        for suffix in sources:
+            _copy_segment(path + suffix, target)
+        target.flush()
+        os.fsync(target.fileno())
+    index["data"] = _retention_stamp(tmp)[:3]
+    _stage_index(path, index)
+    _sync_directory(folder)
+    with _file_lock(path + ".lock"):
+        if any(_retention_stamp(path + suffix) != stamp for suffix, stamp in sources.items()):
+            raise OSError("ledger changed during rollup")
+        if os.path.lexists(path + ".rollup-" + through):
+            raise _MixedLayout([path + ".rollup-" + through])
+        os.replace(tmp, path + ".rollup-" + through)
+        _sync_directory(folder)
+        os.replace(pending, path + ".rollup")
+        _sync_directory(folder)
+
+
+def _private_file(path, flags):
+    return os.open(path, flags, 0o600)
+
+
+def _retain(path, cutoff):
+    if cutoff is None and not glob.glob(glob.escape(path) + ".rollup*"):
+        return
+    folder = os.path.dirname(path)
+    with _file_lock(path + ".retention.lock"):
+        _recover_rollup(path, folder)
+        index = _rollup(path)
+        through = index["through"] if index else ""
+        conflicts = [name for name in _numbered_rollups(path) if name[-16:] != through]
+        if index:
+            conflicts.extend(p for p in _numbered_archives(path) if p[-16:] <= through)
+            _retention_stamp(path + ".rollup-" + through)
+        if conflicts:
+            raise _MixedLayout(sorted(conflicts))
+        if cutoff is None:
+            return
+        sources = {}
+        expected = int(through or 0) + 1
+        for name in _ledger_archives(path):
+            suffix = name[len(path):]
+            stamp = _retention_stamp(name)
+            if suffix.startswith(".archive-"):
+                if int(suffix[-16:]) != expected:
+                    raise ValueError("restore missing numbered segments from the same backup")
+                if stamp[3] > cutoff:
+                    break
+                expected += 1
+            sources[suffix] = stamp
+        if sources and next(reversed(sources)).startswith(".archive-"):
+            _publish_rollup(path, folder, sources)
+            _finish_rollup(path, folder)
 
 
 def _rotate_ledger(path, limit):
@@ -315,8 +515,8 @@ def _rotate_locked(path, limit):
             return False
     except FileNotFoundError:
         return False
-    archives = _ledger_archives(path)
-    number = int(archives[-1].rsplit("-", 1)[1]) + 1 if archives else 1
+    segments = _ledger_archives(path) + _numbered_rollups(path)
+    number = max((int(name[-16:]) for name in segments), default=0) + 1
     os.replace(path, f"{path}.archive-{number:016d}")
     return True
 
@@ -350,14 +550,30 @@ def _ledger_snapshot(path, *, binary=False):
 
 def _ledger_lines(path):
     path = os.path.realpath(path)
-    with _ledger_snapshot(path) as (archives, active):
-        for archive in archives:
-            with open(archive, encoding="utf-8") as fh:
-                for number, line in enumerate(fh, 1):
-                    yield archive, number, line
-        if active is not None:
-            for number, line in enumerate(active, 1):
-                yield path, number, line
+    emitted = 0
+    while True:
+        with _ledger_snapshot(path) as (archives, active):
+            skip = emitted
+            for archive in archives:
+                try:
+                    fh = open(archive, encoding="utf-8")
+                except FileNotFoundError:
+                    index = _rollup(path)
+                    if not index or archive[-16:] > index["through"] or archive == path + ".rollup-" + index["through"]:
+                        raise
+                    break
+                with fh:
+                    for number, line in enumerate(fh, 1):
+                        if skip:
+                            skip -= 1
+                            continue
+                        emitted += 1
+                        yield archive, number, line
+            else:
+                if active is not None:
+                    for number, line in enumerate(active, 1):
+                        yield path, number, line
+                return
 
 
 def _decode_lines(lines, strict, validate):
