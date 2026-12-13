@@ -90,6 +90,10 @@ class RebasedMerge(ReceiptFixture, unittest.TestCase):
         receipt = verify()
         self.assertTrue(cap.cap_rebase_receipt(receipt))
         self.assertEqual(cap.ordinary_rounds([dict(final, cap_decision="land"), receipt]), 0)
+        compact = orch._sibling_module("orch_selection_history")._compact(orch, dict(receipt, event="review-round"))
+        self.assertTrue(cap.cap_rebase_receipt(dict(compact, cap_decision="land")))
+        outcomes = orch._sibling_module("orch_outcomes")
+        self.assertEqual(outcomes._implementation_rounds([(0, final), (1, receipt)]), [[final]])
         for change in (dict(run_id="original"), dict(role=None), dict(dirty=True), dict(delta_from=self.head),
                        dict(scope="merge-resolution"), dict(result="findings"), dict(head=self.tip)):
             with self.subTest(change=change), self.assertRaises(ValueError):
