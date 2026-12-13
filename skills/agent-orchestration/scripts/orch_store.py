@@ -170,8 +170,8 @@ class JsonlStore(StorageBackend):
 
     def revision(self, paths, *, usage_only=False):
         return tuple((name, _segment_stamp(name)) for path in paths
-                     for name in (*self.ledger._ledger_archives(path), path)
-                     if not (usage_only and name == self.path))
+                     if not (usage_only and path == self.path)
+                     for name in (*self.ledger._ledger_archives(path), path))
 
     def _unaffected(self, before, after, target, invalidates):
         """A small append to the locked file can leave a prepared result valid."""
@@ -217,7 +217,8 @@ class JsonlStore(StorageBackend):
             rows, result = prepare()
             identity_present = explicit_identity() if callable(explicit_identity) else explicit_identity
             if scan and split_usage and not identity_present:
-                revision = tuple((name, stamp) for name, stamp in revision if name != self.path)
+                revision = tuple((name, stamp) for name, stamp in revision
+                                 if name != self.path and not name.startswith(self.path + ".archive-"))
             keyed = identity_present and any(row.get("idempotency_key") for row in rows)
             locks = self.both_locks() if keyed else self.ledger._file_lock(target + ".lock")
             with locks:

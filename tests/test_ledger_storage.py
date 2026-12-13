@@ -229,7 +229,7 @@ class TestStorage(unittest.TestCase):
 
     def test_decision_writes_do_not_repeat_unkeyed_usage_preparation(self):
         store_module = orch._sibling_module("orch_store")
-        with ledger.ledger_settings(layout="split", optimistic_attempts=3):
+        with ledger.ledger_settings(layout="split", rotate_bytes=1, optimistic_attempts=3):
             orch._append_ledger(self.path, row("seed"))
             original = store_module._usage_batch
             calls = []
