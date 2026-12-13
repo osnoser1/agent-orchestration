@@ -18,9 +18,15 @@ class CapacityBackoffTests(unittest.TestCase):
             assets = os.path.join(tmp, "assets.yaml")
             _write(assets, "version: 1\nproviders:\n  - id: claude\n    status: ok\n")
             model = "claude-opus-5-5"
+            ledger = orch.def_ledger(assets)
+            _write(ledger, '{"event":"capacity"')
             rc, output = _run(orch.exhaust, _exh(assets, "claude", "Selected model is at capacity", model=model))
             self.assertEqual(rc, 0, output)
             self.assertIn("21:05:00", output)
+            version = orch._ledger.installed_skill_version()
+            rows = [row for _, row in orch._ledger_entries(ledger, strict=True)]
+            self.assertEqual([(row["event"], row.get("skill_version")) for row in rows],
+                             [("capacity", version), ("friction", version)])
             rc, output = _run(orch.select, _sel(assets, "claude:claude-opus-5-5,claude:claude-sonnet-5-5"))
             self.assertIn("capacity", output.lower())
             self.assertNotIn("provider exhausted", output.lower())

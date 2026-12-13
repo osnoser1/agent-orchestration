@@ -25,3 +25,27 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }} # read-only token for zizmor's online audits
         run: pipx run zizmor==1.32.0 .
+  artifact-storage:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    steps:
+      - name: Observe repository artifact storage
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin)
+          count = data["total_count"]
+          artifacts = data["artifacts"]
+          size = sum(artifact["size_in_bytes"] for artifact in artifacts)
+          print(f"Actions artifacts: {count}; observed {size} bytes across {len(artifacts)} records")
+          if count != len(artifacts):
+              print("::warning::Artifact storage total is incomplete (one REST page budget)")
+          if count:
+              print("::warning::Repository has Actions artifacts; zero artifacts expected")
+          ' | tee -a "$GITHUB_STEP_SUMMARY"

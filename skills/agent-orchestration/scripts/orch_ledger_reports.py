@@ -6,6 +6,7 @@ import shlex
 import tempfile
 from contextlib import suppress
 from datetime import timedelta
+from decimal import Decimal
 from statistics import median
 
 
@@ -482,6 +483,24 @@ def _attempt_history_lines(core, ap, runs, want, last, want_role):
     return lines, pending, shown
 
 
+def _skill_version_history(core, a, path, ref, role):
+    if any(core._opt_str(a, name) is not None for name in ("by", "since", "repo", "complexity", "risk")) or (
+        core._opt_int(a, "last") is not None or core._opt_bool(a, "hide_amounts")
+    ):
+        core._action("use history --by-skill-version with optional --ref or --role")
+        return 1
+    try:
+        counts = core._ledger.skill_version_counts(path, ref, role)
+    except (OSError, UnicodeError):
+        core._action("restore access to the ledger and rerun history --by-skill-version")
+        return 1
+    versions = sorted(counts, key=lambda v: (v == "unknown", tuple(map(Decimal, v.split("."))) if v != "unknown" else ()))
+    for line in core._capped([f"{version}: {counts[version]} event(s)" for version in versions]):
+        print(line)
+    print(f"ok: {sum(counts.values())} event(s) across {len(counts)} skill version(s)")
+    return 0
+
+
 def _history_report(core, a, ap):
     ledger_path = core._opt_str(a, "ledger") or core.def_ledger(ap)
     want = core._clean_ref(core._opt_str(a, "ref")) if core._opt_str(a, "ref") else None
@@ -490,6 +509,8 @@ def _history_report(core, a, ap):
     if isinstance(getattr(a, "quality_events", None), bool) and not core._opt_bool(a, "context"):
         core._action("use --quality-events or --no-quality-events with history --context")
         return 1
+    if core._opt_bool(a, "by_skill_version"):
+        return _skill_version_history(core, a, ledger_path, want, want_role)
     if core._opt_str(a, "compare") is not None:
         if any((want, last is not None, want_role, core._opt_str(a, "by"),
                 core._opt_str(a, "repo"), core._opt_bool(a, "hide_amounts"))):

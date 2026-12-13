@@ -37,3 +37,11 @@ jobs:
           trap 'rm -rf -- "$scratch_home"' EXIT
           env -u T3CODE_THREAD_ID -u T3CODE_SESSION_ID -u CODEX_THREAD_ID HOME="$scratch_home" \
             nice -n 19 python3 -m unittest tests.test_concurrency_contract tests.test_concurrency_recovery
+      - name: Measure and project ledger costs
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          scratch_home=$(mktemp -d)
+          trap 'rm -rf -- "$scratch_home"' EXIT
+          env -u T3CODE_THREAD_ID -u T3CODE_SESSION_ID -u CODEX_THREAD_ID HOME="$scratch_home" \
+            nice -n 19 python3 -m tests._projected_load
