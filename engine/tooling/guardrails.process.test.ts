@@ -62,7 +62,7 @@ void test("headroom warns only above ninety percent", (t) => {
   assert.deepEqual(headroom(root, ["engine/large.ts"]), []);
   writeFileSync(file, "x\n".repeat(361));
   assert.match(
-    headroom(root, ["engine/large.ts"])[0]!,
+    headroom(root, ["engine/large.ts"])[0] ?? "",
     /engine\/large.ts: 361 lines, limit 400; action: split/u,
   );
   assert.deepEqual(headroom(root, []), []);
