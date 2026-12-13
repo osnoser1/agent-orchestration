@@ -47,6 +47,10 @@ class ReceiptFixture:
         self.range = ["--base", self.base, "--head", self.head]
         self.ref = "EX-7"
 
+    def review_limit(self, maximum):
+        Path(self.env["AGENT_ORCHESTRATION_ASSETS"]).write_text(
+            f"preferences: {{review: {{max_rounds: {maximum}}}}}\n", encoding="utf-8")
+
     def cli(self, command, *args, rc=0):
         result = run_cli(
             SKILL / "scripts/orch.py", command, *args, "--catalog", str(self.catalog),
@@ -273,6 +277,10 @@ class AttestedReceipts(ReceiptFixture, unittest.TestCase):
 
 
 class DeltaReview(ReceiptFixture, unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        self.review_limit(12)
+
     def test_inferred_only_rows_do_not_shift_trusted_rounds(self):
         self.policy.write_text(self.policy.read_text().replace(
             '"cross_family_high_risk": true',
@@ -359,7 +367,8 @@ class DeltaReview(ReceiptFixture, unittest.TestCase):
         self.record("direct-resolution", current, "--delta-from", original, "--resolves", "late")
         self.assertIn("action: land now", self.land())
 
-    def test_full_review_with_follow_ups_past_cap_supersedes_predecessor_findings(self):
+    def test_full_review_with_follow_ups_at_cap_supersedes_predecessor_findings(self):
+        self.review_limit(4)
         original = self.head
         self.record("original", original)
         current = self.advance("Update the index")
@@ -367,6 +376,7 @@ class DeltaReview(ReceiptFixture, unittest.TestCase):
         self.record("late", original, "--finding-class", "security", result="findings")
         self.record("full-current", current, "--finding-class", "follow-up", result="findings")
         self.assertIn("action: land now", self.land())
+        self.review_limit(5)
         self.record("later", original, "--finding-class", "security", result="findings")
         self.assertIn(f"review findings: later on {self.base}..{original}", self.land(rc=3))
 
@@ -535,6 +545,10 @@ class DeltaReview(ReceiptFixture, unittest.TestCase):
 
 
 class RebaseReview(ReceiptFixture, unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        self.review_limit(12)
+
     def rebase(self, *, record_author=True):
         base, head = behaviour.fixture_rebase(self.checkout, self.env, self.base, self.head)
         self.range = ["--base", base, "--head", head]

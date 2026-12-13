@@ -78,17 +78,10 @@ def land_check_cmd(core, a):
     if (preflight.prepared is not None and a.adapter == "github" and not a.forge_state
             and core._preference(policy.assets, "landing.github_check_evidence", False) is True):
         core._landing_preflight._report_github_landing_ci(core, preflight.replay, preflight.prepared)
-    review_actions = core._sibling_module("orch_protocol_advisories").review_actions
-
-    targets = {(policy.repo, core._ledger_ref_key(policy.ref))} if policy.repo else set()
-    advisories = review_actions(core, a, core._ledger_entries(policy.ledger_path), targets,
-                                policy.assets, policy.options, policy.ledger_path)
-    for advisory in core._capped("advisory: " + message for _, _, _, message in advisories):
-        print(advisory)
-    evidence = _landing_review_evidence(core, a, preflight, policy)
+    evidence, cap_recovery = _review_evidence_with_cap(core, a, preflight, policy)
     if isinstance(evidence, int):
         return evidence
-    approval = _landing_review_approval(core, a, preflight, policy, evidence)
+    approval = _landing_review_approval(core, a, preflight, policy, evidence, cap_recovery)
     if isinstance(approval, int):
         return approval
     gate, prepared = preflight.gate, preflight.prepared
@@ -103,7 +96,7 @@ def land_check_cmd(core, a):
         if preflight.clearing:
             return gate.hold("followup-clear-missing", "hold landing; no unscoped follow-up blocks this decision; "
                              "rerun without --clear-followup")
-        if (result := _check_landing_target(core, a, preflight, policy, evidence.head)) is not None:
+        if (result := _check_landing_target(core, a, preflight, policy, evidence.head, cap_recovery)) is not None:
             return result
         if evidence.chain:
             entry = {"event": "merge-review-chain", "repo": policy.repo, "ref": policy.ref,
@@ -164,7 +157,7 @@ def land_check_cmd(core, a):
     )
 
 
-def _check_landing_target(core, a, preflight, policy, head):
+def _check_landing_target(core, a, preflight, policy, head, cap_recovery=None):
     gate = preflight.gate
     tip = preflight.target_tip
     if tip is None:
@@ -210,6 +203,8 @@ def _check_landing_target(core, a, preflight, policy, head):
             and not core._landing_preflight._merged_result_check(
                 preflight.repo_dir, tip, head, landing_policy.get("Merged-result check"),
                 landing_policy.get("Merged-result env", ()))):
+        if cap_recovery:
+            return gate.hold("stale-base", f"hold landing; target moved since the branch base; {cap_recovery}")
         command = core._sibling_module("orch_merge_review")._update_stale_base_command(
             core, a, preflight.repo_dir, policy.ref, tip, head,
         )
@@ -380,7 +375,21 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
     )
 
 
-def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _LandingPolicy) -> _LandingReviewEvidence | int:
+def _review_evidence_with_cap(core, a, preflight, policy):
+    review_actions = core._sibling_module("orch_protocol_advisories").review_actions
+
+    targets = {(policy.repo, core._ledger_ref_key(policy.ref))} if policy.repo else set()
+    entries = list(core._ledger_entries(policy.ledger_path))
+    advisories = review_actions(core, a, entries, targets, policy.assets, policy.options, policy.ledger_path)
+    for advisory in core._capped("advisory: " + message for _, _, _, message in advisories):
+        print(advisory)
+    cap = core._sibling_module("orch_review_cap")
+    stopped, recovery = cap.landing_recovery(core, a, preflight, policy, entries)
+    return (stopped or _landing_review_evidence(core, a, preflight, policy, recovery)), recovery
+
+
+def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _LandingPolicy,
+                             cap_recovery=None) -> _LandingReviewEvidence | int:
     gate, prepared, repo_dir = preflight.gate, preflight.prepared, preflight.repo_dir
     repo, ref, options = policy.repo, policy.ref, policy.options
     available = core._review_discovery(a)
@@ -479,18 +488,18 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
             accepted, blocked = core._review_ranges._review_decisions(core, reviews, options)
             ready = [rows[n - 1] for n, _ in accepted]
             if inherited_findings or blocked:
-                return _hold_review_findings(core, a, repo_dir, repo, ref, gate, blocked, inherited_findings)
+                return _hold_review_findings(core, a, repo_dir, repo, ref, gate, blocked, inherited_findings, cap_recovery)
     except (OSError, UnicodeError):
         return gate.hold("review-ledger", "hold landing; restore access to the review ledger")
     except ValueError as exc:
-        return gate.hold("review-evidence", f"hold landing; {exc}")
+        return gate.hold("review-evidence", f"hold landing; {cap_recovery or exc}")
     gate.inputs.update(rows=rows, reviewed_head=head)
     return _LandingReviewEvidence(
         available=available, catalog=catalog, rebase_errors=rebase_errors, rows=rows, head=head, ready=ready, chain=chain,
     )
 
 
-def _hold_review_findings(core, a, repo_dir, repo, ref, gate, blocked, inherited):
+def _hold_review_findings(core, a, repo_dir, repo, ref, gate, blocked, inherited, cap_recovery=None):
     inherited_ids = {id(row) for row in inherited}
     lines = [f"review findings: {core._shown(row.get('run_id') or 'unrecorded', 100)} "
              f"on {row['base']}..{row['head']}" for row in inherited]
@@ -498,6 +507,8 @@ def _hold_review_findings(core, a, repo_dir, repo, ref, gate, blocked, inherited
                  for row in blocked if id(row) not in inherited_ids)
     for line in core._capped(lines):
         print(line)
+    if cap_recovery:
+        return gate.hold("review-findings", f"hold landing; {cap_recovery}")
     fallback = "hold landing; follow review-round for the findings on this range"
     if blocked:
         action = fallback + "; fix the findings and re-review the delta"
@@ -524,7 +535,7 @@ def _finding_review_commands(core, a, repo_dir, repo, ref, rows, *, fix=False):
 
 
 def _landing_review_approval(
-    core, a, preflight: _LandingInputs, policy: _LandingPolicy, evidence: _LandingReviewEvidence,
+    core, a, preflight: _LandingInputs, policy: _LandingPolicy, evidence: _LandingReviewEvidence, cap_recovery=None,
 ) -> _LandingReviewApproval | int:
     gate, item = preflight.gate, preflight.item
     ap, cpath = preflight.assets_path, preflight.catalog_path
@@ -548,7 +559,8 @@ def _landing_review_approval(
         }
         if not attested:
             if single_family and not same_family_allowed and any(row.get("author_family") == single_family for row in ready):
-                return gate.hold("attestation-family", "hold landing; defer until discovery exposes another family and verify the review attestation")
+                action = cap_recovery or "defer until discovery exposes another family and verify the review attestation"
+                return gate.hold("attestation-family", f"hold landing; {action}")
             else:
                 description = "cross-family review" if available is None else "independent review"
                 scope = "this forge item and exact head" if item is not None else "this exact head"
@@ -570,7 +582,7 @@ def _landing_review_approval(
             return gate.hold("implementation-ledger", "hold landing; restore access to the implementation ledger and catalog")
         except ValueError as exc:
             gate.hold("review-required")
-            core._action(f"hold landing; {exc}")
+            core._action(f"hold landing; {cap_recovery or exc}")
             return 3
     return _LandingReviewApproval(catalog=catalog, attested=attested, qualifying=qualifying, ready=ready)
 

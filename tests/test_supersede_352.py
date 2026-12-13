@@ -9,6 +9,10 @@ setUpModule = isolate_module
 
 
 class SupersedeReview(ReceiptFixture, unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        self.review_limit(12)
+
     def test_late_predecessor_finding_requires_resolution_after_delta(self):
         self.git("update-ref", "refs/remotes/origin/main", self.base)
         self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
@@ -61,6 +65,7 @@ class SupersedeReview(ReceiptFixture, unittest.TestCase):
         self.assert_lands_all_risks()
 
     def test_same_family_follow_up_full_review_supersedes(self):
+        self.review_limit(4)
         self.policy.write_text("- Repo-name: example\n")
         original = self.head
         self.record("original", original)

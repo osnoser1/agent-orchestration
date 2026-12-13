@@ -7,11 +7,13 @@ def review_actions(core, a, entries, targets, assets, options, ledger, *, cap_re
     blocking_classes = core._review_rounds.REVIEW_BLOCKING_CLASSES
 
     aliases = core._repo_aliases(assets)
+    cap = core._sibling_module("orch_review_cap")
+    targets = {(repo, cap.cap_ref_key(core, ref)) for repo, ref in targets}
     threshold = core._escalation_prefs(assets)["findings"]
     rounds, selections, escalations, redesigns, decisions = {}, {}, {}, set(), {}
     for pos, row in entries:
         repo = core._alias_repo(row.get("repo"), aliases)
-        key = repo, core._ledger_ref_key(row.get("ref"))
+        key = repo, cap.cap_ref_key(core, row.get("ref"))
         event, run = row.get("event"), row.get("run_id")
         if key not in targets and not _cap_row(cap_repos, key, event):
             continue

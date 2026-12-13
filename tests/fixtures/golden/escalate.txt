@@ -102,11 +102,11 @@ action: fix --current or run select with current discovery and rerun escalate
 === escalate --role implementer --ref PR-1 --current codex:gpt-6-2-sol@xhigh --cause rework --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --complexity hard --risk low --dry-run --ledger <TMP>/ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 3
 escalation cap reached (2 of 2) for PR-1
-action: run orch.py review-round --cap --ref PR-1 --repo-name <TMP> --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --ledger <TMP>/ledger.jsonl
+action: close or park the PR, keep the base behavior, and file a redesign issue with the round evidence, then run orch.py log --event friction --repo <TMP> --ref PR-1 --assets <TMP>/quota.yaml --ledger <TMP>/ledger.jsonl --note "redesign: $REDESIGN_REF"
 === escalate --role implementer --ref PR-1 --current codex:gpt-6-2-sol@xhigh --cause rework --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --complexity hard --risk low --dry-run --ledger <TMP>/ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z --full
 rc: 3
 escalation cap reached (2 of 2) for PR-1
-action: run orch.py review-round --cap --ref PR-1 --repo-name <TMP> --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --ledger <TMP>/ledger.jsonl
+action: close or park the PR, keep the base behavior, and file a redesign issue with the round evidence, then run orch.py log --event friction --repo <TMP> --ref PR-1 --assets <TMP>/quota.yaml --ledger <TMP>/ledger.jsonl --note "redesign: $REDESIGN_REF"
 === escalate --role implementer --ref item-9 --current codex:gpt-6-2-sol@medium --cause findings --available claudeAgent:claude-opus-5-5,claudeAgent:claude-sonnet-5-5,codex:gpt-6.2-sol,codex:gpt-6-luna,antigravity:gemini-4-neon,antigravity:claude-opus-5-5 --complexity hard --risk low --findings 1 --dry-run --ledger <TMP>/ledger.jsonl --assets <TMP>/quota.yaml --catalog <REPO>/skills/agent-orchestration/catalog.yaml --now 2026-11-20T21:00:00Z
 rc: 0
 action: no escalation (findings below threshold: 1 < 3); continue on codex/gpt-6.2-sol @ medium

@@ -27,12 +27,14 @@ def _tick_options(core, assets, policy):
 def _tick_conditions(core, snapshot, threads, options, now):
     signals = list(dict.fromkeys(snapshot.get("signals", []) + options["project_signals"]))
     conditions = {}
+    cap = core._sibling_module("orch_review_cap")
     for t in threads:
         label = core._shown(core._clean_ref(t["id"]), 50)
         if t["state"] == "quota":
             kind = "orchestrator-quota" if t["role"] == "orchestrator" else "quota"
             conditions[f"{kind}:{t['id']}:{t.get('run_id', '')}"] = f"{label}: stopped on quota"
-        recorded = options["rounds"].get(core._clean_ref(t["ref"]), [])
+        ref_key = cap.cap_ref_key(core, t["ref"])
+        recorded = options["rounds"].get(ref_key, [])
         reviews = recorded[-1:]
         rounds = len(recorded)
         if core._is_int(t.get("review_rounds")) and t["review_rounds"] > rounds:
@@ -42,9 +44,9 @@ def _tick_conditions(core, snapshot, threads, options, now):
             head = recorded[-1][1].get("head")
             reviews = core._unresolved_reviews([(n, row) for n, row in recorded
                                            if row.get("base") == base and row.get("head") == head])
-        if rounds > options["review"]["max_rounds"] and rounds > len(recorded):
-            conditions[f"review-overrun:{t['id']}"] = (
-                f"{label}: {rounds} review rounds exceed cap {options['review']['max_rounds']}")
+        if rounds > options["review"]["max_rounds"]:
+            conditions[f"review-overrun:{ref_key}"] = (
+                f"{ref_key}: {rounds} review rounds exceed cap {options['review']['max_rounds']}")
         elif any(core._review_outcome(row, n, options["review"]) == "redesign" for n, row in reviews):
             conditions[f"review:{t['id']}"] = f"{label}: {rounds} review rounds require redesign (cap {options['review']['max_rounds']})"
         held = core._ts({"ts": t.get("held_at")})
@@ -219,8 +221,10 @@ def _tick_review_state(core, a, snapshot, threads, options, entries):
     repo = core._alias_repo(snapshot["repo"], aliases)
     targets = {(repo, core._ledger_ref_key(t["ref"])) for t in threads}
     options["rounds"] = {}
-    for row in core._review_rows(path, repo, entries=entries, aliases=aliases, legacy=True):
-        ref = core._ledger_ref_key(row.get("ref"))
+    cap = core._sibling_module("orch_review_cap")
+    ref_key = lambda ref: cap.cap_ref_key(core, ref)
+    for row in core._review_rows(path, repo, entries=entries, aliases=aliases, ref_key=ref_key):
+        ref = ref_key(row.get("ref"))
         recorded = options["rounds"].setdefault(ref, [])
         recorded.append((len(recorded) + 1, row))
     return review_actions(core, a, entries, targets, assets, options["review"], path, cap_repos={repo})
@@ -234,7 +238,10 @@ def _observe_tick(core, a, ap, now, options, snapshot, threads, plan_path, state
     last_at = core._ts(state) if unchanged else None
     skipped = _tick_review_state(core, a, snapshot, threads, options, list(core._ledger_entries(options["ledger"])))
     active = _tick_conditions(core, snapshot, threads, options, now)
-    active.update({f"review-overrun:{key[1]}": message for key, _, kind, message in skipped if kind == "review-overrun"})
+    cap = core._sibling_module("orch_review_cap")
+    for key, _, kind, message in skipped:
+        if kind == "review-overrun":
+            active.setdefault(f"review-overrun:{cap.cap_ref_key(core, key[1])}", message)
     stalls, clocks, stall_labels = _tick_stalls(core, threads, options, now, core._map(state.get("stall_clocks")))
     active.update(stalls)
     day = core._nudge_day(now, options["board"])
@@ -264,7 +271,7 @@ def _observe_tick(core, a, ap, now, options, snapshot, threads, plan_path, state
     elif not last_at or now - last_at >= quiet_spacing:
         quiet, last_at = min(quiet + 1, options["quiet"]), now
     new_state = {"ts": last_at.isoformat(), "members": members, "quiet": quiet, "active": list(active)}
-    advisories = {f"{kind}:{key}:{run}": message for key, run, kind, message in skipped}
+    advisories = {f"{kind}:{key}:{run}": message for key, run, kind, message in skipped if kind != "review-overrun"}
     seen = state.get("protocol_advisories")
     unseen = [key for key in advisories if not isinstance(seen, list) or key not in seen]
     shown = core._capped("advisory: " + advisories[key] for key in unseen)

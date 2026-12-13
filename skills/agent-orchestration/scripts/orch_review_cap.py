@@ -1,6 +1,7 @@
 """Review cap decisions and the one exact-range final review."""
 
 import os
+import re
 
 
 POLICIES = ("final-review", "close-and-redesign", "ask")
@@ -12,25 +13,37 @@ def valid_policy(value):
     return value in POLICIES
 
 
+def cap_ref_key(core, ref):
+    key = core._ledger_ref_key(ref)
+    if key and (match := re.fullmatch(r"(?:pr-|.*#)([0-9]+)", ref.strip(), re.IGNORECASE)):
+        return "PR-" + (match[1].lstrip("0") or "0")
+    return key
+
+
 def history(core, path, repo, ref, assets, entries=None):
     aliases = core._repo_aliases(assets)
-    ref_key = core._ledger_ref_key(ref)
+    ref_key = cap_ref_key(core, ref)
     reader = core._sibling_module("orch_selection_history")
     rows = reader.ranking_rows(core, path, strict=True) if entries is None else entries
-    entries = [(pos, row) for pos, row in rows
-               if core._ledger_ref_key(row.get("ref")) == ref_key
-               and core._repo_identity.matches_row(core, row, {repo}, aliases)]
-    rounds = core._review_rows(path, repo, ref_key, entries=entries, aliases=aliases, legacy=True,
+    scoped = [(pos, row) for pos, row in rows if row.get("event") in ("review-round", "review-cap")
+              and core._repo_identity.matches_row(core, row, {repo}, aliases)
+              and cap_ref_key(core, row.get("ref")) == ref_key]
+    rounds = core._review_rows(path, repo, entries=scoped, aliases=aliases, ref_key=lambda value: cap_ref_key(core, value),
                                defer_range_diff_validation=True)
-    decision = next((row for _, row in reversed(entries) if row.get("event") == "review-cap"), {})
+    decision = next((row for _, row in reversed(scoped) if row.get("event") == "review-cap"), {})
     final = next((row for row in rounds if row.get("cap_decision") and row.get("run_id") == decision.get("worker_run")), {})
     return rounds, decision, final
 
 
+def recorded_ref(rounds, decision, fallback):
+    return decision.get("ref") or (rounds[-1]["ref"] if rounds else fallback)
+
+
 def context(core, a, assets, repo=None):
     root = core._default_repo_dir(core._opt_str(a, "repo_dir"))
-    local = core._log_repo(None, core._repo_aliases(assets), root)
-    repo = repo or core._log_repo(a, core._repo_aliases(assets), root)
+    aliases = core._repo_aliases(assets)
+    local = core._log_repo(None, aliases, root)
+    repo = repo or core._log_repo(a, aliases, root)
     policy = core._project_options(root) if repo == local or core._opt_str(a, "repo_dir") else {}
     return root, repo, core._review_options(assets, policy)
 
@@ -70,8 +83,11 @@ def dispatch_hold(core, a, path, assets, ref, role, repo=None, *, run=None, now=
                 return None
         elif not decision and len(rounds) < options["max_rounds"]:
             return None
-        return cap_action(core, a, ref, repo, options, root if core._opt_str(a, "repo_dir") else None,
-                     final.get("cap_decision") or decision.get("decision"))
+        canonical = recorded_ref(rounds, decision, ref)
+        checkout = root if core._opt_str(a, "repo_dir") else None
+        if final.get("cap_decision") == "land":
+            return "run " + close_cap_command(core, a, canonical, repo, checkout)
+        return cap_action(core, a, canonical, repo, options, checkout, decision.get("decision"))
 
     if final_flag and now is not None:
         with core._file_lock(os.path.realpath(path) + ".reviews.lock"):
@@ -80,8 +96,9 @@ def dispatch_hold(core, a, path, assets, ref, role, repo=None, *, run=None, now=
 
 
 def _redesign(core, a, path, assets, repo, ref):
-    rounds = core._review_rows(path, repo, core._ledger_ref_key(ref), aliases=core._repo_aliases(assets),
-                               legacy=True, strict=True, defer_range_diff_validation=True)
+    rounds = core._review_rows(path, repo, cap_ref_key(core, ref), aliases=core._repo_aliases(assets),
+                               ref_key=lambda value: cap_ref_key(core, value),
+                               strict=True, defer_range_diff_validation=True)
     print(f"redesign evidence for {ref}:")
     for row in rounds:
         details = [row.get("run_id"), row.get("result"), row.get("report"), *(row.get("evidence") or [])]
@@ -95,17 +112,26 @@ def _redesign(core, a, path, assets, repo, ref):
     core._action(action)
 
 
-def _land(core, a, root, repo, ref, row):
+def _land(core, a, root, repo, ref, row, options):
     command_line = core._orch_command(a, "land-check", "--repo", root, "--repo-name", repo, "--ref", ref,
                                       "--base", row["base"], "--head", row["head"], preserve=("assets", "catalog", "ledger"))
-    core._action(f'run {command_line} --risk "$REVIEW_RISK" and follow its landing action')
+    counts = row.get("finding_classes") or {}
+    accepted = counts.get("accepted-risk", 0) if "accepted-risk" in options["after_cap_nonblocking"] else 0
+    followups = (
+        f"file {sum(counts.values()) - accepted} follow-up issue(s) and add {accepted} line(s) to Accepted risk, then "
+        if counts else ""
+    )
+    core._action(f'{followups}run {command_line} --risk "$REVIEW_RISK" and follow its landing action')
 
 
-def report_cap_decision(core, a, root, repo, ref, path, assets, decision, final):
-    outcome = final.get("cap_decision") or decision["decision"]
+def report_cap_decision(core, a, root, repo, ref, path, assets, decision, final, options):
+    outcome = "close-and-redesign" if decision["decision"] == "close-and-redesign" else (final.get("cap_decision") or decision["decision"])
     print(f"review cap: {ref}: {outcome}")
     if outcome == "land":
-        _land(core, a, root, repo, ref, final)
+        if final.get("red_ci"):
+            core._action("run " + close_cap_command(core, a, ref, repo, root))
+        else:
+            _land(core, a, root, repo, ref, final, options)
     elif outcome == "close-and-redesign":
         _redesign(core, a, path, assets, repo, ref)
     elif outcome == "ask":
@@ -135,6 +161,18 @@ def decide(core, a, root, repo, ref, path, assets, options, now, receipt_fields)
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with core._file_lock(os.path.realpath(path) + ".reviews.lock"):
         rounds, decision, final = history(core, path, repo, ref, assets)
+        ref = recorded_ref(rounds, decision, ref)
+        if not decision and len(rounds) < options["max_rounds"]:
+            core._action(_resume_regular_review(core, a, root, repo, ref, len(rounds), options["max_rounds"]))
+            return 3
+        if not a.close_and_redesign and final.get("cap_decision") == "land" and (
+                (a.base and a.base != final["base"]) or (a.head and a.head != final["head"])):
+            core._action("run " + close_cap_command(core, a, ref, repo, root))
+            return 3
+        if a.close_and_redesign and decision.get("decision") != "close-and-redesign":
+            decision = {"event": "review-cap", "repo": repo, "ref": ref, "decision": "close-and-redesign",
+                        "ts": now.isoformat(timespec="seconds")}
+            core._append_ledger(path, decision)
         if not decision:
             decision = {"event": "review-cap", "repo": repo, "ref": ref, "decision": options["on_cap"],
                         "ts": now.isoformat(timespec="seconds")}
@@ -149,11 +187,13 @@ def decide(core, a, root, repo, ref, path, assets, options, now, receipt_fields)
                     return 3
                 decision.update(base=base, head=head)
             core._append_ledger(path, decision)
-    report_cap_decision(core, a, root, repo, ref, path, assets, decision, final)
+    report_cap_decision(core, a, root, repo, ref, path, assets, decision, final, options)
     return 0
 
 
 def check_result(core, a, row, decision, final, root, retry):
+    if final.get("cap_decision") == "land":
+        raise ValueError("run " + close_cap_command(core, a, row["ref"], row["repo"], root))
     if (decision["decision"] != "final-review" or final or decision.get("worker_run") != row["run_id"]):
         raise ValueError("run " + cap_command(core, a, row["ref"], row["repo"], root))
     if ((row.get("base"), row.get("head")) != (decision["base"], decision["head"])
@@ -168,3 +208,67 @@ def check_result(core, a, row, decision, final, root, retry):
     if result != "clean" and not blocking and not finding_classes:
         raise ValueError("classify the final review findings using --finding-class and rerun with the same --run-id")
     row["cap_decision"] = "close-and-redesign" if blocking else "land"
+
+
+def close_cap_command(core, a, ref, repo, root=None):
+    return cap_command(core, a, ref, repo, root, "--close-and-redesign")
+
+
+def _resume_regular_review(core, a, root, repo, ref, count, maximum):
+    command = core._orch_command(a, "select", "--role", "reviewer", "--ref", ref, "--repo", repo, "--repo-dir", root,
+                                 preserve=("assets", "catalog", "ledger"))
+    return (f'review cap has not been reached ({count}/{maximum}); run {command} --implementer "$IMPLEMENTER" '
+            '--available "$AVAILABLE_MODELS" --complexity "$TASK_COMPLEXITY" --risk "$REVIEW_RISK"')
+
+
+def validate_new_round(core, path, row, assets, command_args, repo_dir, retry, names, aliases, options):
+    rounds, decision, final = history(core, path, row["repo"], row["ref"], assets)
+    if not decision:
+        if len(rounds) >= options["max_rounds"]:
+            ref = recorded_ref(rounds, decision, row["ref"])
+            raise ValueError(cap_action(core, command_args, ref, row["repo"], options, command_args.repo_dir))
+        return
+    check_result(core, command_args, row, decision, final, repo_dir, retry)
+    if row["run_id"] in core._review_author_runs(path, row["ref"], names, aliases, strict=True):
+        command = cap_command(core, command_args, row["ref"], row["repo"], repo_dir)
+        raise ValueError(f"run {command} and record the independent reviewer run")
+
+
+def report_recorded_cap(core, a, root, repo, ref, path, assets, n, recorded, options):
+    rounds, decision, final = history(core, path, repo, ref, assets)
+    number = next((index for index, row in enumerate(rounds, 1) if row.get("run_id") == recorded["run_id"]), n)
+    if not recorded.get("cap_decision"):
+        return number, False
+    print(f"round: {number}/{options['max_rounds']} for {ref} (final review)")
+    report_cap_decision(core, a, root, repo, ref, path, assets, decision, final, options)
+    return number, True
+
+
+def landing_recovery(core, a, preflight, policy, entries):
+    rounds, decision, final = history(core, policy.ledger_path, policy.repo, policy.ref, policy.assets, entries)
+    if not decision and len(rounds) < policy.options["max_rounds"]:
+        return None, None
+    ref = recorded_ref(rounds, decision, policy.ref)
+    root, repo = preflight.repo_dir, policy.repo
+    pending = cap_action(core, a, ref, repo, policy.options, root, decision.get("decision"))
+    close = "run " + close_cap_command(core, a, ref, repo, root)
+    gate = preflight.gate
+    if decision.get("decision") in ("ask", "close-and-redesign") or (decision and not final):
+        return gate.hold("review-cap", f"hold landing; {pending}"), None
+    if final:
+        target = core._review_commit(root, core._opt_str(a, "head") or "HEAD")
+        base = core._opt_str(a, "base") or preflight.local_tip
+        if (final["cap_decision"] != "land" or final.get("red_ci") or target != final["head"]
+                or (base and base != "HEAD" and base != final["base"])):
+            return gate.hold("review-cap", f"hold landing; {close}"), None
+    return None, close if final else pending
+
+
+def exhausted_escalation_action(core, a, ref, repo, options):
+    if options["on_cap"] == "ask":
+        return "report it to the user with the evidence"
+    command = core._orch_command(a, "log", "--event", "friction", "--repo", repo or "$REVIEW_REPO",
+                                 "--ref", ref, preserve=("assets", "ledger"))
+    command = command.replace("'$REVIEW_REPO'", '"$REVIEW_REPO"')
+    return ("close or park the PR, keep the base behavior, and file a redesign issue with the round evidence, "
+            f'then run {command} --note "redesign: $REDESIGN_REF"')

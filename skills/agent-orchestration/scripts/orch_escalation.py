@@ -380,10 +380,14 @@ def _review_cap_action(core, a, assets, ref, path, entries):
     repo = _escalation_repo(core, a, core._repo_aliases(assets))
     options = core._review_options(assets, core._project_options(root))
     rounds, decision, final = cap.history(core, path, repo, ref, assets, entries)
-    action = cap.cap_action(core, a, core._clean_ref(ref), repo, options,
-                       root if core._opt_str(a, "repo") and os.path.isdir(root) else None,
-                       final.get("cap_decision") or decision.get("decision"))
-    return repo, bool(decision) or len(rounds) >= options["max_rounds"], action
+    capped = bool(decision) or len(rounds) >= options["max_rounds"]
+    ref = cap.recorded_ref(rounds, decision, core._clean_ref(ref))
+    if not capped:
+        return repo, False, cap.exhausted_escalation_action(core, a, ref, repo, options)
+    checkout = root if core._opt_str(a, "repo") and os.path.isdir(root) else None
+    if final.get("cap_decision") == "land":
+        return repo, True, "run " + cap.close_cap_command(core, a, ref, repo, checkout)
+    return repo, True, cap.cap_action(core, a, ref, repo, options, checkout, decision.get("decision"))
 
 
 def _approved_target(core, a, inputs, assets, catalog, now, fix):

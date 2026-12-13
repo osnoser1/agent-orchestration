@@ -74,6 +74,15 @@ class ProtocolAdvisories(PlanItemsFixture, unittest.TestCase):
             self.assertIn("PR-42: review cap close-and-redesign", output)
         self.assertNotIn("orch.py escalate", tick)
 
+    def test_tick_counts_one_overrun_for_ledger_and_snapshot_spellings(self):
+        snapshot = self.plans / "sample.threads.json"
+        snapshot.write_text(json.dumps({"repo": "app", "threads": [
+            {"id": "lead", "ref": "pr-42", "role": "orchestrator", "state": "idle", "review_rounds": 5},
+        ]}))
+        self.seed(*(dict(event="review-round", ref="PR-42", run_id=f"r-{n}", result="clean") for n in range(4)))
+        out = self.run_orch("tick", snapshot)
+        self.assertEqual(out.count("review rounds exceed cap"), 1, out)
+
     def test_block_window_survives_item_edits_and_resets_on_reopen(self):
         self.plan.write_text("## Current state\n- Repo: example/app\n"
                              "| ID | Item | State | Needs owner | PR / issue | Updated |\n"

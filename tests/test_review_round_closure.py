@@ -174,6 +174,7 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
                 if (row := json.loads(line)).get("event") == "review-round"]
 
     def test_clean_delta_amends_explicit_resolves_with_same_run_id(self):
+        (self.root / "pools.yaml").write_text("preferences: {review: {max_rounds: 4}}\n")
         first = self.head
         self.record("first-findings", first, "--finding-class", "security", result="findings")
         middle = self.advance("First fix")
@@ -189,7 +190,7 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
         self.assertEqual(command[command.index("--resolves") + 1], "first-findings")
         original = self.review_rows()[-1]
         out = self.cli(*command[1:], "--now", "2026-11-21T21:00:00Z")
-        self.assertIn("round: 3/3", out)
+        self.assertIn("round: 3/4", out)
         amendment = self.review_rows()[-1]
         self.assertEqual(amendment["resolves"], ["second-findings", "first-findings"])
         self.assertEqual(amendment["resolves_added"], ["first-findings"])
@@ -210,7 +211,7 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
         self.record("follow-up", previous, "--finding-class", "follow-up", result="findings")
         current = self.advance("Address the follow-up")
         self.record("review", current, "--delta-from", previous, "--finding-class", "accepted-risk", result="findings")
-        self.assertIn("--resolves follow-up", self.land(rc=3))
+        self.assertIn("action: hold landing; run orch.py review-round --cap", self.land(rc=3))
         out = self.record("review", current, "--delta-from", previous, "--finding-class", "accepted-risk",
                           "--resolves", "follow-up", result="findings")
         self.assertIn("resolved findings: follow-up", out)
@@ -230,6 +231,7 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
                 self.assertEqual(self.ledger.read_bytes(), saved)
 
     def test_late_finding_requires_a_new_verification_with_explicit_resolution(self):
+        (self.root / "pools.yaml").write_text("preferences: {review: {max_rounds: 5}}\n")
         previous = self.head
         self.record("original", previous)
         current = self.advance("Update the index")
@@ -264,7 +266,7 @@ class ReviewRoundClosure(ReceiptFixture, unittest.TestCase):
 
     def test_nonblocking_cannot_close_blocking_results_or_classes(self):
         self.policy.write_text('- Repo-name: example\n'
-                               '- Review-options: {"stop_on_regression": false, "after_cap_blocking": []}\n')
+                               '- Review-options: {"max_rounds": 6, "stop_on_regression": false, "after_cap_blocking": []}\n')
         previous = self.head
         for number, (result, kind) in enumerate((
             ("regression", "follow-up"), ("design-gap", "follow-up"), ("findings", "regression-vs-base"),

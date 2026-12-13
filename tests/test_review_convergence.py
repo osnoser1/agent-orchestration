@@ -91,6 +91,7 @@ class ReviewConvergenceTests(RetroWorkspace):
                     self.assets.write_text("")
 
     def test_review_evidence_pins_range_and_names_the_tree_diff_after_an_amend(self):
+        self.assets.write_text("preferences: {review: {max_rounds: 4}}\n")
         checkout = self.review_checkout()
         base = self.review_commit(checkout, "base")
         self.set_target(checkout, base)
@@ -127,7 +128,7 @@ class ReviewConvergenceTests(RetroWorkspace):
         base = self.review_commit(checkout, "base")
         self.set_target(checkout, base)
         head = self.review_commit(checkout, "change")
-        self.assets.write_text("preferences: {ledger: {repo_aliases: {old-name: example}}}\n")
+        self.assets.write_text("preferences: {ledger: {repo_aliases: {old-name: example}}, review: {max_rounds: 4}}\n")
         review = ("review-round", "--ref", "PR-7", "--repo", "old-name", "--repo-dir", checkout,
                   "--base", base, "--head", head, "--evidence", "unit:passed")
         land = ("land-check", "--ref", "PR-7", "--repo", checkout, "--risk", "low")
@@ -140,7 +141,7 @@ class ReviewConvergenceTests(RetroWorkspace):
         named_land = ("land-check", "--ref", "PR-8", "--repo", checkout, "--risk", "low", "--base", base)
         self.assertEqual(self.orch(*named_land)[0], 0)
         self.assertEqual(self.orch(*named_land, "--repo-name", "explicit-name")[0], 3)
-        self.assets.write_text("preferences: {ledger: {repo_aliases: {old-name: example, explicit-name: example}}}\n")
+        self.assets.write_text("preferences: {ledger: {repo_aliases: {old-name: example, explicit-name: example}}, review: {max_rounds: 4}}\n")
         self.assertEqual(self.orch(*named_land, "--repo-name", "explicit-name")[0], 0)
 
         self.git("reset", "--hard", base, cwd=checkout)
@@ -561,11 +562,10 @@ class ReviewConvergenceTests(RetroWorkspace):
         self.assertEqual(self.orch(*land, "--head", "b" * 40)[0], 3)
         self.assertNotIn("require redesign", self.orch("tick", snapshot)[1])
         rc, out = self.orch(*args, "--run-id", "review-2", "--finding-class", "data-loss")
-        self.assertEqual(rc, 0, out)
+        self.assertEqual(rc, 1, out)
         self.assertIn("action: run orch.py review-round --cap", out)
         signal.write_text(json.dumps({**evidence, "run_id": "review-2", "author_run_id": "review-2"}))
         self.assertEqual(self.orch(*land, "--head", head)[0], 3)
-        self.assertIn("require redesign", self.orch("tick", snapshot)[1])
 
     def test_design_gaps_and_regressions_still_block_at_the_cap(self):
         self.orch = bind_orch(ORCH, self.root, "--assets", str(self.assets), "--now", NOW)
@@ -673,8 +673,9 @@ class ReviewConvergenceTests(RetroWorkspace):
         snapshot = self.plans / "review.threads.json"
         snapshot.write_text(json.dumps(dict(repo="app", threads=[dict(id="lead", ref="PR-2", role="orchestrator", state="idle")])))
         self.assertIn("review rounds", self.orch("tick", snapshot, "--repo", target)[1])
-        self.orch(*args, "--run-id", "second", "--result", "clean")
-        self.assertIn("2 review rounds exceed cap 1", self.orch("tick", snapshot, "--repo", target)[1])
+        rc, out = self.orch(*args, "--run-id", "second", "--result", "clean")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("action: run orch.py review-round --cap", out)
 
     def test_review_round_treats_repo_as_name_even_when_a_subdirectory_exists(self):
         self.git("init", "-q")

@@ -163,6 +163,7 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
         self.assertIn("followups --done '#7'", self.prepare(rc=3))
 
     def test_delta_chain_resolves_all_predecessors_and_holds_for_late_findings(self):
+        self.review_limit(8)
         evidence = ("--repo-dir", str(self.checkout), "--ref", self.ref, "--base", self.base,
                     "--reviewer", "pool-b:engine-b@high", "--implementer", "engine-a", "--evidence", "tests:green")
 
@@ -303,8 +304,12 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
         self.range = ["--base", self.base, "--head", self.head]
         self.set_forge(head=self.head)
         self.scope()
-        self.cli("review-round", *evidence, "--head", self.head, "--run-id", "clean",
-                 "--result", "clean", "--delta-from", prior)
+        # The second receipt predates cap enforcement.
+        rounds = [row for row in map(json.loads, self.ledger.read_text().splitlines()) if row.get("event") == "review-round"]
+        receipt = dict(rounds[-1], head=self.head, checkout_head=self.head, result="clean", run_id="clean", delta_from=prior)
+        del receipt["finding_classes"]
+        with self.ledger.open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(receipt) + "\n")
         self.prepare()
 
     def test_select_prompts_to_scope_new_generic_followup_once(self):
