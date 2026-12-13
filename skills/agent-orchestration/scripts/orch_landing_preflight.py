@@ -341,7 +341,7 @@ def _merged_result_check(root, tip, head, command, extra_env=()):
     if not command:
         return False
     try:
-        with tempfile.TemporaryDirectory(prefix="orch-merged-result-") as directory:
+        with tempfile.TemporaryDirectory(prefix="orch-merged-result-", ignore_cleanup_errors=True) as directory:
             env = {key: os.environ[key] for key in ("PATH", "LANG") if key in os.environ}
             env.update(HOME=os.path.join(directory, "home"), TMPDIR=os.path.join(directory, "tmp"),
                        GIT_INDEX_FILE=os.path.join(directory, "index"))
@@ -367,26 +367,40 @@ def _merged_result_check(root, tip, head, command, extra_env=()):
             check_env.update(env)
             check_env.pop("GIT_INDEX_FILE", None)
             with tempfile.TemporaryFile(dir=directory) as capture:
+                def interrupted(signum, _frame):
+                    raise SystemExit(128 + signum)
+
+                previous = {}
+                process = None
                 try:
+                    # SIGKILL cannot be caught, even when sent to the operator's group.
+                    for sig in (signal.SIGTERM, signal.SIGHUP):
+                        previous[sig] = signal.signal(sig, interrupted)
                     process = subprocess.Popen(command, cwd=checkout, env=check_env, stdin=subprocess.DEVNULL,
                                                stdout=capture, stderr=subprocess.STDOUT, start_new_session=True)
                     try:
                         code = process.wait(timeout=MERGED_RESULT_TIMEOUT)
-                        if code == 0:
-                            return True
                         cause = f"signal {-code}" if code < 0 else f"exit {code}"
                     except subprocess.TimeoutExpired:
-                        try:
-                            os.killpg(process.pid, signal.SIGKILL)
-                        except ProcessLookupError:
-                            pass
-                        process.wait()
                         cause = "timeout"
                 except FileNotFoundError:
                     cause = "command not found"
-                capture.seek(0, os.SEEK_END)
-                capture.seek(max(0, capture.tell() - 8192))
-                output = capture.read(8192)
+                finally:
+                    try:
+                        if process is not None:
+                            try:
+                                os.killpg(process.pid, signal.SIGKILL)
+                            except (ProcessLookupError, PermissionError):
+                                pass
+                            process.wait()
+                    finally:
+                        for sig, handler in previous.items():
+                            signal.signal(sig, handler)
+                if cause == "exit 0":
+                    return True
+                size = os.fstat(capture.fileno()).st_size
+                output = os.pread(capture.fileno(), 8192, max(0, size - 8192))
+                output = output.lstrip(bytes(range(0x80, 0xc0)))
             for line in output.decode("utf-8", errors="replace").splitlines()[-3:]:
                 safe = "".join(c if c.isprintable() else "?" for c in line)
                 print(f"merged-result: {safe[:200]}")

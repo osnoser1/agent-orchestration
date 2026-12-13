@@ -15,13 +15,46 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tests._landing_adapter_fixture import LandingAdapterFixture
+from tests import _isolation
 from tests._isolation import isolate_module
 from tests._output_contract import LINE_CHARS
+from tests.test_behaviour import SKILL
 
 setUpModule = isolate_module
 
 
 class LandingStaleBase(LandingAdapterFixture, unittest.TestCase):
+    def wait_for_pid(self, path):
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            try:
+                value = path.read_text()
+                if value:
+                    return int(value)
+            except FileNotFoundError:
+                pass
+            time.sleep(0.01)
+        self.fail(f"PID file did not appear: {path}")
+
+    def assert_stopped(self, pid):
+        state = ""
+        try:
+            deadline = time.monotonic() + 3
+            while True:
+                state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)],
+                                       capture_output=True, text=True, check=False).stdout.strip()
+                if not state or state.startswith("Z"):
+                    return
+                if time.monotonic() >= deadline:
+                    self.fail(f"process {pid} survived: {state}")
+                time.sleep(0.02)
+        finally:
+            if state and not state.startswith("Z"):
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
     def test_two_green_changes_can_fail_together(self):
         # Each branch passes alone; combining the first branch's guard and the
         # second branch's reader makes the repository check fail.
@@ -152,6 +185,13 @@ class LandingStaleBase(LandingAdapterFixture, unittest.TestCase):
         self.set_base_policy(self.base_policy() + f"- Merged-result check: {json.dumps(command)}\n")
         self.assertIn("pass the receipt", self.prepare())
 
+    def test_output_tail_drops_partial_utf8_character(self):
+        command = [sys.executable, "-c", "import os; os.write(1, '€'.encode()+b'x'*8191); raise SystemExit(1)"]
+        self.set_base_policy(self.base_policy() + f"- Merged-result check: {json.dumps(command)}\n")
+        result = self.prepare(rc=3)
+        self.assertIn("merged-result: " + "x" * 200, result)
+        self.assertNotIn("�", result)
+
     def test_missing_check_command(self):
         self.set_base_policy(self.base_policy() + '- Merged-result check: ["ao-nonexistent-command-569"]\n')
         self.assertIn("merged-result: command not found", self.prepare(rc=3))
@@ -191,6 +231,64 @@ class LandingStaleBase(LandingAdapterFixture, unittest.TestCase):
         self.assertEqual(result.splitlines()[-1], "action: add an origin remote for the target repository "
                          f"and fetch its default branch, then {retry}")
 
+    def test_success_kills_background_writers_and_removes_tree(self):
+        path = Path(__file__).resolve().parents[1] / "skills/agent-orchestration/scripts/orch_landing_preflight.py"
+        spec = importlib.util.spec_from_file_location("landing_preflight_writers", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        for mode in ("files", "stdout"):
+            with self.subTest(mode=mode):
+                pidfile = self.root / f"writer-{mode}.pid"
+                child = ("import os,sys,time; from pathlib import Path; "
+                         f"Path({str(pidfile)!r}).write_text(str(os.getpid())); "
+                         "i=0\nwhile True:\n"
+                         + (" os.write(1, b'x'*4096)\n" if mode == "stdout" else
+                            " for d in (os.environ['HOME'],os.environ['TMPDIR'],os.getcwd()):\n"
+                            "  Path(d, str(i)).write_text('x')\n i+=1\n"))
+                command = [sys.executable, "-c", "import subprocess,sys,time; from pathlib import Path; "
+                           f"subprocess.Popen([sys.executable,'-c',{child!r}]); "
+                           f"p=Path({str(pidfile)!r}); "
+                           "deadline=time.monotonic()+3; "
+                           "exec('while not p.exists() and time.monotonic()<deadline:\\n time.sleep(0.01)')"]
+                with patch.object(module.tempfile, "tempdir", str(self.root)):
+                    start = time.monotonic()
+                    self.assertTrue(module._merged_result_check(str(self.checkout), self.base, self.head, command))
+                    self.assertLess(time.monotonic() - start, 3)
+                self.assert_stopped(self.wait_for_pid(pidfile))
+                self.assertEqual(list(self.root.glob("orch-merged-result-*")), [])
+
+    def test_operator_group_interrupt_kills_check(self):
+        pidfile = self.root / "check.pid"
+        child = ("import os,time; from pathlib import Path; "
+                 f"Path({str(pidfile)!r}).write_text(str(os.getpid())); time.sleep(30)")
+        self.set_base_policy(self.base_policy() + f"- Merged-result check: {json.dumps([sys.executable, '-c', child])}\n")
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            with self.subTest(signal=sig):
+                pidfile.unlink(missing_ok=True)
+                env = dict(self.env)
+                for key in ("HOME", "AGENT_ORCHESTRATION_ASSETS", "AO_PRIVATE_TERMS", "XDG_CONFIG_HOME"):
+                    env.setdefault(key, os.environ[key])
+                env["USERPROFILE"] = env["HOME"]
+                env[_isolation._CHILD_STATE] = json.dumps(_isolation._protected)
+                argv = [sys.executable, "-I", _isolation._BOOTSTRAP, str(SKILL / "scripts/orch.py"),
+                        "land-check", "--repo", str(self.checkout), "--ref", self.ref, "--risk", "high",
+                        "--adapter", str(self.adapter), "--target", self.ref, "--write-receipt", str(self.receipt),
+                        "--catalog", str(self.catalog)]
+                operator = subprocess.Popen(argv, cwd=self.root, env=env, stdout=subprocess.DEVNULL,
+                                            stderr=subprocess.DEVNULL, start_new_session=True)
+                pid = None
+                try:
+                    pid = self.wait_for_pid(pidfile)
+                    os.killpg(operator.pid, sig)
+                    operator.wait(timeout=3)
+                    self.assert_stopped(pid)
+                finally:
+                    if operator.poll() is None:
+                        os.killpg(operator.pid, signal.SIGKILL)
+                        operator.wait()
+                    if pid is not None:
+                        self.assert_stopped(pid)
+
     def test_real_timeout_conflict_and_inherited_stdout(self):
         path = Path(__file__).resolve().parents[1] / "skills/agent-orchestration/scripts/orch_landing_preflight.py"
         spec = importlib.util.spec_from_file_location("landing_preflight_test", path)
@@ -201,38 +299,18 @@ class LandingStaleBase(LandingAdapterFixture, unittest.TestCase):
         spawn = ("import subprocess,sys; from pathlib import Path; "
                  f"p=subprocess.Popen([sys.executable, '-c', {child!r}]); "
                  f"Path({str(pidfile)!r}).write_text(str(p.pid)); ")
-        with patch.object(module, "MERGED_RESULT_TIMEOUT", 1):
-            try:
-                start = time.monotonic()
-                self.assertTrue(module._merged_result_check(str(self.checkout), self.base, self.head,
-                                                            [sys.executable, "-c", spawn]))
-                self.assertLess(time.monotonic() - start, 2)
-            finally:
-                if pidfile.exists():
-                    os.kill(int(pidfile.read_text()), signal.SIGKILL)
-                    pidfile.unlink()
+        with patch.object(module, "MERGED_RESULT_TIMEOUT", 3):
+            start = time.monotonic()
+            self.assertTrue(module._merged_result_check(str(self.checkout), self.base, self.head,
+                                                        [sys.executable, "-c", spawn]))
+            self.assertLess(time.monotonic() - start, 3)
+            self.assert_stopped(self.wait_for_pid(pidfile))
+            pidfile.unlink()
             with redirect_stdout(io.StringIO()) as out:
                 self.assertFalse(module._merged_result_check(str(self.checkout), self.base, self.head,
                     [sys.executable, "-c", spawn + "import time; time.sleep(30)"]))
             self.assertIn("merged-result: timeout", out.getvalue())
-            pid = int(pidfile.read_text())
-            try:
-                deadline = time.monotonic() + 2
-                while True:
-                    state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)],
-                                           capture_output=True, text=True, check=False).stdout.strip()
-                    # A killed orphan may remain a zombie until its adopter reaps it.
-                    if not state or state.startswith("Z"):
-                        break
-                    if time.monotonic() >= deadline:
-                        self.fail(f"grandchild {pid} survived timeout: {state}")
-                    time.sleep(0.02)
-            finally:
-                if state and not state.startswith("Z"):
-                    try:
-                        os.kill(pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
+            self.assert_stopped(self.wait_for_pid(pidfile))
 
         self.git("checkout", "--quiet", "--detach", self.base)
         (self.checkout / "conflict").write_text("base side\n")
