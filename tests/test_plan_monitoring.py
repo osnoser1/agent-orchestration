@@ -8,6 +8,7 @@ import shlex
 import unittest
 
 from tests._isolation import isolate_module, run_cli
+from tests._orch_test_support import orch
 from tests._plan_items_fixture import PlanItemsFixture, HEADER, NOW, ORCH, REPO_ROOT
 
 setUpModule = isolate_module
@@ -37,6 +38,20 @@ class PlanItems(PlanItemsFixture, unittest.TestCase):
         output = self.run_orch("tick", "--from", "codex", sessions)
         self.assertIn("1 not open, 2 unobserved", output)
         self.assertIn("Worker ID: " + workers[1], output)
+
+    def test_compact_tick_explains_board_pages_for_remaining_assignments(self):
+        rows = "".join(f"| work-{i} | Work {i} | in progress | no | worker |\n" for i in range(orch.CAP + 1))
+        self.plan.write_text(HEADER + "- Owner thread: owner-a\n\n"
+                             "| ID | Item | State | Needs owner | Threads |\n"
+                             "|---|---|---|---|---|\n" + rows, encoding="utf-8")
+        snapshot = self.root / "snapshot.json"
+        snapshot.write_text(json.dumps({"threads": [
+            {"id": "worker", "status": "idle", "last_run_outcome": "failed", "last_activity_at": NOW},
+        ]}), encoding="utf-8")
+        output = self.run_orch("tick", "--plans-dir", self.plans, "--snapshot", snapshot)
+        for hint in ("data.plans", "16 KB per page", "--repo OWNER/REPO", "--exceptions",
+                     "--cursor <next_cursor>", "until next_cursor is null or absent", "Restart without --cursor"):
+            self.assertIn(hint, output)
 
     def test_batch_tick_classifies_and_routes_once_per_day(self):
         self.assets.write_text("preferences:\n  ledger: {usage_enabled: true}\n", encoding="utf-8")
