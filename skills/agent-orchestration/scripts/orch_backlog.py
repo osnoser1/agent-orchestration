@@ -747,7 +747,7 @@ def _reconcile_board(core, a, assets, ap, now, options, plans, entries, repo):
     missing = [f"{name}#{n}" for name, numbers in sorted(wanted.items()) for n in sorted(numbers)
                if (name, n) not in states]
     repos.update(wanted)
-    missing_repos = forge.reconcile_issue_signatures(core, ap, options, now, repos) if repo or has_signals else set()
+    missing_repos = forge.reconcile_issue_signatures(core, ap, options, now, repos, core._sibling_module("orch_friction_signal").oldest_in_window(core, assets, now, entries, BLOCKING_WINDOW_DAYS)) if repo or has_signals else set()
     return [*(f"forge reconciliation incomplete for {name}" for name in sorted(missing_repos)),
             *(["forge reconciliation incomplete for " + ", ".join(missing)] if missing else [])]
 
@@ -764,13 +764,13 @@ def board_ranking(core, a, assets, ap, now, options, plans):
     items = [(f"https://github.com/{item.qualified}/issues/{item.ref[1]}" if item.qualified
               else f"{item.ref[0]}#{item.ref[1]}", item, False) for item in ranked if item.window_count > 1]
     for signature, item in backlog.signals.items():
-        if item.occurrences if item.closed_ref else item.window_count >= min(2, backlog.threshold):
+        if item.window_count >= (1 if item.closed_ref else min(2, backlog.threshold)):
             item.finish(backlog.weights)
             items.append((signature, item, True))
     items.sort(key=lambda entry: (-entry[1].score, -entry[1].last_seen.timestamp(), entry[0]))
     lines = []
     for label, item, _ in items[:3]:
-        detail = f" | {item.occurrences if item.closed_ref else item.window_count} occurrence(s) | last seen {item.last_seen.isoformat()}"
+        detail = f" | {item.window_count} occurrence(s) | last seen {item.last_seen.isoformat()}"
         if not core._FULL:
             label = core._shown(label, core.PLAN_LINE_MAX - len("recurring: " + detail))
         lines.append("recurring: " + label + detail)
@@ -778,7 +778,7 @@ def board_ranking(core, a, assets, ap, now, options, plans):
     if quiet:
         lines.append("quiet: " + ", ".join(quiet[:3]) + (f" (+{len(quiet) - 3} more)" if len(quiet) > 3 else ""))
     proposal = next(((label, item.closed_ref) for label, item, unmatched in items
-                     if unmatched and (item.occurrences if item.closed_ref else item.window_count >= backlog.threshold)), None)
+                     if unmatched and item.window_count >= (1 if item.closed_ref else backlog.threshold)), None)
     return lines, notes, proposal
 
 def retro_advice(core, a, assets, ap, now, repo, entries, rows):

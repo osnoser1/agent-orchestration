@@ -227,7 +227,7 @@ class AutoSignalTests(_OrchCliFixture):
         response = {"data": {"repository": {"issues": {"nodes": [{
             "number": 7, "issueState": "OPEN", "createdAt": _hours_ago(300),
             "body": f"<!-- orch:friction-signature {SIGNATURE} -->",
-        }], "pageInfo": {"hasNextPage": False}}}}}
+        }], "pageInfo": {"hasNextPage": False}}}, "search": {"nodes": [], "pageInfo": {"hasNextPage": False}}}}
         run = forge.subprocess.run
 
         def fetch(argv, **kwargs):
@@ -251,7 +251,8 @@ class AutoSignalTests(_OrchCliFixture):
         forge = orch._sibling_module("orch_item_refs")
         node = {"number": 7, "issueState": "CLOSED", "createdAt": _hours_ago(300),
                 "closedAt": _hours_ago(12), "body": f"<!-- orch:friction-signature {SIGNATURE} -->"}
-        response = {"issues": {"nodes": [node], "pageInfo": {"hasNextPage": False}}}
+        response = {"issues": {"nodes": [], "pageInfo": {"hasNextPage": False}},
+                    "search": {"nodes": [node], "pageInfo": {"hasNextPage": False}}}
         with patch.object(forge, "_github_graphql", return_value=response) as fetch:
             rc, out = run_orch(orch, ORCH, ["board", "--reconcile", "--forge-repo", "demo/demo-app",
                                            "--assets", str(self.assets), "--now", CLI_NOW], self.root, {})
@@ -275,6 +276,54 @@ class AutoSignalTests(_OrchCliFixture):
         entry.pop("closed_at")
         cache.write_text(json.dumps({"demo/demo-app": {"7": entry}}), encoding="utf-8")
         self.assertIn("file an issue", self.board())
+
+    def test_closed_signature_search_uses_oldest_occurrence_in_window(self):
+        self.write_assets("  backlog: {blocking_window_days: 7}\n")
+        self.seed(self.signal(ref="outside", ts=_hours_ago(200)),
+                  self.signal(ref="oldest", ts=_hours_ago(72)), self.signal(ref="newest", ts=_hours_ago(24)))
+        forge = orch._sibling_module("orch_item_refs")
+        calls = []
+        def fetch(core, repo, query, timeout, *variables, **kwargs):
+            calls.append((query, variables))
+            page = {"nodes": [], "pageInfo": {"hasNextPage": False}}
+            return {"issues": page, "search": page}
+        with patch.object(forge, "_github_graphql", side_effect=fetch):
+            rc, out = run_orch(orch, ORCH, ["board", "--reconcile", "--forge-repo", "demo/demo-app",
+                                           "--assets", str(self.assets), "--now", CLI_NOW], self.root, {})
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("states:OPEN", calls[0][0])
+        self.assertIn("search(", calls[0][0])
+        variables = " ".join(calls[0][1])
+        self.assertIn("closed:>=" + _hours_ago(72)[:10], variables)
+        self.assertNotIn(_hours_ago(200)[:10], variables)
+
+    def test_closed_search_skipped_without_occurrences_in_window(self):
+        self.write_assets("  backlog: {blocking_window_days: 7}\n")
+        self.seed(self.signal(ref="old", ts=_hours_ago(200)))
+        forge = orch._sibling_module("orch_item_refs")
+        page = {"nodes": [], "pageInfo": {"hasNextPage": False}}
+        with patch.object(forge, "_github_graphql", return_value={"issues": page}) as fetch:
+            rc, out = run_orch(orch, ORCH, ["board", "--reconcile", "--forge-repo", "demo/demo-app",
+                                           "--assets", str(self.assets), "--now", CLI_NOW], self.root, {})
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(fetch.call_count, 1)
+        self.assertNotIn("search(", fetch.call_args.args[2])
+
+    def test_closed_search_paginates_independently_from_open_issues(self):
+        forge = orch._sibling_module("orch_item_refs")
+        empty = {"nodes": [], "pageInfo": {"hasNextPage": False}}
+        more = {"nodes": [], "pageInfo": {"hasNextPage": True, "endCursor": "next"}}
+        closed = {"number": 7, "issueState": "CLOSED", "closedAt": _hours_ago(12),
+                  "body": f"<!-- orch:friction-signature {SIGNATURE} -->"}
+        responses = [{"issues": more, "search": more}, {"issues": empty},
+                     {"search": {"nodes": [closed], "pageInfo": {"hasNextPage": False}}}]
+        with patch.object(forge, "_github_graphql", side_effect=responses) as fetch:
+            issues = forge._open_issues(orch, "demo/demo-app", 5, "2026-11-01")
+        self.assertEqual(issues["7"]["state"], "closed")
+        self.assertEqual(fetch.call_count, 3)
+        self.assertIn("states:OPEN", fetch.call_args_list[1].args[2])
+        self.assertIn("search(", fetch.call_args_list[2].args[2])
 
     def test_cached_reader_preserves_positions_across_archives_and_usage(self):
         archive = self.ledger.with_name("ledger.jsonl.archive-0000000000000001")

@@ -57,7 +57,10 @@ def _github_graphql(core, repo, query, timeout, *variables, strict=False):
         payload = core._map(json.loads(res.stdout))
         if strict and (res.returncode or payload.get("errors")):
             return {}
-        nodes = core._map(core._map(payload.get("data")).get("repository"))
+        data = core._map(payload.get("data"))
+        nodes = dict(core._map(data.get("repository")))
+        if "search" in data:
+            nodes["search"] = data["search"]
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return {}
     return nodes
@@ -152,20 +155,36 @@ def _forge_states(core, wanted, options, ap, now):
 _SIGNATURE_MARKER = re.compile(r"<!--\s*orch:friction-signature\s+([^\s]+)\s*-->")
 _OPEN_ISSUES_QUERY = """query($owner:String!,$name:String!,$cursor:String) {
   repository(owner:$owner,name:$name) {
-    issues(first:100,states:[OPEN,CLOSED],after:$cursor) {
-      nodes { number issueState:state createdAt closedAt body }
+    issues(first:100,states:OPEN,after:$cursor) {
+      nodes { number issueState:state createdAt body }
       pageInfo { hasNextPage endCursor }
     }
   }
 }"""
 
 
-def _open_issues(core, repo, timeout):
-    """Read a complete issue snapshot before replacing cached markers."""
+_SEARCH_FIELD = """search(type:ISSUE,query:$search,first:100,after:$searchCursor) {
+    nodes { ... on Issue { number issueState:state createdAt closedAt body } }
+    pageInfo { hasNextPage endCursor }
+  }"""
+_COMBINED_QUERY = (_OPEN_ISSUES_QUERY.replace('$cursor:String)', '$cursor:String,$search:String!,$searchCursor:String)')
+                   .rsplit('}', 1)[0] + _SEARCH_FIELD + '\n}')
+_SEARCH_QUERY = """query($owner:String!,$name:String!,$search:String!,$searchCursor:String) {
+  repository(owner:$owner,name:$name) { __typename }
+  """ + _SEARCH_FIELD + "\n}"
+
+
+def _open_issues(core, repo, timeout, oldest=None):
+    """Read open issues and, when needed, recent closed signature issues."""
     marker = core._sibling_module("orch_friction_signal")
-    issues, cursors, variables = {}, set(), []
+    issues, cursors, variables, search_page = {}, set(), [], None
+    search = f'repo:{repo} is:issue is:closed in:body "orch:friction-signature" closed:>={oldest}' if oldest else None
     while True:
-        response = _github_graphql(core, repo, _OPEN_ISSUES_QUERY, timeout, *variables, strict=True)
+        query = _COMBINED_QUERY if search and not variables else _OPEN_ISSUES_QUERY
+        extra = ["-f", "search=" + search] if query == _COMBINED_QUERY else []
+        response = _github_graphql(core, repo, query, timeout, *variables, *extra, strict=True)
+        if query == _COMBINED_QUERY:
+            search_page = response.get("search")
         page = core._map(response.get("issues"))
         nodes, info = page.get("nodes"), core._map(page.get("pageInfo"))
         if not isinstance(nodes, list) or type(info.get("hasNextPage")) is not bool:
@@ -176,25 +195,47 @@ def _open_issues(core, repo, timeout):
             if type(number) is not int or not 0 < number < 2**31 or not isinstance(body, str):
                 return None
             signatures = sorted({value for value in _SIGNATURE_MARKER.findall(body) if marker.valid_signature(value)})
-            state = str(node.get("issueState", "")).lower()
-            if state not in ("open", "closed"):
-                return None
-            issues[str(number)] = {"state": state, "created_at": node.get("createdAt"),
-                                   "closed_at": node.get("closedAt"), "signatures": signatures}
+            issues[str(number)] = {"state": "open", "created_at": node.get("createdAt"), "signatures": signatures}
         if not info["hasNextPage"]:
-            return issues
+            break
         cursor = info.get("endCursor")
         if not isinstance(cursor, str) or not cursor or cursor in cursors:
             return None
         cursors.add(cursor)
         variables = ["-f", "cursor=" + cursor]
+    if search:
+        cursors = set()
+        while True:
+            page = core._map(search_page)
+            nodes, info = page.get("nodes"), core._map(page.get("pageInfo"))
+            if not isinstance(nodes, list) or type(info.get("hasNextPage")) is not bool:
+                return None
+            for node in nodes:
+                node = core._map(node)
+                number, body = node.get("number"), node.get("body")
+                if type(number) is not int or not 0 < number < 2**31 or not isinstance(body, str) or node.get("issueState") != "CLOSED":
+                    return None
+                signatures = sorted({value for value in _SIGNATURE_MARKER.findall(body) if marker.valid_signature(value)})
+                if signatures and str(number) not in issues:
+                    issues[str(number)] = {"state": "closed", "created_at": node.get("createdAt"),
+                                           "closed_at": node.get("closedAt"), "signatures": signatures}
+            if not info["hasNextPage"]:
+                break
+            cursor = info.get("endCursor")
+            if not isinstance(cursor, str) or not cursor or cursor in cursors:
+                return None
+            cursors.add(cursor)
+            response = _github_graphql(core, repo, _SEARCH_QUERY, timeout, "-f", "search=" + search,
+                                       "-f", "searchCursor=" + cursor, strict=True)
+            search_page = response.get("search")
+    return issues
 
 
-def reconcile_issue_signatures(core, ap, options, now, repos):
+def reconcile_issue_signatures(core, ap, options, now, repos, oldest=None):
     incomplete = set()
     path = _forge_cache_path(ap)
     for repo in sorted(repos):
-        issues = _open_issues(core, repo, options["forge_timeout_seconds"])
+        issues = _open_issues(core, repo, options["forge_timeout_seconds"], oldest)
         if issues is None:
             incomplete.add(repo)
             continue
@@ -207,7 +248,7 @@ def reconcile_issue_signatures(core, ap, options, now, repos):
                 newer = {number for number, entry in existing.items()
                          if (observed := core._ts(core._map(entry), require_offset=True)) and observed > now}
                 for number, entry in list(existing.items()):
-                    if number not in newer and core._map(entry).get("signatures") and number not in issues:
+                    if number not in newer and core._map(entry).get("state") == "open" and core._map(entry).get("signatures") and number not in issues:
                         existing[number] = {"state": "closed", "ts": stamp}
                 for number, entry in issues.items():
                     if number not in newer and (number in existing or entry["signatures"]):
