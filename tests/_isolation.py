@@ -103,6 +103,10 @@ def run_cli(script, *args, env=None, **kwargs):
     for key in ("HOME", "AGENT_ORCHESTRATION_ASSETS", "AO_PRIVATE_TERMS", "XDG_CONFIG_HOME"):
         child_env.setdefault(key, os.environ[key])
     child_env["USERPROFILE"] = child_env["HOME"]
+    if (binary := os.environ.get("ORCH_BIN")) and os.path.basename(script) == "orch.py":
+        from tests._engine_sandbox import oracle_command
+
+        return subprocess.run(oracle_command(binary, args, _protected), env=child_env, **kwargs)
     child_env[_CHILD_STATE] = json.dumps(_protected)
     result = subprocess.run([sys.executable, "-I", _BOOTSTRAP, os.fspath(script), *args], env=child_env, **kwargs)
     if result.returncode == _BLOCKED:
@@ -117,6 +121,11 @@ def run_orch(module, script, args, cwd, env):
 
     if not _protected:
         raise AssertionError("register isolate_module as setUpModule before running a CLI test")
+    if os.environ.get("ORCH_BIN"):
+        import subprocess
+
+        result = run_cli(script, *args, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        return result.returncode, result.stdout
     output = io.StringIO()
     old_cwd = os.getcwd()
     try:
