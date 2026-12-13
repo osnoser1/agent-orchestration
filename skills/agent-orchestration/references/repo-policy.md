@@ -12,7 +12,7 @@ Use one `- Key: value` bullet per field. Follow the [example](#example), then ru
 
 | Field | Grammar | Effect and validation (`orch.py policy --check`) |
 |---|---|---|
-| `Merge-queue` | `on` or `off` | Default `off`. Set `on` only when every landing uses a queue that checks the merged result. |
+| `Merge-queue` | `on` or `off` | Omit for [adapter detection](#landing-adapter). Set `on` for a queue that tests the merged result or `off` for direct landing. |
 | `Merged-result check` | JSON array of command arguments | Default unset. Run the command in a temporary directory containing the merged tree when the target has moved. |
 | `Merged-result env` | JSON array of environment variable names | Defaults to `[]`. Pass additional caller variables to the merged-result command; list only values safe to expose to candidate code. |
 | `Models` | `;`-separated `<task-type> → family:<catalog family>`, optional trailing `(<note>)` | Supply a rated catalog family or record the model for research. |
@@ -114,17 +114,16 @@ Stop and wait for every background process started by the check before it exits.
 `land-check` warns about descendants it observed that are still alive after the check finishes
 or times out. A process that detaches between snapshots can escape detection.
 
-- **GitHub direct merge**: use `--adapter github` with an authenticated `gh`, a canonical
-  `HOST/OWNER/REPO#NUMBER`, a branch that permits direct merge, and an effective review signal of `none`.
-  Use `--receipt FILE --operation merge` after preflight. The merge method defaults to squash
+- **GitHub**: use `--adapter github` with an authenticated `gh`, a canonical
+  `HOST/OWNER/REPO#NUMBER`, and an effective review signal of `none`.
+  Use `--receipt FILE --operation merge` after preflight. Direct merge defaults to squash
   and can be set with `--merge-method`. GitHub.com fetch URLs can use SSH over `ssh.github.com:443`.
   The adapter reads the exact base ref at preflight and before merge. GitHub enforces the
   expected head. The base branch or tip can still change between the final read and the write.
   Set `preferences.landing.github_check_evidence: true` in assets to read the PR's
   GraphQL check rollup as advisory evidence for its exact head. The default (`false`) adds
   zero requests. Opting in adds one read per eligible `land-check` invocation, including merge
-  with a receipt and any internal replay after clearing a follow-up. The built-in adapter
-  rejects queue operations before contacting GitHub.
+  with a receipt. Clearing a follow-up reuses the result.
   `CI at <head>` lists passed, failed, skipped, and pending checks. An `advisory: CI failed`
   line names failures. An unavailable or stale rollup produces an advisory. Landing decisions
   are independent of this evidence. Checks include `required` only when the source provides
@@ -153,15 +152,25 @@ or times out. A process that detaches between snapshots can escape detection.
   repository's `Land` process verifies live signal provenance when configured, reruns
   preflight with current evidence, and compares the receipts immediately before each write.
   The consumer owns live provenance and applying the forge's available atomic preconditions.
-- **Queues**: use an executable adapter or documented process that enforces the receipt
-  at admission and again at merge. A queue that merges independently, including GitHub's
-  native queue, needs its own merge-time gate to use this protocol.
+- **Queues**: `preferences.landing.merge_queue` in assets defaults to `auto`. It honors the
+  target policy's `Merge-queue` setting first, then reads GitHub's effective branch queue
+  once per run or the optional boolean `merge_queue` in the adapter's range. Override with
+  `required` to force queue admission or `off` to use the direct path.
+  With a queue, `--operation merge` submits the reviewed head through `queue`. The target
+  tip may advance between calls while the review range, evidence and policy stay current.
+  The queue owns merged-result CI. Keep any required merge-time gates on the forge.
+  After admission the receipt says `queued`. Run the printed `--status` command to check
+  for a merge SHA, removal reason or pending entry. If admission is uncertain, check
+  status before retrying. Executable adapters receive `status`
+  with the write preconditions and return JSON with `status` set to `merged` (include `sha`),
+  `removed` (include `reason`) or `pending`. Without a live adapter, follow the printed
+  manual route through the repository's `Land` process.
 - **Attestation input**: supply JSON with `target` (the canonical item the signal came from),
   `head` (the full SHA it attests to), `signal`, `run_id`, `provider`, `model`, and `posted_by`
   (`reviewer` or `orchestrator`). Supply `author_run_id` for a reviewer post or `report` for a relay.
   Decision-only `land-check` still accepts older files without `target`.
 
-*Done when*: `land-check` issues a receipt for the `Land` process or reports a hold.
+*Done when*: `land-check` reports a hold or issues a receipt. For queue admission, follow `--status` until the reviewed head merges or leaves the queue.
 
 ### Legacy review state
 

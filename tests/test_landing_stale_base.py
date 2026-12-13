@@ -100,7 +100,18 @@ class LandingStaleBase(LandingAdapterFixture, unittest.TestCase):
     def test_queue_policy_accepts_stale_base(self):
         self.set_base_policy(self.base_policy() + "- Merge-queue: on\n")
         self.assertIn("pass the receipt", self.prepare())
-        self.assertIn("hold landing", self.execute("merge", rc=3))
+        self.assertIn("queued", self.execute("merge"))
+        self.assertEqual(self.operations()[-1], "queue")
+
+    def test_manual_queue_instructions_after_review(self):
+        self.set_forge(merge_queue=True)
+        args = ("--repo", str(self.checkout), "--ref", self.ref, "--risk", "high", "--target", self.ref,
+                "--forge-state", str(self.forge), "--write-receipt", str(self.receipt))
+        out = self.cli("land-check", *args)
+        self.assertIn("enqueue:", out)
+        self.assertIn("status:", out)
+        self.assertIn(self.head, out)
+        self.assertFalse(self.calls.exists())
 
     def test_merged_result_check_runs_on_the_combined_tree(self):
         self.set_base_policy(self.base_policy() + '- Merged-result check: ["python3", "check.py"]\n')

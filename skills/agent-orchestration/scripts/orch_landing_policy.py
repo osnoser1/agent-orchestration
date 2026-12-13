@@ -47,6 +47,7 @@ class _LandingPolicy(NamedTuple):
     ledger_path: str
     options: dict
     required: bool
+    queue: bool
 
 def _landing_inputs(core, a, *, gate_factory=None) -> _LandingInputs | int:
     core._begin(a)
@@ -198,9 +199,11 @@ def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
         return gate.hold("risk-policy", "hold landing; repair High risk in repo policy")
     try:
         required = options["cross_family_high_risk"] and _landing_high_risk(core, a, preflight.repo_dir, policy)
+        queue = core._landing_preflight.queue_enabled(core, a, preflight, assets)
     except ValueError as exc:
         return gate.hold("risk-evidence", f"hold landing; {exc}")
     return _LandingPolicy(
+        queue=queue,
         parsed=policy, raw_assets=raw_assets, assets=assets, signal=signal, attestation=attestation,
         adapter_attestation=adapter_attestation, ref=ref, now=now, aliases=aliases, repo=repo,
         fixed_repo=expected_repo is not None, names=names, trusted_names=trusted_names, legacy_item=legacy_item,

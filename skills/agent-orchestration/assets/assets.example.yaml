@@ -165,6 +165,7 @@ preferences:
     root: null
     pr_commands: {}
   landing:
+    merge_queue: auto  # auto detects the target queue, off disables detection, required forces admission
     github_check_evidence: false  # opt in to an advisory GitHub check rollup at the exact PR head
   review:
     cross_family_high_risk: false

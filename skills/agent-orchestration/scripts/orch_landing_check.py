@@ -57,6 +57,8 @@ class _LandingReviewApproval(NamedTuple):
 
 
 def land_check_cmd(core, a):
+    if core._opt_bool(a, "status"):
+        return core._landing_preflight.queue_status(core, a)
     if core._opt_bool(a, "plan"):
         return core._sibling_module("orch_review_plan").land_plan_cmd(
             core, a, _landing_inputs, _landing_policy, _review_evidence_with_cap, _landing_review_approval,
@@ -76,6 +78,10 @@ def land_check_cmd(core, a):
     approval = _landing_review_approval(core, a, preflight, policy, evidence, cap_recovery)
     if isinstance(approval, int):
         return approval
+    return _approved_landing(core, a, preflight, policy, evidence, approval, cap_recovery, cap_final)
+
+
+def _approved_landing(core, a, preflight, policy, evidence, approval, cap_recovery, cap_final):
     gate, prepared = preflight.gate, preflight.prepared
     assets, available, catalog = policy.assets, evidence.available, approval.catalog
     qualifying = approval.qualifying
@@ -106,6 +112,9 @@ def land_check_cmd(core, a):
                 print(f"advisory: chained merge {sha}")
         if prepared is None:
             gate.passed()
+            if policy.queue:
+                core._landing_preflight.manual_queue(core, a.ref, evidence.head, policy.parsed)
+                action = "use the queue commands above" + action.removeprefix("land now")
             core._action(action)
             return 0
         selected = qualifying or {"reviews": approval.ready}
@@ -122,6 +131,8 @@ def land_check_cmd(core, a):
             "harness": getattr(assets, "harness", None), "available": available, "catalog": catalog,
             "families": sorted(core._review_families(core._exposed_review_models(catalog, assets, available))) if catalog else [],
         }
+        if policy.queue:
+            inputs["enqueue"] = True
         if check_followups:
             inputs.update(hold_hours=hold_hours, followups=[fu for fu, _ in fus], landing_action=action)
         receipt_evidence = {
@@ -189,9 +200,7 @@ def _check_landing_target(core, a, preflight, policy, head, cap_recovery=None, c
     if stale and core._opt_str(preflight.replay, "base") is not None:
         loaded = core._load_repo_policy(preflight.repo_dir, check_fs=False, decode_errors="strict", base_tip=tip)
         landing_policy = loaded["parsed"] if not loaded["errors"] else {}
-    queue_checks_result = (landing_policy.get("Merge-queue") == "on"
-                           and a.adapter != "github" and a.operation != "merge")
-    if (stale and not queue_checks_result
+    if (stale and not policy.queue
             and not core._landing_preflight._merged_result_check(
                 preflight.repo_dir, tip, head, landing_policy.get("Merged-result check"),
                 landing_policy.get("Merged-result env", ()))):

@@ -10,6 +10,10 @@ from urllib.parse import quote
 _TARGET = re.compile(r"([a-zA-Z0-9][a-zA-Z0-9.-]*)/([\w.-]+/[\w.-]+)#([1-9][0-9]*)", re.ASCII)
 
 
+ENQUEUE = ("mutation($id:ID!, $head:GitObjectID!) { "
+           "enqueuePullRequest(input:{pullRequestId:$id, expectedHeadOid:$head}) { mergeQueueEntry { id } } }")
+
+
 _CHECK_STATUS = {
     "SUCCESS": "passed",
     "NEUTRAL": "skipped",
@@ -88,8 +92,8 @@ def _gh(host, *args):
 
 def github_landing(request, merge_method):
     operation = request["operation"]
-    if operation not in ("read", "merge"):
-        raise ValueError("the built-in GitHub adapter supports direct merge only")
+    if operation not in ("read", "merge", "queue", "status"):
+        raise ValueError("use read, merge, queue or status")
     target = request["target"]
     match = _TARGET.fullmatch(target)
     if not match:
@@ -97,6 +101,8 @@ def github_landing(request, merge_method):
     host, slug, number = match.groups()
     resource = f"repos/{slug}/pulls/{number}"
     try:
+        if operation == "status":
+            return _github_status(host, slug, number, request)
         pull = _gh(host, resource)
         base = pull["base"]
         base_repo = base["repo"]["full_name"]
@@ -118,11 +124,71 @@ def github_landing(request, merge_method):
                 ("repo", "repo"), ("base", "expected_base"), ("base_ref", "expected_base_ref"),
                 ("head", "expected_head"))):
             raise ValueError("forge range changed before execution; rerun land-check --write-receipt")
+        if operation == "queue":
+            data = _graphql(host, ENQUEUE, id=pull["node_id"], head=request["expected_head"])
+            if not data["enqueuePullRequest"]["mergeQueueEntry"]["id"]:
+                raise ValueError("verify queue admission with land-check --status")
+            return None
         result = _gh(host, "-X", "PUT", resource + "/merge", "-f", f"sha={request['expected_head']}",
                      "-f", f"merge_method={merge_method}")
         complete = result.get("merged") is True
     except (OSError, UnicodeError, subprocess.CalledProcessError, json.JSONDecodeError, KeyError, TypeError):
         complete = False
+    if not complete and operation == "queue":
+        raise ValueError("verify admission with the status command above before retrying")
     if not complete:
         raise ValueError(f"check GitHub's {operation} operation before retrying")
     return None
+
+
+def _graphql(host, query, **variables):
+    args = ["graphql", "-f", "query=" + query]
+    for key, value in variables.items():
+        args.extend(("-F" if isinstance(value, int) else "-f", f"{key}={value}"))
+    response = _gh(host, *args)
+    if response.get("errors"):
+        raise ValueError("check GitHub GraphQL access and rerun land-check")
+    return response["data"]
+
+
+def github_queue(item, branch):
+    """Read the effective branch queue, including rulesets and classic protection."""
+    host, owner, name = item.repo.split("/")
+    try:
+        result = _graphql(host, """
+            query($owner:String!, $name:String!, $branch:String!) {
+              repository(owner:$owner, name:$name) { mergeQueue(branch:$branch) { id } }
+            }""", owner=owner, name=name, branch=branch)
+        queue = result["repository"]["mergeQueue"]
+        if queue is None:
+            return False
+        if isinstance(queue["id"], str) and queue["id"]:
+            return True
+    except (OSError, ValueError, subprocess.CalledProcessError, KeyError, TypeError):
+        pass
+    raise ValueError("verify the branch queue and set preferences.landing.merge_queue to required or off in assets.yaml")
+
+
+def _github_status(host, slug, number, request):
+    owner, name = slug.split("/")
+    data = _graphql(host, """
+        query($owner:String!, $name:String!, $number:Int!) {
+          repository(owner:$owner, name:$name) {
+            pullRequest(number:$number) {
+              headRefOid baseRefName merged mergeCommit { oid } mergeQueueEntry { id }
+              timelineItems(last:1, itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT]) {
+                nodes { ... on RemovedFromMergeQueueEvent { reason } }
+              }
+            }
+          }
+        }""", owner=owner, name=name, number=int(number))
+    pull = data["repository"]["pullRequest"]
+    if pull["headRefOid"] != request["expected_head"] or pull["baseRefName"] != request["expected_base_ref"]:
+        return {"status": "removed", "reason": "PR head or target changed"}
+    if pull["merged"]:
+        return {"status": "merged", "sha": pull["mergeCommit"]["oid"]}
+    if pull["mergeQueueEntry"]:
+        return {"status": "pending"}
+    events = pull["timelineItems"]["nodes"]
+    reason = events[-1]["reason"] if events else None
+    return {"status": "removed", "reason": reason or "no queue entry and GitHub supplied no reason"}

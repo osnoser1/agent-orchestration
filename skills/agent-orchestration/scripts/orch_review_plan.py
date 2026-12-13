@@ -114,14 +114,14 @@ def _verify_command(core, preflight, review_steps=()):
     return command + ' --head "$REVIEW_HEAD"' if new_head else command
 
 
-def _stale_update(core, a, preflight, target):
+def _stale_update(core, a, preflight, target, policy):
     tip = preflight.target_tip
     root = preflight.repo_dir
     if not tip or core._git(root, "--no-replace-objects", "merge-base", "--is-ancestor", tip, target[1])[0] != 1:
         return None
     loaded = core._load_repo_policy(root, check_fs=False, decode_errors="strict", base_tip=tip)
     options = loaded["parsed"]
-    if loaded["errors"] or options.get("Merged-result check") or (options.get("Merge-queue") == "on" and a.adapter != "github"):
+    if loaded["errors"] or options.get("Merged-result check") or policy.queue:
         return None
     if core._review_commit(root, "HEAD") != target[1]:
         return None
@@ -160,7 +160,7 @@ def _plan_range(core, a, preflight, policy, review_evidence, review_approval):
         core._action(f"review {target[0]}..{target[1]} from a clean checkout, then run {resume}")
         return 0
     if core._git(root, "--no-replace-objects", "merge-base", "--is-ancestor", *target)[0]:
-        if target[0] == preflight.target_tip and (update := _stale_update(core, a, preflight, target)):
+        if target[0] == preflight.target_tip and (update := _stale_update(core, a, preflight, target, policy)):
             _steps(update)
             core._action("follow the numbered review plan")
             return 0
@@ -170,7 +170,7 @@ def _plan_range(core, a, preflight, policy, review_evidence, review_approval):
     if isinstance(evidence, int) and not gate.steps:
         core._action(gate.action or f"run {retry}")
         return 0
-    if not (cap_recovery or cap_final) and (update := _stale_update(core, a, preflight, target)):
+    if not (cap_recovery or cap_final) and (update := _stale_update(core, a, preflight, target, policy)):
         _steps(update)
         core._action("follow the numbered review plan")
         return 0
