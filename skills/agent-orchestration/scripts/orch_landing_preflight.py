@@ -215,6 +215,13 @@ def _local_landing_range(core, a, root, *, optional=False):
         return None, None
     tip, remote = next(iter(tips.items()))
     if optional:
+        base = core._opt_str(a, "base")
+        # _landing_review rejects HEAD and unresolved bases with their own recovery instructions.
+        if base not in (tip, "HEAD") and (commit := core._review_commit(root, base)):
+            rc, _ = core._git(root, "--no-replace-objects", "merge-base", "--is-ancestor", commit, tip)
+            if rc:
+                retry = core._land_check_command(a, omit=("base",))
+                raise ValueError(f"cannot verify --base as an ancestor of the fetched tip; run {retry}")
         return tip, remote
     head = core._review_commit(root, core._opt_str(a, "head") or "HEAD")
     base = _landing_merge_base(core, root, tip, head) if head else None

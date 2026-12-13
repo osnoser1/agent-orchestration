@@ -112,6 +112,7 @@ class SupersedeReview(ReceiptFixture, unittest.TestCase):
         self.git("reset", "--hard", new_base)
         self.git("commit", "--allow-empty", "-qm", "later base")
         final_base = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/remotes/origin/main", final_base)
         self.git("cherry-pick", rewritten)
         final = self.git("rev-parse", "HEAD")
         self.range = ["--base", final_base, "--head", final]
@@ -160,6 +161,7 @@ class SupersedeReview(ReceiptFixture, unittest.TestCase):
         self.git("reset", "--hard", middle_base)
         self.git("commit", "--allow-empty", "-qm", "final base")
         final_base = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/remotes/origin/main", final_base)
         self.git("cherry-pick", middle)
         prefix = self.git("rev-parse", "HEAD")
         self.git("cherry-pick", original)
