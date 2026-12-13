@@ -87,7 +87,10 @@ def inherited_findings(core, evidence, groups, findings, covers_range, full_revi
                     if source != target and n < through:
                         review = verified[through]
                         examined = review["base"], review["head"]
-                        if (examined in chain and evidence.qualifies(through, review, enclosing=examined)
+                        # The rebase walk already requires an identified independent
+                        # reviewer for an intermediate cutoff. The current head and
+                        # the source itself use the eligibility checks above.
+                        if (examined in chain and examined not in (target, source)
                                 and covers_range((row["base"], row["head"]), examined)):
                             continue
                     findings[n] = dict(row, _landing_target=target)
