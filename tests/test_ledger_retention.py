@@ -255,6 +255,89 @@ class TestRetention(unittest.TestCase):
             ledger._retain(path, 10**20)
         self.assertEqual({p: Path(p).read_bytes() for p in ledger._numbered_archives(path)}, sources)
 
+    def test_reused_archive_survives_interrupted_compaction(self):
+        self.seed(4)
+        path = self.store.path
+        stage = ledger._stage_index
+
+        def interrupt(stream, index):
+            if not index["sources"]:
+                raise InterruptedError
+            stage(stream, index)
+
+        with patch.object(ledger, "_stage_index", interrupt), self.assertRaises(InterruptedError):
+            ledger._retain(path, 10**20)
+        self.assertEqual(ledger._numbered_archives(path), [])
+        reused = Path(f"{path}.archive-{1:016d}")
+        original = Path(path).read_bytes()
+        os.replace(path, reused)
+        with self.assertRaisesRegex(ValueError, "old-layout conflict"):
+            ledger._retain(path, None)
+        self.assertEqual(reused.read_bytes(), original)
+
+    def test_replaced_rollup_preserves_sources(self):
+        self.interrupt_publish()
+        data = Path(ledger._ledger_archives(self.store.usage)[0])
+        replacement = data.with_suffix(".replacement")
+        replacement.write_bytes(b"x" * data.stat().st_size)
+        os.replace(replacement, data)
+        self.assert_cleanup_holds()
+
+    def test_truncated_rollup_preserves_sources(self):
+        self.interrupt_publish()
+        data = Path(ledger._ledger_archives(self.store.usage)[0])
+        os.truncate(data, data.stat().st_size // 2)
+        self.assert_cleanup_holds()
+
+    def assert_cleanup_holds(self):
+        path = self.store.usage
+        sources = {p: Path(p).read_bytes() for p in ledger._numbered_archives(path)}
+        self.assertEqual(len(sources), 3)
+        with self.assertRaisesRegex(OSError, "restore the published rollup"):
+            ledger._retain(path, None)
+        self.assertEqual({p: Path(p).read_bytes() for p in ledger._numbered_archives(path)}, sources)
+
+    def test_mixed_stream_repair_lists_every_rename_in_order(self):
+        self.seed(7)
+        expected = read(self.path)
+        edits = []
+        for stream, through in ((self.store.path, 3), (self.store.usage, 4)):
+            for name in ledger._numbered_archives(stream)[through:]:
+                os.utime(name, (3, 3))
+            ledger._retain(stream, 2_000_000_000)
+            for i in (1, 2):
+                source = f"{stream}.archive-{i:016d}"
+                target = f"{stream}.archive-{i + 4:016d}"
+                os.replace(target, source)
+                edits.append((source, target))
+        with self.assertRaises(RuntimeError) as error:
+            self.fixture.cli("ledger-check")
+        message = str(error.exception)
+        commands = [shlex.join(["mv", "-n", "--", src, dst]) for src, dst in edits]
+        for command in commands:
+            self.assertIn(command, message)
+        positions = [message.index(command) for command in commands]
+        self.assertEqual(positions, sorted(positions))
+        for src, dst in edits:
+            self.assertFalse(Path(dst).exists())
+            os.rename(src, dst)
+        self.fixture.cli("ledger-check")
+        self.assertEqual(read(self.path), expected)
+
+    def test_pending_conflicts_exclude_unchanged_sources(self):
+        self.interrupt_publish()
+        stream = self.store.usage
+        first, unchanged, last = ledger._numbered_archives(stream)
+        for name in (first, last):
+            Path(name).write_bytes(Path(stream).read_bytes())
+        with self.assertRaises(RuntimeError) as error:
+            self.fixture.cli("ledger-check")
+        message = str(error.exception)
+        self.assertNotIn(unchanged, message)
+        for number, name in enumerate((first, last), 4):
+            self.assertIn(shlex.join(["mv", "-n", "--", name, f"{stream}.archive-{number:016d}"]), message)
+        self.assertEqual(ledger._numbered_archives(stream), [first, unchanged, last])
+
     def test_gap_prevents_consolidation(self):
         self.seed(4)
         path = self.store.path

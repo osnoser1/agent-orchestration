@@ -273,8 +273,14 @@ def ledger_check_cmd(core, a):
             cutoff = int(core.get_now(a.now).timestamp() * 1_000_000_000) - settings.retention_days * 86_400_000_000_000
             if store._mode() not in (b"S", b"M"):
                 raise ValueError("restore the ledger .order file from the same backup")
+        conflicts = []
         for stream in (store.path, store.usage):
-            core._ledger._retain(stream, cutoff)
+            try:
+                core._ledger._retain(stream, None if conflicts else cutoff)
+            except core._ledger._MixedLayout as exc:
+                conflicts.append(core._ledger._layout_repair(stream, exc.names))
+        if conflicts:
+            raise ValueError(". ".join(conflicts))
     except (OSError, ValueError) as exc:
         reason = str(exc) if isinstance(exc, ValueError) else f"{exc}. Verify ledger access and backup integrity"
         core._action(f"{reason}, then rerun {_ledger_retry(core, a, path)}")

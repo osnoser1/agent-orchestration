@@ -378,11 +378,32 @@ def _recover_rollup(path, folder):
     _finish_rollup(path, folder)
 
 
-def _mixed_layout(names):
-    files = shlex.join(names)
-    return ValueError(f"old-layout conflict in {files}. Stop writers, back up the entire ledger family, "
-                      f"inspect with orch.py history --ledger {shlex.quote(names[0])} "
-                      "and reconcile unique rows in append order with upgraded tools")
+class _MixedLayout(ValueError):
+    def __init__(self, names):
+        self.names = names
+        super().__init__(f"old-layout conflict in {shlex.join(names)}")
+
+
+def _layout_repair(path, names):
+    index = _rollup(path) or {"through": "", "sources": {}}
+    archives = _numbered_archives(path)
+    rollups = _numbered_rollups(path)
+    conflicts = set(names)
+    candidates = [p for p in archives if p[-16:] <= index["through"]]
+    candidates.extend(p for p in rollups if p[-16:] != index["through"])
+    for name in candidates:
+        stamp = index["sources"].get(name[len(path):])
+        if not stamp or _retention_stamp(name) != stamp:
+            conflicts.add(name)
+    first = min(conflicts)
+    message = (f"old-layout conflict in {shlex.join(sorted(conflicts))}. Stop writers, upgrade all clients, "
+               f"back up the ledger family and inspect with orch.py history --ledger {shlex.quote(first)}")
+    if conflicts.intersection(rollups):
+        return message + f". Restore the matching {shlex.quote(path + '.rollup')} index from the same backup"
+    highest = max([int(index["through"] or 0), *(int(name[-16:]) for name in archives)])
+    edits = [shlex.join(["mv", "-n", "--", name, f"{path}.archive-{number:016d}"])
+             for number, name in enumerate(sorted(conflicts), highest + 1)]
+    return message + ". Only for new rows following the last archive, run in order: " + " && ".join(edits)
 
 
 def _finish_rollup(path, folder):
@@ -401,7 +422,7 @@ def _finish_rollup(path, folder):
             except FileNotFoundError:
                 continue
             if current != stamp:
-                raise _mixed_layout([name])
+                raise _MixedLayout([name])
             os.unlink(name)
         _sync_directory(folder)
         _stage_index(path, {"version": 1, "through": index["through"], "sources": {}})
@@ -436,7 +457,7 @@ def _publish_rollup(path, folder, sources):
         if any(_retention_stamp(path + suffix) != stamp for suffix, stamp in sources.items()):
             raise OSError("ledger changed during rollup")
         if os.path.lexists(path + ".rollup-" + through):
-            raise _mixed_layout([path + ".rollup-" + through])
+            raise _MixedLayout([path + ".rollup-" + through])
         os.replace(tmp, path + ".rollup-" + through)
         _sync_directory(folder)
         os.replace(pending, path + ".rollup")
@@ -460,7 +481,7 @@ def _retain(path, cutoff):
             conflicts.extend(p for p in _numbered_archives(path) if p[-16:] <= through)
             _retention_stamp(path + ".rollup-" + through)
         if conflicts:
-            raise _mixed_layout(sorted(conflicts))
+            raise _MixedLayout(sorted(conflicts))
         if cutoff is None:
             return
         sources = {}
