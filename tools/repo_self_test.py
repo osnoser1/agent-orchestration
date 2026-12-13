@@ -14,6 +14,7 @@ from .repo_pr import cmd_check_pr
 FIX_SKILL = """---
 name: agent-orchestration
 description: Demo skill.
+compatibility: Optional helper requires Python 3.10+.
 metadata:
   version: "1.0.0"
 ---
@@ -49,7 +50,7 @@ FIX_FRAGMENT = "---\nbump: patch\n---\n\n- No orchestrator-facing changes.\n"
 FIX_FILES = {
     "ruff.toml": "[lint]\nselect = []\n",
     "tools/lint-limits.json": '{"limits": {"*.py": 800}, "baseline": {}, "aggregates": {}}\n',
-    "README.md": "# Readme\n\nRun `orch.py check`, `orch.py select --full` and `repo.py check`.\n\n| Harness | Path |\n|---|---|\n| Alpha | a |\n| Beta | b |\n| Others via `skills` | x |\n",
+    "README.md": "# Readme\n\nThe helper requires Python 3.10+.\n\nRun `orch.py check`, `orch.py select --full` and `repo.py check`.\n\n| Harness | Path |\n|---|---|\n| Alpha | a |\n| Beta | b |\n| Others via `skills` | x |\n",
     "AGENTS.md": "# AGENTS.md\n\n- Be brief.\n",
     ".gitignore": "__pycache__/\n",
     ".claude-plugin/plugin.json": '{\n  "name": "demo",\n  "version": "1.0.0"\n}\n',

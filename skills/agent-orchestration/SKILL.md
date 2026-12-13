@@ -2,7 +2,7 @@
 name: agent-orchestration
 description: Orchestrate coding work across subagents and models by complexity, risk, and provider quota. Use when delegating multi-step work, choosing a model or effort, or when a provider hits a quota limit.
 license: MIT
-compatibility: Any harness with subagents. Optional helper script requires Python 3.9+ (stdlib only).
+compatibility: Any harness with subagents. Optional helper script requires Python 3.10+ (stdlib only).
 metadata:
   version: "0.84.0"
 ---

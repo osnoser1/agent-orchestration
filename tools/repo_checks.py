@@ -1,8 +1,10 @@
 """Repository-wide validation and check output."""
 
+import ast
 import os
+import re
 from pathlib import Path
-from .repo_common import ORCH_SCRIPTS, REPO_ROOT, Report, list_md, sh
+from .repo_common import ORCH_SCRIPTS, REPO_ROOT, SKILL_PATH, Report, list_md, sh
 from .repo_markdown import (
     check_budgets,
     check_changelog_pointers,
@@ -21,6 +23,20 @@ from .repo_hot_path import check_hot_path
 from .repo_versions import check_base, check_versions
 
 
+# PEP 604 unions are evaluated at import time in some of the helper modules.
+PYTHON_FLOOR = (3, 10)
+_PYTHON_FLOOR_TEXT = ".".join(map(str, PYTHON_FLOOR)) + "+"
+
+
+def check_python_floor_docs(texts, report):
+    skill = SKILL_PATH + "SKILL.md"
+    compatibility = re.search(r"^compatibility: (.*)$", texts.get(skill, ""), re.M)
+    for path, text in ((skill, compatibility[1] if compatibility else ""), ("README.md", texts.get("README.md", ""))):
+        versions = set(re.findall(r"\bPython (\d+\.\d+\+?)", text))
+        if versions != {_PYTHON_FLOOR_TEXT}:
+            report.error("python-floor", f"{path}: declare Python {_PYTHON_FLOOR_TEXT} for the helper")
+
+
 # ---------- check ----------
 def run_checks(root, base=None, run=sh, terms_file=None):
     report = Report()
@@ -34,19 +50,26 @@ def run_checks(root, base=None, run=sh, terms_file=None):
             report.error("read", f"{rel}: {exc}; action: restore read access and valid UTF-8")
     # These sources are read or imported by later rules. Decode them first so
     # Python's import machinery cannot turn invalid UTF-8 into a SyntaxError.
-    for source_root in dict.fromkeys((os.path.realpath(root), os.path.realpath(REPO_ROOT))):
+    target_root = os.path.realpath(root)
+    for source_root in dict.fromkeys((target_root, os.path.realpath(REPO_ROOT))):
         paths = list((Path(source_root) / ORCH_SCRIPTS).rglob("*.py"))
         paths.append(Path(source_root) / "tools/repo.py")
         for path in sorted(paths):
             try:
-                path.read_text(encoding="utf-8")
+                source = path.read_text(encoding="utf-8")
+                if source_root == target_root and path.is_relative_to(Path(source_root) / ORCH_SCRIPTS):
+                    ast.parse(source, filename=str(path), feature_version=PYTHON_FLOOR)
             except FileNotFoundError:
                 continue  # The CLI rule reports missing entry points.
+            except SyntaxError as exc:
+                report.error("python-floor", f"{path.relative_to(source_root)}:{exc.lineno}: "
+                             f"use Python {_PYTHON_FLOOR_TEXT} syntax ({exc.msg})")
             except (OSError, UnicodeDecodeError) as exc:
-                name = path.relative_to(source_root) if source_root == os.path.realpath(root) else path
+                name = path.relative_to(source_root) if source_root == target_root else path
                 report.error("read", f"{name}: {exc}; action: restore read access and valid UTF-8")
     if report.errors:
         return report
+    check_python_floor_docs(texts, report)
     check_versions(root, report)
     if base:
         check_base(root, report, base, run)
