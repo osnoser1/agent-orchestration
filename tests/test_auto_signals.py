@@ -91,6 +91,10 @@ class AutoSignalTests(_OrchCliFixture):
         self.write_assets(providers="providers:\n  - id: pool\n")
         cases = [
             ({"T3CODE_THREAD_ID": " ", "CODEX_THREAD_ID": "codex-id"}, "codex-id"),
+            ({"T3CODE_THREAD_ID": " t3-id ", "CODEX_THREAD_ID": ""}, "t3-id"),
+            ({"T3CODE_THREAD_ID": "t3-id", "CODEX_THREAD_ID": ""}, "t3-id"),
+            ({"T3CODE_THREAD_ID": "t3-id", "CODEX_THREAD_ID": "", "AGENT_ORCHESTRATION_HARNESS": "claude"}, None),
+            ({"T3CODE_THREAD_ID": "t3-id", "CODEX_THREAD_ID": "", "AGENT_ORCHESTRATION_HARNESS": "other"}, None),
             ({"T3CODE_THREAD_ID": "t3-id", "CODEX_THREAD_ID": "codex-id", "AGENT_ORCHESTRATION_HARNESS": "codex"}, "codex-id"),
             ({"T3CODE_THREAD_ID": "bad id", "CODEX_THREAD_ID": ""}, None),
             ({"T3CODE_THREAD_ID": " ", "CODEX_THREAD_ID": " "}, None),
@@ -107,6 +111,16 @@ class AutoSignalTests(_OrchCliFixture):
                     self.assertIn("run-id: " + row["run_id"], out)
                 self.assertTrue(out.splitlines()[0].startswith("pool: exhausted until "))
                 self.assertTrue(out.splitlines()[-1].startswith("action:"))
+
+    def test_exhaust_uses_t3_thread_when_codex_marker_is_absent(self):
+        self.write_assets(providers="providers:\n  - id: pool\n")
+        env = {key: value for key, value in os.environ.items()
+               if key not in ("CODEX_THREAD_ID", "AGENT_ORCHESTRATION_HARNESS")}
+        env["T3CODE_THREAD_ID"] = "t3-only"
+        with patch.dict(os.environ, env, clear=True):
+            out = self.cli("exhaust", "pool", "usage limit reached")
+        self.assertEqual(self.rows()[-1]["run_id"], "t3-only")
+        self.assertNotIn("run-id:", out)
 
     def test_signal_dedup_exact_boundary_and_out_of_order(self):
         self.seed(self.signal(ref="item"), self.signal(ref="item", ts=_hours_ago(24)),

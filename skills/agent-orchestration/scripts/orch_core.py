@@ -270,7 +270,7 @@ _CURRENT_HARNESS = None
 
 def _harness_thread_id(max_chars):
     marker = {"t3": "T3CODE_THREAD_ID", "codex": "CODEX_THREAD_ID"}.get(_CURRENT_HARNESS)
-    value = os.environ.get(marker) if marker else None
+    value = os.environ.get(marker, "").strip() if marker else None
     return value if _core_globals._thread_id(value, max_chars) else None
 
 

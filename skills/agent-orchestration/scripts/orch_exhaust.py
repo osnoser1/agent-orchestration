@@ -296,7 +296,7 @@ def exhaust(core, a):
     ap = core._opt_str(a, "assets") or core.def_assets()
     assets = core._assets_at(ap)
     if not core._opt_str(a, "run_id"):
-        limit = core._board_options(assets, core._project_options(core._opt_str(a, "repo")))["thread_id_max_chars"]
+        limit = core._board_options(assets, {})["thread_id_max_chars"]
         thread = core._harness_thread_id(limit)
         a.signal_run_id = thread or uuid.uuid4().hex
         a.generated_signal_id = thread is None

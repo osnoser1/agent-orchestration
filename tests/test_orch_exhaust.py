@@ -493,10 +493,6 @@ class TestExhaustNext(_DeferExhaustFixture, unittest.TestCase):
         self.assertIn("--self --coordination 0|1|2 --available ...", exhaust_usage)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestExhaustCompactIdentity(_OrchCliFixture):
     def test_ref_without_selection_is_recorded_and_output_stays_compact(self):
         self.write_assets(providers="providers:\n  - id: pool\n")
@@ -507,3 +503,16 @@ class TestExhaustCompactIdentity(_OrchCliFixture):
         self.assertTrue(lines[-1].startswith("action:"))
         self.assertLessEqual(len(lines), 5)
         self.assertLessEqual(len(self.cli("exhaust", "--help").splitlines()), 25)
+
+    def test_unreadable_policy_does_not_block_quota_reporting(self):
+        self.write_assets(providers="providers:\n  - id: pool\n")
+        (self.root / ".agents").mkdir()
+        (self.root / ".agents" / "orchestration.md").symlink_to("missing-policy")
+        out = self.cli("exhaust", "pool", "usage limit reached")
+        self.assertEqual(self.rows()[-1]["signature"], "quota:pool:provider")
+        self.assertTrue(out.splitlines()[0].startswith("pool: exhausted until "))
+        self.assertTrue(out.splitlines()[-1].startswith("action:"))
+
+
+if __name__ == "__main__":
+    unittest.main()
