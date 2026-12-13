@@ -7,6 +7,9 @@ import tempfile
 import unittest
 
 from tools import repo
+from tests._isolation import isolate_module
+
+setUpModule = isolate_module
 
 
 class WorkflowLoad(unittest.TestCase):

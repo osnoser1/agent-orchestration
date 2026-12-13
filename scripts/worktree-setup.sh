@@ -11,15 +11,7 @@ fi
 if install_output=$(pnpm install --frozen-lockfile --offline --reporter=append-only 2>&1); then
   printf '%s\n' "$install_output"
 else
-  status=$?
-  case $install_output in
-    *ERR_PNPM_NO_OFFLINE_TARBALL*|*ERR_PNPM_NO_OFFLINE_META*)
-      printf '%s\n' 'The pnpm store is missing a locked package. Retrying with --prefer-offline.' >&2
-      exec pnpm install --frozen-lockfile --prefer-offline
-      ;;
-    *)
-      printf '%s\n' "$install_output" >&2
-      exit "$status"
-      ;;
-  esac
+  printf '%s\n' "$install_output" >&2
+  printf '%s\n' 'Offline install failed. Retrying with --prefer-offline.' >&2
+  exec pnpm install --frozen-lockfile --prefer-offline
 fi

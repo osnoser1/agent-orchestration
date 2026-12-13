@@ -89,6 +89,8 @@ def isolate_module():
                                    AGENT_ORCHESTRATION_ASSETS=str(state / "assets.yaml"),
                                    AO_PRIVATE_TERMS=str(state / "private-terms.txt"),
                                    CLAUDE_CONFIG_DIR=str(home / ".claude"), CODEX_HOME=str(home / ".codex")))
+    for key in ("CODEX_THREAD_ID", "T3CODE_THREAD_ID", "T3CODE_SESSION_ID"):
+        os.environ.pop(key, None)
     stack.enter_context(protect_paths(*protected))
 
 
@@ -101,6 +103,10 @@ def run_cli(script, *args, env=None, **kwargs):
     for key in ("HOME", "AGENT_ORCHESTRATION_ASSETS", "AO_PRIVATE_TERMS", "XDG_CONFIG_HOME"):
         child_env.setdefault(key, os.environ[key])
     child_env["USERPROFILE"] = child_env["HOME"]
+    if (binary := os.environ.get("ORCH_BIN")) and os.path.basename(script) == "orch.py":
+        from tests._engine_sandbox import oracle_command
+
+        return subprocess.run(oracle_command(binary, args, _protected), env=child_env, **kwargs)
     child_env[_CHILD_STATE] = json.dumps(_protected)
     result = subprocess.run([sys.executable, "-I", _BOOTSTRAP, os.fspath(script), *args], env=child_env, **kwargs)
     if result.returncode == _BLOCKED:
@@ -115,6 +121,11 @@ def run_orch(module, script, args, cwd, env):
 
     if not _protected:
         raise AssertionError("register isolate_module as setUpModule before running a CLI test")
+    if os.environ.get("ORCH_BIN"):
+        import subprocess
+
+        result = run_cli(script, *args, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        return result.returncode, result.stdout
     output = io.StringIO()
     old_cwd = os.getcwd()
     try:
@@ -123,6 +134,7 @@ def run_orch(module, script, args, cwd, env):
             stack.enter_context(patch.dict(os.environ, env, clear=True))
             stack.enter_context(patch.object(sys, "argv", [script, *args]))
             stack.enter_context(patch.object(module, "_FULL", False))
+            stack.enter_context(patch.object(module, "_CURRENT_HARNESS", None))
             stack.enter_context(redirect_stdout(output))
             stack.enter_context(redirect_stderr(output))
             try:

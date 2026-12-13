@@ -8,7 +8,12 @@ interface RuntimeManifest {
   engines: { node: string };
 }
 
-export function checkRuntimePin(pin: string, manifest: RuntimeManifest, runningVersion: string) {
+export function checkRuntimePin(
+  pin: string,
+  manifest: RuntimeManifest,
+  runningVersion: string,
+  workspace: string,
+) {
   const major = /^([1-9]\d*)\.\d+\.\d+$/u.exec(pin)?.[1];
   assert.ok(major, ".nvmrc must contain an exact Node version");
   assert.deepEqual(
@@ -21,6 +26,15 @@ export function checkRuntimePin(pin: string, manifest: RuntimeManifest, runningV
     `>=${pin} <${Number(major) + 1}`,
     "package.json engines.node must start at .nvmrc and end before the next major",
   );
+  const allowBuilds = /^allowBuilds:\s*\n((?:[ \t]+[^\n]*\n?)*)/mu.exec(workspace)?.[1] ?? "";
+  const runtimeKeys = [...allowBuilds.matchAll(/^[ \t]+node@runtime:([^:\s]+):\s*true\s*$/gmu)].map(
+    (match) => match[1],
+  );
+  assert.deepEqual(
+    runtimeKeys,
+    [pin],
+    "pnpm-workspace.yaml allowBuilds must allow the pinned Node runtime",
+  );
   assert.equal(runningVersion, pin, "Run pnpm check:runtime with the workspace's pinned Node");
 }
 
@@ -30,6 +44,7 @@ if (import.meta.main) {
     readFileSync(new URL("../package.json", import.meta.url), "utf8"),
   ) as RuntimeManifest;
 
-  checkRuntimePin(pin, manifest, process.versions.node);
+  const workspace = readFileSync(new URL("../pnpm-workspace.yaml", import.meta.url), "utf8");
+  checkRuntimePin(pin, manifest, process.versions.node, workspace);
   console.log(`Node ${pin} matches the workspace pin`);
 }

@@ -20,21 +20,42 @@ await test("runtime pin rejects drift in the manifest and running Node", () => {
           engines: { node: `>=${pin} <${major + 1}` },
         };
 
-        checkRuntimePin(pin, manifest, pin);
+        const workspace = `allowBuilds:\n  node@runtime:${pin}: true\n`;
+        checkRuntimePin(pin, manifest, pin, workspace);
+        assert.throws(
+          () =>
+            checkRuntimePin(
+              pin,
+              manifest,
+              pin,
+              `allowBuilds:\n  node@runtime:${differentPin}: true\n`,
+            ),
+          /allowBuilds/u,
+        );
+        assert.throws(() => checkRuntimePin(pin, manifest, pin, "allowBuilds:\n"), /allowBuilds/u);
+        assert.throws(
+          () => checkRuntimePin(pin, manifest, pin, `allowBuilds:\n  node@runtime:${pin}: false\n`),
+          /allowBuilds/u,
+        );
         assert.throws(
           () =>
             checkRuntimePin(
               pin,
               { ...manifest, devEngines: { runtime: { ...runtime, version: differentPin } } },
               pin,
+              workspace,
             ),
           /devEngines\.runtime/u,
         );
         assert.throws(
-          () => checkRuntimePin(pin, { ...manifest, engines: { node: `>=${pin}` } }, pin),
+          () =>
+            checkRuntimePin(pin, { ...manifest, engines: { node: `>=${pin}` } }, pin, workspace),
           /engines\.node/u,
         );
-        assert.throws(() => checkRuntimePin(pin, manifest, differentPin), /pinned Node/u);
+        assert.throws(
+          () => checkRuntimePin(pin, manifest, differentPin, workspace),
+          /pinned Node/u,
+        );
       },
     ),
   );
