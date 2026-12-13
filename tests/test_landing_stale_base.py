@@ -262,15 +262,16 @@ class LandingStaleBase(LandingAdapterFixture, unittest.TestCase):
         child = ("import os,time; from pathlib import Path; "
                  f"Path({str(pidfile)!r}).write_text(str(os.getpid())); time.sleep(30)")
         self.set_base_policy(self.base_policy() + f"- Merged-result check: {json.dumps([sys.executable, '-c', child])}\n")
-        def default_sigint():
-            # A runner that ignores SIGINT would otherwise pass SIG_IGN on to the operator.
-            signal.signal(signal.SIGINT, signal.SIG_DFL)
+        def default_signals():
+            # A runner that ignores these signals would otherwise pass SIG_IGN on to the operator.
+            for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+                signal.signal(sig, signal.SIG_DFL)
 
         def ignore_sighup():
-            default_sigint()
+            default_signals()
             signal.signal(signal.SIGHUP, signal.SIG_IGN)
 
-        cases = ((signal.SIGINT, default_sigint), (signal.SIGTERM, default_sigint), (signal.SIGHUP, ignore_sighup))
+        cases = ((signal.SIGINT, default_signals), (signal.SIGTERM, default_signals), (signal.SIGHUP, ignore_sighup))
         for sig, preexec in cases:
             with self.subTest(signal=sig):
                 pidfile.unlink(missing_ok=True)
