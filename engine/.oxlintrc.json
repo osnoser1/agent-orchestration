@@ -43,7 +43,25 @@
         "ts-expect-error": "allow-with-description",
         "minimumDescriptionLength": 10
       }
-    ]
+    ],
+    "eslint/max-params": [
+      "error",
+      {
+        "max": 4
+      }
+    ],
+    "eslint/max-depth": [
+      "error",
+      {
+        "max": 4
+      }
+    ],
+    "typescript/no-non-null-assertion": "error",
+    "typescript/explicit-module-boundary-types": "error",
+    "unicorn/no-process-exit": "error",
+    "eslint/no-param-reassign": "error",
+    "typescript/no-unnecessary-type-assertion": "error",
+    "typescript/no-unnecessary-condition": "error"
   },
   "jsPlugins": ["./tooling/regex-rule.ts"],
   "overrides": [

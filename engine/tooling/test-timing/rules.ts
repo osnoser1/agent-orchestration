@@ -38,7 +38,7 @@ const contains = (node: unknown, predicate: (node: ESTree.Node) => boolean): boo
 const called = (node: ESTree.Node | undefined, names: string[]) =>
   node?.type === "CallExpression" &&
   (names.includes(name(node.callee)) ||
-    (node.callee?.type === "MemberExpression" && names.includes(name(node.callee.property))));
+    (node.callee.type === "MemberExpression" && names.includes(name(node.callee.property))));
 const rule = (create: (context: Context) => Visitor) => defineRule({ create });
 const importedNames = (
   node: ESTree.ImportDeclaration,
@@ -105,7 +105,7 @@ export default definePlugin({
           if (!isTest(context.filename) || isProcess(context.filename)) return;
           const assertion =
             assertionFunctions.has(name(node.callee)) ||
-            (node.callee?.type === "MemberExpression" &&
+            (node.callee.type === "MemberExpression" &&
               assertionObjects.has(name(node.callee.object)));
           if (
             assertion &&
@@ -296,7 +296,7 @@ export default definePlugin({
           const testCall = isTestCall(callee, bindings, contexts);
           if (testCall) rememberCallbacks(node);
           if (
-            callee?.type === "MemberExpression" &&
+            callee.type === "MemberExpression" &&
             ["skip", "only", "todo"].includes(name(callee.property)) &&
             (bindings.has(name(callee.object)) || contexts.includes(name(callee.object)))
           )

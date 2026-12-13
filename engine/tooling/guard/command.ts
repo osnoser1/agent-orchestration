@@ -31,7 +31,7 @@ function executable(words: string[]) {
     if (!wrappers.has(name)) break;
     index++;
     while (words[index]?.startsWith("-")) {
-      const option = words[index++]!;
+      const option = words[index++] ?? "";
       if (option === "--") break;
       if (name === "command" && /^-p*[vV]/u.test(option)) return { name: "", args: [] };
       if (name === "timeout") {
@@ -99,11 +99,10 @@ export function guard(text: string, pollAllowed = false): Verdict {
   let verdict: Verdict = "allow";
   function scan(
     script: string,
-    allowed: boolean,
-    inherited: Loop[],
-    depth: number,
-    piped = false,
+    state: { allowed: boolean; inherited: Loop[]; depth: number; piped?: boolean },
   ): boolean {
+    let { allowed } = state;
+    const { inherited, depth, piped = false } = state;
     if (depth > 32) return false;
     const loops = [...inherited];
     const discovered = new Set<string>();
@@ -114,7 +113,7 @@ export function guard(text: string, pollAllowed = false): Verdict {
       if (words[0] === "done" && loops.length > inherited.length) loops.pop();
       if (words[0] === "do") words.shift();
       if (["while", "until", "for"].includes(words[0] ?? "")) {
-        const kind = words.shift()!;
+        const kind = words.shift() ?? "";
         const { name } = executable(words);
         loops.push({ kind: name === "read" ? "input" : kind, read: false, delay: false });
         if (kind === "for") words.length = 0;
@@ -144,20 +143,21 @@ export function guard(text: string, pollAllowed = false): Verdict {
         })
       );
     }
-    function recurse(name: string, args: string[], body: string, source: boolean) {
+    function recurse(name: string, args: string[], body: string, initialSource: boolean) {
+      let source = initialSource;
       if (name === "watch") {
-        scan(
-          watchCommand(args),
+        scan(watchCommand(args), {
           allowed,
-          [...loops, { kind: "watch", read: false, delay: false }],
-          depth + 1,
-        );
+          inherited: [...loops, { kind: "watch", read: false, delay: false }],
+          depth: depth + 1,
+        });
       } else if (name === "eval" || ["sh", "bash", "dash", "zsh", "ksh"].includes(name)) {
         const option = args.findIndex((a) => /^-[a-z]*c/iu.test(a));
         const inner =
           name === "eval" ? args.join(" ") : option < 0 ? body : (args[option + 1] ?? "");
         if (inner) {
-          source = scan(inner, allowed, loops, depth + 1, pipeline) || source;
+          source =
+            scan(inner, { allowed, inherited: loops, depth: depth + 1, piped: pipeline }) || source;
           discovery ||= source;
         }
       }
@@ -177,7 +177,8 @@ export function guard(text: string, pollAllowed = false): Verdict {
     function visit({ words, nested, pipe, body }: Command) {
       prepare(words);
       let expanded = false;
-      for (const inner of nested) expanded = scan(inner, allowed, loops, depth + 1) || expanded;
+      for (const inner of nested)
+        expanded = scan(inner, { allowed, inherited: loops, depth: depth + 1 }) || expanded;
       const { name, args } = executable(words);
       const assigned = /^([a-zA-Z_]\w*)=/u.exec(words[0] ?? "")?.[1];
       if (assigned && !name) {
@@ -198,6 +199,6 @@ export function guard(text: string, pollAllowed = false): Verdict {
     for (const command of commands(script)) if (!visit(command)) return false;
     return discovery;
   }
-  scan(text, pollAllowed, [], 0);
+  scan(text, { allowed: pollAllowed, inherited: [], depth: 0 });
   return verdict;
 }

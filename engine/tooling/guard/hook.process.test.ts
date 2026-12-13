@@ -38,6 +38,7 @@ const entries = {
 for (const [name, entry] of Object.entries(entries)) {
   await test(name + " runs the configured command and allows missing prerequisites", (t) => {
     assert.ok(entry);
+    const commandEntry = entry;
     const outside = mkdtempSync(join(tmpdir(), "guard-"));
     t.after(() => rmSync(outside, { recursive: true, force: true }));
     const repo = join(outside, "project with spaces");
@@ -49,7 +50,7 @@ for (const [name, entry] of Object.entries(entries)) {
       symlinkSync(path.trim(), join(bin, tool));
     }
     function status(cwd: string, command: string, env: NodeJS.ProcessEnv = {}) {
-      const result = spawnSync("sh", ["-c", entry!], {
+      const result = spawnSync("sh", ["-c", commandEntry], {
         cwd,
         input: JSON.stringify({ tool_name: "Bash", tool_input: { command } }),
         encoding: "utf8",

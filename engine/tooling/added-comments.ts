@@ -170,7 +170,7 @@ function authorized(root: string, path: string) {
   }
 }
 
-export function check(root: string, base: string) {
+export function check(root: string, base: string): string[] {
   const warnings: string[] = [];
   const mergeBase = git(root, "merge-base", base, "HEAD").trim();
   const rows = git(root, "diff", "--name-status", "--find-renames", "-z", mergeBase).split("\0");

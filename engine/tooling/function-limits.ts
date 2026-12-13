@@ -24,10 +24,11 @@ if (import.meta.main) {
   if (result.error) throw result.error;
   if (result.status !== 0) {
     process.stderr.write(result.stdout + result.stderr);
-    process.exit(result.status ?? 1);
+    process.exitCode = result.status ?? 1;
+  } else {
+    const diagnostics = (JSON.parse(result.stdout) as { diagnostics: Diagnostic[] }).diagnostics;
+    const errors = checkLimits(diagnostics);
+    for (const error of errors) console.error(error);
+    if (errors.length) process.exitCode = 1;
   }
-  const diagnostics = (JSON.parse(result.stdout) as { diagnostics: Diagnostic[] }).diagnostics;
-  const errors = checkLimits(diagnostics);
-  for (const error of errors) console.error(error);
-  if (errors.length) process.exitCode = 1;
 }
