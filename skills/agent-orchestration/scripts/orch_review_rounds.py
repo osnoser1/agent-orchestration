@@ -436,7 +436,7 @@ def _text_only_round(core, a, repo_dir, repo, ref, policy, path, aliases):
         raise ValueError(f"{prior}..{head}: {reason}; set Review-options to "
                          f'{{"text_only_paths":["docs/"]}} or {{"changelog_fragment_dir":"changes"}} in {source}; '
                          f"otherwise review the delta and run {retry}")
-    if bad := core._review_ranges._non_text_delta(core, repo_dir, prior, head, paths):
+    if bad := core._review_deltas._non_text_delta(core, repo_dir, prior, head, paths):
         retry = core._review_fix_command(a, repo_dir, repo, ref, base, head, delta=prior)
         names = ", ".join(repr(name) if not name.isprintable() else name for name in bad)
         raise ValueError(f"{names} outside the text-only allowance for {prior}..{head}; review the delta and run {retry}")

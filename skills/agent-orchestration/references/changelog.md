@@ -1,5 +1,11 @@
 # Orchestrator changelog
 
+## 0.82.2
+
+- Exclude stale-base and unknown target-tip landing holds from recurring friction proposals.
+- Rebase reviews reuse landing checks for resolved review chains. A full review of the rebased head replaces the old merge path, and landing guidance identifies divergent histories.
+- The board includes archived release notes when a thread last acknowledged an older version.
+
 ## 0.82.1
 
 - Bound merged-result check output, report failure causes, and provide a working target-tip setup before retrying.

@@ -1,5 +1,61 @@
 """Git ranges and finding requirements for review deltas."""
 
+import re
+
+
+def _front_matter(text):
+    lines = text.removeprefix("\ufeff").splitlines(keepends=True)
+    if lines[:1] not in (["---\n"], ["---"]):
+        return ()
+    for i, line in enumerate(lines[1:], 1):
+        if line.rstrip("\n") == "---":
+            return tuple(lines[:i + 1])
+    return tuple(lines)
+
+
+def _front_matter_issue(core, repo_dir, path, before, after):
+    sections = []
+    for blob in (before, after):
+        try:
+            rc, content = core._git(repo_dir, "--no-replace-objects", "cat-file", "blob", blob)
+        except UnicodeError:
+            return f"{path} (unreadable front matter)"
+        if rc:
+            return f"{path} (unreadable front matter)"
+        sections.append(_front_matter(content))
+    old, new = sections
+    if old == new:
+        return None
+    changed = set(old) ^ set(new)
+    keys = sorted({match[1] for line in changed if (match := re.match(r"^([\w.-]+):", line))})
+    return f"{path} (front matter: {', '.join(keys)})" if keys else f"{path} (front matter)"
+
+
+def _non_text_delta(core, repo_dir, prior, head, paths):
+    rc, diff = core._git(repo_dir, "--no-replace-objects", "diff", "--raw", "-z", "--no-renames", "--no-abbrev",
+                        "--no-ext-diff", "--ignore-submodules=none", prior, head, "--")
+    if rc:
+        return [f"unreadable range {prior}..{head}"]
+    changes = iter(diff.rstrip("\0").split("\0") if diff else ())
+    outside, modified = [], []
+    for header, path in zip(changes, changes):
+        old, new, before, after, _ = header[1:].split()
+        if (old not in ("000000", "100644") or new != "100644"
+                or not any(path.startswith(entry) if entry.endswith("/") else path == entry for entry in paths)):
+            outside.append(path)
+        elif old != "000000":
+            modified.append((path, before, after))
+    if not diff:
+        return outside
+    rc, stats = core._git(repo_dir, "--no-replace-objects", "diff", "--numstat", "-z", "--no-renames",
+                         "--no-ext-diff", "--no-textconv", prior, head, "--")
+    if rc:
+        return [f"unreadable text statistics for {prior}..{head}"]
+    binary = {entry[4:] for entry in stats.split("\0") if entry.startswith("-\t-\t")}
+    metadata = [issue for path, before, after in modified
+                if path not in binary and (issue := _front_matter_issue(core, repo_dir, path, before, after))]
+    return [*outside, *sorted(binary.difference(outside)), *metadata]
+
 
 def _review_delta_history(earlier_rows, base, predecessor):
     """Walk explicit review edges in ledger order without borrowing later evidence."""
