@@ -308,15 +308,15 @@ def _inherited_review_findings(core, bound, matching, rebase_errors, matches_ran
                                record_delta=None, merge_prefix=None, repo_dir=None, evidence=None, target=None):
     evidence = evidence or core._review_deltas._DeltaEvidence(core, repo_dir, bound, options, rebase_errors)
     cutoff = _last_full_review(core, matching, options)
-    delta_groups = [(matching, matching, cutoff)]
-    findings = core._sibling_module("orch_review_containment").later_findings(core, evidence, matching, target) if target else {}
+    delta_groups = [(matching, matching, cutoff, target)]
+    findings = {}
     if any(core._has_range_diff(row) for _, row in bound):
         delta_groups.extend(_rebase_predecessor_groups(
             core, bound, matching, rebase_errors, matches_range, options, cutoff, findings, record_delta, merge_prefix, evidence,
         ))
     findings.update(_inherited_delta_findings(core, bound, delta_groups, rebase_errors, matches_range, options, covers_range,
                                               {n for n, _ in matching}, evidence))
-    return [findings[n] for n in sorted(findings)]
+    return core._sibling_module("orch_review_containment").inherited_findings(core, evidence, delta_groups, findings, covers_range)
 
 
 def _after_final_review(core, reviews, target):
@@ -358,7 +358,7 @@ def _rebase_predecessor_groups(core, bound, matching, rebase_errors, matches_ran
                 cutoffs[m] = max(cutoffs.get(m, 0), earlier_cutoff)
                 if fixes:
                     delta_resolutions.setdefault(m, set()).update(fixes)
-            yield earlier_source, source_reviews, max(cutoff, _last_full_review(core, source_reviews, options))
+            yield earlier_source, source_reviews, max(cutoff, _last_full_review(core, source_reviews, options)), source
         elif delta := row.get("delta_from"):
             fixes = delta_resolutions.get(n, set())
             if row.get("resolves") and core._review_outcome(row, n, options) in ("clean", "nonblocking"):
@@ -416,7 +416,7 @@ def _inherited_delta_findings(core, bound, groups, rebase_errors, matches_range,
 
     rows_by_number = dict(bound)
     related, established_related, coverage, resolved = {}, {}, [], set()
-    for matching, destination, cutoff in groups:
+    for matching, destination, cutoff, _ in groups:
         predecessors, intermediate, nested_fixes = _delta_predecessors(core, bound, matching, by_range, options, rebase_errors, cutoff, evidence)
         if not predecessors:
             continue

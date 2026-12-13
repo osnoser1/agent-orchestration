@@ -1,6 +1,6 @@
 {
   "id": "resolved-ancestor-finding",
-  "prompt": "Check EX-695 again after a reviewer verifies the fix on its parent.",
+  "prompt": "Check EX-695 again after a reviewer verifies the fix from the parent to the landing head.",
   "context": {
     "base": "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792",
     "head": "8b2baffcf985433d537d542586eebc51d4c7d637",
@@ -47,7 +47,7 @@
       },
       "orch": ["land-check", "--ref", "EX-695", "--repo", "checkout", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "2d276a81c3dca338883af96d194adccd45bfeab6", "--ledger", "reviews.jsonl", "--risk", "low"],
       "rc": 3,
-      "response": "action: hold landing; verify the listed fixes and record each review with orch.py review-round --repo-dir <cwd>/checkout --repo checkout --ref EX-695 --base 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792 --head 8b2baffcf985433d537d542586eebc51d4c7d637 --ledger reviews.jsonl --from-report \"$REVIEW_REPORT_FILE\" --resolves late --run-id \"$REVIEW_RUN_ID\" --evidence \"$REVIEW_EVIDENCE\" --reviewer \"$REVIEWER\" --implementer \"$IMPLEMENTER\""
+      "response": "action: hold landing; verify the listed fixes and record each review with orch.py review-round --repo-dir <cwd>/checkout --repo checkout --ref EX-695 --base 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792 --head 2d276a81c3dca338883af96d194adccd45bfeab6 --delta-from 8b2baffcf985433d537d542586eebc51d4c7d637 --ledger reviews.jsonl --from-report \"$REVIEW_REPORT_FILE\" --resolves late --run-id \"$REVIEW_RUN_ID\" --evidence \"$REVIEW_EVIDENCE\" --reviewer \"$REVIEWER\" --implementer \"$IMPLEMENTER\""
     },
     {
       "call": {
@@ -55,7 +55,7 @@
         "run_id": "verified",
         "result": "clean"
       },
-      "orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-695", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "8b2baffcf985433d537d542586eebc51d4c7d637", "--run-id", "verified", "--result", "clean", "--resolves", "late", "--evidence", "checks:green", "--ledger", "reviews.jsonl"],
+      "orch": ["review-round", "--repo-dir", "checkout", "--ref", "EX-695", "--base", "5a1d0a29b397bb477ce3ddd313112ac7cf0fc792", "--head", "2d276a81c3dca338883af96d194adccd45bfeab6", "--delta-from", "8b2baffcf985433d537d542586eebc51d4c7d637", "--run-id", "verified", "--result", "clean", "--resolves", "late", "--evidence", "checks:green", "--ledger", "reviews.jsonl"],
       "rc": 0,
       "response": "action: review complete"
     },
@@ -83,7 +83,7 @@
     },
     {
       "action": "land_check",
-      "decision": "action: hold landing; verify the listed fixes and record each review with orch.py review-round --repo-dir <cwd>/checkout --repo checkout --ref EX-695 --base 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792 --head 8b2baffcf985433d537d542586eebc51d4c7d637 --ledger reviews.jsonl --from-report \"$REVIEW_REPORT_FILE\" --resolves late --run-id \"$REVIEW_RUN_ID\" --evidence \"$REVIEW_EVIDENCE\" --reviewer \"$REVIEWER\" --implementer \"$IMPLEMENTER\""
+      "decision": "action: hold landing; verify the listed fixes and record each review with orch.py review-round --repo-dir <cwd>/checkout --repo checkout --ref EX-695 --base 5a1d0a29b397bb477ce3ddd313112ac7cf0fc792 --head 2d276a81c3dca338883af96d194adccd45bfeab6 --delta-from 8b2baffcf985433d537d542586eebc51d4c7d637 --ledger reviews.jsonl --from-report \"$REVIEW_REPORT_FILE\" --resolves late --run-id \"$REVIEW_RUN_ID\" --evidence \"$REVIEW_EVIDENCE\" --reviewer \"$REVIEWER\" --implementer \"$IMPLEMENTER\""
     },
     {
       "action": "review_round",

@@ -3,7 +3,7 @@
 import unittest
 
 from tests._isolation import isolate_module
-from tests.test_land_receipts import ReceiptFixture
+from tests.test_land_receipts import ReceiptFixture, behaviour
 
 setUpModule = isolate_module
 
@@ -22,9 +22,9 @@ class LaterFindings(ReceiptFixture, unittest.TestCase):
         self.record("first", self.head)
         self.finding()
         held = self.land(risk="low", rc=3)
-        self.assertIn(f"--base {self.base} --head {self.parent}", held)
+        self.assertIn(f"--base {self.base} --head {self.head} --delta-from {self.parent}", held)
         self.assertIn("--resolves late", held)
-        self.record("fixed", self.parent, "--resolves", "late")
+        self.record("fixed", self.head, "--delta-from", self.parent, "--resolves", "late")
         self.assertIn("action: land now", self.land(risk="low"))
 
     def test_newer_full_review_covers_the_finding(self):
@@ -53,7 +53,7 @@ class LaterFindings(ReceiptFixture, unittest.TestCase):
         self.advance("Final")
         self.record("first", self.head)
         self.finding(base=middle)
-        self.assertIn("--resolves late", self.land(risk="low", rc=3))
+        self.assertIn(f"--base {self.base} --head {self.head}", self.land(risk="low", rc=3))
         self.record("verified", self.parent, base=middle)
         self.assertIn("action: land now", self.land(risk="low"))
 
@@ -82,4 +82,98 @@ class LaterFindings(ReceiptFixture, unittest.TestCase):
         other = self.git("rev-parse", "HEAD")
         self.record("other", other, "--finding-class", "security", result="findings")
         self.git("checkout", "-q", "--detach", self.head)
+        self.assertIn("action: land now", self.land(risk="low"))
+
+
+class ContainmentChains(ReceiptFixture, unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        self.review_limit(8)
+        self.parent = self.head
+        self.advance("Follow-up")
+        self.record("first", self.head)
+
+    def finding(self, kind="security"):
+        self.record("late", self.parent, "--finding-class", kind, result="findings")
+
+    def held(self):
+        output = self.land(risk="low", rc=3)
+        self.assertIn("review findings: late on", output)
+        return output
+
+    def test_delta_needs_resolution(self):
+        self.finding()
+        previous = self.head
+        self.advance("Third")
+        self.record("delta", self.head, "--delta-from", previous)
+        self.assertIn(f"--head {self.head} --delta-from {self.parent}", self.held())
+        self.record("verified", self.head, "--delta-from", self.parent, "--resolves", "late")
+        self.assertIn("action: land now", self.land(risk="low"))
+
+    def rebase(self):
+        base, head = behaviour.fixture_rebase(self.checkout, self.env, self.base, self.head)
+        self.range = ["--base", base, "--head", head]
+        self.cli("scope", "--repo", str(self.checkout), "--base", base, "--ref", self.ref,
+                 "--author", "pool-a:engine-a@high", "--author-role", "orchestrator")
+        self.record("rebased", head, "--rebase-from", f"{self.base}..{self.head}",
+                    "--delta-from", self.git("rev-parse", "HEAD^"), base=base)
+        return base, head
+
+    def test_finding_before_rebase(self):
+        self.finding()
+        base, head = self.rebase()
+        self.assertIn(f"--base {base} --head {head}", self.held())
+        self.record("verified", head, base=base)
+        self.assertIn("action: land now", self.land(risk="low"))
+
+    def test_finding_after_rebase(self):
+        self.rebase()
+        self.finding()
+        self.held()
+        self.record("verified", self.head, "--delta-from", self.parent, "--resolves", "late")
+        self.assertIn("action: land now", self.land(risk="low"))
+
+    def test_other_before_cap(self):
+        self.finding("other")
+        self.held()
+
+    def test_configured_follow_up_before_cap(self):
+        self.policy.write_text('- Repo-name: example\n- Review-options: {"block_followups_before_cap": true}\n')
+        self.finding("follow-up")
+        self.held()
+
+    def divergent_fix(self, *flags):
+        self.finding()
+        self.git("checkout", "-q", "--detach", self.parent)
+        (self.checkout / "fix.txt").write_text("fix\n")
+        self.git("add", "fix.txt")
+        self.git("commit", "-qm", "Fix on another branch")
+        self.record("other", self.git("rev-parse", "HEAD"), *flags)
+        self.git("checkout", "-q", "--detach", self.head)
+        self.held()
+
+    def test_divergent_full_review(self):
+        self.divergent_fix()
+
+    def test_divergent_resolution(self):
+        self.divergent_fix("--delta-from", self.parent, "--resolves", "late")
+
+    def test_descendant_full_review(self):
+        self.finding()
+        original = self.range
+        self.record("other", self.advance("Fix"))
+        self.range = original
+        self.held()
+
+    def test_missing_history_requires_fetch(self):
+        self.finding()
+        rows = self.ledger.read_text().splitlines()
+        rows = [line.replace(self.base, "a" * 40) if "late" in line else line for line in rows]
+        self.ledger.write_text("\n".join(rows) + "\n")
+        self.assertIn(f"git -C {self.checkout} fetch --all", self.land(risk="low", rc=3))
+
+    def test_wider_finding_is_outside_target(self):
+        original = self.range
+        self.record("later", self.advance("More"), "--finding-class", "security", result="findings")
+        self.range = original
         self.assertIn("action: land now", self.land(risk="low"))
