@@ -479,6 +479,32 @@ class TestBaseGuard(unittest.TestCase):
         self.assertEqual(rc, 1, lines)
         self.assertEqual(sum("updated by release" in line for line in lines), 3, lines)
 
+    def test_archive_edits_are_release_owned(self):
+        root = git_fixture(self)
+        write(root, repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT)
+        write(root, repo.SKILL_PATH + "references/changelog-archive-1.0.0.md", "## 1.0.0\n")
+        errors, rc, lines = self.guards(root)
+        self.assertTrue(any("updated by release" in error for error in errors), errors)
+        self.assertEqual(rc, 1, lines)
+
+    def test_committed_rotation_requires_the_exact_archive(self):
+        for tamper in (False, True):
+            with self.subTest(tamper=tamper):
+                root = fixture_dir(self)
+                write(root, "tools/lint-limits.json", '{"limits": {"skills/*/references/*.md": 8}}')
+                write(root, repo.FIX_FRAGMENT_PATH, repo.FIX_FRAGMENT)
+                repo._git_repo(root)
+                _, files, removed = repo.release_plan(root, "HEAD")
+                for path, content in files.items():
+                    write(root, path, content)
+                for path in removed:
+                    Path(root, path).unlink()
+                if tamper:
+                    repo._append(root, repo.SKILL_PATH + "references/changelog-archive-1.0.0.md", "- Extra.\n")
+                errors, rc, lines = self.guards(root, body="")
+                self.assertEqual(bool(errors), tamper, errors)
+                self.assertEqual(rc, int(tamper), lines)
+
     def test_exact_mechanical_release_skips_pr_body_but_tampering_fails(self):
         for tamper in (None, "extra-file", "version-file", "changelog", "fragment"):
             with self.subTest(tamper=tamper):

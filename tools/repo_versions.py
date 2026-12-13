@@ -5,7 +5,8 @@ import json
 import os
 from pathlib import Path
 import re
-from .repo_common import CHANGELOG_PATH, FRAGMENT_PATH, VERSIONS_PATH, load_json, read_text, sh
+from .repo_common import ARCHIVE_PREFIX, CHANGELOG_PATH, FRAGMENT_PATH, SKILL_PATH, VERSIONS_PATH, load_json, read_text, sh
+from .repo_lint import LIMITS, limits_for, line_count
 from .repo_markdown import check_changelog_pointers, split_frontmatter
 
 
@@ -107,6 +108,26 @@ def parse_fragment(path, text):
     return match[1], lines
 
 
+def release_changelog(root, base, run, read, previous, section, combined):
+    """Keep each completed volume immutable and start a fresh one on overflow."""
+    limits = json.loads(read(LIMITS))["limits"]
+    limit = limits_for(CHANGELOG_PATH, limits)
+    if limit is None or line_count(combined) <= limit:
+        return {CHANGELOG_PATH: combined}
+    if line_count(section) > limit:
+        raise ValueError(f"{CHANGELOG_PATH}: shorten pending change fragments to fit the {limit}-line limit")
+    latest = re.search(r"(?m)^## (\d+\.\d+\.\d+)\s*$", previous)
+    if not latest:
+        raise ValueError(f"{CHANGELOG_PATH}: restore the previous version heading before releasing")
+    archive = f"{ARCHIVE_PREFIX}{latest[1]}.md"
+    if git_files(root, run, base, archive):
+        raise ValueError(f"{archive} already exists; reconcile the changelog before releasing")
+    bound = limits_for(archive, limits)
+    if bound is not None and line_count(previous) > bound:
+        raise ValueError(f"{archive}: split the previous changelog to fit the {bound}-line limit")
+    return {CHANGELOG_PATH: section, archive: previous}
+
+
 def release_plan(root, base, run=sh, *, consumed=None):
     """Build a release from the committed base, optionally using only the fragments it consumed."""
     modes = git_files(root, run, base, "changes")
@@ -154,7 +175,8 @@ def release_plan(root, base, run=sh, *, consumed=None):
     if len(bullets) > 1 and NO_ORCHESTRATOR_CHANGES in bullets:
         bullets.remove(NO_ORCHESTRATOR_CHANGES)
     section = newline.join((head.rstrip(), "", f"## {version}", "", *bullets, ""))
-    replacements[CHANGELOG_PATH] = section + (sep + rest if sep else "")
+    combined = section + (sep + rest if sep else "")
+    replacements.update(release_changelog(root, base, run, read, changelog, section, combined))
     return version, replacements, paths
 
 
@@ -184,6 +206,17 @@ def is_changelog_backfill(original, updated):
     return tuple(hashlib.sha256(text.encode()).hexdigest() for text in (original, updated)) == CHANGELOG_BACKFILL
 
 
+def initial_archive(original, archives, read):
+    """Allow only the exact lossless split of the oversized v0.82.1 history (#583)."""
+    path = ARCHIVE_PREFIX + "0.63.0.md"
+    if archives != {path} or hashlib.sha256(original.encode()).hexdigest() != (
+        "16df81513c7e9fc44ce2891cdb18f365ed36b22b8720d4761273a9794348668b"
+    ):
+        return False
+    recent, heading, older = original.partition("\n## 0.63.0\n")
+    return read(CHANGELOG_PATH) == recent and read(path) == "# Orchestrator changelog\n" + heading + older
+
+
 def check_base(root, report, base, run, head=None):
     """Check ordinary changes and recognize a mechanically generated release."""
     try:
@@ -202,14 +235,15 @@ def check_base(root, report, base, run, head=None):
         if not changed:
             return False
         if head:
-            notes = git_files(root, run, head, CHANGELOG_PATH, "changes")
+            notes = git_files(root, run, head, SKILL_PATH + "references", "changes")
             check_changelog_pointers(report, notes, read)
         cfg = json.loads(git_output(root, run, "show", f"{merge_base}:{VERSIONS_PATH}"))
         guarded = any(path.startswith(tuple(cfg["guarded_paths"])) for path in changed)
         fragment_paths = sorted(path for path in changed if path.startswith("changes/"))
         if not guarded and not fragment_paths:
             return False
-        if CHANGELOG_PATH in changed:
+        archives = {path for path in changed if path.startswith(ARCHIVE_PREFIX)}
+        if CHANGELOG_PATH in changed or archives:
             try:
                 if mechanical_release(root, merge_base, changed, run, head):
                     base_tip = git_output(root, run, "rev-parse", "--verify", f"{base}^{{commit}}").strip()
@@ -221,8 +255,8 @@ def check_base(root, report, base, run, head=None):
                 pass  # report the protected edits below
             rc, original = run(["git", "show", f"{merge_base}:{CHANGELOG_PATH}"], root)
             # #164 migration. Match the exact before/after text and require the guard to ship with it.
-            migrated = rc == 0 and "tools/repo.py" in changed and is_changelog_backfill(original, read(CHANGELOG_PATH))
-            if not migrated:
+            migrated = rc == 0 and not archives and "tools/repo.py" in changed and is_changelog_backfill(original, read(CHANGELOG_PATH))
+            if not migrated and not (rc == 0 and initial_archive(original, archives, read)):
                 report.error("fragment", f"{CHANGELOG_PATH} is updated by release; move your notes to a fragment")
 
         for entry in cfg["files"]:
