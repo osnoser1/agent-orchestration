@@ -43,3 +43,11 @@ await test("the CLI exits immediately on Windows with the supported platforms", 
     "Windows is not supported; supported platforms are Linux and macOS",
   );
 });
+
+await test("Node entry preserves Python command, batch and signal behavior", () => {
+  const checks = fileURLToPath(new URL("../tooling/bridge_checks.py", import.meta.url));
+  const result = spawnSync("python3", ["-I", checks, process.execPath, fileURLToPath(cli)], {
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 0, result.stderr);
+});

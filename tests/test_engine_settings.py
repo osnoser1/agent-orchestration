@@ -1,7 +1,7 @@
 """Runtime preferences are recognized before any command changes ownership."""
 
 import os
-import subprocess
+import json
 from pathlib import Path
 from unittest import TestCase
 from unittest.mock import patch
@@ -49,6 +49,15 @@ class EngineSettings(TestCase):
             self.assertEqual(status, 0, output)
             self.assertEqual(output.count("action:"), 1, output)
             self.assertIn("AO_ENGINE=python", output)
+            self.assertTrue(output.startswith("ok:"), output)
+            self.assertTrue(output.splitlines()[-1].startswith("action:"), output)
+
+    def test_empty_environment_inherits_and_nonempty_overrides_pin(self):
+        with patch.object(orch._check_module, "source_available", return_value=False):
+            for pin, override in (("hybrid", ""), ("python", "hybrid")):
+                status, output = self.check(f"engine: {pin}", AO_ENGINE=override, AO_NATIVE="")
+                self.assertEqual(status, 0, output)
+                self.assertIn("AO_ENGINE=python", output)
 
     def test_source_only_ts_warns_about_hooks(self):
         with patch.object(orch._check_module, "source_available", return_value=True):
@@ -67,10 +76,20 @@ class EngineSettings(TestCase):
             source.parent.mkdir(parents=True, exist_ok=True)
             source.touch()
             self.assertFalse(orch._check_module.source_available())
-            with patch.object(subprocess, "run") as run:
-                for version, expected in ((b"v24.17.0", False), (b"v26.15.0", True), (b"unknown", False)):
-                    run.return_value.stdout = version
-                    self.assertEqual(orch._check_module.source_available(), expected)
+            node = root / "engine/node_modules/.bin/node"
+            node.parent.mkdir(parents=True)
+            package = node.parent.parent / "node"
+            binary = package / "bin/node"
+            binary.parent.mkdir(parents=True)
+            binary.touch(mode=0o755)
+            node.symlink_to(binary)
+            self.assertFalse(orch._check_module.source_available())
+            for version, expected in (("24.17.0", False), ("26.15.0", True), ("unknown", False)):
+                metadata = {"name": "node", "version": version}
+                (package / "package.json").write_text(json.dumps(metadata), encoding="utf-8")
+                self.assertEqual(orch._check_module.source_available(), expected)
+            binary.chmod(0o644)
+            self.assertFalse(orch._check_module.source_available())
 
     def test_no_typescript_routes(self):
         dispatcher = orch._sibling_module("orch_command_dispatcher")

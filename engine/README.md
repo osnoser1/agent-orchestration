@@ -17,8 +17,18 @@ The Python tests verify the shared wire and hazard fixtures. To update fixtures 
 ## Native development
 
 Run `pnpm start hook probe < event.json` from `engine/` to use the Node fallback.
-The bootstrap CLI implements `hook probe` only. Commands still awaiting a port
-continue to use the Python CLI.
+The explicit TS entry keeps the bootstrap hook probe local. Every other CLI
+command runs once through `python3 -I` with the original arguments and stdio.
+Run `node src/cli.ts --rpc` from `engine/` with one JSON-RPC document on stdin.
+EOF ends the request. A single Python dispatcher processes the entire batch
+in order. Notifications produce no output. The TS entry validates replies
+before forwarding their original bytes. It forwards SIGINT, SIGTERM and SIGHUP
+and returns the child exit code or 128 plus the terminating signal number.
+Both development entries require the checkout and Python on PATH for proxies.
+
+The synthetic board page marked `encoder_only` tests framing. The process
+tests compare a separate live board response with Python. Event v1 fixtures
+exercise decoding and encoding only. Python still owns all ledger writes.
 
 Run `pnpm check:native` to check entry-point coverage. The gate rejects Node
 divergences and every compiler error, including errors in unreached code.

@@ -110,6 +110,7 @@
       ]
     },
     {
+      "encoder_only": true,
       "request": {
         "jsonrpc": "2.0",
         "id": "board",

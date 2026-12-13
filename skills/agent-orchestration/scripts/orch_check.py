@@ -62,20 +62,23 @@ def _check_note_lines(core, items):
 def source_available():
     """Only a prepared development checkout provides the source and pinned runtime."""
     from pathlib import Path
-    import subprocess
 
-    scripts = Path(__file__).resolve().parent
-    root = scripts.parent.parent.parent
-    if scripts != root / "skills/agent-orchestration/scripts":
+    engine = Path(__file__).resolve().parent.parent.parent.parent / "engine"
+    modules = engine / "node_modules"
+    node = modules / ".bin/node"
+    package = modules / "node"
+    if not (engine / "src/cli.ts").is_file() or not node.is_file() or not os.access(node, os.X_OK):
         return False
-    engine = root / "engine"
-    if not (engine / "src/cli.ts").is_file():
-        return False
+    # Read pnpm's package metadata without executing checkout code from check.
     try:
-        version = subprocess.run([engine / "node_modules/.bin/node", "--version"], capture_output=True,
-                                 timeout=5, check=True, env={}).stdout
-        return int(version.removeprefix(b"v").split(b".", 1)[0]) >= 26
-    except (OSError, ValueError, subprocess.SubprocessError):
+        if not node.samefile(package / "bin/node"):
+            return False
+        metadata = json.loads((package / "package.json").read_text(encoding="utf-8"))
+        version = metadata["version"]
+        parts = version.split(".") if isinstance(version, str) else []
+        return (metadata["name"] == "node" and len(parts) == 3
+                and all(part.isdecimal() for part in parts) and int(parts[0]) >= 26)
+    except (OSError, ValueError, KeyError, TypeError):
         return False
 
 
@@ -88,22 +91,22 @@ def _check_runtime(core, assets):
         errors.append("set preferences.runtime.engine to python, hybrid or ts")
     if not isinstance(native, bool):
         errors.append("set preferences.runtime.native to true or false")
-    requested = os.environ.get("AO_ENGINE", engine)
-    if "AO_ENGINE" in os.environ and requested not in engines:
+    override = os.environ.get("AO_ENGINE")
+    if override and override not in engines:
         errors.append("unset AO_ENGINE or use python, hybrid or ts")
-    if os.environ.get("AO_NATIVE", "1") not in ("0", "1"):
+    if os.environ.get("AO_NATIVE") not in (None, "", "0", "1"):
         errors.append("unset AO_NATIVE or use 0 or 1")
     if errors:
-        core._action("; ".join(errors) + " and rerun orch.py check")
-        return 1
+        return 1, "; ".join(errors) + " and rerun orch.py check"
+    requested = override or engine
     if requested == "python":
-        return 0
+        return 0, None
     if not source_available():
-        core._action("Node 26+ or TypeScript source unavailable, using Python. "
-                     "Set AO_ENGINE=python or run scripts/worktree-setup.sh in a development checkout")
-    elif requested == "ts":
-        core._action("Node source hooks can exceed the latency budget. Set AO_ENGINE=python for hooks")
-    return 0
+        return 0, ("Node 26+ or TypeScript source unavailable, using Python. "
+                   "Set AO_ENGINE=python or run scripts/worktree-setup.sh in a development checkout")
+    if requested == "ts":
+        return 0, "Node source hooks can exceed the latency budget. Set AO_ENGINE=python for hooks"
+    return 0, None
 
 
 def check(core, a):
@@ -127,7 +130,9 @@ def check(core, a):
         return 1
     if errs:
         return core._assets_check._report_check_errors(core, ap, errs)
-    if _check_runtime(core, loaded_assets):
+    invalid, runtime_action = _check_runtime(core, loaded_assets)
+    if invalid:
+        core._action(runtime_action)
         return 1
     mapping = {core._repo_key(old): core._repo_key(new)
                for old, new in core._map(core._preference(loaded_assets, "ledger.repo_aliases")).items()
@@ -173,7 +178,9 @@ def check(core, a):
             core._action(repair)
         return 1
     if fast_defaults:
-        core._print_tier_actions(fast_defaults)
+        core._print_tier_actions(fast_defaults, then=runtime_action)
     else:
         print("ok: catalog and assets valid" + (" (no assets file: defaults apply)" if no_assets else ""))
+        if runtime_action:
+            core._action(runtime_action)
     return 0

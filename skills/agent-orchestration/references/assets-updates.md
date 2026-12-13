@@ -29,6 +29,14 @@ To record manually observed quota, enter `used_percent`, `window`, `resets_at`, 
 
 Claude spend-cap probes record a monthly window and any daily or weekly sub-caps. When standard windows are present, spend windows are informational and do not affect eligibility or pacing. When the response has no reset time, the window has no `resets_at`. Set the optional provider `resets_day` to a day from 1 through 31 to record a known monthly reset day in its spend note; it has no default and does not invent a reset time.
 
+## Runtime overrides
+
+Upgrade every skill copy before adding `preferences.runtime`. Older checks suggest removing even a Python rollback pin. Installed commands still run in Python.
+
+Nonempty `AO_ENGINE` and `AO_NATIVE` override the corresponding [runtime defaults](../assets/assets.example.yaml) for that process. Empty variables inherit the assets values.
+
+**Rollback.** Set `preferences.runtime.engine` to `python` and clear `AO_ENGINE` in each harness. Run `orch.py check` and confirm it succeeds without a runtime warning.
+
 ## Approval windows
 
 Use a target string or a map with `target` and optional `until`. Omit `until` for a standing grant.

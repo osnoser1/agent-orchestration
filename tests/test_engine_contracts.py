@@ -45,7 +45,7 @@ def wire_reference():
 
     replies = [{"request": request, "response": dispatcher.dispatch(request)} for request in cases]
     with patch.object(dispatcher, "run", side_effect=run_board):
-        replies.append({"request": query, "response": dispatcher.dispatch(query)})
+        replies.append({"encoder_only": True, "request": query, "response": dispatcher.dispatch(query)})
     return {"byte_budget": structured.DEFAULT_LIMIT, "page_stdout": page, "rpc": replies}
 
 
