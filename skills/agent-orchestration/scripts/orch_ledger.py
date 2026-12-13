@@ -153,6 +153,7 @@ OPTIMISTIC_ATTEMPTS = 2
 _Settings = namedtuple("_Settings", "layout rotate_bytes usage_rotate_bytes optimistic_attempts retention_enabled retention_days",
                        defaults=("single", DECISION_BYTES, USAGE_BYTES, OPTIMISTIC_ATTEMPTS, False, 90))
 _store_factory = None
+_repair = None
 _options = ContextVar("ledger_options", default=_Settings)
 
 
@@ -379,31 +380,30 @@ def _recover_rollup(path, folder):
 
 
 class _MixedLayout(ValueError):
-    def __init__(self, names):
-        self.names = names
-        super().__init__(f"old-layout conflict in {shlex.join(names)}")
+    """Collect repair advice across both streams before retrying."""
 
 
-def _layout_repair(path, names):
-    index = _rollup(path) or {"through": "", "sources": {}}
-    archives = _numbered_archives(path)
-    rollups = _numbered_rollups(path)
-    conflicts = set(names)
-    candidates = [p for p in archives if p[-16:] <= index["through"]]
-    candidates.extend(p for p in rollups if p[-16:] != index["through"])
-    for name in candidates:
-        stamp = index["sources"].get(name[len(path):])
-        if not stamp or _retention_stamp(name) != stamp:
-            conflicts.add(name)
-    first = min(conflicts)
-    message = (f"old-layout conflict in {shlex.join(sorted(conflicts))}. Stop writers, upgrade all clients, "
-               f"back up the ledger family and inspect with orch.py history --ledger {shlex.quote(first)}")
-    if conflicts.intersection(rollups):
+def _layout_repair(path, names, *, pending=False):
+    """Move the newest first so every interruption preserves the sorted sequence."""
+    reason = "changed pending source" if pending else "old-layout conflict"
+    message = (f"{reason}: {shlex.join(names)}. Stop writers, upgrade all clients, "
+               f"back up the ledger family outside the ledger folder and inspect with orch.py history --ledger {shlex.quote(names[0])}")
+    if any(name.startswith(path + ".rollup-") for name in names):
         return message + f". Restore the matching {shlex.quote(path + '.rollup')} index from the same backup"
-    highest = max([int(index["through"] or 0), *(int(name[-16:]) for name in archives)])
-    edits = [shlex.join(["mv", "-n", "--", name, f"{path}.archive-{number:016d}"])
-             for number, name in enumerate(sorted(conflicts), highest + 1)]
-    return message + ". Only for new rows following the last archive, run in order: " + " && ".join(edits)
+    through = int(_rollup(path)["through"])
+    newer = [p for p in _numbered_archives(path) if int(p[-16:]) > through]
+    if through + len(names) + len(newer) >= 10**16:
+        return message + ". Restore the ledger family from a backup with space for 16-digit archive numbers"
+    if not pending and any(int(b[-16:]) != int(a[-16:]) + 1 for a, b in zip(names, names[1:])):
+        return message + ". Restore missing numbered segments from the same backup"
+    edits = []
+    for number, source in enumerate(names + newer, through + 1):
+        target = f"{path}.archive-{number:016d}"
+        if source > target:
+            return message + ". Restore missing numbered segments from the same backup"
+        if source != target:
+            edits.append(shlex.join(["mv", "-n", "--", source, target]))
+    return message + ". Run in order:\n" + "\n".join(reversed(edits))
 
 
 def _finish_rollup(path, folder):
@@ -412,6 +412,7 @@ def _finish_rollup(path, folder):
         _sync_directory(folder)
         if _retention_stamp(path + ".rollup-" + index["through"])[:3] != index.get("data"):
             raise OSError("restore the published rollup before deleting sources")
+        changed = []
         for suffix, stamp in index["sources"].items():
             if (not re.fullmatch(r"\.(archive|rollup)-[0-9]{16}", suffix)
                     or suffix[-16:] > index["through"] or suffix == ".rollup-" + index["through"]):
@@ -421,9 +422,19 @@ def _finish_rollup(path, folder):
                 current = _retention_stamp(name)
             except FileNotFoundError:
                 continue
-            if current != stamp:
-                raise _MixedLayout([name])
-            os.unlink(name)
+            if not isinstance(stamp, list) or current[:4] != stamp[:4]:
+                if not _repair().matches_span(path, index, suffix):
+                    changed.append(name)
+                    continue
+                if _retention_stamp(name)[:4] != current[:4]:
+                    raise OSError("ledger changed during rollup recovery")
+                print(f"ledger: verified copy of published rows in {shlex.quote(name)}")
+            if not changed:
+                os.unlink(name)
+        if changed:
+            changed.extend(p for p in _numbered_archives(path)
+                           if p[-16:] <= index["through"] and p[len(path):] not in index["sources"])
+            raise _MixedLayout(_layout_repair(path, sorted(changed), pending=True))
         _sync_directory(folder)
         _stage_index(path, {"version": 1, "through": index["through"], "sources": {}})
         os.replace(path + ".rollup.pending", path + ".rollup")
@@ -457,7 +468,7 @@ def _publish_rollup(path, folder, sources):
         if any(_retention_stamp(path + suffix) != stamp for suffix, stamp in sources.items()):
             raise OSError("ledger changed during rollup")
         if os.path.lexists(path + ".rollup-" + through):
-            raise _MixedLayout([path + ".rollup-" + through])
+            raise _MixedLayout(_layout_repair(path, [path + ".rollup-" + through]))
         os.replace(tmp, path + ".rollup-" + through)
         _sync_directory(folder)
         os.replace(pending, path + ".rollup")
@@ -469,6 +480,22 @@ def _private_file(path, flags):
 
 
 def _retain(path, cutoff):
+    problems = _repair().segment_names(path)
+    if problems:
+        index = _rollup(path)
+        if cutoff is not None or (index and not os.path.exists(path + ".rollup-" + index["through"])):
+            raise _MixedLayout(problems)
+    try:
+        _retain_segments(path, cutoff)
+    except _MixedLayout:
+        if problems:
+            raise _MixedLayout(problems) from None
+        raise
+    if problems:
+        print("warning: " + problems)
+
+
+def _retain_segments(path, cutoff):
     if cutoff is None and not glob.glob(glob.escape(path) + ".rollup*"):
         return
     folder = os.path.dirname(path)
@@ -481,7 +508,7 @@ def _retain(path, cutoff):
             conflicts.extend(p for p in _numbered_archives(path) if p[-16:] <= through)
             _retention_stamp(path + ".rollup-" + through)
         if conflicts:
-            raise _MixedLayout(sorted(conflicts))
+            raise _MixedLayout(_layout_repair(path, sorted(conflicts)))
         if cutoff is None:
             return
         sources = {}
