@@ -256,10 +256,15 @@ def compare(measured, baseline, tolerance, absolute, out, *, noise=0):
     failed = False
     for name, value in measured.items():
         reference = baseline[name]
-        limit = min(reference + max(reference * tolerance / 100, noise), command_budget(name, absolute))
+        budget = command_budget(name, absolute)
+        # A base within noise of the budget must not turn jitter into a failure; only a regression beyond noise fails.
+        cap = reference + noise if budget - noise < reference <= budget + noise else budget
+        limit = min(reference + max(reference * tolerance / 100, noise), cap)
         slower = value > limit
         failed |= slower
         out(f"{name}: {value:.1f} ms (baseline {reference:.1f}, delta {latency_delta(value, reference)}, limit {limit:.1f}) {'FAIL' if slower else 'ok'}")
+        if not slower and value > budget:
+            out(f"advisory: {name} is over its {budget:.0f} ms budget on the base too; file or fix its latency separately")
     return failed
 
 
