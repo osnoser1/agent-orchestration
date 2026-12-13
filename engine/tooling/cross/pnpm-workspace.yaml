@@ -1,1 +1,3 @@
 virtualStoreType: global
+minimumReleaseAgeExclude:
+  - "@osnoser1/swarmready"
