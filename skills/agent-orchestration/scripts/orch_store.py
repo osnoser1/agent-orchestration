@@ -5,6 +5,8 @@ from heapq import merge
 from itertools import tee
 import os
 import re
+import shlex
+import sys
 import tempfile
 import uuid
 from typing import Protocol
@@ -22,6 +24,7 @@ class StorageBackend(Protocol):
 
 TELEMETRY = ("usage", "quota-sample")
 _RECHECK_BYTES = 64 * 1024
+_HOST_WARNED = set()
 _ORDER = re.compile(r'^\{"_ledger_order":(\d{1,20}),')
 
 
@@ -236,7 +239,7 @@ class JsonlStore(StorageBackend):
     def _write(self, target, rows, mode, limit, paired):
         order = self._reserve(mode) if mode else None
         host = self._host_id()
-        lines = (self.ledger._encode_event({**row, "host_id": host,
+        lines = (self.ledger._encode_event({**row, **({"host_id": host} if host else {}),
                  "idempotency_key": row.get("idempotency_key") or uuid.uuid4().hex}, order) for row in rows)
         if paired:
             if limit:
@@ -261,6 +264,19 @@ class JsonlStore(StorageBackend):
                     size += len(line)
 
     def _host_id(self):
+        root = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+        path = os.path.join(root, "agent-orchestration", "host-id")
+        try:
+            return self._read_host_id()
+        except (OSError, ValueError, UnicodeError):
+            if path not in _HOST_WARNED:
+                _HOST_WARNED.add(path)
+                source, backup = shlex.quote(path), shlex.quote(path + ".invalid")
+                print(f"warning: host identity unavailable at {path}; restore access or move the invalid "
+                      f"file aside with mv -- {source} {backup}, then retry", file=sys.stderr)
+            return None
+
+    def _read_host_id(self):
         override = os.environ.get("AO_HOST_ID")
         if override:
             return override
