@@ -46,7 +46,7 @@ def _retention_days():
 
 def _receipt_lock(root, name):
     # Permanent lock files are shared by prefix so their count stays bounded.
-    return os.path.join(root, "lock-" + name[:2])
+    return os.path.join(root, "lock-" + name[:3])
 
 
 def _read_receipt(path):
@@ -96,8 +96,8 @@ def _recent_sweep(stamp, now):
 def _prune(core, root, entry, expiry):
     try:
         if entry.stat().st_mtime <= expiry:
-            with core._file_lock(_receipt_lock(root, entry.name)):
-                if _expired_result(entry.path, _read_receipt(entry.path), expiry):
+            with core._file_lock(_receipt_lock(root, entry.name), blocking=False) as acquired:
+                if acquired and _expired_result(entry.path, _read_receipt(entry.path), expiry):
                     os.unlink(entry.path)
     except (FileNotFoundError, ValueError):
         pass

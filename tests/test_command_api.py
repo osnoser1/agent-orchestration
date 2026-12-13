@@ -141,6 +141,25 @@ class TestCommandApi(_OrchCliFixture):
             self.cli(*command, "old")
         self.assertEqual(len(self.rows()), 3)
 
+    def test_retention_skips_a_busy_receipt_lock(self):
+        command = ("log", "--event", "friction", "--category", "navigation", "--ref", "task-0",
+                   "--note", "Retry fixture", "--severity", "P2", "--unlinked", "--idempotency-key")
+        self.cli(*command, "old")
+        root = self.assets.parent / ".idempotency"
+        old, = root.glob("*.json")
+        past = time.time() - 8 * 86400
+        for path in (old, root / ".sweep"):
+            os.utime(path, (past, past))
+        receipts = orch._sibling_module("orch_idempotency")
+        with orch._file_lock(receipts._receipt_lock(root, old.name)):
+            result = run_cli(ORCH, *command, "new", "--assets", str(self.assets), "--ledger", str(self.ledger),
+                             "--now", CLI_NOW, cwd=self.root, capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue(old.exists())
+        os.utime(root / ".sweep", (past, past))
+        self.cli(*command, "new")
+        self.assertFalse(old.exists())
+
     def test_failed_replay_keeps_original_recovery_and_requires_fresh_key(self):
         self.plan("sample")
         command = ("item", "sample", "missing", "--json", "--idempotency-key", "missing-item")
