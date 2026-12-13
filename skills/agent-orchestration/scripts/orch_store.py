@@ -1,10 +1,14 @@
 """Single-shard JSONL storage. The ordered reader also accepts pre-split ledgers."""
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from heapq import merge
 from itertools import tee
 import os
 import re
+import shlex
+import sys
+import tempfile
+import uuid
 from typing import Protocol
 
 
@@ -20,6 +24,7 @@ class StorageBackend(Protocol):
 
 TELEMETRY = ("usage", "quota-sample")
 _RECHECK_BYTES = 64 * 1024
+_HOST_WARNED = set()
 _ORDER = re.compile(r'^\{"_ledger_order":(\d{1,20}),')
 
 
@@ -28,12 +33,15 @@ def _local(shard):
         raise ValueError("omit shard for local JSONL storage")
 
 
+def _segment_stat_tuple(stat):
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
 def _segment_stamp(path):
     try:
-        stat = os.stat(path)
+        return _segment_stat_tuple(os.stat(path))
     except FileNotFoundError:
         return None
-    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
 
 
 def _ordered(lines):
@@ -45,25 +53,167 @@ def _ordered(lines):
         yield order, (path, number, line)
 
 
-def _usage_batch(entries, recorded, available, timestamp):
-    rows, new_keys = [], set()
+def _usage_batch(entries, recorded, available, timestamp, has_identity=lambda key: False):
+    rows, new_keys, new_identities = [], set(), set()
     already_recorded, input_duplicates, matched, unknown, over_limit = 0, 0, 0, 0, False
     for entry, used_mapping in entries:
         key = entry["run_key"]
-        if key in recorded:
+        identity = entry.get("idempotency_key")
+        if key in recorded or (identity and has_identity(identity)):
             already_recorded += 1
             continue
-        if key in new_keys:
+        if key in new_keys or (identity and identity in new_identities):
             input_duplicates += 1
             continue
         if len(rows) >= available:
             over_limit = True
             break
         new_keys.add(key)
+        if identity:
+            new_identities.add(identity)
         rows.append({**entry, "ts": timestamp})
         matched += used_mapping
         unknown += entry["role"] == "unknown" and "ref" not in entry
     return rows, (len(rows), already_recorded, input_duplicates, matched, unknown, over_limit)
+
+
+def _open_optional(stack, path):
+    try:
+        return stack.enter_context(open(path, "rb"))
+    except FileNotFoundError:
+        return None
+
+
+def _stat(stream):
+    return os.fstat(stream.fileno()) if stream else None
+
+
+def _record_start(stream, offset):
+    while offset:
+        start = max(0, offset - _RECHECK_BYTES)
+        stream.seek(start)
+        newline = stream.read(offset - start).rfind(b"\n")
+        if newline >= 0:
+            return start + newline + 1
+        offset = start
+    return 0
+
+
+def _complete_lines(stream, start, end):
+    stream.seek(start)
+    while start < end:
+        line = stream.readline(end - start)
+        if not line:
+            raise OSError("ledger segment shrank during validation")
+        if not line.endswith(b"\n"):
+            break
+        start += len(line)
+        yield stream.name, start, line.decode("utf-8")
+
+
+class _UsageRevision:
+    def __init__(self, store, stack, desired):
+        self.store = store
+        self.desired = desired
+        self.order = _open_optional(stack, store.order)
+        self.history = _stat(self.order)
+        self.offset = self.history.st_size if self.history else 0
+        if self.offset:
+            self.order.seek(self.offset - 1)
+            self.valid = self.order.read(1) == desired
+        else:
+            self.valid = desired == b"M" and not os.path.exists(store.usage)
+        archives, self.active = stack.enter_context(store.ledger._ledger_snapshot(store.path, binary=True))
+        self.original = _stat(self.active)
+        self.boundary = self.original.st_size if self.original else 0
+        if self.boundary:
+            self.active.seek(self.boundary - 1)
+            if self.active.read(1) != b"\n":
+                self.boundary = _record_start(self.active, self.boundary)
+        self.archives = {path: _segment_stamp(path) for path in archives}
+        self.usage = store.stream_revision(store.usage)
+        if os.name == "nt":
+            stack.close()
+            self.active = self.order = None
+
+    def full_revision(self):
+        stamp = _segment_stat_tuple(self.original) if self.original else None
+        return (*self.archives.items(), (self.store.path, stamp), *self.usage)
+
+    def _same_layout(self):
+        with ExitStack() as stack:
+            current = _open_optional(stack, self.store.order)
+            if not current:
+                return self.history is None and not os.path.exists(self.store.usage)
+            stamp = _stat(current)
+            if self.history and not os.path.samestat(_stat(self.order) or self.history, stamp):
+                return False
+            left = stamp.st_size - self.offset
+            if left < 0 or (not stamp.st_size and os.path.exists(self.store.usage)):
+                return False
+            current.seek(self.offset)
+            while left:
+                chunk = current.read(min(left, _RECHECK_BYTES))
+                if not chunk or chunk.count(self.desired) != len(chunk):
+                    return False
+                left -= len(chunk)
+            return True
+
+    def _decisions_only(self, stream, original, invalidates):
+        stamp = _stat(stream)
+        start = 0
+        if original:
+            start = self.original.st_size
+            if stamp.st_size < start:
+                return False
+            if stamp.st_size == start:
+                return stamp.st_mtime_ns == self.original.st_mtime_ns
+            start = self.boundary
+        lines = _complete_lines(stream, start, stamp.st_size)
+        for _, row in self.store.ledger._decode_lines(lines, True, False):
+            if row.get("event") in TELEMETRY or (invalidates and invalidates(row)):
+                return False
+        return True
+
+    def _unchanged_decisions(self, invalidates):
+        with self.store.ledger._ledger_snapshot(self.store.path, binary=True) as (archives, active):
+            if not self.archives.keys() <= set(archives):
+                return False
+            found = False
+            for path in archives:
+                if path in self.archives:
+                    if not self.archives[path] or self.archives[path] != _segment_stamp(path):
+                        return False
+                    continue
+                with open(path, "rb") as stream:
+                    original = self.original and os.path.samestat(self.original, _stat(stream))
+                    if original and not self.active:
+                        return False
+                    found |= bool(original)
+                    if not self._decisions_only(self.active if original else stream, original, invalidates):
+                        return False
+            if active:
+                original = self.original and os.path.samestat(self.original, _stat(active))
+                found |= bool(original)
+                if not self._decisions_only(self.active if original and self.active else active, original, invalidates):
+                    return False
+            return not self.original or found
+
+    def accepts(self, invalidates, keyed):
+        try:
+            if not self.valid or not self._same_layout():
+                return False
+            if keyed:
+                return self.full_revision() == self.store.revision((self.store.path, self.store.usage))
+            usage = self.store.stream_revision(self.store.usage)
+            if self.desired == b"M":
+                if usage != self.usage:
+                    return False
+            elif not self.store._unaffected(self.usage, usage, self.store.usage, invalidates):
+                return False
+            return self._unchanged_decisions(invalidates)
+        except (OSError, UnicodeError):
+            return False
 
 
 class JsonlStore(StorageBackend):
@@ -160,10 +310,11 @@ class JsonlStore(StorageBackend):
             with self.both_locks():
                 self._switch_locked(desired)
 
-    def revision(self, paths, *, usage_only=False):
-        return tuple((name, _segment_stamp(name)) for path in paths
-                     for name in (*self.ledger._ledger_archives(path), path)
-                     if not (usage_only and name == self.path))
+    def stream_revision(self, path):
+        return tuple((name, _segment_stamp(name)) for name in (*self.ledger._ledger_archives(path), path))
+
+    def revision(self, paths):
+        return tuple(segment for path in paths for segment in self.stream_revision(path))
 
     def _unaffected(self, before, after, target, invalidates):
         """A small append to the locked file can leave a prepared result valid."""
@@ -191,9 +342,11 @@ class JsonlStore(StorageBackend):
                     return False
         return True
 
-    def commit(self, telemetry, prepare, *, scan=True, decisions_only=False, paired=False, invalidates=None):
+    def commit(self, telemetry, prepare, *, scan=True, decisions_only=False, paired=False, invalidates=None,
+               explicit_identity=False):
         """Try optimistic scans first. Serialize one final attempt even if the layout keeps changing."""
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        self._host_id()
         settings = self.settings()
         desired = b"S" if settings.layout == "split" else b"M"
         split_usage = telemetry and desired == b"S"
@@ -202,17 +355,25 @@ class JsonlStore(StorageBackend):
         paths = (self.path,) if decisions_only else (self.path, self.usage)
         for _ in range(settings.optimistic_attempts):
             self._prepare(desired)
-            revision = self.revision(paths, usage_only=split_usage) if scan else None
-            rows, result = prepare()
-            with self.ledger._file_lock(target + ".lock"):
-                mode = self._mode()
-                if (mode or b"M") != desired:
-                    continue
-                if scan and not self._unaffected(revision, self.revision(paths, usage_only=split_usage), target, invalidates):
-                    continue
-                if rows:
-                    self._write(target, rows, mode, limit, paired)
-                return result
+            with ExitStack() as stack:
+                snapshot = _UsageRevision(self, stack, desired) if telemetry and scan else None
+                revision = self.revision(paths) if scan and not snapshot else None
+                rows, result = prepare()
+                keyed = explicit_identity() if callable(explicit_identity) else explicit_identity
+                locks = self.both_locks() if keyed else self.ledger._file_lock(target + ".lock")
+                with locks:
+                    mode = self._mode()
+                    if (mode or b"M") != desired:
+                        continue
+                    if snapshot:
+                        if not snapshot.accepts(invalidates, keyed):
+                            continue
+                    elif scan and not self._unaffected(revision, self.revision(paths), target, invalidates):
+                        continue
+                    stack.close()
+                    if rows:
+                        self._write(target, rows, mode, limit, paired)
+                    return result
         with self.both_locks():
             mode = self._switch_locked(desired)
             rows, result = prepare()
@@ -222,7 +383,10 @@ class JsonlStore(StorageBackend):
 
     def _write(self, target, rows, mode, limit, paired):
         order = self._reserve(mode) if mode else None
-        lines = (self.ledger._encode_event(row, order) for row in rows)
+        host = self._host_id()
+        lines = (self.ledger._encode_event({**({k: v for k, v in row.items() if k != "host_id"} if host is None else row),
+                 **({"host_id": host} if host else {}),
+                 "idempotency_key": row.get("idempotency_key") or uuid.uuid4().hex}, order) for row in rows)
         if paired:
             if limit:
                 self.ledger._rotate_locked(target, limit)
@@ -244,6 +408,56 @@ class JsonlStore(StorageBackend):
                         return
                     stream.write(line)
                     size += len(line)
+
+    def _host_id(self):
+        root = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+        path = os.path.join(root, "agent-orchestration", "host-id")
+        try:
+            return self._read_host_id()
+        except (OSError, ValueError, UnicodeError):
+            if path not in _HOST_WARNED:
+                _HOST_WARNED.add(path)
+                action = f"restore access to {os.path.dirname(path)}"
+                if os.path.isfile(path):
+                    action += f" or move the invalid file aside with mv -- {shlex.quote(path)} {shlex.quote(path + '.invalid')}"
+                print(f"warning: host identity unavailable at {path}. {action}. "
+                      f"To override, save this fixed value: export AO_HOST_ID={uuid.uuid4().hex}", file=sys.stderr)
+            return None
+
+    def _read_host_id(self):
+        override = os.environ.get("AO_HOST_ID")
+        if override:
+            return override
+        root = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+        path = os.path.join(root, "agent-orchestration", "host-id")
+        try:
+            with open(path, encoding="utf-8") as stream:
+                value = stream.read().strip()
+            if not value:
+                raise ValueError(f"restore the host identity in {path}")
+            return value
+        except FileNotFoundError:
+            pass
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        with self.ledger._file_lock(path + ".lock"):
+            try:
+                with open(path, encoding="utf-8") as stream:
+                    value = stream.read().strip()
+            except FileNotFoundError:
+                value = uuid.uuid4().hex
+                fd, temporary = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".host-id-")
+                try:
+                    with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                        stream.write(value + "\n")
+                        stream.flush()
+                        os.fsync(stream.fileno())
+                    os.replace(temporary, path)
+                finally:
+                    if os.path.exists(temporary):
+                        os.unlink(temporary)
+            if not value:
+                raise ValueError(f"restore the host identity in {path}")
+            return value
 
     def _recent(self, decisions_only=False):
         for path in ((self.path,) if decisions_only else (self.path, self.usage)):
@@ -282,6 +496,39 @@ class JsonlStore(StorageBackend):
                     return [], False
             return [row, companion] if companion else [row], True
 
+        if key := row.get("idempotency_key"):
+            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+            self._host_id()
+            settings = self.settings()
+            paths = (self.path, self.usage)
+            for _ in range(settings.optimistic_attempts + 1):
+                revision = self.revision(paths)
+                if self.has_idempotency_key(key):
+                    print("warning: ledger row dropped because its idempotency_key already exists; "
+                          "remove the key from copied rows or use a new key", file=sys.stderr)
+                    return False
+                rows, result = prepare()
+                with self.both_locks():
+                    if revision != self.revision(paths):
+                        continue
+                    mode = self._switch_locked(b"S" if settings.layout == "split" else b"M")
+                    target = self.usage if telemetry and settings.layout == "split" else self.path
+                    limit = settings.usage_rotate_bytes if target == self.usage else settings.rotate_bytes
+                    if rows:
+                        self._write(target, rows, mode, limit, bool(companion))
+                    return result
+            with self.both_locks():
+                if self.has_idempotency_key(key):
+                    print("warning: ledger row dropped because its idempotency_key already exists; "
+                          "remove the key from copied rows or use a new key", file=sys.stderr)
+                    return False
+                rows, result = prepare()
+                mode = self._switch_locked(b"S" if settings.layout == "split" else b"M")
+                target = self.usage if telemetry and settings.layout == "split" else self.path
+                limit = settings.usage_rotate_bytes if target == self.usage else settings.rotate_bytes
+                if rows:
+                    self._write(target, rows, mode, limit, bool(companion))
+                return result
         return self.commit(telemetry, prepare, scan=bool(dedup_keys), decisions_only=decisions_only,
                            paired=bool(companion), invalidates=matches)
 
@@ -304,11 +551,27 @@ class JsonlStore(StorageBackend):
     def append_usage(self, entries, limit, timestamp, *, shard=None):
         _local(shard)
         wanted = {entry["run_key"] for entry, _ in entries} if isinstance(entries, (list, tuple)) else None
-        replay = iter(entries)
+        explicit_identity = False
+
+        def observe():
+            nonlocal explicit_identity
+            for entry, used_mapping in entries:
+                explicit_identity |= bool(entry.get("idempotency_key"))
+                yield entry, used_mapping
+
+        replay = iter(observe())
 
         def prepare():
             nonlocal replay
             replay, attempt = tee(replay)
+            identities = None
+
+            def has_identity(key):
+                nonlocal identities
+                if identities is None:
+                    identities = {row.get("idempotency_key") for _, row in self.iter_entries(strict=True)}
+                return key in identities
+
             recent = {row["run_key"] for row in self._recent()
                       if row.get("event") == "usage" and isinstance(row.get("run_key"), str)}
             if wanted is not None and wanted <= recent:
@@ -316,7 +579,7 @@ class JsonlStore(StorageBackend):
             if wanted is not None and len(wanted) == 1:
                 matching = self._single_key(next(iter(wanted)), limit)
                 if matching is not None:
-                    return _usage_batch(attempt, matching, 1, timestamp)
+                    return _usage_batch(attempt, matching, 1, timestamp, has_identity)
             count, recorded = 0, set()
             for _, row in self.iter_entries(strict=True):
                 if row.get("event") == "usage":
@@ -324,6 +587,6 @@ class JsonlStore(StorageBackend):
                     key = row.get("run_key")
                     if isinstance(key, str) and (wanted is None or key in wanted):
                         recorded.add(key)
-            return _usage_batch(attempt, recorded, limit - count, timestamp)
+            return _usage_batch(attempt, recorded, limit - count, timestamp, has_identity)
 
-        return self.commit(True, prepare, invalidates=lambda row: row.get("event") == "usage")
+        return self.commit(True, prepare, invalidates=lambda row: row.get("event") == "usage", explicit_identity=lambda: explicit_identity)

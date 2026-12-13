@@ -169,7 +169,10 @@ class TestConcurrencyContract(unittest.TestCase):
         appended = rows[scale * BASE_ROWS:]
         version = orch._ledger.installed_skill_version()
         self.assertEqual({entry["skill_version"] for entry in appended}, {version})
-        recorded = [entry for entry in appended if entry["event"] == "select"]
+        self.assertEqual(len({entry["idempotency_key"] for entry in appended}), len(appended))
+        self.assertEqual(len({entry["host_id"] for entry in appended}), 1)
+        recorded = [{k: v for k, v in entry.items() if k not in ("host_id", "idempotency_key")}
+                    for entry in appended if entry["event"] == "select"]
         self.assertCountEqual(recorded, [dict(row(ref), skill_version=version) for ref in expected_refs | {"shared"}])
         self.assertEqual([entry["run_key"] for entry in appended if entry["event"] == "usage"], ["shared-usage"])
         self.assertEqual(len(rows), scale * BASE_ROWS + writers + 2)
