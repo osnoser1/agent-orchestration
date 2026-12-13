@@ -492,7 +492,7 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
                 local_tip=preflight.local_tip, local_remote=preflight.local_remote, rebase_errors=rebase_errors,
                 repo=repo, fixed_repo=policy.fixed_repo, ref=ref, rebase_author=rebase_author, chain=chain,
                 qualify_fix=core._review_deltas._contained_fix_qualifier(
-                    core, model_catalog, author_for, allow_same_family, range_author_runs,
+                    core, model_catalog, author_for, allow_same_family, range_author_runs, required=policy.required,
                 ),
             )
             accepted, blocked = core._review_ranges._review_decisions(core, reviews, options)

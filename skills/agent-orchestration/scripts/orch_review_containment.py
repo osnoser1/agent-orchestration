@@ -6,10 +6,12 @@ Findings on wider or partially overlapping ranges are intentionally ignored.
 from functools import cache
 
 
-def _first_review(evidence, matching):
-    """Follow same-base deltas back to the review they relied on."""
-    earliest = matching[0][0]
-    direct = {n for n, _ in matching}
+def _first_review(evidence, groups):
+    """Follow deltas and verified range transitions back to the original review."""
+    # The predecessor groups include patch-equivalent sources, even when
+    # no earlier review names the exact old head of a range-diff receipt.
+    direct = {n for matching, _, _, _ in groups for n, _ in matching}
+    earliest = min(direct)
     needed = set()
     for n, row in reversed(evidence.verified):
         if row.get("dirty") is not False:
@@ -22,7 +24,7 @@ def _first_review(evidence, matching):
     return earliest
 
 
-def _commit_reader(core, repo_dir):
+def _commit_reader(core, repo_dir, full_review):
     @cache
     def commits(base, head):
         rc, output = core._git(repo_dir, "--no-replace-objects", "rev-list", f"{base}..{head}")
@@ -30,14 +32,16 @@ def _commit_reader(core, repo_dir):
             _, shallow = core._git(repo_dir, "--no-replace-objects", "rev-parse", "--is-shallow-repository")
             flag = "--unshallow" if shallow.strip() == "true" else "--all"
             fetch = core.shlex.join(("git", "-C", repo_dir, "fetch", flag))
-            raise ValueError(f"restore Git history for {base}..{head} with {fetch} and retry")
+            command = full_review()
+            message = (f"restore Git history for {base}..{head} with {fetch} and retry, "
+                       f"or re-review the full landing range and record with {command}")
+            raise ValueError(core._sibling_module("orch_review_plan").Advice(message, command))
         return frozenset(output.splitlines())
 
     return commits
 
 
-def _pending(core, evidence, matching, destination, target, commits, cutoff):
-    start = max(cutoff, _first_review(evidence, matching))
+def _pending(core, evidence, destination, target, commits, start):
     direct = {n for n, _ in destination}
     full, fixes = [], []
     for n, row in reversed(evidence.verified):
@@ -46,10 +50,12 @@ def _pending(core, evidence, matching, destination, target, commits, cutoff):
         if row.get("dirty") is not False:
             continue
         examined = row["base"], row["head"]
-        if core._review_ranges._last_full_review(core, [(n, row)], evidence.options):
-            full.append(examined)
-        if row.get("resolves"):
-            fixes.append((examined, row["resolves"]))
+        is_full = core._review_ranges._last_full_review(core, [(n, row)], evidence.options)
+        if (is_full or row.get("resolves")) and evidence.qualifies(n, row, enclosing=target):
+            if is_full:
+                full.append(examined)
+            if row.get("resolves"):
+                fixes.append((examined, row["resolves"]))
         if n in direct or core._review_outcome(row, n, evidence.options) in ("clean", "nonblocking"):
             continue
         source = commits(*examined)
@@ -62,24 +68,27 @@ def _pending(core, evidence, matching, destination, target, commits, cutoff):
         yield n, row
 
 
-def inherited_findings(core, evidence, groups, findings, covers_range):
+def inherited_findings(core, evidence, groups, findings, covers_range, full_review):
     matching, _, _, target = groups[0]
-    if target:
-        commits = _commit_reader(core, evidence.repo_dir)
+    if target and evidence.findings:
+        commits = _commit_reader(core, evidence.repo_dir, full_review)
         # An intermediate full review can clear a rebased finding only if the
         # reviewed chain kept every commit in the finding range unchanged.
         verified = dict(evidence.verified)
         chain = {source for _, _, _, source in groups}
         cutoff = core._review_ranges._last_full_review(core, [
             (n, row) for n, row in matching if (row["base"], row["head"]) == target
+            and evidence.qualifies(n, row, enclosing=target)
         ], evidence.options)
+        start = max(cutoff, _first_review(evidence, groups))
         for earlier, destination, through, source in groups:
             if earlier:
-                for n, row in _pending(core, evidence, earlier, destination, source, commits, cutoff):
+                for n, row in _pending(core, evidence, destination, source, commits, start):
                     if source != target and n < through:
                         review = verified[through]
                         examined = review["base"], review["head"]
-                        if examined in chain and covers_range((row["base"], row["head"]), examined):
+                        if (examined in chain and evidence.qualifies(through, review, enclosing=examined)
+                                and covers_range((row["base"], row["head"]), examined)):
                             continue
                     findings[n] = dict(row, _landing_target=target)
     return [findings[n] for n in sorted(findings)]

@@ -305,7 +305,7 @@ def _last_full_review(core, reviews, options, *, require_identified_run=False):
 
 
 def _inherited_review_findings(core, bound, matching, rebase_errors, matches_range, options, covers_range, *,
-                               record_delta=None, merge_prefix=None, repo_dir=None, evidence=None, target=None):
+                               record_delta=None, merge_prefix=None, repo_dir=None, evidence=None, target=None, full_review=None):
     evidence = evidence or core._review_deltas._DeltaEvidence(core, repo_dir, bound, options, rebase_errors)
     cutoff = _last_full_review(core, matching, options)
     delta_groups = [(matching, matching, cutoff, target)]
@@ -316,7 +316,7 @@ def _inherited_review_findings(core, bound, matching, rebase_errors, matches_ran
         ))
     findings.update(_inherited_delta_findings(core, bound, delta_groups, rebase_errors, matches_range, options, covers_range,
                                               {n for n, _ in matching}, evidence))
-    return core._sibling_module("orch_review_containment").inherited_findings(core, evidence, delta_groups, findings, covers_range)
+    return core._sibling_module("orch_review_containment").inherited_findings(core, evidence, delta_groups, findings, covers_range, full_review)
 
 
 def _after_final_review(core, reviews, target):
@@ -569,7 +569,6 @@ def _review_target(core, a, repo_dir, numbered, options, base, head, *, rebase_e
         if chain is not None and carried:
             chain.update(base=base, **carried)
     patch_ids = {}
-
     def patch_id(examined):
         if examined not in patch_ids:
             patch_ids[examined] = _review_patch_id(core, repo_dir, *examined)
@@ -703,7 +702,8 @@ def _landing_matched_review(
         record_delta = functools.partial(_delta_review_action, core, a, repo_dir, repo, ref, bound)
         evidence = core._review_deltas._DeltaEvidence(core, repo_dir, bound, options, rebase_errors, qualify_fix)
         inherited = _inherited_review_findings(core, bound, matching, rebase_errors, matches_range, options,
-                                               covers_range, record_delta=record_delta, merge_prefix=merge_prefix, evidence=evidence, target=(base, head))
+                                               covers_range, record_delta=record_delta, merge_prefix=merge_prefix, evidence=evidence, target=(base, head),
+                                               full_review=functools.partial(core._review_fix_command, a, repo_dir, repo, ref, base, head))
         return core._review_deltas._landing_delta_reviews(core, bound, matching, options, rebase_errors, record_delta=record_delta, evidence=evidence), head, inherited
     if invalid_match:
         error, row = invalid_match
