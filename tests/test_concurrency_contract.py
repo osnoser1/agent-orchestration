@@ -113,9 +113,7 @@ class TestConcurrencyContract(unittest.TestCase):
                 samples = defaultdict(list)
                 for locks, scans, syncs in results[:writers]:
                     self.assertEqual(syncs, 0)
-                    self.assertLessEqual(set(scans), {("_append_ledger",), ("_append_usage",)})
-                    self.assertLessEqual(scans.get(("_append_ledger",), 0), 2 * (scale * BASE_ROWS + writers + 2))
-                    self.assertLessEqual(scans.get(("_append_usage",), 0), scale * BASE_ROWS + writers + 2)
+                    self.assertEqual(scans, {})
                     for lock, wait, hold in locks:
                         samples[lock].append((wait, hold))
                 self.assertTrue({"ledger.jsonl.lock", "assets.yaml.lock", "fixture-0.md.items.lock"} <= samples.keys())
@@ -128,8 +126,10 @@ class TestConcurrencyContract(unittest.TestCase):
 
     def assert_writes(self, fixture, writers, scale, results):
         expected_refs = {f"writer-{i}" for i in range(writers)}
-        with fixture.ledger.open(encoding="utf-8") as ledger:
-            rows = [json.loads(line) for line in ledger]
+        rows = []
+        for segment in [*sorted(fixture.root.glob("ledger.jsonl.archive-*")), fixture.ledger]:
+            with segment.open(encoding="utf-8") as ledger:
+                rows.extend(json.loads(line) for line in ledger)
         self.assertEqual([entry["ref"] for entry in rows[:scale * BASE_ROWS]],
                          [f"seed-{i}" for i in range(scale * BASE_ROWS)])
         appended = rows[scale * BASE_ROWS:]

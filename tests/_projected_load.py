@@ -61,23 +61,31 @@ def measure(path, tier, rows):
     if added or duplicates != 1:
         raise ValueError("the usage scan did not find the seeded usage key")
 
+    fresh = {**previous, "run_key": "unseen-key"}
+    started = perf_counter()
+    if not ledger._append_ledger(path, fresh, ("run_key",), dedup_events={"usage"}):
+        raise ValueError("dedup rejected a new key")
+    dedup_miss = perf_counter() - started
+    started = perf_counter()
+    added, *_ = ledger._append_usage(path, [({**fresh, "run_key": "another-key"}, False)], rows + 2, NOW)
+    usage_miss = perf_counter() - started
+    if added != 1:
+        raise ValueError("usage rejected a new key")
+
     append = []
     for index in range(9):
         record = row(f"append-{index}")
         started = perf_counter()
         ledger._append_ledger(path, record)
         append.append(perf_counter() - started)
-    return {"append": median(append), "dedup": dedup, "usage": usage}
+    return {"append": median(append), "dedup": dedup, "usage": usage,
+            "dedup_miss": dedup_miss, "usage_miss": usage_miss}
 
 
 def project(sample_rows, measured, tier):
     writers, scale = TIERS[tier]
     ratio = ROWS[tier] / sample_rows
-    phases = {
-        "append": measured["append"],
-        "dedup": measured["dedup"] * ratio,
-        "usage": measured["usage"] * ratio,
-    }
+    phases = {name: value if name == "append" else value * ratio for name, value in measured.items()}
     return {"scale": scale, "rows": ROWS[tier], "writers": writers, "repositories": REPOS[tier],
             "per_writer_s": phases, "serial_burst_s": {name: seconds * writers for name, seconds in phases.items()}}
 
@@ -97,7 +105,7 @@ def run(root, tier, generate_only):
     if tier != "pr":
         samples["nightly"] = SAMPLE_ROWS
     for sample_tier, rows in samples.items():
-        path = root / "ledger.jsonl"
+        path = root / f"{sample_tier}.jsonl"
         emit("fixture", build_fixture(path, sample_tier, rows))
         measured = measure(path, sample_tier, rows)
         emit("observed", {"rows": rows, "phase_s": measured,

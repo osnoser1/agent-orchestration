@@ -1,7 +1,6 @@
 """Model-scoped transient capacity cooldowns, derived from the decision ledger."""
 
 import copy
-import os
 import re
 from datetime import timedelta
 
@@ -137,17 +136,18 @@ def state(core, assets, catalog, path, now, *, strict=False, rows=None, active_o
 
 
 def record_capacity(core, path, assets, catalog, provider, model, now, run_id=None, *, signal=None):
-    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    with core._ledger._file_lock(os.path.realpath(path) + ".lock"):
+    store = core._ledger.backend(path)
+
+    def prepare():
         key = identity(core, assets, catalog, provider, model)
-        rows = list(core._ledger_entries(path, strict=True))
+        rows = list(store.iter_decisions())
         if run_id:
             for _, existing in rows:
                 if (existing.get("event") == "capacity" and existing.get("run_id") == run_id
                         and identity(core, assets, catalog, existing.get("provider", ""), existing.get("model", "")) == key):
                     until = core.parse_time(existing.get("until"), now)
                     if until and until > now:
-                        return until
+                        return [], until
         previous = state(core, assets, catalog, path, now, rows=rows).get(key, {})
         durations = steps(core, assets)
         prior_step = previous.get("step", -1)
@@ -167,9 +167,9 @@ def record_capacity(core, path, assets, catalog, provider, model, now, run_id=No
                "model": model, "step": index, "until": until.isoformat(timespec="seconds")}
         if run_id:
             row["run_id"] = run_id
-        with core._ledger._ledger_writer(path) as fh:
-            fh.write("".join(core._ledger._encode_event(item) for item in (row, signal) if item))
-    return until
+        return [item for item in (row, signal) if item], until
+
+    return store.commit(False, prepare, decisions_only=True, paired=bool(signal))
 
 
 def overlay(core, assets, catalog, path, now, rows=None):

@@ -4,7 +4,7 @@ import json
 import os
 import shlex
 import tempfile
-from contextlib import suppress
+from contextlib import ExitStack, suppress, contextmanager
 from datetime import timedelta
 from decimal import Decimal
 from statistics import median
@@ -37,9 +37,8 @@ def _gate_history(core, a, ledger_path, assets_path):
     return 0
 
 
+@contextmanager
 def _migrate_ledger_segment(core, path, aliases):
-    if not os.path.exists(path):
-        return 0
     changed = 0
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".orch-")
     try:
@@ -59,20 +58,29 @@ def _migrate_ledger_segment(core, path, aliases):
                         line = json.dumps(row, separators=(",", ":")) + ending
                         changed += 1
                     out.write(line)
-        if changed:
-            os.replace(tmp, path)
+        yield changed, tmp, path
     finally:
         with suppress(FileNotFoundError):
             os.unlink(tmp)
-    return changed
 
 
 def _migrate_ledger(core, path, aliases):
     path = os.path.realpath(path)
     if not aliases or not os.path.isdir(os.path.dirname(path)):
         return 0
-    with core._file_lock(path + ".lock"):
-        return sum(_migrate_ledger_segment(core, segment, aliases) for segment in [*core._ledger._ledger_archives(path), path])
+    store = core._ledger.backend(path)
+    paths = (path, store.usage)
+    with ExitStack() as stack:
+        revision = store.revision(paths)
+        staged = [stack.enter_context(_migrate_ledger_segment(core, name, aliases))
+                  for name, stamp in revision if stamp is not None]
+        with store.both_locks():
+            if store.revision(paths) != revision:
+                raise OSError("ledger changed during alias migration")
+            for changed, tmp, name in staged:
+                if changed:
+                    os.replace(tmp, name)
+        return sum(changed for changed, _, _ in staged)
 
 
 def _ledger_active_attempts(core, pdir, repo, aliases, last_row, finished_at, selections, note):
@@ -218,10 +226,11 @@ def ledger_check_cmd(core, a):
         except (OSError, UnicodeError):
             print("error: 1 problem(s); action: restore ledger access before rerunning ledger-check --migrate")
             return 1
-    rotate_bytes = core._preference(assets, "ledger.rotate_bytes", 0)
-    if core._is_int(rotate_bytes) and rotate_bytes > 0:
+    store = core._ledger.backend(path)
+    _, decision_limit, usage_limit = store.settings()
+    for stream, limit in ((store.path, decision_limit), (store.usage, usage_limit)):
         try:
-            if core._ledger._rotate_ledger(path, rotate_bytes):
+            if limit and core._ledger._rotate_ledger(stream, limit):
                 print("rotated: archived the active ledger")
         except OSError:
             print("error: 1 problem(s); action: restore ledger access before retrying rotation")
