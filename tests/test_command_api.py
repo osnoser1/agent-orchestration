@@ -4,6 +4,8 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
+import os
+import time
 import subprocess
 from unittest.mock import patch
 
@@ -58,6 +60,36 @@ class TestCommandApi(_OrchCliFixture):
         self.assertEqual([plan["plan"] for plan in page["data"]["plans"]], ["exception"])
         self.assertFalse(page["truncated"])
 
+    def test_board_cursor_rejects_created_or_closed_plans(self):
+        paths = [self.plan(name, count=8) for name in ("beta", "gamma", "omega")]
+        cursor = self.board("--limit", "4096")["next_cursor"]
+        self.assertIsNotNone(cursor)
+        created = self.plan("alpha")
+        for change in (created, paths[0]):
+            if change == paths[0]:
+                self.cli("plan", "close", change.stem, "--note", "Done", flags=self.flags)
+            page = self.board("--limit", "4096", "--cursor", cursor, want=1)
+            self.assertIn("cursor is stale", page["decision"]["next"])
+            if change == created:
+                created.unlink()
+
+    def test_unknown_projection_fields_warn(self):
+        page = self.board("--fields", "plans,planz")
+        self.assertEqual(page["data"], {"plans": []})
+        self.assertEqual(page["warnings"], ["remove unknown --fields names: planz"])
+
+    def test_board_recovery_and_nudge_keep_filters(self):
+        self.plan("sample", needs="yes: Approve?")
+        module = orch._sibling_module("orch_board")
+        request = {"jsonrpc": "2.0", "id": 1, "method": "mutate",
+                   "params": {"command": "board", "argv": ["--json", "--repo", "acme/app", "--exceptions", *self.flags]}}
+        with (patch.object(module, "_board_nudges", return_value=({"sample": "nudge"}, 0, None)),
+              patch.object(module, "_board_conversations", return_value=[{"plan": "sample"}])):
+            reply = orch.command_dispatcher().dispatch(request)
+        action = reply["result"]["output"]["decision"]["next"]
+        for flag in ("--nudge", "--full"):
+            self.assertIn(f"board {flag} --json --repo acme/app --exceptions", action)
+
     def test_oversize_plan_can_be_recovered_with_larger_limit(self):
         self.plan("large", count=200)
         page = self.board("--limit", "2048", "--fields", "plans")
@@ -67,17 +99,73 @@ class TestCommandApi(_OrchCliFixture):
         self.assertEqual(len(json.loads(output)["data"]["plans"][0]["items"]), 200)
 
     def test_idempotency_retry(self):
-        path = self.plan("sample", needs="yes: Approve?")
-        command = ("decide", "sample", "task-0", "Yes", "--idempotency-key", "owner-approval")
+        command = ("log", "--event", "friction", "--category", "navigation",
+                   "--ref", "task-0", "--note", "Retry fixture", "--severity", "P2",
+                   "--unlinked", "--idempotency-key", "friction-event")
         with ThreadPoolExecutor(2) as pool:
-            first, duplicate = pool.map(lambda _: self.cli(*command, flags=self.flags), range(2))
+            first, duplicate = pool.map(lambda _: self.cli(*command), range(2))
         self.assertEqual(first, duplicate)
-        before = path.read_bytes()
-        self.assertEqual(self.cli(*command, flags=self.flags), first)
-        self.assertEqual(path.read_bytes(), before)
-        item = json.loads(self.cli("item", "sample", "task-0", "--json", flags=self.flags))["data"]
-        self.assertEqual([decision["text"] for decision in item["decisions"]], ["Yes"])
-        self.assertIn("reuse the original command", self.cli(*command[:3], "No", *command[4:], flags=self.flags, want=1))
+        self.assertEqual([row["event"] for row in self.rows()], ["friction"])
+        self.assertIn("reuse the original command", self.cli(*command, "--note", "Different", want=1))
+
+    def test_query_rejects_writing_variants_before_running_handlers(self):
+        command_cases = (
+            ("scope", ["--base", "HEAD", "--ref", "#5", "--author", "codex:gpt-6-2-sol@high",
+                       "--author-role", "implementer", "--ledger", str(self.ledger)]),
+            ("board", ["--json", "--reconcile", *self.flags]),
+        )
+        for command, argv in command_cases:
+            with self.subTest(command=command):
+                dispatcher = orch.command_dispatcher()
+                with patch.object(dispatcher, "run", return_value=0) as run:
+                    reply = dispatcher.dispatch({"jsonrpc": "2.0", "id": 1, "method": "query",
+                                                 "params": {"command": command, "argv": argv}})
+                self.assertEqual(reply.get("error", {}).get("code"), -32602, reply)
+                run.assert_not_called()
+
+    def test_retention_prunes_results_and_keeps_pending_reservations(self):
+        command = ("log", "--event", "friction", "--category", "navigation", "--ref", "task-0",
+                   "--note", "Retry fixture", "--severity", "P2", "--unlinked", "--idempotency-key")
+        self.cli(*command, "old")
+        root = self.assets.parent / ".idempotency"
+        old, = root.glob("*.json")
+        pending = root / ("0" * 64 + ".json")
+        pending.write_text('{"fingerprint":"pending"}', encoding="utf-8")
+        now = time.time()
+        for path in (old, pending, root / ".sweep"):
+            os.utime(path, (now - 2 * 86400,) * 2)
+        with patch.dict(os.environ, {"AO_IDEMPOTENCY_RETENTION_DAYS": "1"}):
+            self.cli(*command, "new")
+            self.assertFalse(old.exists())
+            self.assertTrue(pending.exists())
+            self.cli(*command, "old")
+        self.assertEqual(len(self.rows()), 3)
+
+    def test_failed_replay_keeps_original_recovery_and_requires_fresh_key(self):
+        self.plan("sample")
+        command = ("item", "sample", "missing", "--json", "--idempotency-key", "missing-item")
+        first = self.cli(*command, flags=self.flags, want=1)
+        self.assertEqual(self.cli(*command, flags=self.flags, want=1), first)
+        self.assertIn("use a new --idempotency-key", json.loads(first)["decision"]["next"])
+
+    def test_rpc_queries_skip_policy_reconciliation_and_use_cli_diagnostics(self):
+        self.plan("sample")
+        self.write_assets("  board: {reconcile: true}\n")
+        self.seed({"event": "friction", "ref": "sample", "repo": "acme/app"})
+        request = {"jsonrpc": "2.0", "id": 1, "method": "query",
+                   "params": {"command": "board", "argv": ["--json", *self.flags]}}
+        dispatcher = orch.command_dispatcher()
+        with patch.object(orch, "_forge_states", side_effect=AssertionError("query reconciled")) as reconcile:
+            self.assertEqual(dispatcher.dispatch(request)["result"]["status"], 0)
+            reconcile.assert_not_called()
+        self.assertFalse(self.ledger.with_name(self.ledger.name + ".backlog-cache.json").exists())
+        request["params"]["argv"].append("--bogus")
+        with patch("sys.argv", ["/private/embedded-host.py"]):
+            error = dispatcher.dispatch(request)["error"]
+        self.assertEqual(error["code"], -32602)
+        self.assertIn("usage: orch.py", error["data"])
+        self.assertIn("python3 orch.py board --help", error["data"])
+        self.assertNotIn("embedded-host.py", error["data"])
 
     def test_rpc_query_and_validation(self):
         self.plan("sample")
@@ -100,8 +188,10 @@ class TestCommandApi(_OrchCliFixture):
                        "sample", "New task", "--new", "--json", "--idempotency-key", "new-task", *self.flags,
                    ]}}
         dispatcher = orch.command_dispatcher()
-        reply = dispatcher.dispatch(request)
-        retry = dispatcher.dispatch({**request, "id": 2})
+        with patch.object(dispatcher, "run", wraps=dispatcher.run) as run:
+            reply = dispatcher.dispatch(request)
+            retry = dispatcher.dispatch({**request, "id": 2})
+        self.assertEqual(run.call_count, 1)
         self.assertEqual((reply["id"], retry["id"]), (1, 2))
         self.assertEqual(reply["result"], retry["result"])
         created = reply["result"]["output"]["data"]["id"]

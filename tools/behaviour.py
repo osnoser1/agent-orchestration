@@ -273,8 +273,14 @@ def replay_rows(case, skill, inputs, cli=call_orch, *, extra_inputs=None):
             result = cli(skill / "scripts/orch.py", *row["orch"], cwd=cwd, env=env,
                          capture_output=True, text=True, encoding="utf-8", timeout=ORCH_COMMAND_TIMEOUT)
             response = normalize_skill_update(result.stdout.rstrip().replace(str(cwd), "<cwd>"))
+            observed_counts = {}
+            for relative in row.get("line_counts", {}):
+                path = (cwd / relative).resolve()
+                if not path.is_relative_to(cwd.resolve()):
+                    raise ValueError("keep replay line-count inputs inside the fixture")
+                observed_counts[relative] = len(path.read_bytes().splitlines()) if path.is_file() else 0
             yield row, {**row, "response": response, "rc": result.returncode,
-                        "stdout_bytes": len(result.stdout.encode("utf-8"))}
+                        "stdout_bytes": len(result.stdout.encode("utf-8")), "line_counts": observed_counts}
 
 
 def decision(response):
@@ -416,6 +422,10 @@ def replay_happy_paths(root, cli=None):
             observed = _happy_decision(recorded, actual["response"])
             if actual["rc"] != 0 or observed != expected:
                 failures.setdefault(name, f"expected {expected!r}, got {observed!r} (exit {actual['rc']})")
+            for path, count in recorded.get("line_counts", {}).items():
+                actual_count = actual["line_counts"][path]
+                if count != actual_count:
+                    failures.setdefault(name, f"expected {count} lines in {path}, got {actual_count}")
             if "stdout_bytes" in recorded and actual["stdout_bytes"] > recorded["stdout_bytes"]:
                 failures.setdefault(name, f"stdout used {actual['stdout_bytes']} bytes, budget {recorded['stdout_bytes']}")
         for name in workflow["steps"]:

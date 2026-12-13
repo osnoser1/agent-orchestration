@@ -541,8 +541,8 @@ _COMMAND_HANDLERS = {
 }
 
 
-def _parse_command(argv):
-    return _cli_module.build_parser(_core_globals, lazy=True).parse_args(argv)
+def _parse_command(argv, *, prog=None):
+    return _cli_module.build_parser(_core_globals, lazy=True, prog=prog).parse_args(argv)
 
 
 def main(argv=None):

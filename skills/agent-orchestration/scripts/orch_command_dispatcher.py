@@ -8,13 +8,15 @@ import threading
 
 # Existing operations can touch local state through caches, receipts or telemetry.
 # Only commands with an explicitly read-only path belong in this allowlist.
-_READ_ONLY = frozenset(("severity", "classify", "surface", "history", "plan-check", "scope", "backlog"))
+_READ_ONLY = frozenset(("severity", "classify", "surface", "history", "plan-check", "backlog"))
 _EXECUTION_LOCK = threading.RLock()
 
 
 def _is_query(args):
     if args.cmd == "board":
-        return args.json and not (args.nudge or args.publish or args.ack_version)
+        return args.json and not (args.nudge or args.publish or args.ack_version or args.reconcile or args.forge_repo)
+    if args.cmd == "scope":
+        return all(getattr(args, option) is None for option in ("ref", "author", "author_role"))
     return args.cmd in _READ_ONLY
 
 
@@ -37,6 +39,13 @@ class CommandDispatcher:
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
             status = self.run(args) or 0
         stdout = output.getvalue()
+        if status and getattr(args, "idempotency_key", None) is not None:
+            head, _, last = stdout.rstrip("\n").rpartition("\n")
+            hint = "use a new --idempotency-key after addressing this result"
+            if last.startswith("action: ") or "; action: " in last:
+                stdout = (head + "\n" if head else "") + last + "; " + hint + "\n"
+            else:
+                stdout += "action: " + hint + "\n"
         if getattr(args, "json", False):
             stdout = self.core._sibling_module("orch_json").command_output(args, status, stdout)
         return {"status": status, "stdout": stdout, "stderr": errors.getvalue()}
@@ -96,6 +105,7 @@ class CommandDispatcher:
                 return parsed
             if method == "query" and (not _is_query(parsed) or getattr(parsed, "idempotency_key", None) is not None):
                 return _error(request_id, -32602, "Use mutate for commands that can write state")
+            parsed._read_only_query = method == "query"
             try:
                 stdin = sys.stdin
                 try:
@@ -116,7 +126,7 @@ class CommandDispatcher:
         stdout, stderr = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
             try:
-                return self.parse([*prefix, command, *argv])
+                return self.parse([*prefix, command, *argv], prog="orch.py")
             except SystemExit as exc:
                 if exc.code == 0:
                     return {"jsonrpc": "2.0", "id": request_id,

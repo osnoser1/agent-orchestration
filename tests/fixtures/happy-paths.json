@@ -156,9 +156,9 @@
         "budgeted-board": [
           {"orch": ["board", "--json", "--plans-dir", "decision-plans", "--now", "2026-11-20T21:00:00Z"], "stdout_bytes": 16384, "response": "action: bring the 1 owner decision(s) to the owner, one line each (SKILL.md Step 7)"}
         ],
-        "retry-owner-decision": [
-          {"orch": ["decide", "retry-plans/example.md", "review", "Use the current scope", "--idempotency-key", "decision-retry", "--source", "example-coordinator", "--now", "2026-11-20T21:00:00Z"], "response": "action: send the message above to example-owner"},
-          {"orch": ["decide", "retry-plans/example.md", "review", "Use the current scope", "--idempotency-key", "decision-retry", "--source", "example-coordinator", "--now", "2026-11-20T21:00:00Z"], "response": "action: send the message above to example-owner"}
+        "retry-friction": [
+          {"orch": ["log", "--event", "friction", "--category", "navigation", "--ref", "task-0", "--repo", "api-demo", "--note", "Retry fixture", "--severity", "P2", "--unlinked", "--ledger", "retry-friction.jsonl", "--idempotency-key", "friction-retry"], "response": "ok: logged friction for api-demo", "line_counts": {"retry-friction.jsonl": 1}},
+          {"orch": ["log", "--event", "friction", "--category", "navigation", "--ref", "task-0", "--repo", "api-demo", "--note", "Retry fixture", "--severity", "P2", "--unlinked", "--ledger", "retry-friction.jsonl", "--idempotency-key", "friction-retry"], "response": "ok: logged friction for api-demo", "line_counts": {"retry-friction.jsonl": 1}}
         ],
         "decide": [
           {"orch": ["decide", "decision-plans/example.md", "review", "Use the current scope", "--source", "example-coordinator", "--now", "2026-11-20T21:00:00Z"], "response": "action: send the message above to example-owner"}

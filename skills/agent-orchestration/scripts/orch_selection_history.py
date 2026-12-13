@@ -360,7 +360,7 @@ def _ledger_read_result(core, rows, summary, since, usage, *, legacy=False):
     return rows
 
 
-def ranking_rows(core, path, *, since=None, usage=None, usage_until=None, backlog=False):
+def ranking_rows(core, path, *, since=None, usage=None, usage_until=None, backlog=False, cache_writes=True):
     """Read ordered evidence. Comparisons can also request the latest usage by run key."""
     path = os.path.realpath(path)
     usage_until = _utc_key(usage_until) if usage is not None else None
@@ -394,7 +394,7 @@ def ranking_rows(core, path, *, since=None, usage=None, usage_until=None, backlo
             raise
         # Keep rows already read, as the general ledger reader does.
         return _ledger_read_result(core, enumerate(summary.rows), summary, since, usage)
-    if enabled and (active_after is not active_before or archives_after != archives_before):
+    if enabled and cache_writes and (active_after is not active_before or archives_after != archives_before):
         with suppress(OSError, ValueError, RecursionError):
             payload = {"version": version, "archives": archives_after, "active": active_after}
             if usage is not None:

@@ -1,6 +1,7 @@
 """Schema-1 envelopes and byte-budgeted board pages."""
 
 import argparse
+import hashlib
 import json
 import re
 
@@ -26,9 +27,10 @@ def parse_fields(value):
 
 
 def parse_cursor(value):
-    if not re.fullmatch(r"p[1-9][0-9]{0,8}", value):
-        raise argparse.ArgumentTypeError("pass the next_cursor returned by board")
-    return int(value[1:])
+    match = re.fullmatch(r"p([1-9][0-9]{0,8})-([a-f0-9]{16})", value)
+    if not match:
+        raise argparse.ArgumentTypeError("restart board pagination without --cursor")
+    return int(match[1]), match[2]
 
 
 def encode(data):
@@ -55,10 +57,14 @@ def envelope(data, *, status=0, line="", warnings=()):
     }
 
 
-def _project(data, args):
+def _project(data, args, warnings):
     fields = getattr(args, "fields", None)
     if not isinstance(fields, tuple):
         return data
+    optional = {"board": {"backlog", "close_due"}, "item": {"thread_harnesses", "decisions", "advisory"}}
+    unknown = set(fields) - data.keys() - optional.get(args.cmd, set())
+    if unknown:
+        warnings.append("remove unknown --fields names: " + ", ".join(sorted(unknown)))
     return {key: value for key, value in data.items() if key in fields}
 
 
@@ -79,7 +85,7 @@ def command_output(args, status, stdout):
     notes = [line for line in lines if line != decision] if data is None else []
     if isinstance(data, dict):
         decision = data.pop("decision", decision)
-        data = _project(data, args)
+        data = _project(data, args, notes)
     else:
         data = {}
     result = envelope(data, status=status, line=decision, warnings=notes)
@@ -101,15 +107,17 @@ def board_output(args, data):
     data = dict(data)
     decision = data.pop("decision")
     notes = data.pop("notes")
-    data = _project(data, args)
+    data = _project(data, args, notes)
     plans = data.pop("plans", None)
     if plans is not None:
         data["plans"] = []
     limit = _limit(args)
     offset = getattr(args, "cursor", None)
-    offset = offset if type(offset) is int else 0
-    if offset and (plans is None or offset >= len(plans)):
-        raise ValueError("restart board pagination without --cursor")
+    offset, expected = offset if isinstance(offset, tuple) else (0, None)
+    signature = hashlib.blake2b(encode([plan["plan"] for plan in plans or ()]).encode("utf-8"),
+                               digest_size=8).hexdigest()
+    if expected is not None and (expected != signature or offset >= len(plans or ())):
+        raise ValueError("the board cursor is stale; restart board pagination without --cursor")
     page = envelope(data, line=decision, warnings=notes)
     # Leave room for at least one plan identifier and a continuation cursor.
     metadata_budget = limit // 2 if plans else limit
@@ -118,13 +126,13 @@ def board_output(args, data):
                           decision=decision, budget=metadata_budget)
     if not plans:
         return encode(page)
-    return _plan_page(page, plans, offset, limit)
+    return _plan_page(page, plans, offset, limit, signature)
 
 
-def _plan_page(page, plans, offset, limit):
+def _plan_page(page, plans, offset, limit, signature):
     rows = page["data"]["plans"]
     metadata_omitted = page["truncated"]
-    page.update(truncated=True, next_cursor=f"p{len(plans)}")
+    page.update(truncated=True, next_cursor=f"p{len(plans)}-{signature}")
     size = _size(encode(page))
     for index in range(offset, len(plans)):
         plan = plans[index]
@@ -140,5 +148,5 @@ def _plan_page(page, plans, offset, limit):
         rows.append(plan)
         size += row_size
     end = offset + len(rows)
-    page.update(truncated=metadata_omitted or end < len(plans), next_cursor=f"p{end}" if end < len(plans) else None)
+    page.update(truncated=metadata_omitted or end < len(plans), next_cursor=f"p{end}-{signature}" if end < len(plans) else None)
     return encode(page)

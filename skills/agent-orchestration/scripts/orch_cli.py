@@ -59,7 +59,7 @@ Exit codes (only the final `action:` line carries the decision):
   3  quota, escalation, conversation authorization, landing or production hold, or a dispatch mismatch
   4  quota hit (probe >= exhausted_threshold, or select / exhaust found only exhausted providers)
   5  defer refused: a usable model exists (dispatch or stage now)
-Output caps lists at 10 by default. Use `--full` for every detail. `<command> --help` shows one example (tests/test_output_contract.py). Hook probe: `orch.py hook --help`.
+Output caps lists at 10 by default. Use `--full` for every detail. `<command> --help` shows one example (tests/test_output_contract.py). Hook probe: `orch.py hook --help`. Use `--idempotency-key KEY` to replay a mutation result.
 """
 
 
@@ -118,10 +118,6 @@ def _path_option_type(command, flag):
         return value
 
     return parse
-
-
-def _command_example(args):
-    return shlex.join(["python3", sys.argv[0], *args])
 
 
 class _ArgumentHelp(argparse.RawDescriptionHelpFormatter):
@@ -183,6 +179,10 @@ def _checkout_directory(directory, *, for_landing=False):
 class _ArgumentParser(argparse.ArgumentParser):
     _validating_example = False
     _has_checkout_alias = False
+
+    def _command_example(self, args):
+        root = getattr(self, "_parent_parser", self)
+        return shlex.join(["python3", root._invocation, *args])
 
     def add_checkout_alias(self):
         legacy = self._option_string_actions.get("--repo")
@@ -257,10 +257,10 @@ class _ArgumentParser(argparse.ArgumentParser):
         if for_landing:
             self.error(f"{directory!r} is not a usable landing checkout. If it is a checkout path, "
                        "fix the path; if it is a repository name, use --repo-name and --repo-dir. "
-                       "Replace <checkout> with the checkout path.\naction: " + _command_example(command))
+                       "Replace <checkout> with the checkout path.\naction: " + self._command_example(command))
         if hasattr(parsed, "repo_name") and parsed.repo_name is None:
             message += "\nUse --repo-name NAME separately only when you need to specify the checkout's repository identity."
-        self.error(message + "\ncorrected example: " + _command_example(command))
+        self.error(message + "\ncorrected example: " + self._command_example(command))
 
     def parse_known_args(self, args=None, namespace=None):
         self._input_args = list(sys.argv[1:] if args is None else args)
@@ -279,7 +279,7 @@ class _ArgumentParser(argparse.ArgumentParser):
             message += f"; did you mean {replacement!r}?"
             corrected = self._correct_choice(action, value, replacement)
             if corrected is not None and _valid_example(self._core, corrected):
-                message += "\ncorrected example: " + _command_example(corrected)
+                message += "\ncorrected example: " + self._command_example(corrected)
         if action.dest == "severity" and getattr(self, "_command", None) == "retro-check":
             message += "\n" + self._severity_guidance()
         raise argparse.ArgumentError(action, message)
@@ -329,7 +329,7 @@ class _ArgumentParser(argparse.ArgumentParser):
         if command == "item" and parsed.item == "add" and len(extras) == 1 and not extras[0].startswith("-"):
             corrected = self._item_add_example(parsed, extras[0])
             if corrected is not None:
-                message += "\ncorrected example: " + _command_example(corrected)
+                message += "\ncorrected example: " + self._command_example(corrected)
         elif command:
             message += self._command_parsers[command]._flag_hints(extras)
         else:
@@ -404,7 +404,7 @@ class _ArgumentParser(argparse.ArgumentParser):
             if unknown:
                 message += "\nunrecognized arguments: " + " ".join(unknown) + self._flag_hints(unknown)
         if getattr(self, "_command", None) in ("pause", "resume"):
-            message += "\naction: " + _command_example([self._command, "--help"])
+            message += "\naction: " + self._command_example([self._command, "--help"])
         super().error(message)
 
     def _flag_hints(self, tokens):
@@ -423,7 +423,7 @@ class _ArgumentParser(argparse.ArgumentParser):
                 hints.append(f"unknown flag {flag!r}; did you mean {matches[0]!r}?")
             else:
                 command = [self._command] if hasattr(self, "_command") else []
-                hints.append(f"see {_command_example([*command, '--help'])} for supported flags")
+                hints.append(f"see {self._command_example([*command, '--help'])} for supported flags")
         return "".join("\n" + hint for hint in dict.fromkeys(hints))
 
 
@@ -459,11 +459,13 @@ class _LazyCommands(argparse._SubParsersAction):
         super().__call__(parser, namespace, values, option_string)
 
 
-def build_parser(core=None, *, lazy=False):
+def build_parser(core=None, *, lazy=False, prog=None):
     ap = _ArgumentParser(
         description=CLI_DESCRIPTION,
+        prog=prog,
         formatter_class=_ArgumentHelp,
     )
+    ap._invocation = prog or sys.argv[0]
     ap._core = core
     ap.add_argument("--harness", dest="current_harness", help=argparse.SUPPRESS)
     sub = ap.add_subparsers(dest="cmd", required=True, metavar="<command>", action=_LazyCommands)
@@ -542,7 +544,7 @@ def _build_command(ap, sub, n, core):
         p.add_argument("--limit", type=structured.parse_limit, metavar="BYTES",
                        help=f"JSON byte budget (default: {structured.DEFAULT_LIMIT})" if n == "board" else argparse.SUPPRESS)
         if n == "board":
-            p.add_argument("--cursor", type=structured.parse_cursor, help="resume JSON plan pagination")
+            p.add_argument("--cursor", type=structured.parse_cursor, help="resume with next_cursor from the previous board JSON page (plans are under data)")
             p.add_argument("--exceptions", action="store_true", help="show only plans with exceptions in JSON")
     p.add_argument("--idempotency-key", metavar="KEY", default=argparse.SUPPRESS,
                    help=argparse.SUPPRESS)  # Keep existing compact help output.
