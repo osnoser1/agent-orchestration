@@ -420,9 +420,9 @@ def _plan_and_snapshot_options(core, n, p):
                        "current harness discovery (provider:model pairs or @file)")
     if n == "board":
         p.add_argument("--plans-dir", metavar="DIR", help="plan files (default: plans/ next to assets.yaml)")
-        p.add_argument("--json", action="store_true", help="one JSON document for a dashboard, every row")
+        p.add_argument("--json", action="store_true", help="one budgeted JSON page for a dashboard")
         p.add_argument("--publish", metavar="FILE", help="atomically write the JSON board to a local file")
-        p.add_argument("--repo", metavar="DIR", help="repository policy to use for the board")
+        p.add_argument("--repo", metavar="DIR", help="checkout policy, or OWNER/REPO filter with --json (use --repo-dir for a checkout)")
         p.add_argument("--reconcile", action="store_true", help="check refs against the forge")
         p.add_argument("--forge-repo", metavar="OWNER/REPO", help="reconcile issues and signature markers in this repository")
         p.add_argument("--ledger", metavar="FILE", help="use a local decision ledger")

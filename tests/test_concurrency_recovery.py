@@ -162,7 +162,7 @@ class TestConcurrencyRecovery(unittest.TestCase):
         self.kill_at_boundary(paused_replace)
         self.assertEqual(self.fixture.plan.read_text(encoding="utf-8"), PLAN)
         self.fixture.cli("item", self.fixture.plan, "Recovered", "--new")
-        self.assertEqual({item["item"] for item in self.fixture.board()["plans"][0]["items"]},
+        self.assertEqual({item["item"] for item in self.fixture.board_plans()[0]["items"]},
                          {"Seed item", "Recovered"})
 
     def test_stale_cache_replace_recovers_from_the_canonical_ledger(self):
@@ -230,7 +230,7 @@ class TestConcurrencyRecovery(unittest.TestCase):
                 if resource == "ledger":
                     self.assertEqual((first, second, self.refs()), (True, False, ["shared"]))
                 elif resource == "plan":
-                    items = self.fixture.board()["plans"][0]["items"]
+                    items = self.fixture.board_plans()[0]["items"]
                     self.assertCountEqual([item["item"] for item in items], ["Seed item", "first", "second"])
                 else:
                     assets = orch.load_yaml(self.fixture.assets.read_text(encoding="utf-8"))

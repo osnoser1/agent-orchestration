@@ -1,5 +1,6 @@
 """Decision ledger rows, storage, and redaction."""
 
+import errno
 import glob
 import json
 import os
@@ -56,24 +57,33 @@ def def_ledger(core, assets_path=None):
 
 
 @contextmanager
-def _file_lock(path):
+def _file_lock(path, *, blocking=True):
     # A process exit releases the OS lock, including when an atomic replace fails.
     while True:
         with open(path, "a+b") as lock:
-            if os.name == "nt":
-                import msvcrt
-                lock.seek(0)
-                msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    lock.seek(0)
+                    mode = msvcrt.LK_LOCK if blocking else msvcrt.LK_NBLCK
+                    msvcrt.locking(lock.fileno(), mode, 1)
+                else:
+                    import fcntl
+                    mode = fcntl.LOCK_EX if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB
+                    fcntl.flock(lock.fileno(), mode)
+            except OSError as exc:
+                if blocking or exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                    raise
+                yield False
+                return
+            if os.name != "nt":
                 # A closed tick can retire the POSIX lock while a caller is waiting on its inode.
                 try:
                     if not os.path.samestat(os.fstat(lock.fileno()), os.stat(path)):
                         continue
                 except FileNotFoundError:
                     continue
-            yield
+            yield None if blocking else True
             return
 
 

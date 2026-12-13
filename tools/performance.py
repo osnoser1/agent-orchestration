@@ -290,6 +290,29 @@ def rerun_action(out, prefix, command):
         out(f"{prefix} and run the command above")
 
 
+def _hook_budget(root, out):
+    # Calibrate both subprocesses in the same session. Allow 2 ms for CI scheduling noise.
+    commands = ([sys.executable, "-S", "-c", "pass"], [sys.executable, "-S", str(root / ENTRY), "hook", "probe"])
+    with tempfile.TemporaryDirectory(prefix="ao-perf-hook-") as home:
+        env = {"HOME": home, "USERPROFILE": home, "XDG_CONFIG_HOME": home, "LANG": "C.UTF-8"}
+        for _ in range(2):
+            samples = ([], [])
+            for index in range(12):
+                for slot in (0, 1) if index % 2 == 0 else (1, 0):
+                    start = perf_counter()
+                    subprocess.run(commands[slot], input=b"{}", cwd=home, env=env,
+                                   capture_output=True, check=True, timeout=5)
+                    if index:
+                        samples[slot].append((perf_counter() - start) * 1000)
+            floor, hook = map(statistics.median, samples)
+            if hook <= 3 * floor + 2:
+                break
+    failed = hook > 3 * floor + 2
+    out(f"hook probe: {hook:.1f} ms (Python -S floor {floor:.1f} ms, limit {3 * floor + 2:.1f} ms) "
+        f"{'FAIL' if failed else 'ok'}")
+    return failed
+
+
 def run(args, out, *, benchmark=measure, suite=None):
     try:
         if args.base is not None and (args.suite or args.record_baseline):
@@ -341,6 +364,8 @@ def run(args, out, *, benchmark=measure, suite=None):
             measured, _ = benchmark(root, args.runs)
             source = "baseline file"
         failed = compare(measured, baseline, args.tolerance_percent, args.absolute_ms, out, noise=args.noise_ms)
+        if benchmark is measure:
+            failed |= _hook_budget(root, out)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         out(f"error: perf: {str(exc).splitlines()[0][:250]}")
         prefix = "error: 1 problem(s); action: correct the benchmark inputs"

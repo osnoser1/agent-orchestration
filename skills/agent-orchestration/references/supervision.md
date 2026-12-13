@@ -152,6 +152,10 @@ Rebalance ranks pools without task context or history and skips threads covered 
 
 *Done when*: each claimed all-plans block reaches its recipient. For a single plan, each crossing wakes or recovers its orchestrator once, and closure or the quiet limit removes its schedule.
 
+### Board JSON
+
+Run `orch.py board --json` across repositories. Add `--repo OWNER/REPO` for one repository and `--exceptions` for exception-only reads. Read `data.plans` on each page (16 KB by default). Repeat with the same filters and `--cursor <next_cursor>` until `next_cursor` is null or absent. On a stale-cursor error, restart the scan without `--cursor`.
+
 ## Failure-mode retries
 
 Run `python3 scripts/orch.py failure "<error text>" --ref <item> --role <worker role> --repo <item checkout>` and follow its `action:` line. A provider refusal takes precedence over an overlapping known infrastructure signature. Run `orch.py log` with the printed `log:` flags to keep the completion tied to the same repo, item, and role. Use a short item label for `--ref`.

@@ -116,7 +116,7 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
         result = run_cli(SKILL / "scripts/orch.py", "board", "--json", "--plans-dir", str(plans),
                          cwd=self.root, env=self.env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        board = json.loads(result.stdout)
+        board = json.loads(result.stdout)["data"]
         self.assertEqual(board["plans"][0]["threads"][0]["surface_rule"], "phases")
 
     def test_review_help_and_errors_share_finding_classes(self):

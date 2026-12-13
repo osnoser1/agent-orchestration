@@ -110,8 +110,22 @@ class Fixture:
             raise RuntimeError(f"{args[0]} exited {rc}: {out}")
         return out
 
-    def board(self):
-        return json.loads(self.cli("board", "--json", "--full"))
+    def board_plans(self, *args):
+        plans, cursors = [], set()
+        continuation = ()
+        while True:
+            page = json.loads(self.cli("board", "--json", "--full", "--fields", "plans", *args, *continuation))
+            rows = page["data"]["plans"]
+            if any(plan.get("omitted") for plan in rows):
+                raise AssertionError("fixture plan exceeds the board limit")
+            plans.extend(rows)
+            cursor = page["next_cursor"]
+            if cursor is None:
+                return plans
+            if cursor in cursors:
+                raise AssertionError(f"board repeated cursor {cursor}")
+            cursors.add(cursor)
+            continuation = ("--cursor", cursor)
 
     def ranking(self, compare=False):
         history = orch._sibling_module("orch_selection_history")

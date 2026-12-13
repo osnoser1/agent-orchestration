@@ -117,9 +117,9 @@ class PlanItems(PlanItemsFixture, unittest.TestCase):
             self.assertIn("dispatch already recorded", self.run_orch(*record, "--thread-harness", tag))
         self.assertEqual(self.board()["items"][0]["thread_harnesses"], {"worker-a": "t3", codex_id: "codex"})
         updated = json.loads(self.run_orch("item", "sample", item, "--replace-thread", "worker-a",
-                                          "--thread", "worker-b", "--thread-harness", "t3", "--json"))
+                                          "--thread", "worker-b", "--thread-harness", "t3", "--json"))["data"]
         self.assertEqual(updated["thread_harnesses"], {"worker-b": "t3", codex_id: "codex"})
-        updated = json.loads(self.run_orch("item", "sample", item, "--thread", "", "--json"))
+        updated = json.loads(self.run_orch("item", "sample", item, "--thread", "", "--json"))["data"]
         self.assertEqual(updated["threads"], [])
         self.assertNotIn("thread_harnesses", updated)
 
@@ -195,7 +195,7 @@ class PlanItems(PlanItemsFixture, unittest.TestCase):
         self.assertIn("action: no remaining work recorded", self.run_orch("item", "handoff", self.plan))
 
     def test_lost_response_replayed_then_visible_to_all_plans_tick(self):
-        first, second = [json.loads(self.run_orch("item", "sample", title, "--new", "--json"))["id"]
+        first, second = [json.loads(self.run_orch("item", "sample", title, "--new", "--json"))["data"]["id"]
                          for title in ("API", "UI")]
         prepare = ("item", "sample", first, "--dispatch", "implementation")
         key = self.run_orch(*prepare).splitlines()[0]
@@ -219,7 +219,7 @@ class PlanItems(PlanItemsFixture, unittest.TestCase):
         self.assertEqual(self.plan.read_bytes(), terminal)
 
     def test_closed_item_retires_orphan_dispatch_and_unblocks_handoff(self):
-        api, ui = [json.loads(self.run_orch("item", "sample", title, "--new", "--json"))["id"]
+        api, ui = [json.loads(self.run_orch("item", "sample", title, "--new", "--json"))["data"]["id"]
                    for title in ("API", "UI")]
         prepare = ("item", "sample", api, "--dispatch", "implementation")
         self.run_orch(*prepare)
@@ -236,7 +236,7 @@ class PlanItems(PlanItemsFixture, unittest.TestCase):
         self.assertIn("dispatch retired (item closed)", self.run_orch(*prepare))
 
     def test_abandon_dispatch_keeps_item_ready_for_a_new_step(self):
-        item = json.loads(self.run_orch("item", "sample", "API", "--new", "--json"))["id"]
+        item = json.loads(self.run_orch("item", "sample", "API", "--new", "--json"))["data"]["id"]
         prepare = ("item", "sample", item, "--dispatch", "before")
         original = self.run_orch(*prepare).splitlines()[0]
         for _ in range(2):
@@ -248,7 +248,7 @@ class PlanItems(PlanItemsFixture, unittest.TestCase):
         self.assertIn("dispatch with the printed request ID", new)
 
     def test_termination_between_plan_write_and_receipt_ack(self):
-        item = json.loads(self.run_orch("item", "sample", "API", "--new", "--json"))["id"]
+        item = json.loads(self.run_orch("item", "sample", "API", "--new", "--json"))["data"]["id"]
         prepare = ("item", "sample", item, "--dispatch", "implementation")
         self.run_orch(*prepare)
         receipt = self.plan.with_name(self.plan.name + ".dispatch.json")
@@ -262,17 +262,17 @@ class PlanItems(PlanItemsFixture, unittest.TestCase):
         self.assertIn("dispatch already recorded", self.run_orch(*prepare))
 
     def test_late_receipt_preserves_terminal_state(self):
-        item = json.loads(self.run_orch("item", "sample", "API", "--new", "--json"))["id"]
+        item = json.loads(self.run_orch("item", "sample", "API", "--new", "--json"))["data"]["id"]
         prepare = ("item", "sample", item, "--dispatch", "implementation")
         self.run_orch(*prepare)
         self.run_orch("item", "sample", item, "--state", "done")
         self.run_orch(*prepare, "--thread", "worker-api")
-        row = json.loads(self.run_orch("item", "sample", item, "--json"))
+        row = json.loads(self.run_orch("item", "sample", item, "--json"))["data"]
         self.assertEqual((row["state"], row["threads"]), ("done", ["worker-api"]))
 
     def test_completion_recovery_from_report_and_racing_tick(self):
-        api = json.loads(self.run_orch("item", "sample", "API", "--new", "--thread", "worker", "--state", "running", "--json"))["id"]
-        ui = json.loads(self.run_orch("item", "sample", "UI", "--new", "--after", api, "--json"))["id"]
+        api = json.loads(self.run_orch("item", "sample", "API", "--new", "--thread", "worker", "--state", "running", "--json"))["data"]["id"]
+        ui = json.loads(self.run_orch("item", "sample", "UI", "--new", "--after", api, "--json"))["data"]["id"]
         snapshot = self.plans / "sample.threads.json"
 
         def observe(*threads):
@@ -315,9 +315,9 @@ class PlanItems(PlanItemsFixture, unittest.TestCase):
         return path
 
     def test_lifecycle_terminal_notice_and_snapshot_share_event_and_successor_reservation(self):
-        item = json.loads(self.run_orch("item", "sample", "API", "--new", "--json"))["id"]
-        successor = json.loads(self.run_orch("item", "sample", "UI", "--new", "--after", item, "--json"))["id"]
-        unrelated = json.loads(self.run_orch("item", "sample", "Other", "--new", "--json"))["id"]
+        item = json.loads(self.run_orch("item", "sample", "API", "--new", "--json"))["data"]["id"]
+        successor = json.loads(self.run_orch("item", "sample", "UI", "--new", "--after", item, "--json"))["data"]["id"]
+        unrelated = json.loads(self.run_orch("item", "sample", "Other", "--new", "--json"))["data"]["id"]
         self.lifecycle_dispatch(item)
         native_event = {"item": item, "worker": "worker", "harness": "fixture",
                         "run_id": "run-1", "kind": "terminal", "state": "done"}
@@ -367,7 +367,7 @@ class PlanItems(PlanItemsFixture, unittest.TestCase):
         self.assertEqual(self.run_orch("tick", "--managed", managed_snapshot), "action: none\n")
 
     def test_lifecycle_dispatch_action_binds_the_verified_run(self):
-        item = json.loads(self.run_orch("item", "sample", "API", "--new", "--json"))["id"]
+        item = json.loads(self.run_orch("item", "sample", "API", "--new", "--json"))["data"]["id"]
         result = self.run_orch("item", "sample", item, "--dispatch", "implementation")
         command = shlex.split(result.splitlines()[-1].partition(", then run ")[2])
         self.assertIn("--worker-run=<run-id>", command)
@@ -386,7 +386,7 @@ class PlanItems(PlanItemsFixture, unittest.TestCase):
         self.assertIn("event: complete-", self.run_orch("item", "lifecycle", "sample", "--event-file", notice))
 
     def test_lifecycle_rejects_foreign_worker_harness_and_run(self):
-        item = json.loads(self.run_orch("item", "sample", "API", "--new", "--json"))["id"]
+        item = json.loads(self.run_orch("item", "sample", "API", "--new", "--json"))["data"]["id"]
         self.lifecycle_dispatch(item)
         self.lifecycle_dispatch(item, step="rerun", run="run-2")
         before = self.plan.read_bytes()
@@ -402,7 +402,7 @@ class PlanItems(PlanItemsFixture, unittest.TestCase):
 
     def test_lifecycle_milestone_during_dispatch_and_interrupted_delivery(self):
         self.plan.write_text(HEADER + "- Owner thread: owner\n")
-        item = json.loads(self.run_orch("item", "sample", "API", "--new", "--json"))["id"]
+        item = json.loads(self.run_orch("item", "sample", "API", "--new", "--json"))["data"]["id"]
         request = self.lifecycle_dispatch(item, run=None)
         args = ("item", "lifecycle", "sample", "--event-file")
         event = {"item": item, "worker": "worker", "harness": "fixture", "run_id": "run-1",
@@ -446,8 +446,8 @@ class PlanItems(PlanItemsFixture, unittest.TestCase):
         self.assertIn("action: silent", self.run_orch(*args, notice, "--repo", self.root))
 
     def test_lifecycle_interrupted_milestone_preserves_unrelated_edits_and_snapshot_progress(self):
-        first = json.loads(self.run_orch("item", "sample", "API", "--new", "--json"))["id"]
-        second = json.loads(self.run_orch("item", "sample", "UI", "--new", "--json"))["id"]
+        first = json.loads(self.run_orch("item", "sample", "API", "--new", "--json"))["data"]["id"]
+        second = json.loads(self.run_orch("item", "sample", "UI", "--new", "--json"))["data"]["id"]
         self.lifecycle_dispatch(first)
         self.lifecycle_dispatch(second, worker="worker-ui")
         event = {"item": first, "worker": "worker", "harness": "fixture", "run_id": "run-1",
@@ -480,11 +480,11 @@ class PlanItems(PlanItemsFixture, unittest.TestCase):
         self.assertIn("reconcile", out)
         self.assertIn("event: complete-", out)
         self.assertIn("demo/app#99", self.plan.read_text())
-        self.assertEqual(json.loads(self.run_orch("item", "sample", second, "--json"))["state"], "done")
+        self.assertEqual(json.loads(self.run_orch("item", "sample", second, "--json"))["data"]["state"], "done")
 
     def test_lifecycle_batch_receipt_uses_current_row_after_forge_lookup(self):
         self.plan.write_text("Repo: demo/app\n- Owner thread: owner\n" + HEADER)
-        item = json.loads(self.run_orch("item", "sample", "API", "--new", "--ref", "#4", "--json"))["id"]
+        item = json.loads(self.run_orch("item", "sample", "API", "--new", "--ref", "#4", "--json"))["data"]["id"]
         env, calls = self.fake_forge({"demo/app": {4: {"pullState": "MERGED"}, 5: {"pullState": "MERGED"}}})
         args = ("item", "sync", "sample", "--receipt")
         out = self.run_orch(*args, env=env)
@@ -517,8 +517,8 @@ print(json.dumps"""))
 
     def test_managed_tick_reports_stalled_pool_holder_with_ready_work_once(self):
         worker = json.loads(self.run_orch("item", "sample", "API", "--new", "--thread", "worker",
-                                         "--state", "running", "--json"))["id"]
-        queued = json.loads(self.run_orch("item", "sample", "UI", "--new", "--json"))["id"]
+                                         "--state", "running", "--json"))["data"]["id"]
+        queued = json.loads(self.run_orch("item", "sample", "UI", "--new", "--json"))["data"]["id"]
         result = self.run_orch("defer", "--ref", queued, "--plan", self.plan, "--complexity", "trivial",
                                "--risk", "low", "--available", "codex:gpt-6.2-sol", "--pool-busy", "codex=1",
                                "--pool-cap", "1")
@@ -540,8 +540,8 @@ print(json.dumps"""))
 
     def test_managed_tick_stops_after_closing_batch_with_orphan_dispatch(self):
         api = json.loads(self.run_orch("item", "sample", "API", "--new", "--thread", "worker",
-                                      "--state", "running", "--json"))["id"]
-        orphan = json.loads(self.run_orch("item", "sample", "UI", "--new", "--json"))["id"]
+                                      "--state", "running", "--json"))["data"]["id"]
+        orphan = json.loads(self.run_orch("item", "sample", "UI", "--new", "--json"))["data"]["id"]
         self.run_orch("item", "sample", orphan, "--dispatch", "implementation")
         receipt = self.plan.with_name(self.plan.name + ".dispatch.json")
         pending = receipt.read_bytes()
@@ -561,7 +561,7 @@ print(json.dumps"""))
             self.assertIn("stop supervision; all items closed", self.run_orch("tick", "--managed", snapshot))
 
     def test_completion_recovers_when_plan_write_preceded_ack(self):
-        item = json.loads(self.run_orch("item", "sample", "API", "--new", "--thread", "worker", "--state", "running", "--json"))["id"]
+        item = json.loads(self.run_orch("item", "sample", "API", "--new", "--thread", "worker", "--state", "running", "--json"))["data"]["id"]
         complete = ("item", "sample", item, "--complete-event", "run", "--thread", "worker", "--state", "done")
         self.run_orch(*complete)
         receipt = self.plan.with_name(self.plan.name + ".dispatch.json")
@@ -579,9 +579,9 @@ print(json.dumps"""))
         self.assertIn("stop supervision", self.run_orch("tick", "--managed", snapshot))
 
     def test_managed_defer_advances_independent_items_and_preserves_hold(self):
-        api, ui = [json.loads(self.run_orch("item", "sample", title, "--new", "--json"))["id"]
+        api, ui = [json.loads(self.run_orch("item", "sample", title, "--new", "--json"))["data"]["id"]
                    for title in ("API", "UI")]
-        dependent = json.loads(self.run_orch("item", "sample", "Later", "--new", "--after", api, "--json"))["id"]
+        dependent = json.loads(self.run_orch("item", "sample", "Later", "--new", "--after", api, "--json"))["data"]["id"]
         select_args = ("--ref", api, "--plan", self.plan)
         hold = self.run_orch("defer", *select_args, "--user-hold", "--needs", "T2", "--after", "2026-11-21T00:00:00Z")
         self.assertIn(f"hold {api} as the user asked", hold)
@@ -596,7 +596,7 @@ print(json.dumps"""))
         self.assertNotIn(f"ready: {api}", ready)
 
     def test_managed_stage_preserves_reset_and_advances_without_usage_for_other_item(self):
-        api, ui = [json.loads(self.run_orch("item", "sample", title, "--new", "--json"))["id"]
+        api, ui = [json.loads(self.run_orch("item", "sample", title, "--new", "--json"))["data"]["id"]
                    for title in ("API", "UI")]
         self.assets.write_text(
             "version: 1\nproviders:\n"
@@ -654,12 +654,12 @@ print(json.dumps"""))
         self.assertEqual(entry["threads"], [])
         out = self.run_orch("item", "sample", entry["id"], "--thread", "worker-a", "--thread", "worker-b",
                             "--thread", "worker-a", "--json")
-        self.assertEqual(json.loads(out)["threads"], ["worker-a", "worker-b"])
+        self.assertEqual(json.loads(out)["data"]["threads"], ["worker-a", "worker-b"])
         self.run_orch("item", "sample", entry["id"], "--note", "Keep both assignments")
         self.assertEqual(self.board()["items"][0]["threads"], ["worker-a", "worker-b"])
         original = self.plan.read_bytes()
         out = self.run_orch("item", "sample", entry["id"], "--json", now="2026-11-21T21:00:00Z")
-        self.assertEqual(json.loads(out)["threads"], ["worker-a", "worker-b"])
+        self.assertEqual(json.loads(out)["data"]["threads"], ["worker-a", "worker-b"])
         self.assertEqual(self.plan.read_bytes(), original)
         self.run_orch("item", "sample", entry["id"], "--thread", "")
         self.assertEqual(self.board()["items"][0]["threads"], [])
@@ -669,7 +669,7 @@ print(json.dumps"""))
         self.plan.write_text(HEADER + f"- Owner thread: {worker}\n", encoding="utf-8")
         result = self.run_orch("item", "sample", "Analyze changes", "--state", "in progress",
                                "--thread", worker, "--thread=-é", "--json")
-        entry = json.loads(result)
+        entry = json.loads(result)["data"]
         self.assertEqual(entry["threads"], [worker, "-é"])
 
         new = "worker@replacement"

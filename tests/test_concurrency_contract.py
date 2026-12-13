@@ -139,8 +139,9 @@ class TestConcurrencyContract(unittest.TestCase):
         self.assertCountEqual(recorded, [dict(row(ref), skill_version=version) for ref in expected_refs | {"shared"}])
         self.assertEqual([entry["run_key"] for entry in appended if entry["event"] == "usage"], ["shared-usage"])
         self.assertEqual(len(rows), scale * BASE_ROWS + writers + 2)
-        board = fixture.board()
-        self.assertEqual(Counter(item["item"] for item in board["plans"][0]["items"]),
+        # The weekly writers share one plan, which must fit as a complete row.
+        plans = fixture.board_plans("--limit", max(16_384, 512 * (writers + 1)))
+        self.assertEqual(Counter(item["item"] for item in plans[0]["items"]),
                          Counter(["Seed item", *(f"Writer {i}" for i in range(writers))]))
         self.assertIn("Keep this paragraph.", fixture.plan.read_text(encoding="utf-8"))
         assets = orch.load_yaml(fixture.assets.read_text(encoding="utf-8"))
@@ -179,7 +180,7 @@ class TestConcurrencyContract(unittest.TestCase):
                             plan.replace("| pending |", "| in progress |"), encoding="utf-8")
                         ledger.write(json.dumps({**row(f"retro-{index}", slug), "event": "friction",
                                                  "severity": "P2", "category": "navigation"}) + "\n")
-                self.assertEqual(Counter(plan["plan"] for plan in fixture.board()["plans"]),
+                self.assertEqual(Counter(plan["plan"] for plan in fixture.board_plans()),
                                  Counter(f"fixture-{i}" for i in range(count)))
                 self.assertIn(f"conversations: {count} no-thread", fixture.cli("tick", "--snapshot", snapshot))
                 self.assertIn("friction: 1 new row(s)", fixture.cli("retro-check", "--repo", f"fixture-{count - 1}"))
