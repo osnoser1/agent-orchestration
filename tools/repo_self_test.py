@@ -5,7 +5,8 @@ import os
 import shutil
 import tempfile
 from .repo_checks import cmd_check, run_checks
-from .repo_common import CHANGELOG_PATH, SKILL_PATH, capped, sh
+from .repo_common import CAP, CHANGELOG_PATH, SKILL_PATH, Report, capped, sh
+from .repo_lint import load_config
 from .repo_markdown import AGENTS_MAX_LINES, SKILL_WORD_BUDGET
 from .repo_pr import cmd_check_pr
 
@@ -262,6 +263,8 @@ def headroom_self_tests():
         ("untouched above threshold", 91, False, None, False),
         ("threshold equality stays silent", 90, True, None, False),
         ("configured threshold", 81, True, 80, True),
+        ("deleted file", 91, "deleted", None, False),
+        ("file outside globs", 91, "outside", None, False),
     ):
         with tempfile.TemporaryDirectory(prefix="repo-headroom-selftest-") as tmp:
             write_fixture(tmp)
@@ -269,10 +272,13 @@ def headroom_self_tests():
             if percent is not None:
                 config["headroom_percent"] = percent
             _write(tmp, "tools/lint-limits.json", json.dumps(config))
-            _write(tmp, "large.py", "# line\n" * initial)
+            rel = "large.txt" if changed == "outside" else "large.py"
+            _write(tmp, rel, "# line\n" * initial)
             _git_repo(tmp)
-            if changed:
-                _edit(tmp, "large.py", "# line", "# changed")
+            if changed == "deleted":
+                os.remove(os.path.join(tmp, rel))
+            elif changed:
+                _edit(tmp, rel, "# line", "# changed")
             lines = []
             rc = cmd_check(tmp, "HEAD", out=lines.append)
             warnings = [line for line in lines if line.startswith("warning: line-headroom:")]
@@ -280,6 +286,36 @@ def headroom_self_tests():
                       "split large.py by responsibility in a separate refactor PR before adding code")
             good = rc == 0 and warnings == ([wanted] if expected else []) and lines[-1].startswith("ok:")
             yield name, good, lines
+
+
+def invalid_headroom_self_tests():
+    for value in ("90", 101, True):
+        with tempfile.TemporaryDirectory(prefix="repo-invalid-headroom-") as tmp:
+            write_fixture(tmp)
+            config = {"limits": {"*.py": 100}, "baseline": {}, "aggregates": {}, "headroom_percent": value}
+            source = json.dumps(config)
+            _write(tmp, "tools/lint-limits.json", source)
+            _git_repo(tmp)
+            try:
+                load_config(source)
+                rejected = False
+            except ValueError as exc:
+                rejected = "headroom_percent" in str(exc)
+            lines = []
+            rc = cmd_check(tmp, "HEAD", out=lines.append)
+            warning = ("warning: line-headroom: cannot use tools/lint-limits.json: "
+                       "headroom_percent must be a number from 0 to 100; action: "
+                       "fix the reported entry in tools/lint-limits.json, then rerun python3 tools/repo.py check --base HEAD")
+            yield f"invalid headroom {value!r}", rejected and rc == 0 and warning in lines, lines
+
+
+def headroom_cap_self_test():
+    report = Report()
+    for index in range(CAP + 2):
+        report.warning("line-headroom", f"file-{index}: action: split file-{index}")
+    compact, full = report.render_compact(), report.render_compact(full=True)
+    good = len(compact) == CAP + 1 and compact[-1] == "… 2 more (rerun with --full)" and len(full) == CAP + 2
+    return "headroom warnings capped", good, compact
 
 
 def cmd_self_test(out=print, full=False):
@@ -330,7 +366,8 @@ def cmd_self_test(out=print, full=False):
             else:
                 failures += 1
                 failed.append("error: self-test: %s expected exit %d, got %d: %s" % (name, want, rc, lines[-1]))
-    for name, good, lines in headroom_self_tests():
+    extra_cases = (*headroom_self_tests(), *invalid_headroom_self_tests(), headroom_cap_self_test())
+    for name, good, lines in extra_cases:
         cases += 1
         if not good:
             failures += 1

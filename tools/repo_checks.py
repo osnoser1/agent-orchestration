@@ -1,9 +1,9 @@
 """Repository-wide validation and check output."""
 
 import ast
-import json
 import os
 import re
+import shlex
 from pathlib import Path
 from .repo_common import ORCH_SCRIPTS, REPO_ROOT, SKILL_PATH, Report, list_md, sh
 from .repo_markdown import (
@@ -22,7 +22,7 @@ from .repo_markdown import (
 )
 from .repo_added_comments import check_added_comments
 from .repo_hot_path import check_hot_path
-from .repo_lint import LIMITS, limits_for, line_count
+from .repo_lint import LIMITS, limits_for, line_count, load_config
 from .repo_versions import check_base, check_versions
 
 
@@ -69,12 +69,10 @@ def _cli_description(tree):
 def check_line_headroom(root, report, base, run):
     """Advise on changed files near their configured hard limit, without adding a gate."""
     try:
-        config = json.loads((Path(root) / LIMITS).read_text(encoding="utf-8"))
+        config = load_config((Path(root) / LIMITS).read_text(encoding="utf-8"))
         limits = config["limits"]
         percent = config.get("headroom_percent", 90)
-        if not isinstance(limits, dict) or type(percent) not in (int, float) or not 0 <= percent <= 100:
-            return
-        rc, merge_base = run(["git", "merge-base", base, "HEAD"], root)
+        rc, merge_base = run(["git", "merge-base", "--", base, "HEAD"], root)
         if rc:
             return
         rc, changed = run(["git", "diff", "--name-only", "--no-renames", "-z", merge_base.strip(), "--"], root)
@@ -95,8 +93,9 @@ def check_line_headroom(root, report, base, run):
             if count * 100 > limit * percent:
                 report.warning("line-headroom", f"{rel}: {count} lines, limit {limit}; action: "
                                f"split {rel} by responsibility in a separate refactor PR before adding code")
-    except (OSError, UnicodeDecodeError, ValueError, KeyError, TypeError):
-        return
+    except (OSError, UnicodeDecodeError, ValueError, KeyError, TypeError) as exc:
+        report.warning("line-headroom", f"cannot use {LIMITS}: {exc}; action: "
+                       f"fix the reported entry in {LIMITS}, then rerun python3 tools/repo.py check --base {shlex.quote(base)}")
 
 
 # ---------- check ----------
