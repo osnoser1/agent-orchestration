@@ -6,12 +6,9 @@ import json
 import os
 import re
 import select
-import signal
 import subprocess
 import tempfile
-import threading
 import time
-from contextlib import ExitStack
 from hashlib import sha256
 from typing import TYPE_CHECKING
 
@@ -341,10 +338,6 @@ def _finish_landing(core, a, prepared: LandingPreflight, repo, inputs, evidence,
     return 0
 
 
-def _check_exited(pid):
-    return os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
-
-
 def _read_check(fd, tail):
     chunk = os.read(fd, 65536)
     tail.extend(chunk)
@@ -353,24 +346,31 @@ def _read_check(fd, tail):
 
 
 def _capture_check(process, tail):
-    """Wait for exit without reaping the group leader. EOF only retires the pipe."""
+    """Read the bounded output until the check exits; EOF only retires the pipe.
+
+    A background process that keeps the pipe open therefore cannot delay the result.
+    """
     deadline = time.monotonic() + MERGED_RESULT_TIMEOUT
     fd = process.stdout.fileno()
     os.set_blocking(fd, False)
     reader = select.poll()
     reader.register(fd, select.POLLIN)
-    while not _check_exited(process.pid):
+    open_pipe = True
+    while process.poll() is None:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             return False
-        if reader.poll(min(50, remaining * 1000)) and not _read_check(fd, tail):
+        if not open_pipe:
+            time.sleep(min(0.05, remaining))
+        elif reader.poll(min(50, remaining * 1000)) and not _read_check(fd, tail):
             reader.unregister(fd)
+            open_pipe = False
     return True
 
 
 def _drain_check(fd, tail):
-    # The pipe is nonblocking. Even a writer outside the group gets at most
-    # 1 MiB or 50 ms of reads after the check stops.
+    # The pipe is nonblocking. A writer that outlives the check gets at most
+    # 1 MiB or 50 ms of reads, then EPIPE once the pipe is closed.
     deadline = time.monotonic() + 0.05
     for _ in range(16):
         if time.monotonic() >= deadline:
@@ -382,65 +382,22 @@ def _drain_check(fd, tail):
             break
 
 
-def _kill_check_group(pid):
-    try:
-        # An inherited SIGCHLD disposition can reap children independently.
-        _check_exited(pid)
-        os.killpg(pid, signal.SIGKILL)
-    except OSError:
-        # Also called from the signal handler, which must never unwind cleanup.
-        pass
-
-
-def _run_check(command, checkout, check_env, cleanup):
-    """Defer operator signals through process cleanup and removal of the checkout."""
-    # Workers cannot install signal handlers. Keep the operator's group there
-    # so a group interrupt still reaches the check, and never kill that group.
-    own_session = threading.current_thread() is threading.main_thread()
-    bound_pid = None
-    pending = None
-    previous = {}
-
-    def interrupted(signum, _frame):
-        nonlocal pending
-        pending = pending or signum
-        if bound_pid is not None:
-            _kill_check_group(bound_pid)
-
-    def restore():
-        for sig, handler in previous.items():
-            signal.signal(sig, handler)
-        if pending is not None:
-            signal.raise_signal(pending)
-
-    if own_session:
-        cleanup.callback(restore)
-        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-            if signal.getsignal(sig) is not signal.SIG_IGN:
-                previous[sig] = signal.signal(sig, interrupted)
-
+def _run_check(command, checkout, check_env):
+    """Run the check in the operator's process group, as before, so group signals reach it."""
     tail = bytearray()
     try:
         process = subprocess.Popen(command, cwd=checkout, env=check_env, stdin=subprocess.DEVNULL,
-                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=own_session)
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     except FileNotFoundError:
         return "command not found", tail
     with process.stdout:
         try:
-            bound_pid = process.pid
-            # A signal inside Popen could not kill the unbound check.
-            timed_out = pending is None and not _capture_check(process, tail)
+            timed_out = not _capture_check(process, tail)
         finally:
-            # Only this wait reaps the leader. Disarm the handler first and
-            # kill the group while the leader still reserves its PID.
-            bound_pid = None
-            if own_session:
-                _kill_check_group(process.pid)
-            else:
+            if process.poll() is None:
                 process.kill()
             code = process.wait()
-        if pending is None:
-            _drain_check(process.stdout.fileno(), tail)
+        _drain_check(process.stdout.fileno(), tail)
     cause = f"signal {-code}" if code < 0 else f"exit {code}"
     return "timeout" if timed_out else cause, tail.lstrip(bytes(range(0x80, 0xc0)))
 
@@ -449,7 +406,6 @@ def _merged_result_check(root, tip, head, command, extra_env=()):
     """Run the configured command against a clean materialization of the merged tree."""
     if not command:
         return False
-    cleanup = ExitStack()
     try:
         with tempfile.TemporaryDirectory(prefix="orch-merged-result-") as directory:
             env = {key: os.environ[key] for key in ("PATH", "LANG") if key in os.environ}
@@ -476,7 +432,7 @@ def _merged_result_check(root, tip, head, command, extra_env=()):
             check_env = {key: os.environ[key] for key in extra_env if key in os.environ}
             check_env.update(env)
             check_env.pop("GIT_INDEX_FILE", None)
-            cause, output = _run_check(command, checkout, check_env, cleanup)
+            cause, output = _run_check(command, checkout, check_env)
     except subprocess.TimeoutExpired:
         print("merged-result: timeout")
         return False
@@ -486,9 +442,6 @@ def _merged_result_check(root, tip, head, command, extra_env=()):
     except OSError:
         print("merged-result: command not found or could not run")
         return False
-    finally:
-        # Replay outside the check's exception handlers, even on spawn failure.
-        cleanup.close()
     if cause == "exit 0":
         return True
     for line in output.decode("utf-8", errors="replace").splitlines()[-3:]:

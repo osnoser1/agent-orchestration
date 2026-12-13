@@ -289,7 +289,11 @@ else:
             start = time.monotonic()
             ok = module._merged_result_check(str(self.checkout), self.base, self.head, [sys.executable, "-c", program])
             elapsed = time.monotonic() - start
-        self.assert_stopped(self.wait_for_pid(pidfile))
+        pid = self.wait_for_pid(pidfile)
+        if mode == "idle":
+            # As before this change, a descendant that neither writes nor exits outlives the check.
+            os.kill(pid, signal.SIGKILL)
+        self.assert_stopped(pid)
         self.assertLess(elapsed, 3)
         self.assertEqual(ok, not timeout, out.getvalue())
         if timeout:
@@ -301,11 +305,8 @@ else:
     def test_inherited_stdout_does_not_delay_success(self):
         self.background_check("idle")
 
-    def test_real_timeout_kills_grandchild(self):
+    def test_real_timeout_returns_promptly(self):
         self.background_check("idle", timeout=True)
-
-    def test_success_kills_background_file_writer_and_removes_tree(self):
-        self.background_check("files")
 
     def test_continuous_writer_after_success(self):
         self.background_check("stdout")
@@ -326,21 +327,13 @@ else:
             self.assertFalse(module._merged_result_check(str(self.checkout), self.base, self.head, command))
         self.assertEqual(out.getvalue(), "merged-result: timeout\n")
 
-    def test_group_leader_is_not_reaped_before_final_kill(self):
+    def test_check_stays_in_operator_process_group(self):
+        # Group signals from the operator's terminal or supervisor must still reach the check.
         module = self.load_preflight()
-        real_killpg = os.killpg
-        seen = []
-
-        def killpg(pid, sig):
-            seen.append(os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT))
-            real_killpg(pid, sig)
-
-        with patch.object(os, "killpg", killpg):
-            self.assertTrue(module._merged_result_check(str(self.checkout), self.base, self.head, ["true"]))
-        self.assertEqual(len(seen), 1)
-        self.assertEqual(seen[0].si_status, 0)
-        with self.assertRaises(ChildProcessError):
-            os.waitpid(seen[0].si_pid, os.WNOHANG)
+        marker = self.root / "pgid"
+        command = [sys.executable, "-c", f"import os; open({str(marker)!r}, 'w').write(str(os.getpgrp()))"]
+        self.assertTrue(module._merged_result_check(str(self.checkout), self.base, self.head, command))
+        self.assertEqual(int(marker.read_text()), os.getpgrp())
 
     def test_inherited_ignore_keeps_check_and_normal_action(self):
         command = [sys.executable, "-c", "import os,signal; "
@@ -356,39 +349,6 @@ else:
         self.assertTrue((self.root / "continued").exists())
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertRegex(result.stdout, r"(?m)^action: .*pass the receipt")
-
-    def operator(self, phase, sig, disposition="default"):
-        pidfile = self.root / "check.pid"
-        pidfile.unlink(missing_ok=True)
-        result = run_cli(Path(__file__).with_name("_landing_check_operator.py"), str(SKILL / "scripts"),
-                         str(self.checkout), self.base, self.head, phase, str(int(sig)), disposition,
-                         cwd=self.root, env=self.env, start_new_session=True, capture_output=True, text=True, timeout=10)
-        self.assert_stopped(self.wait_for_pid(pidfile))
-        self.assertEqual(result.returncode, -sig if disposition == "default" else 0, result.stdout + result.stderr)
-        self.assertEqual((self.root / "group").read_text(), str(phase.startswith("thread-")))
-        self.assertEqual(list(self.root.glob("orch-merged-result-*")), [])
-        return result.stdout
-
-    def test_default_signals_at_each_phase(self):
-        for phase in ("spawn", "bound", "waiting", "cleanup", "restored"):
-            for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-                with self.subTest(phase=phase, signal=sig):
-                    self.operator(phase, sig)
-
-    def test_default_int_handler_raises_keyboard_interrupt(self):
-        self.assertIn("KeyboardInterrupt", self.operator("spawn", signal.SIGINT, "keyboard"))
-
-    def test_custom_handler_receives_signal_after_restoration(self):
-        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-            with self.subTest(signal=sig):
-                self.operator("waiting", sig, "custom")
-
-    def test_off_main_thread_group_signal_reaches_check(self):
-        self.assertIn(f"merged-result: signal {int(signal.SIGTERM)}",
-                      self.operator("thread-signal", signal.SIGTERM, "custom"))
-
-    def test_off_main_thread_timeout_leaves_handlers_unchanged(self):
-        self.assertIn("merged-result: timeout", self.operator("thread-timeout", signal.SIGTERM, "custom"))
 
     def test_real_merge_conflict(self):
         module = self.load_preflight()
