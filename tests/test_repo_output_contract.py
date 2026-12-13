@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = str(Path(__file__).resolve().parents[1])
 if ROOT not in sys.path:
@@ -73,11 +74,44 @@ class RepoContract(unittest.TestCase):
                                            "expected one ## Not verified")),
         ]
 
-    def behaviour_runner(self, extra):
+    def behaviour_runner(self, extra, selected=None):
+        behaviour = self.repo.load_behaviour()
+        root = Path(REPO_ROOT)
+        cases = behaviour.load_cases(root)
+        workflows = behaviour.load_happy_paths(root)
+        counts = behaviour.happy_counts(workflows)
+        budgets = behaviour.load_budgets(root, counts.keys())
+        results = [(case["id"], "pass") for case in cases]
+        outcomes = [(name, count, budgets[name], None, False) for name, count in counts.items()]
+
+        if selected and selected[0] == "case":
+            case = next(case for case in cases if case["id"] == selected[1])
+            status = behaviour.replay_case(case, root / behaviour.SKILL_PATH,
+                                           root / behaviour.FIXTURES / "inputs", run_cli)
+            results = [(name, status if name == selected[1] else result) for name, result in results]
+        elif selected and selected[0] == "workflow":
+            workflow = next(item for item in workflows if selected[1] in item["steps"])
+            with patch.object(behaviour, "load_happy_paths", return_value=[workflow]), \
+                 patch.object(behaviour, "load_budgets", return_value=budgets):
+                actual = {row[0]: row for row in behaviour.replay_happy_paths(root, run_cli)}
+            self.assertEqual(set(actual), set(workflow["steps"]))
+            outcomes = [actual.get(row[0], row) for row in outcomes]
+
         lines = []
         args = self.repo.build_parser().parse_args(["behaviour", *extra])
-        rc = self.repo.cmd_behaviour(args, out=lines.append, cli=run_cli)
+        with patch.object(behaviour, "replay", return_value=results), \
+             patch.object(behaviour, "replay_happy_paths", return_value=outcomes), \
+             patch.object(self.repo, "load_behaviour", return_value=behaviour):
+            rc = self.repo.cmd_behaviour(args, out=lines.append, cli=run_cli)
         return rc, lines
+
+    def behaviour_case(self, selected=None):
+        behaviour = self.repo.load_behaviour()
+        happy_count = len(behaviour.happy_counts(behaviour.load_happy_paths(Path(REPO_ROOT))))
+        return Case(["behaviour"], 1, CHECK_FINAL,
+                    runner=lambda extra: self.behaviour_runner(extra, selected),
+                    shows=(f"{happy_count} happy-path budgets matched",),
+                    hides=("happy path: dispatch: 3/3",))
 
     def golden_diff_case(self, err=False):
         repo = self.repo
@@ -155,13 +189,19 @@ class RepoContract(unittest.TestCase):
         )
 
     def test_behaviour_contract(self):
-        behaviour = self.repo.load_behaviour()
-        happy_count = len(behaviour.happy_counts(behaviour.load_happy_paths(Path(REPO_ROOT))))
         self.assert_command_contract(
-            Case(["behaviour"], 1, CHECK_FINAL, runner=self.behaviour_runner,
-                 shows=(f"{happy_count} happy-path budgets matched",), hides=("happy path: dispatch: 3/3",)),
+            self.behaviour_case(),
             Case(["behaviour", "--live"], 1, CHECK_FINAL, rc=1, shows=("supply all live pins and limits",)),
         )
+
+    def test_behaviour_scenario_failure_names_case(self):
+        behaviour = self.repo.load_behaviour()
+        name = behaviour.load_cases(Path(REPO_ROOT))[0]["id"]
+        with patch.object(self.repo, "load_behaviour", return_value=behaviour), \
+             patch.object(behaviour, "replay_case", return_value="example failure"):
+            rc, lines = self.behaviour_runner([], ("case", name))
+        self.assertEqual(rc, 1)
+        self.assertIn(f"{name}: example failure", "\n".join(lines))
 
     def test_conformance_contract(self):
         self.assert_command_contract(
@@ -202,3 +242,20 @@ class RepoContract(unittest.TestCase):
     def test_help_is_short_and_has_an_example(self):
         sub = next(a for a in self.repo.build_parser()._actions if a.dest == "cmd")
         assert_help(self, REPO, sub.choices, "repo.py")
+
+
+def _behaviour_scenario_test(kind, name):
+    def test(self):
+        self.assert_command_contract(self.behaviour_case((kind, name)))
+    return test
+
+
+_fixture_root = Path(REPO_ROOT) / "tests/fixtures"
+for _path in sorted((_fixture_root / "behaviour").glob("*.json")):
+    _name = _path.stem
+    setattr(RepoContract, "test_behaviour_case_" + _name.replace("-", "_"),
+            _behaviour_scenario_test("case", _name))
+for _workflow in json.loads((_fixture_root / "happy-paths.json").read_text(encoding="utf-8"))["workflows"]:
+    _name = next(iter(_workflow["steps"]))
+    setattr(RepoContract, "test_behaviour_workflow_" + _name.replace("-", "_"),
+            _behaviour_scenario_test("workflow", _name))
