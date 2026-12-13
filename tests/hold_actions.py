@@ -17,6 +17,20 @@ def assert_hold_action(output, parser):
     if OWNER_ACTION.fullmatch(line):
         return
     action = line.removeprefix("action: ")
+    # Target setup must precede the retry; validate the final orch command separately.
+    if action == "run the setup command above, then the retry command above":
+        setup = next((row for row in output.splitlines() if row.startswith("setup: ")), "")
+        retry = next((row for row in output.splitlines() if row.startswith("retry: ")), "")
+        if " remote set-head " not in setup or not retry:
+            raise AssertionError(f"missing target setup or retry: {output}")
+        action = retry.removeprefix("retry: ")
+        line = "action: " + action
+    elif action.startswith("add an origin remote for the target repository and fetch its default branch, then "):
+        action = action.rsplit(", then ", 1)[1]
+        line = "action: " + action
+    elif " remote set-head " in action and " && orch.py land-check " in action:
+        action = action.rsplit(" && ", 1)[1]
+        line = "action: " + action
     if line != action and not re.search(r"[<>]|\$|\x60", action):
         try:
             args = shlex.split(action)

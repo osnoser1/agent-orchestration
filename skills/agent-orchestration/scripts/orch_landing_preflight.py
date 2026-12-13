@@ -349,8 +349,13 @@ def _merged_result_check(root, tip, head, command, extra_env=()):
             def git(*args):
                 return subprocess.run(["git", "-C", root, "--no-replace-objects", *args], env=env,
                                       capture_output=True, text=True, check=True, timeout=60)
-            tree = git("merge-tree", "--write-tree", tip, head).stdout.strip()
+            try:
+                tree = git("merge-tree", "--write-tree", tip, head).stdout.strip()
+            except subprocess.CalledProcessError as exc:
+                print("merged-result: conflict" if exc.returncode == 1 else f"merged-result: git exit {exc.returncode}")
+                return False
             if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", tree):
+                print("merged-result: invalid merge tree")
                 return False
             checkout = os.path.join(directory, "checkout")
             os.mkdir(checkout)
@@ -358,7 +363,29 @@ def _merged_result_check(root, tip, head, command, extra_env=()):
             git("checkout-index", "--all", "--prefix=" + checkout + "/")
             check_env = {key: os.environ[key] for key in extra_env if key in os.environ}
             check_env.update(env)
-            result = subprocess.run(command, cwd=checkout, env=check_env, timeout=300, check=False)
-            return result.returncode == 0
-    except (OSError, subprocess.SubprocessError):
+            check_env.pop("GIT_INDEX_FILE", None)
+            try:
+                result = subprocess.run(command, cwd=checkout, env=check_env, timeout=300, check=False,
+                                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                output = result.stdout
+                cause = f"signal {-result.returncode}" if result.returncode < 0 else f"exit {result.returncode}"
+                if result.returncode == 0:
+                    return True
+            except subprocess.TimeoutExpired as exc:
+                output, cause = exc.stdout or b"", "timeout"
+            except FileNotFoundError:
+                output, cause = b"", "command not found"
+            for line in output.decode("utf-8", errors="replace").splitlines()[-3:]:
+                safe = "".join(c if c.isprintable() else "?" for c in line)
+                print(f"merged-result: {safe[:200]}")
+            print(f"merged-result: {cause}")
+            return False
+    except subprocess.TimeoutExpired:
+        print("merged-result: timeout")
+        return False
+    except subprocess.CalledProcessError as exc:
+        print(f"merged-result: git exit {exc.returncode}")
+        return False
+    except OSError:
+        print("merged-result: command not found or could not run")
         return False

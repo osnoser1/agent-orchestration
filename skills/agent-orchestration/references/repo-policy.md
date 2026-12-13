@@ -44,6 +44,8 @@ Use one `- Key: value` bullet per field. Follow the [example](#example), then ru
 | `Retro lanes` | JSON object mapping repo-relative globs and optional `default` to `direct`, `reviewed-pr`, or `owner-decision` | See [retro policy](#retro-policy) for the minimum version, matching, and defaults. |
 | `Retro` | JSON object with `max_groups_per_day` (positive integer), `min_gap_hours` (nonnegative integer), `bypass_severity` (`critical`, `high`, `medium`, `low`, `off`), `cap_exempt_severity` (`off`, `critical`, `high`), `hold_dedupe_minutes` (nonnegative integer, default 60, zero disables cross-second dedupe), `gate_manual_clear_ratio` (0–1), and `gate_min_resolved` (positive integer), all optional | Configure the [retro loop](improvement.md#friction-and-the-retro-loop) and [gate friction](improvement.md#gate-friction). |
 
+**Adopt**: update agent-orchestration to v0.82.0 or later before adding `Merge-queue`, `Merged-result check`, or `Merged-result env`. Older installations reject these keys and hold receipt-backed landings.
+
 ### Repository path globs
 
 `High risk`, `Review-skip`, and `Retro lanes` match paths case-sensitively on every platform. Write normalized repo-relative patterns; a trailing `/` is supported. Avoid repeated separators, `.` path segments, and a leading `!`. Negated character classes (`[!…]`, `[^…]`) are rejected in these fields; list allowed characters instead. Run `orch.py policy --check` or `orch.py check` to validate these rules.
@@ -102,10 +104,10 @@ as the target. Run `git fetch` immediately before `land-check` in this mode. Pas
 identify the reviewed range. If the target is unknown, follow the printed remote setup command
 or use a forge adapter for the PR's exact target.
 
-The merged-result check has a 60-second timeout per Git command and a 300-second timeout for
-the configured command. It inherits `PATH` and `LANG` and uses temporary `HOME`, `TMPDIR`, and
-`GIT_INDEX_FILE` paths. `Merged-result env` adds explicitly named variables to the configured
-command only.
+The merged-result check runs PR code unsandboxed with the operator's permissions. It has a
+60-second timeout per Git command and a 300-second timeout for the configured command. It
+inherits `PATH` and `LANG` and uses temporary `HOME` and `TMPDIR` paths. `Merged-result env`
+adds explicitly named variables to the configured command only; `GIT_INDEX_FILE` is excluded.
 
 - **GitHub direct merge**: use `--adapter github` with an authenticated `gh`, a canonical
   `HOST/OWNER/REPO#NUMBER`, a branch that permits direct merge, and an effective review signal of `none`.
