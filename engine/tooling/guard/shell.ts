@@ -13,7 +13,8 @@ export function* commands(text: string): Generator<Command> {
     word = "";
     started = false;
   }
-  function readPrefix(c: string, i: number): number | undefined {
+  function readPrefix(c: string, index: number): number | undefined {
+    let i = index;
     if (!quote && c === "#" && !started) {
       const end = text.indexOf("\n", i);
       i = (end < 0 ? text.length : end) - 1;
@@ -40,7 +41,8 @@ export function* commands(text: string): Generator<Command> {
     }
     return undefined;
   }
-  function readWord(c: string, i: number): number {
+  function readWord(c: string, index: number): number {
+    let i = index;
     if (c === "\\" && quote !== "'") {
       const next = text[++i];
       if (next && next !== "\n") {
@@ -123,7 +125,13 @@ function endOfExpansion(text: string, start: number, tick: boolean) {
   return text.length;
 }
 
-function readHeredoc(text: string, position: number, delimiter: string, expandBody: boolean) {
+function readHeredoc(
+  text: string,
+  initialPosition: number,
+  delimiter: string,
+  expandBody: boolean,
+) {
+  let position = initialPosition;
   const start = position + 1;
   let end = position;
   let body = "";

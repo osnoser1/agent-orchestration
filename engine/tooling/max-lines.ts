@@ -16,7 +16,7 @@ function readBound(path: string) {
   };
 }
 
-export function checkSizes(root: string, write = false) {
+export function checkSizes(root: string, write = false): string[] {
   const warnings: string[] = [];
   const files = globSync("**/*.{ts,mts,cts,tsx,mjs}", {
     cwd: root,

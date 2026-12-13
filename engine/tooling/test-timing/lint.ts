@@ -38,18 +38,20 @@ if (files.length) {
   if (result.error) throw result.error;
   if (result.status !== 0) {
     process.stderr.write(result.stdout + result.stderr);
-    process.exit(result.status ?? 1);
+    process.exitCode = result.status ?? 1;
+  } else {
+    const { diagnostics } = JSON.parse(result.stdout);
+    for (const diagnostic of diagnostics) {
+      const line = diagnostic.labels?.[0]?.span?.line;
+      const rule = /^test-timing\(([^)]+)\)$/u.exec(diagnostic.code)?.[1];
+      const exemption = exemptions.find(
+        (item) => item.path === diagnostic.filename && item.line === line && item.rule === rule,
+      );
+      if (exemption) exemption.matched = true;
+      else
+        console.warn(`${diagnostic.filename}:${line}: ${diagnostic.code}: ${diagnostic.message}`);
+    }
+    for (const item of exemptions)
+      if (!item.matched) console.warn(`test-timing: Remove stale exemption ${item.fragment}.`);
   }
-  const { diagnostics } = JSON.parse(result.stdout);
-  for (const diagnostic of diagnostics) {
-    const line = diagnostic.labels?.[0]?.span?.line;
-    const rule = /^test-timing\(([^)]+)\)$/u.exec(diagnostic.code)?.[1];
-    const exemption = exemptions.find(
-      (item) => item.path === diagnostic.filename && item.line === line && item.rule === rule,
-    );
-    if (exemption) exemption.matched = true;
-    else console.warn(`${diagnostic.filename}:${line}: ${diagnostic.code}: ${diagnostic.message}`);
-  }
-  for (const item of exemptions)
-    if (!item.matched) console.warn(`test-timing: Remove stale exemption ${item.fragment}.`);
 }

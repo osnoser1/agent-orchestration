@@ -63,7 +63,8 @@ test('j', {skip: false, todo: false, only: false}, () => {});
     replay: Array<{ call: { source: string } }>;
     regression: { insert: { source: string } };
   };
-  add("behaviour-safe.test.ts", scenario.replay[0]!.call.source);
+  assert.ok(scenario.replay[0]);
+  add("behaviour-safe.test.ts", scenario.replay[0].call.source);
   add("behaviour-regression.test.ts", scenario.regression.insert.source);
   const result = spawnSync(
     process.execPath,

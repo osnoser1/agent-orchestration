@@ -13,7 +13,7 @@ export function checkRuntimePin(
   manifest: RuntimeManifest,
   runningVersion: string,
   workspace: string,
-) {
+): void {
   const major = /^([1-9]\d*)\.\d+\.\d+$/u.exec(pin)?.[1];
   assert.ok(major, ".nvmrc must contain an exact Node version");
   assert.deepEqual(
