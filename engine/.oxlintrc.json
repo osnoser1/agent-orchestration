@@ -12,5 +12,20 @@
     "import/no-cycle": "error",
     "unicorn/prefer-node-protocol": "error",
     "unicorn/prefer-string-replace-all": "error"
-  }
+  },
+  "jsPlugins": ["./tooling/regex-rule.mjs"],
+  "overrides": [
+    {
+      "files": ["src/**/*.ts"],
+      "rules": {
+        "parity/no-raw-regex": "error"
+      }
+    },
+    {
+      "files": ["src/parity/regex.ts"],
+      "rules": {
+        "parity/no-raw-regex": "off"
+      }
+    }
+  ]
 }
