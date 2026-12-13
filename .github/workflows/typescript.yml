@@ -31,10 +31,9 @@ jobs:
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
-      - name: Install pinned pnpm
-        run: |
-          version=$(node --print "require('./package.json').devEngines.packageManager.version")
-          npm install --global --no-audit --no-fund "@pnpm/exe@$version"
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: engine/package.json
       - run: bash ../scripts/worktree-setup.sh
       - run: pnpm check:runtime
       - run: pnpm format:check
