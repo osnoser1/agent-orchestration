@@ -296,6 +296,8 @@ def run_case(argv):
         env = {"HOME": os.path.join(tmp, "home"), "PATH": os.environ.get("PATH", ""), "NO_COLOR": "1",
                "AGENT_ORCHESTRATION_ASSETS": os.path.join(tmp, "quota.yaml"), "LANG": "C.UTF-8",
                "CLAUDE_CONFIG_DIR": os.path.join(tmp, "home", ".claude"), "CODEX_HOME": os.path.join(tmp, "home", ".codex")}
+        if argv[0] == "exhaust":
+            env["T3CODE_THREAD_ID"] = "golden-thread"
         if argv[:3] == ["usage", "--from", "claude"]:
             fixture = os.path.join(HERE, "fixtures", "conformance", "claude.json")
             projects = os.path.join(env["CLAUDE_CONFIG_DIR"], "projects", "example")

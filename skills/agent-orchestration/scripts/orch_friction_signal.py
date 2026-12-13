@@ -41,10 +41,11 @@ def gate_kind(gate, reason):
             return "hold"
 
 
-def distinct_occurrences(core, dated, repository):
+def distinct_occurrences(core, dated, repository, dedup_hours):
     latest, occurrences = {}, {}
     gate_kinds = {"hold", "rejection", "stop-and-redesign"}
-    for line, row, stamp in dated:
+    buckets = {}
+    for line, row, stamp in sorted(dated, key=lambda entry: (entry[2], entry[0])):
         signature = row.get("signature")
         if row["event"] != "friction" or not valid_signature(signature) or row.get("unlinked"):
             continue
@@ -63,7 +64,12 @@ def distinct_occurrences(core, dated, repository):
         else:
             occurrences[line] = None
             continue
-        key = signature, repository(row.get("repo")), identity
+        base = signature, repository(row.get("repo")), identity
+        bucket, start = buckets.get(base, (0, stamp))
+        if (stamp - start).total_seconds() >= dedup_hours * 3600:
+            bucket, start = bucket + 1, stamp
+        buckets[base] = bucket, start
+        key = base, bucket
         occurrences[line] = key
         latest[key] = max(latest.get(key, (stamp, line)), (stamp, line))
     if not occurrences:

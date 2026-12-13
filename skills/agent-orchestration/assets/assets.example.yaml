@@ -186,6 +186,7 @@ preferences:
   report_acks: false
   backlog:
     auto_signal_threshold: 2
+    signal_dedup_hours: 24
     blocking_window_days: 7
     half_life_days: 7
     weights: {recurrence: 3, blocking: 4, severity: 2, reach: 1}

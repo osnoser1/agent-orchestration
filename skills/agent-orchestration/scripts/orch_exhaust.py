@@ -1,6 +1,6 @@
 """Record quota exhaustion and route the next action."""
 
-import argparse, os, re
+import argparse, os, re, uuid
 from datetime import timedelta
 
 
@@ -37,7 +37,7 @@ def _exhaust_next_action(core, a, ap, scoped=False, capacity=False):
     avail = core._opt_str(a, "available")
     role = core._opt_str(a, "role")
     impl = core._opt_str(a, "implementer")
-    has_sel = any((comp, risk, coord is not None, avail, role, impl, core._opt_bool(a, "ui"), core._opt_str(a, "below_tier"), core._opt_str(a, "ref")))
+    has_sel = any((comp, risk, coord is not None, avail, role, impl, core._opt_bool(a, "ui"), core._opt_str(a, "below_tier")))
 
     assets = core._assets_at(ap)
     p, _, _ = core.provider_state(assets, a.provider, core.get_now(core._opt_str(a, "now")))
@@ -137,7 +137,7 @@ def _validate_exhaust(core, a):
     avail = core._opt_str(a, "available")
     role = core._opt_str(a, "role")
     impl = core._opt_str(a, "implementer")
-    extra_sel = any((core._opt_bool(a, "ui"), core._opt_str(a, "below_tier"), core._opt_str(a, "ref")))
+    extra_sel = any((core._opt_bool(a, "ui"), core._opt_str(a, "below_tier")))
     has_sel = any((comp, risk, coord is not None, avail, role, impl)) or extra_sel
     if core._opt_str(a, "schedule") and not is_self:
         print("error: --schedule only applies with --self (the orchestrator's own supervision schedule)")
@@ -196,13 +196,15 @@ def _exhaust_signal(core, a, assets, now, kind, scope):
     repo = core._log_repo(a, core._repo_aliases(assets))
     pool = core._pool_id(assets, a.provider)
     return friction.signal(core, "exhaust", (kind, pool, scope), now.isoformat(timespec="seconds"),
-                           repo=repo, ref=core._opt_str(a, "ref"), run_id=core._opt_str(a, "run_id"))
+                           repo=repo, ref=core._opt_str(a, "ref"), run_id=core._opt_str(a, "signal_run_id") or core._opt_str(a, "run_id"))
 
 
 def _quota_action(core, a, ap, assets, now, scope=None):
     friction = core._sibling_module("orch_friction_signal")
     path = core._opt_str(a, "ledger") or core.def_ledger(ap)
     friction.append_signal(core, path, _exhaust_signal(core, a, assets, now, "quota", scope or "provider"))
+    if core._opt_bool(a, "generated_signal_id"):
+        print(f"run-id: {a.signal_run_id}")
     return _exhaust_next_action(core, a, ap, scoped=bool(scope))
 
 
@@ -291,6 +293,13 @@ def exhaust(core, a):
     if (invalid := _validate_exhaust(core, a)) is not None:
         return invalid
 
+    if not core._opt_str(a, "run_id"):
+        thread = os.environ.get("T3CODE_THREAD_ID") or os.environ.get("CODEX_THREAD_ID")
+        a.signal_run_id = thread.strip() if thread and thread.strip() else uuid.uuid4().hex
+        a.generated_signal_id = not thread or not thread.strip()
+    if (core._opt_bool(a, "is_self") or core._opt_bool(a, "self")) and not core._opt_str(a, "ref"):
+        a.ref = f"orchestrator-self-{core._opt_str(a, 'run_id') or a.signal_run_id}"
+
     now = core.get_now(core._opt_str(a, "now"))
     ap = core._opt_str(a, "assets") or core.def_assets()
     assets = core._assets_at(ap)
@@ -322,6 +331,8 @@ def exhaust(core, a):
             core._action(f"restore access to the ledger at {path} and rerun exhaust")
             return 1
         print(f"{a.provider} ({mid}): capacity backoff until {until.isoformat(timespec='seconds')}")
+        if core._opt_bool(a, "generated_signal_id"):
+            print(f"run-id: {a.signal_run_id}")
         return _exhaust_next_action(core, a, ap, scoped=True, capacity=True)
     relative = core._relative_reset(a.message, now)
     t = relative or core._absolute_reset(a.message, now, time_zone=core._preference(assets, "quota_reset_timezone"))
