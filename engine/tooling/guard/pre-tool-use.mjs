@@ -1,3 +1,4 @@
+// Keep this entry as JavaScript: TypeScript stripping starts before the compile cache.
 import { readFileSync } from "node:fs";
 import { enableCompileCache } from "node:module";
 import { homedir } from "node:os";

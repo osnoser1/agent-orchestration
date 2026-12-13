@@ -121,7 +121,7 @@ void test("exemptions suppress only matching findings and warn when invalid or s
   writeFileSync(join(fragments, "valid.json"), JSON.stringify(item));
   writeFileSync(join(fragments, "stale.json"), JSON.stringify({ ...item, line: 2 }));
   writeFileSync(join(fragments, "invalid.json"), "{}");
-  const result = spawnSync(process.execPath, ["tooling/test-timing/lint.mjs"], {
+  const result = spawnSync(process.execPath, ["tooling/test-timing/lint.ts"], {
     cwd: engine,
     encoding: "utf8",
   });
