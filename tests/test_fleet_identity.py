@@ -151,6 +151,7 @@ class FleetIdentity(unittest.TestCase):
                 self.assertIn('warning:', warning[0])
                 self.assertIn(str(identity), warning[0])
                 self.assertIn('mv ', warning[0])
+                self.assertIn('export AO_HOST_ID=', warning[0])
 
     def test_duplicate_key_emits_warning(self):
         import contextlib

@@ -271,7 +271,8 @@ class JsonlStore(StorageBackend):
                 _HOST_WARNED.add(path)
                 source, backup = shlex.quote(path), shlex.quote(path + ".invalid")
                 print(f"warning: host identity unavailable at {path}; restore access or move the invalid "
-                      f"file aside with mv -- {source} {backup}, then retry", file=sys.stderr)
+                      f"file aside with mv -- {source} {backup}; or set an override with "
+                      "export AO_HOST_ID=\"$(python3 -c 'import uuid; print(uuid.uuid4().hex)')\"", file=sys.stderr)
             return None
 
     def _read_host_id(self):
