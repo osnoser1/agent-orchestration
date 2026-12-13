@@ -125,7 +125,7 @@ def classify_unmet_preference(core, catalog, assets, available, need, floor, now
         allowed, emerg = core._emergency_access(catalog, assets, m, prov, now)
         if not allowed or m.get("rating") == "unrated":
             continue
-        if not _model_matches_need(core=core, m=m, need=need):
+        if not _model_matches_need(core=core, m=m, need=need, emerg=_instance_blocked(core, p, {"max", "ultra"})):
             continue
         if best_effort(core, m, floor, _instance_blocked(core, p, emerg)) is None:
             continue
@@ -195,7 +195,7 @@ def exhausted_tier_candidates(
         policy = core.model_policy(p, mid, m)
         pol_rank = core.POLICY.get(policy, 2)
         ui_rank = (0 if "ui-ux-review" in (m.get("strengths") or []) else 1) if ui_primary else 0
-        fam_rank = (0 if _model_matches_need(core=core, m=m, need=pref_fam) else 1) if pref_fam else 0
+        fam_rank = (0 if _model_matches_need(core=core, m=m, need=pref_fam, emerg=_instance_blocked(core, p, {"max", "ultra"})) else 1) if pref_fam else 0
         key = (
             reset_ts,
             ui_rank,
@@ -369,7 +369,7 @@ def _candidate_offers(
         if offer is None:
             continue
         m = offer.model
-        if ("efforts" in offer.pool and task_floor is not None and floor < task_floor
+        if (fixed_effort is None and "efforts" in offer.pool and task_floor is not None and floor < task_floor
                 and best_effort(core, m, task_floor, offer.blocked_efforts, max_effort=max_effort) is None
                 and best_effort(core, m, task_floor,
                                 core._emergency_access(catalog, assets, m, prov, now)[1],
@@ -406,7 +406,7 @@ def _candidate_offers(
         pace_note = pace if pace_penalty and offer.status != "low" else None
         if note := pace_note or (pace_missing if core._FULL else None):
             notes.append(f"{pair}: {note}")
-        top = top_effort(core, m, offer.blocked_efforts, max_effort=max_effort) or be
+        top = be if fixed_effort is not None else top_effort(core, m, offer.blocked_efforts, max_effort=max_effort) or be
         nxt = core.candidate_next_reset(offer.pool, offer.group, now)
         advisories = []
         service_tier, multiplier = core._service_tier(catalog, assets, prov, now, m, advisories)

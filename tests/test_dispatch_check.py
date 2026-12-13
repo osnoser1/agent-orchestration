@@ -310,7 +310,7 @@ class DispatchCheckTests(unittest.TestCase):
 
     def test_resumed_thread_reconfigures_in_place_with_active_selection(self):
         raw = {"threadId": "thread-a", "modelSelection": {"instanceId": "codex", "model": MODEL,
-               "options": {"reasoningEffort": "xhigh", "serviceTier": "default"}}}
+               "options": {"reasoningEffort": "medium", "serviceTier": "default"}}}
         args = ("--harness", "t3", "dispatch-check", "--resumed", "--ref", "item-a",
                 "--expected", f"codex:{MODEL}@high", "--observed", "-")
         out = self.cli(*args, data=raw, want=3)

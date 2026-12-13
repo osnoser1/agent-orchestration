@@ -299,14 +299,11 @@ def _dispatch_result(core, *, a, ap, assets, now, check, ref, request=None, repo
         recorded = False
     if result == "mismatch":
         decision = recovery
-        if gate_inputs.get("effort_edit"):
-            if core._opt_bool(a, "resumed"):
-                decision = gate_inputs["effort_edit"]
-            else:
-                stop = recovery or "stop the worker using the harness cancellation control"
-                remove = ("remove the stopped assignment from the item (see supervision.md#confirm-stop-before-replacement); "
-                          if request else "")
-                decision = f"{stop}; confirm it stopped; {remove}{gate_inputs['effort_edit']}"
+        if gate_inputs.get("effort_edit") and not core._opt_bool(a, "resumed"):
+            stop = recovery or "stop the worker using the harness cancellation control"
+            remove = ("remove the stopped assignment from the item (see supervision.md#confirm-stop-before-replacement); "
+                      if request else "")
+            decision = f"{stop}; confirm it stopped; {remove}{gate_inputs['effort_edit']}"
             return 3, decision if recorded else f"{decision}; {retry}"
         if not core._opt_bool(a, "resumed"):
             stop = recovery or "stop the worker using the harness cancellation control"
