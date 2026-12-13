@@ -68,6 +68,9 @@ class Report:
     def error(self, rule, msg):
         self.lines.append(("error", "%s: %s" % (rule, msg)))
 
+    def warning(self, rule, msg):
+        self.lines.append(("warning", "%s: %s" % (rule, msg)))
+
     def note(self, msg, brief=False, compact=False):
         self.lines.append(("note", msg))
         if brief:
@@ -83,12 +86,13 @@ class Report:
         return ["%s: %s" % (k, t) for k, t in self.lines]
 
     def render_compact(self, full=False):
-        """Error lines grouped and capped per rule, plus notes selected for compact output."""
+        """Group and cap error and warning lines per rule, plus selected notes."""
         if full:
             return self.render()
         groups = {}
-        for t in self.errors:
-            groups.setdefault(t.split(":", 1)[0], []).append("error: " + t)
+        for kind, text in self.lines:
+            if kind in {"error", "warning"}:
+                groups.setdefault((kind, text.split(":", 1)[0]), []).append(kind + ": " + text)
         return [line for lines in groups.values() for line in capped(lines, False)] + self.compact_notes
 
     def closing(self, command="check"):

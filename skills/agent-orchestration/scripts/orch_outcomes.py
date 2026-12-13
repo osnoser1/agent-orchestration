@@ -386,7 +386,7 @@ def _blocking(row, classes):
 def _implementation_rounds(reviews):
     rounds = {}
     for number, (_, row) in enumerate(reviews):
-        if row.get("scope") not in ("range-diff", "merge-resolution"):
+        if row.get("scope") not in ("range-diff", "merge-resolution") and row.get("full_rebase") is not True:
             rounds.setdefault(_text(row, "head") or number, []).append(row)
     return list(rounds.values())
 

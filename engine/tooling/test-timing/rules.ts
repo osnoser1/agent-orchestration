@@ -1,4 +1,6 @@
-function threshold(key, fallback) {
+import { definePlugin, defineRule, type Context, type ESTree, type Visitor } from "@oxlint/plugins";
+
+function threshold(key: string, fallback: number) {
   if (process.env[key] === undefined) return fallback;
   const value = Number(process.env[key]);
   if (Number.isFinite(value) && value > 0) return value;
@@ -7,18 +9,24 @@ function threshold(key, fallback) {
 }
 const shortTimeout = threshold("AO_TEST_MIN_TIMEOUT_MS", 5000);
 const longSleep = threshold("AO_TEST_MAX_FIXED_SLEEP_MS", 1000);
-const name = (node) =>
-  node?.type === "Identifier" ? node.name : node?.type === "Literal" ? node.value : undefined;
-const member = (node, property) =>
+const name = (node: ESTree.Node | undefined): string =>
+  node?.type === "Identifier"
+    ? node.name
+    : node?.type === "Literal" && typeof node.value === "string"
+      ? node.value
+      : "";
+const member = (node: ESTree.Node | undefined, property: string) =>
   node?.type === "MemberExpression" && name(node.property) === property;
-const duration = (node) =>
+const duration = (node: ESTree.Node | undefined): number | undefined =>
   node?.type === "Literal" && typeof node.value === "number" ? node.value : undefined;
-const report = (context, node, text) => context.report({ node, message: text });
-const isTest = (filename) => /\.test\.[cm]?[jt]s$/u.test(filename);
-const isProcess = (filename) => /\.process\.test\.[cm]?[jt]s$/u.test(filename);
-const contains = (node, predicate) => {
+const report = (context: Context, node: ESTree.Node, text: string) =>
+  context.report({ node, message: text });
+const isTest = (filename: string) => /\.test\.[cm]?[jt]s$/u.test(filename);
+const isProcess = (filename: string) => /\.process\.test\.[cm]?[jt]s$/u.test(filename);
+const contains = (node: unknown, predicate: (node: ESTree.Node) => boolean): boolean => {
   if (!node || typeof node !== "object") return false;
-  if (predicate(node)) return true;
+  if ("type" in node && typeof node.type === "string" && predicate(node as ESTree.Node))
+    return true;
   return Object.entries(node).some(
     ([key, value]) =>
       key !== "parent" &&
@@ -27,18 +35,33 @@ const contains = (node, predicate) => {
         : contains(value, predicate)),
   );
 };
-const called = (node, names) =>
+const called = (node: ESTree.Node | undefined, names: string[]) =>
   node?.type === "CallExpression" &&
   (names.includes(name(node.callee)) ||
     (node.callee?.type === "MemberExpression" && names.includes(name(node.callee.property))));
-const rule = (create) => ({ create });
-const importedNames = (node, modules, names, target) => {
+const rule = (create: (context: Context) => Visitor) => defineRule({ create });
+const importedNames = (
+  node: ESTree.ImportDeclaration,
+  modules: string[],
+  names: string[],
+  target: Set<string>,
+) => {
   if (!modules.includes(node.source.value)) return;
   for (const specifier of node.specifiers)
-    if (names.includes(name(specifier.imported))) target.add(specifier.local.name);
+    if (specifier.type === "ImportSpecifier" && names.includes(name(specifier.imported)))
+      target.add(specifier.local.name);
 };
+const isTestCall = (
+  callee: ESTree.Expression | ESTree.Super,
+  bindings: Set<string>,
+  contexts: string[],
+) =>
+  bindings.has(name(callee)) ||
+  (callee.type === "MemberExpression" &&
+    (bindings.has(name(callee.object)) ||
+      (contexts.includes(name(callee.object)) && name(callee.property) === "test")));
 const timerModules = ["node:timers", "timers", "node:timers/promises", "timers/promises"];
-export default {
+export default definePlugin({
   meta: { name: "test-timing" },
   rules: {
     "no-real-time-sleeps": rule((context) => {
@@ -143,9 +166,10 @@ export default {
         const first = node.arguments[0];
         const port =
           first?.type === "ObjectExpression"
-            ? first.properties.find((p) => name(p.key) === "port")?.value
+            ? first.properties.find((p) => p.type === "Property" && name(p.key) === "port")
             : first;
-        if (duration(port) > 0)
+        const portValue = port?.type === "Property" ? port.value : port;
+        if ((duration(portValue) ?? 0) > 0)
           report(context, node, "Listen on port 0 and read the assigned port.");
       },
     })),
@@ -163,7 +187,9 @@ export default {
           isTest(context.filename) &&
           !isProcess(context.filename) &&
           ["require", "import"].includes(name(node.callee)) &&
-          ["child_process", "node:child_process"].includes(node.arguments[0]?.value)
+          node.arguments[0]?.type === "Literal" &&
+          typeof node.arguments[0].value === "string" &&
+          ["child_process", "node:child_process"].includes(node.arguments[0].value)
         )
           report(context, node, "Move the test to a *.process.test.ts file.");
       },
@@ -171,7 +197,9 @@ export default {
         if (
           isTest(context.filename) &&
           !isProcess(context.filename) &&
-          ["child_process", "node:child_process"].includes(node.source?.value)
+          node.source.type === "Literal" &&
+          typeof node.source.value === "string" &&
+          ["child_process", "node:child_process"].includes(node.source.value)
         )
           report(context, node, "Move the test to a *.process.test.ts file.");
       },
@@ -190,9 +218,10 @@ export default {
             if (arg.type !== "ObjectExpression") continue;
             for (const prop of arg.properties)
               if (
+                prop.type === "Property" &&
                 name(prop.key) === "timeout" &&
-                duration(prop.value) > 0 &&
-                duration(prop.value) < shortTimeout
+                (duration(prop.value) ?? 0) > 0 &&
+                (duration(prop.value) ?? 0) < shortTimeout
               )
                 report(
                   context,
@@ -213,7 +242,7 @@ export default {
         CallExpression(node) {
           if (!isTest(context.filename) || !called(node, [...aliases])) return;
           const delay = node.arguments.find((arg) => duration(arg) !== undefined);
-          if (duration(delay) >= longSleep)
+          if ((duration(delay) ?? 0) >= longSleep)
             report(
               context,
               node,
@@ -223,16 +252,21 @@ export default {
       };
     }),
     "no-skipped-node-tests": rule((context) => {
-      const bindings = new Set();
-      const callbacks = new WeakSet();
-      const contexts = [];
+      const bindings = new Set<string>();
+      const callbacks = new WeakSet<object>();
+      const contexts: string[] = [];
       return {
         ImportDeclaration(node) {
           if (["node:test", "test"].includes(node.source.value))
             for (const specifier of node.specifiers) bindings.add(specifier.local.name);
         },
         ":matches(ArrowFunctionExpression, FunctionExpression)"(node) {
-          if (callbacks.has(node)) contexts.push(node.params[0].name);
+          if (
+            (node.type === "ArrowFunctionExpression" || node.type === "FunctionExpression") &&
+            callbacks.has(node) &&
+            node.params[0]?.type === "Identifier"
+          )
+            contexts.push(node.params[0].name);
         },
         ":matches(ArrowFunctionExpression, FunctionExpression):exit"(node) {
           if (callbacks.has(node)) contexts.pop();
@@ -240,15 +274,11 @@ export default {
         CallExpression(node) {
           if (!isTest(context.filename) || bindings.size === 0) return;
           const callee = node.callee;
-          const testCall =
-            bindings.has(name(callee)) ||
-            (callee?.type === "MemberExpression" &&
-              (bindings.has(name(callee.object)) ||
-                (contexts.includes(name(callee.object)) && name(callee.property) === "test")));
+          const testCall = isTestCall(callee, bindings, contexts);
           if (testCall)
             for (const arg of node.arguments)
               if (
-                ["ArrowFunctionExpression", "FunctionExpression"].includes(arg.type) &&
+                (arg.type === "ArrowFunctionExpression" || arg.type === "FunctionExpression") &&
                 arg.params[0]?.type === "Identifier"
               )
                 callbacks.add(arg);
@@ -263,12 +293,13 @@ export default {
               if (arg.type === "ObjectExpression")
                 for (const prop of arg.properties)
                   if (
+                    prop.type === "Property" &&
                     ["skip", "only", "todo"].includes(name(prop.key)) &&
-                    prop.value?.value !== false
+                    (prop.value.type !== "Literal" || prop.value.value !== false)
                   )
                     report(context, prop, "Enable the test or add a reviewed exemption fragment.");
         },
       };
     }),
   },
-};
+});

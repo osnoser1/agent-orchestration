@@ -1,5 +1,5 @@
 {
-  "jsPlugins": ["./rules.mjs"],
+  "jsPlugins": ["./rules.ts"],
   "categories": {
     "correctness": "off",
     "suspicious": "off",

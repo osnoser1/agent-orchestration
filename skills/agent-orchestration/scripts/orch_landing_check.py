@@ -2,53 +2,41 @@
 
 from __future__ import annotations
 
-import argparse
 import os
-from datetime import datetime
-from typing import Any, NamedTuple, Optional, TYPE_CHECKING
+from typing import NamedTuple, Optional, TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from orch_core import ForgeItem, LandingPreflight
-    from orch_gate_state import _Gate
+    from orch_core import ForgeItem
 
 
-class _LandingInputs(NamedTuple):
-    replay: argparse.Namespace
-    clearing: bool
-    assets_path: str
-    catalog_path: str
-    repo_dir: str
-    gate: _Gate
-    blocking_followups: list[tuple[dict, Optional[str]]]
-    prepared: Optional[LandingPreflight]
-    receipt_mode: bool
-    local_tip: Optional[str]
-    target_tip: Optional[str]
-    local_remote: Optional[str]
-    item: Optional[ForgeItem]
-    loaded: dict[str, Any]
+try:
+    from orch_landing_policy import (
+        _LandingInputs as _LandingInputs,
+        _LandingPolicy as _LandingPolicy,
+        _landing_inputs as _landing_inputs,
+        _landing_repo_identity as _landing_repo_identity,
+        _landing_policy as _landing_policy,
+        _landing_high_risk as _landing_high_risk,
+        _gitlink_is_high_risk as _gitlink_is_high_risk,
+        _read_review_attestation as _read_review_attestation,
+        _review_signal as _review_signal,
+    )
+except ModuleNotFoundError:
+    from importlib.util import module_from_spec, spec_from_file_location
+    from pathlib import Path
 
-
-class _LandingPolicy(NamedTuple):
-    parsed: dict[str, Any]
-    raw_assets: dict
-    assets: dict
-    signal: str
-    attestation: dict
-    adapter_attestation: Optional[dict]
-    ref: str
-    now: datetime
-    aliases: dict[str, str]
-    repo: Optional[str]
-    fixed_repo: bool
-    names: set[str]
-    trusted_names: set[str]
-    legacy_item: Optional[dict[str, str]]
-    approval_assets: dict
-    by_label: Optional[dict[str, ForgeItem]]
-    ledger_path: str
-    options: dict
-    required: bool
+    _spec = spec_from_file_location("orch_landing_policy", Path(__file__).with_name("orch_landing_policy.py"))
+    _module = module_from_spec(_spec)
+    _spec.loader.exec_module(_module)
+    _LandingInputs = _module._LandingInputs
+    _LandingPolicy = _module._LandingPolicy
+    _landing_inputs = _module._landing_inputs
+    _landing_repo_identity = _module._landing_repo_identity
+    _landing_policy = _module._landing_policy
+    _landing_high_risk = _module._landing_high_risk
+    _gitlink_is_high_risk = _module._gitlink_is_high_risk
+    _read_review_attestation = _module._read_review_attestation
+    _review_signal = _module._review_signal
 
 
 class _LandingReviewEvidence(NamedTuple):
@@ -221,169 +209,6 @@ def _check_landing_target(core, a, preflight, policy, head, cap_recovery=None, c
     return None
 
 
-def _landing_inputs(core, a, *, gate_factory=None) -> _LandingInputs | int:
-    core._begin(a)
-    replay = argparse.Namespace(**vars(a))
-    clearing = core._opt_str(a, "clear_followup") is not None
-    ap = core._opt_str(a, "assets") or core.def_assets()
-    cpath = core._opt_str(a, "catalog") or core.DEF_CATALOG
-    repo_dir = os.path.expanduser(core._opt_str(a, "repo") or core._default_repo_dir())
-    gate_id = f"land-check-{a.operation}" if core._opt_str(a, "operation") else "land-check"
-    gate = (gate_factory or core._Gate)(a, gate_id, core._opt_str(a, "target") or a.ref, root=repo_dir)
-    if core._opt_str(a, "entry") is not None and not clearing:
-        return gate.hold("followup-arguments", "hold landing; use --entry with --clear-followup")
-    if clearing and core._opt_str(a, "operation"):
-        return gate.hold("followup-arguments", "hold landing; clear a stale follow-up during preflight before consuming a receipt")
-    blocking_followups = []
-    if not os.path.isdir(repo_dir):
-        return gate.hold("checkout-unreadable", "hold landing; pass a readable checkout with --repo-dir")
-    repo_dir = core._default_repo_dir(repo_dir)
-    prepared = None
-    receipt_mode = core._uses_landing_forge(a)
-    local_tip = local_remote = explicit_tip = None
-    try:
-        if receipt_mode:
-            prepared = core._prepare_landing(a, repo_dir)
-            core._landing_preflight._report_landing_forge_ci(core, prepared.state, gate.path)
-        elif core._opt_str(a, "base") is None:
-            local_tip, local_remote = core._local_landing_range(a, repo_dir)
-        else:
-            explicit_tip, local_remote = core._landing_preflight._local_landing_range(core, a, repo_dir, optional=True)
-        base_tip = prepared.state["base"] if prepared is not None else local_tip
-        loaded = core._load_repo_policy(repo_dir, check_fs=False, decode_errors="strict", base_tip=base_tip)
-    except ValueError as exc:
-        return gate.hold("preflight", f"hold landing; {exc}")
-    item = prepared.item if prepared is not None else None
-    if base_tip is not None and loaded["errors"]:
-        gate.hold("base-policy")
-        core._action("hold landing; repair live base policy: " + core._shown(loaded["errors"][0], 180))
-        return 3
-    if loaded.get("read_error"):
-        return gate.hold("policy-unreadable", "hold landing; make repo policy readable")
-    invalid = [key for key in core.REVIEW_GATE_FIELDS if key in loaded["invalid_fields"]]
-    if invalid:
-        return gate.hold("review-policy", f"hold landing; repair {', '.join(invalid)} in repo policy")
-    return _LandingInputs(
-        replay=replay, clearing=clearing, assets_path=ap, catalog_path=cpath, repo_dir=repo_dir, gate=gate,
-        blocking_followups=blocking_followups, prepared=prepared, receipt_mode=receipt_mode,
-        local_tip=local_tip, target_tip=base_tip or explicit_tip, local_remote=local_remote, item=item, loaded=loaded,
-    )
-
-
-def _landing_repo_identity(core, preflight: _LandingInputs):
-    if core._opt_str(preflight.replay, "base") is not None:
-        name = preflight.loaded["parsed"].get("Repo-name")
-        return name, "checkout Repo-name"
-    name = preflight.loaded["parsed"].get("Repo-name")
-    if name and (preflight.item is not None or preflight.local_tip is not None):
-        return name, "base-tip Repo-name"
-    if preflight.item is not None:
-        return preflight.item.repo.rsplit("/", 1)[-1], "forge repository name"
-    if preflight.local_tip is not None:
-        try:
-            name = core._project_options(preflight.repo_dir).get("Repo-name")
-        except core._policy_module.PolicyReadError:
-            name = None  # Identity falls back like a policy without Repo-name; the landing gates still decide.
-    return name, "checkout Repo-name"
-
-
-def _landing_policy(core, a, preflight: _LandingInputs) -> _LandingPolicy | int:
-    gate, item, loaded = preflight.gate, preflight.item, preflight.loaded
-    policy = loaded["parsed"]
-    raw_assets = core._read_assets(preflight.assets_path)
-    assets = core._asset_view(raw_assets)
-    gate.assets, gate.root = assets, preflight.repo_dir
-    if preflight.receipt_mode and core._has_scoped_legacy_item_refs(raw_assets):
-        return gate.hold("association-scope", f"hold landing; {core._LEGACY_REFS_BASE_ONLY}")
-    preference_signal = _review_signal(core._preference(assets, "review.signal", "none"))
-    if preference_signal is None:
-        return gate.hold("signal-policy", "hold landing; repair preferences.review.signal in assets.yaml")
-    signal = policy.get("Review-signal", preference_signal)
-    adapter = core._opt_str(a, "adapter")
-    if adapter == "github" and signal != "none":
-        return gate.hold("adapter-signal", "hold landing; use a trusted executable adapter or --forge-state process to verify the live review signal")
-    attestation = _read_review_attestation(core, a) if signal != "none" else {}
-    adapter_attestation = attestation if adapter and signal != "none" else None
-    if adapter_attestation is not None:
-        if adapter_attestation.get("signal") != signal:
-            return gate.hold("adapter-attestation", "hold landing; supply a current review attestation for the configured signal to the trusted executable adapter")
-        try:
-            attested_state = core._landing_forge_call(a, "read", attestation=adapter_attestation)
-            if not core._landing_preflight._same_forge_range(attested_state, preflight.prepared.state):
-                raise ValueError("forge range changed while verifying the live review attestation; rerun land-check")
-        except ValueError as exc:
-            return gate.hold("forge-attestation", f"hold landing; {exc}")
-    ref = item.ref if item is not None else core._clean_ref(a.ref)
-    now = core.get_now(core._opt_str(a, "now"))
-    aliases = core._repo_aliases(assets)
-    explicit = core._opt_str(a, "repo_name")
-    if explicit is not None and not core._typed_process_field("Repo-name", explicit.strip()):
-        return gate.hold("repo-name", "hold landing; pass a canonical repository name or alias with --repo-name")
-    requested_repo = core._alias_repo(core._repo_key(explicit), aliases) if explicit else None
-    name, _ = _landing_repo_identity(core, preflight)
-    if requested_repo and not name:
-        rc, inside = core._git(preflight.repo_dir, "rev-parse", "--is-inside-work-tree")
-        if rc != 0 or inside.strip() != "true":
-            return gate.hold("checkout-unreadable", "hold landing; pass a git checkout with --repo-dir")
-        name = core._log_repo(None, aliases, preflight.repo_dir)
-    expected_repo = core._alias_repo(name, aliases)
-    base_tip = preflight.prepared.state["base"] if preflight.prepared is not None else preflight.local_tip
-    names = core._repo_identity.checkout_identity(core, preflight.repo_dir, base_tip=base_tip, aliases=aliases,
-                                                   include_inferred=True)
-    names.update([expected_repo] if expected_repo else [])
-    path = core._opt_str(a, "ledger") or core.def_ledger(preflight.assets_path)
-    try:
-        core._repo_identity.ref_rows(core, path, ref, names, preflight.repo_dir,
-                                    None, strict=signal != "none" or core._opt_str(a, "base") is not None)
-    except (OSError, UnicodeError, ValueError):
-        return gate.hold("review-ledger", "hold landing; restore access to the review ledger")
-    names.update(core._alias_repo(value, aliases) for value in tuple(names))
-    trusted_names = set(names)
-    names.update(names.inferred)
-    if requested_repo and expected_repo and requested_repo != expected_repo:
-        gate.repo, gate.now = expected_repo, now
-        return gate.hold("repo-identity", f"ask the owner to decide whether to map {explicit.strip()} to {expected_repo} "
-                         "in preferences.ledger.repo_aliases")
-    repo = (requested_repo or expected_repo or core._alias_repo(policy.get("Repo-name"), aliases)
-            or core._log_repo(None, aliases, preflight.repo_dir))
-    names.update([repo] if repo else [])
-    trusted_names.update([repo] if repo else [])
-    legacy_item = None
-    approval_assets = assets
-    gate.repo, gate.now = repo, now
-    if item is not None:
-        approval_assets = raw_assets
-        associations = core._preference(raw_assets, "review.legacy_item_refs", {})
-        by_label = core._legacy_item_refs(associations)
-        if by_label is None:
-            return gate.hold("association-policy", "hold landing; repair preferences.review.legacy_item_refs in assets.yaml")
-        legacy_item = next((associations[owner_item.ref] for owner_item in by_label.values()
-                            if owner_item.policy_key == item.policy_key), None)
-        if legacy_item and legacy_item["repo"] != repo:
-            return gate.hold("association-repo", "hold landing; use the ledger repository in the owner's legacy item association")
-        if legacy_item:
-            gate.grants["association"] = core._landing_fingerprint(legacy_item)
-    path = core._opt_str(a, "ledger") or core.def_ledger(preflight.assets_path)
-    options = core._review_options(assets, policy)
-    cross_family_pref = core._preference(assets, "review.cross_family_high_risk", False)
-    if (not isinstance(cross_family_pref, bool) and options["scoped_cross_family_requirement"] is None
-            and "cross_family_high_risk" not in core._map(policy.get("Review-options"))):
-        return gate.hold("family-policy", "hold landing; repair preferences.review.cross_family_high_risk in assets.yaml")
-    if options["cross_family_high_risk"] and "High risk" in loaded["invalid_fields"]:
-        return gate.hold("risk-policy", "hold landing; repair High risk in repo policy")
-    try:
-        required = options["cross_family_high_risk"] and _landing_high_risk(core, a, preflight.repo_dir, policy)
-    except ValueError as exc:
-        return gate.hold("risk-evidence", f"hold landing; {exc}")
-    return _LandingPolicy(
-        parsed=policy, raw_assets=raw_assets, assets=assets, signal=signal, attestation=attestation,
-        adapter_attestation=adapter_attestation, ref=ref, now=now, aliases=aliases, repo=repo,
-        fixed_repo=expected_repo is not None, names=names, trusted_names=trusted_names, legacy_item=legacy_item,
-        approval_assets=approval_assets, by_label=by_label if item is not None else None,
-        ledger_path=path, options=options, required=required,
-    )
-
-
 def _review_evidence_with_cap(core, a, preflight, policy):
     protocol = core._sibling_module("orch_protocol_advisories")
 
@@ -492,7 +317,7 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
                 local_tip=preflight.local_tip, local_remote=preflight.local_remote, rebase_errors=rebase_errors,
                 repo=repo, fixed_repo=policy.fixed_repo, ref=ref, rebase_author=rebase_author, chain=chain,
                 qualify_fix=core._review_deltas._contained_fix_qualifier(
-                    core, model_catalog, author_for, allow_same_family, range_author_runs,
+                    core, model_catalog, author_for, allow_same_family, range_author_runs, required=policy.required,
                 ),
             )
             accepted, blocked = core._review_ranges._review_decisions(core, reviews, options)
@@ -522,31 +347,20 @@ def _hold_review_findings(core, a, repo_dir, repo, ref, gate, blocked, inherited
     if cap_recovery:
         return gate.hold("review-findings", f"hold landing; {cap_recovery}")
     fallback = "hold landing; follow review-round for the findings on this range"
+    recovery = core._sibling_module("orch_review_containment").recovery_commands
     if blocked:
         action = fallback + "; fix the findings and re-review the delta"
-        commands = _finding_review_commands(core, a, repo_dir, repo, ref, blocked, fix=True)
+        commands = recovery(core, a, repo_dir, repo, ref, blocked, fix=True)
         if commands:
             action += "; record with " + "; then ".join(commands)
     else:
-        commands = _finding_review_commands(core, a, repo_dir, repo, ref, inherited)
+        commands = recovery(core, a, repo_dir, repo, ref, inherited)
         action = ("hold landing; verify the listed fixes and record each review with " + "; then ".join(commands)
                   if commands else fallback)
     if commands and (core._opt_bool(a, "plan") or core._preference(gate.assets, "review.chain_plan") == "advisory"):
         planner = core._sibling_module("orch_review_plan")
         planner.review_advisory(core, gate, a, planner.Advice(action, *commands))
     return gate.hold("review-findings", action)
-
-
-def _finding_review_commands(core, a, repo_dir, repo, ref, rows, *, fix=False):
-    affected = {}
-    for row in rows:
-        if row.get("base") and row.get("run_id"):
-            affected.setdefault((row["base"], row["head"]), set()).add(row["run_id"])
-    return [
-        core._review_fix_command(a, repo_dir, repo, ref, base, None if fix else head,
-                                 delta=head if fix else None, resolves=sorted(runs))
-        for (base, head), runs in affected.items()
-    ]
 
 
 def _landing_review_approval(
@@ -600,54 +414,6 @@ def _landing_review_approval(
             core._action(f"hold landing; {cap_recovery or exc}")
             return 3
     return _LandingReviewApproval(catalog=catalog, attested=attested, qualifying=qualifying, ready=ready)
-
-
-def _landing_high_risk(core, a, root, policy):
-    if a.risk == "high":
-        return True
-    rules = policy.get("High risk", [])
-    globs = [rule["value"] for rule in rules if rule["kind"] == "glob"]
-    sources = {rule["value"] for rule in rules if rule["kind"] == "source"}
-    if not (globs or sources):
-        return False
-    base = core._review_commit(root, core._opt_str(a, "base"))
-    head = core._review_commit(root, core._opt_str(a, "head") or "HEAD")
-    if not base or not head:
-        raise ValueError("pass the current --base and --head to classify changed paths")
-    try:
-        rc, changed = core._git(root, "--no-replace-objects", "diff", "--raw", "--no-renames",
-                           "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", "-z", base, head, "--")
-    except UnicodeDecodeError:
-        raise ValueError("review the committed diff with a path that is not valid UTF-8") from None
-    if rc:
-        raise ValueError("restore access to the committed diff and rerun land-check")
-    patterns = [core._glob_re(glob) for glob in globs]
-    parts = changed.split("\0")[:-1]
-    if len(parts) % 2:
-        raise ValueError("restore access to the committed diff and rerun land-check")
-    for metadata, path in zip(parts[::2], parts[1::2]):
-        if path in sources or any(pattern.fullmatch(path) for pattern in patterns):
-            return True
-        if "160000" in metadata.removeprefix(":").split()[:2] and _gitlink_is_high_risk(core, path, globs, sources):
-            return True
-    return False
-
-
-def _gitlink_is_high_risk(core, path, globs, sources):
-    # A gitlink records a whole subtree. Match when the glob can reach the subtree or any ancestor of a match.
-    if any(source.startswith(path + "/") for source in sources):
-        return True
-    for glob in globs:
-        if core._glob_re(glob).fullmatch(path + "/"):
-            return True
-        parts = glob.split("/")
-        if any(core._glob_re("/".join(parts[:index]), subtree=False).fullmatch(path)
-               for index in range(1, len(parts))):
-            return True
-        prefix, cross_dirs, _ = glob.partition("**")
-        if cross_dirs and core._glob_re(prefix + "**").fullmatch(path + "/"):
-            return True
-    return False
 
 
 def _qualifying_review(core, rows, ready, catalog, author, author_family, *, same_family_range=None, verified_transitions=False):
@@ -745,16 +511,6 @@ def _authorized_review_exception(core, row):
             and core._review_report(row["approval"]))
 
 
-def _read_review_attestation(core, a):
-    path = core._opt_str(a, "attestation")
-    if path:
-        try:
-            return core._map(core._read_json(os.path.expanduser(path)))
-        except (ValueError, OSError):
-            pass
-    return {}
-
-
 def _valid_attestation(core, a, evidence, signal, policy, assets, catalog, ap, repo, review, head, *,
                        item: Optional[ForgeItem] = None, same_family=None):
     if not evidence or not core.COMMIT_SHA.fullmatch(head):
@@ -791,10 +547,3 @@ def _valid_attestation(core, a, evidence, signal, policy, assets, catalog, ap, r
     if valid:
         return {"signal": evidence, "reviewer": reviewer_attempt, "implementer": implementer_attempt}
     return None
-
-
-def _review_signal(value):
-    if not isinstance(value, str):
-        return None
-    kind, _, name = value.partition(":")
-    return value if value == "none" or (kind in ("status", "label") and name and name.isprintable() and name == name.strip()) else None

@@ -3,6 +3,7 @@
 import ast
 import os
 import re
+import shlex
 from pathlib import Path
 from .repo_common import ORCH_SCRIPTS, REPO_ROOT, SKILL_PATH, Report, list_md, sh
 from .repo_markdown import (
@@ -21,6 +22,7 @@ from .repo_markdown import (
 )
 from .repo_added_comments import check_added_comments
 from .repo_hot_path import check_hot_path
+from .repo_lint import LIMITS, limits_for, line_count, load_config
 from .repo_versions import check_base, check_versions
 
 
@@ -64,6 +66,38 @@ def _cli_description(tree):
     return ""
 
 
+def check_line_headroom(root, report, base, run):
+    """Advise on changed files near their configured hard limit, without adding a gate."""
+    try:
+        config = load_config((Path(root) / LIMITS).read_text(encoding="utf-8"))
+        limits = config["limits"]
+        percent = config.get("headroom_percent", 90)
+        rc, merge_base = run(["git", "merge-base", "--", base, "HEAD"], root)
+        if rc:
+            return
+        rc, changed = run(["git", "diff", "--name-only", "--no-renames", "-z", merge_base.strip(), "--"], root)
+        if rc:
+            return
+        rc, untracked = run(["git", "ls-files", "--others", "--exclude-standard", "-z"], root)
+        if rc:
+            return
+        for rel in sorted(set(filter(None, (changed + untracked).split("\0")))):
+            path = Path(root) / rel
+            limit = limits_for(rel, limits)
+            if type(limit) is not int or limit <= 0 or path.is_symlink() or not path.is_file():
+                continue
+            try:
+                count = line_count(path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError):
+                continue
+            if count * 100 > limit * percent:
+                report.warning("line-headroom", f"{rel}: {count} lines, limit {limit}; action: "
+                               f"split {rel} by responsibility in a separate refactor PR before adding code")
+    except (OSError, UnicodeDecodeError, ValueError, KeyError, TypeError) as exc:
+        report.warning("line-headroom", f"cannot use {LIMITS}: {exc}; action: "
+                       f"fix the reported entry in {LIMITS}, then rerun python3 tools/repo.py check --base {shlex.quote(base)}")
+
+
 # ---------- check ----------
 def run_checks(root, base=None, run=sh, terms_file=None):
     report = Report()
@@ -104,6 +138,7 @@ def run_checks(root, base=None, run=sh, terms_file=None):
     if base:
         check_base(root, report, base, run)
         check_added_comments(root, report, base, run)
+        check_line_headroom(root, report, base, run)
     check_harnesses(root, report)
     check_links(root, report, md_files, texts)
     check_pointers(root, report, md_files, texts)
