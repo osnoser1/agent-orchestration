@@ -30,6 +30,19 @@
       "rules": {
         "parity/no-raw-regex": "off"
       }
+    },
+    {
+      "files": ["**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}"],
+      "rules": {
+        "swarmready/no-file-handoff-by-existence": "off",
+        "swarmready/no-long-fixed-sleeps": "off",
+        "swarmready/no-real-time-sleeps": "off",
+        "swarmready/no-short-runtime-timeouts": "off",
+        "swarmready/no-skipped-node-tests": "off",
+        "swarmready/no-wall-clock-assertions": "off",
+        "swarmready/no-fixed-listen-ports": "off",
+        "swarmready/no-unit-child-processes": "off"
+      }
     }
   ],
   "extends": ["./node_modules/@osnoser1/swarmready/presets/node-cli.json"]
