@@ -5,22 +5,24 @@ from __future__ import annotations
 import json
 import os
 import re
+import select
 import signal
 import subprocess
 import tempfile
 import threading
+import time
+from contextlib import ExitStack
 from hashlib import sha256
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from typing import IO
-
     from orch_core import ForgeRange, LandingDecision, LandingPreflight
 
 
 DEFAULT_GITHUB_MERGE_METHOD = "squash"
 DEFAULT_CI_ADVISORY_CACHE_LIMIT = 500
 MERGED_RESULT_TIMEOUT = 300
+_CHECK_TAIL = 8192
 _RANGE_FIELDS = {"repo", "target", "base", "base_ref", "head"}
 
 
@@ -339,75 +341,117 @@ def _finish_landing(core, a, prepared: LandingPreflight, repo, inputs, evidence,
     return 0
 
 
-def _run_check(command: list[str], checkout: str, check_env: dict[str, str], capture: IO[bytes]) -> str:
-    """Run the merged-result check and make sure it is gone before returning.
+def _check_exited(pid):
+    return os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
 
-    From the main thread the check gets its own session, so the stragglers it leaves are killed as a
-    group. SIGINT, SIGTERM and SIGHUP are then handled without raising: the handler records the
-    signal and kills the check, and the signal is re-raised only after cleanup, so no signal can skip
-    it. Off the main thread no handler can be installed, so the check stays in the operator's group,
-    which receives those signals as before, and only the check itself is killed.
-    """
+
+def _read_check(fd, tail):
+    chunk = os.read(fd, 65536)
+    tail.extend(chunk)
+    del tail[:-_CHECK_TAIL]
+    return bool(chunk)
+
+
+def _capture_check(process, tail):
+    """Wait for exit without reaping the group leader. EOF only retires the pipe."""
+    deadline = time.monotonic() + MERGED_RESULT_TIMEOUT
+    fd = process.stdout.fileno()
+    os.set_blocking(fd, False)
+    reader = select.poll()
+    reader.register(fd, select.POLLIN)
+    while not _check_exited(process.pid):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        if reader.poll(min(50, remaining * 1000)) and not _read_check(fd, tail):
+            reader.unregister(fd)
+    return True
+
+
+def _drain_check(fd, tail):
+    # The pipe is nonblocking. Even a writer outside the group gets at most
+    # 1 MiB or 50 ms of reads after the check stops.
+    deadline = time.monotonic() + 0.05
+    for _ in range(16):
+        if time.monotonic() >= deadline:
+            break
+        try:
+            if not _read_check(fd, tail):
+                break
+        except BlockingIOError:
+            break
+
+
+def _kill_check_group(pid):
+    try:
+        # An inherited SIGCHLD disposition can reap children independently.
+        _check_exited(pid)
+        os.killpg(pid, signal.SIGKILL)
+    except OSError:
+        # Also called from the signal handler, which must never unwind cleanup.
+        pass
+
+
+def _run_check(command, checkout, check_env, cleanup):
+    """Defer operator signals through process cleanup and removal of the checkout."""
+    # Workers cannot install signal handlers. Keep the operator's group there
+    # so a group interrupt still reaches the check, and never kill that group.
     own_session = threading.current_thread() is threading.main_thread()
-    state = {"process": None, "pending": 0}
+    bound_pid = None
+    pending = None
+    previous = {}
 
     def interrupted(signum, _frame):
-        state["pending"] = state["pending"] or signum
-        running = state["process"]
-        if running is not None:
-            try:
-                os.killpg(running.pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                pass
+        nonlocal pending
+        pending = pending or signum
+        if bound_pid is not None:
+            _kill_check_group(bound_pid)
 
-    previous = {}
+    def restore():
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+        if pending is not None:
+            signal.raise_signal(pending)
+
     if own_session:
-        # Keep an inherited SIG_IGN (for example under nohup). SIGKILL cannot be caught.
+        cleanup.callback(restore)
         for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             if signal.getsignal(sig) is not signal.SIG_IGN:
                 previous[sig] = signal.signal(sig, interrupted)
-    process = None
-    cause = "interrupted"
+
+    tail = bytearray()
     try:
         process = subprocess.Popen(command, cwd=checkout, env=check_env, stdin=subprocess.DEVNULL,
-                                   stdout=capture, stderr=subprocess.STDOUT, start_new_session=own_session)
-        state["process"] = process
-        if not state["pending"]:
-            try:
-                code = process.wait(timeout=MERGED_RESULT_TIMEOUT)
-                cause = f"signal {-code}" if code < 0 else f"exit {code}"
-            except subprocess.TimeoutExpired:
-                cause = "timeout"
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=own_session)
     except FileNotFoundError:
-        cause = "command not found"
-    finally:
+        return "command not found", tail
+    with process.stdout:
         try:
-            if process is not None:
-                state["process"] = None  # never signal a group whose leader was already reaped
-                try:
-                    if own_session:
-                        os.killpg(process.pid, signal.SIGKILL)
-                    else:
-                        process.kill()
-                except (ProcessLookupError, PermissionError):
-                    pass
-                process.wait()
+            bound_pid = process.pid
+            # A signal inside Popen could not kill the unbound check.
+            timed_out = pending is None and not _capture_check(process, tail)
         finally:
-            for sig, handler in previous.items():
-                signal.signal(sig, handler)
-    if state["pending"]:
-        if state["pending"] == signal.SIGINT:
-            raise KeyboardInterrupt
-        raise SystemExit(128 + state["pending"])
-    return cause
+            # Only this wait reaps the leader. Disarm the handler first and
+            # kill the group while the leader still reserves its PID.
+            bound_pid = None
+            if own_session:
+                _kill_check_group(process.pid)
+            else:
+                process.kill()
+            code = process.wait()
+        if pending is None:
+            _drain_check(process.stdout.fileno(), tail)
+    cause = f"signal {-code}" if code < 0 else f"exit {code}"
+    return "timeout" if timed_out else cause, tail.lstrip(bytes(range(0x80, 0xc0)))
 
 
 def _merged_result_check(root, tip, head, command, extra_env=()):
     """Run the configured command against a clean materialization of the merged tree."""
     if not command:
         return False
+    cleanup = ExitStack()
     try:
-        with tempfile.TemporaryDirectory(prefix="orch-merged-result-", ignore_cleanup_errors=True) as directory:
+        with tempfile.TemporaryDirectory(prefix="orch-merged-result-") as directory:
             env = {key: os.environ[key] for key in ("PATH", "LANG") if key in os.environ}
             env.update(HOME=os.path.join(directory, "home"), TMPDIR=os.path.join(directory, "tmp"),
                        GIT_INDEX_FILE=os.path.join(directory, "index"))
@@ -432,18 +476,7 @@ def _merged_result_check(root, tip, head, command, extra_env=()):
             check_env = {key: os.environ[key] for key in extra_env if key in os.environ}
             check_env.update(env)
             check_env.pop("GIT_INDEX_FILE", None)
-            with tempfile.TemporaryFile(dir=directory) as capture:
-                cause = _run_check(command, checkout, check_env, capture)
-                if cause == "exit 0":
-                    return True
-                size = os.fstat(capture.fileno()).st_size
-                output = os.pread(capture.fileno(), 8192, max(0, size - 8192))
-                output = output.lstrip(bytes(range(0x80, 0xc0)))
-            for line in output.decode("utf-8", errors="replace").splitlines()[-3:]:
-                safe = "".join(c if c.isprintable() else "?" for c in line)
-                print(f"merged-result: {safe[:200]}")
-            print(f"merged-result: {cause}")
-            return False
+            cause, output = _run_check(command, checkout, check_env, cleanup)
     except subprocess.TimeoutExpired:
         print("merged-result: timeout")
         return False
@@ -453,3 +486,13 @@ def _merged_result_check(root, tip, head, command, extra_env=()):
     except OSError:
         print("merged-result: command not found or could not run")
         return False
+    finally:
+        # Replay outside the check's exception handlers, even on spawn failure.
+        cleanup.close()
+    if cause == "exit 0":
+        return True
+    for line in output.decode("utf-8", errors="replace").splitlines()[-3:]:
+        safe = "".join(c if c.isprintable() else "?" for c in line)
+        print(f"merged-result: {safe[:200]}")
+    print(f"merged-result: {cause}")
+    return False

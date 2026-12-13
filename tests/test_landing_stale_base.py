@@ -8,7 +8,6 @@ import shlex
 import signal
 import subprocess
 import sys
-import threading
 import time
 import unittest
 from contextlib import redirect_stdout
@@ -16,8 +15,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tests._landing_adapter_fixture import LandingAdapterFixture
-from tests import _isolation
-from tests._isolation import isolate_module
+from tests._isolation import isolate_module, run_cli
 from tests._output_contract import LINE_CHARS
 from tests.test_behaviour import SKILL
 
@@ -25,17 +23,25 @@ setUpModule = isolate_module
 
 
 class LandingStaleBase(LandingAdapterFixture, unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        for sig, handler in ((signal.SIGINT, signal.default_int_handler), (signal.SIGTERM, signal.SIG_DFL),
+                             (signal.SIGHUP, signal.SIG_DFL)):
+            self.addCleanup(signal.signal, sig, signal.signal(sig, handler))
+        mask = signal.pthread_sigmask(signal.SIG_SETMASK, [])
+        self.addCleanup(signal.pthread_sigmask, signal.SIG_SETMASK, mask)
+
     def wait_for_pid(self, path):
         deadline = time.monotonic() + 3
         while time.monotonic() < deadline:
             try:
-                value = path.read_text()
-                if value:
+                value = path.read_text().strip()
+                if value.isdecimal() and int(value) > 0:
                     return int(value)
             except FileNotFoundError:
                 pass
             time.sleep(0.01)
-        self.fail(f"PID file did not appear: {path}")
+        self.fail(f"no valid PID in {path}")
 
     def assert_stopped(self, pid):
         state = ""
@@ -187,11 +193,12 @@ class LandingStaleBase(LandingAdapterFixture, unittest.TestCase):
         self.assertIn("pass the receipt", self.prepare())
 
     def test_output_tail_drops_partial_utf8_character(self):
-        command = [sys.executable, "-c", "import os; os.write(1, '€'.encode()+b'x'*8191); raise SystemExit(1)"]
+        command = [sys.executable, "-c", "import os; os.write(1, b'y'*1000000+'€'.encode()+b'x'*8191); raise SystemExit(1)"]
         self.set_base_policy(self.base_policy() + f"- Merged-result check: {json.dumps(command)}\n")
         result = self.prepare(rc=3)
         self.assertIn("merged-result: " + "x" * 200, result)
         self.assertNotIn("�", result)
+        self.assertNotIn("merged-result: y", result)
 
     def test_missing_check_command(self):
         self.set_base_policy(self.base_policy() + '- Merged-result check: ["ao-nonexistent-command-569"]\n')
@@ -232,195 +239,159 @@ class LandingStaleBase(LandingAdapterFixture, unittest.TestCase):
         self.assertEqual(result.splitlines()[-1], "action: add an origin remote for the target repository "
                          f"and fetch its default branch, then {retry}")
 
-    def test_success_kills_background_writers_and_removes_tree(self):
-        path = Path(__file__).resolve().parents[1] / "skills/agent-orchestration/scripts/orch_landing_preflight.py"
-        spec = importlib.util.spec_from_file_location("landing_preflight_writers", path)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        for mode in ("files", "stdout"):
-            with self.subTest(mode=mode):
-                pidfile = self.root / f"writer-{mode}.pid"
-                child = ("import os,sys,time; from pathlib import Path; "
-                         f"Path({str(pidfile)!r}).write_text(str(os.getpid())); "
-                         "i=0\nwhile True:\n"
-                         + (" os.write(1, b'x'*4096)\n" if mode == "stdout" else
-                            " for d in (os.environ['HOME'],os.environ['TMPDIR'],os.getcwd()):\n"
-                            "  Path(d, str(i)).write_text('x')\n i+=1\n"))
-                command = [sys.executable, "-c", "import subprocess,sys,time; from pathlib import Path; "
-                           f"subprocess.Popen([sys.executable,'-c',{child!r}]); "
-                           f"p=Path({str(pidfile)!r}); "
-                           "deadline=time.monotonic()+3; "
-                           "exec('while not p.exists() and time.monotonic()<deadline:\\n time.sleep(0.01)')"]
-                with patch.object(module.tempfile, "tempdir", str(self.root)):
-                    start = time.monotonic()
-                    self.assertTrue(module._merged_result_check(str(self.checkout), self.base, self.head, command))
-                    self.assertLess(time.monotonic() - start, 3)
-                self.assert_stopped(self.wait_for_pid(pidfile))
-                self.assertEqual(list(self.root.glob("orch-merged-result-*")), [])
-
-    def test_operator_group_interrupt_kills_check(self):
-        pidfile = self.root / "check.pid"
-        child = ("import os,time; from pathlib import Path; "
-                 f"Path({str(pidfile)!r}).write_text(str(os.getpid())); time.sleep(30)")
-        self.set_base_policy(self.base_policy() + f"- Merged-result check: {json.dumps([sys.executable, '-c', child])}\n")
-        def default_signals():
-            # A runner that ignores these signals would otherwise pass SIG_IGN on to the operator.
-            for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-                signal.signal(sig, signal.SIG_DFL)
-            signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGINT, signal.SIGTERM, signal.SIGHUP})
-
-        def ignore_sighup():
-            default_signals()
-            signal.signal(signal.SIGHUP, signal.SIG_IGN)
-
-        cases = ((signal.SIGINT, default_signals), (signal.SIGTERM, default_signals), (signal.SIGHUP, ignore_sighup))
-        for sig, preexec in cases:
-            with self.subTest(signal=sig):
-                pidfile.unlink(missing_ok=True)
-                env = dict(self.env)
-                for key in ("HOME", "AGENT_ORCHESTRATION_ASSETS", "AO_PRIVATE_TERMS", "XDG_CONFIG_HOME"):
-                    env.setdefault(key, os.environ[key])
-                env["USERPROFILE"] = env["HOME"]
-                env[_isolation._CHILD_STATE] = json.dumps(_isolation._protected)
-                argv = [sys.executable, "-I", _isolation._BOOTSTRAP, str(SKILL / "scripts/orch.py"),
-                        "land-check", "--repo", str(self.checkout), "--ref", self.ref, "--risk", "high",
-                        "--adapter", str(self.adapter), "--target", self.ref, "--write-receipt", str(self.receipt),
-                        "--catalog", str(self.catalog)]
-                ignored = sig == signal.SIGHUP
-                operator = subprocess.Popen(argv, cwd=self.root, env=env,
-                                            stdout=subprocess.PIPE if ignored else subprocess.DEVNULL,
-                                            stderr=subprocess.DEVNULL, start_new_session=True,
-                                            preexec_fn=preexec, text=True)
-                pid = None
-                try:
-                    pid = self.wait_for_pid(pidfile)
-                    os.killpg(operator.pid, sig)
-                    if ignored:
-                        # An inherited SIG_IGN (nohup) survives: the check runs on and the
-                        # operator still reports its normal action line.
-                        os.kill(pid, signal.SIGKILL)
-                        out, _ = operator.communicate(timeout=30)
-                        self.assertRegex(out, r"(?m)^action: ")
-                    else:
-                        operator.wait(timeout=3)
-                    self.assert_stopped(pid)
-                finally:
-                    if operator.poll() is None:
-                        os.killpg(operator.pid, signal.SIGKILL)
-                        operator.wait()
-                    if pid is not None:
-                        self.assert_stopped(pid)
-
     def load_preflight(self):
-        path = Path(__file__).resolve().parents[1] / "skills/agent-orchestration/scripts/orch_landing_preflight.py"
-        spec = importlib.util.spec_from_file_location("landing_preflight_signals", path)
+        path = SKILL / "scripts/orch_landing_preflight.py"
+        spec = importlib.util.spec_from_file_location("landing_preflight_test", path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         return module
 
-    def default_signal_state(self):
-        # Do not inherit the runner's dispositions or mask (for example nohup or a blocked SIGTERM).
-        signals = {signal.SIGINT: signal.default_int_handler, signal.SIGTERM: signal.SIG_DFL,
-                   signal.SIGHUP: signal.SIG_DFL}
-        for sig, handler in signals.items():
-            self.addCleanup(signal.signal, sig, signal.signal(sig, handler))
-        mask = signal.pthread_sigmask(signal.SIG_UNBLOCK, set(signals))
-        self.addCleanup(signal.pthread_sigmask, signal.SIG_SETMASK, mask)
-
-    def run_with_signal(self, module, sig, inject):
-        """Run a check that would sleep 30 s; `inject` decides where the signal lands."""
-        expected = KeyboardInterrupt if sig == signal.SIGINT else SystemExit
-        spawned = []
-        real_popen = subprocess.Popen
-
-        def popen(*args, **kwargs):
-            child = real_popen(*args, **kwargs)
-            if kwargs.get("start_new_session"):  # the check, not git plumbing
-                spawned.append(child)
-                self.addCleanup(lambda: child.poll() is None and (child.kill(), child.wait()))
-                if inject == "spawn":
-                    os.kill(os.getpid(), sig)
-            return child
-
-        real_killpg = os.killpg
-
-        def killpg(pid, signum):
-            if inject == "cleanup" and spawned and pid == spawned[0].pid and signum == signal.SIGKILL:
-                os.kill(os.getpid(), sig)  # lands inside the cleanup, before the group is killed
-            return real_killpg(pid, signum)
-
-        with patch.object(module.subprocess, "Popen", popen), patch.object(module.os, "killpg", killpg), \
-                patch.object(module, "MERGED_RESULT_TIMEOUT", 0.3), redirect_stdout(io.StringIO()), \
-                self.assertRaises(expected) as raised:
-            module._merged_result_check(str(self.checkout), self.base, self.head,
-                                        [sys.executable, "-c", "import time; time.sleep(30)"])
-        if expected is SystemExit:
-            self.assertEqual(raised.exception.code, 128 + sig)
-        self.assertEqual(len(spawned), 1)
-        self.assertIsNotNone(spawned[0].poll())
-        self.assert_stopped(spawned[0].pid)
-
-    def test_signal_during_spawn_or_cleanup_still_kills_check(self):
+    def background_check(self, mode, *, timeout=False, detached=False):
         module = self.load_preflight()
-        self.default_signal_state()
-        for inject in ("spawn", "cleanup"):
-            for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-                with self.subTest(inject=inject, signal=sig):
-                    self.run_with_signal(module, sig, inject)
-                    for each in (signal.SIGTERM, signal.SIGHUP):
-                        self.assertIs(signal.getsignal(each), signal.SIG_DFL)
-                    self.assertIs(signal.getsignal(signal.SIGINT), signal.default_int_handler)
-
-    def test_off_main_thread_check_stays_in_operator_group(self):
-        module = self.load_preflight()
-        pidfile = self.root / "thread-check.pid"
-        child = ("import os,time; from pathlib import Path; "
-                 f"Path({str(pidfile)!r}).write_text(str(os.getpid())); time.sleep(30)")
-        result = {}
-
-        def run():
-            with patch.object(module, "MERGED_RESULT_TIMEOUT", 3):
-                result["ok"] = module._merged_result_check(str(self.checkout), self.base, self.head,
-                                                           [sys.executable, "-c", child])
-
-        before = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
-        worker = threading.Thread(target=run)
-        worker.start()
-        pid = self.wait_for_pid(pidfile)
-        try:
-            # Off the main thread there are no handlers, so the check must share the operator's group
-            # and receive group signals as it did before the check got its own session.
-            self.assertEqual(os.getpgid(pid), os.getpgrp())
-        finally:
-            worker.join(10)
-        self.assertFalse(worker.is_alive())
-        self.assertIs(result["ok"], False)
-        self.assert_stopped(pid)
-        self.assertEqual(before, {sig: signal.getsignal(sig) for sig in before})
-
-    def test_real_timeout_conflict_and_inherited_stdout(self):
-        path = Path(__file__).resolve().parents[1] / "skills/agent-orchestration/scripts/orch_landing_preflight.py"
-        spec = importlib.util.spec_from_file_location("landing_preflight_test", path)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        pidfile = self.root / "grandchild.pid"
-        child = "import time; time.sleep(30)"
-        spawn = ("import subprocess,sys; from pathlib import Path; "
-                 f"p=subprocess.Popen([sys.executable, '-c', {child!r}]); "
-                 f"Path({str(pidfile)!r}).write_text(str(p.pid)); ")
-        with patch.object(module, "MERGED_RESULT_TIMEOUT", 3):
+        pidfile = self.root / "writer.pid"
+        # The parent waits for a ready byte, so it cannot exit before the writer
+        # has started. Never feed an unbounded writer into a regular file.
+        program = f"""
+import os, signal, stat, time
+from pathlib import Path
+r, w = os.pipe()
+if os.fork():
+    os.close(w)
+    assert os.read(r, 1) == b'r'
+    if {timeout}:
+        time.sleep(30)
+    os._exit(0)
+os.close(r)
+if {detached}:
+    os.setsid()
+signal.alarm(10)
+Path({str(pidfile)!r}).write_text(str(os.getpid()))
+mode = {mode!r}
+if mode == "stdout":
+    assert stat.S_ISFIFO(os.fstat(1).st_mode)
+    os.write(1, b'start')
+os.write(w, b'r')
+if mode == "stdout":
+    try:
+        while True:
+            os.write(1, b'x' * 4096)
+    except BrokenPipeError:
+        Path({str(self.root / "broken")!r}).touch()
+elif mode == "files":
+    while True:
+        for directory in (os.environ["HOME"], os.environ["TMPDIR"], os.getcwd()):
+            Path(directory, "file").write_text("x")
+else:
+    time.sleep(30)
+"""
+        with patch.object(module.tempfile, "tempdir", str(self.root)), \
+                patch.object(module, "MERGED_RESULT_TIMEOUT", 1 if timeout else 4), redirect_stdout(io.StringIO()) as out:
             start = time.monotonic()
-            self.assertTrue(module._merged_result_check(str(self.checkout), self.base, self.head,
-                                                        [sys.executable, "-c", spawn]))
-            self.assertLess(time.monotonic() - start, 3)
-            self.assert_stopped(self.wait_for_pid(pidfile))
-            pidfile.unlink()
-            with redirect_stdout(io.StringIO()) as out:
-                self.assertFalse(module._merged_result_check(str(self.checkout), self.base, self.head,
-                    [sys.executable, "-c", spawn + "import time; time.sleep(30)"]))
+            ok = module._merged_result_check(str(self.checkout), self.base, self.head, [sys.executable, "-c", program])
+            elapsed = time.monotonic() - start
+        self.assert_stopped(self.wait_for_pid(pidfile))
+        self.assertLess(elapsed, 3)
+        self.assertEqual(ok, not timeout, out.getvalue())
+        if timeout:
             self.assertIn("merged-result: timeout", out.getvalue())
-            self.assert_stopped(self.wait_for_pid(pidfile))
+        if detached:
+            self.assertTrue((self.root / "broken").exists())
+        self.assertEqual(list(self.root.glob("orch-merged-result-*")), [])
 
+    def test_inherited_stdout_does_not_delay_success(self):
+        self.background_check("idle")
+
+    def test_real_timeout_kills_grandchild(self):
+        self.background_check("idle", timeout=True)
+
+    def test_success_kills_background_file_writer_and_removes_tree(self):
+        self.background_check("files")
+
+    def test_continuous_writer_after_success(self):
+        self.background_check("stdout")
+
+    def test_continuous_writer_after_timeout(self):
+        self.background_check("stdout", timeout=True)
+
+    def test_escaped_writer_gets_broken_pipe_after_success(self):
+        self.background_check("stdout", detached=True)
+
+    def test_escaped_writer_gets_broken_pipe_after_timeout(self):
+        self.background_check("stdout", detached=True, timeout=True)
+
+    def test_closed_stdout_does_not_end_check(self):
+        module = self.load_preflight()
+        command = [sys.executable, "-c", "import os,time; os.close(1); os.close(2); time.sleep(30)"]
+        with patch.object(module, "MERGED_RESULT_TIMEOUT", 0.5), redirect_stdout(io.StringIO()) as out:
+            self.assertFalse(module._merged_result_check(str(self.checkout), self.base, self.head, command))
+        self.assertEqual(out.getvalue(), "merged-result: timeout\n")
+
+    def test_group_leader_is_not_reaped_before_final_kill(self):
+        module = self.load_preflight()
+        real_killpg = os.killpg
+        seen = []
+
+        def killpg(pid, sig):
+            seen.append(os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT))
+            real_killpg(pid, sig)
+
+        with patch.object(os, "killpg", killpg):
+            self.assertTrue(module._merged_result_check(str(self.checkout), self.base, self.head, ["true"]))
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(seen[0].si_status, 0)
+        with self.assertRaises(ChildProcessError):
+            os.waitpid(seen[0].si_pid, os.WNOHANG)
+
+    def test_inherited_ignore_keeps_check_and_normal_action(self):
+        command = [sys.executable, "-c", "import os,signal; "
+                   "assert signal.getsignal(signal.SIGHUP) == signal.SIG_IGN; "
+                   f"os.killpg(os.getpgid(os.getppid()), {int(signal.SIGHUP)}); "
+                   f"open({str(self.root / 'continued')!r}, 'w').close()"]
+        self.set_base_policy(self.base_policy() + f"- Merged-result check: {json.dumps(command)}\n")
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        result = run_cli(SKILL / "scripts/orch.py", "land-check", "--repo", str(self.checkout), "--ref", self.ref,
+                         "--risk", "high", "--adapter", str(self.adapter), "--target", self.ref, "--write-receipt",
+                         str(self.receipt), "--catalog", str(self.catalog), cwd=self.root, env=self.env,
+                         start_new_session=True, capture_output=True, text=True, timeout=10)
+        self.assertTrue((self.root / "continued").exists())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stdout, r"(?m)^action: .*pass the receipt")
+
+    def operator(self, phase, sig, disposition="default"):
+        pidfile = self.root / "check.pid"
+        pidfile.unlink(missing_ok=True)
+        result = run_cli(Path(__file__).with_name("_landing_check_operator.py"), str(SKILL / "scripts"),
+                         str(self.checkout), self.base, self.head, phase, str(int(sig)), disposition,
+                         cwd=self.root, env=self.env, start_new_session=True, capture_output=True, text=True, timeout=10)
+        self.assert_stopped(self.wait_for_pid(pidfile))
+        self.assertEqual(result.returncode, -sig if disposition == "default" else 0, result.stdout + result.stderr)
+        self.assertEqual((self.root / "group").read_text(), str(phase.startswith("thread-")))
+        self.assertEqual(list(self.root.glob("orch-merged-result-*")), [])
+        return result.stdout
+
+    def test_default_signals_at_each_phase(self):
+        for phase in ("spawn", "bound", "waiting", "cleanup", "restored"):
+            for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+                with self.subTest(phase=phase, signal=sig):
+                    self.operator(phase, sig)
+
+    def test_default_int_handler_raises_keyboard_interrupt(self):
+        self.assertIn("KeyboardInterrupt", self.operator("spawn", signal.SIGINT, "keyboard"))
+
+    def test_custom_handler_receives_signal_after_restoration(self):
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(signal=sig):
+                self.operator("waiting", sig, "custom")
+
+    def test_off_main_thread_group_signal_reaches_check(self):
+        self.assertIn(f"merged-result: signal {int(signal.SIGTERM)}",
+                      self.operator("thread-signal", signal.SIGTERM, "custom"))
+
+    def test_off_main_thread_timeout_leaves_handlers_unchanged(self):
+        self.assertIn("merged-result: timeout", self.operator("thread-timeout", signal.SIGTERM, "custom"))
+
+    def test_real_merge_conflict(self):
+        module = self.load_preflight()
         self.git("checkout", "--quiet", "--detach", self.base)
         (self.checkout / "conflict").write_text("base side\n")
         self.git("add", "conflict")
