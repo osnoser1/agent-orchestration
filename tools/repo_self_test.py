@@ -124,6 +124,10 @@ def self_test_cases():
                            'def select(core, path):\n    return core._sibling_module("orch_helper").read(core, path)\n'),
                     _write(r, SKILL_PATH + "scripts/orch_helper.py",
                            "def read(core, path):\n    return list(core._ledger_entries(path))\n")), None),
+        ("new module scans while holding a write lock", "locked-scan",
+         lambda r: _write(r, SKILL_PATH + "scripts/orch_new_writer.py",
+                          "def write(core, path):\n    with core._file_lock(path):\n"
+                          "        return list(core._ledger_lines(path))\n"), None),
         ("version files disagree", "version", lambda r: _edit(r, ".claude-plugin/plugin.json", "1.0.0", "1.0.1"), None),
         ("--base without git history", "version-git", lambda r: None, "origin/main"),
         ("version not X.Y.Z", "version", lambda r: _edit(r, ".claude-plugin/plugin.json", "1.0.0", "v1"), None),
