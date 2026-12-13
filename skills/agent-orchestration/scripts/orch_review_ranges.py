@@ -305,10 +305,10 @@ def _last_full_review(core, reviews, options, *, require_identified_run=False):
 
 
 def _inherited_review_findings(core, bound, matching, rebase_errors, matches_range, options, covers_range, *,
-                               record_delta=None, merge_prefix=None, repo_dir=None, evidence=None):
+                               record_delta=None, merge_prefix=None, repo_dir=None, evidence=None, target=None, full_review=None):
     evidence = evidence or core._review_deltas._DeltaEvidence(core, repo_dir, bound, options, rebase_errors)
     cutoff = _last_full_review(core, matching, options)
-    delta_groups = [(matching, matching, cutoff)]
+    delta_groups = [(matching, matching, cutoff, target)]
     findings = {}
     if any(core._has_range_diff(row) for _, row in bound):
         delta_groups.extend(_rebase_predecessor_groups(
@@ -316,7 +316,7 @@ def _inherited_review_findings(core, bound, matching, rebase_errors, matches_ran
         ))
     findings.update(_inherited_delta_findings(core, bound, delta_groups, rebase_errors, matches_range, options, covers_range,
                                               {n for n, _ in matching}, evidence))
-    return [findings[n] for n in sorted(findings)]
+    return core._sibling_module("orch_review_containment").inherited_findings(core, evidence, delta_groups, findings, covers_range, full_review)
 
 
 def _after_final_review(core, reviews, target):
@@ -358,7 +358,7 @@ def _rebase_predecessor_groups(core, bound, matching, rebase_errors, matches_ran
                 cutoffs[m] = max(cutoffs.get(m, 0), earlier_cutoff)
                 if fixes:
                     delta_resolutions.setdefault(m, set()).update(fixes)
-            yield earlier_source, source_reviews, max(cutoff, _last_full_review(core, source_reviews, options))
+            yield earlier_source, source_reviews, max(cutoff, _last_full_review(core, source_reviews, options)), source
         elif delta := row.get("delta_from"):
             fixes = delta_resolutions.get(n, set())
             if row.get("resolves") and core._review_outcome(row, n, options) in ("clean", "nonblocking"):
@@ -416,7 +416,7 @@ def _inherited_delta_findings(core, bound, groups, rebase_errors, matches_range,
 
     rows_by_number = dict(bound)
     related, established_related, coverage, resolved = {}, {}, [], set()
-    for matching, destination, cutoff in groups:
+    for matching, destination, cutoff, _ in groups:
         predecessors, intermediate, nested_fixes = _delta_predecessors(core, bound, matching, by_range, options, rebase_errors, cutoff, evidence)
         if not predecessors:
             continue
@@ -569,7 +569,6 @@ def _review_target(core, a, repo_dir, numbered, options, base, head, *, rebase_e
         if chain is not None and carried:
             chain.update(base=base, **carried)
     patch_ids = {}
-
     def patch_id(examined):
         if examined not in patch_ids:
             patch_ids[examined] = _review_patch_id(core, repo_dir, *examined)
@@ -703,7 +702,8 @@ def _landing_matched_review(
         record_delta = functools.partial(_delta_review_action, core, a, repo_dir, repo, ref, bound)
         evidence = core._review_deltas._DeltaEvidence(core, repo_dir, bound, options, rebase_errors, qualify_fix)
         inherited = _inherited_review_findings(core, bound, matching, rebase_errors, matches_range, options,
-                                               covers_range, record_delta=record_delta, merge_prefix=merge_prefix, evidence=evidence)
+                                               covers_range, record_delta=record_delta, merge_prefix=merge_prefix, evidence=evidence, target=(base, head),
+                                               full_review=functools.partial(core._review_fix_command, a, repo_dir, repo, ref, base, head))
         return core._review_deltas._landing_delta_reviews(core, bound, matching, options, rebase_errors, record_delta=record_delta, evidence=evidence), head, inherited
     if invalid_match:
         error, row = invalid_match
