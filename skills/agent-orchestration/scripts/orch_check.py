@@ -59,6 +59,53 @@ def _check_note_lines(core, items):
     return core._capped(lines)
 
 
+def source_available():
+    """Only a prepared development checkout provides the source and pinned runtime."""
+    from pathlib import Path
+    import subprocess
+
+    scripts = Path(__file__).resolve().parent
+    root = scripts.parent.parent.parent
+    if scripts != root / "skills/agent-orchestration/scripts":
+        return False
+    engine = root / "engine"
+    if not (engine / "src/cli.ts").is_file():
+        return False
+    try:
+        version = subprocess.run([engine / "node_modules/.bin/node", "--version"], capture_output=True,
+                                 timeout=5, check=True, env={}).stdout
+        return int(version.removeprefix(b"v").split(b".", 1)[0]) >= 26
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+
+
+def _check_runtime(core, assets):
+    errors = []
+    engines = ("python", "hybrid", "ts")
+    engine = core._preference(assets, "runtime.engine", "python")
+    native = core._preference(assets, "runtime.native", True)
+    if engine not in engines:
+        errors.append("set preferences.runtime.engine to python, hybrid or ts")
+    if not isinstance(native, bool):
+        errors.append("set preferences.runtime.native to true or false")
+    requested = os.environ.get("AO_ENGINE", engine)
+    if "AO_ENGINE" in os.environ and requested not in engines:
+        errors.append("unset AO_ENGINE or use python, hybrid or ts")
+    if os.environ.get("AO_NATIVE", "1") not in ("0", "1"):
+        errors.append("unset AO_NATIVE or use 0 or 1")
+    if errors:
+        core._action("; ".join(errors) + " and rerun orch.py check")
+        return 1
+    if requested == "python":
+        return 0
+    if not source_available():
+        core._action("Node 26+ or TypeScript source unavailable, using Python. "
+                     "Set AO_ENGINE=python or run scripts/worktree-setup.sh in a development checkout")
+    elif requested == "ts":
+        core._action("Node source hooks can exceed the latency budget. Set AO_ENGINE=python for hooks")
+    return 0
+
+
 def check(core, a):
     core._begin(a)
     now = core.get_now(core._opt_str(a, "now"))
@@ -80,6 +127,8 @@ def check(core, a):
         return 1
     if errs:
         return core._assets_check._report_check_errors(core, ap, errs)
+    if _check_runtime(core, loaded_assets):
+        return 1
     mapping = {core._repo_key(old): core._repo_key(new)
                for old, new in core._map(core._preference(loaded_assets, "ledger.repo_aliases")).items()
                if core._ledger._valid_repo_alias(old, new)}
