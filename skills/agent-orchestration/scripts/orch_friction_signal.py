@@ -10,6 +10,30 @@ def valid_signature(value):
     return isinstance(value, str) and _SIGNATURE.fullmatch(value) is not None
 
 
+def index_cached_signatures(backlog, entry, identity):
+    signatures = entry.get("signatures")
+    if not isinstance(signatures, list):
+        return
+    for signature in signatures:
+        if not valid_signature(signature):
+            continue
+        if entry.get("state") == "open":
+            backlog.signatures.setdefault(signature, identity)
+        elif (closed := backlog.core._ts({"ts": entry.get("closed_at")}, require_offset=True)) and closed <= backlog.now:
+            previous = backlog.closed_signatures.get(signature)
+            if not previous or (closed, identity) > previous:
+                backlog.closed_signatures[signature] = closed, identity
+
+
+def closed_reference(closed, stamp):
+    if not closed:
+        return ""
+    if stamp <= closed[0]:
+        return None
+    repo, number = closed[1]
+    return f"https://github.com/{repo}/issues/{number}"
+
+
 def _token(value):
     text = re.sub(r"[^a-z0-9._/-]+", "-", (value or "").strip().casefold())
     return text.strip("-./_")[:160] or "unknown"
@@ -79,7 +103,16 @@ def distinct_occurrences(core, dated, repository, dedup_hours):
             if line not in occurrences or latest.get(occurrences[line]) == (stamp, line)]
 
 
-def filing_proposal(core, signature, available):
+def filing_proposal(core, proposal, available):
+    signature, closed_ref = proposal
+    if closed_ref:
+        prefix = f"reopen {closed_ref} or file a follow-up for "
+        if core._FULL:
+            return prefix + signature
+        if available - len(prefix) > 1:
+            return prefix + core._shown(signature, available - len(prefix))
+        hint = "rerun board --full for the follow-up proposal"
+        return hint if len(hint) <= available else ""
     marker = f" with <!-- orch:friction-signature {signature} -->"
     prefix = "file an issue for "
     if core._FULL:

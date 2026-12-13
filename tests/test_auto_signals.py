@@ -245,6 +245,37 @@ class AutoSignalTests(_OrchCliFixture):
         self.assertIn("#7: 2 occurrence(s)", out)
         self.assertIn("https://github.com/demo/demo-app/issues/7", out)
 
+    def test_closed_signature_only_proposes_for_new_occurrences(self):
+        self.seed(self.signal(ref="old-a", ts=_hours_ago(48)),
+                  self.signal(ref="old-b", ts=_hours_ago(24)))
+        forge = orch._sibling_module("orch_item_refs")
+        node = {"number": 7, "issueState": "CLOSED", "createdAt": _hours_ago(300),
+                "closedAt": _hours_ago(12), "body": f"<!-- orch:friction-signature {SIGNATURE} -->"}
+        response = {"issues": {"nodes": [node], "pageInfo": {"hasNextPage": False}}}
+        with patch.object(forge, "_github_graphql", return_value=response) as fetch:
+            rc, out = run_orch(orch, ORCH, ["board", "--reconcile", "--forge-repo", "demo/demo-app",
+                                           "--assets", str(self.assets), "--now", CLI_NOW], self.root, {})
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(fetch.call_count, 1)
+        self.assertNotIn("file an issue", out)
+        self.assertNotIn("recurring:", out)
+        self.seed(self.signal(ref="new", ts=CLI_NOW))
+        out = self.board("--full")
+        self.assertIn("1 occurrence(s)", out)
+        self.assertIn("demo/demo-app/issues/7", out)
+        self.assertTrue("reopen" in out or "follow-up" in out, out)
+
+    def test_closed_signature_boundary_and_missing_close_time(self):
+        self.seed(self.signal(ref="one", ts=_hours_ago(12)), self.signal(ref="two", ts=_hours_ago(12)))
+        cache = self.root / ".forge-states.json"
+        entry = {"state": "closed", "ts": CLI_NOW, "closed_at": _hours_ago(12), "signatures": [SIGNATURE]}
+        cache.write_text(json.dumps({"demo/demo-app": {"7": entry}}), encoding="utf-8")
+        self.assertNotIn("file an issue", self.board())
+        self.assertNotIn("recurring:", self.board())
+        entry.pop("closed_at")
+        cache.write_text(json.dumps({"demo/demo-app": {"7": entry}}), encoding="utf-8")
+        self.assertIn("file an issue", self.board())
+
     def test_cached_reader_preserves_positions_across_archives_and_usage(self):
         archive = self.ledger.with_name("ledger.jsonl.archive-0000000000000001")
         old = self.signal(ts=_hours_ago(48), ref="old-item")

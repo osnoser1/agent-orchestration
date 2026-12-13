@@ -116,6 +116,7 @@ class Item:
     signatures: set = field(default_factory=set)
     window_count: int = 0
     last_seen: object = None
+    closed_ref: str = ""
 
     def can_dispatch(self):
         return (not (self.stale_state or self.dispatched or self.owner_held)
@@ -169,7 +170,7 @@ class Backlog:
         upstream = core._sibling_module("orch_retro_upstream")
         self.routes = upstream.component_routes(core, upstream.configured_repos(core, assets), self.aliases)
         self.forge_target = core._forge_repo(repo)
-        self.signals = {}
+        self.signals, self.closed_signatures = {}, {}
         self.signatures = {}
         self.opened = {}
         self.missing = {}
@@ -226,15 +227,10 @@ class Backlog:
                 fresh = age is not None and 0 <= age < self.options["forge_cache_ttl_seconds"]
                 identity = qualified, int(number)
                 observations[identity] = state, fresh
-                if state != "open":
-                    continue
                 created = self.core._ts({"ts": entry.get("created_at")}, require_offset=True)
-                self.opened[identity] = created if created and created <= self.now else None
-                signatures = entry.get("signatures")
-                if isinstance(signatures, list):
-                    for signature in signatures:
-                        if signal.valid_signature(signature):
-                            self.signatures.setdefault(signature, identity)
+                if state == "open":
+                    self.opened[identity] = created if created and created <= self.now else None
+                signal.index_cached_signatures(self, entry, identity)
         return observations
 
     def key(self, raw, repo, *, legacy=False):
@@ -375,7 +371,10 @@ class Backlog:
             if row["event"] != "friction" or not signal.valid_signature(signature) or row.get("issue") or row.get("unlinked"):
                 continue
             if signature not in active:
+                if (closed_ref := signal.closed_reference(self.closed_signatures.get(signature), stamp)) is None:
+                    continue
                 item = self.signals.setdefault(signature, Item(("", 0)))
+                item.closed_ref = closed_ref
                 self._recurrence(item, stamp)
 
     def _recurrence(self, item, stamp):
@@ -765,20 +764,21 @@ def board_ranking(core, a, assets, ap, now, options, plans):
     items = [(f"https://github.com/{item.qualified}/issues/{item.ref[1]}" if item.qualified
               else f"{item.ref[0]}#{item.ref[1]}", item, False) for item in ranked if item.window_count > 1]
     for signature, item in backlog.signals.items():
-        if item.window_count >= min(2, backlog.threshold):
+        if item.occurrences if item.closed_ref else item.window_count >= min(2, backlog.threshold):
             item.finish(backlog.weights)
             items.append((signature, item, True))
     items.sort(key=lambda entry: (-entry[1].score, -entry[1].last_seen.timestamp(), entry[0]))
     lines = []
     for label, item, _ in items[:3]:
-        detail = f" | {item.window_count} occurrence(s) | last seen {item.last_seen.isoformat()}"
+        detail = f" | {item.occurrences if item.closed_ref else item.window_count} occurrence(s) | last seen {item.last_seen.isoformat()}"
         if not core._FULL:
             label = core._shown(label, core.PLAN_LINE_MAX - len("recurring: " + detail))
         lines.append("recurring: " + label + detail)
     quiet = [f"{item.qualified}#{item.ref[1]}" for item in ranked if item.qualified and backlog.quiet(item)]
     if quiet:
         lines.append("quiet: " + ", ".join(quiet[:3]) + (f" (+{len(quiet) - 3} more)" if len(quiet) > 3 else ""))
-    proposal = next((label for label, item, unmatched in items if unmatched and item.window_count >= backlog.threshold), None)
+    proposal = next(((label, item.closed_ref) for label, item, unmatched in items
+                     if unmatched and (item.occurrences if item.closed_ref else item.window_count >= backlog.threshold)), None)
     return lines, notes, proposal
 
 def retro_advice(core, a, assets, ap, now, repo, entries, rows):

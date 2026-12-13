@@ -152,8 +152,8 @@ def _forge_states(core, wanted, options, ap, now):
 _SIGNATURE_MARKER = re.compile(r"<!--\s*orch:friction-signature\s+([^\s]+)\s*-->")
 _OPEN_ISSUES_QUERY = """query($owner:String!,$name:String!,$cursor:String) {
   repository(owner:$owner,name:$name) {
-    issues(first:100,states:OPEN,after:$cursor) {
-      nodes { number issueState:state createdAt body }
+    issues(first:100,states:[OPEN,CLOSED],after:$cursor) {
+      nodes { number issueState:state createdAt closedAt body }
       pageInfo { hasNextPage endCursor }
     }
   }
@@ -161,7 +161,7 @@ _OPEN_ISSUES_QUERY = """query($owner:String!,$name:String!,$cursor:String) {
 
 
 def _open_issues(core, repo, timeout):
-    """Read a complete open-issue snapshot before replacing cached markers."""
+    """Read a complete issue snapshot before replacing cached markers."""
     marker = core._sibling_module("orch_friction_signal")
     issues, cursors, variables = {}, set(), []
     while True:
@@ -176,8 +176,11 @@ def _open_issues(core, repo, timeout):
             if type(number) is not int or not 0 < number < 2**31 or not isinstance(body, str):
                 return None
             signatures = sorted({value for value in _SIGNATURE_MARKER.findall(body) if marker.valid_signature(value)})
-            issues[str(number)] = {"state": "open", "created_at": node.get("createdAt"),
-                                   "signatures": signatures}
+            state = str(node.get("issueState", "")).lower()
+            if state not in ("open", "closed"):
+                return None
+            issues[str(number)] = {"state": state, "created_at": node.get("createdAt"),
+                                   "closed_at": node.get("closedAt"), "signatures": signatures}
         if not info["hasNextPage"]:
             return issues
         cursor = info.get("endCursor")
