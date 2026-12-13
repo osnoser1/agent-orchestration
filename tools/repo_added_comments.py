@@ -59,6 +59,7 @@ def authorized(root, path):
 
 
 def check_added_comments(root, report, base, run):
+    errors = (OSError, UnicodeError, ValueError, tokenize.TokenError, IndentationError, SyntaxError)
     try:
         merge_base = git_output(root, run, 'merge-base', base, 'HEAD').strip()
         rows = iter(git_output(root, run, 'diff', '--name-status', '--find-renames', '-z', merge_base).split('\0'))
@@ -72,24 +73,33 @@ def check_added_comments(root, report, base, run):
                 previous[path] = old_path
             changed.append(path)
         changed += git_output(root, run, 'ls-files', '--others', '--exclude-standard', '-z').split('\0')
-        for path in sorted(set(changed)):
-            target = Path(root, path)
-            if not path.endswith('.py') or not target.is_file() or authorized(root, path):
-                continue
-            old_path = previous.get(path, path)
-            rc, old = run(['git', 'show', f'{merge_base}:{old_path}'], root)
-            if rc:
-                rc_tree, tree = run(['git', 'ls-tree', '-z', merge_base, '--', old_path], root)
-                if rc_tree or tree:
-                    raise ValueError(f'cannot read base file {path}')
-                old = ''
-            with tokenize.open(target) as stream:
-                head = stream.read()
-            added = added_comments(old, head)
-            if added:
-                report.note(f'added-comments: {path}: {len(added)} new comment(s); remove them or add '
-                            f'{FRAGMENTS}/{path}.json with path and request, then rerun '
-                            'python3 tools/repo.py check --base ' + base, compact=True)
-    except (OSError, UnicodeError, ValueError, tokenize.TokenError, IndentationError, SyntaxError) as exc:
-        report.note(f'added-comments: comparison failed ({exc}); fix the file or fetch {base}, then rerun '
+    except errors as exc:
+        report.note(f'added-comments: comparison failed ({exc}); fetch {base}, then rerun '
                     f'python3 tools/repo.py check --base {base}', compact=True)
+        return
+    for path in sorted(set(changed)):
+        target = Path(root, path)
+        if not path.endswith('.py') or not target.is_file() or authorized(root, path):
+            continue
+        try:
+            added = _added_in_file(root, run, merge_base, previous.get(path, path), path, target)
+        except errors as exc:
+            report.note(f'added-comments: {path}: comparison failed ({exc}); fix the file, then rerun '
+                        f'python3 tools/repo.py check --base {base}', compact=True)
+            continue
+        if added:
+            report.note(f'added-comments: {path}: {len(added)} new comment(s); remove them or add '
+                        f'{FRAGMENTS}/{path}.json with path and request, then rerun '
+                        'python3 tools/repo.py check --base ' + base, compact=True)
+
+
+def _added_in_file(root, run, merge_base, old_path, path, target):
+    rc, old = run(['git', 'show', f'{merge_base}:{old_path}'], root)
+    if rc:
+        rc_tree, tree = run(['git', 'ls-tree', '-z', merge_base, '--', old_path], root)
+        if rc_tree or tree:
+            raise ValueError(f'cannot read base file {path}')
+        old = ''
+    with tokenize.open(target) as stream:
+        head = stream.read()
+    return added_comments(old, head)
