@@ -1,12 +1,17 @@
 """Lossless split retention, including interrupted publication and overlapping readers."""
 
+import multiprocessing
 import os
 from pathlib import Path
 import random
+import shlex
 import tempfile
+from time import monotonic
 import unittest
+from unittest.mock import patch
 
-from tests._concurrency_fixture import Fixture, isolate_concurrency, row
+from tests._concurrency_fixture import Fixture, NOW, isolate_concurrency, processes, receive, row
+from tests._orch_test_support import orch
 from tests.test_ledger_storage import ledger, read, usage
 
 setUpModule = isolate_concurrency
@@ -85,7 +90,6 @@ class TestRetention(unittest.TestCase):
 
     def test_append_and_rotate_during_copy(self):
         from concurrent.futures import ThreadPoolExecutor
-        from unittest.mock import patch
         self.seed()
         before = read(self.path)
         copy = ledger._copy_segment
@@ -182,8 +186,131 @@ class TestRetention(unittest.TestCase):
             self.assertEqual(Path(ledger._ledger_archives(path)[0]).stat().st_size, len(block) * scale * 4)
             self.assertLess(peak, 1024 * 1024, (scale, elapsed, peak))
 
-    def test_migration_after_interrupted_publication(self):
-        from unittest.mock import patch
+    @unittest.skipUnless(hasattr(os, "fork"), "POSIX process race")
+    def test_retention_race_preserves_unpublished_data(self):
+        self.seed(4)
+        before = read(self.path)
+        path = self.store.path
+        ctx = multiprocessing.get_context("fork")
+        renamed, ready = ctx.Event(), ctx.Event()
+        replace = os.replace
+
+        def compete():
+            self.assertTrue(renamed.wait(10))
+            with ledger._file_lock(path + ".retention.lock", blocking=False) as free:
+                if not free:
+                    ready.set()
+            ledger._retain(path, 0)
+            ready.set()
+
+        def pause(src, dst):
+            replace(src, dst)
+            if src == path + ".rollup.tmp":
+                renamed.set()
+                self.assertTrue(ready.wait(10))
+                self.assertTrue(Path(dst).exists(), "second retainer deleted unpublished rollup")
+
+        with processes(compete, [()]) as children, patch.object(os, "replace", pause):
+            ledger._retain(path, 10**20)
+            receive(children[0][1], monotonic() + 10)
+        self.assertEqual(read(self.path), before)
+
+    def test_publish_cannot_revert_alias_migration(self):
+        self.seed(4)
+        path = self.store.usage
+        reports = orch._sibling_module("orch_ledger_reports")
+        replace = os.replace
+        migrations = []
+
+        def race(src, dst):
+            if src == path + ".rollup.tmp":
+                with ledger._file_lock(path + ".lock", blocking=False) as free:
+                    blocked = not free
+                if not blocked:
+                    migrations.append(reports._migrate_ledger(orch, self.path, {"old": "new"}))
+            replace(src, dst)
+
+        with patch.object(os, "replace", race):
+            try:
+                ledger._retain(path, 10**20)
+            finally:
+                if migrations:
+                    self.assertEqual(read(self.path).count(b'"repo":"new"'), migrations[0])
+        self.assertEqual(reports._migrate_ledger(orch, self.path, {"old": "new"}), 4)
+        self.assertEqual(read(self.path).count(b'"repo":"new"'), 4)
+
+    def test_migration_waits_for_pending_cleanup(self):
+        self.interrupt_publish()
+        reports = orch._sibling_module("orch_ledger_reports")
+        with self.assertRaises(reports._MigrationConflict):
+            reports._migrate_ledger(orch, self.path, {"old": "new"})
+        self.assertEqual(read(self.path).count(b'"repo":"old"'), 4)
+
+    def test_missing_published_data_preserves_sources(self):
+        self.interrupt_publish()
+        path = self.store.usage
+        sources = {p: Path(p).read_bytes() for p in ledger._numbered_archives(path)}
+        Path(ledger._ledger_archives(path)[0]).unlink()
+        with self.assertRaises(OSError):
+            ledger._retain(path, 10**20)
+        self.assertEqual({p: Path(p).read_bytes() for p in ledger._numbered_archives(path)}, sources)
+
+    def test_gap_prevents_consolidation(self):
+        self.seed(4)
+        path = self.store.path
+        first, middle, last = ledger._numbered_archives(path)
+        Path(middle).unlink()
+        with self.assertRaisesRegex(ValueError, "missing numbered"):
+            ledger._retain(path, 10**20)
+        self.assertEqual(ledger._ledger_archives(path), [first, last])
+
+    def test_rotation_respects_rollup_and_mixed_versions_hold(self):
+        self.seed(4)
+        path = self.store.path
+        ledger._retain(path, 10**20)
+        self.assertTrue(ledger._rotate_ledger(path, 1))
+        self.assertEqual(ledger._numbered_archives(path), [f"{path}.archive-{4:016d}"])
+        reused = Path(f"{path}.archive-{1:016d}")
+        os.replace(f"{path}.archive-{4:016d}", reused)
+        original = reused.read_bytes()
+        for enabled in ("false", "true"):
+            self.fixture.assets.write_text("preferences: {ledger: {layout: split, retention_enabled: " + enabled + "}}\n")
+            with self.assertRaises(RuntimeError) as error:
+                self.fixture.cli("ledger-check", "--migrate", "--repo", "demo", "--repo-dir", self.fixture.root,
+                                 "--plans-dir", self.fixture.plans, "--ledger", path)
+            message = str(error.exception)
+            self.assertIn(f"orch.py history --ledger {reused}", message)
+            self.assertNotIn("move ", message)
+            retry = shlex.split(message.split("then rerun ")[-1])
+            self.assertIn("--migrate", retry)
+            for flag, value in (("--repo", "demo"), ("--repo-dir", self.fixture.root), ("--plans-dir", self.fixture.plans),
+                                ("--ledger", path), ("--assets", self.fixture.assets), ("--now", NOW)):
+                self.assertEqual(retry[retry.index(flag) + 1], str(value))
+            self.assertEqual(reused.read_bytes(), original)
+
+    def test_unindexed_rollup_is_preserved(self):
+        self.seed(4)
+        path = self.store.path
+        ledger._retain(path, 10**20)
+        data = Path(ledger._ledger_archives(path)[0])
+        original = data.read_bytes()
+        Path(path + ".rollup").unlink()
+        with self.assertRaises(RuntimeError) as error:
+            self.fixture.cli("ledger-check")
+        self.assertIn(f"orch.py history --ledger {data}", str(error.exception))
+        self.assertEqual(data.read_bytes(), original)
+        self.assertTrue(ledger._rotate_ledger(path, 1))
+        self.assertEqual(ledger._numbered_archives(path), [f"{path}.archive-{4:016d}"])
+
+    def test_disabled_retention_finishes_only_pending_migration_cleanup(self):
+        self.interrupt_publish()
+        self.fixture.assets.write_text("preferences: {ledger: {repo_aliases: {old: new}}}\n")
+        self.assertIn("migrated: 4 row(s)", self.fixture.cli("ledger-check", "--migrate"))
+        self.assertEqual(read(self.path).count(b'"repo":"new"'), 4)
+        self.assertEqual(len(ledger._numbered_archives(self.store.path)), 3)
+        self.assertFalse(ledger._rollup(self.store.usage)["sources"])
+
+    def interrupt_publish(self):
         self.seed(4)
         stream = self.store.usage
         finish = ledger._finish_rollup
@@ -195,13 +322,15 @@ class TestRetention(unittest.TestCase):
 
         with patch.object(ledger, "_finish_rollup", stop), self.assertRaises(InterruptedError):
             ledger._retain(stream, 10**20)
+
+    def test_migration_after_interrupted_publication(self):
+        self.interrupt_publish()
         self.fixture.assets.write_text("preferences: {ledger: {layout: split, retention_enabled: true, repo_aliases: {old: new}}}\n")
         self.assertIn("migrated: 4 row(s)", self.fixture.cli("ledger-check", "--migrate"))
         self.assertEqual(read(self.path).count(b'"repo":"new"'), 4)
         self.assertFalse(list(self.path.parent.glob("*.archive-*")))
 
     def test_mutated_source_aborts_publication(self):
-        from unittest.mock import patch
         self.seed(3)
         copy = ledger._copy_segment
 
@@ -217,7 +346,6 @@ class TestRetention(unittest.TestCase):
         self.assertEqual(read(self.path).count(b'"extra"'), 2)
 
     def test_window_boundary_stops_at_first_fresh_archive(self):
-        from tests._concurrency_fixture import NOW
         from datetime import datetime
         self.seed(5)
         before = read(self.path)
@@ -231,7 +359,6 @@ class TestRetention(unittest.TestCase):
         self.assertEqual(read(self.path), before)
 
     def test_directory_sync_failure_keeps_all_sources(self):
-        from unittest.mock import patch
         self.seed(4)
         before = read(self.path)
         original = ledger._ledger_archives(self.store.path)

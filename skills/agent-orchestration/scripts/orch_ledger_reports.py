@@ -107,11 +107,15 @@ def _migrate_ledger(core, path, aliases):
             return sum(changed for changed, _, _ in staged)
 
 
+def _ledger_retry(core, a, path=None):
+    flags = ["--migrate"] if a.migrate else []
+    if path and not core._opt_str(a, "ledger"):
+        flags.extend(("--ledger", path))
+    return core._orch_command(a, "ledger-check", *flags,
+                              preserve=("assets", "ledger", "repo", "repo_dir", "plans_dir", "now"))
+
+
 def _migration_error(core, a, exc):
-    command = ["orch.py", "ledger-check", "--migrate"]
-    for key in ("assets", "ledger", "repo", "repo_dir", "plans_dir"):
-        if value := core._opt_str(a, key):
-            command.extend(("--" + key.replace("_", "-"), value))
     if isinstance(exc, _MigrationConflict):
         reason = "ledger changed during alias migration"
         fix = "stop external ledger edits"
@@ -122,7 +126,7 @@ def _migration_error(core, a, exc):
         reason = exc.strerror or "ledger I/O failed"
         fix = "resolve the ledger I/O error"
     print(f"ledger: {reason}")
-    print(f"error: 1 problem(s); action: {fix} and rerun {shlex.join(command)}")
+    print(f"error: 1 problem(s); action: {fix} and rerun {_ledger_retry(core, a)}")
     return 1
 
 
@@ -265,18 +269,18 @@ def ledger_check_cmd(core, a):
     repo = core._alias_repo(core._repo_key(a.repo), aliases) if a.repo else None
     store = core._ledger.backend(path)
     settings = store.settings()
-    if settings.layout == "split" and settings.retention_enabled and store.ordered():
-        cutoff = int(core.get_now(a.now).timestamp() * 1_000_000_000) - settings.retention_days * 86_400_000_000_000
-        try:
+    cutoff = None
+    try:
+        if settings.layout == "split" and settings.retention_enabled and store.ordered():
+            cutoff = int(core.get_now(a.now).timestamp() * 1_000_000_000) - settings.retention_days * 86_400_000_000_000
             if store._mode() not in (b"S", b"M"):
                 raise ValueError("restore the ledger .order file from the same backup")
-            for stream in (store.path, store.usage):
-                core._ledger._retain(stream, cutoff)
-        except (OSError, ValueError) as exc:
-            command = core._orch_command(a, "ledger-check", "--ledger", path, preserve=("assets",))
-            reason = str(exc) if isinstance(exc, ValueError) else "restore ledger access"
-            core._action(f"{reason}, then rerun {command}")
-            return 1
+        for stream in (store.path, store.usage):
+            core._ledger._retain(stream, cutoff)
+    except (OSError, ValueError) as exc:
+        reason = str(exc) if isinstance(exc, ValueError) else f"{exc}. Verify ledger access and backup integrity"
+        core._action(f"{reason}, then rerun {_ledger_retry(core, a, path)}")
+        return 1
     if a.migrate:
         try:
             print(f"migrated: {_migrate_ledger(core, path, aliases)} row(s)")
@@ -287,7 +291,7 @@ def ledger_check_cmd(core, a):
             if limit and core._ledger._rotate_ledger(stream, limit):
                 print("rotated: archived the active ledger")
         except OSError:
-            print("error: 1 problem(s); action: restore ledger access before retrying rotation")
+            print(f"error: 1 problem(s); action: restore ledger access and rerun {_ledger_retry(core, a)}")
             return 1
     gaps = _report_ledger_gaps(core, path, core._plans_dir(a, ap), repo, aliases)
     root = core._default_repo_dir(a.repo_dir)
@@ -297,7 +301,7 @@ def ledger_check_cmd(core, a):
         receipts = core._sibling_module("orch_selection_receipts")
         findings = receipts.audit(core, path, repo, aliases, core.get_now(a.now), assets)
     except (OSError, ValueError) as exc:
-        core._action(str(exc) if isinstance(exc, ValueError) else "restore ledger access and rerun ledger-check")
+        core._action(str(exc) if isinstance(exc, ValueError) else f"restore ledger access and rerun {_ledger_retry(core, a)}")
         return 1
     for finding in core._capped(f"row {pos + 1}: {reason}" for pos, reason in findings):
         print(f"ledger: {finding}")

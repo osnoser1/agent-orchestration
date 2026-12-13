@@ -5,6 +5,7 @@ import glob
 import json
 import os
 import re
+import shlex
 from collections import Counter, namedtuple
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -321,6 +322,10 @@ def _numbered_archives(path):
                   if re.fullmatch(r"[0-9]{16}", p[len(prefix):]))
 
 
+def _numbered_rollups(path):
+    return glob.glob(glob.escape(path) + ".rollup-" + "[0-9]" * 16)
+
+
 def _ledger_archives(path):
     # Enumerate first. A publication during enumeration covers every removed
     # name, and the new index supersedes any old names still in the listing.
@@ -377,6 +382,13 @@ def _recover_rollup(path, folder):
     _finish_rollup(path, folder)
 
 
+def _mixed_layout(names):
+    files = shlex.join(names)
+    return ValueError(f"old-layout conflict in {files}. Stop writers, back up the entire ledger family, "
+                      f"inspect with orch.py history --ledger {shlex.quote(names[0])} "
+                      "and reconcile unique rows in append order with upgraded tools")
+
+
 def _finish_rollup(path, folder):
     index = _rollup(path)
     if index and index["sources"]:
@@ -394,7 +406,7 @@ def _finish_rollup(path, folder):
             except FileNotFoundError:
                 continue
             if current != stamp:
-                raise ValueError("move conflicting old-layout imports to a separate ledger")
+                raise _mixed_layout([name])
             os.unlink(name)
         _sync_directory(folder)
         # Keep normal reads independent of the number of retired files.
@@ -432,7 +444,7 @@ def _publish_rollup(path, folder, sources):
         if any(_retention_stamp(path + suffix) != stamp for suffix, stamp in sources.items()):
             raise OSError("ledger changed during rollup")
         if os.path.lexists(path + ".rollup-" + through):
-            raise ValueError("move unindexed old-layout imports to a separate ledger")
+            raise _mixed_layout([path + ".rollup-" + through])
         os.replace(tmp, path + ".rollup-" + through)
         _sync_directory(folder)
         os.replace(pending, path + ".rollup")
@@ -444,18 +456,25 @@ def _private_file(path, flags):
 
 
 def _retain(path, cutoff):
+    if cutoff is None and not glob.glob(glob.escape(path) + ".rollup*"):
+        return
     folder = os.path.dirname(path)
     # Serialize maintenance only. Appends, rotations and alias migration can
     # proceed during the copy. Recheck immutable inputs under the stream lock.
     with _file_lock(path + ".retention.lock"):
         _recover_rollup(path, folder)
-        sources = {}
-        expected = 1
         index = _rollup(path)
+        through = index["through"] if index else ""
+        conflicts = [name for name in _numbered_rollups(path) if name[-16:] != through]
         if index:
-            expected = int(index["through"]) + 1
-            if any(p[-16:] <= index["through"] for p in _numbered_archives(path)):
-                raise ValueError("move overlapping old-layout imports to a separate ledger")
+            conflicts.extend(p for p in _numbered_archives(path) if p[-16:] <= through)
+            _retention_stamp(path + ".rollup-" + through)
+        if conflicts:
+            raise _mixed_layout(sorted(conflicts))
+        if cutoff is None:
+            return
+        sources = {}
+        expected = int(through or 0) + 1
         for name in _ledger_archives(path):
             suffix = name[len(path):]
             stamp = _retention_stamp(name)
@@ -485,8 +504,8 @@ def _rotate_locked(path, limit):
             return False
     except FileNotFoundError:
         return False
-    archives = _ledger_archives(path)
-    number = int(archives[-1].rsplit("-", 1)[1]) + 1 if archives else 1
+    segments = _ledger_archives(path) + _numbered_rollups(path)
+    number = max((int(name[-16:]) for name in segments), default=0) + 1
     os.replace(path, f"{path}.archive-{number:016d}")
     return True
 
