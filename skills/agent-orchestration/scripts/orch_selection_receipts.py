@@ -79,7 +79,8 @@ def record(core, a, gate, result, run_id, rubric):
     command = f"orch.py dispatch-check --selection{separator}{shlex.quote(run_id)}"
     if core._opt_bool(a, "final_review"):
         command = core._orch_command(a, "dispatch-check", "--final-review", "--ref", a.ref,
-                                     "--selection=" + run_id, preserve=("repo_dir", "assets", "catalog", "ledger"))
+                                     "--selection=" + run_id,
+                                     preserve=("repo_dir", "assets", "catalog", "ledger", "base", "head"))
         return f'{action}; bind its run with {command} --observed "$DISPATCH_OBSERVATION"'
     return f"{action}; bind its run with {command} ..."
 

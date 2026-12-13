@@ -76,6 +76,15 @@ def range_diff_pair(core, repo_dir, old, current, *, review_row=None, command_ar
     dropped = merge_sets[0] != merge_sets[1]
     if dropped and (inferred_base or not core._sibling_module("orch_review_range_evidence").dropped_base_merge(
             core, repo_dir, old[0], *merge_sets)):
+        if review_row and not inferred_base and not review_row.get("delta_from"):
+            merges = core._sibling_module("orch_merge_review")
+            if merges._merge_update(core, repo_dir, old, current):
+                author = {"model": review_row["implementer"]} if review_row.get("implementer") else None
+                command = core._rebase_review_command(command_args, repo_dir, review_row["repo"], review_row["ref"],
+                                                       old, *current, author, merge=True)
+                show = merges._remerge_show(core, repo_dir, current[1])
+                message = f"review the merge resolution with {show}; record with {command}"
+                raise ValueError(core._sibling_module("orch_review_plan").Advice(message, show, command))
         require_full_review(core, repo_dir, review_row, command_args, "review unpaired merge commits")
     try:
         rc, summary = core._git(repo_dir, "--no-replace-objects", "range-diff", "--no-color", "--no-notes",

@@ -56,6 +56,8 @@ def _selection_options(core, n, p):
     if n in ("select", "dispatch-check"):
         p.add_argument("--final-review", action="store_true", help=argparse.SUPPRESS)
         p.add_argument("--repo-dir", metavar="DIR", help=argparse.SUPPRESS)
+        p.add_argument("--base", metavar="SHA", help=argparse.SUPPRESS)
+        p.add_argument("--head", metavar="SHA", help=argparse.SUPPRESS)
     if n == "dispatch-check":
         p.add_argument("--repo-name", dest="repo", metavar="NAME", help=argparse.SUPPRESS)
         p.add_argument("--ref", required=True, help="item label")

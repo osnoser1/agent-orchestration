@@ -31,6 +31,10 @@ def _automatic_merge(core, repo_dir, old, current):
     return rc == 0 and not diff.strip()
 
 
+def _remerge_show(core, repo_dir, head):
+    return core.shlex.join(("git", "-C", repo_dir, "--no-replace-objects", "show", *_REMERGE_FLAGS, head, "--"))
+
+
 def _merge_chain(core, repo_dir, old, current, *, allow_leading=False, allow_divergent=False):
     """Read the merge path and mark ordinary commits before and after it."""
     fetch = core.shlex.join(("git", "-C", repo_dir, "fetch", "--all"))
@@ -221,7 +225,7 @@ def _merge_chain_review_action(core, a, repo_dir, repo, ref, old, merge_range, t
         scope = f"run {scope_command} and rerun land-check before recording the review; "
         command = core._rebase_review_command(a, repo_dir, repo, ref, old, base, sha, None, merge=True)
     action = f"review the merge resolution with {show}; {scope}record with {command}"
-    steps = [core.shlex.join(("git", "-C", repo_dir, "--no-replace-objects", "show", *_REMERGE_FLAGS, sha, "--")), command]
+    steps = [_remerge_show(core, repo_dir, sha), command]
     if merge_range != target:
         delta = core._review_fix_command(a, repo_dir, repo, ref, base, target[1], delta=sha, resolves=resolves)
         action += f'; then review the delta {sha}..{target[1]} and record with {delta}'

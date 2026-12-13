@@ -70,7 +70,10 @@ def dispatch_hold(core, a, path, assets, ref, role, repo=None, *, run=None, now=
 
     def check():
         rounds, decision, final = history(core, path, repo, ref, assets, entries)
+        canonical = recorded_ref(rounds, decision, ref)
         if final_flag:
+            if role == "reviewer" and decision.get("decision") == "final-review" and final.get("cap_decision") == "land":
+                return _updated_dispatch_hold(core, a, root, repo, canonical, final, rounds)
             if (role == "reviewer" and decision.get("decision") == "final-review" and not final
                     and (not decision.get("worker_run") or verifying or (now is not None and decision["worker_run"] == run))):
                 if now is not None:
@@ -84,7 +87,6 @@ def dispatch_hold(core, a, path, assets, ref, role, repo=None, *, run=None, now=
                 return None
         elif not decision and len(rounds) < options["max_rounds"]:
             return None
-        canonical = recorded_ref(rounds, decision, ref)
         checkout = root if core._opt_str(a, "repo_dir") else None
         return cap_action(core, a, canonical, repo, options, checkout, decision.get("decision"))
 
@@ -92,6 +94,22 @@ def dispatch_hold(core, a, path, assets, ref, role, repo=None, *, run=None, now=
         with core._file_lock(os.path.realpath(path) + ".reviews.lock"):
             return check()
     return check()
+
+
+def _updated_dispatch_hold(core, a, root, repo, ref, final, rounds):
+    base, head = (core._review_commit(root, value) if core.COMMIT_SHA.fullmatch(value.lower()) else None
+                  for value in (core._opt_str(a, "base", ""), core._opt_str(a, "head", "")))
+    if (not base or not head or base in (head, final["base"]) or head == final["head"]
+            or core._git(root, "--no-replace-objects", "merge-base", "--is-ancestor", base, head)[0]):
+        return "run " + cap_command(core, a, ref, repo, root) + ' --base "$UPDATED_BASE" --head "$UPDATED_HEAD"'
+    if any(cap_rebase_receipt(row) and _reviewed_range(row) == (base, head) for row in rounds):
+        return f"review already recorded for {base}..{head}; rerun land-check"
+    same_patch = _same_reviewed_patch(core, root, final, base, head)
+    if same_patch is False:
+        return "run " + close_cap_command(core, a, ref, repo, root)
+    if same_patch is None:
+        return f"restore readable patch evidence for {base}..{head} and retry the same command"
+    return None
 
 
 def _redesign(core, a, path, assets, repo, ref):
@@ -144,11 +162,15 @@ def report_cap_decision(core, a, root, repo, ref, path, assets, decision, final,
             core._action(f'record that review with {retry} --reviewer "$REVIEWER" --implementer "$IMPLEMENTER" '
                          '--from-report "$REVIEW_REPORT" --evidence "$REVIEW_EVIDENCE"')
         else:
-            select = core._orch_command(a, "select", "--final-review", "--role", "reviewer", "--ref", ref,
-                                        "--repo", repo, "--repo-dir", root, "--run-id", "auto",
-                                        preserve=("assets", "catalog", "ledger"))
-            core._action(f'run {select} --implementer "$IMPLEMENTER" --available "$AVAILABLE_MODELS" '
-                         '--complexity "$TASK_COMPLEXITY" --risk "$REVIEW_RISK"')
+            core._action("run " + _select_final(core, a, root, repo, ref))
+
+
+def _select_final(core, a, root, repo, ref, *range_args):
+    command = core._orch_command(a, "select", "--final-review", "--role", "reviewer", "--ref", ref,
+                                 "--repo", repo, "--repo-dir", root, "--run-id", "auto", *range_args,
+                                 preserve=("assets", "catalog", "ledger"))
+    return (f'{command} --implementer "$IMPLEMENTER" --available "$AVAILABLE_MODELS" '
+            '--complexity "$TASK_COMPLEXITY" --risk "$REVIEW_RISK"')
 
 
 def decide(core, a, root, repo, ref, path, assets, options, now, receipt_fields):
@@ -247,7 +269,8 @@ def report_recorded_cap(core, a, root, repo, ref, path, assets, n, recorded, opt
 
 
 def cap_rebase_receipt(row):
-    return row.get("cap_decision") == "land" and (row.get("scope") == "range-diff" or row.get("full_rebase") is True)
+    return row.get("cap_decision") == "land" and (row.get("scope") in ("range-diff", "merge-resolution")
+                                                  or row.get("full_rebase") is True)
 
 
 def ordinary_rounds(rows):
@@ -266,14 +289,19 @@ def _same_reviewed_patch(core, root, final, base, head):
 
 
 def _record_cap_rebase(core, a, root, repo, ref, final, base, head):
-    cmd = core._rebase_review_command(a, root, repo, ref, _reviewed_range(final), base, head,
-                                      {"model": final["implementer"]})
+    source = _reviewed_range(final)
+    merges = core._sibling_module("orch_merge_review")
+    merge = merges._merge_update(core, root, source, (base, head))
+    cmd = core._rebase_review_command(a, root, repo, ref, source, base, head,
+                                      {"model": final["implementer"]}, merge=merge)
     scope = core._sibling_module("orch_scope")._committed_scope_command
-    old = scope(core, a, root, ref, *_reviewed_range(final), author="OLD_AUTHOR")
+    old = scope(core, a, root, ref, *source, author="OLD_AUTHOR")
     new = scope(core, a, root, ref, base, head, author="REBASED_AUTHOR")
-    old_range = "..".join(_reviewed_range(final))
-    return (f"record any missing scope with {old} and {new}; verify the unchanged patch with "
-            f"git range-diff {old_range} {base}..{head}, then record with {cmd}")
+    old_range = "..".join(source)
+    review = ("review the merge resolution with " + merges._remerge_show(core, root, head) if merge else
+              f"verify the unchanged patch with git range-diff {old_range} {base}..{head}")
+    pick = _select_final(core, a, root, repo, ref, "--base", base, "--head", head)
+    return f"record any missing scope with {old} and {new}; run {pick}; {review}, then record with {cmd}"
 
 
 def updated_range_action(core, a, root, repo, ref, final, base, head):
@@ -287,16 +315,22 @@ def check_cap_rebase(core, a, row, final, rounds, root):
     base, head = _reviewed_range(row)
     sources = {_reviewed_range(prior) for prior in rounds if cap_rebase_receipt(prior)}
     sources.add(_reviewed_range(final))
+    old = row.get("old_base"), row.get("old_head")
+    merge = row.get("scope") == "merge-resolution"
+    scoped = (base and head and base != final["base"] and head != final["head"] and (
+        (row.get("scope") == "range-diff" and old in sources)
+        or (merge and old == _reviewed_range(final))))
     full = (base and head and base != final["base"] and head != final["head"]
             and not row.get("scope") and not row.get("delta_from") and row.get("dirty") is False
             and core._review_ranges._identified_review_run(core, row)
             and all(prior.get("run_id") != row["run_id"] for prior in rounds))
-    if full or (row.get("scope") == "range-diff" and (row["old_base"], row["old_head"]) in sources):
+    if full or scoped:
         same_patch = _same_reviewed_patch(core, root, final, base, head)
         if same_patch is False:
             raise ValueError("run " + close_cap_command(core, a, ref, repo, root))
         if same_patch is None:
-            retry = core._review_fix_command(a, root, repo, ref, base, head, rebase=None if full else (row["old_base"], row["old_head"]))
+            retry = (core._review_fix_command(a, root, repo, ref, base, head) if full else
+                     core._rebase_review_command(a, root, repo, ref, old, base, head, None, merge=merge))
             raise ValueError(f"restore readable patch evidence for {base}..{head} and rerun {retry}")
         if row["result"] == "clean":
             if full:
