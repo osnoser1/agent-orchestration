@@ -1,5 +1,11 @@
 # Orchestrator changelog
 
+## 0.82.1
+
+- Bound merged-result check output, report failure causes, and provide a working target-tip setup before retrying.
+- Since v0.82.0, decision-only `land-check` requires a fetched default remote even with `--base`.
+- Resolve exhaustion report identities through the active harness and reuse generated IDs across retries.
+
 ## 0.82.0
 
 - Capture recurring orchestration friction automatically and rank signals and linked issues in the board.
