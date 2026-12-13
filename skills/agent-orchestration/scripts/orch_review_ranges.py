@@ -518,12 +518,6 @@ def _text_only_delta(core, repo_dir, paths, examined, target):
             and not core._review_deltas._non_text_delta(core, repo_dir, prior, current, paths))
 
 
-def _report_text_only_ranges(core, text_ranges, base, head):
-    for line in core._capped([f"review evidence: text-only delta {old_base}..{old_head} -> {base}..{head}"
-                              for old_base, old_head in sorted(text_ranges)]):
-        print(line)
-
-
 def _landing_review(core, a, repo_dir, rows, options, *, allow_empty=False, local_tip=None, local_remote=None,
                     rebase_errors, repo, fixed_repo, ref, rebase_author, chain=None, qualify_fix=None):
     for row in rows:
@@ -637,7 +631,9 @@ def _review_target(core, a, repo_dir, numbered, options, base, head, *, rebase_e
             raise ValueError("repair the malformed review evidence on the previously reviewed range")
         equivalent_ranges = set()
     else:
-        _report_text_only_ranges(core, text_ranges, base, head)
+        for line in core._capped([f"review evidence: text-only delta {old_base}..{old_head} -> {base}..{head}"
+                                  for old_base, old_head in sorted(text_ranges)]):
+            print(line)
     return _landing_matched_review(
         core, a, repo_dir, numbered, options, local_tip, local_remote, rebase_errors, repo, fixed_repo, ref, rebase_author,
         bound, base, head, matches_range, covers_range, matching, exact, equivalent_ranges, last_range, invalid_match,
@@ -679,7 +675,7 @@ def _delta_review_action(core, a, repo_dir, repo, ref, bound, n, row, runs):
     delta = row["delta_from"]
     if runs is None:
         command = _review_fix_command(core, a, repo_dir, repo, ref, row["base"], row["head"])
-        return f"restore the review of {delta} or review the full range and record with {command}"
+        return core._sibling_module("orch_review_plan").Advice(f"restore the review of {delta} or review the full range and record with {command}", command)
     command = _review_fix_command(core, a, repo_dir, repo, ref, row["base"], row["head"],
                                   delta=delta, resolves=runs)
     action = f"re-review {delta}..{row['head']} for {', '.join(runs)} and record with {command}"
@@ -688,8 +684,8 @@ def _delta_review_action(core, a, repo_dir, repo, ref, bound, n, row, runs):
         earlier = {prior.get("run_id") for m, prior in bound if m < n}
         if set(missing).issubset(earlier):
             amend = _review_fix_command(core, a, repo_dir, repo, ref, resolves=missing, amend=row["run_id"])
-            return f"if review {row['run_id']} verified {', '.join(missing)}, amend with {amend}; otherwise {action}"
-    return action
+            return core._sibling_module("orch_review_plan").Advice(f"if review {row['run_id']} verified {', '.join(missing)}, amend with {amend}; otherwise {action}", command)
+    return core._sibling_module("orch_review_plan").Advice(action, command)
 
 
 def _landing_matched_review(
@@ -705,7 +701,7 @@ def _landing_matched_review(
             if rc == 0:
                 raise ValueError(f"run git fetch {core.shlex.quote(local_remote)}; the recorded review base is newer than the fetched tip")
     if exact and exact[-1].get("dirty") is not False:
-        raise ValueError(f"review the committed range {base}..{head}; current evidence is from a dirty tree")
+        raise ValueError(core._sibling_module("orch_review_plan").full_advice(core, a, repo_dir, repo, ref, base, head, f"review the committed range {base}..{head}; current evidence is from a dirty tree"))
     if matching:
         matching = _after_final_review(core, matching, (base, head))
         if any(not row.get("base") and (n not in rebase_errors or row.get("result") != "clean")
@@ -732,9 +728,10 @@ def _landing_matched_review(
         raise ValueError(f"re-review the full range {base}..{head}; {error}")
     if not bound:
         if fixed_repo:
-            raise ValueError(f"record a full review of {base}..{head} for ledger repository {repo}; "
-                             f"if already recorded under another name, ask the owner to decide whether to map that name to {repo} in preferences.ledger.repo_aliases")
-        raise ValueError(f"record a full review of {base}..{head}")
+            message = (f"record a full review of {base}..{head} for ledger repository {repo}; "
+                       f"if already recorded under another name, ask the owner to decide whether to map that name to {repo} in preferences.ledger.repo_aliases")
+            raise ValueError(core._sibling_module("orch_review_plan").full_advice(core, a, repo_dir, repo, ref, base, head, message))
+        raise ValueError(core._sibling_module("orch_review_plan").full_advice(core, a, repo_dir, repo, ref, base, head, f"record a full review of {base}..{head}"))
     return _landing_stale_review(core, a, repo_dir, numbered, options, rebase_errors, repo, ref, rebase_author,
                                  bound, base, head, last_range)
 
@@ -757,7 +754,7 @@ def _landing_stale_review(core, a, repo_dir, numbered, options, rebase_errors, r
         paths = options.get("text_only_paths")
         bad = core._review_deltas._non_text_delta(core, repo_dir, prior["head"], head, paths) if paths else []
         details = f"{', '.join(map(repr, bad))} outside the text-only allowance; " if bad else ""
-        raise ValueError(f"{details}re-review the delta {prior['head']}..{head} and record with {command}")
+        raise ValueError(core._sibling_module("orch_review_plan").Advice(f"{details}re-review the delta {prior['head']}..{head} and record with {command}", command))
     if last_range and last_range[0] != base:
         rc, _ = core._git(repo_dir, "--no-replace-objects", "merge-base", "--is-ancestor", last_range[1], head)
         print(f"review evidence: stale {last_range[0]}..{last_range[1]}")
@@ -781,9 +778,11 @@ def _landing_stale_review(core, a, repo_dir, numbered, options, rebase_errors, r
             author = rebase_author(last_range, (base, head), earlier, merge=merge)
         except _RangeDiffScopeNeeded as exc:
             kind = "merge resolution" if merge else "range-diff"
-            raise ValueError(f"re-review the full range {base}..{head}, or {exc} to enable a {kind} review") from exc
+            message = f"re-review the full range {base}..{head}, or {exc} to enable a {kind} review"
+            raise ValueError(core._sibling_module("orch_review_plan").scope_advice(
+                core, a, repo_dir, repo, ref, last_range, (base, head), exc, message, merge=merge)) from exc
         except ValueError as exc:
-            raise ValueError(f"re-review the full range {base}..{head}; {exc}") from exc
+            raise ValueError(core._sibling_module("orch_review_plan").full_advice(core, a, repo_dir, repo, ref, base, head, f"re-review the full range {base}..{head}; {exc}")) from exc
         command = _rebase_review_command(core, a, repo_dir, repo, ref, last_range, base, head, author, merge=merge)
         if merge:
             rc, version = core._git(repo_dir, "--version")
@@ -793,8 +792,9 @@ def _landing_stale_review(core, a, repo_dir, numbered, options, rebase_errors, r
             if tuple(map(int, parsed.groups())) < (2, 36):
                 raise ValueError("upgrade Git to version 2.36 or newer to review the merge resolution; landing remains held")
             show = core.shlex.join(("git", "--no-replace-objects", "show", *merge_review._REMERGE_FLAGS, head, "--"))
-            raise ValueError(f"review the merge resolution with {show}; record with {command}")
-        raise ValueError(f"re-review the changed patch with git range-diff {last_range[0]}..{last_range[1]} "
-                         f"{base}..{head}; record with {command}")
+            raise ValueError(core._sibling_module("orch_review_plan").Advice(f"review the merge resolution with {show}; record with {command}", show, command))
+        show = f"git range-diff {last_range[0]}..{last_range[1]} {base}..{head}"
+        raise ValueError(core._sibling_module("orch_review_plan").Advice(f"re-review the changed patch with {show}; record with {command}",
+                                 core.shlex.join(("git", "-C", repo_dir, "range-diff", "..".join(last_range), f"{base}..{head}")), command))
     print("review evidence: stale for the current range")
-    raise ValueError(f"re-review the full range {base}..{head}")
+    raise ValueError(core._sibling_module("orch_review_plan").full_advice(core, a, repo_dir, repo, ref, base, head, f"re-review the full range {base}..{head}"))

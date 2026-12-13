@@ -168,7 +168,8 @@ def _full_merge_review_error(core, a, repo_dir, repo, ref, current, exc, *, land
     base, head = current
     full = core._review_fix_command(a, repo_dir, repo, ref, base, head)
     review = f"review the full range {base}..{head} and record it with: {full}"
-    return MergeChainVerificationError(f"{exc}; {review}" if landing else review, str(exc))
+    action = core._sibling_module("orch_review_plan").Advice(f"{exc}; {review}" if landing else review, full)
+    return MergeChainVerificationError(action, str(exc))
 
 
 def _merge_review_endpoints(core, repo_dir, old, current):
@@ -203,9 +204,11 @@ def _verify_review_merge_chain(core, repo_dir, old, current, command_args, revie
 def _merge_chain_review_action(core, a, repo_dir, repo, ref, old, merge_range, target, earlier, rebase_author, *, resolves=()):
     if rebase_author is None:
         full = core._review_fix_command(a, repo_dir, repo, ref, *target)
-        return f"review the full range {target[0]}..{target[1]} with {full}"
+        return core._sibling_module("orch_review_plan").Advice(f"review the full range {target[0]}..{target[1]} with {full}", full)
     base, sha = merge_range
     show = core.shlex.join(("git", "--no-replace-objects", "show", *_REMERGE_FLAGS, sha, "--"))
+    scope_steps = []
+    steps = []
     scope = ""
     try:
         author = rebase_author(old, merge_range, earlier, merge=True)
@@ -216,14 +219,21 @@ def _merge_chain_review_action(core, a, repo_dir, repo, ref, old, merge_range, t
         scope_command = core._orch_command(a, "scope", "--repo", repo_dir, "--base", exc.base, "--ref", ref,
                                            preserve=("assets", "catalog", "ledger"))
         scope = f"run {checkout} and {scope_command}" + ' --author "$AUTHOR" --author-role "$AUTHOR_ROLE"; '
+        if core._opt_bool(a, "plan"):
+            scope_steps.append(scope_command + ' --author "$AUTHOR" --author-role "$AUTHOR_ROLE"')
+            if core._review_commit(repo_dir, "HEAD") != exc.head:
+                scope_steps.insert(0, checkout)
+                scope_steps.append(core.shlex.join(("git", "-C", repo_dir, "switch", "-")))
         if (exc.base, exc.head) == old:
             scope += f"then restore the merge checkout at {sha} and rerun land-check; "
         command = core._rebase_review_command(a, repo_dir, repo, ref, old, base, sha, None, merge=True)
     action = f"review the merge resolution with {show}; {scope}record with {command}"
+    steps.extend((core.shlex.join(("git", "-C", repo_dir, "--no-replace-objects", "show", *_REMERGE_FLAGS, sha, "--")), command))
     if merge_range != target:
         delta = core._review_fix_command(a, repo_dir, repo, ref, base, target[1], delta=sha, resolves=resolves)
         action += f'; then review the delta {sha}..{target[1]} and record with {delta}'
-    return action
+        steps.append(delta)
+    return core._sibling_module("orch_review_plan").Advice(action, *(scope_steps if scope else steps), replan=bool(scope))
 
 
 def _rebased_resolution(core, repo_dir, bound, clean, head):
@@ -301,8 +311,8 @@ def _landing_merge_chain(core, a, repo_dir, repo, ref, target, bound, rebase_err
            for n, row in bound):
         return (), {}
     if resolution_head := _rebased_resolution(core, repo_dir, bound, clean, target[1]):
-        raise ValueError(f"review the full range {target[0]}..{target[1]} after reviewed merge "
-                         f"{resolution_head} with {full}")
+        raise ValueError(core._sibling_module("orch_review_plan").Advice(f"review the full range {target[0]}..{target[1]} after reviewed merge "
+                                                    f"{resolution_head} with {full}", full))
     if exact:
         resolution = next((row for row in reversed(exact) if row.get("scope") == "merge-resolution"), None)
         if resolution is None:
@@ -342,7 +352,7 @@ def _landing_merge_chain(core, a, repo_dir, repo, ref, target, bound, rebase_err
             core, repo_dir, bound, old, options, rebase_errors, end=leading,
         )
         delta = core._review_fix_command(a, repo_dir, repo, ref, old[0], leading, delta=old[1], resolves=runs)
-        raise ValueError(f"review the delta {old[1]}..{leading} and record with {delta}; then rerun land-check")
+        raise ValueError(core._sibling_module("orch_review_plan").Advice(f"review the delta {old[1]}..{leading} and record with {delta}; then rerun land-check", delta))
     # Prefer a verified resolution on the path even if the original range was reviewed again later.
     resolutions = {(row["base"], row["head"]): row for row in clean if row.get("scope") == "merge-resolution"}
     for index in range(len(merges) - 1, -1, -1):

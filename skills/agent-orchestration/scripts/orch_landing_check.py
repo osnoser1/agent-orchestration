@@ -69,6 +69,10 @@ class _LandingReviewApproval(NamedTuple):
 
 
 def land_check_cmd(core, a):
+    if core._opt_bool(a, "plan"):
+        return core._sibling_module("orch_review_plan").land_plan_cmd(
+            core, a, _landing_inputs, _landing_policy, _review_evidence_with_cap, _landing_review_approval,
+        )
     preflight = _landing_inputs(core, a)
     if isinstance(preflight, int):
         return preflight
@@ -211,11 +215,13 @@ def _check_landing_target(core, a, preflight, policy, head, cap_recovery=None, c
         command = core._sibling_module("orch_merge_review")._update_stale_base_command(
             core, a, preflight.repo_dir, policy.ref, tip, head,
         )
+        if core._preference(policy.assets, "review.chain_plan") == "advisory":
+            core._sibling_module("orch_review_plan").review_advisory(core, gate, preflight.replay, None)
         return gate.hold("stale-base", "hold landing; target moved since the branch base; " + command)
     return None
 
 
-def _landing_inputs(core, a) -> _LandingInputs | int:
+def _landing_inputs(core, a, *, gate_factory=None) -> _LandingInputs | int:
     core._begin(a)
     replay = argparse.Namespace(**vars(a))
     clearing = core._opt_str(a, "clear_followup") is not None
@@ -223,7 +229,7 @@ def _landing_inputs(core, a) -> _LandingInputs | int:
     cpath = core._opt_str(a, "catalog") or core.DEF_CATALOG
     repo_dir = os.path.expanduser(core._opt_str(a, "repo") or core._default_repo_dir())
     gate_id = f"land-check-{a.operation}" if core._opt_str(a, "operation") else "land-check"
-    gate = core._Gate(a, gate_id, core._opt_str(a, "target") or a.ref, root=repo_dir)
+    gate = (gate_factory or core._Gate)(a, gate_id, core._opt_str(a, "target") or a.ref, root=repo_dir)
     if core._opt_str(a, "entry") is not None and not clearing:
         return gate.hold("followup-arguments", "hold landing; use --entry with --clear-followup")
     if clearing and core._opt_str(a, "operation"):
@@ -496,6 +502,8 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
     except (OSError, UnicodeError):
         return gate.hold("review-ledger", "hold landing; restore access to the review ledger")
     except ValueError as exc:
+        if not cap_recovery and (core._opt_bool(a, "plan") or core._preference(policy.assets, "review.chain_plan") == "advisory"):
+            core._sibling_module("orch_review_plan").review_advisory(core, gate, preflight.replay, exc)
         return gate.hold("review-evidence", f"hold landing; {cap_recovery or exc}")
     gate.inputs.update(rows=rows, reviewed_head=head)
     return _LandingReviewEvidence(
@@ -523,6 +531,9 @@ def _hold_review_findings(core, a, repo_dir, repo, ref, gate, blocked, inherited
         commands = _finding_review_commands(core, a, repo_dir, repo, ref, inherited)
         action = ("hold landing; verify the listed fixes and record each review with " + "; then ".join(commands)
                   if commands else fallback)
+    if commands and (core._opt_bool(a, "plan") or core._preference(gate.assets, "review.chain_plan") == "advisory"):
+        planner = core._sibling_module("orch_review_plan")
+        planner.review_advisory(core, gate, a, planner.Advice(action, *commands))
     return gate.hold("review-findings", action)
 
 

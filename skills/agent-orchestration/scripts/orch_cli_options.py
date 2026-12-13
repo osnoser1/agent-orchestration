@@ -299,6 +299,7 @@ def _escalation_and_landing_options(core, n, p):
         p.add_argument("--author-role", choices=("implementer", "orchestrator"))
         p.add_argument("--ledger", help=argparse.SUPPRESS)
     if n == "land-check":
+        p.add_argument("--plan", action="store_true", help="preview the next review commands without approving landing")
         p.add_argument("--repo-name", metavar="NAME", help="repository name or alias used in the review ledger")
         p.add_argument("--ref", required=True, help="item or PR label")
         p.add_argument("--risk", required=True, choices=["low", "medium", "high"], help="task risk level")
