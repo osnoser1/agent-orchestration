@@ -87,6 +87,52 @@ class AutoSignalTests(_OrchCliFixture):
         self.assertTrue(out.splitlines()[0].startswith("pool: exhausted until "))
         self.assertIn("--run-id", self.cli("exhaust", "--help"))
 
+    def test_exhaust_harness_identity_and_ref(self):
+        self.write_assets(providers="providers:\n  - id: pool\n")
+        cases = [
+            ({"T3CODE_THREAD_ID": " ", "CODEX_THREAD_ID": "codex-id"}, "codex-id"),
+            ({"T3CODE_THREAD_ID": "t3-id", "CODEX_THREAD_ID": "codex-id", "AGENT_ORCHESTRATION_HARNESS": "codex"}, "codex-id"),
+            ({"T3CODE_THREAD_ID": "bad id", "CODEX_THREAD_ID": ""}, None),
+            ({"T3CODE_THREAD_ID": " ", "CODEX_THREAD_ID": " "}, None),
+        ]
+        for env, expected in cases:
+            with self.subTest(env=env), patch.dict(os.environ, env, clear=False):
+                out = self.cli("exhaust", "pool", "usage limit reached", "--ref", "item")
+                row = self.rows()[-1]
+                self.assertEqual(row["ref"], "item")
+                if expected:
+                    self.assertEqual(row["run_id"], expected)
+                    self.assertNotIn("run-id:", out)
+                else:
+                    self.assertIn("run-id: " + row["run_id"], out)
+                self.assertTrue(out.splitlines()[0].startswith("pool: exhausted until "))
+                self.assertTrue(out.splitlines()[-1].startswith("action:"))
+
+    def test_signal_dedup_exact_boundary_and_out_of_order(self):
+        self.seed(self.signal(ref="item"), self.signal(ref="item", ts=_hours_ago(24)),
+                  self.signal(ref="item", ts=_hours_ago(23)))
+        self.assertIn("2 occurrence(s)", self.board())
+
+    def test_self_without_ref_reuses_conversation_identity(self):
+        for marker in ("thread-self", ""):
+            with self.subTest(marker=marker):
+                self.write_assets(providers="providers:\n  - id: pool\n    status: ok\n")
+                env = {"T3CODE_THREAD_ID": marker, "CODEX_THREAD_ID": "", "AGENT_ORCHESTRATION_HARNESS": ""}
+                args = ("exhaust", "pool", "usage limit reached", "--self", "--coordination", "2",
+                        "--available", "pool:claude-opus-5-5")
+                with patch.dict(os.environ, env):
+                    out = self.cli(*args, want=4)
+                    row = [r for r in self.rows() if r["event"] == "friction"][-1]
+                    identity = row["run_id"]
+                    self.assertEqual(row["ref"], "orchestrator-self-" + identity)
+                    if marker:
+                        self.assertEqual(identity, marker)
+                    else:
+                        self.assertIn("run-id: " + identity, out)
+                        self.cli(*args, "--run-id", identity, want=4)
+                        self.assertEqual(self.rows()[-1]["ref"], row["ref"])
+                self.assertTrue(out.splitlines()[-1].startswith("action:"))
+
     def test_capacity_reports_from_two_threads_recur(self):
         self.write_assets(providers="providers:\n  - id: pool\n")
         for thread in ("thread-a", "thread-b"):

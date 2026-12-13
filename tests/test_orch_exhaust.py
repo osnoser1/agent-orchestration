@@ -10,7 +10,7 @@ if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
 from tests._isolation import isolate_module
-from tests._orch_test_support import CATALOG_PATH, _Args, _DeferExhaustFixture, orch, _assert_none_due, _run_orch
+from tests._orch_test_support import CATALOG_PATH, _Args, _DeferExhaustFixture, _OrchCliFixture, orch, _assert_none_due, _run_orch
 
 setUpModule = isolate_module
 
@@ -495,3 +495,15 @@ class TestExhaustNext(_DeferExhaustFixture, unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestExhaustCompactIdentity(_OrchCliFixture):
+    def test_ref_without_selection_is_recorded_and_output_stays_compact(self):
+        self.write_assets(providers="providers:\n  - id: pool\n")
+        out = self.cli("exhaust", "pool", "usage limit reached", "--ref", "item")
+        self.assertEqual(self.rows()[-1]["ref"], "item")
+        lines = out.splitlines()
+        self.assertTrue(lines[0].startswith("pool: exhausted until "))
+        self.assertTrue(lines[-1].startswith("action:"))
+        self.assertLessEqual(len(lines), 5)
+        self.assertLessEqual(len(self.cli("exhaust", "--help").splitlines()), 25)
