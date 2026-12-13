@@ -35,6 +35,7 @@ class ReviewModelAliases(ReceiptFixture, unittest.TestCase):
         pairs = (
             (("qwen3-coder:latest", "qwen"), ("gpt-oss:latest", "openai")),
             (("llama-4", "llama"), ("mistral-4", "mistral")),
+            (("routed-author", "family-a"), ("vendor/routed-reviewer:stable", "family-b")),
         )
         self.add_models(*(entry for pair in pairs for entry in pair))
         for (author, author_family), (reviewer, reviewer_family) in pairs:
