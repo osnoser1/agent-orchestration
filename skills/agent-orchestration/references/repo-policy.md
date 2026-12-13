@@ -101,8 +101,9 @@ Fetch the exact live base tip and head from the trusted remote. Receipt checks u
 ledger identity. With no `Repo-name`, use the forge repository basename. An unreadable base or
 invalid selected policy holds landing. Decision-only `land-check` uses the fetched remote default
 as the target. Run `git fetch` immediately before `land-check` in this mode. Pass `--base` to
-identify the reviewed range. If the target is unknown, follow the printed remote setup command
-or use a forge adapter for the PR's exact target.
+identify the reviewed range. An explicit `--base` must be on the fetched default branch.
+If the target is unknown, follow the printed remote setup command or use a forge adapter for
+the PR's exact target.
 
 The merged-result check runs PR code unsandboxed with the operator's permissions. It has a
 60-second timeout per Git command and a 300-second timeout for the configured command. It

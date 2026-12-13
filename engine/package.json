@@ -13,7 +13,8 @@
     "start": "node src/cli.ts",
     "check:native": "node tooling/native-build.ts",
     "build:native": "node tooling/native-build.ts",
-    "setup:cross": "pnpm --dir tooling/cross install --frozen-lockfile"
+    "setup:cross": "pnpm --dir tooling/cross install --frozen-lockfile",
+    "comments": "node tooling/added-comments.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
