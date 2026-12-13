@@ -1,0 +1,213 @@
+import json
+import os
+from pathlib import Path
+import sys
+from unittest.mock import patch
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from tests._isolation import isolate_module, run_orch  # noqa: E402
+from tests._orch_test_support import CLI_NOW, ORCH, _hours_ago, _OrchCliFixture, orch  # noqa: E402
+
+setUpModule = isolate_module
+
+SIGNATURE = "capacity:pool:engine"
+
+
+class AutoSignalTests(_OrchCliFixture):
+    def board(self, *args):
+        return self.cli("board", *args, flags=("--assets", str(self.assets), "--now", CLI_NOW))
+
+    def signal(self, signature=SIGNATURE, *, ts=CLI_NOW, repo="demo-app", source="exhaust", **fields):
+        return dict(event="friction", signature=signature, source=source, ts=ts, repo=repo, **fields)
+
+    def test_exhaust_records_capacity_and_quota_without_manual_logging(self):
+        self.write_assets(providers="providers:\n  - id: pool\n    family: google\n")
+        for message in ("model is at capacity", "usage limit reached"):
+            self.cli("exhaust", "pool", message, "--model", "engine")
+        signals = [row["signature"] for row in self.rows() if row["event"] == "friction"]
+        self.assertEqual(signals, [SIGNATURE, "quota:pool:engine"])
+
+    def test_escalation_cap_records_one_signal_and_dry_run_records_none(self):
+        self.write_assets("  escalation: {max: 1}\n", providers="providers:\n  - id: pool\n    family: google\n")
+        model = next(row["id"] for row in orch.load_catalog_with_local(orch.DEF_CATALOG, str(self.assets))["models"]
+                     if "medium" in row.get("scores", {}))
+        self.seed(dict(event="escalate", role="implementer", ref="item", ts=CLI_NOW))
+        args = ("escalate", "--role", "implementer", "--ref", "item", "--complexity", "standard", "--risk", "low",
+                "--current", f"pool:{model}@medium", "--cause", "rework", "--available", f"pool:{model}")
+        self.cli(*args, "--dry-run", want=3)
+        self.assertEqual(len(self.rows()), 1)
+        self.cli(*args, want=3)
+        self.assertEqual(self.rows()[-1].get("signature"), "cap:escalate:implementer")
+
+    def test_gate_holds_emit_signals_once_per_new_decision(self):
+        args = orch.argparse.Namespace(assets=str(self.assets), ledger=str(self.ledger), now=CLI_NOW)
+        for gate, reason in (("land-check", "review-ledger"), ("review-round", "dirty-range"), ("review-round", "redesign")):
+            recorder = orch._Gate(args, gate, "PR-3", repo="demo-app")
+            recorder.hold(reason)
+            recorder.hold(reason)
+        self.assertEqual([row["signature"] for row in self.rows() if row["event"] == "friction"],
+                         ["hold:land-check:review-ledger", "rejection:review-round:dirty-range",
+                          "stop-and-redesign:review-round:redesign"])
+
+    def test_expected_review_progress_does_not_emit_friction(self):
+        args = orch.argparse.Namespace(assets=str(self.assets), ledger=str(self.ledger), now=CLI_NOW)
+        for number in (1, 2):
+            review = orch._Gate(args, "review-round", "PR-9", repo="demo-app")
+            review.inputs = {"round": number}
+            review.hold("continue")
+            orch._Gate(args, "land-check", f"PR-{number}", repo="demo-app").hold("review-required")
+        self.assertNotIn("file an issue", self.board())
+        self.assertEqual([row["event"] for row in self.rows()], ["gate"] * 4)
+        for number in (1, 2):
+            self.seed(self.signal("hold:land-check:review-required", ref=f"PR-{number}"))
+        self.assertNotIn("file an issue", self.board())
+
+    def test_repeated_cap_events_on_one_item_count_once_even_with_different_runs(self):
+        signal = "cap:escalate:implementer"
+        self.seed(self.signal(signal, source="escalate", ref="PR-9", run_id="run-a"),
+                  self.signal(signal, source="escalate", ref="PR-9", run_id="run-b"))
+        self.assertNotIn("file an issue", self.board())
+        self.seed(self.signal(signal, source="escalate", ref="PR-10"))
+        self.assertIn("2 occurrence(s)", self.board())
+
+    def test_repeated_quota_exhaust_without_a_ref_does_not_count_as_recurring(self):
+        self.write_assets(providers="providers:\n  - id: pool\n")
+        for _ in range(3):
+            self.cli("exhaust", "pool", "usage limit reached")
+        self.assertNotIn("file an issue", self.board())
+        self.cli("exhaust", "pool", "usage limit reached", "--run-id", "quota-a")
+        self.assertNotIn("file an issue", self.board())
+        self.cli("exhaust", "pool", "usage limit reached", "--run-id", "quota-b")
+        self.assertIn("2 occurrence(s)", self.board())
+
+    def test_exhaust_uses_canonical_pool_for_capacity_and_quota(self):
+        self.write_assets(providers="providers:\n  - id: pool\n    aliases: [private-route]\n")
+        for provider in ("pool", "private-route"):
+            self.cli("exhaust", provider, "model is at capacity", "--model", "engine")
+            self.cli("exhaust", provider, "usage limit reached")
+        signals = [row["signature"] for row in self.rows() if row["event"] == "friction"]
+        self.assertEqual(signals, [SIGNATURE, "quota:pool:provider"] * 2)
+
+    def test_board_clips_recurring_and_proposal_lines_without_cutting_markers(self):
+        signature = ":".join(part * 145 for part in ("a", "b", "c"))
+        self.seed(self.signal(signature, ref="PR-9"), self.signal(signature, ref="PR-10"))
+        lines = [line for line in self.board().splitlines() if line.startswith(("recurring:", "action:"))]
+        self.assertEqual(len(lines), 2, lines)
+        for line in lines:
+            self.assertLessEqual(len(line), orch.PLAN_LINE_MAX)
+        self.assertIn("last seen", lines[0])
+        self.assertIn("board --full", lines[1])
+        self.assertIn(f"<!-- orch:friction-signature {signature} -->", self.board("--full"))
+
+    def test_log_records_dispatch_and_delegate_failures(self):
+        for surface in ("dispatch", "delegate"):
+            self.cli("log", "--outcome", "failed", "--role", "implementer", "--ref", surface,
+                     "--failure-class", "infra", "--failure-stage", surface)
+        self.assertEqual([row["signature"] for row in self.rows() if row["event"] == "friction"],
+                         ["failure:dispatch:infra", "failure:delegate:infra"])
+
+    def test_log_worker_failure_without_launch_stage_keeps_the_completion(self):
+        self.cli("log", "--outcome", "failed", "--role", "implementer", "--ref", "worker",
+                 "--failure-class", "infra")
+        self.assertEqual([row["event"] for row in self.rows()], ["complete"])
+
+    def test_forge_marker_links_recurrences_across_repos(self):
+        self.write_assets(providers="providers:\n  - id: pool\n")
+        for repo, run_id in (("demo-app", "worker-a"), ("other-app", "worker-b")):
+            self.cli("exhaust", "pool", "model is at capacity", "--model", "engine",
+                     "--repo", repo, "--run-id", run_id)
+        self.cli("exhaust", "pool", "model is at capacity", "--model", "engine",
+                 "--repo", "other-app", "--run-id", "worker-b")
+        forge = orch._sibling_module("orch_item_refs")
+        response = {"data": {"repository": {"issues": {"nodes": [{
+            "number": 7, "issueState": "OPEN", "createdAt": _hours_ago(300),
+            "body": f"<!-- orch:friction-signature {SIGNATURE} -->",
+        }], "pageInfo": {"hasNextPage": False}}}}}
+        run = forge.subprocess.run
+
+        def fetch(argv, **kwargs):
+            if argv[:3] == ["gh", "api", "graphql"]:
+                return orch.argparse.Namespace(stdout=json.dumps(response), returncode=0)
+            return run(argv, **kwargs)
+
+        with patch.object(forge.subprocess, "run", side_effect=fetch):
+            rc, board = run_orch(orch, ORCH, ["board", "--reconcile", "--forge-repo", "demo/demo-app",
+                                            "--assets", str(self.assets), "--now", CLI_NOW], self.root, {})
+        self.assertEqual(rc, 0, board)
+        self.assertIn("https://github.com/demo/demo-app/issues/7", board)
+        self.assertNotIn("file an issue", board)
+        out = self.cli("backlog", "--repo", "demo/demo-app")
+        self.assertIn("#7: 2 occurrence(s)", out)
+        self.assertIn("https://github.com/demo/demo-app/issues/7", out)
+
+    def test_cached_reader_preserves_positions_across_archives_and_usage(self):
+        archive = self.ledger.with_name("ledger.jsonl.archive-0000000000000001")
+        old = self.signal(ts=_hours_ago(48), ref="old-item")
+        archive.write_text(json.dumps(old) + "\n", encoding="utf-8")
+        self.seed(*(dict(event="usage", payload="x" * 1024) for _ in range(300)))
+        history = orch._sibling_module("orch_selection_history")
+        expected = [(0, old)]
+        self.assertEqual(history.ranking_rows(orch, self.ledger, backlog=True), expected)
+        new = self.signal(ref="new-item")
+        self.seed(new)
+        self.assertEqual(history.ranking_rows(orch, self.ledger, backlog=True), [*expected, (301, new)])
+        self.assertIn("2 occurrence(s)", self.board())
+
+    def test_board_threshold_window_top_three_and_quiet(self):
+        self.assertNotIn("recurring:", self.board())
+        first = "capacity:pool:first"
+        self.seed(self.signal(first, ts=_hours_ago(24), ref="a"), self.signal(first, ref="b"),
+                  self.signal("capacity:pool:old", ts=_hours_ago(200)))
+        self.assertIn(f"action: file an issue for {first}", self.board())
+        self.write_assets("  backlog: {auto_signal_threshold: 3}\n")
+        self.assertNotIn("file an issue", self.board())
+        for i in range(4):
+            self.seed(*(self.signal(f"capacity:pool:engine-{i}", ref=f"item-{n}") for n in range(i + 3)))
+        out = self.board()
+        lines = [line for line in out.splitlines() if line.startswith("recurring:")]
+        self.assertEqual(len(lines), 3, out)
+        self.assertIn("engine-3", lines[0])
+        self.assertIn("6 occurrence(s)", lines[0])
+        self.assertIn("last seen 2026-11-20T21:00:00", lines[0])
+        self.assertEqual(out.count("file an issue"), 1)
+        (self.root / ".forge-states.json").write_text(json.dumps({"demo/demo-app": {"7": {
+            "state": "open", "ts": CLI_NOW, "created_at": _hours_ago(300),
+            "signatures": ["capacity:pool:old"], "kind": "issue",
+        }}}), encoding="utf-8")
+        self.assertIn("quiet", self.cli("backlog", "--repo", "demo/demo-app"))
+        self.assertIn("quiet", self.board())
+
+    def test_backlog_lists_missing_refs_with_reconciliation_command(self):
+        self.seed(self.signal(issue="demo/demo-app#7"), self.signal(issue="demo/demo-app#12"))
+        out = self.cli("backlog", "--repo", "demo/demo-app")
+        self.assertIn("demo/demo-app#7", out)
+        self.assertIn("demo/demo-app#12", out)
+        self.assertIn("orch.py board --reconcile --forge-repo demo/demo-app", out)
+        forge = orch._sibling_module("orch_item_refs")
+
+        def observe(core, repo, query, timeout, *args, strict=False):
+            if strict:
+                return {"issues": {"nodes": [], "pageInfo": {"hasNextPage": False}}}
+            return {f"r{number}": {"issueState": "OPEN"} for number in (7, 12)}
+
+        with patch.object(forge, "_github_graphql", side_effect=observe):
+            rc, board = run_orch(orch, ORCH, ["board", "--reconcile", "--forge-repo", "demo/demo-app",
+                                            "--assets", str(self.assets), "--now", CLI_NOW], self.root, {})
+        self.assertEqual(rc, 0, board)
+        out = self.cli("backlog", "--repo", "demo/demo-app")
+        self.assertNotIn("missing forge observation", out)
+        self.assertIn("#7:", out)
+        self.assertIn("#12:", out)
+
+    def test_backdated_friction_names_why_or_writes(self):
+        args = ("log", "--event", "friction", "--ref", "item", "--note", "past friction")
+        env = {key: value for key, value in os.environ.items() if key != "AGENT_ORCHESTRATION_ASSETS"}
+        rc, no_path = run_orch(orch, ORCH, [*args, "--now", _hours_ago(4)], self.root, env)
+        self.assertEqual(rc, 0, no_path)
+        self.assertIn("skipped friction write with --now", no_path)
+        self.assertIn("--ledger", no_path)
+        self.cli(*args, flags=("--now", _hours_ago(4), "--ledger", str(self.ledger)))
+        self.assertEqual(self.rows()[0]["ts"], _hours_ago(4))

@@ -388,7 +388,7 @@ def build_parser(core):
     ap._command_parsers = sub.choices
     for n in EXAMPLES:
         usage = (
-            f"orch.py log [options] [--event {'|'.join(core.LOG_EVENTS)}] [--handback] [--category SLUG --severity P0-P3 --note TEXT [--issue REF | --unlinked]] [--phase start [--if-due [--closed-issue REF]] | --claim ID [--defer-rows N,...]] [--ui] [--surface {'|'.join(core.VALID_SURFACES)}] [--surface-rule RULE] [--service-tier {'|'.join(core.SERVICE_TIERS)}] [--repo NAME] [--repo-dir DIR] [--assets F] [--catalog F] [--ledger F] [--now ISO] [--full]"
+            f"orch.py log [options] [--event {'|'.join(core.LOG_EVENTS)}] [--handback] [--failure-stage dispatch|delegate] [--category SLUG --severity P0-P3 --note TEXT [--issue REF | --unlinked]] [--phase start [--if-due [--closed-issue REF]] | --claim ID [--defer-rows N,...]] [--ui] [--surface {'|'.join(core.VALID_SURFACES)}] [--surface-rule RULE] [--service-tier {'|'.join(core.SERVICE_TIERS)}] [--repo NAME] [--repo-dir DIR] [--assets F] [--catalog F] [--ledger F] [--now ISO] [--full]"
             if n == "log"
             else "orch.py history [options] [--ledger FILE]"
             if n == "history"

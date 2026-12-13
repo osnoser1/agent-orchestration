@@ -240,9 +240,18 @@ def _handback_log_args(core, a, event, root, ap, ledger_path, *, catalog=None):
 def _write_attempt(core, a, ledger_path, entry, dedup_keys, messages, *, handback_report):
     event, outcome, repo, role = (entry[key] for key in ("event", "outcome", "repo", "role"))
     clean_ref = entry.get("ref")
+    stage = core._opt_str(a, "failure_stage")
+    companion = None
+    if stage:
+        friction = core._sibling_module("orch_friction_signal")
+        companion = friction.signal(core, "log", ("failure", stage, entry.get("failure_class")),
+                                    entry["ts"], repo=repo, ref=clean_ref, run_id=entry.get("run_id"))
+        entry["friction_signature"] = companion["signature"]
     try:
         if outcome in core.HANDBACK_OUTCOMES:
             appended = core._append_ledger(ledger_path, entry, (*dedup_keys, "run_id"), latest_field="outcome")
+        elif companion:
+            appended = core._append_ledger(ledger_path, entry, dedup_keys, companion=companion)
         else:
             appended = core._append_ledger(ledger_path, entry, dedup_keys)
     except (OSError, UnicodeError):
@@ -268,6 +277,8 @@ def _write_attempt(core, a, ledger_path, entry, dedup_keys, messages, *, handbac
 
 
 def _log_event_error(core, a, event):
+    if core._opt_str(a, "failure_stage") and (event != "complete" or a.outcome != "failed"):
+        return "use --failure-stage with log --outcome failed"
     if event != "revert" and any(core._opt_str(a, k) is not None for k in ("pr_head", "revert_sha")):
         return "use --pr-head and --revert-sha with log --event revert"
     if event != "friction" and (core._opt_str(a, "issue") is not None or core._opt_bool(a, "unlinked")):

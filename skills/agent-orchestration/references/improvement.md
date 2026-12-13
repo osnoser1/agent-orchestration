@@ -57,9 +57,15 @@ Run `scripts/orch.py severity` for the P0–P4 scale; override all definitions w
 
 ## Backlog evidence
 
-`orch.py backlog --repo NAME [--plan PLAN]` ranks the full ledger history using Items rows, retro filings, explicit issue links, and cached forge state. A ledger-only issue appears as `unverified` when its cached open state expires. An open plan issue with a stale forge closure gets the same status. To verify their state for dispatch, include their refs in a plan and run `orch.py board --reconcile`. Set the plan's `Repo:` field or pass `--plan` for an unqualified legacy plan. Include the issue reference in the PR / issue cell and record optional `P0`–`P3`, `effort: low|medium|high`, or `risk: low|medium|high` in Note where known.
+`orch.py backlog --repo NAME [--plan PLAN]` ranks the full ledger history using Items rows, retro filings, explicit issue links, and cached forge state. A ledger-only issue appears as `unverified` when its cached open state expires. An open plan issue with a stale forge closure gets the same status. Follow the printed reconciliation command to refresh forge observations before dispatch. Set the plan's `Repo:` field or pass `--plan` for an unqualified legacy plan. Include the issue reference in the PR / issue cell and record optional `P0`–`P3`, `effort: low|medium|high`, or `risk: low|medium|high` in Note where known.
 
-Tune `preferences.backlog.weights` with any of `recurrence` (3), `blocking` (4), `severity` (2), and `reach` (1). Set `preferences.backlog.half_life_days` (7) for recurrence and `preferences.backlog.blocking_window_days` (7) for extra reviews and escalations. `orch.py check` validates these settings.
+Tune `preferences.backlog.weights` with any of `recurrence` (3), `blocking` (4), `severity` (2), and `reach` (1). Set `preferences.backlog.half_life_days` (7) for recurrence decay and `preferences.backlog.blocking_window_days` (7) for recent signals, extra reviews, and escalations. `orch.py check` validates these settings.
+
+### Recurring friction
+
+`orch.py board` displays up to three recurring items and identifies long-open tracked issues that are quiet. When it proposes filing, use the displayed HTML signature marker in the issue body so subsequent signals count toward that issue. Refresh available markers and missing refs with `orch.py board --reconcile --forge-repo OWNER/REPO`. Set `preferences.backlog.auto_signal_threshold` (2) to change how many occurrences within the blocking window trigger a filing proposal. File issues through the repository's normal process.
+
+Automatic signals cover quota and capacity exhaustion, escalation caps, landing holds, and review rejections. Use the board for signed signals and the retro commands for manual friction groups. For a known launch failure, `log --outcome failed --failure-stage dispatch|delegate` identifies the stage and records its signal with the completion. To backdate a manual friction row, pass `--now` and an explicit `--ledger` or `--assets`.
 
 `retro-check` uses the same scores when reporting friction.
 

@@ -47,26 +47,36 @@ def _forge_refs(core, text, default_repo, limit):
     return refs, complete
 
 
-def _github_states(core, repo, numbers, timeout):
-    """One GraphQL query per batch. Adapter returns known states, even in a partial response."""
+def _github_graphql(core, repo, query, timeout, *variables, strict=False):
     owner, name = repo.split("/")
-    fields = " ".join(f"r{n}: issueOrPullRequest(number:{n}) {{ ... on Issue {{ issueState: state }} "
-                      "... on PullRequest { pullState: state } }" for n in numbers)
-    query = "query($owner:String!,$name:String!) { repository(owner:$owner,name:$name) { " + fields + " } }"
     try:
         res = subprocess.run(["gh", "api", "graphql", "--hostname", "github.com", "-f", "query=" + query,
-                              "-f", "owner=" + owner, "-f", "name=" + name],
+                              "-f", "owner=" + owner, "-f", "name=" + name, *variables],
                              env={**os.environ, "GH_PROMPT_DISABLED": "1"}, timeout=timeout, stdin=subprocess.DEVNULL,
                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False)
-        nodes = core._map(core._map(core._map(json.loads(res.stdout)).get("data")).get("repository"))
+        payload = core._map(json.loads(res.stdout))
+        if strict and (res.returncode or payload.get("errors")):
+            return {}
+        nodes = core._map(core._map(payload.get("data")).get("repository"))
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return {}
+    return nodes
+
+
+def _github_states(core, repo, numbers, timeout):
+    """One GraphQL query per batch. Return known states, even in a partial response."""
+    fields = " ".join(f"r{n}: issueOrPullRequest(number:{n}) {{ ... on Issue {{ issueState: state createdAt }} "
+                      "... on PullRequest { pullState: state } }" for n in numbers)
+    query = "query($owner:String!,$name:String!) { repository(owner:$owner,name:$name) { " + fields + " } }"
+    nodes = _github_graphql(core, repo, query, timeout)
     result = {}
     for n in numbers:
         node = core._map(nodes.get(f"r{n}"))
         state = node.get("pullState") or node.get("issueState")
         if state in ("OPEN", "CLOSED", "MERGED"):
-            result[n] = state.lower()
+            result[n] = {"state": state.lower()}
+            if isinstance(created := node.get("createdAt"), str):
+                result[n]["created_at"] = created
     return result
 
 
@@ -96,8 +106,11 @@ def _forge_lookup(core, wanted, options, cache, now, fetch=_github_states):
         for i in range(0, len(missing), step):
             batch = missing[i:i + step]
             fetched = fetch(repo, batch, options["forge_timeout_seconds"])
-            next_repo.update({str(n): {"state": fetched[n], "ts": now.isoformat()} for n in batch
-                              if fetched.get(n) in _FORGE_STATES})
+            for n in batch:
+                value = fetched.get(n)
+                observation = value if isinstance(value, dict) else {"state": value}
+                if observation.get("state") in _FORGE_STATES:
+                    next_repo[str(n)] = {**core._map(stored.get(str(n))), **observation, "ts": now.isoformat()}
         if stored or next_repo:
             updated[repo] = {**stored, **next_repo}
         else:
@@ -134,6 +147,74 @@ def _forge_states(core, wanted, options, ap, now):
         except OSError:  # Use the forge without a cache when the local cache is unwritable.
             pass
     return _forge_lookup(core, wanted, options, {}, now)[0]
+
+
+_SIGNATURE_MARKER = re.compile(r"<!--\s*orch:friction-signature\s+([^\s]+)\s*-->")
+_OPEN_ISSUES_QUERY = """query($owner:String!,$name:String!,$cursor:String) {
+  repository(owner:$owner,name:$name) {
+    issues(first:100,states:OPEN,after:$cursor) {
+      nodes { number issueState:state createdAt body }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}"""
+
+
+def _open_issues(core, repo, timeout):
+    """Read a complete open-issue snapshot before replacing cached markers."""
+    marker = core._sibling_module("orch_friction_signal")
+    issues, cursors, variables = {}, set(), []
+    while True:
+        response = _github_graphql(core, repo, _OPEN_ISSUES_QUERY, timeout, *variables, strict=True)
+        page = core._map(response.get("issues"))
+        nodes, info = page.get("nodes"), core._map(page.get("pageInfo"))
+        if not isinstance(nodes, list) or type(info.get("hasNextPage")) is not bool:
+            return None
+        for node in nodes:
+            node = core._map(node)
+            number, body = node.get("number"), node.get("body")
+            if type(number) is not int or not 0 < number < 2**31 or not isinstance(body, str):
+                return None
+            signatures = sorted({value for value in _SIGNATURE_MARKER.findall(body) if marker.valid_signature(value)})
+            issues[str(number)] = {"state": "open", "created_at": node.get("createdAt"),
+                                   "signatures": signatures}
+        if not info["hasNextPage"]:
+            return issues
+        cursor = info.get("endCursor")
+        if not isinstance(cursor, str) or not cursor or cursor in cursors:
+            return None
+        cursors.add(cursor)
+        variables = ["-f", "cursor=" + cursor]
+
+
+def reconcile_issue_signatures(core, ap, options, now, repos):
+    incomplete = set()
+    path = _forge_cache_path(ap)
+    for repo in sorted(repos):
+        issues = _open_issues(core, repo, options["forge_timeout_seconds"])
+        if issues is None:
+            incomplete.add(repo)
+            continue
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with core._file_lock(path + ".lock"):
+                cache = _read_forge_cache(core, path)
+                existing = dict(core._map(cache.get(repo)))
+                stamp = now.isoformat()
+                newer = {number for number, entry in existing.items()
+                         if (observed := core._ts(core._map(entry), require_offset=True)) and observed > now}
+                for number, entry in list(existing.items()):
+                    if number not in newer and core._map(entry).get("signatures") and number not in issues:
+                        existing[number] = {"state": "closed", "ts": stamp}
+                for number, entry in issues.items():
+                    if number not in newer and (number in existing or entry["signatures"]):
+                        existing[number] = {**entry, "ts": stamp}
+                if existing or repo in cache:
+                    cache[repo] = existing
+                    core._atomic_text(path, json.dumps(cache) + "\n")
+        except OSError:
+            incomplete.add(repo)
+    return incomplete
 
 
 def _collect_plan_refs(core, plans, options):

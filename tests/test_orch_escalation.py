@@ -225,7 +225,8 @@ class TestQualityEscalation(unittest.TestCase):
                   {"event": "select", "ref": "PR-7", "role": "implementer", "provider": "codex", "model": "gpt-6-2-sol", "effort": "low"})
         rc, lines = self.esc("codex:gpt-6-2-sol@medium", "codex:gpt-6-2-sol", ref="PR 7")
         self.assertEqual((rc, lines), (3, ["action: escalation cap reached (2 of 2) for PR-7: report it to the user with the evidence"]))
-        self.assertEqual(len(self.rows()), 5)
+        self.assertEqual(len(self.rows()), 6)
+        self.assertEqual(self.rows()[-1]["signature"], "cap:escalate:implementer")
         rc, lines = self.esc("codex:gpt-6-2-sol@medium", "codex:gpt-6-2-sol,antigravity:gemini-4-neon", role="reviewer",
                              implementer="claude-opus-5-5", ref="PR-7")
         self.assertEqual(rc, 0, lines)
