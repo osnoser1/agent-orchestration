@@ -1,40 +1,42 @@
 export type Command = { words: string[]; nested: string[]; body: string; pipe: boolean };
 
-export function* commands(text: string): Generator<Command> {
-  let words: string[] = [],
-    nested: string[] = [],
-    word = "",
-    quote = "",
-    delimiter = "";
-  let started = false,
-    expandBody = false;
+function tokenizer(text: string) {
+  const state = {
+    words: [] as string[],
+    nested: [] as string[],
+    word: "",
+    quote: "",
+    delimiter: "",
+    started: false,
+    expandBody: false,
+  };
   function flush() {
-    if (started) words.push(word);
-    word = "";
-    started = false;
+    if (state.started) state.words.push(state.word);
+    state.word = "";
+    state.started = false;
   }
   function readPrefix(c: string, index: number): number | undefined {
     let i = index;
-    if (!quote && c === "#" && !started) {
+    if (!state.quote && c === "#" && !state.started) {
       const end = text.indexOf("\n", i);
       i = (end < 0 ? text.length : end) - 1;
       return i;
     }
-    if (!quote && text[i - 1] !== "<" && text.startsWith("<<", i)) {
+    if (!state.quote && text[i - 1] !== "<" && text.startsWith("<<", i)) {
       const match = /^<<-?[ \t]*(\\?)(['"]?)([\w.-]+)\2/u.exec(text.slice(i));
       if (match) {
-        delimiter = match[3] ?? "";
-        expandBody =
+        state.delimiter = match[3] ?? "";
+        state.expandBody =
           (match[1] === undefined || match[1] === "") &&
           (match[2] === undefined || match[2] === "");
         i += match[0].length - 1;
         return i;
       }
     }
-    if (!quote && c === ">") {
-      if (/^\d+$/u.test(word)) {
-        word = "";
-        started = false;
+    if (!state.quote && c === ">") {
+      if (/^\d+$/u.test(state.word)) {
+        state.word = "";
+        state.started = false;
       }
       flush();
       const redirection = /^>>?(?:&\d+)?/u.exec(text.slice(i));
@@ -45,33 +47,38 @@ export function* commands(text: string): Generator<Command> {
   }
   function readWord(c: string, index: number): number {
     let i = index;
-    if (c === "\\" && quote !== "'") {
+    if (c === "\\" && state.quote !== "'") {
       const next = text[++i];
       if (next !== undefined && next !== "" && next !== "\n") {
-        word += next;
-        started = true;
+        state.word += next;
+        state.started = true;
       }
       return i;
     }
-    started = true;
-    if (c === quote) {
-      quote = "";
+    state.started = true;
+    if (c === state.quote) {
+      state.quote = "";
       return i;
     }
-    if (!quote && (c === "'" || c === '"')) {
-      quote = c;
+    if (!state.quote && (c === "'" || c === '"')) {
+      state.quote = c;
       return i;
     }
-    if (quote !== "'" && (c === "`" || text.startsWith("$(", i))) {
+    if (state.quote !== "'" && (c === "`" || text.startsWith("$(", i))) {
       const start = i + (c === "`" ? 1 : 2);
       i = endOfExpansion(text, start, c === "`");
-      nested.push(text.slice(start, i));
-      word += "$()";
+      state.nested.push(text.slice(start, i));
+      state.word += "$()";
       return i;
     }
-    word += c;
+    state.word += c;
     return i;
   }
+  return { state, readPrefix, readWord, flush };
+}
+
+export function* commands(text: string): Generator<Command> {
+  const { state, readPrefix, readWord, flush } = tokenizer(text);
   for (let i = 0; i <= text.length; i++) {
     const c = text[i] ?? "\n";
     const prefix = readPrefix(c, i);
@@ -79,22 +86,23 @@ export function* commands(text: string): Generator<Command> {
       i = prefix;
       continue;
     }
-    if (!quote && /[\s;&|()]/u.test(c)) {
+    if (!state.quote && /[\s;&|()]/u.test(c)) {
       flush();
       if (/[\n;&|()]/u.test(c)) {
         const double = (c === "|" || c === "&") && text[i + 1] === c;
         let body = "";
         if (double) i++;
-        if (c === "\n" && delimiter) {
-          const heredoc = readHeredoc(text, i, delimiter, expandBody);
+        if (c === "\n" && state.delimiter) {
+          const heredoc = readHeredoc(text, i, state.delimiter, state.expandBody);
           body = heredoc.body;
           i = heredoc.end;
-          nested.push(...heredoc.nested);
-          delimiter = "";
+          state.nested.push(...heredoc.nested);
+          state.delimiter = "";
         }
-        if (words.length) yield { words, nested, body, pipe: c === "|" && !double };
-        words = [];
-        nested = [];
+        if (state.words.length)
+          yield { words: state.words, nested: state.nested, body, pipe: c === "|" && !double };
+        state.words = [];
+        state.nested = [];
       }
       continue;
     }
