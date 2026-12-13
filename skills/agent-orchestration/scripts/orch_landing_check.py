@@ -624,7 +624,7 @@ def _qualifying_review(core, rows, ready, catalog, author, author_family, *, sam
     # Findings can establish coverage. _landing_review checks their resolution before a delta is ready.
     reviewed, selected = set(), None
     review_models = core._sibling_module("orch_review_models")
-    author_model = review_models.resolve_review_model(core, catalog, author["model"])
+    author_model = review_models.resolve_review_model(catalog, author["model"])
     ready_ids = {id(row) for row in ready}
     for row in rows:
         delta, pointers = row.get("delta_from"), row.get("evidence")
@@ -637,7 +637,7 @@ def _qualifying_review(core, rows, ready, catalog, author, author_family, *, sam
             continue
         family = reviewer["family"]
         same_family = family == author_family
-        if ((not same_family and review_models.same_model(core, author_model, reviewer))
+        if ((not same_family and author_model and review_models.same_model(author_model, reviewer))
                 or (same_family and (same_family_range is None or row.get("role") != "reviewer"))
                 or row.get("relation") not in (None, core._review_relation(author_family, family))
                 or row.get("author_family") != author_family
@@ -753,13 +753,13 @@ def _valid_attestation(core, a, evidence, signal, policy, assets, catalog, ap, r
     except (ValueError, OSError):
         return None
     review_models = core._sibling_module("orch_review_models")
-    model = review_models.resolve_review_model(core, catalog, evidence.get("model"))
+    model = review_models.resolve_review_model(catalog, evidence.get("model"))
     if (not reviewer or not implementer or not model or model["id"] != review.get("model")
             or reviewer[0] != review["provider"] or reviewer[1]["id"] != model["id"]
             or implementer[1]["id"] != review.get("implementer")
             or reviewer[1]["family"] == implementer[1]["family"] != same_family
             or (reviewer[1]["family"] != implementer[1]["family"]
-                and review_models.same_model(core, implementer[1], reviewer[1]))):
+                and review_models.same_model(implementer[1], reviewer[1]))):
         return None
     if evidence.get("posted_by") == "reviewer":
         valid = evidence.get("author_run_id") == review["run_id"]

@@ -52,7 +52,7 @@ Use one `- Key: value` bullet per field. Follow the [example](#example), then ru
 
 ### Automatic landing risk
 
-Add `class:auto-activating` to the repository's `High risk:` field to classify committed changes to CI workflows, hooks, release scripts, landing and review gates, and `bin/manifest.json` as high risk. Omit the class to disable it. The class excludes documentation and test paths. Use an explicit glob to classify additional paths, including paths excluded by the class.
+Add `class:auto-activating` to the repository's `High risk:` field to classify committed changes to CI workflows, hooks, release scripts, landing and review gates, and `bin/manifest.json` as high risk. Omit the class to disable it. The class covers all paths under `.github/workflows/`. Other automation locations exclude documentation by extension. Test names and directories are excluded from the repository-wide filename patterns. Use explicit globs to cover additional paths.
 
 The class uses the existing `cross_family_high_risk` review policy. In receipt mode, configure the class on the target branch. Run `orch.py land-check --ref ITEM --risk RISK --base BASE_SHA --head HEAD_SHA` and follow its action.
 

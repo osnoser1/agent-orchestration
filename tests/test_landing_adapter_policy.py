@@ -76,13 +76,19 @@ class LandingAdapter(LandingAdapterFixture, unittest.TestCase):
         original_base = self.base
         for name, gated in (
             (".github/workflows/verify.yml", True),
+            (".github/workflows/test-e2e.yml", True),
+            (".github/workflows/unit_test.yml", True),
+            (".github/workflows/ci.test.yml", True),
+            (".github/workflows/update-changelog.yml", True),
             (".hooks/pre-commit", True),
             ("scripts/release/publish.py", True),
             ("tools/pr-tools/src/land-check.ts", True),
             ("bin/manifest.json", True),
-            (".github/workflows/README.md", False),
-            (".hooks/tests/pre-commit", False),
-            ("scripts/release/release.test.ts", False),
+            (".github/workflows/README.md", True),
+            (".hooks/tests/pre-commit", True),
+            ("scripts/release/test_upload.py", True),
+            ("scripts/release/README.md", False),
+            ("tests/fixtures/orch_landing_example.py", False),
             ("docs/release.py", False),
         ):
             with self.subTest(path=name):

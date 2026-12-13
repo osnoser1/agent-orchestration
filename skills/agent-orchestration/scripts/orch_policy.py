@@ -432,8 +432,21 @@ def policy_cmd(core, a):
     return _report_policy_result(core, a, repo_dir, res)
 
 
+def _auto_activating_warnings(core, fields, source):
+    class_name = core._sibling_module("orch_landing_risk").AUTO_ACTIVATING_CLASS
+    for item in core._policy_parser_module._split_policy_items(fields.get("High risk", "")):
+        prefix, _, phrase = item.partition(":")
+        if prefix == "class" and phrase.strip() == class_name:
+            continue
+        if re.fullmatch(r"class:\s*auto[-_ ]activat(?:e|ing|ion)", item, re.IGNORECASE):
+            yield f"High risk: in {source}, replace {item!r} with 'class:{class_name}'"
+
+
 def _report_policy_result(core, a, repo_dir, res):
-    for line in core._capped([f"warn: {w}" for w in res["warnings"]]):
+    warnings = list(res["warnings"])
+    if core._opt_bool(a, "check"):
+        warnings.extend(_auto_activating_warnings(core, res["fields"], res["source_rel"]))
+    for line in core._capped([f"warn: {w}" for w in warnings]):
         print(line)
     errs = res["errors"]
     if res.get("glob_errors"):

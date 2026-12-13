@@ -3,13 +3,13 @@
     {
       "git": true,
       "checkout_dir": "auto-activating",
-      "changed_path": ".github/workflows/verify.yml",
-      "context": {"base": "973d16066d7edc5a7fbe67bc42e07acb252b2d38", "head": "d069c6b4adbfcdcb2d4faac4609b1074731bcdad"},
+      "changed_path": ".github/workflows/test-e2e.yml",
+      "context": {"base": "dd12fcc37dee1b36e3308c0f93e662c6fa3409cf", "head": "e9a0a7edb800f66cbfdd5a79be6ef2131558ad76"},
       "steps": {
         "land-auto-activating": [
-          {"orch": ["scope", "--repo", "auto-activating", "--base", "973d16066d7edc5a7fbe67bc42e07acb252b2d38", "--ref", "EX-653", "--author", "pool-a:engine-a@high", "--author-role", "implementer", "--catalog", "catalog.yaml"], "response": "action: ok"},
-          {"orch": ["review-round", "--repo-dir", "auto-activating", "--base", "973d16066d7edc5a7fbe67bc42e07acb252b2d38", "--head", "d069c6b4adbfcdcb2d4faac4609b1074731bcdad", "--ref", "EX-653", "--run-id", "cross", "--implementer", "engine-a", "--reviewer", "pool-b:engine-b@high", "--evidence", "tests:passed", "--result", "clean", "--catalog", "catalog.yaml"], "response": "action: review complete"},
-          {"orch": ["land-check", "--repo", "auto-activating", "--base", "973d16066d7edc5a7fbe67bc42e07acb252b2d38", "--head", "d069c6b4adbfcdcb2d4faac4609b1074731bcdad", "--ref", "EX-653", "--risk", "low", "--catalog", "catalog.yaml"], "response": "action: land now"}
+          {"orch": ["scope", "--repo", "auto-activating", "--base", "dd12fcc37dee1b36e3308c0f93e662c6fa3409cf", "--ref", "EX-653", "--author", "pool-a:engine-a@high", "--author-role", "implementer", "--catalog", "catalog.yaml"], "response": "action: ok"},
+          {"orch": ["review-round", "--repo-dir", "auto-activating", "--base", "dd12fcc37dee1b36e3308c0f93e662c6fa3409cf", "--head", "e9a0a7edb800f66cbfdd5a79be6ef2131558ad76", "--ref", "EX-653", "--run-id", "cross", "--implementer", "engine-a", "--reviewer", "pool-b:engine-b@high", "--evidence", "tests:passed", "--result", "clean", "--catalog", "catalog.yaml"], "response": "action: review complete"},
+          {"orch": ["land-check", "--repo", "auto-activating", "--base", "dd12fcc37dee1b36e3308c0f93e662c6fa3409cf", "--head", "e9a0a7edb800f66cbfdd5a79be6ef2131558ad76", "--ref", "EX-653", "--risk", "low", "--catalog", "catalog.yaml"], "response": "action: land now"}
         ]
       }
     },
