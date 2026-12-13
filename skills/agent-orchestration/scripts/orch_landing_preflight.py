@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
-import select
+import selectors
 import subprocess
 import tempfile
 import time
@@ -348,24 +348,26 @@ def _read_check(fd, tail):
 def _capture_check(process, tail):
     """Read the bounded output until the check exits; EOF only retires the pipe.
 
-    A background process that keeps the pipe open therefore cannot delay the result.
+    A background process that keeps the pipe open therefore cannot delay the result. The deadline
+    is checked before the exit status, so a check that finishes late still counts as a timeout.
     """
     deadline = time.monotonic() + MERGED_RESULT_TIMEOUT
     fd = process.stdout.fileno()
     os.set_blocking(fd, False)
-    reader = select.poll()
-    reader.register(fd, select.POLLIN)
-    open_pipe = True
-    while process.poll() is None:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            return False
-        if not open_pipe:
-            time.sleep(min(0.05, remaining))
-        elif reader.poll(min(50, remaining * 1000)) and not _read_check(fd, tail):
-            reader.unregister(fd)
-            open_pipe = False
-    return True
+    with selectors.DefaultSelector() as reader:
+        reader.register(fd, selectors.EVENT_READ)
+        open_pipe = True
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            if process.poll() is not None:
+                return True
+            if not open_pipe:
+                time.sleep(min(0.05, remaining))
+            elif reader.select(min(0.05, remaining)) and not _read_check(fd, tail):
+                reader.unregister(fd)
+                open_pipe = False
 
 
 def _drain_check(fd, tail):
@@ -393,6 +395,13 @@ def _run_check(command, checkout, check_env):
     with process.stdout:
         try:
             timed_out = not _capture_check(process, tail)
+        except KeyboardInterrupt:
+            # Like subprocess.run: give the check a moment to handle the shared SIGINT.
+            try:
+                process.wait(timeout=0.25)
+            except subprocess.TimeoutExpired:
+                pass
+            raise
         finally:
             if process.poll() is None:
                 process.kill()

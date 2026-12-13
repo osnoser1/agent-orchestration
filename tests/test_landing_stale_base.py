@@ -4,10 +4,12 @@ import json
 import importlib.util
 import io
 import os
+import selectors
 import shlex
 import signal
 import subprocess
 import sys
+import threading
 import time
 import unittest
 from contextlib import redirect_stdout
@@ -321,10 +323,65 @@ else:
 
     def test_closed_stdout_does_not_end_check(self):
         module = self.load_preflight()
-        command = [sys.executable, "-c", "import os,time; os.close(1); os.close(2); time.sleep(30)"]
-        with patch.object(module, "MERGED_RESULT_TIMEOUT", 0.5), redirect_stdout(io.StringIO()) as out:
+        closed = self.root / "closed"
+        command = [sys.executable, "-c", "import os,time; os.close(1); os.close(2); "
+                   f"open({str(closed)!r}, 'w').close(); time.sleep(30)"]
+        with patch.object(module, "MERGED_RESULT_TIMEOUT", 3), redirect_stdout(io.StringIO()) as out:
             self.assertFalse(module._merged_result_check(str(self.checkout), self.base, self.head, command))
+        self.assertTrue(closed.exists(), "the check never reached EOF, so the timeout proves nothing")
         self.assertEqual(out.getvalue(), "merged-result: timeout\n")
+
+    def test_expired_deadline_wins_over_exit_status(self):
+        # A check that only finishes after the deadline is a timeout, even if it exited 0.
+        module = self.load_preflight()
+        with patch.object(module, "MERGED_RESULT_TIMEOUT", 0), redirect_stdout(io.StringIO()) as out:
+            self.assertFalse(module._merged_result_check(str(self.checkout), self.base, self.head, ["true"]))
+        self.assertEqual(out.getvalue(), "merged-result: timeout\n")
+
+    def test_runs_without_poll_support(self):
+        # CPython drops select.poll on some macOS builds; select() must be enough.
+        module = self.load_preflight()
+        with patch.object(module.selectors, "DefaultSelector", selectors.SelectSelector):
+            self.assertTrue(module._merged_result_check(str(self.checkout), self.base, self.head,
+                                                        [sys.executable, "-c", "print('ok')"]))
+
+    def test_keyboard_interrupt_lets_check_finish_its_sigint_handler(self):
+        module = self.load_preflight()
+        ready, cleaned = self.root / "ready", self.root / "cleaned"
+        child = ("import signal,sys,time\n"
+                 "def stop(*_):\n"
+                 "    time.sleep(0.12)\n"
+                 f"    open({str(cleaned)!r}, 'w').close()\n"
+                 "    sys.exit(1)\n"
+                 "signal.signal(signal.SIGINT, stop)\n"
+                 f"open({str(ready)!r}, 'w').close()\n"
+                 "time.sleep(30)\n")
+        spawned = []
+        real_popen = subprocess.Popen
+
+        def popen(*args, **kwargs):
+            process = real_popen(*args, **kwargs)
+            if kwargs.get("stdin") is subprocess.DEVNULL:  # the check, not git plumbing
+                spawned.append(process)
+            return process
+
+        def interrupt():
+            deadline = time.monotonic() + 5
+            while not ready.exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            # What a terminal Ctrl-C does: SIGINT to the check and to the operator.
+            os.kill(spawned[0].pid, signal.SIGINT)
+            os.kill(os.getpid(), signal.SIGINT)
+
+        self.addCleanup(signal.signal, signal.SIGINT, signal.signal(signal.SIGINT, signal.default_int_handler))
+        timer = threading.Thread(target=interrupt)
+        with patch.object(module.subprocess, "Popen", popen), patch.object(module, "MERGED_RESULT_TIMEOUT", 10):
+            timer.start()
+            with self.assertRaises(KeyboardInterrupt):
+                module._merged_result_check(str(self.checkout), self.base, self.head, [sys.executable, "-c", child])
+        timer.join(5)
+        self.assertTrue(cleaned.exists(), "the check was killed before its SIGINT handler finished")
+        self.assertIsNotNone(spawned[0].poll())
 
     def test_check_stays_in_operator_process_group(self):
         # Group signals from the operator's terminal or supervisor must still reach the check.
