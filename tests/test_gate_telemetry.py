@@ -87,7 +87,8 @@ class GateTelemetryTests(GateTelemetryFixture, unittest.TestCase):
         rows = [json.loads(line) for line in self.ledger.read_text().splitlines()]
         row, signal = rows
         self.assertEqual(signal["signature"], "hold:land-check:followup-arguments")
-        self.assertEqual(set(row), {"event", "gate", "ref", "reason", "ts", "component", "skill_version"})
+        self.assertEqual(set(row), {"event", "gate", "ref", "reason", "ts", "component", "skill_version",
+                                    "host_id", "idempotency_key"})
         self.assertTrue(all(entry["skill_version"] == orch._ledger.installed_skill_version() for entry in rows))
         self.assertEqual(row["component"], "skill:agent-orchestration")
         self.assertEqual((row["event"], row["gate"], row["reason"]), ("gate", "land-check", "followup-arguments"))
