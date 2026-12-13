@@ -281,6 +281,27 @@ class MergeUpdate(ReceiptFixture, unittest.TestCase):
         self.range = ["--base", base, "--head", extra]
         self.assertIn("hold landing", self.land(risk="low", rc=3))
 
+    def test_rebase_preserves_a_fix_after_a_reviewed_merge(self):
+        self.scope()
+        old = self.head
+        self.record("finding", old, "--finding-class", "security", result="findings")
+        _, base, merge = self.merge_update(True)
+        self.record("resolution", merge, "--merge-from", f"{self.base}..{old}", base=base)
+        previous = self.base
+        self.base = base
+        fixed = self.advance("Fix after the merge")
+        self.record("fix", fixed, "--delta-from", merge, "--resolves", "finding")
+        self.assertIn("action: land now", self.land())
+
+        # Retarget without dropping the reviewed merge resolution.
+        self.base = previous
+        self.git("commit", "--amend", "-qm", "Reword the fix")
+        updated = self.git("rev-parse", "HEAD")
+        self.range = ["--base", previous, "--head", updated]
+        self.scope()
+        self.record("rebased", updated, "--rebase-from", f"{base}..{fixed}")
+        self.assertIn("action: land now", self.land())
+
     def test_findings_then_merge_then_fix_with_automatic_chaining_disabled(self):
         self.policy.write_text('- Repo-name: example\n- Review-options: {"chain_automatic_merges": false}\n')
         self.scope()
@@ -402,13 +423,52 @@ class MergeUpdate(ReceiptFixture, unittest.TestCase):
                  "--author", "pool-a:engine-a@high", "--author-role", "orchestrator")
         self.assertIn("action: land now", self.land(risk="low"))
 
+    def test_historical_merge_with_a_newer_declared_base_rejects_the_review(self):
+        original, merged_base, merged = self.start_chain()
+        self.git("checkout", "-q", "--detach", merged_base)
+        self.git("commit", "--allow-empty", "-qm", "Newer declared base")
+        declared = self.git("rev-parse", "HEAD")
+        self.git("commit", "--allow-empty", "-qm", "Current target")
+        target = self.git("rev-parse", "HEAD")
+        self.git("cherry-pick", original)
+        updated = self.git("rev-parse", "HEAD")
+        out = self.record("rebased", updated, "--rebase-from", f"{declared}..{merged}", base=target, rc=1)
+        self.assertIn(f"action: record a clean cross-family review of {declared}..{merged}", out)
+        self.assertIn("orch.py review-round", out)
+        for suggestion in (" land-check", " push", " merge --", "resolve all findings"):
+            self.assertNotIn(suggestion, out)
+
+    def test_shallow_historical_merge_explains_missing_history(self):
+        original, base, merged = self.start_chain()
+        self.git("branch", "old", merged)
+        self.git("checkout", "-q", "--detach", base)
+        self.git("commit", "--allow-empty", "-qm", "New target")
+        target = self.git("rev-parse", "HEAD")
+        self.git("cherry-pick", original)
+        updated = self.git("rev-parse", "HEAD")
+        self.git("branch", "current", updated)
+        shallow = self.root / "shallow"
+        self.git("clone", "-q", "--depth=2", "--no-single-branch", "--branch", "current",
+                 self.checkout.as_uri(), str(shallow))
+        self.checkout = shallow
+        (shallow / ".agents").mkdir()
+        shutil.copy(self.policy, shallow / ".agents/orchestration.md")
+        self.assertEqual(self.git("rev-parse", "--is-shallow-repository"), "true")
+        out = self.record("rebased", updated, "--rebase-from", f"{base}..{merged}", base=target, rc=1)
+        self.assertIn("fetch --unshallow", out)
+        self.assertNotIn("resolve all findings", out)
+        self.assertNotIn("land-check", out)
+
     def test_shallow_checkout_holds_with_unshallow_command(self):
         _, _, head = self.start_chain()
         self.git("branch", "fixture-head", head)
         shallow = self.root / "shallow"
         self.git("clone", "-q", "--depth=2", "--branch", "fixture-head", self.checkout.as_uri(), str(shallow))
         self.checkout = shallow
-        self.assertIn("fetch --unshallow", self.land(risk="low", rc=3))
+        self.assertEqual(self.git("rev-parse", "--is-shallow-repository"), "true")
+        out = self.land(risk="low", rc=3)
+        self.assertIn("in a shallow checkout", out)
+        self.assertIn("fetch --unshallow", out)
 
     def test_missing_reviewed_commit_holds_with_fetch_command(self):
         old, _, _ = self.start_chain()

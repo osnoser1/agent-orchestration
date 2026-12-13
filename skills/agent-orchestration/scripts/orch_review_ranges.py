@@ -111,6 +111,40 @@ def _range_diff_pair(core, repo_dir, old, current):
         raise ValueError("git range-diff pairs no commits between the two ranges")
 
 
+def _merge_source_reviews(core, repo_dir, old, earlier, old_reviews, prefix_heads, options, command_args, qualify_fix):
+    old_patch = _review_patch_id(core, repo_dir, *old)
+    for n, prior in earlier:
+        examined = prior.get("base"), prior.get("head")
+        if not examined[0] or prior.get("dirty") is not False or examined == old:
+            continue
+        # Findings and their resolutions on equivalent patches also affect the old range.
+        if prior.get("result") == "clean" and not prior.get("resolves"):
+            continue
+        if examined[1] in prefix_heads or (old_patch and _review_patch_id(core, repo_dir, *examined) == old_patch):
+            old_reviews.append((n, prior))
+    if any(not core._review_row_shape(prior) or not isinstance(prior.get("run_id"), str)
+           for _, prior in old_reviews):
+        raise ValueError("repair the malformed review evidence on the previously reviewed range")
+    source = old_reviews[0][1]
+    record_delta = functools.partial(_delta_review_action, core, command_args, repo_dir, source["repo"],
+                                     source["ref"], earlier)
+    evidence = core._review_deltas._DeltaEvidence(core, repo_dir, earlier, options, {}, qualify_fix)
+    return core._review_deltas._landing_delta_reviews(core, earlier, old_reviews, options, {},
+                                                      record_delta=record_delta, evidence=evidence)
+
+
+def _missing_source_review(core, command_args, repo_dir, old, options, *, merge=False):
+    command = core._orch_command(command_args, "review-round", "--repo-dir", repo_dir,
+                                 "--ref", core._opt_str(command_args, "ref") or "ITEM",
+                                 "--base", old[0], "--head", old[1],
+                                 preserve=("assets", "catalog", "ledger"))
+    command += ' --implementer "$IMPLEMENTER" --run-id "$REVIEW_RUN_ID" --reviewer "$REVIEWER" --from-report "$REVIEW_REPORT_FILE" --evidence "$REVIEW_EVIDENCE"'
+    accepted = "cross-family" if options.get("cross_family_high_risk") else "independent"
+    accepted = accepted if merge else f"clean {accepted}"
+    return ValueError(f"record a {accepted} review of {old[0]}..{old[1]} before using "
+                     f"{'--merge-from' if merge else '--rebase-from'}: {command}")
+
+
 def _range_diff_prerequisites(core, old, current, earlier, repo_dir, catalog, author_for, options, *, merge=False,
                               allow_same_family=None, implementer_runs=(), command_args=None, review_row=None):
     merge_review = core._sibling_module("orch_merge_review")
@@ -129,56 +163,37 @@ def _range_diff_prerequisites(core, old, current, earlier, repo_dir, catalog, au
         raise ValueError(message)
     old_reviews = [(n, prior) for n, prior in earlier
                    if (prior.get("base"), prior.get("head")) == old and prior.get("dirty") is False]
-    if not old_reviews:
-        command = core._orch_command(command_args, "review-round", "--repo-dir", repo_dir,
-                                     "--ref", core._opt_str(command_args, "ref") or "ITEM",
-                                     "--base", old[0], "--head", old[1],
-                                     preserve=("assets", "catalog", "ledger"))
-        command += ' --implementer "$IMPLEMENTER" --run-id "$REVIEW_RUN_ID" --reviewer "$REVIEWER" --from-report "$REVIEW_REPORT_FILE" --evidence "$REVIEW_EVIDENCE"'
-        accepted = "cross-family" if options.get("cross_family_high_risk") else "independent"
-        accepted = accepted if merge else f"clean {accepted}"
-        raise ValueError(f"record a {accepted} review of {old[0]}..{old[1]} before using "
-                         f"{'--merge-from' if merge else '--rebase-from'}: {command}")
+    qualify_fix = core._review_deltas._contained_fix_qualifier(core, lambda: catalog, author_for, allow_same_family,
+                                                              implementer_runs)
+    chain = {}
+    ready = []
+    if not merge and earlier:
+        source = earlier[-1][1]
+        reviews, _, _ = _review_target(
+            core, command_args, repo_dir, earlier, options, *old, rebase_errors={}, repo=source["repo"],
+            ref=source["ref"], qualify_fix=qualify_fix, historical=True, chain=chain,
+        )
+        # Late findings inherited from older ranges still hold landing on the new head.
+        accepted, blocked = _review_decisions(core, reviews, options)
+        ready = [row for _, row in accepted]
+        if blocked:
+            raise ValueError(f"resolve all findings on {old[0]}..{old[1]} before using --rebase-from")
+    if not old_reviews and not ready:
+        raise _missing_source_review(core, command_args, repo_dir, old, options, merge=merge)
     flag = "--merge-from" if merge else "--rebase-from"
-    old_author, old_family = _range_diff_author(core, author_for, catalog, *old, "previously reviewed")
-    old_patch = _review_patch_id(core, repo_dir, *old)
-    for n, prior in earlier:
-        examined = prior.get("base"), prior.get("head")
-        if not examined[0] or prior.get("dirty") is not False or examined == old:
-            continue
-        # Findings and their resolutions on equivalent patches also affect the old range.
-        if prior.get("result") == "clean" and not prior.get("resolves"):
-            continue
-        if examined[1] in prefix_heads or (old_patch and _review_patch_id(core, repo_dir, *examined) == old_patch):
-            old_reviews.append((n, prior))
-    if any(not core._review_row_shape(prior) or not isinstance(prior.get("run_id"), str)
-           for _, prior in old_reviews):
-        raise ValueError("repair the malformed review evidence on the previously reviewed range")
-    source = old_reviews[0][1]
-    record_delta = functools.partial(_delta_review_action, core, command_args, repo_dir, source["repo"],
-                                     source["ref"], earlier)
-    try:
-        qualify_fix = core._review_deltas._contained_fix_qualifier(core, lambda: catalog, author_for, allow_same_family,
-                                                                  implementer_runs)
-        evidence = core._review_deltas._DeltaEvidence(core, repo_dir, earlier, options, {}, qualify_fix)
-        unresolved = core._review_deltas._landing_delta_reviews(core, earlier, old_reviews, options, {},
-                                                               record_delta=record_delta, evidence=evidence)
-    except ValueError as exc:
-        if merge:
-            raise
-        raise ValueError(f"resolve all findings on {old[0]}..{old[1]} before using --rebase-from; {exc}") from exc
-    if not merge and any(core._review_outcome(prior, n, options) not in ("clean", "nonblocking")
-                                  for n, prior in unresolved):
-        raise ValueError(f"resolve all findings on {old[0]}..{old[1]} before using --rebase-from")
-    qualifying = [prior for _, prior in unresolved if (prior["base"], prior["head"]) == old
-                  and (merge or prior.get("result") == "clean")
-                  and prior.get("run_id") not in implementer_runs]
+    reviewed = (chain["review_base"], chain["review_head"]) if "review_run" in chain else old
+    old_author, old_family = _range_diff_author(core, author_for, catalog, *reviewed, "previously reviewed")
+    if merge:
+        unresolved = _merge_source_reviews(core, repo_dir, old, earlier, old_reviews, prefix_heads, options,
+                                           command_args, qualify_fix)
+        ready = [row for _, row in unresolved if (row["base"], row["head"]) == old]
+    qualifying = [prior for prior in ready if prior.get("run_id") not in implementer_runs]
     same_family = allow_same_family is None or allow_same_family(old_family)
     if not core._qualifying_review([prior for _, prior in earlier], qualifying, catalog, old_author, old_family,
-                                   same_family_range=old if same_family else None, verified_merges=True):
+                                   same_family_range=reviewed if same_family else None, verified_merges=True):
         accepted = "independent" if same_family else f"cross-family outside {old_family}"
         accepted = accepted if merge else f"clean {accepted}"
-        args = ["--repo-dir", repo_dir, "--ref", old_reviews[0][1].get("ref", "ITEM"),
+        args = ["--repo-dir", repo_dir, "--ref", (old_reviews or earlier)[0][1].get("ref", "ITEM"),
                 "--base", old[0], "--head", old[1], "--implementer", old_author["model"]]
         command = core._orch_command(command_args, "review-round", *args, preserve=("assets", "catalog", "ledger"))
         command += ' --run-id "$REVIEW_RUN_ID" --reviewer "$REVIEWER" --from-report "$REVIEW_REPORT_FILE" --evidence "$REVIEW_EVIDENCE"'
@@ -486,67 +501,13 @@ def _review_fix_command(core, a, repo_dir, repo, ref, base=None, head=None, *, d
     return command
 
 
-def _front_matter(text):
-    lines = text.removeprefix("\ufeff").splitlines(keepends=True)
-    if lines[:1] not in (["---\n"], ["---"]):
-        return ()
-    for i, line in enumerate(lines[1:], 1):
-        if line.rstrip("\n") == "---":
-            return tuple(lines[:i + 1])
-    return tuple(lines)
-
-
-def _front_matter_issue(core, repo_dir, path, before, after):
-    sections = []
-    for blob in (before, after):
-        try:
-            rc, content = core._git(repo_dir, "--no-replace-objects", "cat-file", "blob", blob)
-        except UnicodeError:
-            return f"{path} (unreadable front matter)"
-        if rc:
-            return f"{path} (unreadable front matter)"
-        sections.append(_front_matter(content))
-    old, new = sections
-    if old == new:
-        return None
-    changed = set(old) ^ set(new)
-    keys = sorted({match[1] for line in changed if (match := re.match(r"^([\w.-]+):", line))})
-    return f"{path} (front matter: {', '.join(keys)})" if keys else f"{path} (front matter)"
-
-
-def _non_text_delta(core, repo_dir, prior, head, paths):
-    rc, diff = core._git(repo_dir, "--no-replace-objects", "diff", "--raw", "-z", "--no-renames", "--no-abbrev",
-                        "--no-ext-diff", "--ignore-submodules=none", prior, head, "--")
-    if rc:
-        return [f"unreadable range {prior}..{head}"]
-    changes = iter(diff.rstrip("\0").split("\0") if diff else ())
-    outside, modified = [], []
-    for header, path in zip(changes, changes):
-        old, new, before, after, _ = header[1:].split()
-        if (old not in ("000000", "100644") or new != "100644"
-                or not any(path.startswith(entry) if entry.endswith("/") else path == entry for entry in paths)):
-            outside.append(path)
-        elif old != "000000":
-            modified.append((path, before, after))
-    if not diff:
-        return outside
-    rc, stats = core._git(repo_dir, "--no-replace-objects", "diff", "--numstat", "-z", "--no-renames",
-                         "--no-ext-diff", "--no-textconv", prior, head, "--")
-    if rc:
-        return [f"unreadable text statistics for {prior}..{head}"]
-    binary = {entry[4:] for entry in stats.split("\0") if entry.startswith("-\t-\t")}
-    metadata = [issue for path, before, after in modified
-                if path not in binary and (issue := _front_matter_issue(core, repo_dir, path, before, after))]
-    return [*outside, *sorted(binary.difference(outside)), *metadata]
-
-
 def _text_only_delta(core, repo_dir, paths, examined, target):
     if not paths or examined[0] != target[0] or not all((*examined, *target)):
         return False
     prior, current = examined[1], target[1]
     return (prior != current
             and core._git(repo_dir, "--no-replace-objects", "merge-base", "--is-ancestor", prior, current)[0] == 0
-            and not _non_text_delta(core, repo_dir, prior, current, paths))
+            and not core._review_deltas._non_text_delta(core, repo_dir, prior, current, paths))
 
 
 def _report_text_only_ranges(core, text_ranges, base, head):
@@ -557,13 +518,11 @@ def _report_text_only_ranges(core, text_ranges, base, head):
 
 def _landing_review(core, a, repo_dir, rows, options, *, allow_empty=False, local_tip=None, local_remote=None,
                     rebase_errors, repo, fixed_repo, ref, rebase_author, chain=None, qualify_fix=None):
-    merge_review = core._sibling_module("orch_merge_review")
     for row in rows:
         _check_review_range_keys(core, row)
-    bound = [(i, row) for i, row in enumerate(rows, 1) if row.get("base")]
     base_arg = core._opt_str(a, "base")
     head_arg = core._opt_str(a, "head")
-    if base_arg is None and not bound:
+    if base_arg is None and not any(row.get("base") for row in rows):
         if len(rows) in rebase_errors:
             raise ValueError(rebase_errors[len(rows)])
         return [(len(rows), rows[-1])] if rows else [], (head_arg or "").lower(), []
@@ -581,6 +540,30 @@ def _landing_review(core, a, repo_dir, rows, options, *, allow_empty=False, loca
         raise ValueError(hint or "pass the current merge-base SHA with --base and a checkout containing the head")
     if allow_empty and not rows:
         return [], head, []
+    return _review_target(
+        core, a, repo_dir, list(enumerate(rows, 1)), options, base, head, rebase_errors=rebase_errors,
+        repo=repo, ref=ref, fixed_repo=fixed_repo, local_tip=local_tip, local_remote=local_remote,
+        rebase_author=rebase_author, chain=chain, qualify_fix=qualify_fix,
+    )
+
+
+def _review_decisions(core, reviews, options):
+    ready, blocked = [], []
+    for n, row in reviews:
+        if core._review_outcome(row, n, options) in ("clean", "nonblocking"):
+            if not row.get("_implementer_run"):
+                ready.append((n, row))
+        else:
+            blocked.append(row)
+    return ready, blocked
+
+
+def _review_target(core, a, repo_dir, numbered, options, base, head, *, rebase_errors, repo, ref,
+                   qualify_fix, fixed_repo=False, local_tip=None, local_remote=None, rebase_author=None,
+                   chain=None, historical=False):
+    """Evaluate a committed range, preserving ledger round numbers across rejected receipts."""
+    merge_review = core._sibling_module("orch_merge_review")
+    bound = [(n, row) for n, row in numbered if row.get("base")]
     if chain is not None:
         chain.clear()
     merge_ranges = ()
@@ -588,6 +571,7 @@ def _landing_review(core, a, repo_dir, rows, options, *, allow_empty=False, loca
     if merge_chain_enabled:
         merge_ranges, carried = merge_review._landing_merge_chain(
             core, a, repo_dir, repo, ref, (base, head), bound, rebase_errors, rebase_author, options,
+            historical=historical,
         )
         if chain is not None and carried:
             chain.update(base=base, **carried)
@@ -637,9 +621,17 @@ def _landing_review(core, a, repo_dir, rows, options, *, allow_empty=False, loca
         route, _, _ = merge_review._merge_chain(core, repo_dir, (row["old_base"], row["old_head"]), (row["base"], row["head"]))
         return {sha for _, sha in route[:-1]}
 
-    _report_text_only_ranges(core, text_ranges, base, head)
+    if historical:
+        # A previous range must stand on its own. Never suggest another rebase recursively.
+        if not matching:
+            return [], head, []
+        if any(not core._review_row_shape(row) or not isinstance(row.get("run_id"), str) for _, row in matching):
+            raise ValueError("repair the malformed review evidence on the previously reviewed range")
+        equivalent_ranges = set()
+    else:
+        _report_text_only_ranges(core, text_ranges, base, head)
     return _landing_matched_review(
-        core, a, repo_dir, rows, options, local_tip, local_remote, rebase_errors, repo, fixed_repo, ref, rebase_author,
+        core, a, repo_dir, numbered, options, local_tip, local_remote, rebase_errors, repo, fixed_repo, ref, rebase_author,
         bound, base, head, matches_range, covers_range, matching, exact, equivalent_ranges, last_range, invalid_match,
         merge_prefix if merge_chain_enabled else None, qualify_fix,
     )
@@ -693,7 +685,7 @@ def _delta_review_action(core, a, repo_dir, repo, ref, bound, n, row, runs):
 
 
 def _landing_matched_review(
-    core, a, repo_dir, rows, options, local_tip, local_remote, rebase_errors, repo, fixed_repo, ref, rebase_author,
+    core, a, repo_dir, numbered, options, local_tip, local_remote, rebase_errors, repo, fixed_repo, ref, rebase_author,
     bound, base, head, matches_range, covers_range, matching, exact, equivalent_ranges, last_range, invalid_match,
     merge_prefix, qualify_fix,
 ):
@@ -708,7 +700,7 @@ def _landing_matched_review(
         raise ValueError(f"review the committed range {base}..{head}; current evidence is from a dirty tree")
     if matching:
         if any(not row.get("base") and (n not in rebase_errors or row.get("result") != "clean")
-               for n, row in enumerate(rows[matching[-1][0]:], matching[-1][0] + 1)):
+               for n, row in numbered if n > matching[-1][0]):
             raise ValueError("record range evidence for the latest unbound review before landing")
         for line in core._capped([f"review evidence: {'automatic merge' if merge_review._automatic_merge(core, repo_dir, (old_base, old_head), (base, head)) else 'equivalent patch'} {old_base}..{old_head}"
                              for old_base, old_head in sorted(equivalent_ranges)]):
@@ -734,11 +726,11 @@ def _landing_matched_review(
             raise ValueError(f"record a full review of {base}..{head} for ledger repository {repo}; "
                              f"if already recorded under another name, ask the owner to decide whether to map that name to {repo} in preferences.ledger.repo_aliases")
         raise ValueError(f"record a full review of {base}..{head}")
-    return _landing_stale_review(core, a, repo_dir, rows, options, rebase_errors, repo, ref, rebase_author,
+    return _landing_stale_review(core, a, repo_dir, numbered, options, rebase_errors, repo, ref, rebase_author,
                                  bound, base, head, last_range)
 
 
-def _landing_stale_review(core, a, repo_dir, rows, options, rebase_errors, repo, ref, rebase_author,
+def _landing_stale_review(core, a, repo_dir, numbered, options, rebase_errors, repo, ref, rebase_author,
                           bound, base, head, last_range):
     merge_review = core._sibling_module("orch_merge_review")
     same_base = [row for n, row in reversed(bound) if n not in rebase_errors and row["base"] == base
@@ -754,12 +746,15 @@ def _landing_stale_review(core, a, repo_dir, rows, options, rebase_errors, repo,
         )
         command = _review_fix_command(core, a, repo_dir, repo, ref, base, head, delta=prior["head"], resolves=resolves)
         paths = options.get("text_only_paths")
-        bad = _non_text_delta(core, repo_dir, prior["head"], head, paths) if paths else []
+        bad = core._review_deltas._non_text_delta(core, repo_dir, prior["head"], head, paths) if paths else []
         details = f"{', '.join(map(repr, bad))} outside the text-only allowance; " if bad else ""
         raise ValueError(f"{details}re-review the delta {prior['head']}..{head} and record with {command}")
     if last_range and last_range[0] != base:
+        rc, _ = core._git(repo_dir, "--no-replace-objects", "merge-base", "--is-ancestor", last_range[1], head)
         print(f"review evidence: stale {last_range[0]}..{last_range[1]}")
-        earlier = [(n, row) for n, row in enumerate(rows, 1) if n not in rebase_errors]
+        if rc == 1:
+            print(f"review evidence: {last_range[1]} is not an ancestor of {head}")
+        earlier = [(n, row) for n, row in numbered if n not in rebase_errors]
         merge = merge_review._merge_update(core, repo_dir, last_range, (base, head))
         if not options.get("chain_automatic_merges") and not merge:
             try:

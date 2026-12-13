@@ -476,13 +476,8 @@ def _landing_review_evidence(core, a, preflight: _LandingInputs, policy: _Landin
                     core, model_catalog, author_for, allow_same_family, range_author_runs,
                 ),
             )
-            ready, blocked = [], []
-            for n, row in reviews:
-                if core._review_outcome(row, n, options) in ("clean", "nonblocking"):
-                    if not row["_implementer_run"]:
-                        ready.append(rows[n - 1])
-                else:
-                    blocked.append(row)
+            accepted, blocked = core._review_ranges._review_decisions(core, reviews, options)
+            ready = [rows[n - 1] for n, _ in accepted]
             if inherited_findings or blocked:
                 return _hold_review_findings(core, a, repo_dir, repo, ref, gate, blocked, inherited_findings)
     except (OSError, UnicodeError):
