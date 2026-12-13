@@ -302,7 +302,10 @@ class MergeUpdate(ReceiptFixture, unittest.TestCase):
         updated = self.git("rev-parse", "HEAD")
         self.range = ["--base", previous, "--head", updated]
         self.scope()
-        self.record("rebased", updated, "--rebase-from", f"{base}..{fixed}")
+        # Retargeting also exposes the upstream commit outside the old range.
+        out = self.record("rebased", updated, "--rebase-from", f"{base}..{fixed}", rc=1)
+        self.assertIn("unmatched new commits", out)
+        self.record("full-retarget", updated)
         self.assertIn("action: land now", self.land())
 
     def test_findings_then_merge_then_fix_with_automatic_chaining_disabled(self):

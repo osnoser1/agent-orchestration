@@ -163,6 +163,7 @@ preferences:
     legacy_item_refs: {}  # see references/repo-policy.md under Legacy review state
     max_rounds: 3
     on_cap: final-review
+    chain_plan: off  # advisory prints next commands on review-evidence holds. Use land-check --plan on demand.
     stop_on_regression: true  # stop on a regression introduced by the previous fix
     reviewer_runs_ci_suites: false  # skip suites already passed at the reviewed head
     block_followups_before_cap: false

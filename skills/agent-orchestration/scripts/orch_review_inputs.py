@@ -44,7 +44,14 @@ def review_evidence(core, evidence, report):
     return pointers
 
 
-def range_diff_pair(core, repo_dir, old, current):
+def verify_rebase(core, repo_dir, old, current, rebased_head, review_row, command_args):
+    if review_row is None:
+        rebased_head = rebased_prefix(core, repo_dir, old, current)
+    range_diff_pair(core, repo_dir, old, (current[0], rebased_head or current[1]),
+                    review_row=review_row, command_args=command_args)
+
+
+def range_diff_pair(core, repo_dir, old, current, *, review_row=None, command_args=None):
     for base, head in (old, current):
         rc, _ = core._git(repo_dir, "--no-replace-objects", "merge-base", "--is-ancestor", base, head)
         if rc:
@@ -71,6 +78,14 @@ def range_diff_pair(core, repo_dir, old, current):
         raise ValueError("restore access to both Git ranges for range-diff review")
     if not re.search(r"(?m)^ *[0-9]+: +[0-9a-f]+ [=!] +[0-9]+: +[0-9a-f]+(?: |$)", summary):
         raise ValueError("git range-diff pairs no commits between the two ranges")
+    if re.search(r"(?m)^ *-: +-+ > +[0-9]+:", summary):
+        reason = "git range-diff omits the content of unmatched new commits"
+        if review_row is None:
+            raise ValueError(reason)
+        command = core._review_fix_command(command_args, repo_dir, review_row["repo"], review_row["ref"],
+                                           review_row["base"], review_row["head"])
+        message = f"{reason}; review the full range and record with {command}"
+        raise ValueError(core._sibling_module("orch_review_plan").Advice(message, command))
 
 
 def validate_rebase_source(core, command_args, repo_dir, row):
@@ -93,9 +108,9 @@ def validate_rebase_source(core, command_args, repo_dir, row):
             author = {"model": row["implementer"]} if row.get("implementer") else None
             command = core._rebase_review_command(command_args, repo_dir, row["repo"], row["ref"],
                                                    (corrected, old[1]), *current, author, delta=delta)
-            raise ValueError(f"{reason}; rerun with {command}")
+            raise ValueError(core._sibling_module("orch_review_plan").Advice(f"{reason}; rerun with {command}", command))
     command = core._review_fix_command(command_args, repo_dir, row["repo"], row["ref"], *current)
-    raise ValueError(f"{reason}; review the full range and record with {command}")
+    raise ValueError(core._sibling_module("orch_review_plan").Advice(f"{reason}; review the full range and record with {command}", command))
 
 
 def rebased_prefix(core, repo_dir, old, current):
@@ -121,6 +136,12 @@ def rebase_review_action(core, a, repo_dir, repo, ref, old, current, author, com
     if prefix := rebased_prefix(core, repo_dir, old, current):
         base, head = current
         command = core._rebase_review_command(a, repo_dir, repo, ref, old, base, head, author, delta=prefix)
-        return (f"review the rebase with git range-diff {old_range} {base}..{prefix} and "
-                f"the fix with git diff {prefix} {head}; record with {command}")
-    return f"re-review the changed patch with git range-diff {old_range} {'..'.join(current)}; record with {command}"
+        message = (f"review the rebase with git range-diff {old_range} {base}..{prefix} and "
+                   f"the fix with git diff {prefix} {head}; record with {command}")
+        correspondence = core.shlex.join(("git", "-C", repo_dir, "range-diff", old_range, f"{base}..{prefix}"))
+        fix = core.shlex.join(("git", "-C", repo_dir, "diff", prefix, head))
+        return core._sibling_module("orch_review_plan").Advice(message, correspondence, fix, command)
+    current_range = "..".join(current)
+    message = f"re-review the changed patch with git range-diff {old_range} {current_range}; record with {command}"
+    correspondence = core.shlex.join(("git", "-C", repo_dir, "range-diff", old_range, current_range))
+    return core._sibling_module("orch_review_plan").Advice(message, correspondence, command)
