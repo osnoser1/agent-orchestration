@@ -203,6 +203,8 @@ def _quota_action(core, a, ap, assets, now, scope=None):
     friction = core._sibling_module("orch_friction_signal")
     path = core._opt_str(a, "ledger") or core.def_ledger(ap)
     friction.append_signal(core, path, _exhaust_signal(core, a, assets, now, "quota", scope or "provider"))
+    if core._opt_bool(a, "generated_signal_id"):
+        print(f"run-id: {a.signal_run_id}")
     return _exhaust_next_action(core, a, ap, scoped=bool(scope))
 
 
@@ -294,11 +296,9 @@ def exhaust(core, a):
     if not core._opt_str(a, "run_id"):
         thread = os.environ.get("T3CODE_THREAD_ID") or os.environ.get("CODEX_THREAD_ID")
         a.signal_run_id = thread.strip() if thread and thread.strip() else uuid.uuid4().hex
-        if not thread or not thread.strip():
-            print(f"run-id: {a.signal_run_id}")
+        a.generated_signal_id = not thread or not thread.strip()
     if (core._opt_bool(a, "is_self") or core._opt_bool(a, "self")) and not core._opt_str(a, "ref"):
         a.ref = f"orchestrator-self-{core._opt_str(a, 'run_id') or a.signal_run_id}"
-        print(f"ref: {a.ref}")
 
     now = core.get_now(core._opt_str(a, "now"))
     ap = core._opt_str(a, "assets") or core.def_assets()
@@ -331,6 +331,8 @@ def exhaust(core, a):
             core._action(f"restore access to the ledger at {path} and rerun exhaust")
             return 1
         print(f"{a.provider} ({mid}): capacity backoff until {until.isoformat(timespec='seconds')}")
+        if core._opt_bool(a, "generated_signal_id"):
+            print(f"run-id: {a.signal_run_id}")
         return _exhaust_next_action(core, a, ap, scoped=True, capacity=True)
     relative = core._relative_reset(a.message, now)
     t = relative or core._absolute_reset(a.message, now, time_zone=core._preference(assets, "quota_reset_timezone"))

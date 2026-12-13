@@ -84,6 +84,7 @@ class AutoSignalTests(_OrchCliFixture):
         with patch.dict(os.environ, {"T3CODE_THREAD_ID": "", "CODEX_THREAD_ID": ""}):
             out = self.cli("exhaust", "pool", "usage limit reached", "--ref", "item")
         self.assertIn("run-id:", out)
+        self.assertTrue(out.splitlines()[0].startswith("pool: exhausted until "))
         self.assertIn("--run-id", self.cli("exhaust", "--help"))
 
     def test_capacity_reports_from_two_threads_recur(self):
