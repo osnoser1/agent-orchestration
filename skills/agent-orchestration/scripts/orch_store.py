@@ -237,7 +237,8 @@ class JsonlStore(StorageBackend):
     def _write(self, target, rows, mode, limit, paired):
         order = self._reserve(mode) if mode else None
         host = self._host_id()
-        lines = (self.ledger._encode_event({**row, **({"host_id": host} if host else {}),
+        lines = (self.ledger._encode_event({**({k: v for k, v in row.items() if k != "host_id"} if host is None else row),
+                 **({"host_id": host} if host else {}),
                  "idempotency_key": row.get("idempotency_key") or uuid.uuid4().hex}, order) for row in rows)
         if paired:
             if limit:

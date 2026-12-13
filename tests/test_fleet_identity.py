@@ -143,9 +143,11 @@ class FleetIdentity(unittest.TestCase):
                      patch('builtins.open', side_effect=failing_open), \
                      patch('tempfile.mkstemp', side_effect=PermissionError('unwritable') if case == 'unwritable' else tempfile.mkstemp), \
                      contextlib.redirect_stderr(stderr):
-                    store.append_decision({'event': 'one'})
+                    store.append_decision({'event': 'one', 'host_id': 'copied'})
                     store.append_decision({'event': 'two'})
-                self.assertEqual(len(list(store.iter_entries())), 2)
+                rows = [row for _, row in store.iter_entries()]
+                self.assertEqual(len(rows), 2)
+                self.assertTrue(all('host_id' not in row for row in rows))
                 warning = stderr.getvalue().splitlines()
                 self.assertEqual(len(warning), 1)
                 self.assertIn('warning:', warning[0])
