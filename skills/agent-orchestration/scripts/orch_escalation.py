@@ -494,7 +494,7 @@ def escalate_cmd(core, a):
             return 0
     aliases = core._repo_aliases(assets)
     explicit_repo = _escalation_repo(core, a, aliases) if core._opt_str(a, "repo_name") else None
-    done = sum(1 for _, e in core._ledger_entries(ledger_path)
+    done = sum(1 for _, e in core._ledger.backend(ledger_path).iter_entries()
                if e.get("event") == "escalate" and isinstance(e.get("ref"), str) and core._clean_ref(e["ref"]) == ref and core._entry_role(e) == role
                and (not explicit_repo or core._alias_repo(e.get("repo"), aliases) == explicit_repo))
     if done >= cap:

@@ -100,7 +100,11 @@ def state(core, assets, catalog, path, now, *, strict=False, rows=None, active_o
     result = {}
     ordered = []
     if rows is None:
-        rows = list(core._ledger_entries(path, strict=True)) if strict else core._sibling_module("orch_selection_history").ranking_rows(core, path)
+        if strict:
+            rows = [(pos, row) for pos, row in core._ledger.backend(path).iter_entries(strict=True)
+                    if row.get("event") in _STATE_EVENTS]
+        else:
+            rows = core._sibling_module("orch_selection_history").ranking_rows(core, path)
     if active_only:
         return _live_capacity(core, assets, catalog, rows, now, resolver)
     if not any(row.get("event") == "capacity" for _, row in rows):

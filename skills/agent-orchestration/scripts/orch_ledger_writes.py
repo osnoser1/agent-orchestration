@@ -35,7 +35,7 @@ def write_lock(path, suffix, enabled, lock):
 def record_report(path, entry, item_hint, refresh_key, enabled, *, lock, entries, append):
     with write_lock(path, ".reports.lock", enabled, lock):
         seen = refreshed = False
-        for _, row in entries(path, strict=True):
+        for _, row in entries(strict=True):
             if row.get("event") != "report":
                 continue
             seen |= row.get("repo") == entry["repo"] and row.get("ref") == entry["ref"]

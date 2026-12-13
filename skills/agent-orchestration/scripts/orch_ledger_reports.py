@@ -149,7 +149,7 @@ def _ledger_gaps(core, path, pdir, repo, aliases, cutoff=(-1, None), *, entries=
     def note(reason, detail):
         findings.setdefault(reason, []).append(detail)
 
-    for pos, row in (core._ledger_entries(path, strict=True) if entries is None else entries):
+    for pos, row in (core._ledger.backend(path).iter_entries(strict=True) if entries is None else entries):
         if row.get("event") in core._ledger.REPO_OPTIONAL_EVENTS:
             continue
         name = row.get("repo")
@@ -208,7 +208,7 @@ def _ledger_daily(core, path, repo, aliases, now, assets, project, *, entries=No
     today = now.astimezone(zone)
     previous = today.date() - timedelta(days=1)
     counts = {}
-    for _, row in (core._ledger_entries(path, strict=True) if entries is None else entries):
+    for _, row in (core._ledger.backend(path).iter_entries(strict=True) if entries is None else entries):
         if row.get("event") in core._ledger.REPO_OPTIONAL_EVENTS:
             continue
         stamp = core._ts(row)
@@ -429,7 +429,7 @@ def _usage_history(core, a, ledger, role, last, assets_path):
         return canonical if canonical != "unknown" else None
 
     def ledger_rows():
-        for _, row in core._ledger_entries(ledger, strict=True):
+        for _, row in core._ledger.backend(ledger).iter_entries(strict=True):
             label = core._ledger_ref_key(row.get("ref"))
             if label is not None and label != row["ref"]:
                 row = {**row, "ref": label}
@@ -641,7 +641,7 @@ def history_by(core, a, ledger_path, ap, role):
         return k
 
     open_by_ref, attempts, escalations = {}, [], {}
-    for _, e in core._ledger_entries(ledger_path):
+    for _, e in core._ledger.backend(ledger_path).iter_entries():
         ref, ev = e.get("ref"), e.get("event")
         if not isinstance(ref, str) or not ref.strip() or core._entry_role(e) != role:
             continue

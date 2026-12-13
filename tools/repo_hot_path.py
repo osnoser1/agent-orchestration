@@ -12,39 +12,39 @@ ROOTS = {
     # These commands also reach readers through core's compatibility exports.
     "orch_dispatch_candidates", "orch_ranking", "orch_review_rounds",
 }
-READERS = {"_ledger_entries", "_ledger_lines", "_ledger_snapshot", "_ledger_archives",
+READERS = {"_ledger_entries", "iter_entries", "_ledger_lines", "_ledger_snapshot", "_ledger_archives",
            "_ledger_attempt", "_usage_rows", "read_ledger_refs"}
 EXCEPTIONS = {
     ("orch_selection_history", "ranking_rows", "_ledger_snapshot"): "shared cached reader owns snapshots",
-    ("orch_selection_history", "ranking_rows", "_ledger_entries"): "legacy encoding fallback",
+    ("orch_selection_history", "ranking_rows", "iter_entries"): "legacy encoding fallback",
     ("orch_calibration_cache", "selection_fit", "Dataset"): "cached fit rebuilds on a miss or earlier cutoff",
-    ("orch_capacity", "state", "_ledger_entries"): "strict capacity read, tracked in #555",
-    ("orch_escalation", "escalate_cmd", "_ledger_entries"): "counts escalations for all roles, tracked in #555",
-    ("orch_ranking", "scoped_handback_count", "_ledger_entries"): "scoped status evidence, tracked in #555",
-    ("orch_review_rounds", "_finding_total", "_ledger_entries"): "strict findings read, tracked in #555",
-    ("orch_review_rounds", "_review_rows", "_ledger_entries"): "review audit needs original rows",
-    ("orch_review_rounds", "_review_author_runs", "_ledger_entries"): "review attribution needs all author runs",
-    ("orch_review_rounds", "_selected_rung", "_ledger_entries"): "review reporting needs original requested rungs",
-    ("orch_instance_limits", "_active_selections", "_ledger_entries"): "configured instance caps need all roles and original instance bindings",
-    ("orch_scope", "_scope_receipts", "_ledger_entries"): "land-check and review receipts need strict implementation rows, one read per command",
-    ("orch_selection_receipts", "_rows", "_ledger_entries"): "receipt verification needs raw run records",
-    ("orch_selection_receipts", "audit", "_ledger_entries"): "receipt audit needs original rows and positions",
-    ("orch_tick", "_observe_tick", "_ledger_entries"): "tick reconciliation scans all roles and events",
+    ("orch_capacity", "state", "iter_entries"): "strict capacity read, tracked in #555",
+    ("orch_escalation", "escalate_cmd", "iter_entries"): "counts escalations for all roles, tracked in #555",
+    ("orch_ranking", "scoped_handback_count", "iter_entries"): "scoped status evidence, tracked in #555",
+    ("orch_review_rounds", "_finding_total", "iter_entries"): "strict findings read, tracked in #555",
+    ("orch_review_rounds", "_review_rows", "iter_entries"): "review audit needs original rows",
+    ("orch_review_rounds", "_review_author_runs", "iter_entries"): "review attribution needs all author runs",
+    ("orch_review_rounds", "_selected_rung", "iter_entries"): "review reporting needs original requested rungs",
+    ("orch_instance_limits", "_active_selections", "iter_entries"): "configured instance caps need all roles and original instance bindings",
+    ("orch_scope", "_scope_receipts", "iter_entries"): "land-check and review receipts need strict implementation rows, one read per command",
+    ("orch_selection_receipts", "_rows", "iter_entries"): "receipt verification needs raw run records",
+    ("orch_selection_receipts", "audit", "iter_entries"): "receipt audit needs original rows and positions",
+    ("orch_tick", "_observe_tick", "iter_entries"): "tick reconciliation scans all roles and events",
     ("orch_calibration_report", "fit_at", "Dataset"): "offline report fits historical cutoffs",
     ("orch_calibration_report", "calibration_history_report", "Dataset"): "offline report compares fitted history",
-    ("orch_ledger_reports", "_ledger_gaps", "_ledger_entries"): "audit needs unprojected ledger data",
-    ("orch_ledger_reports", "_ledger_daily", "_ledger_entries"): "audit needs unprojected ledger data",
-    ("orch_ledger_reports", "ledger_rows", "_ledger_entries"): "strict report needs original rows",
+    ("orch_ledger_reports", "_ledger_gaps", "iter_entries"): "audit needs unprojected ledger data",
+    ("orch_ledger_reports", "_ledger_daily", "iter_entries"): "audit needs unprojected ledger data",
+    ("orch_ledger_reports", "ledger_rows", "iter_entries"): "strict report needs original rows",
     ("orch_ledger_reports", "_history_report", "read_ledger_refs"): "offline report lists all logged refs",
     ("orch_ledger_reports", "_history_report", "_usage_rows"): "offline report shows raw usage",
-    ("orch_ledger_reports", "history_by", "_ledger_entries"): "offline report reads every event",
+    ("orch_ledger_reports", "history_by", "iter_entries"): "offline report reads every event",
     ("orch_ledger_reports", "history_by", "_usage_rows"): "offline report shows raw usage",
 }
 
 
 LOCKED_READERS = {"_ledger_entries", "_ledger_lines", "iter_entries", "iter_decisions", "query_ref", "query_window", "has_idempotency_key"}
 LOCKED_SCAN_DEBT = {
-    ("orch_failure", "_refusal_failure", "_ledger_entries"),
+    ("orch_failure", "_refusal_failure", "iter_entries"),
 }
 
 
